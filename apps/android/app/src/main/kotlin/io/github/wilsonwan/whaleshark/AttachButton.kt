@@ -74,9 +74,9 @@ private class Picker(private val context: Context, private val picking: (Boolean
 }
 
 private class LaunchSelection(
-    val recover: ((List<String?>) -> Pick.Camera?)?,
+    val recover: ((List<String?>) -> Pick?)?,
     val take: (Picker, List<String?>, Pick.Camera) -> Unit,
-    val select: (Picker, Boolean) -> Unit,
+    val select: (Picker, List<String?>, Boolean) -> Unit,
 )
 
 private val LocalSelection = staticCompositionLocalOf<LaunchSelection?> { null }
@@ -118,9 +118,17 @@ private fun rememberSelection(): LaunchSelection {
                 }
             }
         }
-    fun recover(key: List<String?>): Pick.Camera? {
+    var selectionDestination by rememberSaveable { mutableStateOf<List<String?>?>(null) }
+    var returned by retain { mutableStateOf<Pair<List<String?>, Pick.Reading>?>(null) }
+    fun recover(key: List<String?>): Pick? {
+        returned?.let { (target, reading) ->
+            if (key == target) {
+                returned = null
+                return reading
+            }
+        }
         if (!accepted || key != destination) return null
-        return output?.let { capture(it) }?.also { clear() }
+        return output?.let { Pick.Captured(capture(it)) }?.also { clear() }
     }
     fun take(picker: Picker, key: List<String?>, request: Pick.Camera) {
         check(owner == null)
@@ -137,11 +145,14 @@ private fun rememberSelection(): LaunchSelection {
         }
     }
     fun receive(expected: Pick, uris: List<Uri>) {
-        val picker = owner ?: return
+        val key = selectionDestination ?: return
+        selectionDestination = null
+        val picker = owner
         owner = null
-        if (picker.pending == expected)
-            picker.pending =
-                if (uris.isEmpty()) null else Pick.Reading(Selection(uris, expected == Pick.Photo))
+        val reading =
+            if (uris.isEmpty()) null else Pick.Reading(Selection(uris, expected == Pick.Photo))
+        if (picker == null && reading != null) returned = key to reading
+        else if (picker?.pending == expected) picker.pending = reading
     }
     val photo =
         rememberLauncherForActivityResult(PickVisualMedia()) {
@@ -149,14 +160,19 @@ private fun rememberSelection(): LaunchSelection {
         }
     val documents =
         rememberLauncherForActivityResult(OpenMultipleDocuments()) { receive(Pick.Documents, it) }
-    return LaunchSelection(if (accepted) ::recover else null, ::take) { picker, files ->
+    return LaunchSelection(if (accepted || returned != null) ::recover else null, ::take) {
+        picker,
+        key,
+        files ->
         check(owner == null)
         owner = picker
+        selectionDestination = key
         try {
             if (picker.pending == Pick.Photo)
                 photo.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
             else documents.launch(arrayOf(if (files) "*/*" else "image/*"))
         } catch (e: Exception) {
+            selectionDestination = null
             owner = null
             throw e
         }
@@ -184,7 +200,7 @@ internal fun AttachButton(
         launchers.recover?.let { recover ->
             LaunchedEffect(picker, destination) {
                 if (current() && picker.pending == null)
-                    recover(destination)?.let { picker.pending = Pick.Captured(it) }
+                    recover(destination)?.let { picker.pending = it }
             }
         }
         RetainedEffect(picker) { onRetire { picker.discard() } }
@@ -293,8 +309,10 @@ internal fun AttachButton(
                         if (allowed) open(Pick.Prepare) {}
                         else open(Pick.Permission) { permission.launch(Manifest.permission.CAMERA) }
                     },
-                    photos = { open(Pick.Photo) { launchers.select(picker, files) } },
-                    files = { open(Pick.Documents) { launchers.select(picker, files) } },
+                    photos = { open(Pick.Photo) { launchers.select(picker, destination, files) } },
+                    files = {
+                        open(Pick.Documents) { launchers.select(picker, destination, files) }
+                    },
                 ),
             rows = rows,
         )
