@@ -1878,6 +1878,7 @@ function serverHandlers(
       return {};
     },
     "sideChats.open": (params) => chats.open(params),
+    "sideChats.received": (params) => chats.received(params),
     "sideChats.send": (params) => chats.send(params),
     "sideChats.stop": (params) => chats.stop(params),
     "sideChats.delete": (params) => chats.delete(params),

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
 import { quoteLinksSchema } from "./timeline.ts";
-import { messageTextSchema } from "./sessions.ts";
+import { messageKeySchema, messageTextSchema } from "./sessions.ts";
 
 export const maxQuickReplyLength = 8192;
 export const quickRepliesFeature = "quick-replies";
@@ -26,6 +26,8 @@ export const sideChatSchema = z.object({
   costsMore: z.boolean(),
   /** A deleted one comes back with `sideChats.restore`, for at least ten minutes. */
   deleted: z.boolean(),
+  /** Whether the session received the question checked on open. */
+  accepted: z.boolean().optional(),
 });
 
 export type SideChat = z.output<typeof sideChatSchema>;
@@ -41,13 +43,22 @@ export const sideChatMethods = {
   "sideChats.open": {
     params: z.object({
       session: entityIdSchema,
+      check: messageKeySchema.optional(),
       fresh: z.literal(true).optional(),
       replace: entityIdSchema.optional(),
     }),
     result: z.object({ chat: sideChatSchema }),
   },
+  "sideChats.received": {
+    params: z.object({ session: entityIdSchema, key: messageKeySchema }),
+    result: z.object({ accepted: z.boolean() }),
+  },
   "sideChats.send": {
-    params: oneChat.extend({ text: messageTextSchema, quotes: quoteLinksSchema.optional() }),
+    params: oneChat.extend({
+      key: messageKeySchema.optional(),
+      text: messageTextSchema,
+      quotes: quoteLinksSchema.optional(),
+    }),
     result: z.object({}),
   },
   "sideChats.stop": { params: oneChat, result: z.object({}) },

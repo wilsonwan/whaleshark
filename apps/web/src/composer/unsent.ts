@@ -5,6 +5,7 @@ import {
   newerMessagesText,
   messageKeysFeature,
   quotePlacesFeature,
+  sideChatKeysFeature,
 } from "@whaleshark/protocol";
 import { ownKept } from "../saved-settings";
 import { useSyncExternalStore } from "react";
@@ -23,12 +24,13 @@ import {
   type Session,
   type SessionSource,
 } from "../sessions";
-import type { Place } from "./draft-store";
+import { savedPlaces, type Place } from "./draft-store";
 import {
   archivedText,
   backAgain,
   draftFor,
   draftSessions,
+  sideChatPrefix,
   unsentReporters,
   hiddenKeyText,
   machineOf,
@@ -666,6 +668,16 @@ export function sendUnsent(source: SessionSource) {
       }
     }
     if (!back.size) return;
+    for (const { machine, session } of savedPlaces()) {
+      const own = back.get(machine);
+      if (
+        !own ||
+        !session.startsWith(sideChatPrefix) ||
+        !hasFeature(own.getConnection(), sideChatKeysFeature)
+      )
+        continue;
+      void draftFor(session, machine).checkQuestion(own, session.slice(sideChatPrefix.length));
+    }
     for (const { machine, session } of unsentPlaces())
       if (back.has(machine)) unsentFor(session, machine);
     for (const [machine, own] of back) {

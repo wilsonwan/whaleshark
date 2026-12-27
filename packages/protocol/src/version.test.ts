@@ -102,6 +102,7 @@ describe("compatibility", () => {
       "side-chats",
       "quick-replies",
       "replace-side-chat",
+      "side-chat-keys",
       "terminal-read",
       "devices",
       "device-input",

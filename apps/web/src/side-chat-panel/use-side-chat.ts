@@ -1,6 +1,12 @@
-import { quotePlacesFeature, type QuoteLink, type SideChat } from "@whaleshark/protocol";
+import type { Draft } from "../composer";
+import {
+  sideChatKeysFeature,
+  quotePlacesFeature,
+  type QuoteLink,
+  type SideChat,
+} from "@whaleshark/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { hasFeature, useConnection, useSource, type Outcome } from "../sessions";
+import { hasFeature, mayHaveArrived, useConnection, useSource, type Outcome } from "../sessions";
 
 /** How long Undo stays after a new side chat took the place of the one before. */
 export const undoTime = 8000;
@@ -17,7 +23,7 @@ interface State {
 }
 
 /** The side chat of a session, opened with this and again after each new connection. */
-export function useSideChat(session: string) {
+export function useSideChat(session: string, draft: Draft) {
   const source = useSource();
   const connection = useConnection();
   const [state, setState] = useState<State>({});
@@ -61,8 +67,14 @@ export function useSideChat(session: string) {
   );
   const open = useCallback(() => {
     setState((now) => ({ ...now, stale: true }));
-    return take(source.openSideChat(session));
-  }, [source, session, take]);
+    const key = draft.read().question?.key;
+    if (!key) return take(source.openSideChat(session));
+    return take(source.openSideChat(session, undefined, key)).then((result) => {
+      if (result.ok && key === draft.read().question?.key)
+        draft.finishQuestion(result.value.accepted === true);
+      return result;
+    });
+  }, [source, session, take, draft]);
 
   const online = connection.source === "sample" || connection.live;
   const route =
@@ -97,6 +109,7 @@ export function useSideChat(session: string) {
   return {
     ...state,
     online,
+    keyed: connection.source === "server" && hasFeature(connection, sideChatKeysFeature),
     open,
     renew: () => take(source.openSideChat(session, id), state.chat?.empty ? undefined : id),
     restore: (chat: string) => take(source.restoreSideChat(chat)),
@@ -115,13 +128,22 @@ export function useSideChat(session: string) {
         if (call === calls.current && latest.current.chat === state.chat) send();
       };
     },
-    async ask(text: string, quotes: QuoteLink[]) {
+    async ask(text: string, quotes: QuoteLink[], key?: string) {
       if (id === undefined) return false;
-      const asked = fail(
-        await (quotes.length && hasFeature(connection, quotePlacesFeature)
-          ? source.askSideChat(id, text, quotes)
-          : source.askSideChat(id, text)),
-      );
+      const links =
+        quotes.length && hasFeature(connection, quotePlacesFeature) ? quotes : undefined;
+      const result = await (key
+        ? source.askSideChat(id, text, links, key)
+        : links
+          ? source.askSideChat(id, text, links)
+          : source.askSideChat(id, text));
+      if (key && !result.ok && mayHaveArrived(result.failure)) {
+        const current = source.getConnection();
+        if (current.source === "server" && current.live && hasFeature(current, sideChatKeysFeature))
+          void draft.checkQuestion(source, session);
+        return;
+      }
+      const asked = fail(result);
       if (asked) setState(({ replaced: _, ...now }) => now);
       return asked;
     },

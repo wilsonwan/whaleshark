@@ -112,6 +112,7 @@ export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
 export const changedQuickRepliesFeature = "changed-quick-replies";
+export const sideChatKeysFeature = "side-chat-keys";
 export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
@@ -190,6 +191,7 @@ export const supportedFeatures: readonly string[] = [
   sideChatsFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
+  sideChatKeysFeature,
   queueEditsFeature,
   queueRevisionsFeature,
   queueActionRevisionsFeature,
@@ -354,6 +356,7 @@ export const androidAppName = "whaleshark-android";
  * alongside a steer. The server sends quickReplies.changed alongside a subscribed timeline.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `side-chat-keys`: it takes a side question once and checks its key when reopening.
  * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
@@ -504,6 +507,7 @@ export const serverFeatures: readonly string[] = [
   sideChatsFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
+  sideChatKeysFeature,
   terminalReadFeature,
   devicesFeature,
   deviceInputFeature,

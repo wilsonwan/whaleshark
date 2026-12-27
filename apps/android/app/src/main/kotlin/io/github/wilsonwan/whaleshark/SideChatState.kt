@@ -7,10 +7,12 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SideChat
 import io.github.wilsonwan.whaleshark.protocol.readSideChatEvent
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.TimelineStore
+import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlinx.coroutines.CoroutineStart
@@ -58,8 +60,10 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     override val reserved
         get() = machine.drafts.reserved(key)
 
-    override var sending by mutableStateOf(false)
-        private set
+    private var submitting by mutableStateOf(false)
+
+    override val sending
+        get() = submitting || machine.drafts.questionId(key) != null
 
     private var open by mutableStateOf(false)
 
@@ -159,7 +163,27 @@ internal class SideChatState(override val machine: MachineSessions, val session:
 
     private suspend fun open(connection: Connected): SideChat? {
         openedAt = machine.clock.markNow()
-        return take { machine.actions.sideChats.open(connection, session) }
+        val drafts = machine.drafts
+        val check = if (submitting) null else drafts.questionId(key)
+        val opened = take { machine.actions.sideChats.open(connection, session, check = check) }
+        if (opened != null && check != null && check == drafts.questionId(key)) {
+            drafts.finishQuestion(key, opened.accepted == true)
+            drafts.saveCurrent(key)
+        }
+        return opened
+    }
+
+    fun recover(connection: Connected) {
+        if (open || submitting || SIDE_CHAT_KEYS !in connection.features) return
+        val drafts = machine.drafts
+        val id = drafts.questionId(key) ?: return
+        launch {
+            val result = machine.actions.sideChats.received(connection, session, id)
+            if (result is SessionResult.Success && id == drafts.questionId(key)) {
+                drafts.finishQuestion(key, result.value)
+                drafts.saveCurrent(key)
+            }
+        }
     }
 
     private fun ready(connection: Connected) {
@@ -203,12 +227,14 @@ internal class SideChatState(override val machine: MachineSessions, val session:
         val connection = machine.connection ?: return false
         val written = draft
         if (sending || reserved || working || !written.sendable) return false
-        sending = true
+        submitting = true
         failure = null
         val drafts = machine.drafts
-        drafts.beginQuestion(key, written)
+        val id = if (SIDE_CHAT_KEYS in connection.features) UUID.randomUUID().toString() else null
+        drafts.beginQuestion(key, written, id)
         launch {
             var accepted = false
+            var uncertain = false
             try {
                 if (!drafts.saveCurrent(key)) {
                     failure = "Could not save the question on this device."
@@ -222,16 +248,21 @@ internal class SideChatState(override val machine: MachineSessions, val session:
                         it.id,
                         written.message,
                         written.excerpts.quoteLinks(),
+                        id,
                     )
                 }
                 accepted = sent is SessionResult.Success
                 if (accepted) forgetReplaced()
-                if (sent is SessionResult.Failure) failure = sent.displayMessage()
+                if (sent is SessionResult.Failure) {
+                    uncertain = id != null && sent.replyLost
+                    if (!uncertain) failure = sent.displayMessage()
+                }
             } finally {
-                drafts.finishQuestion(key, accepted)
-                sending = false
+                if (!uncertain) drafts.finishQuestion(key, accepted)
+                submitting = false
             }
             if (accepted) drafts.saveCurrent(key)
+            if (uncertain) machine.connection?.let { if (open) open(it) else recover(it) }
         }
         return true
     }

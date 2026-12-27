@@ -1,4 +1,5 @@
 import {
+  messageKeySchema,
   pullSourceSchema,
   type PullSource,
   attachmentSchema,
@@ -26,6 +27,7 @@ export type DraftFile = Attachment & { restoredBy?: string; note?: string };
 
 export interface SavedDraft extends SavedMessage {
   returnedOnArchive?: true;
+  question?: { key: string; length: number; count: number };
   evictedPastes?: string[];
   kept?: readonly SavedMessage[];
 }
@@ -200,10 +202,25 @@ export function parseStored(raw: string): SavedDraft | null {
   const evictedPastes = Array.isArray(ids)
     ? ids.filter((id): id is string => typeof id === "string")
     : undefined;
+  const { key, length, count } = record(value?.question) ?? {};
+  const parsed = key && typeof key === "string" ? messageKeySchema.safeParse(key) : undefined;
+  const question =
+    parsed?.success &&
+    typeof length === "number" &&
+    Number.isInteger(length) &&
+    length >= 0 &&
+    length <= draft.text.length &&
+    typeof count === "number" &&
+    Number.isInteger(count) &&
+    count >= 0 &&
+    count <= (draft.excerpts?.length ?? 0)
+      ? { key: parsed.data, length, count }
+      : undefined;
   return {
     ...draft,
     kept,
     evictedPastes,
+    question,
     ...(value?.returnedOnArchive === true && { returnedOnArchive: true }),
   };
 }

@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.protocol.SideChats
 import kotlinx.coroutines.CoroutineDispatcher
@@ -18,19 +19,36 @@ internal constructor(private val client: SessionClient, private val worker: Coro
             else client.call(call(), writeOn = source)
         }
 
-    suspend fun open(source: Connected, session: String, replace: String? = null) =
+    suspend fun open(
+        source: Connected,
+        session: String,
+        replace: String? = null,
+        check: String? = null,
+    ) =
         if (replace != null && REPLACE_SIDE_CHAT !in source.features)
             SessionResult.Failure("Update the server to replace a side chat.")
-        else on(source) { SideChats.open(session, replace) }
+        else
+            on(source) {
+                SideChats.open(session, replace, check.takeIf { SIDE_CHAT_KEYS in source.features })
+            }
+
+    suspend fun received(source: Connected, session: String, key: String) =
+        on(source) { SideChats.received(session, key) }
 
     suspend fun send(
         source: Connected,
         chat: String,
         text: String,
         quotes: List<QuoteLink> = emptyList(),
+        key: String? = null,
     ) =
         on(source) {
-            SideChats.send(chat, text, if (QUOTE_PLACES in source.features) quotes else emptyList())
+            SideChats.send(
+                chat,
+                text,
+                if (QUOTE_PLACES in source.features) quotes else emptyList(),
+                key.takeIf { SIDE_CHAT_KEYS in source.features },
+            )
         }
 
     suspend fun stop(source: Connected, chat: String) = on(source) { SideChats.stop(chat) }

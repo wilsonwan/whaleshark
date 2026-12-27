@@ -3352,6 +3352,10 @@ const sideChatExamples = {
     ],
     result: sideChats.map((chat) => ({ chat })),
   },
+  "sideChats.received": {
+    params: [{ session: sessionId, key: "80bc97bd-fa23-4e55-a004-42237331e603" }],
+    result: [{ accepted: true }, { accepted: false }],
+  },
   "sideChats.send": {
     params: [{ chat: sideChat.id, text: "Which file holds the limits?" }],
     result: [{}],
@@ -7268,6 +7272,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("sessions.search", 8300, sessionsSearch.params),
     ...requests("sideChats.open", 8400, sideChatExamples["sideChats.open"].params),
+    ...requests("sideChats.received", 8405, sideChatExamples["sideChats.received"].params),
     ...requests("sideChats.send", 8410, sideChatExamples["sideChats.send"].params),
     ...requests("sideChats.stop", 8420, ofSideChat),
     ...requests("sideChats.delete", 8430, ofSideChat),
