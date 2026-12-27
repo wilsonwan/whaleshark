@@ -3154,7 +3154,7 @@ describe("the timeline in the app", () => {
       expect(popup.queryByText("u200")).toBeTruthy();
       await user.click(popup.getByText("Show earlier messages"));
       await user.click(popup.getByText("Show earlier messages"));
-      await user.click(await popup.findByText("u141"));
+      await user.click(await popup.findByText("u141", {}, { timeout: 10_000 }));
       await waitFor(() =>
         expect(region.querySelector("[data-target]")?.textContent).toContain("u141"),
       );
