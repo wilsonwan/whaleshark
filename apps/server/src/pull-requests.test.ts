@@ -578,6 +578,7 @@ test("an existing open draft pull request is reused unchanged", async () => {
   gh.answer(none, {
     ...answers,
     [open(branch)]: { json: [match] },
+    [open(branch) + "&base=main"]: { json: [match] },
     [pulls + "/42"]: { json: match },
   });
   await refresh();
@@ -654,7 +655,7 @@ fs.writeFileSync(file,"");
       await expect(publish({ session: other })).rejects.toMatchObject({ code: "git_busy" });
       write(root, hook + ".done");
     }
-    await gh.waitFor(5);
+    await gh.waitFor(4);
     await expect(publish()).rejects.toMatchObject({ code: "git_busy" });
     await handlers["git.stage"]({ target: { session }, all: true }, call);
   } finally {
@@ -699,8 +700,8 @@ test("a timed out create is recovered after a commit and push", async () => {
   write(folder, "new");
   gh.answer(none, { ...answers, [pulls]: { wait: "forever" } });
   const result = publish({ commit });
-  await gh.waitFor(5);
-  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+  await gh.waitFor(4);
+  gh.answer(none, { ...answers, [open() + "&base=main"]: { json: [pull] } });
   clock.advance(30000);
   const prefix = "Committed " + run("rev-parse", "HEAD").slice(0, 7) + " and pushed it. ";
   await expect(result).rejects.toMatchObject({
@@ -710,9 +711,31 @@ test("a timed out create is recovered after a commit and push", async () => {
   await wait();
   expect((await get()).pullRequest).toMatchObject({ linkedBy: "branch", number: 42 });
 });
+test("publish skips an open pull request into another base", async () => {
+  const { gh, answers, publish, wait } = await setup();
+  const release = { ...pull, number: 43, base: { ref: "release" } };
+  gh.answer(none, {
+    ...answers,
+    [open()]: { json: [pull] },
+    [open() + "&base=release"]: { json: [] },
+    [pulls]: { json: release },
+    [pulls + "/43"]: { json: release },
+  });
+  expect(await publish({ base: "release" })).toMatchObject({
+    created: true,
+    pullRequest: { number: 43, base: "release" },
+  });
+  await wait();
+});
 test("a closed match is replaced and each publish refreshes sign-in before changing Git", async () => {
   const { gh, answers, publish, wait } = await setup();
-  gh.answer(none, { ...answers, [closed()]: { json: [{ ...pull, state: "closed" }] } });
+  const release = { ...pull, base: { ref: "release" } };
+  gh.answer(none, {
+    ...answers,
+    [open() + "&base=release"]: { json: [] },
+    [closed()]: { json: [{ ...release, state: "closed" }] },
+    [pulls]: { json: release },
+  });
   const result = await publish({ base: "release" });
   expect(result.created).toBe(true);
   expect(result.pullRequest).not.toHaveProperty("existing");

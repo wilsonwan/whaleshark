@@ -67,6 +67,7 @@ esac
     user: { json: { login: "ada" } },
     "repos/acme/widget": { json: { default_branch: "main" } },
     [open()]: { json: [] },
+    [open() + "&base=main"]: { json: [] },
     [closed()]: { json: [] },
     [pulls]: { json: pull },
     [pulls + "/42"]: { json: pull },

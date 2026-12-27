@@ -83,7 +83,7 @@ type Proposal = Result<"pullRequests.generate">;
 type Reading = Result<"pullRequests.get">;
 type Publish = ParsedParams<"pullRequests.publish">;
 type Destination = Awaited<ReturnType<Forges["forTarget"]>>;
-type Recovery = Pick<Destination, "forge" | "repository"> & { head: string };
+type Recovery = Pick<Destination, "forge" | "repository"> & { head: string; base: string };
 const refreshIntervalMs = 15_000;
 const priority = { turn: 0, client: 1, force: 2, change: 3, push: 4, publish: 5 };
 type Reason = keyof typeof priority;
@@ -544,7 +544,7 @@ export class PullRequests {
       throw new MethodError(errorCode.invalidParams, "Invalid branch.");
     params.tool.checkSecrets(head, base);
     if (head === base) throw new MethodError(errorCode.sameBranch, "The branch is the base.");
-    const match = await forge.findPullRequest(repo, head, request);
+    const match = await forge.findPullRequest(repo, head, request, base);
     request.signal.throwIfAborted();
     const { existing, ...pull } =
       match && (match.state === "open" || match.state === "draft")
@@ -756,7 +756,7 @@ export class PullRequests {
     }
     const { forge, repository, head } = lookup;
     const pull = await forge
-      .findPullRequest(repository, head, request)
+      .findPullRequest(repository, head, request, recovery?.base)
       .finally(() => this.#touch(this.#last, session));
     if (!pull || (recovery && !isOpen(pull))) return undefined;
     const now = clock.now();
@@ -1002,9 +1002,9 @@ export class PullRequests {
         return { forge, repository, head, base, result };
       });
       const { forge, repository, head, base } = git;
-      const match = await forge.findPullRequest(repository, head, step());
+      const match = await forge.findPullRequest(repository, head, step(), base);
       const reuse = match && (match.state === "open" || match.state === "draft");
-      if (!reuse) recovery = { forge, repository, head };
+      if (!reuse) recovery = { forge, repository, head, base };
       const { existing, ...pull } = reuse
         ? { ...match, existing: true }
         : await forge.createPullRequest(repository, { head, base, title, body, draft }, step());
