@@ -107,6 +107,7 @@ describe("client connection", () => {
           "forge-confirmation",
           "forge-issue-version",
           "github-revert",
+          "forge-check-run",
           "forge-since-look",
           "saved-settings",
           "kept-filters",

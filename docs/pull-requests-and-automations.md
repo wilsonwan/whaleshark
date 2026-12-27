@@ -49,6 +49,9 @@ again and make your change on the latest issue.
 If the phone cannot check review requests, it keeps the ones it knows about and stops showing
 **Ready to merge** in the list. Pull down to try again.
 
+If your branch tracks the original repository and you push to your fork, your reviews and comments
+go to the original pull request. Rerunning a failed check there also uses the original repository.
+
 When pull requests build on each other, the page shows them in order, and you can press one to open it.
 The **Merge** button says which branch your changes go into and which pull request you are waiting for.
 

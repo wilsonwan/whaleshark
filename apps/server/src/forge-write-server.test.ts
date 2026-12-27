@@ -62,6 +62,52 @@ test("stale issue replacements stop before writing", async () => {
   expect(changes(gh)).toEqual([]);
 });
 
+function fork(run: ReturnType<typeof prepare>["run"]) {
+  run("remote", "add", "upstream", "git@github.com:acme/widget.git");
+  run("config", "branch.topic.remote", "upstream");
+  run("remote", "set-url", "origin", "git@github.com:bay/widget.git");
+  run("config", "remote.pushDefault", "origin");
+}
+
+test.each(["fork", "alias", "missing", "removed", "upstream alias"])(
+  "only pull requests can receive comments on the tracked parent (push remote: %s)",
+  async (push) => {
+    const { gh, run, client, params, server } = await setup();
+    fork(run);
+    if (push === "alias")
+      run("remote", "set-url", "--push", "origin", "git@github-work:bay/widget.git");
+    if (push === "missing") run("config", "remote.pushDefault", "missing");
+    if (push === "removed" || push === "upstream alias") {
+      run("remote", "remove", "origin");
+      run("config", "remote.pushDefault", push === "removed" ? "origin" : "upstream");
+      if (push === "upstream alias")
+        run("remote", "set-url", "--push", "upstream", "git@github-work:bay/widget.git");
+    }
+    const send = () => client.call("forge.addComment", { ...params, body: hostile });
+    gh.answer({}, { ...answers, [item]: { json: { ...issue, pull_request: {} } } });
+    await send();
+    expect(changes(gh)).toHaveLength(1);
+    gh.answer({}, answers);
+    expect((await refusal(send())).code).toBe("forge_conflict");
+    expect(changes(gh)).toHaveLength(1);
+    await stop(server);
+  },
+);
+
+test("rerunning a pull request check follows the parent while ordinary runs use the fork", async () => {
+  const { gh, run, client, destination, server } = await setup();
+  fork(run);
+  const rerun = { ...destination, run: "97", failedOnly: true };
+  expect((await refusal(client.call("forge.rerunRun", rerun))).code).toBe("forge_conflict");
+  const check = { ...rerun, pullRequest: 42 };
+  await client.call("forge.rerunRun", check);
+  expect(changes(gh).map((change) => change.endpoint)).toEqual([runPath + "/rerun-failed-jobs"]);
+  gh.answer({}, { ...answers, ...detail });
+  const lookup = { target: destination.target, run: "97", pullRequest: 42 };
+  expect((await client.call("forge.run", lookup)).repository).toEqual(repository);
+  await stop(server);
+});
+
 test("a second client can approve the shown fork run of a session only while its head is current", async () => {
   const { gh, peer, destination, server } = await setup();
   const session = await startSession(peer, "fake", destination.target.project);

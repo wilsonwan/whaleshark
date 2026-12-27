@@ -171,6 +171,25 @@ test.each(Object.keys(requests) as (Read | Write)[])(
   },
 );
 
+test("only servers that support check reruns get the pull request number", async () => {
+  for (const supported of [true, false]) {
+    const fake = fakeServer(connectedState(1));
+    const source = createForgeServerSource(
+      fake.server,
+      project,
+      (feature) => supported && feature === "forge-check-run",
+    );
+    const pending = source.rerunRun({ ...requests.rerunRun, pullRequest: 100 });
+    expect(fake.requests[0]!.params).toEqual({
+      ...requests.rerunRun,
+      target,
+      ...(supported && { pullRequest: 100 }),
+    });
+    fake.replyTo("forge.rerunRun", { outcome: "failure", reason: "timeout" });
+    await pending;
+  }
+});
+
 test("only a connection with file comparisons offers a previous look", async () => {
   const blob = "d".repeat(40);
   const fake = fakeServer(connectedState(1));

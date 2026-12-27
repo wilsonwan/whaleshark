@@ -258,6 +258,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         NEW_FOLDER,
         "review-requests",
         "pull-chains",
+        "forge-check-run",
         "forge-since-look",
         "forge-comment-kind",
         "forge-start-remote",

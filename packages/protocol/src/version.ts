@@ -74,6 +74,7 @@ export const agentUpdatesFeature = "agent-updates";
 export const customAcpFeature = "custom-acp";
 export const cancelUploadFeature = "cancel-upload";
 
+export const forgeCheckRunFeature = "forge-check-run";
 export const forgeSinceLookFeature = "forge-since-look";
 export const cliConversationsFeature = "cli-conversations";
 export const resetIdFeature = "reset-id";
@@ -149,6 +150,7 @@ export const supportedFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
   keptFiltersFeature,
@@ -286,6 +288,7 @@ export const androidAppName = "whaleshark-android";
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
+ * `forge-check-run`: run reads and reruns can follow the repository of a pull request.
  * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
  * `forge-comment-kind`: comment reads can select the issue or pull request repository.
  * `forge-start-remote`: a pull request start can ask for the fetch remote of its repository.
@@ -451,6 +454,7 @@ export const serverFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
   keptFiltersFeature,

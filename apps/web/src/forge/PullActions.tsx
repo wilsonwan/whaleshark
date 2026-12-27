@@ -583,7 +583,8 @@ export function PullActions({
           rerunFailed: (run) =>
             send({
               success: "Rerun request accepted.",
-              send: () => forge.rerunRun({ ...checks, run, failedOnly: true }),
+              send: () =>
+                forge.rerunRun({ ...checks, run, failedOnly: true, pullRequest: p.number }),
             }),
         }}
       >

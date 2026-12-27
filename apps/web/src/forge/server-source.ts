@@ -1,5 +1,6 @@
 import {
   forgeStartRemoteFeature,
+  forgeCheckRunFeature,
   forgeRevertFeature,
   forgeSinceLookFeature,
   methods,
@@ -64,7 +65,16 @@ export function createForgeServerSource(
     setMilestone: (p) => request("forge.setMilestone", { ...p, target }, true),
     addSubIssue: (p) => request("forge.addSubIssue", { ...p, target }, true),
     removeSubIssue: (p) => request("forge.removeSubIssue", { ...p, target }, true),
-    rerunRun: (p) => request("forge.rerunRun", { ...p, target }, true),
+    rerunRun: ({ pullRequest, ...p }) =>
+      request(
+        "forge.rerunRun",
+        {
+          ...p,
+          target,
+          ...(pullRequest && announces(forgeCheckRunFeature) ? { pullRequest } : {}),
+        },
+        true,
+      ),
     approveRun: (p) => request("forge.approveRun", { ...p, target }, true),
     cancelRun: (p) => request("forge.cancelRun", { ...p, target }, true),
     account: (p) => request("forge.account", { ...p, forge: "github" }),

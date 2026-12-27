@@ -210,8 +210,16 @@ describe("item detail", () => {
     const log = vi.spyOn(forge, "log");
     const files = vi.spyOn(forge, "changedFiles");
     await open();
-    return { runId, job, run, log, files };
+    return { runId, job, run, log, files, forge };
   }
+  test("rerunning failed checks identifies the open pull request", async () => {
+    const { forge, runId } = await failedChecks();
+    const rerun = vi.spyOn(forge, "rerunRun");
+    await click(button(/Rerun failed jobs of build/));
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ run: runId, failedOnly: true, pullRequest: 100 }),
+    );
+  });
   test("a held check opens its run without offering fixes or reading a log", async () => {
     const { run, log, runId } = await failedChecks(true);
     expect(content()).toContain("Waits for your yes");

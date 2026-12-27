@@ -261,11 +261,12 @@ data class ForgeDestination(
             put("child", child)
         }
 
-    fun rerun(run: String, failedOnly: Boolean) =
+    fun rerun(run: String, failedOnly: Boolean, pullRequest: Int? = null) =
         call(ForgeWrites.rerunRun) {
             require(forgeReadId(run))
             put("run", run)
             put("failedOnly", failedOnly)
+            if (pullRequest != null) optionalNumber("pullRequest", pullRequest)
         }
 
     fun approveRun(run: String, headCommit: String) =

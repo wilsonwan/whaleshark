@@ -1,7 +1,14 @@
 import { errorCode, type ParsedParams } from "@whaleshark/protocol";
-import type { Forge, Forges, ForgeWriteRequest, ForgeRequest } from "./forge.ts";
+import {
+  unavailableRemote,
+  type Forge,
+  type Forges,
+  type ForgeWriteRequest,
+  type ForgeRequest,
+} from "./forge.ts";
 import {
   resolveForge,
+  matchesRepository,
   checkDestination,
   checkoutOf,
   changedDestination,
@@ -50,7 +57,7 @@ export async function toolDestination(forges: Forges, session: string, signal: A
   };
 }
 
-export function writeResolver(forges: Forges) {
+export function writeResolver(forges: Forges, source?: "pullRequest" | "comment") {
   return async function resolve({
     target,
     repository,
@@ -62,15 +69,28 @@ export function writeResolver(forges: Forges) {
   >) {
     const request = forges.request();
     if (tool) request.signal = AbortSignal.any([request.signal, tool.signal]);
+    const write: ForgeWriteRequest = Object.assign(request, { login });
     const verifyCheckout = async () => {
-      const resolved = await resolveForge(forges, target, request);
+      const comment = !tool && source === "comment";
+      let resolved = await resolveForge(
+        forges,
+        target,
+        request,
+        !tool && source === "pullRequest" ? "pullRequest" : undefined,
+      ).catch((error: unknown) => {
+        if (comment && unavailableRemote(error)) return undefined;
+        throw error;
+      });
+      if (!resolved || (comment && !matchesRepository(resolved, repository))) {
+        resolved = await resolveForge(forges, target, request, "pullRequest");
+        write.pullRequestOnly = true;
+      }
       await checkDestination(resolved, repository, tool?.checkout);
       request.signal.throwIfAborted();
       tool?.checkSecrets(repository, login, tool.expectedBase);
       return resolved;
     };
     const resolved = await verifyCheckout();
-    const write = Object.assign(request, { login });
     const verify = () => checkLogin(resolved.forge, write);
     await verify();
     if (tool) {
@@ -93,6 +113,8 @@ export function writeResolver(forges: Forges) {
 
 export function forgeWrites(forges: Forges) {
   const resolve = writeResolver(forges);
+  const resolvePull = writeResolver(forges, "pullRequest");
+  const resolveComment = writeResolver(forges, "comment");
   return {
     "forge.createIssue": async (
       params: ParsedParams<"forge.createIssue"> & { tool?: ToolWrite },
@@ -128,7 +150,7 @@ export function forgeWrites(forges: Forges) {
       return { issue: await forge.setIssueState(repo, number, fields, request) };
     },
     "forge.addComment": async (params: ParsedParams<"forge.addComment"> & { tool?: ToolWrite }) => {
-      const { forge, repo, request } = await resolve(params);
+      const { forge, repo, request } = await resolveComment(params);
       return { comment: await forge.addComment(repo, params.number, params.body, request) };
     },
     "forge.setLabels": async (params: ParsedParams<"forge.setLabels"> & { tool?: ToolWrite }) => {
@@ -160,7 +182,7 @@ export function forgeWrites(forges: Forges) {
       return { subIssues: await forge.removeSubIssue(repo, params.number, params.child, request) };
     },
     "forge.rerunRun": async (params: ParsedParams<"forge.rerunRun"> & { tool?: ToolWrite }) => {
-      const { forge, repo, request } = await resolve(params);
+      const { forge, repo, request } = await (params.pullRequest ? resolvePull : resolve)(params);
       return {
         run: await forge.rerunRun(repo, params.run, { failedOnly: params.failedOnly }, request),
       };
