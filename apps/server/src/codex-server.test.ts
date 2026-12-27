@@ -1411,6 +1411,22 @@ describe("Codex requests", () => {
 describe("a fresh Codex", () => {
   useSessionServers();
 
+  test("Codex treats skills in a handover as quoted history", async () => {
+    await start("every-agent");
+    const client = await connect();
+    const session = await startSession(client, "opencode", await addProject(client));
+    const history = "Please use /changed and /example for this change.";
+    expect(await turn(client, session, history)).toBe("done");
+    await client.client.call("sessions.switchAgent", { session, agent: codexId });
+
+    expect(await turn(client, session, "Continue")).toBe("done");
+    expect(lastAgentText(await timeline(client, session))).toBe(closingText);
+    expect(await turn(client, session, "Go on")).toBe("done");
+    expect(
+      sentRequests(session).findLast(({ method }) => method === "turn/start")?.params,
+    ).toMatchObject({ input: [{ type: "text", text: "Go on" }] });
+  });
+
   async function fresh() {
     await start("codex");
     const client = await connect();

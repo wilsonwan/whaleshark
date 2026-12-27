@@ -208,6 +208,17 @@ describe("skill inputs", () => {
     expect(skills([]).commands).toEqual([]);
     expect(() => readSkills({ data: [] }, "here", plainText, () => {})).toThrow();
   });
+  test("only the new message can call a skill", async () => {
+    const { paths } = skills([skill]);
+    const context = "Earlier: use /review here.\n\n";
+    expect(await codexInput("Continue", [], paths, hearing, context)).toEqual([
+      { type: "text", text: context + "Continue", text_elements: [] },
+    ]);
+    expect(await codexInput("/review", [], paths, hearing, context)).toEqual([
+      { type: "text", text: context + "$review", text_elements: [] },
+      { type: "skill", name: "review", path: skill.path },
+    ]);
+  });
   test("a skill is called wherever a word can start, once, and a mention survives", async () => {
     const { paths } = skills([skill]);
     expect(await codexInput("/review  @file", [], paths, hearing)).toEqual([

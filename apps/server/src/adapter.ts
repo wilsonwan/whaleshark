@@ -366,9 +366,14 @@ export interface AdapterSession {
    * Starts a turn with the user's text and the message's attachments, in the order sent. The
    * server calls it only when it runs no turn, though the agent may have begun one of its own at
    * that moment, which the adapter then makes part of this turn. It calls it with attachments only of the kinds the adapter's
-   * capabilities have.
+   * capabilities have. For both startTurn and steer, messageStart is the string index after any
+   * context prepended by the server. It defaults to zero.
    */
-  startTurn(text: string, attachments: readonly AdapterAttachment[]): void | Promise<void>;
+  startTurn(
+    text: string,
+    attachments: readonly AdapterAttachment[],
+    messageStart?: number,
+  ): void | Promise<void>;
   /**
    * Starts a turn that compacts the conversation, reported as a `compaction` item. The server
    * calls it only for an adapter whose capabilities have `compact`, only when no turn runs.
@@ -397,7 +402,12 @@ export interface AdapterSession {
    * per key. It never throws. A turn whose adapter declares `steer` ends normally only once the
    * agent has finished with every message handed to it in the turn.
    */
-  steer(key: string, text: string, attachments: readonly AdapterAttachment[]): void;
+  steer(
+    key: string,
+    text: string,
+    attachments: readonly AdapterAttachment[],
+    messageStart?: number,
+  ): void;
   /**
    * Hands a person's answer to a request the adapter reported, by its key, to the agent. The
    * server calls it at most once per request, only while the request is open, and only after the

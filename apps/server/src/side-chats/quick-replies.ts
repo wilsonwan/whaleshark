@@ -214,10 +214,11 @@ export class QuickReplies {
         live.reply = { ...live.reply, text: clean.text };
         this.#publish(live.reply);
       };
+      const text = questions.map((q) => q.text).join("\n\n");
       const prompt = [
         "You are a tool-free copy of the working agent's conversation. The following messages were already passed on to the working agent. Answer them together in at most three short sentences in the person's language, using only what is known. Never promise work. For a request, say it was passed on. If you don't know, say the working agent will answer.",
         "Current plan step, running tool and last words shown: " + JSON.stringify(progress()),
-        ...questions.map((q) => q.text),
+        text,
       ].join("\n\n");
       opening = true;
       try {
@@ -243,6 +244,7 @@ export class QuickReplies {
       await agent.startTurn(
         prompt,
         questions.flatMap((q) => q.files),
+        prompt.length - text.length,
       );
     };
     this.#track(run().catch(() => live.finish()));

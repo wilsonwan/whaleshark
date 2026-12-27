@@ -72,6 +72,7 @@ export async function codexInput(
   attachments: readonly AdapterAttachment[],
   paths: ReadonlyMap<string, string>,
   model: { images: boolean | undefined; audio: boolean } | undefined,
+  context = "",
 ): Promise<Fields[]> {
   const called = new Map<string, string>();
   const named = text.replace(skillWords, (written, name: string) => {
@@ -80,7 +81,7 @@ export async function codexInput(
     called.set(name, path);
     return "$" + name;
   });
-  const lines = [named];
+  const lines = [context + named];
   const blocks: Fields[] = [];
   for (const attachment of attachments) {
     if (attachment.kind === "image" && model?.images === false)

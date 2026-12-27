@@ -5,6 +5,7 @@ import { CodexAnswerError, isFields, type Fields } from "./codex-rpc.ts";
 
 interface Message {
   key: string;
+  context: string;
   text: string;
   attachments: readonly AdapterAttachment[];
 }
@@ -32,10 +33,10 @@ export class CodexSteers {
     this.#sink = sink;
   }
 
-  add(key: string, text: string, attachments: readonly AdapterAttachment[]): void {
+  add(key: string, text: string, attachments: readonly AdapterAttachment[], context = ""): void {
     if (this.#stopped || this.#ending || this.#waiting.length + this.#sent.size >= maxSessionQueue)
       return;
-    this.#waiting.push({ key, text, attachments });
+    this.#waiting.push({ key, text, attachments, context });
     this.#next();
   }
 

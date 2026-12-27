@@ -143,6 +143,7 @@ export const fullAccessOnly: readonly OfferedMode[] = [
 export interface Opened {
   options: AdapterOpenOptions;
   turns: string[];
+  messageStarts: number[];
   turnAttachments: (readonly AdapterAttachment[])[];
   interrupts: number;
   answers: { key: string; answer: Answer }[];
@@ -257,6 +258,7 @@ export function testAdapter(
       const record: Opened = {
         options,
         turns: [],
+        messageStarts: [],
         turnAttachments: [],
         interrupts: 0,
         answers: [],
@@ -271,9 +273,10 @@ export function testAdapter(
       return {
         canResume: manual.canResume,
         ...(manual.replaces && { replacesProcessOnModeChange: true as const }),
-        startTurn(text, attachments) {
+        startTurn(text, attachments, messageStart = 0) {
           if (failures.turn) throw failures.turn;
           record.turns.push(text);
+          record.messageStarts.push(messageStart);
           record.turnAttachments.push(attachments);
           return failures.holdTurn;
         },

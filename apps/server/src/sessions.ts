@@ -5268,7 +5268,7 @@ export class Sessions implements ToolSessions {
         const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(prompt, this.#handed(attachments)),
+          taker.startTurn(prompt, this.#handed(attachments), prompt.length - input.text.length),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
@@ -6960,7 +6960,8 @@ export class Sessions implements ToolSessions {
           ? this.#options.quickReplies?.()
           : undefined;
       const files = this.#handed(attachments);
-      turn.startedIn.steer(id, quick ? quickNote + prompt : prompt, files);
+      const sent = quick ? quickNote + prompt : prompt;
+      turn.startedIn.steer(id, sent, files, sent.length - text.length);
       if (quick && canReply())
         quick.ask(session, {
           message: id,
