@@ -34,6 +34,7 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+  On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
   sending. To include the file, attach it again.
   On the desktop, drop files on a session in the sidebar to open it with the files in the message box.

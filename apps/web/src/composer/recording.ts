@@ -8,7 +8,7 @@ import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
 import { decodeWav, durationOf, encodeWav, levelsOf } from "../dictation/wav";
 import { type SessionSource, newKey, appFailures } from "../sessions";
-import { attachmentLimit } from "./attachments";
+import { attachmentLimit, withUploadSlot } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
 import { boxInFront, startInBox } from "./ongoing";
@@ -28,7 +28,10 @@ async function upload(
   clip: Clip,
 ) {
   const machine = machineOf(source.getConnection());
-  const outcome = await source.uploadRecording(recordingName, clip.wav, chip.controller.signal);
+  const { signal } = chip.controller;
+  const outcome = await withUploadSlot(source, signal, () =>
+    source.uploadRecording(recordingName, clip.wav, signal),
+  );
   if (chip.controller.signal.aborted) return false;
   if (!outcome.ok || machineOf(source.getConnection()) !== machine) {
     const message = outcome.ok ? appFailures.connection_lost : outcome.failure.message;

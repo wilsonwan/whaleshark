@@ -1,16 +1,24 @@
 import type { PastedText } from "./paste";
 import { begin } from "../update/current";
 import {
+  type Attachment,
   maxAttachmentNameLength,
+  maxConnectionUploads,
   maxDataBytes,
   maxFileBytes,
   maxImageBytes,
   maxMessageAttachmentBytes,
   maxMessageAttachments,
 } from "@whaleshark/protocol";
-import { type AgentCapabilities, type SessionSource, appFailures } from "../sessions";
+import {
+  type AgentCapabilities,
+  type SessionSource,
+  type Outcome,
+  appFailures,
+  failed,
+} from "../sessions";
 import { cut } from "../ui/cut";
-import { machineOf, usableChips, type Chip, type Draft, type FileInfo } from "./drafts";
+import { usableChips, type Chip, type Draft, type FileInfo } from "./drafts";
 
 export function sizeText(bytes: number) {
   if (bytes < 1024) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
@@ -65,6 +73,65 @@ function refusal(all: readonly Chip[], file: FileInfo, capabilities: AgentCapabi
   return null;
 }
 
+interface UploadQueue {
+  connection: string;
+  active: number;
+  waiting: Set<() => void>;
+}
+
+const queues = new WeakMap<SessionSource, UploadQueue>();
+
+function connectionOf(source: SessionSource) {
+  const status = source.getConnection();
+  if (status.source === "sample") return "sample";
+  const { state } = status;
+  return state.state === "connected" ? `${state.machine}:${state.connection}` : "";
+}
+
+export async function withUploadSlot(
+  source: SessionSource,
+  signal: AbortSignal,
+  run: () => Promise<Outcome<Attachment>>,
+): Promise<Outcome<Attachment>> {
+  const connection = connectionOf(source);
+  let queue = queues.get(source);
+  if (!queue || queue.connection !== connection) {
+    queue = { connection, active: 0, waiting: new Set() };
+    queues.set(source, queue);
+  }
+  if (signal.aborted) return failed(appFailures.connection_lost);
+  if (queue.active >= maxConnectionUploads) {
+    const { waiting } = queue;
+    const acquired = await new Promise<boolean>((resolve) => {
+      const finish = (ready: boolean) => {
+        waiting.delete(wake);
+        signal.removeEventListener("abort", cancel);
+        unsubscribe();
+        resolve(ready);
+      };
+      const cancel = () => finish(false);
+      const wake = () => finish(true);
+      const unsubscribe = source.subscribeConnection(() => {
+        if (connectionOf(source) !== connection) cancel();
+      });
+      waiting.add(wake);
+      signal.addEventListener("abort", cancel);
+    });
+    if (!acquired) return failed(appFailures.connection_lost);
+  } else {
+    queue.active++;
+  }
+  try {
+    if (signal.aborted || connectionOf(source) !== connection)
+      return failed(appFailures.connection_lost);
+    return await run();
+  } finally {
+    const next = queue.waiting.values().next().value;
+    if (next) next();
+    else queue.active--;
+  }
+}
+
 async function upload(
   source: SessionSource,
   draft: Draft,
@@ -75,21 +142,23 @@ async function upload(
     controller: { signal },
     file: info,
   } = chip;
-  const machine = machineOf(source.getConnection());
-  const fail = (message: string) => draft.finish(chip, { state: "failed", file: info, message });
-  let bytes: Uint8Array | File;
-  try {
-    bytes = file.size > maxDataBytes ? file : new Uint8Array(await file.arrayBuffer());
-  } catch {
-    fail("The file could not be read. Attach it again.");
-    return;
-  }
+  const connection = connectionOf(source);
+  const outcome = await withUploadSlot(source, signal, async () => {
+    let bytes: Uint8Array | File;
+    try {
+      bytes = file.size > maxDataBytes ? file : new Uint8Array(await file.arrayBuffer());
+    } catch {
+      return failed("The file could not be read. Attach it again.");
+    }
+    if (signal.aborted || connectionOf(source) !== connection)
+      return failed(appFailures.connection_lost);
+    if ("byteLength" in bytes && bytes.byteLength !== info.size)
+      return failed("The file changed while it was being read.");
+    return source.upload(info.name, bytes, signal);
+  });
   if (signal.aborted) return;
-  if (machineOf(source.getConnection()) !== machine) return fail(appFailures.connection_lost);
-  if ("byteLength" in bytes && bytes.byteLength !== info.size)
-    return fail("The file changed while it was being read.");
-  const outcome = await source.upload(info.name, bytes, signal);
-  if (!outcome.ok) return fail(outcome.failure.message);
+  if (!outcome.ok)
+    return draft.finish(chip, { state: "failed", file: info, message: outcome.failure.message });
   draft.finish(chip, {
     state: "ready",
     file: info.note ? { ...outcome.value, note: info.note } : outcome.value,
