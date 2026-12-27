@@ -976,6 +976,34 @@ test.each([carriedServer.version, "1.0.0"])(
   },
 );
 
+test.each([false, true])(
+  "a stopped server with its unit can be repaired after an interrupted install (reopened=%s)",
+  async (reopened) => {
+    const report = {
+      ...available,
+      current: carriedServer.version,
+      system: { ...system, tools: [...system.tools], service: true, linger: "yes" as const },
+    };
+    const install = vi.fn<DesktopSetup["install"]>().mockResolvedValue({ ok: true });
+    const { user } = remoteSetup(
+      report,
+      { state: "not-running", connectedBefore: false },
+      {
+        install,
+        jobs: async () =>
+          reopened ? [] : [{ machine: forgeId, step: "install", installing: true }],
+        resume: async () => ({ ok: false, message: "Start failed", report }),
+      },
+    );
+    await screen.findByText(`Installed server ${report.current}`);
+    expect(install).not.toHaveBeenCalled();
+    expect(screen.queryByText(upToDate)).toBeNull();
+    expect(screen.getByText(/Repair replaces the service/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Repair" }));
+    expect(install).toHaveBeenCalledExactlyOnceWith(forgeId, "replace");
+  },
+);
+
 test("only the exact release can restore a missing target", () => {
   const report = {
     ...available,

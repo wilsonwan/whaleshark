@@ -139,6 +139,18 @@ test.each<[Partial<Facts>, string]>([
     reason,
   );
 });
+test("a stopped Linux service can be repaired locally or with confirmation over SSH", () => {
+  const info = remoteReport("box", { ...read(), current: version }, release);
+  const state = { state: "not-running", socket: "", machine: id, connectedBefore: false } as const;
+  expect(() => checkChange(info, state, false)).toThrow();
+  expect(() => checkChange(info, state, false, true)).not.toThrow();
+  const local = { ...state, machine: "local" };
+  expect(() => checkChange(info, local, false)).not.toThrow();
+  expect(() =>
+    checkChange(info, { ...local, state: "not-installed", reason: "missing" }, false),
+  ).not.toThrow();
+});
+
 test.each(["arm64", "aarch64", "x86_64"])("select the release for %s", (arch) => {
   const info = remoteReport("box", { ...read(), arch, fetch: "none", tools: [] }, release);
   expect(info.unsupported).toBeUndefined();
