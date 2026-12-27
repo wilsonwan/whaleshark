@@ -16,11 +16,12 @@ class AgentSheetTest : ConversationFixture() {
 
     private fun star(name: String) = compose.onNodeWithContentDescription("Star $name")
 
-    private fun favorite(agent: String, model: String) = buildJsonObject {
-        put("agent", agent)
-        put("model", model)
-        put("name", "Name $model")
-    }
+    private fun favorite(agent: String, model: String, name: String = "Name $model") =
+        buildJsonObject {
+            put("agent", agent)
+            put("model", model)
+            put("name", name)
+        }
 
     private fun FakeMachine.twoAgents() {
         agents = catalogue(capable("fake", "models"), capable("other", "models"))
@@ -45,7 +46,7 @@ class AgentSheetTest : ConversationFixture() {
         val fake =
             open(0) {
                 twoAgents()
-                favorites(favorite("other", "o"))
+                favorites(favorite("other", "o"), favorite("fake", "c", "Old name"))
                 change(conversation())
                 drop()
                 connect()
@@ -65,6 +66,7 @@ class AgentSheetTest : ConversationFixture() {
         settle()
         tag("starred-other-o").assertExists()
         tag("starred-fake-a").assertIsSelected()
+        star("Name c").assertIsOn()
         star("Name o").performClick()
         settle()
         assertEquals(removeFavorite("other", "o").params, fake.params("favorites.remove").single())

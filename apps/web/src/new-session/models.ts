@@ -136,15 +136,18 @@ export function useModelList(
   return { list, reload };
 }
 
-/** The model lists of several agents, read again each time they become wanted. */
-export function useModelLists(
-  source: SessionSource,
-  agents: readonly string[],
-  wanted: boolean,
-): (agent: string) => ModelList {
+export function useModelLists(source: SessionSource): (agent: string) => ModelList {
   const store = storeOf(source);
   const read = () => store.version;
   useSyncExternalStore(store.subscribe, read, read);
+  return (agent) => store.lists.get(agent) ?? loading;
+}
+
+export function useRefreshModelLists(
+  source: SessionSource,
+  agents: readonly string[],
+  wanted: boolean,
+) {
   const ask = useEffectEvent(() => {
     for (const agent of agents) void listModels(source, agent, "recent");
   });
@@ -152,5 +155,4 @@ export function useModelLists(
   useEffect(() => {
     if (wanted) ask();
   }, [source, names, wanted]);
-  return (agent) => store.lists.get(agent) ?? loading;
 }
