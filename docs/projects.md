@@ -37,8 +37,9 @@ Beside the chat you see the goal and how many parts are done. In a small window 
 press **Overview** above the chat. On the phone the button also shows how many things need you.
 
 - **Now**: what needs you, what is being worked on, and what comes next. You can answer the
-  permissions and questions of all its sessions here. Press a part to open its session. You can write
-  there too, and **Go back** leads to the project.
+  permissions and questions of all its sessions here. Press a part to open the session working
+  on it. If none is working, you open the newest session for that part. You can write there too,
+  and **Go back** leads to the project.
 - **Decisions**: what the coordinator decided without you. Those that you may see differently come
   first, with how to undo them. **Change** starts a message about it to the coordinator.
 - **Done**: the finished parts and their pull requests.
@@ -51,6 +52,9 @@ The sessions of a project stand only inside it, not among your own sessions. Sea
 A project that needs you has an amber mark in the sidebar. You get a notice only when work stands
 still because of you, or when the goal is reached. While something waits for you, the coordinator goes
 on with the other parts.
+
+The coordinator can remove a part from the plan only after its sessions stop. You can still read
+those sessions, but you cannot restart them.
 
 The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
 than you allowed.
