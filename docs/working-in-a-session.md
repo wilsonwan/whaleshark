@@ -242,6 +242,9 @@ It goes away when you write or leave the session.
   You can send once you have the right number. A written answer counts as one choice.
   If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
+  On the web and desktop, you can answer different questions in two windows on the same device.
+  After you reopen the app, both answers are there. If you answer on another device, your unsent writing and
+  files go into the message box when you reconnect.
   **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
 

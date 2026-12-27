@@ -597,8 +597,7 @@ describe("a question", () => {
     },
   );
 
-  function answerWindow() {
-    const { id, questions } = questionRequest();
+  function answerWindow({ id, questions } = questionRequest()) {
     const box = new Draft();
     const answer = new Answering(
       "cellar",
@@ -614,6 +613,164 @@ describe("a question", () => {
     const upload = () => field.update({ chips: [{ state: "ready", file, since: Date.now() }] });
     return { answer, field, box, upload };
   }
+
+  test("different questions edited in two windows survive reopening", () => {
+    const first = answerWindow();
+    const second = answerWindow();
+    first.field.update({ text: "Here" });
+    second.answer.choose(questionRequest().questions[1]!, 1, [0]);
+    expect(answerWindow().field.read().text).toBe("Here");
+    first.field.update({ text: "Here too" });
+    const reopened = answerWindow();
+    expect(reopened.field.read().text).toBe("Here too");
+    expect(reopened.answer.read().chosen[1]).toEqual([0]);
+  });
+
+  test("clearing different questions in two windows leaves no saved answer", () => {
+    const first = answerWindow();
+    const question = questionRequest().questions[1]!;
+    first.field.update({ text: "Here" });
+    first.answer.choose(question, 1, [0]);
+    const second = answerWindow();
+    first.field.update({ text: "" });
+    second.answer.choose(question, 1, []);
+    expect(answerWindow().answer.read().chosen).toEqual([]);
+  });
+
+  test("clearing text beside a file survives a change to another question", () => {
+    const first = answerWindow();
+    first.field.update({ text: "Here" });
+    first.upload();
+    answerWindow().answer.choose(questionRequest().questions[1]!, 1, [0]);
+    first.field.update({ text: "" });
+    expect(first.field.read().text).toBe("");
+    expect(answerWindow().field.read().text).toBe("");
+    first.field.remove(first.field.read().chips[0]!);
+    expect(answerWindow().field.read().text).toBe("");
+  });
+
+  function failedSave(request = questionRequest()) {
+    const first = answerWindow(request);
+    const { field } = first;
+    field.update({ text: "Here" });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    field.update({ text: "Here too" });
+    expect(answerWindow(request).field.read().text).toBe("Here");
+    return first;
+  }
+
+  test("a failed save keeps the latest writing when the question closes", () => {
+    const { answer, box } = failedSave();
+    answer.close();
+    expect(box.read().text).toBe("Here too");
+  });
+
+  test("a failed save keeps the latest writing when another window changes a choice", () => {
+    const request = questionRequest();
+    const question = request.questions[1]!;
+    const later = { ...question, text: "Which checks next?" };
+    request.questions.push(later);
+    const { field, answer } = failedSave(request);
+    answerWindow(request).answer.choose(question, 1, [0]);
+    answer.choose(later, 2, [1]);
+    expect(field.read().text).toBe("Here too");
+    const reopened = answerWindow(request);
+    expect(reopened.field.read().text).toBe("Here too");
+    expect(reopened.answer.read().chosen).toEqual([[], [0], [1]]);
+  });
+
+  test("a failed save keeps an upload when another window changes a choice", () => {
+    const first = answerWindow();
+    vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+      throw new DOMException("Storage full", "QuotaExceededError");
+    });
+    first.upload();
+    answerWindow().answer.choose(questionRequest().questions[1]!, 1, [0]);
+    first.field.update({ text: "Here" });
+    expect(answerWindow().field.read().chips).toMatchObject([{ file: { id: "plan" } }]);
+  });
+
+  test("a radio choice replaces newer writing and the visible file together", () => {
+    const first = answerWindow();
+    first.field.update({ text: "First" });
+    first.upload();
+    answerWindow().field.update({ text: "Newer" });
+    first.answer.choose(questionRequest().questions[0]!, 0, [0]);
+    expect(first.field.read()).toMatchObject({ text: "", chips: [] });
+    const reopened = answerWindow();
+    expect(reopened.field.read()).toMatchObject({ text: "", chips: [] });
+    expect(reopened.answer.read().chosen[0]).toEqual([0]);
+  });
+
+  function closedPage({ source, attachment }: ReturnType<typeof withFiles>, sent: boolean) {
+    const attachments = sent ? [attachment] : [];
+    const { id, ...details } = questionRequest();
+    return vi.spyOn(source, "fetchTimeline").mockImplementation(async (_, before) => {
+      if (before !== 2) return { items: [], hasOlder: false };
+      return {
+        items: [
+          {
+            id,
+            kind: "request",
+            request: id,
+            details,
+            time: T0,
+            seq: 1,
+            rev: 2,
+            outcome: "answered",
+            answers: [
+              { chosen: [], written: "Phone", attachments },
+              { chosen: ["Tests"], written: null },
+            ],
+          },
+        ],
+        hasOlder: false,
+      };
+    });
+  }
+
+  test("reopening outside the newest page leaves a sent answer file out of the box", async () => {
+    answerWindow().upload();
+    const other = withFiles();
+    act(() => other.source.put({ sessions: [session("a", { state: "working" })] }));
+    closedPage(other, true);
+    await open();
+    expect(unsentAnswerCount(other.source, "cellar")).toBe(0);
+    expect(draftFor("a", "cellar").read().chips).toEqual([]);
+  });
+
+  test("reconnecting after a phone answer outside the newest page recovers the draft", async () => {
+    const desktop = withFiles();
+    const { source, user, file, attachment } = desktop;
+    const subscriptions = vi.spyOn(source, "subscribeTimeline");
+    vi.spyOn(source, "upload").mockResolvedValue({ ok: true, value: attachment });
+    await open();
+    const field = screen.getByRole("textbox", { name: "Your answer" });
+    await user.type(field, "Here");
+    fireEvent.drop(field, { dataTransfer: { files: [file] } });
+    await screen.findByLabelText(/plan.txt, .*ready/);
+    const connected = source.getConnection();
+    const connection = vi.spyOn(source, "getConnection");
+    connection.mockReturnValue({ ...connected, live: false } as ConnectionStatus);
+    act(() => source.put({ sessions: [asking(questionRequest())] }));
+    const fetch = closedPage(desktop, false);
+    connection.mockReturnValue(connected);
+    await act(async () => {
+      source.put({ sessions: [session("a", { state: "working" })] });
+      for (const [, listener] of subscriptions.mock.calls)
+        listener.reload({
+          items: [{ id: "later", kind: "notice", time: T0, seq: 600, rev: 600, text: "Later" }],
+          hasOlder: true,
+        });
+    });
+    expect(fetch).toHaveBeenCalledWith("a", 2);
+    expect(draftFor("a", "cellar").read()).toMatchObject({
+      text: "Here",
+      chips: [{ state: "ready", file: attachment }],
+    });
+  });
 
   test("clearing a stale window keeps newer writing and the uploaded file", () => {
     const first = answerWindow();
