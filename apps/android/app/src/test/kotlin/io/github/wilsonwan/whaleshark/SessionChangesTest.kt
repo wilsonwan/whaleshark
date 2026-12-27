@@ -516,7 +516,7 @@ class SessionChangesTest : ShellFixture() {
         repeat(3) { settle() }
         val comments = ReviewComments(machine, "s1", null)
         comments.change()
-        comments.send {}
+        comments.send(waitForEnd = false) {}
         repeat(3) { settle() }
         val sends = fake.params("sessions.send")
         assertEquals(2, sends.size)

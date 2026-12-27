@@ -3,6 +3,8 @@ package io.github.wilsonwan.whaleshark
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -191,6 +193,43 @@ class ProofReviewTest : ConversationFixture() {
         tag("proof-pairing")
             .assertTextEquals("Pairing · Not kept any more. Ask the agent to show it again.")
             .assertHasNoClickAction()
+    }
+
+    @Test
+    fun reviewMessagesWaitForTheEndWhenSelected() = runTest {
+        val phone = PhoneSettings().apply { waitForEnd(true) }
+        val panel = mutableStateOf<ReviewComments?>(null)
+        around = { content ->
+            CompositionLocalProvider(LocalPhoneSettings provides phone) {
+                val comments = panel.value
+                if (comments == null) content() else CommentPanel(comments) {}
+            }
+        }
+        val fake = start(picture)
+        fake.drop()
+        fake.keepsSettings()
+        fake.connect()
+        fake.change(FakeMachine.session("s").sessionData { put("state", "working") })
+        fake.setQueue("s", emptyList())
+        repeat(3) { settle() }
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+
+        val comments = ReviewComments(sessions, "s", null)
+        comments.start("a.ts", LinePlace(false, 1, "let a", "row"))
+        comments.open!!.text = "Name it"
+        comments.save()
+        panel.value = comments
+        repeat(3) { settle() }
+        tag("comments-send").performClick()
+        until { fake.sent().size == 2 }
+        assertEquals(
+            listOf("queue", "queue"),
+            fake.sent().map { it["delivery"]?.jsonPrimitive?.content },
+        )
     }
 
     @Test

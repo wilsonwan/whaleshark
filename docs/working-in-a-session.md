@@ -265,8 +265,8 @@ You can write while the agent works. Here is what Send does by default.
 
 In **Settings → Sessions → Messages while the agent works**, choose **Wait for the end** or
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
-hold Send on the phone. On the web and desktop, the same setting applies to spoken messages,
-line comments and proof reviews.
+hold Send on the phone. The same setting applies to line comments and proof reviews. On the web
+and desktop, it also applies to spoken messages.
 
 Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
 sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
