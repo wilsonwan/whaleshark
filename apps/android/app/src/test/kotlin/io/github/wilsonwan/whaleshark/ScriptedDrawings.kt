@@ -33,6 +33,9 @@ internal class ScriptedDrawing(
     var closed = false
         private set
 
+    var typing = false
+        private set
+
     var keyboard = false
         private set
 
@@ -73,6 +76,7 @@ internal class ScriptedDrawing(
         acts: TerminalActs,
         modifier: Modifier,
     ) {
+        this.typing = typing
         this.keyboard = keyboard
         this.acts = acts
         asked = size

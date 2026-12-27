@@ -505,7 +505,8 @@ the last line. For one line, tap it twice. The lines wait in the message box. If
 it, update Whaleshark on the computer.
 
 The menu also opens another terminal, makes the text larger or smaller, and closes the terminal. If
-the connection is lost, the terminal goes on when it is back.
+the connection is lost, the terminal goes on when it is back. When the phone reconnects or the
+terminal changes width, typing pauses until the screen is ready.
 
 ## Find words on a page
 
