@@ -54,4 +54,10 @@ export { canDropFiles } from "./attach";
 export { dropFiles } from "./attach";
 export { SelectionArea, SelectionBar, useWordActions } from "./SelectionBar";
 export { sourceOf } from "./selection";
-export { answerPlaces, savedAnswers, writeAnswer, type SavedAnswer } from "./answer-store";
+export {
+  answerFiles,
+  answerPlaces,
+  savedAnswers,
+  writeAnswer,
+  type SavedAnswer,
+} from "./answer-store";

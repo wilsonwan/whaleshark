@@ -1,4 +1,8 @@
-import { placeStore, type Place } from "./draft-store";
+import { hideKeys, pendingAttachmentKeepMs, type Attachment } from "@whaleshark/protocol";
+import type { Chip } from "./drafts";
+import { draftFileOf, placeStore, type Place } from "./draft-store";
+
+type AnswerFile = Chip & { file: Attachment };
 
 export interface SavedAnswer {
   id: string;
@@ -8,15 +12,36 @@ export interface SavedAnswer {
   questions: string | null;
   chosen: ReadonlyArray<readonly number[]>;
   fields: readonly string[];
+  files?: ReadonlyArray<readonly AnswerFile[]>;
 }
 
 const store = placeStore("whaleshark.answers.");
 
 export const answerPlaces = store.places;
 
+export function answerFiles(values: readonly unknown[]): AnswerFile[] {
+  return values.flatMap<AnswerFile>((value) => {
+    const row = value as Record<string, unknown> | null;
+    const file = draftFileOf(row?.file);
+    if (!file) return [];
+    file.name = hideKeys(file.name);
+    const since = row?.since;
+    if (typeof since === "number" && since > Date.now() - pendingAttachmentKeepMs)
+      return { state: "ready", file, since };
+    return {
+      state: "failed",
+      file,
+      message: "Could not restore the file. Remove this attachment and add it again.",
+    };
+  });
+}
+
 function answerOf(value: unknown): SavedAnswer[] {
   if (!value || typeof value !== "object") return [];
-  const { id, seq, version, project, questions, chosen, fields } = value as Record<string, unknown>;
+  const { id, seq, version, project, questions, chosen, fields, files } = value as Record<
+    string,
+    unknown
+  >;
   if (
     typeof id !== "string" ||
     typeof seq !== "number" ||
@@ -36,6 +61,10 @@ function answerOf(value: unknown): SavedAnswer[] {
       questions,
       chosen: chosen as number[][],
       fields: fields as string[],
+      ...(questions !== null &&
+        Array.isArray(files) && {
+          files: files.map((row) => (Array.isArray(row) ? answerFiles(row) : [])),
+        }),
     },
   ];
 }
