@@ -1,7 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.BringWay
+import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
+import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,6 +33,53 @@ class ProjectsToBringTest {
         val deadline = System.currentTimeMillis() + 5000
         while (!done() && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertTrue(done())
+    }
+
+    @Test
+    fun aCloneOnAnotherComputerThatFailedWhileAwayWaitsForRetry() = runTest {
+        val worker = StandardTestDispatcher(testScheduler)
+        val fake = FakeMachine(backgroundScope, emptyList())
+        fake.features = listOf(SHARED_PROJECTS, GITHUB_REPOSITORIES)
+        fake.answers("clones.subscribe") { clonesOf() }
+        var requests = 0
+        fake.answers("projects.bring") { buildJsonObject { put("clone", cloneId(++requests)) } }
+        fake.connect()
+        suspend fun reopen(): MachineSessions {
+            val list = ProjectsToBring(backgroundScope, app, worker).also { it.load() }
+            return MachineSessions(
+                fake,
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+                worker,
+                toBring = list,
+            )
+        }
+        val first = reopen()
+        first.bringing.list.bring(listOf("office"), "Atlas", atlas)
+        testScheduler.runCurrent()
+        assertEquals(1, requests)
+        first.cancel()
+        val failure = BringFailure("Sign in first.", "authentication_failed")
+        fake.answers("clones.subscribe") {
+            clonesOf(
+                cloneOf(
+                    atlas.url,
+                    cloneId(1),
+                    "failed",
+                    code = failure.code,
+                    message = failure.message,
+                )
+            )
+        }
+        val again = reopen()
+        testScheduler.runCurrent()
+        assertEquals(1, requests)
+        val entry = again.bringing.list.on("office").single()
+        assertEquals(failure, entry.failure)
+        again.bringing.again(entry)
+        testScheduler.runCurrent()
+        assertEquals(2, requests)
     }
 
     @Test
