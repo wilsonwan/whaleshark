@@ -52,6 +52,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.
 - A message you did not send stays in the box, also after you close the app.
+  On your phone, the draft keeps its folder choice when you reconnect. If the folder was removed
+  or **No folder** is no longer available, choose a folder before sending.
 - Press **+**, then **Keep for later** to put the message and its files aside on this device.
   In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
   remove one to make room when you have 20 in this session.
