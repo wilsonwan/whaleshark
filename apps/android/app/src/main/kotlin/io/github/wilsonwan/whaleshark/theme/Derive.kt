@@ -51,8 +51,8 @@ internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
     with(ColorTokens) {
         val dark = theme.dark
         if (presets.first { it.dark == dark } === theme) return emptyMap()
-        val ink = if (dark) 0xffffff else 0
-        val paper = if (dark) 0 else 0xffffff
+        val ink = if (dark) RGB_BITS else 0
+        val paper = if (dark) 0 else RGB_BITS
         fun worst(values: List<Int>) =
             if (dark) values.maxOf { it.level() } else values.minOf { it.level() }
         fun combine(a: Double, b: Double) = if (dark) maxOf(a, b) else minOf(a, b)
