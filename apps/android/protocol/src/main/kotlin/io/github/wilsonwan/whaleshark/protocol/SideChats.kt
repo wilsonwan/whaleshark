@@ -5,6 +5,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val QUICK_REPLIES = "quick-replies"
+const val SIDE_CHAT_KEYS = "side-chat-keys"
 const val SIDE_CHATS = "side-chats"
 const val REPLACE_SIDE_CHAT = "replace-side-chat"
 
@@ -42,6 +43,7 @@ data class SideChat(
     val costsMore: Boolean,
     /** A deleted one comes back with [SideChats.restore], for at least ten minutes. */
     val deleted: Boolean,
+    val accepted: Boolean? = null,
 )
 
 private fun readSideChat(f: Fields) =
@@ -52,6 +54,7 @@ private fun readSideChat(f: Fields) =
         f.boolean("empty"),
         f.boolean("costsMore"),
         f.boolean("deleted"),
+        if ("accepted" in f.json) f.boolean("accepted") else null,
     )
 
 /** The state of a side chat that [event] tells, or null when it tells something else. */
@@ -60,22 +63,24 @@ fun readSideChatEvent(event: Event) =
 
 object SideChats {
     private val opened = SessionMethod("sideChats.open") { readSideChat(it.fields("chat")) }
+    private val receipt = SessionMethod("sideChats.received") { it.boolean("accepted") }
     private val sent = SessionMethod("sideChats.send") { Unit }
     private val stopped = SessionMethod("sideChats.stop") { Unit }
     private val deleted = SessionMethod("sideChats.delete") { Unit }
     private val restored = SessionMethod("sideChats.restore") { readSideChat(it.fields("chat")) }
 
-    internal val methods = listOf(opened, sent, stopped, deleted, restored)
+    internal val methods = listOf(opened, receipt, sent, stopped, deleted, restored)
 
     /**
      * Gives the side chat of a session, or makes one, and readies its agent. When given, [replace]
      * must name the current chat.
      */
-    fun open(session: String, replace: String? = null) =
+    fun open(session: String, replace: String? = null, check: String? = null) =
         SessionCall(
             opened,
             buildJsonObject {
                 put("session", entityId(session))
+                if (check != null) put("check", check)
                 if (replace != null) {
                     put("fresh", true)
                     put("replace", entityId(replace))
@@ -83,13 +88,28 @@ object SideChats {
             },
         )
 
-    fun send(chat: String, text: String, quotes: List<QuoteLink> = emptyList()) =
+    fun received(session: String, key: String) =
+        SessionCall(
+            receipt,
+            buildJsonObject {
+                put("session", entityId(session))
+                put("key", key)
+            },
+        )
+
+    fun send(
+        chat: String,
+        text: String,
+        quotes: List<QuoteLink> = emptyList(),
+        key: String? = null,
+    ) =
         SessionCall(
             sent,
             buildJsonObject {
                 require(validMessage(text))
                 put("chat", entityId(chat))
                 put("text", text)
+                if (key != null) put("key", key)
                 if (quotes.isNotEmpty()) put("quotes", quotePlaces(quotes))
             },
         )

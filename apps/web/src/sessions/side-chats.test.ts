@@ -4,7 +4,7 @@ import { forgeId } from "../test/machines";
 import { connectedState, fakeServer, result } from "../test/server";
 import { session } from "../test/sessions";
 import { createMockSource } from "./mock";
-import { ok } from "./project-actions";
+import { appFailures, failed, ok } from "./project-actions";
 import { routed } from "./routing";
 import { createServerSource } from "./server-source";
 import { translated } from "./whole-id";
@@ -27,20 +27,35 @@ function connected() {
 }
 
 test.each([true, false])(
-  "only a server that knows quote places gets them in a side chat (%s)",
+  "side chat sends only include supported keys and quote places (%s)",
   (supported) => {
     const { fake, source } = connected();
-    fake.setState(connectedState(2, "1", supported ? ["quote-places"] : []));
+    fake.setState(connectedState(2, "1", supported ? ["quote-places", "side-chat-keys"] : []));
     const quotes = [{ item: "a", seq: 1, start: 0, end: 3 }];
     const text = "> A\n\nWhy?";
-    void source.askSideChat("c1", text, quotes);
+    const key = crypto.randomUUID();
+    void source.askSideChat("c1", text, quotes, key);
+    void source.openSideChat("s1", undefined, key);
+    expect(fake.requests.find((request) => request.method === "sideChats.open")?.params).toEqual({
+      session: "s1",
+      ...(supported && { check: key }),
+    });
     expect(fake.requests.find((request) => request.method === "sideChats.send")?.params).toEqual({
       chat: "c1",
       text,
-      ...(supported && { quotes }),
+      ...(supported && { quotes, key }),
     });
   },
 );
+
+test("a lost side chat reply leaves delivery uncertain", async () => {
+  const { fake, source } = connected();
+  fake.setState(connectedState(2, "1", ["side-chat-keys"]));
+  fake.requests.length = 0;
+  const asked = source.askSideChat("c1", "Why?", undefined, crypto.randomUUID());
+  fake.reply({ outcome: "failure", reason: "connection_lost" });
+  expect(await asked).toEqual(failed(appFailures.connection_lost));
+});
 
 test("each side chat call reaches the server with the chat's id", async () => {
   const { fake, source } = connected();

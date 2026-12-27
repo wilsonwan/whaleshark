@@ -1085,3 +1085,64 @@ test("supporting quick replies alone leaves an ordinary steer unchanged", async 
   expect(work.steers[0]?.text).toBe("Keep this exact");
   expect(agent.last()).toBe(work);
 });
+
+test("a retry during and after the answer records one side question", async () => {
+  const { session, agent, ask, open, items } = setup();
+  const id = await session();
+  const { id: chat } = await open(id);
+  const key = crypto.randomUUID();
+  const question = { chat, text: "Why?", key };
+  await ask("sideChats.send", question);
+  await tick();
+  await ask("sideChats.send", question);
+  agent.report(says("Because."));
+  agent.report(done);
+  await tick();
+  await ask("sideChats.send", question);
+  expect(await ask("sideChats.open", { session: id, check: key })).toMatchObject({
+    chat: { accepted: true },
+  });
+  expect(await ask("sideChats.open", { session: id, check: crypto.randomUUID() })).toMatchObject({
+    chat: { accepted: false },
+  });
+  await ask("sideChats.send", { ...question, key: crypto.randomUUID() });
+  expect((await items(chat)).filter((item) => item.kind === "user")).toHaveLength(2);
+});
+
+test("a replaced side chat acknowledges only a question it already received", async () => {
+  const { session, agent, ask, open, items } = setup();
+  const id = await session();
+  const { id: chat } = await open(id);
+  const question = { chat, text: "Why?", key: crypto.randomUUID() };
+  await ask("sideChats.send", question);
+  await tick();
+  agent.report(done);
+  const replacement = await open(id, chat);
+  await expect(ask("sideChats.send", question)).resolves.toEqual({});
+  await expect(
+    ask("sideChats.send", { ...question, key: crypto.randomUUID() }),
+  ).rejects.toMatchObject({
+    code: "not_found",
+  });
+  expect((await items(chat)).filter((item) => item.kind === "user")).toHaveLength(1);
+  expect(await items(replacement.id)).toEqual([]);
+});
+
+test("checking a receipt leaves a deleted chat closed", async () => {
+  const { session, agent, ask, open, db } = setup();
+  const id = await session();
+  const { id: chat } = await open(id);
+  const key = crypto.randomUUID();
+  await ask("sideChats.send", { chat, key, text: "Why?" });
+  await tick();
+  agent.report(done);
+  await ask("sideChats.delete", { chat });
+  const before = agent.opened.length;
+  expect(await ask("sideChats.received", { session: id, key })).toEqual({ accepted: true });
+  expect(await ask("sideChats.received", { session: id, key: crypto.randomUUID() })).toEqual({
+    accepted: false,
+  });
+  await tick();
+  expect(agent.opened).toHaveLength(before);
+  expect(db.prepare("SELECT id FROM side_chats WHERE deleted_at IS NULL").get()).toBeUndefined();
+});

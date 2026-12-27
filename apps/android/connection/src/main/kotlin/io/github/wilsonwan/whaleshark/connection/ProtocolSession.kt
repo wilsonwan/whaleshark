@@ -112,6 +112,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
@@ -226,6 +227,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SIDE_CHATS,
         QUICK_REPLIES,
         REPLACE_SIDE_CHAT,
+        SIDE_CHAT_KEYS,
         FILE_NAMES,
         FILE_VIEWS,
         MEDIA,

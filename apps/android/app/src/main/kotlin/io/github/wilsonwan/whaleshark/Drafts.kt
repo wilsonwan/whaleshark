@@ -353,7 +353,9 @@ internal class Drafts(
         val messages =
             messagePlaces(machine).sumOf { key ->
                 val writing =
-                    listOfNotNull(entries[key], asides[key], questions[key]).count { !it.empty }
+                    listOfNotNull(entries[key], asides[key], questions[key]?.draft).count {
+                        !it.empty
+                    }
                 writing + kept(key).size + outbox[key].count { it.state != UnsentState.TAKEN }
             }
         return messages + answers.writtenCount(machine)
@@ -491,20 +493,35 @@ internal class Drafts(
         val back = kept.filter { it.key !in entries }
         entries =
             back
-                .filterNot { it.empty }
                 .associate { saved ->
+                    val pending =
+                        saved.question?.takeIf {
+                            it.length in 0..saved.text.length && it.count in 0..saved.excerpts.size
+                        }
+                    if (pending != null) {
+                        questions[saved.key] =
+                            Question(
+                                Draft(
+                                    saved.text.take(pending.length),
+                                    excerpts = saved.excerpts.take(pending.count),
+                                ),
+                                pending.key,
+                            )
+                    }
+                    val length = pending?.length ?: 0
                     saved.key to
                         SavedText(
-                                saved.text,
+                                if (length > 0) saved.text.drop(length + 1) else saved.text,
                                 saved.files,
-                                saved.excerpts,
+                                saved.excerpts.drop(pending?.count ?: 0),
                                 saved.pending,
                                 saved.interrupted,
                                 saved.uncertainRemoval,
                                 saved.returned,
                             )
                             .draft(queued = saved.edits != null)
-                } + entries
+                }
+                .filterValues { !it.empty } + entries
         edits =
             back
                 .mapNotNull { saved ->
@@ -554,23 +571,34 @@ internal class Drafts(
         if (warning.isEmpty()) warnings.remove(key) else warnings[key] = warning.joinToString(" ")
     }
 
-    private val questions = mutableStateMapOf<DraftKey, Draft>()
+    private data class Question(val draft: Draft, val id: String?) {
+        fun saved() = id?.let {
+            SavedQuestion(it, hideKeys(draft.text).length, draft.excerpts.size)
+        }
+    }
 
-    fun beginQuestion(key: DraftKey, written: Draft) {
-        questions[key] = written
+    private val questions = mutableStateMapOf<DraftKey, Question>()
+
+    fun questionId(key: DraftKey) = questions[key]?.id
+
+    fun beginQuestion(key: DraftKey, written: Draft, id: String? = null) {
+        questions[key] = Question(written, id)
         this[key] = Draft()
     }
 
     private fun withQuestion(key: DraftKey, draft: Draft): Draft {
-        val question = questions[key] ?: return draft
+        val question = questions[key]?.draft ?: return draft
         return Draft(
             listOf(question.text, draft.text).filter { it.isNotEmpty() }.joinToString("\n"),
-            excerpts = (question.excerpts + draft.excerpts).distinctExcerpts(),
+            excerpts = question.excerpts + draft.excerpts,
         )
     }
 
     fun finishQuestion(key: DraftKey, accepted: Boolean) {
-        if (!accepted) this[key] = withQuestion(key, this[key])
+        if (!accepted) {
+            val combined = withQuestion(key, this[key])
+            this[key] = combined.withExcerpts(combined.excerpts)
+        }
         questions.remove(key)
     }
 
@@ -629,6 +657,7 @@ internal class Drafts(
             handledAnswers = handledAnswers.filter { it.box == key },
             movedFrom = movedFrom[key],
             returnedMessage = returnedMessages[key],
+            question = questions[key]?.saved(),
         )
     }
 

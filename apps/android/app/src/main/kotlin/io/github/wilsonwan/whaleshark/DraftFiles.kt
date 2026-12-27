@@ -81,6 +81,8 @@ internal data class SavedText(
 
 internal data class KeptMessage(val at: Long, val body: SavedText, val hidden: Boolean = false)
 
+internal data class SavedQuestion(val key: String, val length: Int, val count: Int)
+
 internal data class SavedDraft(
     val key: DraftKey,
     val text: String,
@@ -105,6 +107,7 @@ internal data class SavedDraft(
     val handledAnswers: List<AnswerKey> = emptyList(),
     val movedFrom: String? = null,
     val returnedMessage: String? = null,
+    val question: SavedQuestion? = null,
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -220,6 +223,13 @@ internal class DraftFiles(folder: () -> File) {
         put("machine", draft.key.machine)
         put("session", draft.key.session)
         put("text", draft.text)
+        draft.question?.let {
+            putJsonObject("question") {
+                put("key", it.key)
+                put("length", it.length)
+                put("count", it.count)
+            }
+        }
         draft.movedFrom?.let { put("movedFrom", it) }
         draft.returnedMessage?.let { put("returnedMessage", it) }
         put("hidden", draft.hidden)
@@ -297,6 +307,14 @@ internal class DraftFiles(folder: () -> File) {
                 returned = returnedWords(row),
                 movedFrom = row.text("movedFrom"),
                 returnedMessage = row.text("returnedMessage"),
+                question =
+                    row["question"]?.jsonObject?.let {
+                        SavedQuestion(
+                            it.needed("key"),
+                            it.needed("length").toInt(),
+                            it.needed("count").toInt(),
+                        )
+                    },
                 handledAnswers =
                     row["recovered"]?.jsonArray.orEmpty().map { AnswerKey(it.jsonObject) },
             )

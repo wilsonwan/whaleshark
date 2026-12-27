@@ -553,6 +553,28 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun aLostReplyLeavesOnlyTheNextQuestionAfterReconnect() = runTest {
+        val fake = show()
+        openFromMenu()
+        val held = fake.hold("sideChats.send")
+        askAside("Why?")
+        fake.answerAside("side-1", "Because.")
+        fake.drop()
+        settle()
+        held.complete(Unit)
+        box().performTextInput("Next?")
+        fake.connect()
+        repeat(3) { settle() }
+        box().assertTextContains("Next?")
+        tag("send-side-chat").performClick()
+        repeat(3) { settle() }
+        assertEquals(
+            listOf("Why?", "Next?"),
+            fake.params("sideChats.send").map { it.getValue("text").jsonPrimitive.content },
+        )
+    }
+
+    @Test
     fun aFailedQuestionComesBackIntoTheBox() = runTest {
         val fake = show()
         openFromMenu()

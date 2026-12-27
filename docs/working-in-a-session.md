@@ -134,6 +134,8 @@ words, hold them and press **Side chat**.
 
 - It can read the files and changes in the folder of the session, and change nothing. It leaves files
   that look like keys alone.
+- If the connection drops as you send, the app checks whether the question arrived when it reconnects.
+  If it did not arrive, it goes back in the box ahead of anything you typed since.
 - It stays when you close it. **New side chat** and **Delete side chat** are in its menu.
 - It uses the model of the session, and its cost counts in **Usage**. In a long conversation, the first
   answer of Codex and Pi costs more. The side chat says so before you ask.

@@ -43,6 +43,7 @@ import {
   queueActionRevisionsFeature,
   changedVariablesFeature,
   replaceSideChatFeature,
+  sideChatKeysFeature,
   replaceVariableFeature,
   conversationSearchFeature,
   projectRemovalCountFeature,
@@ -2219,18 +2220,27 @@ export function createServerSource(
       call("sessions.undoGoBack", { session, ...files }, ({ lost }) => lost),
     copySession: (session, item) =>
       call("sessions.copy", { session, item }, (made) => made.session),
-    openSideChat: (session, replace) =>
+    openSideChat: (session, replace, check) =>
       replace && !announces(replaceSideChatFeature)
         ? Promise.resolve(failed("Update the server to replace a side chat."))
         : call(
             "sideChats.open",
-            replace ? { session, fresh: true, replace } : { session },
+            replace
+              ? { session, fresh: true, replace }
+              : { session, ...(check && announces(sideChatKeysFeature) && { check }) },
             ({ chat }) => chat,
           ),
-    askSideChat: (chat, text, quotes) =>
+    sideChatReceived: (session, key) =>
+      call("sideChats.received", { session, key }, ({ accepted }) => accepted),
+    askSideChat: (chat, text, quotes, key) =>
       call(
         "sideChats.send",
-        { chat, text, ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }) },
+        {
+          chat,
+          text,
+          ...(key && announces(sideChatKeysFeature) && { key }),
+          ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }),
+        },
         done,
       ),
     stopSideChat: (chat) => call("sideChats.stop", { chat }, done),

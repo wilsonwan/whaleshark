@@ -831,6 +831,8 @@ A client that loses the connection after a `sessions.send` cannot know whether t
 - A message that was taken off the queue stays gone when its key comes again, even after the server restarts. `sessions.restoreQueued` puts it back with the same id.
 - An older server ignores `key` and takes the message again.
 
+With `side-chat-keys`, `sideChats.send` also takes an optional UUID `key`. It becomes the question's timeline id. A retry with the same key succeeds without asking again, even while the answer is underway. Pass the key as `check` to `sideChats.open` to get `chat.accepted`, which says whether any retained side chat of that session has the question. With the chat closed, `sideChats.received` takes `session` and `key` and returns `accepted` without opening a chat.
+
 ### Going back to a message
 
 A server that announces `going-back` can change what a session's agent was asked. It never cuts the agent's own conversation: the agent's next turn starts as a copy of that conversation up to the earlier point.

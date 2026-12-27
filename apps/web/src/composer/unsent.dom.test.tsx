@@ -31,6 +31,7 @@ import { renderApp } from "../test/app";
 import {
   archivedText,
   changeLeftText,
+  Draft,
   draftFor,
   hiddenKeyText,
   machineOf,
@@ -39,6 +40,7 @@ import {
   sessionDraft,
   uploaded,
   unsavedText,
+  unsentMessageCount,
 } from "./drafts";
 import { readDraft } from "./draft-store";
 import { editSent } from "./put-back";
@@ -1573,4 +1575,59 @@ test("an approval leaves uncertain delivery and manual resend visible on an olde
   expect(rows()[0]?.textContent).toContain("May not have arrived");
   await user.click(within(rows()[0]!).getByRole("button", { name: "Send again" }));
   expect(source.send).toHaveBeenCalledTimes(2);
+});
+
+test("reconnecting checks an accepted question with the side chat closed", async () => {
+  const { source } = start();
+  const report = vi.fn(async () => done());
+  Object.assign(source, { reportUnsent: report });
+  await openSession();
+  const features = ["side-chat-keys", archiveAfterMergeFeature];
+  act(() => source.reconnect(features));
+  const draft = sideChatDraft(source, session("a"));
+  const chat = await source.openSideChat("a");
+  if (!chat.ok) throw new Error(chat.failure.message);
+  const open = vi.spyOn(source, "openSideChat");
+  const key = crypto.randomUUID();
+  await act(async () => {
+    draft.update({ question: { text: "Why?", excerpts: [], key } });
+    await source.askSideChat(chat.value.id, "Why?", undefined, key);
+    source.disconnect();
+  });
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), ["a"]);
+  await act(async () => source.reconnect(features));
+  expect(open).not.toHaveBeenCalled();
+  expect(draft.read().question).toBeUndefined();
+  expect(report).toHaveBeenLastCalledWith(expect.any(String), []);
+});
+
+test.each([true, false])(
+  "a window keeps only additions to the shared question (send first: %s)",
+  async (sendFirst) => {
+    const { source } = start();
+    await openSession();
+    const draft = sideChatDraft(source, session("a"));
+    const quote = { kind: "quote", source: "answer", text: "First" } as const;
+    const next = { ...quote, text: "Second" };
+    draft.update({ text: "Why?", excerpts: [quote] });
+    const other = new Draft({ machine: machineOf(source.getConnection()), session: "side-chat:a" });
+    const question = { text: "Why?", excerpts: [quote], key: crypto.randomUUID() };
+    const send = () => draft.update({ text: "", excerpts: [], question });
+    if (sendFirst) send();
+    other.update({ text: "Why? More", excerpts: [quote, next] });
+    if (!sendFirst) send();
+    draft.finishQuestion(true);
+    other.follow();
+    expect(other.read().text).toBe(" More");
+    expect(other.read().excerpts).toEqual([next]);
+  },
+);
+
+test("computer removal counts a pending side question separately after restart", () => {
+  const place = { machine: "office", session: "side-chat:a" };
+  const draft = new Draft(place);
+  draft.update({ question: { text: "Why?", excerpts: [], key: crypto.randomUUID() } });
+  expect(unsentMessageCount(place.machine)).toBe(1);
+  draft.update({ text: "Next?" });
+  expect(unsentMessageCount(place.machine)).toBe(2);
 });

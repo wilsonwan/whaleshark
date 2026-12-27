@@ -31,6 +31,7 @@ import io.github.wilsonwan.whaleshark.protocol.Request
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.encodeFrame
@@ -318,7 +319,7 @@ class FakeMachine(
 
     /** Gives the server the `side-chats` feature, and every agent the ability to have one. */
     fun haveSideChats() {
-        features = features + SIDE_CHATS + REPLACE_SIDE_CHAT
+        features = features + SIDE_CHATS + REPLACE_SIDE_CHAT + SIDE_CHAT_KEYS
         capabilities("sideChat")
     }
 
@@ -350,16 +351,30 @@ class FakeMachine(
         tell(sideChats.mark(chat, "working", false))
     }
 
+    private val sideQuestions = mutableSetOf<String>()
+
     private suspend fun aside(call: Request, params: JsonObject): JsonObject {
         fun chat(value: JsonObject) = buildJsonObject { put("chat", value) }
-        if (call.method == "sideChats.open")
-            return chat(sideChats.open(params.string("session"), "fresh" in params))
+        if (call.method == "sideChats.received")
+            return buildJsonObject {
+                put("accepted", params.string("key") in sideQuestions)
+            }
+        if (call.method == "sideChats.open") {
+            val opened = sideChats.open(params.string("session"), "fresh" in params)
+            if ("check" !in params) return chat(opened)
+            return chat(
+                JsonObject(
+                    opened + ("accepted" to JsonPrimitive(params.string("check") in sideQuestions))
+                )
+            )
+        }
         val id = params.string("chat")
         when (call.method) {
             "sideChats.restore" -> return chat(sideChats.restore(id).also { tell(it) })
             "sideChats.delete" -> deleteAside(id)
             "sideChats.stop" -> tell(sideChats.mark(id, "working", false))
             "sideChats.send" -> {
+                if ("key" in params) sideQuestions.add(params.string("key"))
                 append(id, "user") {
                     put("text", params.string("text"))
                     params["quotes"]?.let { put("quotes", it) }

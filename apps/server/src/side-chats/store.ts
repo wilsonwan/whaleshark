@@ -76,6 +76,14 @@ export class SideChatStore implements TimelineStore {
     return row && record(row);
   }
 
+  received(session: string, id: string): boolean {
+    return !!this.db
+      .prepare(
+        "SELECT 1 FROM side_chat_items JOIN side_chats ON side_chats.id = chat_id WHERE session_id = ? AND side_chat_items.id = ?",
+      )
+      .get(session, id);
+  }
+
   ofSession(session: string): SideChatRecord | undefined {
     const row = this.db
       .prepare("SELECT * FROM side_chats WHERE session_id = ? AND deleted_at IS NULL")

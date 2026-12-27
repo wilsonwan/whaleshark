@@ -150,6 +150,7 @@ describe("client connection", () => {
           "side-chats",
           "quick-replies",
           "replace-side-chat",
+          "side-chat-keys",
           "queue-edits",
           "queue-revisions",
           "queue-action-revisions",

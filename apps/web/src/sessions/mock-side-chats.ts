@@ -16,6 +16,7 @@ type Written = Unplaced<
 type SideChatSource = Pick<
   SessionSource,
   | "openSideChat"
+  | "sideChatReceived"
   | "askSideChat"
   | "stopSideChat"
   | "deleteSideChat"
@@ -31,6 +32,7 @@ export function mockSideChats(
   /** Whether the timeline of the chat is subscribed to. */
   followed: (chat: string) => boolean,
 ): SideChatSource & { close: () => void } {
+  const questions = new Map<string, string>();
   const chats = new Map<string, SideChat>();
   const answers = new Map<string, ReturnType<typeof setTimeout>>();
   const watchers = new Map<string, Set<(chat: SideChat) => void>>();
@@ -71,13 +73,16 @@ export function mockSideChats(
     change(chats.get(chat.id)!, { deleted: true });
   }
   return {
-    openSideChat(session, replace) {
+    openSideChat(session, replace, check) {
       const refused = refusal(session);
       if (refused) return Promise.resolve(failed(refused, errorCode.notAllowed));
       const open = current(session);
       if (replace && open?.id !== replace)
         return Promise.resolve(failed("The side chat has changed.", errorCode.conflict));
-      if (open && !replace) return Promise.resolve(ok(open));
+      if (open && !replace)
+        return Promise.resolve(
+          ok(check ? { ...open, accepted: questions.get(check) === session } : open),
+        );
       if (open) remove(open);
       const chat: SideChat = {
         id: `side-${++made}`,
@@ -90,13 +95,16 @@ export function mockSideChats(
       chats.set(chat.id, chat);
       return Promise.resolve(ok(chat));
     },
-    askSideChat(id, text, quotes) {
+    sideChatReceived: (session, key) => Promise.resolve(ok(questions.get(key) === session)),
+    askSideChat(id, text, quotes, key) {
       const chat = kept(id);
       if (!chat) return Promise.resolve(gone());
+      if (key && questions.get(key) === chat.session) return Promise.resolve(ok(undefined));
       if (chat.working)
         return Promise.resolve(failed("The side chat is still answering.", errorCode.sessionBusy));
+      if (key) questions.set(key, chat.session);
       write(id, {
-        id: `question-${++made}`,
+        id: key ?? `question-${++made}`,
         kind: "user",
         text,
         ...(quotes && { quotes }),

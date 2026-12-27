@@ -892,6 +892,7 @@ class SessionExamplesTest {
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
             "sideChats.open" -> SideChats.open(session(), p["replace"]?.jsonPrimitive?.content)
+            "sideChats.received" -> SideChats.received(session(), p.str("key"))
             "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
             "sideChats.delete" -> SideChats.delete(p.str("chat"))
@@ -1280,6 +1281,7 @@ class SessionExamplesTest {
                 "sessions.stopSubagent",
                 "sessions.stopBackground",
                 "sideChats.open",
+                "sideChats.received",
                 "sideChats.send",
                 "sideChats.stop",
                 "sideChats.delete",
@@ -1392,7 +1394,8 @@ class SessionExamplesTest {
                     is Boolean ->
                         assertEquals(
                             raw[
-                                if (method == SessionMethods.projectMissing) "missing"
+                                if (name == "sideChats.received") "accepted"
+                                else if (method == SessionMethods.projectMissing) "missing"
                                 else "holds"],
                             JsonPrimitive(result),
                         )

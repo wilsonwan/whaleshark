@@ -190,14 +190,15 @@ export function routed(
       }),
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
-    openSideChat: (id, replace) =>
+    openSideChat: (id, replace, check) =>
       entity(id, async (s, key, { translate }) => {
         const target = replace && splitId(replace);
         if (replace && (!target || translate.key(target.id) !== replace))
           return failed(missingMachine);
-        const chat = await s.openSideChat(key, target ? target.id : undefined);
+        const chat = await s.openSideChat(key, target ? target.id : undefined, check);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
+    sideChatReceived: (id, question) => entity(id, (s, key) => s.sideChatReceived(key, question)),
     askSideChat: (id, ...args) => entity(id, (s, key) => s.askSideChat(key, ...args)),
     stopSideChat: (id) => entity(id, (s, key) => s.stopSideChat(key)),
     deleteSideChat: (id) => entity(id, (s, key) => s.deleteSideChat(key)),

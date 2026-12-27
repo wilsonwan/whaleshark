@@ -139,16 +139,22 @@ export class SideChats {
     return this.#live.has(id) || this.#options.store.chat(id) !== undefined;
   }
 
-  open({ session, fresh, replace }: ParsedParams<"sideChats.open">): Result<"sideChats.open"> {
+  open({
+    session,
+    fresh,
+    replace,
+    check,
+  }: ParsedParams<"sideChats.open">): Result<"sideChats.open"> {
     const source = this.#usable(session);
     const { store, clock } = this.#options;
     const current = store.ofSession(session);
+    const receipt = check ? { accepted: store.received(session, check) } : {};
     if (fresh && replace && current?.id !== replace)
       throw new MethodError(errorCode.conflict, "The side chat has changed.");
     if (current && !fresh) {
       const live = this.#get(current.id);
       this.#ready(live);
-      return { chat: this.#shown(live) };
+      return { chat: { ...this.#shown(live), ...receipt } };
     }
     this.#checkStart(source);
     if (current) this.#remove(this.#get(current.id));
@@ -167,12 +173,18 @@ export class SideChats {
     store.insert(record);
     const live = this.#hold(record);
     this.#ready(live);
-    return { chat: this.#shown(live) };
+    return { chat: { ...this.#shown(live), ...receipt } };
   }
 
-  send({ chat, text, quotes }: ParsedParams<"sideChats.send">): Result<"sideChats.send"> {
-    const live = this.#kept(chat);
+  received({ session, key }: ParsedParams<"sideChats.received">): Result<"sideChats.received"> {
+    return { accepted: this.#options.store.received(session, key) };
+  }
+
+  send({ chat, text, quotes, key }: ParsedParams<"sideChats.send">): Result<"sideChats.send"> {
+    const live = this.#get(chat);
     const { store, clock } = this.#options;
+    if (key && store.received(live.record.session, key)) return {};
+    if (live.record.deletedAt !== null) throw gone();
     const source = this.#usable(live.record.session);
     if (live.turn)
       throw new MethodError(errorCode.sessionBusy, "The side chat is still answering.");
@@ -181,14 +193,7 @@ export class SideChats {
     const now = clock.now();
     const record = { ...live.record, asked: true, working: true };
     live.timeline.commit(() => {
-      live.timeline.addUser(
-        text,
-        now,
-        [],
-        undefined,
-        undefined,
-        store.quoteLinks(chat, text, quotes),
-      );
+      live.timeline.addUser(text, now, [], undefined, key, store.quoteLinks(chat, text, quotes));
       store.update({ ...record, seq: live.timeline.seq });
     });
     live.record = { ...record, seq: live.timeline.seq };

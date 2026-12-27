@@ -534,6 +534,32 @@ class UnsentMessagesTest {
     }
 
     @Test
+    fun reconnectingChecksAnAcceptedQuestionWithTheSideChatClosed() = runTest {
+        open(SIDE_CHATS, SIDE_CHAT_KEYS, ARCHIVE_AFTER_MERGE)
+        val side = owner.sideChat("s")
+        side.show(owner.connection)
+        rest()
+        val reply = machine.hold("sideChats.send")
+        side.draft = Draft("Why?")
+        assertTrue(side.send())
+        rest()
+        away()
+        side.hide()
+        reply.complete(Unit)
+        rest()
+        assertEquals(listOf("s"), owner.drafts.waitingSessions("test"))
+        back()
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rest()
+        assertTrue(owner.drafts.waitingSessions("test").isEmpty())
+        assertEquals(1, machine.params("sideChats.open").size)
+        assertEquals(
+            unsentSessions("test", emptyList()).params,
+            machine.params("sessions.unsent").last(),
+        )
+    }
+
+    @Test
     fun aSideChatDraftProtectsTheOwningSession() = runTest {
         open(MESSAGE_KEYS, ARCHIVE_AFTER_MERGE)
         val chat = SideChatState(owner, "s")

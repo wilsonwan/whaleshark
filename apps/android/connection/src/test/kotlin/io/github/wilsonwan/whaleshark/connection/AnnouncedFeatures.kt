@@ -52,6 +52,7 @@ internal val announcedFeatures =
         "side-chats",
         "quick-replies",
         "replace-side-chat",
+        "side-chat-keys",
         "file-names",
         "file-views",
         "media",
