@@ -54,7 +54,9 @@ export function combine(rows: Figures[]) {
   const total = { ...first, turns: rows.reduce((sum, row) => sum + row.turns, 0) };
   for (const key of amounts)
     total[key] = rows.reduce((sum, row) => sum + BigInt(row[key]), 0n).toString();
-  total.priced = rows.every((row) => row.priced === first.priced) ? first.priced : "mixed";
+  const active = rows.filter((row) => row.turns > 0);
+  const priced = active[0]?.priced ?? "unpriced";
+  total.priced = active.every((row) => row.priced === priced) ? priced : "mixed";
   if (rows.every((row) => row.cacheSavingsMicros !== undefined))
     total.cacheSavingsMicros = rows
       .reduce((sum, row) => sum + BigInt(row.cacheSavingsMicros ?? 0), 0n)

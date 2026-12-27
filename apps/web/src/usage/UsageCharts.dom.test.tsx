@@ -1,8 +1,9 @@
-import { screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import { ok, type SessionSource } from "../sessions";
+import { ok, SourceProvider, type SessionSource } from "../sessions";
 import { createMockSource, renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
+import { UsageCharts } from "./UsageCharts";
 import type { Report } from "./report";
 
 const figures: Report["totals"] = {
@@ -49,6 +50,46 @@ async function openCost(usageReport: SessionSource["usageReport"]) {
   await user.click(await screen.findByRole("button", { name: "Cost" }));
   return user;
 }
+
+test.each([
+  ["reported", "Reported cost"],
+  ["estimated", "Estimated API cost"],
+] as const)("an idle computer keeps the %s cost headline", (priced, label) => {
+  const idle: Report = {
+    totals: {
+      ...figures,
+      input: 0,
+      output: 0,
+      turns: 0,
+      reportedCostMicros: 0,
+      priced: "unpriced",
+    },
+    rows: [],
+    pricesAsOf: null,
+    overridden: 0,
+    next: null,
+  };
+  const active = {
+    ...idle,
+    totals:
+      priced === "reported"
+        ? figures
+        : { ...figures, priced, reportedCostMicros: 0, estimatedCostMicros: 3_000_000 },
+  };
+  const source = createMockSource({ projects: [], sessions: [] });
+  for (const reports of [
+    [idle, active],
+    [active, idle],
+  ]) {
+    const view = render(
+      <SourceProvider source={source}>
+        <UsageCharts reports={reports} dates={[0]} showTokens={false} by="model" group={vi.fn()} />
+      </SourceProvider>,
+    );
+    expect(screen.getByText(label).nextElementSibling?.textContent).toBe("$3.00");
+    view.unmount();
+  }
+});
 
 test("agents without use stand below the others with nothing spent", async () => {
   await openCost(reported);

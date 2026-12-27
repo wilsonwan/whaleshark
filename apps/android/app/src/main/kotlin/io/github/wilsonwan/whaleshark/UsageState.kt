@@ -459,6 +459,8 @@ internal fun combine(rows: List<UsageFigures>): UsageFigures? {
     val read = sum { it.cacheRead }
     val input = sum { it.input }
     val denominator = read + input
+    val active = rows.filter { it.turns > 0 }
+    val priced = active.firstOrNull()?.priced ?: UsagePriced.UNPRICED
     return UsageFigures(
         input,
         sum { it.output },
@@ -470,7 +472,7 @@ internal fun combine(rows: List<UsageFigures>): UsageFigures? {
         sum { it.unpricedTokens },
         if (rows.all { it.cacheSavingsMicros != null }) sum { it.cacheSavingsMicros!! } else null,
         if (denominator.signum() == 0) null else read.toDouble() / denominator.toDouble(),
-        if (rows.all { it.priced == first.priced }) first.priced else UsagePriced.MIXED,
+        if (active.all { it.priced == priced }) priced else UsagePriced.MIXED,
     )
 }
 
