@@ -1882,6 +1882,36 @@ describe("where dictation runs", () => {
     expect(document.activeElement).toBe(field());
   });
 
+  test("the message box offers the only ready speech computer and waits for another press", async () => {
+    const { here, there } = await start();
+    writeSavedSetting("dictation.computer", remote);
+    act(() => there.setUnavailable("not-connected"));
+    const begin = vi.spyOn(here, "begin");
+    await openSession("local/s01");
+    await click("Dictate");
+    await click("Use workstation");
+    expect(begin).not.toHaveBeenCalled();
+    await click("Dictate");
+    await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+    await click("Cancel dictation");
+  });
+
+  test("reconnecting clears the warning without starting dictation", async () => {
+    const { here, there } = await start();
+    writeSavedSetting("dictation.computer", remote);
+    act(() => there.setUnavailable("not-connected"));
+    const local = vi.spyOn(here, "begin");
+    const chosen = vi.spyOn(there, "begin");
+    await openSession("local/s01");
+    await click("Dictate");
+    expect(bar().textContent).toContain("Use workstation");
+    await click("Connect");
+    act(() => there.setUnavailable(null));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Dictation" })).toBeNull());
+    expect(local).not.toHaveBeenCalled();
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
   test("a chosen connection that is not connected is named, with a way to connect or choose another", async () => {
     const { workspace, here, there } = await start();
     writeSavedSetting("dictation.computer", remote);
@@ -1890,7 +1920,7 @@ describe("where dictation runs", () => {
     const begin = vi.spyOn(here, "begin");
     await openSession("local/s01");
     await click("Dictate");
-    expect(bar().textContent).toContain("Dictation runs on build-linux, which is not connected.");
+    expect(bar().textContent).toContain("build-linux is not connected. It runs the speech model.");
     expect(begin).not.toHaveBeenCalled();
     await click("Connect");
     expect(retry).toHaveBeenCalledExactlyOnceWith(remote);

@@ -1,3 +1,4 @@
+export { useListedComputers } from "./context";
 export { AccessCards } from "./AccessCards";
 export { OtherComputersProvider } from "./context";
 export { createComputerList } from "./list";

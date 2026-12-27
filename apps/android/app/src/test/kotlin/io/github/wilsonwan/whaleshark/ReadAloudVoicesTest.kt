@@ -2,8 +2,12 @@ package io.github.wilsonwan.whaleshark
 
 import android.media.AudioFormat
 import android.speech.tts.Voice as InstalledVoice
+import io.github.wilsonwan.whaleshark.protocol.DictationDownload
 import io.github.wilsonwan.whaleshark.protocol.ReadAloudCloud
+import io.github.wilsonwan.whaleshark.protocol.ReadAloudModel
 import io.github.wilsonwan.whaleshark.protocol.ReadAloudService
+import io.github.wilsonwan.whaleshark.protocol.ReadAloudState
+import io.github.wilsonwan.whaleshark.protocol.ReadAloudVoice
 import io.github.wilsonwan.whaleshark.protocol.ReadingVoice
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -212,6 +216,33 @@ class ReadAloudChoiceTest {
 
     private val cloud =
         ReadAloudCloud(null, listOf(service("xai"), service("groq", key = true, consent = true)))
+
+    @Test
+    fun onlyAReadyVoiceOnTheRequestedServiceCanBeOffered() {
+        val model = ReadAloudModel("voice", "Voice", 1, "test", DictationDownload("ready"))
+        val state = ReadAloudState(model, listOf(ReadAloudVoice("a", "A", "English")), null, cloud)
+        val local = ReadAloudChoice()
+        assertNull(state.readingReason(local))
+        assertEquals("No voices", state.copy(voices = emptyList()).readingReason(local))
+        assertEquals("Failed", state.copy(engineFailure = "Failed").readingReason(local))
+        assertEquals(
+            "Download Voice",
+            state
+                .copy(model = model.copy(download = DictationDownload("absent")))
+                .readingReason(local),
+        )
+        val choice = ReadAloudChoice(ReadWith.CLOUD, service = "groq")
+        assertEquals("No service model", state.readingReason(choice))
+        assertEquals("Service unavailable", state.readingReason(choice.copy(service = "custom")))
+        assertEquals("No service key", state.readingReason(choice.copy(service = "xai")))
+        assertEquals(
+            "Service not allowed",
+            state
+                .copy(cloud = ReadAloudCloud(null, listOf(service("groq", true))))
+                .readingReason(choice),
+        )
+        assertNull(state.readingReason(choice.copy(models = mapOf("groq" to "speech-2"))))
+    }
 
     @Test
     fun theServiceShownIsTheChosenOneOrTheFirstWithAKey() {

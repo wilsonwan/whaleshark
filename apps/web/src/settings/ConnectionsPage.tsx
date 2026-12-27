@@ -33,7 +33,7 @@ import { useLinux } from "../desktop";
 import { localMachine, validMachine, type ServerState } from "../desktop/server";
 import { HubDevices } from "../hub";
 import { ExpiredSignIn } from "../github";
-import { openSettings } from "../shell";
+import { openSettings, useOverlays } from "../shell";
 import { appVersionLabel } from "../help";
 import { sshAddress } from "../machines";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
@@ -175,7 +175,11 @@ function MachineRow({
   const message = messageOf(state);
   const refusal = row.active ? refusalOf(state) : "off";
   const reason = summary.tone === "trying" ? null : reasonOf(state);
+  const { setting } = useOverlays();
   const [expanded, expand] = useState(false);
+  useEffect(() => {
+    if (setting?.name === row.id) expand(true);
+  }, [setting, row.id]);
   const details = useId();
   const connected = state.state === "connected";
   const connects = entry && !notListed && (!row.active || state.state === "needs-person");
@@ -188,7 +192,7 @@ function MachineRow({
     !installFailed &&
     (entry ? row.active && tryAgainStates.has(state.state) : !connected && !goingOn);
   return (
-    <div aria-label={row.name} role="group" className="flex flex-col">
+    <div data-setting-name={row.id} aria-label={row.name} role="group" className="flex flex-col">
       <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 px-3.5 py-1.5">
         <FoldButton
           expanded={expanded}

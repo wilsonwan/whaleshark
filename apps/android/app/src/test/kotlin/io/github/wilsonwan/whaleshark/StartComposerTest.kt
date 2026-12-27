@@ -889,6 +889,35 @@ class StartComposerTest : ShellFixture() {
     }
 
     @Test
+    fun connectingTheChosenSpeechComputerKeepsTheOpenComposer() = runTest {
+        val fake = openList()
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        app.voice.chooseModel()
+        app.voice.chooseComputer(false, "away")
+        shell.machines.value!!.single().sessions!!.apply {
+            microphone = TestMicrophone()
+            dictationMachine = { null }
+            missingSpeech = { cloud, name -> SpeechProblem("away", name, cloud, false) }
+        }
+        tap("new-session")
+        flush()
+        loaded("dictate")
+        tap("dictate")
+        flush()
+        awaitTag("dictation-computer-connect")
+        tap("dictation-computer-connect")
+        flush()
+        tag("connections").assertIsDisplayed()
+        systemBack()
+        systemBack()
+        flush()
+        tag("start-composer").assertIsDisplayed()
+    }
+
+    @Test
     fun theOfferOfASpeechModelCanBeClosed() = runTest {
         offerModel()
         dismissSheet("Talk instead of typing")

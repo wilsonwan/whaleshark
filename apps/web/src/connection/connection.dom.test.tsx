@@ -1,3 +1,4 @@
+import { writeSavedSetting } from "../saved-settings";
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vite-plus/test";
 import { readState, type MachineState, type ServerState } from "../desktop/server";
@@ -302,6 +303,22 @@ describe("a machine reached over SSH", () => {
           ? changed
           : "ada@forge: Permission denied (publickey).\nTry another key.",
     });
+
+  test("Connect from dictation opens the computer that needs sign-in", async () => {
+    const { user } = await renderOnMachine(needsPerson("auth"), renderApp);
+    writeSavedSetting("dictation.with", "model");
+    writeSavedSetting("dictation.modelComputer", forge);
+    act(() => openSettings("dictation"));
+    const page = within(await screen.findByRole("group", { name: "Dictation" }));
+    await user.click(page.getByRole("button", { name: "Connect" }));
+    const row = await screen.findByRole("group", { name: "Forge" });
+    expect(row.querySelector('[aria-expanded="true"]')).toBeTruthy();
+    expect(row.contains(document.activeElement)).toBe(true);
+    await user.click(row.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!);
+    expect(row.querySelector('[aria-expanded="true"]')).toBeNull();
+    act(() => openSettings("connections", forge));
+    expect(row.querySelector('[aria-expanded="true"]')).toBeTruthy();
+  });
 
   test("the button names what the machine needs", async () => {
     const states: [ServerState, string][] = [

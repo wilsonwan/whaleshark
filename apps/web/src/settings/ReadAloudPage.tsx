@@ -1,6 +1,6 @@
 import type { ReadAloudCloud, ReadAloudState } from "@whaleshark/protocol";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { downloadPercent, formatSize } from "../dictation";
+import { downloadPercent, formatSize, useSpeechComputer } from "../dictation";
 import {
   chosenConnection,
   computerOf,
@@ -13,6 +13,7 @@ import {
 } from "../machines";
 import {
   chooseVoice,
+  serviceReady,
   serviceNames,
   missingForService,
   shownService,
@@ -38,7 +39,7 @@ import { Select, type SelectItem } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { MissingLine } from "./CloudRows";
 import { CloudVoice } from "./CloudVoice";
-import { ComputerRow, notConnectedHere } from "./ComputerRow";
+import { ComputerRow, SpeechWarning } from "./ComputerRow";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { UpdateHere } from "../connection";
 
@@ -76,6 +77,7 @@ interface Places {
 
 export function useReadingPlaces({ kind, cloudComputer, modelComputer }: VoiceChoice): Places {
   const { machines } = useMachines();
+  const lookup = useSpeechComputer();
   const active = machines.filter((machine) => machine.active);
   const rows = oncePerComputer(active, isConnected).toSorted(
     (a, b) => Number(b.kind === "local") - Number(a.kind === "local"),
@@ -98,7 +100,11 @@ export function useReadingPlaces({ kind, cloudComputer, modelComputer }: VoiceCh
     machines: rows,
     value: machine?.id ?? null,
     machine,
-    sentence: machine ? inSentence(machine.name) : "a computer that is not connected here",
+    sentence: inSentence(
+      machine?.name ??
+        (computer && lookup(computer).name) ??
+        "a computer that is not connected here",
+    ),
   };
 }
 
@@ -124,17 +130,72 @@ function whereTextGoes(
   );
 }
 
+function ReadingWarning({
+  places,
+  choice,
+  computer,
+}: {
+  places: Places;
+  choice: VoiceChoice;
+  computer: string;
+}) {
+  const tools = useReadAloud();
+  const cloud = choice.kind === "cloud";
+  const sources = places.machines.map((row) => tools?.sourceFor(row.id));
+  const only = useSyncExternalStore(
+    (listener) => {
+      const stops = sources.map((source) => source?.subscribe(listener));
+      return () => stops.forEach((stop) => stop?.());
+    },
+    () => {
+      const ready = places.machines.filter((row, index) => {
+        const status = sources[index]?.status();
+        if (!isConnected(row) || status?.status !== "available") return false;
+        const state = status.state;
+        const service = state.cloud && shownService(choice.service, state.cloud);
+        return cloud
+          ? service && (!choice.service || choice.service === service.id) && serviceReady(service)
+          : state.model.download.state === "ready" && state.engine.state !== "failed";
+      });
+      return ready.length === 1 ? ready[0]?.id : undefined;
+    },
+  );
+  const ready = places.machines.filter((row) => row.id === only);
+  return (
+    <SpeechWarning
+      computer={computer}
+      cloud={cloud}
+      ready={ready}
+      choose={(id) => {
+        const row = ready.find((row) => row.id === id);
+        if (row)
+          chooseVoice(
+            cloud ? { cloudComputer: computerOf(row) } : { modelComputer: computerOf(row) },
+          );
+      }}
+    />
+  );
+}
+
 export function ReadAloudPage() {
   const tools = useReadAloud();
   const session = useSessionMachine();
   const choice = useVoiceChoice();
   const places = useReadingPlaces(choice);
   const { kind } = choice;
+  const wanted = kind === "cloud" ? choice.cloudComputer : choice.modelComputer;
   const source =
     kind === "device" || !places.machine ? undefined : tools?.sourceFor(places.machine.id);
   const status = useStatus(source);
   const state = status?.status === "available" ? status.state : undefined;
   const service = state?.cloud && shownService(choice.service, state.cloud);
+  const missing =
+    kind !== "device" &&
+    wanted &&
+    wanted !== sessionComputer &&
+    (!places.machine ||
+      !isConnected(places.machine) ||
+      (status?.status === "unavailable" && status.reason === "not-connected"));
   const [speed, setSpeed] = useSavedSetting("readAloud.speed");
   const [skipCode, setSkipCode] = useSavedSetting("readAloud.skipCode");
 
@@ -161,6 +222,7 @@ export function ReadAloudPage() {
               detail: isConnected(machine) ? undefined : "Not connected",
             }))}
             cloud={kind === "cloud"}
+            wanted={wanted}
             value={places.value}
             onChange={(value) => {
               const machine = places.machines.find((row) => row.id === value);
@@ -172,38 +234,42 @@ export function ReadAloudPage() {
           />
         )}
         <div className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
-          {kind !== "device" && places.value === null
-            ? notConnectedHere
-            : whereTextGoes(kind, places.sentence, service)}
+          {missing && wanted ? (
+            <ReadingWarning places={places} choice={choice} computer={wanted} />
+          ) : (
+            whereTextGoes(kind, places.sentence, service)
+          )}
         </div>
       </SettingsGroup>
-      <SettingsGroup title="Voice">
-        {kind === "device" ? (
-          <DeviceVoiceRow />
-        ) : !source || !state ? (
-          <UnavailableRow status={status} machine={places.machine?.id ?? ""} />
-        ) : kind === "model" ? (
-          <>
-            <ModelRow source={source} state={state} />
-            <ModelVoiceRow state={state} />
-          </>
-        ) : state.cloud && service ? (
-          <CloudVoice
-            key={places.machine?.id}
-            source={source}
-            cloud={state.cloud}
-            service={service}
-            machine={inSentence(places.machine?.name ?? "this connection")}
-          />
-        ) : (
-          <SettingsRow
-            name="Service"
-            description="The server is too old to read with a cloud service."
-            note={<UpdateHere machine={places.machine?.id ?? ""} />}
-            control={() => null}
-          />
-        )}
-      </SettingsGroup>
+      {!missing && (
+        <SettingsGroup title="Voice">
+          {kind === "device" ? (
+            <DeviceVoiceRow />
+          ) : !source || !state ? (
+            <UnavailableRow status={status} machine={places.machine?.id ?? ""} />
+          ) : kind === "model" ? (
+            <>
+              <ModelRow source={source} state={state} />
+              <ModelVoiceRow state={state} />
+            </>
+          ) : state.cloud && service ? (
+            <CloudVoice
+              key={places.machine?.id}
+              source={source}
+              cloud={state.cloud}
+              service={service}
+              machine={inSentence(places.machine?.name ?? "this connection")}
+            />
+          ) : (
+            <SettingsRow
+              name="Service"
+              description="The server is too old to read with a cloud service."
+              note={<UpdateHere machine={places.machine?.id ?? ""} />}
+              control={() => null}
+            />
+          )}
+        </SettingsGroup>
+      )}
       <SettingsGroup title="Reading">
         <SettingsRow
           name="Speed"
@@ -224,7 +290,7 @@ export function ReadAloudPage() {
             <Switch aria-labelledby={id} checked={skipCode} onCheckedChange={setSkipCode} />
           )}
         />
-        <SampleRow session={session} />
+        {!missing && <SampleRow session={session} />}
       </SettingsGroup>
     </SettingsPageBody>
   );

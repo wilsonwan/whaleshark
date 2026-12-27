@@ -177,6 +177,15 @@ internal class VoiceSettings(
         if (shared.of(Settings.dictationCloud, computer) != true) LOCAL_ENGINE
         else shared.of(Settings.dictationProvider, computer) ?: FIRST_PROVIDER
 
+    fun chooseComputer(cloud: Boolean, computer: String, engine: String = FIRST_PROVIDER) {
+        if (kind == null) {
+            if (cloud && engine in cloudProviders) chooseCloud(engine)
+            else choose(if (cloud) DictateWith.CLOUD else DictateWith.MODEL)
+        }
+        shared[if (cloud) Settings.dictationCloudComputer else Settings.dictationModelComputer] =
+            computer
+    }
+
     fun chooseModel() = choose(DictateWith.MODEL)
 
     fun chooseCloud(provider: String) {

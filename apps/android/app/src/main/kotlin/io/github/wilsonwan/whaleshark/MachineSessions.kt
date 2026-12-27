@@ -105,6 +105,10 @@ internal class MachineSessions(
                 gitHub.running ||
                 mcp.signIn.running
 
+    var missingSpeech: (Boolean, String?) -> SpeechProblem = { cloud, name ->
+        SpeechProblem(null, name, cloud, false)
+    }
+
     var dictationMachine: (cloud: Boolean) -> MachineSessions? = { this }
 
     /** The engine the person chose for dictation on this connection. */

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useSpeechMachines, useSpeechStatuses, useSpeechTarget } from "../dictation";
+import { useEffect, useState } from "react";
 import { openSettings } from "../shell/overlays";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
@@ -67,19 +68,19 @@ export function DictationBar({ draft, bar }: { draft: Draft; bar?: Bar }) {
       {bar && (message || moved) && (
         <section aria-label="Dictation" className="box-row flex flex-col gap-1">
           {message && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 aria-live={running ? "polite" : undefined}
                 className={
-                  bar.kind === "error" ? "flex-1 wrap-anywhere text-error" : "flex-1 wrap-anywhere"
+                  bar.kind === "error"
+                    ? "min-w-40 flex-1 wrap-anywhere text-error"
+                    : "flex-1 wrap-anywhere"
                 }
               >
                 <Revealed text={plain(message)} />
               </span>
-              {bar.kind === "error" && bar.connect && (
-                <Button variant="primary" onClick={bar.connect}>
-                  Connect
-                </Button>
+              {bar.kind === "error" && bar.retrySession !== undefined && (
+                <Reconnect draft={draft} session={bar.retrySession} />
               )}
               {bar.kind === "error" && bar.outdated !== undefined && (
                 <UpdateHere
@@ -114,6 +115,36 @@ export function DictationBar({ draft, bar }: { draft: Draft; bar?: Bar }) {
             </div>
           )}
         </section>
+      )}
+    </>
+  );
+}
+
+function Reconnect({ draft, session }: { draft: Draft; session: string }) {
+  useSpeechStatuses(useSpeechMachines());
+  const target = useSpeechTarget(session)();
+  const ready = target.ok;
+  useEffect(() => {
+    if (ready) draft.update({ dictation: undefined });
+  }, [draft, ready]);
+  if (target.ok) return null;
+  const { connect, alternative } = target;
+  return (
+    <>
+      {connect && (
+        <Button variant="primary" onClick={connect}>
+          Connect
+        </Button>
+      )}
+      {alternative && (
+        <Button
+          onClick={() => {
+            alternative.choose();
+            draft.update({ dictation: undefined });
+          }}
+        >
+          Use {alternative.name}
+        </Button>
       )}
     </>
   );

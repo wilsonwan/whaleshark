@@ -23,7 +23,7 @@ function away(id: string, more: Partial<SpeechMachine> = {}): SpeechMachine {
   return row;
 }
 const target = (choice: SpeechChoice, ...machines: SpeechMachine[]) =>
-  speechTarget(choice, machines, "session", () => {});
+  speechTarget(choice, machines, "session");
 
 async function allowed(id: string, provider: "openai" | "groq") {
   const source = voice();
@@ -61,7 +61,7 @@ test("the cloud service is reached from its own computer, and its model from ano
   });
   expect(target(choice, away("keys"), strong)).toMatchObject({
     ok: false,
-    message: "Dictation runs on keys, which is not connected.",
+    message: "keys is not connected. It holds the key for the speech service.",
   });
 });
 
@@ -89,4 +89,21 @@ test("what an earlier version kept for each computer holds until one choice is m
   expect(differsBySession(machines)).toBe(false);
   for (const session of ["a", "b"])
     expect(readSpeechChoice(machines, session)).toEqual({ ...kept, modelComputer: "a" });
+});
+
+test("a missing computer uses the shared name and cannot take audio through another connection", () => {
+  const choice = { ...onServer, cloud: true, cloudComputer: server };
+  const result = speechTarget(choice, [machine("session")], "session", () => ({
+    name: "Kiln",
+    saved: false,
+    connect: () => {},
+  }));
+  expect(result).toMatchObject({
+    ok: false,
+    message: "Kiln is not connected. It holds the key for the speech service.",
+  });
+  expect(target(onServer, machine("Kiln", { serverId: server, connected: false }))).toMatchObject({
+    ok: false,
+    message: "Kiln is not connected. It runs the speech model.",
+  });
 });

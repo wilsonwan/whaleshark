@@ -84,6 +84,9 @@ internal class ReadAloudPlayer(
     var parts by mutableIntStateOf(0)
         private set
 
+    var missing by mutableStateOf<SpeechProblem?>(null)
+        private set
+
     var failure by mutableStateOf<String?>(null)
         private set
 
@@ -199,6 +202,7 @@ internal class ReadAloudPlayer(
                 if (paused) reading?.sound?.pause()
                 reading?.from(0)
             } catch (e: ReadingFailed) {
+                missing = e.missing
                 fail(e.message)
             }
         }
@@ -278,6 +282,7 @@ internal class ReadAloudPlayer(
         val ended = reading
         reading = null
         target = null
+        missing = null
         failure = null
         paused = false
         sounding = false

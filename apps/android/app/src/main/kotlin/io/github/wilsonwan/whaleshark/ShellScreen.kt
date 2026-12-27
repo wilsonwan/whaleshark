@@ -461,6 +461,26 @@ internal fun ShellScreen(shell: Shell) {
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
         LocalHub provides app?.hub,
         LocalServers provides machines.orEmpty(),
+        LocalConnectSpeech provides
+            { wanted ->
+                val saved = machines.orEmpty().forSpeech(wanted)
+                val listed = app?.others?.entries?.value?.find { it.id == wanted }
+                fun openConnections(vararg inner: String) {
+                    pending = null
+                    pages = listOf("settings", "connections", *inner)
+                }
+                when {
+                    saved == null && listed?.canConnect == true ->
+                        openConnections("$ADD_LISTED$wanted")
+                    saved == null -> openConnections()
+                    offline(saved.name, saved.sessions?.link?.state?.value)?.away ==
+                        Away.FAILED -> {
+                        subject = saved.entry.id
+                        openConnections("connection")
+                    }
+                    else -> connect(saved.entry)
+                }
+            },
         LocalOpenSettings provides
             {
                 pending = null

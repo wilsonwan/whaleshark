@@ -181,9 +181,9 @@ export function useStartConversation(session: string): (() => void) | null {
   const tooOld = own.status === "unavailable" && own.reason === "no-dictation" && !speech().ok;
   if (!tools || tooOld) return null;
   const missingVoice = () => {
-    const reader = tools.sourceFor(
-      readingMachine(readVoiceChoice().modelComputer, machines, machine),
-    );
+    const choice = readVoiceChoice();
+    if (choice.kind !== "model") return undefined;
+    const reader = tools.sourceFor(readingMachine(choice.modelComputer, machines, machine));
     const status = reader?.status();
     return status?.status === "available" && status.state.model.download.state !== "ready"
       ? reader

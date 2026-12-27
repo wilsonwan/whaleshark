@@ -1,11 +1,18 @@
 import type { CloudProvider } from "@whaleshark/protocol";
 import { createContext, useContext, useRef, useSyncExternalStore } from "react";
 import { localMachine } from "../desktop/server";
-import { chosenConnection, computerOf, type Reached } from "../machines";
+import {
+  isConnected,
+  chosenConnection,
+  oncePerComputer,
+  computerOf,
+  type Reached,
+} from "../machines";
 import { useMachineName } from "../machines/name";
-import { useMachines, useMachinesStore } from "../machines/context";
+import { useMachines } from "../machines/context";
 import { readSavedSetting, watchSavedSettings, writeSavedSetting } from "../saved-settings/store";
 import { useSource, useSourceState } from "../sessions";
+import { speechWarning, useSpeechComputer } from "./speech-computer";
 import { unavailableLines } from "./display";
 import {
   useDictationSource,
@@ -129,6 +136,7 @@ export interface SpeechMachine extends Reached {
   /** Missing while the app holds no link to the connection. */
   source?: DictationSource;
   active: boolean;
+  connected?: boolean;
 }
 
 /** Gives the dictation of each connection the app links to. */
@@ -158,12 +166,14 @@ export function useSpeechMachines(): SpeechMachine[] {
   }
   return rows.map((row) => {
     const found = sourceFor(row.id);
-    const serverId = known.find((machine) => machine.id === row.id)?.serverId;
+    const saved = known.find((machine) => machine.id === row.id);
+    const serverId = saved?.serverId;
     return {
       id: row.id,
       name: row.name,
       local: row.kind === "local",
       active: row.active,
+      ...(saved && { connected: isConnected(saved) }),
       ...(serverId && { serverId }),
       ...(found && { source: found }),
     };
@@ -196,6 +206,25 @@ export const canDictate = ({ source }: SpeechMachine) => source?.state().status 
 
 const canChoose = (status: DictationStatus) => status.status === "available" && !!status.engines;
 
+export function readyForSpeech(
+  choice: SpeechChoice,
+  machines: readonly SpeechMachine[],
+  cloud: boolean,
+) {
+  return machines.filter(({ source, connected }) => {
+    if (connected === false) return false;
+    const status = source?.state();
+    if (status?.status !== "available" || !status.engines || status.state.dictating) return false;
+    const state = status.state;
+    return cloud
+      ? state.cloud && cloudReady(state.cloud, shownProvider(choice, state.cloud))
+      : state.engine.state !== "failed" &&
+          state.models.some(
+            (model) => model.id === state.model && model.download.state === "ready",
+          );
+  });
+}
+
 /** What a press of the microphone uses, or why it cannot. */
 export type SpeechTarget =
   | {
@@ -211,6 +240,9 @@ export type SpeechTarget =
       message: string;
       /** Connects the connection named. */
       connect?: () => void;
+      session?: string;
+      cloud?: boolean;
+      alternative?: { name: string; choose: () => void };
       /** The computer whose server is too old for it. */
       outdated?: string;
       /** Whether the person chose this place, so that another can be chosen. */
@@ -234,17 +266,17 @@ export function speechTarget(
   choice: SpeechChoice,
   machines: readonly SpeechMachine[],
   session: string,
-  connect: (machine: string) => void,
+  lookup?: ReturnType<typeof useSpeechComputer>,
 ): SpeechTarget {
   if (choice.cloud) {
-    const reached = reachMachine(choice.cloudComputer, machines, session, connect);
+    const reached = reachMachine(choice.cloudComputer, machines, session, true, lookup);
     if (!reached.ok) return reached;
     const { cloud, engines, target } = reached;
     if (!engines) return target;
     const provider = cloud && shownProvider(choice, cloud);
     if (provider && cloudReady(cloud, provider)) return { ...target, engine: provider };
   }
-  const reached = reachMachine(choice.modelComputer, machines, session, connect);
+  const reached = reachMachine(choice.modelComputer, machines, session, false, lookup);
   if (!reached.ok) return reached;
   return reached.engines ? { ...reached.target, engine: "local" } : reached.target;
 }
@@ -262,26 +294,28 @@ function reachMachine(
   computer: string | null,
   machines: readonly SpeechMachine[],
   session: string,
-  connect: (machine: string) => void,
+  cloud: boolean,
+  lookup?: ReturnType<typeof useSpeechComputer>,
 ): ReachedMachine {
   const wanted = speechMachine(computer, machines) ?? session;
   const chosen = computer !== null;
   const machine = machines.find((row) => row.id === wanted);
-  if (!machine)
+  const status = machine?.source?.state() ?? unknown;
+  if (
+    !machine ||
+    machine.connected === false ||
+    (status.status === "unavailable" && status.reason === "not-connected")
+  ) {
+    const other = lookup?.(wanted);
     return {
       ok: false,
       chosen,
-      message: "The computer chosen for dictation is not connected here.",
+      cloud,
+      message: speechWarning(machine?.name ?? other?.name, cloud),
+      ...(other && { connect: other.connect, session }),
     };
-  const status = machine.source?.state() ?? unknown;
+  }
   if (status.status === "unavailable") {
-    if (status.reason === "not-connected")
-      return {
-        ok: false,
-        chosen,
-        message: `Dictation runs on ${machine.name}, which is not connected.`,
-        connect: () => connect(machine.id),
-      };
     if (status.reason === "no-dictation")
       return {
         ok: false,
@@ -316,20 +350,31 @@ function reachMachine(
 /** Reads where the next dictation for a session on `session` runs, at the moment it is called. */
 export function useSpeechTarget(session: string): () => SpeechTarget {
   const machines = useSpeechMachines();
-  const store = useMachinesStore();
-  const { machines: known } = useMachines();
-  const source = useSource();
-  const latest = useRef({ machines, session, store, known, source });
-  latest.current = { machines, session, store, known, source };
+  const lookup = useSpeechComputer();
+  const latest = useRef({ machines, session, lookup });
+  latest.current = { machines, session, lookup };
   return useRef(() => {
     const now = latest.current;
     const choice = readSpeechChoice(now.machines, now.session);
-    return speechTarget(choice, now.machines, now.session, (id) => {
-      if (!now.store) return now.source.retryConnection();
-      if (now.known.find((machine) => machine.id === id)?.active === false)
-        now.store.desktop.connect(id);
-      else now.store.desktop.retry(id);
-    });
+    const target = speechTarget(choice, now.machines, now.session, now.lookup);
+    if (target.ok || !target.connect) return target;
+    const cloud = target.cloud === true;
+    const ready = readyForSpeech(choice, oncePerComputer(now.machines, canDictate), cloud);
+    const only = ready.length === 1 ? ready[0] : undefined;
+    if (!only) return target;
+    return {
+      ...target,
+      alternative: {
+        name: only.name,
+        choose: () => {
+          const current = readSpeechChoice(latest.current.machines, latest.current.session);
+          chooseSpeech(
+            current,
+            cloud ? { cloudComputer: computerOf(only) } : { modelComputer: computerOf(only) },
+          );
+        },
+      },
+    };
   }).current;
 }
 

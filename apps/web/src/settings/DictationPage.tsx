@@ -49,7 +49,12 @@ export function DictationPage() {
   const own = useDictationSource();
   const places = useSpeechPlaces();
   const { machine, value } = places.choice.cloud ? places.cloud : places.model;
-  if (value === null)
+  if (
+    value === null ||
+    (machine?.connected === false &&
+      value === machine.id &&
+      (places.choice.cloud ? places.choice.cloudComputer : places.choice.modelComputer))
+  )
     return (
       <SettingsPageBody>
         <SettingsGroup label="Dictate with">

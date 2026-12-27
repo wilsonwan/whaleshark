@@ -380,6 +380,26 @@ test("a voice conversation sends the other computer's project words to dictation
   expect(begin.mock.calls[0]![1]).not.toHaveProperty("project");
 });
 
+test("an offline cloud voice leads to its key computer even without a local model", async () => {
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  const offline = "000000000002";
+  await workspace.tools.get("local")!.readAloud.deleteModel();
+  const voice = workspace.tools.get(offline)!.readAloud;
+  const down = { status: "unavailable", reason: "not-connected" } as const;
+  voice.status = () => down;
+  writeSavedSetting("readAloud.with", "cloud");
+  writeSavedSetting("readAloud.cloudComputer", offline);
+  await openSession("local/s01");
+  await user.click(talk());
+  const page = within(await screen.findByRole("group", { name: "Read aloud" }));
+  expect(
+    page.getByText("vps-eu is not connected. It holds the key for the speech service."),
+  ).toBeTruthy();
+  expect(page.getByRole("button", { name: "Connect" })).toBeTruthy();
+});
+
 describe("on the New session page", () => {
   async function setupNew() {
     const workspace = createWorkspace({});

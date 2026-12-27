@@ -129,6 +129,23 @@ class ComposerDictationTest {
     }
 
     @Test
+    fun aMissingKeyComputerStopsBeforeListening() = runTest {
+        with(Rig(this)) {
+            open()
+            machine.dictationEngine = { "groq" }
+            machine.dictationMachine = { null }
+            machine.missingSpeech = { cloud, _ -> SpeechProblem("k", "Kiln", cloud, false) }
+            press()
+            assertEquals(
+                "Kiln is not connected. It holds the key for the speech service.",
+                owner.failure,
+            )
+            assertEquals(0, mic.starts)
+            assertTrue(fake.params("dictation.begin").isEmpty())
+        }
+    }
+
+    @Test
     fun onlyTheSessionComputerCanDictateWithoutEngineSelection() = runTest {
         val other = Rig(this)
         other.open()

@@ -106,6 +106,17 @@ internal class ReadAloudSettings(
 ) {
     private val store = OrderedPreferences("read-aloud", scope, context, io)
 
+    fun missing(machine: Machine?): SpeechProblem {
+        val computer = choice.computer
+        val listed = shared.computers.entries.value.find { it.id == computer }
+        return SpeechProblem(
+            computer,
+            machine?.name ?: listed?.name,
+            choice.with == ReadWith.CLOUD,
+            true,
+        )
+    }
+
     val hasChoice
         get() =
             shared[Settings.readAloudWith] != null ||

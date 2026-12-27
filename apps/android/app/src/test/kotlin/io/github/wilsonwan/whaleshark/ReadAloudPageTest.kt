@@ -252,6 +252,53 @@ class ReadAloudPageTest : ShellFixture() {
         tag("where-text-goes").assertTextEquals("Text goes to the voice you choose on this device.")
     }
 
+    @Test
+    fun aReadingCanChangeComputerWithoutPlayingAnything() = runTest {
+        connected()
+        app.readAloudSettings.choose { copy(modelComputer = "away") }
+        openSession()
+        press("read-aloud")
+        awaitReading { shown(hasTestTag("read-computer-use")) }
+        assertEquals(
+            "The chosen computer is not connected. It runs the speech model.",
+            player.failure,
+        )
+        assertEquals("away", app.readAloudSettings.choice.computer)
+        press("read-computer-use")
+        assertNull(player.phase)
+        assertEquals("m", app.readAloudSettings.choice.computer)
+        assertTrue(fake.params("readAloud.start").isEmpty())
+    }
+
+    @Test
+    fun aMissingReadingKeyCanBeSetUpWithoutOfferingAShortcut() = runTest {
+        connected { cloud() }
+        app.readAloudSettings.choose {
+            copy(with = ReadWith.CLOUD, cloudComputer = "away", service = "groq")
+        }
+        openPage()
+        tag("read-computer-warning").assertTextContains("holds the key", substring = true)
+        tag("read-computer-use").assertDoesNotExist()
+        press("read-computer")
+        tag("read-computer-m").assertTextContains("No service key").assertIsEnabled()
+        tag("read-computer-away").assertIsSelected()
+        press("read-computer-m")
+        tag("key-add").assertExists()
+    }
+
+    @Test
+    fun aComputerWithoutTheModelCanBeChosenToDownloadIt() = runTest {
+        connected { state = JsonObject(state + ("model" to model("absent"))) }
+        app.readAloudSettings.choose { copy(modelComputer = "away") }
+        openPage()
+        tag("read-computer-use").assertDoesNotExist()
+        press("read-computer")
+        press("read-computer-m")
+        press("model-download")
+        call("download")
+        assertTrue(fake.params("readAloud.start").isEmpty())
+    }
+
     private fun TestScope.openSession() {
         tap("session-s")
         flush()

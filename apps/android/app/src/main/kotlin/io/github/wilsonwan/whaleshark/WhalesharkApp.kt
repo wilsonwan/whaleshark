@@ -236,6 +236,12 @@ open class WhalesharkApp : Application() {
                 sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.missingSpeech = { cloud, name ->
+                    val wanted = voice.computer(cloud)
+                    val saved = wanted?.let { shell.machines.value.orEmpty().forSpeech(it) }
+                    val listed = shared.computers.entries.value.find { it.id == wanted }
+                    SpeechProblem(wanted, saved?.name ?: name ?: listed?.name, cloud, false)
+                }
                 sessions.dictationMachine = { cloud ->
                     val wanted = voice.computer(cloud)
                     if (wanted == null) sessions

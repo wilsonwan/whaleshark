@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -27,11 +29,15 @@ internal fun SpeechPage(
 ) {
     val voice = LocalVoice.current
     val reading = LocalReadAloud.current?.settings?.choice
+    val listed by LocalSharers.current.settings.computers.entries.collectAsState()
     val states = machines.map { it.state() }
     val able = machines.thatDictate(states)
     val words = able.find { it.entry.id == machine?.entry?.id } ?: able.firstOrNull()
     fun computer(id: String?) =
-        if (id != null) machines.forSpeech(id)?.name ?: "a missing computer"
+        if (id != null)
+            machines.forSpeech(id)?.name
+                ?: listed.find { it.id == id }?.name
+                ?: "a missing computer"
         else machines.singleOrNull()?.name ?: "the session’s computer"
     val cloud = voice.computer(true)?.let { machines.forSpeech(it) }
     val engine = voice.engine((cloud ?: machine)?.computer.orEmpty())
