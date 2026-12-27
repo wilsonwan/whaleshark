@@ -33,7 +33,8 @@ interface PublishMemory {
     transfer?: Transfer;
     action: WriteAction;
     done: Promise<unknown>;
-    onPush?: (message: string, status: GitStatus | null) => void;
+    onCommit?: (message: string) => void;
+    onPush?: (status: GitStatus | null) => void;
   } | null;
   pushFailure?: string;
   result: Outcome<Published> | null;
