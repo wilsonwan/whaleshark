@@ -16,7 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -76,6 +78,12 @@ internal const val FILES = "files"
 internal const val TERMINAL = "terminal"
 internal const val BROWSER = "browser"
 internal const val DEVICE = "device"
+private const val TERMINAL_BROWSER = "terminal/browser"
+
+private fun SaveableStateHolder.shellEntry(route: String, content: @Composable () -> Unit) =
+    NavEntry(route, route) {
+        if (route in tabRoots) SaveableStateProvider(route, content) else content()
+    }
 
 internal fun replacementSession(
     route: String,
@@ -418,6 +426,7 @@ internal fun ShellScreen(shell: Shell) {
                 visited?.links?.visiting = false
                 place = Place.SESSIONS
             }
+            over == TERMINAL_BROWSER -> over = TERMINAL
             over == CHANGE_PROJECT -> over = OVERVIEW
             over != null -> over = null
             session != null -> {
@@ -1083,6 +1092,14 @@ internal fun ShellScreen(shell: Shell) {
                             },
                             refreshAll,
                             back,
+                            {
+                                missions.makes = true
+                                if (wide) {
+                                    over = null
+                                    session = null
+                                    go(Place.MISSIONS)
+                                }
+                            },
                             { on, id -> machineOf(on)?.let { openMission(it, id) } },
                             { on, id -> machineOf(on)?.let { openSession(it, id) } },
                         )
@@ -1159,17 +1176,16 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     val beside = wide && !listOutside
+                    val tabs = rememberSaveableStateHolder()
                     val stack: List<String> =
-                        Place.entries.filter { it != Place.SESSIONS && it != place }.map { "$it" } +
-                            listOfNotNull(
-                                "home",
-                                archived?.let { "archive/${it.entry.id}" },
-                                opened
-                                    ?.takeIf { wide || !composing }
-                                    ?.let { "session/$selected/$it" },
-                                OVERVIEW.takeIf { over == CHANGE_PROJECT },
-                                over.takeIf { !deviceBeside },
-                            ) +
+                        listOfNotNull(
+                            "home",
+                            archived?.let { "archive/${it.entry.id}" },
+                            opened?.takeIf { wide || !composing }?.let { "session/$selected/$it" },
+                            TERMINAL.takeIf { over == TERMINAL_BROWSER },
+                            OVERVIEW.takeIf { over == CHANGE_PROJECT },
+                            over.takeIf { !deviceBeside },
+                        ) +
                             listOfNotNull(
                                 "$place".takeIf { place != Place.SESSIONS },
                                 automation
@@ -1384,11 +1400,8 @@ internal fun ShellScreen(shell: Shell) {
                                                                     row.id,
                                                                 )
                                                             },
-                                                        ) {
-                                                            missions.makes = true
-                                                            session = null
-                                                            go(Place.MISSIONS)
-                                                        }
+                                                            missionActions.create,
+                                                        )
                                                 }
                                             }
                                         }
@@ -1442,7 +1455,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 )
                                             },
                                         ) { route ->
-                                            NavEntry(route, route) {
+                                            tabs.shellEntry(route) {
                                                 val base = latestFrame.value
                                                 val routeFrame =
                                                     Frame(
@@ -1715,10 +1728,14 @@ internal fun ShellScreen(shell: Shell) {
                                                                                     place ==
                                                                                         Place
                                                                                             .SESSIONS,
-                                                                                { over = BROWSER },
+                                                                                {
+                                                                                    over =
+                                                                                        TERMINAL_BROWSER
+                                                                                },
                                                                                 back,
                                                                             )
-                                                                    route == BROWSER ->
+                                                                    route == BROWSER ||
+                                                                        route == TERMINAL_BROWSER ->
                                                                         if (opened != null)
                                                                             BrowserRoute(
                                                                                 current.sessions,
@@ -1728,6 +1745,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                         Place
                                                                                             .SESSIONS,
                                                                                 back,
+                                                                                { over = null },
                                                                             )
                                                                     route == DEVICE ->
                                                                         if (opened != null)

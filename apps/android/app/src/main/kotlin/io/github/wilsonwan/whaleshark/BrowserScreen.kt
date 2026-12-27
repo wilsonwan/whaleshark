@@ -72,6 +72,7 @@ internal fun BrowserRoute(
     id: String,
     active: Boolean,
     back: () -> Unit,
+    showMessage: () -> Unit,
 ) {
     val browser = remember(sessions, id) { sessions.browser(id) }
     val address = rememberLeftOff { browser.address?.withoutSecrets() } as String?
@@ -84,7 +85,7 @@ internal fun BrowserRoute(
         if (active)
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { browser.follow(connection) }
     }
-    BrowserScreen(browser, sessions, connection, back)
+    BrowserScreen(browser, sessions, connection, back, showMessage)
 }
 
 /** Leaves out what follows the path, where pages of local programs carry their sign-in. */
@@ -96,6 +97,7 @@ internal fun BrowserScreen(
     sessions: MachineSessions,
     connection: Connected?,
     back: () -> Unit,
+    showMessage: () -> Unit,
 ) {
     browser.needs?.let {
         Page("Browser", back, Modifier.testTag("browser")) { Stopped(it) }
@@ -103,7 +105,7 @@ internal fun BrowserScreen(
     }
     val view = browser.view
     val low = LocalWindowInfo.current.containerDpSize.height < lowWindow
-    val actions = view?.let { browserActions(browser, it, back) }.orEmpty()
+    val actions = view?.let { browserActions(browser, it, showMessage) }.orEmpty()
     val open = view != null || browser.opening != null
     BackHandler(view?.facts?.canGoBack == true) { view?.back() }
     Page(
@@ -144,7 +146,7 @@ internal fun BrowserScreen(
     }
 }
 
-private fun browserActions(browser: SessionBrowser, view: PageView, back: () -> Unit) =
+private fun browserActions(browser: SessionBrowser, view: PageView, showMessage: () -> Unit) =
     listOf(
         HeaderAction(
             LineIcons.arrowLeft,
@@ -174,7 +176,7 @@ private fun browserActions(browser: SessionBrowser, view: PageView, back: () -> 
             "browser-picture",
             enabled = !browser.drawing && view.facts.problem == null && !view.facts.ended,
         ) {
-            browser.picture(back)
+            browser.picture(showMessage)
         },
     )
 
