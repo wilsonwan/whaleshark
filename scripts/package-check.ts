@@ -59,6 +59,7 @@ export function checkArchive(files: string[], windows = false) {
     ...(windows ? ["/assets", "/assets/icon.png"] : ["/dist/askpass.cjs"]),
     "/web",
     "/web/index.html",
+    "/web/mcp-app.html",
     "/web/assets",
   ]);
   for (const entry of files) {

@@ -499,6 +499,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   changeMcp?: Dispatch;
   scanMcp?: (target: Target) => Promise<Outcome<Result<"mcp.scanImports">>>;
   importMcp?: (target: Target, found: string[]) => Promise<Outcome<Result<"mcp.importServers">>>;
+  mcpApp?: (params: Params<"mcp.app">) => Promise<Outcome<Result<"mcp.app">>>;
   repoMcp?: (target: Target, project: string) => Promise<Outcome<Result<"mcp.repoFiles">>>;
   currentMcp?: (target: Target, project?: string) => boolean;
   watch: (params: Params<"pullRequests.watch">) => Promise<Outcome<Result<"pullRequests.watch">>>;

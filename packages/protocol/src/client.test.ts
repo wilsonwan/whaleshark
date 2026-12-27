@@ -199,6 +199,7 @@ describe("client connection", () => {
           "session-move-history",
           "missions",
           "mission-edits",
+          "mcp-apps",
           "mcp-edits",
           "start-anew",
           "computer-use",

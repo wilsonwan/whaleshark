@@ -316,6 +316,12 @@ export interface AdapterTools {
    */
   asksPerson?: readonly string[];
   servers: readonly { name: string; url: string }[];
+  mcpApp?: (
+    server: string,
+    tool: string,
+    input: unknown,
+    result: Record<string, unknown>,
+  ) => string | undefined;
   /** Confirms a selection once. Later calls can only withdraw servers. */
   confirmServers?: (names: readonly string[]) => void;
   /** Ends this grant early if the agent cannot take the tools. */

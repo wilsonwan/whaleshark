@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import type { AdapterTools } from "../adapter.ts";
 import { Directory } from "../directory.ts";
 import { GivenSecrets } from "../given-secrets.ts";
+import { McpApps } from "../mcp/apps.ts";
 import { McpList } from "../mcp/list.ts";
 import { record } from "../record/index.ts";
 import { memoryDatabase } from "../test-connection.ts";
@@ -78,6 +79,7 @@ class Ssh extends EventEmitter {
 
 let root: string;
 let db: ReturnType<typeof memoryDatabase>;
+let apps: McpApps;
 let list: McpList;
 let here: McpHere;
 let clock: TestClock;
@@ -166,7 +168,9 @@ beforeEach(async () => {
       throw new Error("Unexpected call");
     },
   });
+  apps = new McpApps();
   service.relay!({
+    apps,
     clock,
     log: () => {},
     list,
@@ -209,6 +213,144 @@ test("an agent finds the servers of the hub, lists and calls their tools, and sa
   expect(started).toHaveLength(1);
   expect(notices).toEqual([]);
 });
+
+test("only the Codex connection filters app tools and reads apps from the same hub", async () => {
+  greet = (ssh) => {
+    ssh.stdout.write(hubTakeLine("open"));
+    ssh.say({ is: "servers", servers: [tickets], apps: true });
+    ssh.answer = ({ id, do: action }, peer) => {
+      if (action === "tools")
+        peer.say({
+          is: "tools",
+          id,
+          result: {
+            appListing: { connection: "first", revision: 0 },
+            tools: [{ ...listing.tools[0], _meta: { ui: { visibility: ["app"] } } }],
+          },
+        });
+      else peer.say({ is: "result", id, result: { contents: [] } });
+    };
+  };
+  const fake = await connect(await session(), "hub-tickets");
+  const codex = await connect(await session("shop", "codex", "two"), "hub-tickets");
+  expect((await fake.listTools()).tools).toHaveLength(1);
+  expect((await codex.listTools()).tools).toHaveLength(0);
+  const uri = "ui://tickets/show";
+  const asked = started[0]!.asked;
+  await expect(fake.readResource({ uri })).rejects.toThrow();
+  expect(asked.map((request) => request.do)).toEqual(["tools", "tools"]);
+  await expect(codex.readResource({ uri })).resolves.toEqual({ contents: [] });
+  expect(asked.at(-1)).toMatchObject({ do: "app", uri });
+});
+
+test.each([true, false])(
+  "only a hub that offers app resources receives a read (%s)",
+  async (supported) => {
+    const uri = "ui://tickets/show";
+    let connection = "first";
+    let revision = 0;
+    let readOnly = true;
+    const names = ["look_up"];
+    greet = (ssh) => {
+      ssh.stdout.write(hubTakeLine("open"));
+      ssh.say({ is: "servers", servers: [tickets], apps: supported });
+      ssh.answer = ({ id, do: action, fromApp }, peer) => {
+        if (action === "tools")
+          peer.say({
+            is: "tools",
+            id,
+            result: {
+              ...(supported && { appListing: { connection, revision } }),
+              tools: [
+                ...names.map((name) => ({
+                  ...listing.tools[0],
+                  name,
+                  annotations: { readOnlyHint: readOnly },
+                  _meta: { ui: { resourceUri: uri } },
+                })),
+                { ...listing.tools[0], name: "panel", _meta: { ui: { visibility: ["app"] } } },
+              ],
+            },
+          });
+        if (action === "call") {
+          const stale =
+            fromApp && JSON.stringify(fromApp) !== JSON.stringify({ connection, revision });
+          peer.say({ is: "result", id, result: stale ? { refreshTools: true } : { content: [] } });
+        }
+        if (action === "app")
+          peer.say({
+            is: "result",
+            id,
+            result: {
+              contents: [{ uri, mimeType: "text/html;profile=mcp-app", text: "<p>Ticket</p>" }],
+            },
+          });
+      };
+    };
+    const tools = await session("shop", "codex");
+    const client = await connect(tools, "hub-tickets");
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(
+      supported ? ["look_up"] : ["look_up", "panel"],
+    );
+    expect(started[0]!.asked[0]?.apps).toBe(supported ? true : undefined);
+    const result = await client.callTool({ name: "look_up", arguments: {} });
+    expect(tools.mcpApp!("hub-wiki", "look_up", {}, result)).toBeUndefined();
+    const app = tools.mcpApp!("hub-tickets", "look_up", {}, result)!;
+    if (!supported) {
+      expect(app).toBeUndefined();
+      expect(started[0]!.asked.map((request) => request.do)).toEqual(["tools", "call"]);
+      return;
+    }
+    expect(app).toBeTruthy();
+    const page = await apps.request({ session: "one", app });
+    expect(page.html).toBe("<p>Ticket</p>");
+    expect(started[0]!.asked.map((request) => request.do)).toEqual(["tools", "call", "app"]);
+    const call = (name = "look_up", approval?: string) =>
+      apps.request({ session: "one", app, call: { name, arguments: {}, approval } });
+    const ask = async (name = "look_up", approval?: string) => {
+      const { confirm } = await call(name, approval);
+      expect(confirm).toBeTruthy();
+      return confirm!;
+    };
+    const ok = { result: { content: [] } };
+    connection = "second";
+    await client.listTools();
+    const secondResult = await client.callTool({ name: "look_up", arguments: {} });
+    const second = tools.mcpApp!("hub-tickets", "look_up", {}, secondResult)!;
+    expect((await apps.request({ session: "one", app: second })).html).toBe(page.html);
+    const secondCall = () =>
+      apps.request({ session: "one", app: second, call: { name: "look_up", arguments: {} } });
+    expect.soft(await secondCall()).toEqual(ok);
+    await ask();
+    expect(await call("look_up", await ask("look_up"))).toEqual(ok);
+    expect(await call()).toEqual(ok);
+    revision++;
+    expect(await call()).toEqual(ok);
+    names.push("recent");
+    expect(await call("recent")).toEqual(ok);
+    connection = "removed";
+    await client.listTools();
+    names.pop();
+    revision++;
+    expect.soft(await call("recent")).toEqual({});
+    connection = "third";
+    names.push("added");
+    expect(await call("added", await ask("added"))).toEqual(ok);
+    expect.soft((await secondCall()).confirm).toBeTruthy();
+    connection = "fourth";
+    expect(await call("look_up", await ask("look_up"))).toEqual(ok);
+    readOnly = false;
+    revision++;
+    const original = await ask();
+    connection = "fifth";
+    const replacement = await ask("look_up", original);
+    expect(replacement).not.toBe(original);
+    expect(await call("look_up", replacement)).toEqual(ok);
+    readOnly = true;
+    revision++;
+    expect(await call()).toEqual(ok);
+  },
+);
 
 test("a failure on the hub and a cancel reach the right side", async () => {
   const client = await connect(await session(), "hub-tickets");

@@ -74,6 +74,11 @@ export function routed(
     ...directory,
     watch: (params) =>
       entity(params.session, (source, session) => source.watch({ ...params, session })),
+    mcpApp: (params) =>
+      entity(
+        params.session,
+        (source, session) => source.mcpApp?.({ ...params, session }) ?? Promise.resolve(staleReset),
+      ),
     links: (method, params) =>
       entity(params.session, (source, session) => source.links(method, { ...params, session })),
     keep: (id, kept) => entity(id, (s, key) => s.keep(key, kept)),

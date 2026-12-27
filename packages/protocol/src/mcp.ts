@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 
+export const mcpAppsFeature = "mcp-apps";
+export const appUri = z
+  .string()
+  .max(2048)
+  .regex(/^ui:\/\/[^\s]+$/u);
+export const appToolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/);
+const domains = z.array(z.string().max(512)).max(64).optional();
+export const appCsp = z.object({ connectDomains: domains, resourceDomains: domains });
 export const mcpEditsFeature = "mcp-edits";
 export const maxMcpServers = 50;
 export const maxMcpSwitches = 1000;
@@ -216,6 +224,26 @@ export const mcpMethods = {
         .max(maxMcpImports),
     }),
   },
+  "mcp.app": {
+    params: z.strictObject({
+      session: id,
+      app: z.uuid(),
+      call: z
+        .strictObject({ name: appToolName, arguments: jsonObject, approval: z.uuid().optional() })
+        .optional(),
+    }),
+    result: z.object({
+      html: z
+        .string()
+        .max(512 * 1024)
+        .optional(),
+      csp: appCsp.optional(),
+      input: jsonObject.optional(),
+      result: jsonObject.optional(),
+      gone: z.literal(true).optional(),
+      confirm: z.uuid().optional(),
+    }),
+  },
   "mcp.repoFiles": {
     params: z.object({ project: id }),
     result: z.object({ files: z.array(repoFile) }),
@@ -232,3 +260,67 @@ export const mcpMethods = {
   "mcp.signInCancel": { params: z.object({ server: id }), result: empty },
   "mcp.signOut": { params: z.object({ server: id }), result: empty },
 };
+
+const rpc = { jsonrpc: z.literal("2.0") };
+const request = { ...rpc, id: z.union([z.int(), z.string().min(1).max(128)]) };
+export const appRequest = z.object({ ...request, method: z.string() });
+const emptyParams = z.strictObject({}).optional();
+const messageText = z.strictObject({ type: z.literal("text"), text: z.string().min(1).max(8192) });
+export const appMessage = z.discriminatedUnion("method", [
+  z.strictObject({
+    ...rpc,
+    method: z.literal("ui/notifications/sandbox-proxy-ready"),
+    params: emptyParams,
+  }),
+  z.strictObject({
+    ...request,
+    method: z.literal("ui/initialize"),
+    params: z.strictObject({
+      protocolVersion: z.literal("2026-01-26"),
+      appInfo: z.object({ name: z.string().min(1), version: z.string() }),
+      appCapabilities: z.object({
+        availableDisplayModes: z.array(z.enum(["inline", "fullscreen", "pip"])).optional(),
+        tools: z.object({ listChanged: z.boolean().optional() }).optional(),
+        experimental: jsonObject.optional(),
+      }),
+    }),
+  }),
+  z.strictObject({
+    ...rpc,
+    method: z.literal("ui/notifications/initialized"),
+    params: emptyParams,
+  }),
+  z.strictObject({
+    ...rpc,
+    method: z.literal("ui/notifications/size-changed"),
+    params: z.strictObject({
+      width: z.number().nonnegative().optional(),
+      height: z.number().nonnegative().optional(),
+    }),
+  }),
+  z.strictObject({
+    ...request,
+    method: z.literal("tools/call"),
+    params: z.strictObject({ name: appToolName, arguments: jsonObject.optional() }),
+  }),
+  z.strictObject({
+    ...request,
+    method: z.literal("ui/open-link"),
+    params: z.strictObject({
+      url: z
+        .url({ protocol: /^https?$/ })
+        .max(2048)
+        .refine(
+          (value) => URL.canParse(value) && !new URL(value).username && !new URL(value).password,
+        ),
+    }),
+  }),
+  z.strictObject({
+    ...request,
+    method: z.literal("ui/message"),
+    params: z.strictObject({
+      role: z.literal("user"),
+      content: z.union([messageText, z.array(messageText).min(1).max(8)]),
+    }),
+  }),
+]);

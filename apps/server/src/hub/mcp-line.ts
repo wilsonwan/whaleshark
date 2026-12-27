@@ -67,6 +67,7 @@ export class HubLine {
   #idle: unknown;
   #last = 0;
   #told: HubServer[] | undefined;
+  #apps = false;
   #takesTraces = false;
 
   constructor(options: HubLineOptions) {
@@ -106,14 +107,18 @@ export class HubLine {
     this.#end("new");
   }
 
-  async ask(asked: HubQuestion, signal: AbortSignal): Promise<Outcome> {
+  async ask(asked: HubQuestion, signal: AbortSignal, apps = false): Promise<Outcome> {
     const { link } = record;
     const request = asked.do === "call" && link ? { ...asked, trace: formatTrace(link) } : asked;
-    const bytes = Buffer.byteLength(JSON.stringify({ ...request, id: 0x7fff_ffff }));
+    const bytes = Buffer.byteLength(
+      JSON.stringify({ ...request, ...(apps && { apps: true }), id: 0x7fff_ffff }),
+    );
     if (bytes > maxRequestBytes)
       return { failure: `The hub takes at most ${maxRequestBytes / 1024} KiB in one call.` };
     if (!(await this.connect())) return unreachable;
     if (signal.aborted || !this.#child) return ended;
+    if ((asked.do === "app" || (asked.do === "call" && asked.fromApp)) && (!apps || !this.#apps))
+      return unreachable;
     if (this.#waiting.length >= maxWaiting)
       return { failure: "Too many calls wait for the hub. Try again." };
     return new Promise((resolve) => {
@@ -125,7 +130,7 @@ export class HubLine {
         this.#next();
       };
       const question: Question = {
-        request,
+        request: apps && this.#apps ? { ...request, apps: true } : request,
         done: (outcome) => {
           signal.removeEventListener("abort", cancel);
           resolve(outcome);
@@ -232,6 +237,7 @@ export class HubLine {
 
   #opened(child: Child): void {
     this.#child = child;
+    this.#apps = false;
     this.#told = undefined;
     this.#refusedAt = undefined;
     this.state = "open";
@@ -241,6 +247,7 @@ export class HubLine {
 
   #take(reply: HubReply): void {
     if (reply.is === "servers") {
+      this.#apps = reply.apps === true;
       this.#takesTraces = reply.traces === true;
       if (isDeepStrictEqual(reply.servers, this.#told)) return;
       this.#told = reply.servers;

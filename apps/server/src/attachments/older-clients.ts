@@ -1,4 +1,9 @@
-import { proofsFeature, type EventName, type MethodName } from "@whaleshark/protocol";
+import {
+  mcpAppsFeature,
+  proofsFeature,
+  type EventName,
+  type MethodName,
+} from "@whaleshark/protocol";
 
 /** The feature flag of recordings: attachments of the kind `audio`, and `attachments.read`. */
 export const audioFeature = "audio-attachments";
@@ -53,6 +58,12 @@ function recordingAsFile(fields: Fields): Fields | undefined {
   return { ...rest, kind: "file", mediaType: null };
 }
 
+function withoutApp(fields: Fields): Fields | undefined {
+  if (fields.kind !== "other" || typeof fields.app !== "string") return;
+  const { app: _app, ...rest } = fields;
+  return rest;
+}
+
 function proofAsNotice(fields: Fields): Fields | undefined {
   if (fields.kind !== "proof" || typeof fields.proof !== "string") return;
   const { id, seq, rev, time, title, advice } = fields;
@@ -66,6 +77,7 @@ function proofAsNotice(fields: Fields): Fields | undefined {
  */
 export function forFeatures<T>(value: T, features: readonly string[]): T {
   const ways = [
+    ...(features.includes(mcpAppsFeature) ? [] : [withoutApp]),
     ...(features.includes(audioFeature) ? [] : [recordingAsFile]),
     ...(features.includes(proofsFeature) ? [] : [proofAsNotice]),
   ];

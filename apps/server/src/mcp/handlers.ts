@@ -7,6 +7,7 @@ import type { Projects } from "../projects.ts";
 import type { SessionClock } from "../timeline.ts";
 import { parseConfiguration, preview } from "./configuration.ts";
 import { Imports } from "./imports.ts";
+import { McpApps } from "./apps.ts";
 import { McpList } from "./list.ts";
 
 export async function repoFiles(
@@ -45,6 +46,7 @@ export function createMcpHandlers(
   adapters: readonly AgentAdapter[],
   clock: SessionClock,
 ) {
+  const apps = new McpApps();
   const list = new McpList(parts, clock);
   const stopPrune = list.startPruning(clock, parts.fail);
   parts.onStop(async () => {
@@ -56,6 +58,7 @@ export function createMcpHandlers(
     if (!projects.get(id)) throw new MethodError(errorCode.notFound, "No folder has this id.");
   }
   const handlers: McpHandlers = {
+    "mcp.app": (params) => apps.request(params),
     "mcp.signInStart": (params, call) => list.oauth.start(params, call.transfers),
     "mcp.signInFinish": (params, call) => list.oauth.finish(params, call.transfers),
     "mcp.signInCancel": ({ server }, call) => list.oauth.cancel(server, call.transfers),
@@ -84,5 +87,5 @@ export function createMcpHandlers(
       return repoFiles(files, project, adapters);
     },
   };
-  return { list, handlers, refresh: () => list.refresh() };
+  return { apps, list, handlers, refresh: () => list.refresh() };
 }

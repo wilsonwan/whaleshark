@@ -49,6 +49,7 @@ import { SubagentLine } from "./SubagentLine";
 import { ThinkingLine } from "./ThinkingLine";
 import type { FileCall } from "./reader";
 import { Working } from "./WorkLine";
+import { McpApp } from "../pages";
 import { ToolLine, type LineCall } from "./ToolLine";
 
 function watchLabel(id?: string) {
@@ -352,7 +353,12 @@ export const TimelineEntry = memo(function TimelineEntry({
         item.tool.kind === "edit" ? (
           <FileActivity calls={[item as FileCall]} full={full} quiet={quiet} />
         ) : (
-          <ToolLine call={item as LineCall} full={full} quiet={quiet} />
+          <>
+            <ToolLine call={item as LineCall} full={full} quiet={quiet} />
+            {item.tool.kind === "other" && item.tool.app && (
+              <McpApp key={item.tool.app} app={item.tool.app} name={item.tool.name} />
+            )}
+          </>
         );
       break;
     case "request":

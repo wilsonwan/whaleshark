@@ -1,4 +1,4 @@
-import { mcpIdSchema } from "@whaleshark/protocol";
+import { appUri, mcpIdSchema } from "@whaleshark/protocol";
 import { z } from "zod";
 import { parseExactly } from "./exact-json.ts";
 
@@ -6,17 +6,25 @@ import { parseExactly } from "./exact-json.ts";
 export const maxRequestBytes = 256 * 1024;
 
 const number = z.int().min(0).max(0x7fff_ffff);
+export const appListing = z.object({
+  connection: z.string().min(1).max(64),
+  revision: z.int().nonnegative(),
+});
+export type AppListing = z.infer<typeof appListing>;
 const about = {
   /** Chosen by the computer, and free again once the request was answered or cancelled. */
   id: number,
   /** Requests with the same number share one session at the MCP server. */
   session: number,
   server: mcpIdSchema,
+  apps: z.literal(true).optional(),
 };
 const requestSchema = z.discriminatedUnion("do", [
+  z.strictObject({ do: z.literal("app"), uri: appUri, ...about }),
   z.strictObject({ do: z.literal("tools"), ...about }),
   z.strictObject({
     do: z.literal("call"),
+    fromApp: appListing.optional(),
     ...about,
     tool: z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/),
     arguments: z.custom<Record<string, unknown>>(

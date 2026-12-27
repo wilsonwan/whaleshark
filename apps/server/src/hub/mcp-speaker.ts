@@ -1,9 +1,11 @@
+import { appUri } from "@whaleshark/protocol";
 import { Writable } from "node:stream";
 import {
   LATEST_PROTOCOL_VERSION,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from "@modelcontextprotocol/sdk/types.js";
 import { serverApp } from "../app.ts";
+import { appListing } from "./mcp-requests.ts";
 import { parseExactly } from "./exact-json.ts";
 import type { HubQuestion } from "./mcp-line.ts";
 import type { Outcome } from "./mcp-session.ts";
@@ -29,7 +31,7 @@ export interface SpeakerOptions {
 
 /**
  * Speaks MCP to an agent for one server of the hub, as a program on this computer would on its
- * input and output. It knows tools only. Destroying it cancels what runs.
+ * input and output. Destroying it cancels what runs.
  */
 export function hubSpeaker(options: SpeakerOptions): Writable {
   const { name, server, session, connect, ask, output, fail } = options;
@@ -75,6 +77,12 @@ export function hubSpeaker(options: SpeakerOptions): Writable {
     switch (method) {
       case "initialize":
         return initialize(id, params);
+      case "resources/read": {
+        const uri = appUri.safeParse(params.uri);
+        if (uri.success) return pass(id, { do: "app", session, server, uri: uri.data });
+        say(id, { error: { code: -32602, message: "Invalid resource." } });
+        return;
+      }
       case "tools/list":
         return pass(id, { do: "tools", session, server });
       case "tools/call":
@@ -82,6 +90,7 @@ export function hubSpeaker(options: SpeakerOptions): Writable {
           do: "call",
           session,
           server,
+          fromApp: appListing.safeParse(params.fromApp).data,
           tool: String(params.name),
           arguments: (params.arguments ?? {}) as Fields,
         });

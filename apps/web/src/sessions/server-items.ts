@@ -194,6 +194,7 @@ function tool(server: ServerTool): Tool {
     case "other":
       return {
         kind: "other",
+        ...(server.app && { app: server.app }),
         name: server.name,
         summary: server.summary,
         input: server.input,

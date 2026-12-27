@@ -112,6 +112,7 @@ export const toolSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("other"),
+    app: z.uuid().optional(),
     /** The tool's name as the agent gave it. */
     name: z.string(),
     summary: z.string().nullable(),

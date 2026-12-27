@@ -36,6 +36,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   checkedSessionActionsFeature,
+  mcpAppsFeature,
   mcpEditsFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
@@ -2509,6 +2510,17 @@ export function createServerSource(
           reply.reason === "not_connected" ? reply.reason : "uncertain",
         );
       return reply.outcome === "result" ? ok(reply.result) : failed(reply.message, reply.code);
+    },
+    async mcpApp(params) {
+      const on = connection;
+      if (!announces(mcpAppsFeature) || on === undefined || closed) return failed(stale);
+      const reply = await ask("mcp.app", params, {
+        connection: on,
+        timeoutMs: params.call ? 330_000 : undefined,
+      });
+      return !closed && on === connection && reply.outcome === "result"
+        ? ok(reply.result)
+        : failed(stale);
     },
     async links(method, params) {
       const on = connection;

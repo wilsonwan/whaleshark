@@ -348,6 +348,33 @@ test("an offline message lost before the timeline catches up stays uncertain", a
   expect(send).toHaveBeenCalledOnce();
 });
 
+test("only a connected workspace can load a managed app", async () => {
+  const app = "aab164ff-c062-4f74-9def-947abd645e13";
+  const sample = createWorkspace({});
+  try {
+    expect((await sample.source.mcpApp!({ session: "local/s07", app })).ok).toBe(false);
+  } finally {
+    sample.close();
+  }
+  const { workspace, a, b } = await desktopApp(["mcp-apps"]);
+  const answer = workspace.source.mcpApp!({ session: key, app });
+  await waitFor(() => expect(b.waiting()).toContain("mcp.app"));
+  expect(a.waiting()).not.toContain("mcp.app");
+  b.replyTo("mcp.app", result({ html: "<p>Hello</p>" }));
+  expect(await answer).toEqual({ ok: true, value: { html: "<p>Hello</p>" } });
+  const call = workspace.source.mcpApp!({
+    session: key,
+    app,
+    call: { name: "export", arguments: {} },
+  });
+  await waitFor(() => expect(b.waiting()).toContain("mcp.app"));
+  expect(b.requests.findLast((r) => r.method === "mcp.app")?.options).toMatchObject({
+    timeoutMs: 330_000,
+  });
+  b.replyTo("mcp.app", result({ result: { content: [] } }));
+  expect((await call).ok).toBe(true);
+});
+
 test("Find in Changes is available in the sample workspace", async () => {
   const workspace = createWorkspace({});
   const { user } = renderApp({ workspace });

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { GivenSecrets } from "../given-secrets.ts";
 import { Directory } from "../directory.ts";
+import { McpApps } from "../mcp/apps.ts";
 import { McpList } from "../mcp/list.ts";
 import { record } from "../record/index.ts";
 import { readSpans } from "../record/test-reading.ts";
@@ -65,11 +66,12 @@ let id: string,
 let docs: Awaited<ReturnType<typeof httpDocs>>, resolve: Resolve;
 const rotate = (value: string | null) =>
   list.setSecret({ id, kind: "header", name: "Authorization", value });
-const grant = (session = "one") => {
+let apps: McpApps;
+const grant = (session = "one", agent = "fake") => {
   const secrets = new GivenSecrets();
   secrets.add(0, given);
   const { tools } = service.grant(session, {
-    agent: "fake",
+    agent,
     project: "project",
     env: { HOME: root },
     secrets,
@@ -112,7 +114,9 @@ beforeEach(async () => {
       throw new Error();
     },
   });
+  apps = new McpApps();
   service.relay!({
+    apps,
     clock,
     log,
     list,
@@ -189,6 +193,47 @@ const reconnect = (changes: Partial<Http>) => {
   list.update({ id, transport });
   tools = grant();
 };
+
+test("an app records each actual call against the original server", async () => {
+  tools = grant("two", "codex");
+  const link = await open();
+  const uri = "ui://docs/message";
+  const result = { content: [] };
+  docs.handle = ({ body }, res) => {
+    if (body?.method === "tools/list")
+      reply(res, body.id, {
+        tools: [{ ...listing.tools[0], _meta: { ui: { resourceUri: uri } } }],
+      });
+    else if (body?.method === "resources/read")
+      reply(res, body.id, {
+        contents: [{ uri, text: "<p>Hello</p>", mimeType: "text/html;profile=mcp-app" }],
+      });
+    else if (typeof body?.id === "string")
+      res
+        .writeHead(200, stream)
+        .end(
+          event({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }) +
+            event({ jsonrpc: "2.0", id: body.id, result }),
+        );
+    else reply(res, body?.id, result);
+  };
+  await events(await send(call(0, "tools/list"), link));
+  const params = { name: "show_message", arguments: {} };
+  await events(await send({ ...call(1, "tools/call"), params }, link));
+  const app = tools.mcpApp!("http-docs", params.name, {}, result)!;
+  const view = { app, session: "two" };
+  expect((await apps.request(view)).html).toBeTruthy();
+  clock.advance(61000);
+  const { confirm } = await apps.request({ ...view, call: params });
+  expect(confirm).toBeTruthy();
+  expect(used).toEqual([id]);
+  expect(await apps.request({ ...view, call: { ...params, approval: confirm } })).toEqual({
+    result,
+  });
+  expect(used).toEqual([id, id]);
+  expect((await apps.request({ ...view, call: params })).confirm).toBeTruthy();
+  expect(docs.received.at(-1)?.body?.method).toBe("tools/list");
+});
 
 test("a failed tool call from a deleted turn still replies without recording it", async () => {
   const session = randomUUID();

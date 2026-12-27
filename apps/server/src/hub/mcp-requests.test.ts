@@ -5,9 +5,10 @@ import { LineReader, readRequest } from "./mcp-requests.ts";
 const call = { do: "call", id: 1, session: 2, server: "s1", tool: "look_up", arguments: {} };
 const read = (value: unknown) => readRequest(Buffer.from(JSON.stringify(value)));
 
-test("the four requests are read", () => {
+test("the five requests are read", () => {
   for (const request of [
     call,
+    { do: "app", id: 0, session: 0, server: "s1", uri: "ui://notes/view" },
     { ...call, arguments: { at: "__proto__", more: [1, { a: null }] } },
     { do: "tools", id: 0, session: 0, server: "s1" },
     { do: "cancel", id: 7 },
@@ -21,6 +22,7 @@ test("anything else is not a request", () => {
     null,
     [],
     "tools",
+    { do: "app", id: 0, session: 0, server: "s1", uri: "https://notes.example" },
     {},
     { ...call, do: "hub.take" },
     { ...call, do: ["call"] },
