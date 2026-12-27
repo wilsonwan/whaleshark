@@ -11,7 +11,9 @@ This page describes the phone app. The desktop app has the same page and does th
 ## Use an app in a conversation
 
 In the desktop app, a tool used by Codex can show a small app under its step.
-Scroll to the step to load it. Press **Full screen** for more room.
+Scroll to the step to load it. The app can use your colours and fonts and follow theme changes.
+Press **Full screen** for more room. The app can also open full screen just after you press
+something in it. Press **Exit full screen** to return to the conversation.
 
 The app can use read-only tools on the same server. For other tools, check the name and
 what will be sent before you press **Allow**. You also choose whether to open a link or

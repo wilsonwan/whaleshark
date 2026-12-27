@@ -264,6 +264,7 @@ export const mcpMethods = {
 const rpc = { jsonrpc: z.literal("2.0") };
 const request = { ...rpc, id: z.union([z.int(), z.string().min(1).max(128)]) };
 export const appRequest = z.object({ ...request, method: z.string() });
+const displayMode = z.enum(["inline", "fullscreen", "pip"]);
 const emptyParams = z.strictObject({}).optional();
 const messageText = z.strictObject({ type: z.literal("text"), text: z.string().min(1).max(8192) });
 export const appMessage = z.discriminatedUnion("method", [
@@ -279,7 +280,7 @@ export const appMessage = z.discriminatedUnion("method", [
       protocolVersion: z.literal("2026-01-26"),
       appInfo: z.object({ name: z.string().min(1), version: z.string() }),
       appCapabilities: z.object({
-        availableDisplayModes: z.array(z.enum(["inline", "fullscreen", "pip"])).optional(),
+        availableDisplayModes: z.array(displayMode).optional(),
         tools: z.object({ listChanged: z.boolean().optional() }).optional(),
         experimental: jsonObject.optional(),
       }),
@@ -302,6 +303,11 @@ export const appMessage = z.discriminatedUnion("method", [
     ...request,
     method: z.literal("tools/call"),
     params: z.strictObject({ name: appToolName, arguments: jsonObject.optional() }),
+  }),
+  z.strictObject({
+    ...request,
+    method: z.literal("ui/request-display-mode"),
+    params: z.strictObject({ mode: displayMode }),
   }),
   z.strictObject({
     ...request,

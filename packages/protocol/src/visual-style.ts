@@ -77,6 +77,15 @@ export const visualStyleSchema = z.strictObject({
 
 export type VisualStyle = z.output<typeof visualStyleSchema>;
 
+export function visualFontCss(faces: VisualStyle["faces"]) {
+  return faces
+    .map(
+      ({ family, data, range }) =>
+        `@font-face{font-family:"${family}";src:url(${data}) format("woff2");font-weight:100 900;unicode-range:${range}}`,
+    )
+    .join("");
+}
+
 /**
   The style a page gets before its own. It sits in a cascade layer, so any rule of the page wins
   over it, whatever its selector.
@@ -89,10 +98,7 @@ export function visualBaseStyle(style: VisualStyle): string {
     `--radius:${style.radius}px`,
   ].join(";");
   return [
-    ...style.faces.map(
-      ({ family, data, range }) =>
-        `@font-face{font-family:"${family}";src:url(${data}) format("woff2");font-weight:100 900;unicode-range:${range}}`,
-    ),
+    visualFontCss(style.faces),
     "@layer whaleshark{",
     `:root{color-scheme:${style.scheme};${variables};accent-color:var(--accent);background:transparent;color:var(--text);font-family:var(--font);font-size:${style.textSize}px;line-height:${style.lineHeight}}`,
     "body{margin:0}",
