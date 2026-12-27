@@ -719,6 +719,21 @@ describe("connect, disconnect and Try again", () => {
     expect(t.count(id(1))).toBe(2);
   });
 
+  test("Try again replaces an automatic retry with one attempt that can ask for sign-in", async () => {
+    const t = setup({ entries: [machine(1)] });
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    await vi.advanceTimersByTimeAsync(sshBackoff.firstWaitMs);
+    const automatic = t.last(id(1));
+    expect(t.attempts).toEqual(["background", "background"]);
+    expect(t.machines.list()[1]?.state.state).toBe("unavailable");
+
+    await t.machines.retry(id(1));
+    await t.machines.retry(id(1));
+    expect(t.gate.refresh).toHaveBeenCalledOnce();
+    expect(automatic.closed).toBe(true);
+    expect(t.attempts).toEqual(["background", "background", "person"]);
+  });
+
   test("Try again on a machine that is not connected connects it without a second attempt", async () => {
     const t = setup({ entries: [machine(1, { connectAtStart: false })] });
     await Promise.all([t.machines.retry(id(1)), t.machines.retry(id(1))]);
@@ -799,17 +814,39 @@ describe("connect, disconnect and Try again", () => {
     },
   );
 
-  test("a new failed attempt during refresh supersedes the original retry", async () => {
+  test("Try again survives an automatic sign-in failure during the OpenSSH check", async () => {
     const t = setup({ entries: [machine(1)] });
-    const fail = (message: string) =>
-      t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message } });
-    fail("first");
+    t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message: "x" } });
+    await vi.advanceTimersByTimeAsync(sshBackoff.firstWaitMs);
+    let release!: () => void;
+    t.gate.refresh.mockImplementation(
+      () => new Promise((resolve) => (release = () => resolve({ ok: true }))),
+    );
     const pending = t.machines.retry(id(1));
-    t.registry.networkBack();
-    fail("second");
+    t.last(id(1)).events.failed({
+      message: "",
+      outcome: { state: "needs-person", reason: "auth", message: "Sign in" },
+    });
+    expect(t.machines.list()[1]?.state.state).toBe("needs-person");
+    release();
     await pending;
-    expect(t.attempts).toEqual(["background", "background"]);
+    expect(t.attempts).toEqual(["background", "background", "person"]);
   });
+
+  test.each(["first", "second"])(
+    "a newer failure during refresh supersedes the retry even with message %s",
+    async (nextMessage) => {
+      const t = setup({ entries: [machine(1)] });
+      const fail = (message: string) =>
+        t.last(id(1)).events.failed({ message: "", outcome: { state: "unavailable", message } });
+      fail("first");
+      const pending = t.machines.retry(id(1));
+      t.registry.networkBack();
+      fail(nextMessage);
+      await pending;
+      expect(t.attempts).toEqual(["background", "background"]);
+    },
+  );
 
   test.each(["remove", "disconnect"] as const)(
     "a machine subject to %s while the check runs gets no attempt",

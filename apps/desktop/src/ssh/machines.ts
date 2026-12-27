@@ -844,15 +844,15 @@ export class MachineRegistry {
         this.#matchesChoice(link, origin.selection));
     if (!current()) return;
     if (!link.active) return this.#activate(link, kind);
-    if (link.connection.attempting) return;
+    if (!link.connection.canRetry(kind)) return;
     const page = this.#pageNumber;
-    const state = link.connection.state;
+    const generation = link.connection.retryGeneration;
     if (link.entry) await this.#options.gate.refresh();
     if (
       !this.#closed &&
       this.#link(id) === link &&
       page === this.#pageNumber &&
-      state === link.connection.state &&
+      generation === link.connection.retryGeneration &&
       current()
     )
       link.connection.retry(kind);

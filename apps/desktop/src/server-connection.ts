@@ -229,6 +229,10 @@ interface Attempt {
   isDead?: boolean;
 }
 
+function pendingBackground(attempt: Attempt): boolean {
+  return attempt.kind === "background" && attempt.connection === undefined;
+}
+
 function connectError(state: StateBody, timedOut: boolean): AppError {
   switch (state.state) {
     case "not-running":
@@ -317,6 +321,7 @@ export class ServerConnection {
   #page: PageSink | undefined;
   #pageGeneration = 0;
   #attempt: Attempt | undefined;
+  #retryGeneration = 0;
   #wait: Timer | undefined;
   #waitEndsAt = 0;
   #failedAttempts = 0;
@@ -581,9 +586,17 @@ export class ServerConnection {
     void attempt.client.call("dictation.cancel", { dictation }).catch(() => {});
   }
 
-  /** Resets the back-off, and tries now unless an attempt is running. */
+  get retryGeneration(): number {
+    return this.#retryGeneration;
+  }
+
+  canRetry(kind: AttemptKind): boolean {
+    return !this.#attempt || (kind === "person" && pendingBackground(this.#attempt));
+  }
+
+  /** Resets the back-off. A person can replace an unfinished background attempt. */
   retry(kind: AttemptKind = "background"): void {
-    if (!this.#started || this.#closed) return;
+    if (!this.#started || this.#closed || !this.canRetry(kind)) return;
     this.#failures = 0;
     clearTimeout(this.#wait);
     this.#wait = undefined;
@@ -591,6 +604,7 @@ export class ServerConnection {
       this.#silent = 0;
       this.#wake();
     }
+    if (this.#attempt) return this.#beginAgain(this.#attempt, kind);
     this.#connect(kind);
   }
 
@@ -606,8 +620,7 @@ export class ServerConnection {
     if (fresh) this.#failures = 0;
     const attempt = this.#attempt;
     if (fresh && ways) {
-      if (attempt && attempt.connection === undefined && attempt.kind === "background")
-        return this.#beginAgain(attempt);
+      if (attempt && pendingBackground(attempt)) return this.#beginAgain(attempt);
       if (!attempt && this.#state.state === "needs-person") return this.retry();
     }
     if (attempt)
@@ -623,13 +636,13 @@ export class ServerConnection {
   }
 
   /** Drops an attempt that did not connect yet for a new one. */
-  #beginAgain(attempt: Attempt): void {
+  #beginAgain(attempt: Attempt, kind = attempt.kind): void {
     this.#attempt = undefined;
     const error = "connection_failed";
     attempt.step.end({ error });
     attempt.connecting.end({ error });
     attempt.client.close();
-    this.#connect(attempt.kind);
+    this.#connect(kind);
   }
 
   #shortenWait(ms: number): void {
@@ -913,6 +926,7 @@ export class ServerConnection {
   }
 
   #end(): void {
+    this.#retryGeneration++;
     this.directory.reset();
     clearTimeout(this.#wait);
     this.#wait = undefined;
@@ -934,6 +948,7 @@ export class ServerConnection {
 
   #connect(kind: AttemptKind = "background"): void {
     if (this.#closed || this.#attempt) return;
+    this.#retryGeneration++;
     this.#triedAt = Date.now();
     if (this.#starting && startEnds.has(this.#state.state)) this.#setState(this.#connecting());
     const browser = new BrowserShares();
@@ -1049,6 +1064,7 @@ export class ServerConnection {
     const connection = this.#nextConnection();
     this.pageReset();
     attempt.connection = connection;
+    this.#retryGeneration++;
     this.directory.reset(connection);
     if (this.#options.jobsChanged) void this.#watchJobs(attempt);
     this.#connectedBefore = true;
