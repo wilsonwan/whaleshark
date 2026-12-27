@@ -21,6 +21,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -128,6 +129,12 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
         else away.add(machine)
     }
     val several = online.size > 1
+    val supportedAcp = online.filter { CUSTOM_ACP in it.connection.features }
+    var adding by rememberSaveable(supportedAcp.isNotEmpty()) { mutableStateOf(false) }
+    if (adding && supportedAcp.isNotEmpty()) {
+        AddAgent(supportedAcp) { adding = false }
+        return
+    }
     for (machine in machines) {
         val sessions = machine.sessions ?: continue
         val setup = sessions.setups.view ?: continue
@@ -195,6 +202,18 @@ internal fun AgentsScreen(machines: List<Machine>, back: (() -> Unit)?, first: S
             Modifier.testTag("agent-list"),
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
+            if (supportedAcp.isNotEmpty())
+                item {
+                    Action("Add agent", "add-agent", Modifier.padding(horizontal = 16.dp)) {
+                        adding = true
+                    }
+                }
+            for (c in supportedAcp) if (c.sessions.acp.message != null)
+                item {
+                    Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        AcpNotice(c.sessions.acp, if (several) "${c.name} · " else "")
+                    }
+                }
             for (machine in away) item {
                 val pending = machine.sessions?.serverSettings?.pendingUpdates
                 Caption(

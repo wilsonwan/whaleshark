@@ -66,6 +66,99 @@ class SameSettingsTest : ShellFixture() {
     /** What a row holds is part of the row for a screen reader. */
     private fun inStep() = compose.onNodeWithTag("in-step-forge", useUnmergedTree = true)
 
+    @Test
+    fun checkAgainInPrivateAcpSettingsOnlyRefreshesThatComputer() = runTest {
+        val moon =
+            computer(
+                "agentPreferences" to buildJsonObject {},
+                "onlyHere" to buildJsonArray { add("agentPreferences") },
+            )
+        moon.features += "custom-acp"
+        moon.agents =
+            catalogue(
+                capable("acp123", "models").changed {
+                    putJsonObject("acp") { putJsonArray("auth") {} }
+                }
+            )
+        moon.models["acp123"] = fullList
+        val forge = computer()
+        open("forge" to forge, "moon" to moon)
+        openSettings("agents")
+        flush()
+        tap("agent-acp123")
+        flush()
+        tag("agent-page-check").assertDoesNotExist()
+        tag("agent-page-list").performScrollToNode(hasTestTag("acp-check"))
+        tag("acp-check").assertIsDisplayed()
+        tag("agent-page-list").performScrollToNode(hasTestTag("edit-models-moon"))
+        tap("edit-models-moon")
+        flush()
+        val other = forge.params("agents.models").size
+        tap("agent-page-check")
+        flush()
+        assertEquals(JsonPrimitive("now"), moon.params("agents.models").last()["refresh"])
+        assertEquals(other, forge.params("agents.models").size)
+    }
+
+    @Test
+    fun reconnectingDoesNotReopenAddOverAnotherDetail() = runTest {
+        val moon = computer()
+        moon.features += "custom-acp"
+        moon.answers("agents.acp") { buildJsonObject { putJsonArray("entries") {} } }
+        open("forge" to computer(), "moon" to moon)
+        openSettings("agents")
+        flush()
+        tap("add-agent")
+        flush()
+        tag("acp-own").assertExists()
+        moon.drop()
+        flush()
+        tap("agent-fake")
+        flush()
+        tag("agent-page").assertExists()
+        moon.connect()
+        flush()
+        tag("agent-page").assertExists()
+        tag("acp-own").assertDoesNotExist()
+    }
+
+    @Test
+    fun addOnlyOnTheChosenComputer() = runTest {
+        val first = computer()
+        val second = computer()
+        val old = computer()
+        for (fake in listOf(first, second)) {
+            fake.features += "custom-acp"
+            fake.answers("agents.acp") { buildJsonObject { putJsonArray("entries") {} } }
+        }
+        open("forge" to first, "moon" to second, "kiln" to old)
+        first.drop()
+        second.drop()
+        flush()
+        openSettings("agents")
+        flush()
+        tag("add-agent").assertDoesNotExist()
+        assertTrue(old.params("agents.acp").isEmpty())
+        first.connect()
+        second.connect()
+        flush()
+        tap("add-agent")
+        flush()
+        tag("acp-computer-kiln").assertDoesNotExist()
+        tap("acp-computer-moon")
+        flush()
+        tap("acp-own")
+        tag("acp-name").performTextInput("Fern")
+        tag("acp-command").performTextInput("fern")
+        tag("acp-review").performScrollTo().performClick()
+        compose.onNodeWithText("It runs as you on Moon.", substring = true).assertExists()
+        tap("acp-confirm")
+        flush()
+        assertTrue(old.params("agents.acp").isEmpty())
+        assertTrue(first.params("agents.acp").none { it["action"] == JsonPrimitive("add") })
+        assertEquals(JsonPrimitive("add"), second.params("agents.acp").last()["action"])
+    }
+
     private fun FakeMachine.updates() =
         calls.filter { it.method == "settings.update" }.map { it.params.jsonObject }
 
