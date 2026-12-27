@@ -136,6 +136,7 @@ class Unsent {
   #reported = false;
   #sending = false;
   #beforeSend?: (session: Session) => UnsentMessage["attempt"];
+  removals: readonly Removed[] = [];
   #editing = new Set<string>();
   #returning = new Set<string>();
   /** The keys of what could not go out as soon as it was written. */
@@ -243,7 +244,7 @@ class Unsent {
     if (!result.saved && message.state === "waiting") return false;
     if (taking) this.#taking = message.key;
     if (settled) this.#settled.set(message.key, { settled, accepted });
-    if (this.#messages.length) this.#waited.add(message.key);
+    if (this.#messages.length || this.removals.length) this.#waited.add(message.key);
     this.#messages = messages;
     this.#raw = result.raw;
     this.#notify();
@@ -374,6 +375,13 @@ class Unsent {
     }
   }
 
+  #held(message: UnsentMessage) {
+    return (
+      this.#editing.has(message.key) ||
+      this.removals.some(({ before }) => !before.includes(placementKey(message)))
+    );
+  }
+
   async #sendNext(source: SessionSource): Promise<boolean> {
     const state = ready(source.getConnection()) ? source.getState() : null;
     if (!state) {
@@ -384,7 +392,7 @@ class Unsent {
     const message = this.#messages.find(
       ({ state, key }) => state !== "unsure" || this.#editing.has(key),
     );
-    if (!message || this.#editing.has(message.key)) return false;
+    if (!message || this.#held(message)) return false;
     const session = state.sessions.find(({ id }) => id === this.place.session);
     const switched = (row: UnsentMessage) =>
       session && row.agent !== undefined && row.agent !== session.agent;
@@ -414,11 +422,17 @@ class Unsent {
     }
     const refused = (row: UnsentMessage) =>
       row.hidden || (session?.archivedAt !== null && !row.archived);
+    const returnsToDraft = (row: UnsentMessage) => !session || refused(row) || switched(row);
+    if (
+      returnsToDraft(message) &&
+      this.removals.some(({ message: row }) => row.state === "waiting" && returnsToDraft(row))
+    )
+      return false;
     if (!session || refused(message)) {
       const returning = [message];
       for (const row of this.#messages.slice(this.#messages.indexOf(message) + 1)) {
         if (row.state !== "waiting" || (session && !refused(row))) break;
-        if (this.#editing.has(row.key)) return false;
+        if (this.#held(row)) return false;
         returning.push(row);
       }
       this.#refuse(returning, gone);
@@ -428,7 +442,9 @@ class Unsent {
       const returning: UnsentMessage[] = [];
       for (const row of this.#messages) {
         if (this.#editing.has(row.key)) break;
-        if (row.state === "waiting" && !row.hidden && switched(row)) returning.push(row);
+        if (row.state !== "waiting" || row.hidden || !switched(row)) continue;
+        if (this.#held(row)) return false;
+        returning.push(row);
       }
       for (const row of returning.reverse())
         this.#settle(row, failed("The agent changed. Check the message before sending."));

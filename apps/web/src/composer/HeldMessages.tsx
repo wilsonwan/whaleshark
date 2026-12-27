@@ -90,6 +90,20 @@ export function HeldMessages({
     return () => holdBack(edited, false);
   }, [edited]);
 
+  const trackRemovals = useEffectEvent((next: readonly Removed[]) => {
+    const previous = unsent.removals;
+    unsent.removals = next;
+    if (next.length < previous.length) onChange();
+  });
+  useLayoutEffect(() => trackRemovals(removals), [removals]);
+  const endRemovals = useEffectEvent(() => {
+    if (!removals.length) return;
+    setRemovals([]);
+    unsent.removals = [];
+    if (edited === undefined) onChange();
+  });
+  useLayoutEffect(() => () => endRemovals(), []);
+
   const loseEdit = (why: KeptWhy) => {
     if (editing) keepEdit(draft, editing.draft, editing.message.text, why, editing.message.files);
     setEditing(undefined);
@@ -160,7 +174,6 @@ export function HeldMessages({
                   }
                   setFailure(null);
                   drop(key);
-                  onChange();
                 }}
                 onEnd={() => {
                   if (!removal.retry) drop(key);

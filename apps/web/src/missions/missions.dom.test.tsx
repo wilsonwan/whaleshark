@@ -14,7 +14,7 @@ import {
 } from "../test/sessions";
 import { openSessionAt, showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
-import { agentWith, deferred } from "../test/agents";
+import { agentWith, createAgentSource, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
 import { friends, friendsSource, missionId } from "../test/missions";
 
@@ -43,6 +43,28 @@ test("a pending approval behind Settings lets Escape return to the project", asy
   await user.keyboard("{Escape}");
   expect(view().kind).toBe("mission");
   expect(button("Allow")).toBeTruthy();
+});
+
+test("Settings ends Undo when the coordinator chat releases later messages", async () => {
+  const { getConnection, subscribeConnection, send, disconnect, reconnect } = createAgentSource({
+    sessions: [],
+  });
+  const { user } = await open({
+    source: { ...friendsSource(), getConnection, subscribeConnection, send },
+  });
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  act(() => disconnect());
+  await user.type(field, "One{Enter}Two{Enter}");
+  const list = screen.getByRole("list", { name: "Messages that are not sent" });
+  await user.click(within(list).getAllByRole("button", { name: "Remove" })[0]!);
+  expect(button("Undo")).toBeTruthy();
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await act(async () => reconnect());
+  await user.keyboard("{Escape}");
+  expect(view().kind).toBe("mission");
+  expect(send.mock.calls.map((call) => call[1])).toEqual(["Two"]);
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
 test("unfinished rules survive a visit to Settings", async () => {
