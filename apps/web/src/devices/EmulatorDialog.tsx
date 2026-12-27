@@ -74,6 +74,8 @@ export interface EmulatorDialogProps {
   /** Whose agent uses it. */
   user: DeviceUser | undefined;
   choose: (device: string) => void;
+  watchSave: (settings: EmulatorSettings) => () => void;
+  saved: boolean;
   isOpen: boolean;
   close: () => void;
 }
@@ -87,6 +89,8 @@ export function EmulatorDialog({
   device,
   user,
   choose,
+  watchSave,
+  saved,
   isOpen,
   close,
 }: EmulatorDialogProps) {
@@ -97,7 +101,7 @@ export function EmulatorDialog({
   const [problem, setProblem] = useState<string>();
   const old = device?.settings;
   const now = settings ?? old ?? { size: "phone", version: versions[0] ?? "" };
-  const isRunning = device !== undefined && device.state !== "off";
+  const isRunning = device !== undefined && (device.state !== "off" || device.isStopping === true);
   const shown = versions.slice(0, maxShownVersions);
   if (old && !shown.includes(old.version)) shown.push(old.version);
   const hasToInstall = !created && !device && !versions.includes(now.version);
@@ -114,13 +118,15 @@ export function EmulatorDialog({
     if (outcome.ok) close();
     else setProblem(outcome.failure.message);
   };
+  const startId = saved ? device?.id : created;
   const save = async () => {
-    if (device) {
-      const changed = await port.change(device.id, now, old);
+    if (device && !saved) {
+      const stopWatching = isRunning ? watchSave(now) : undefined;
+      const changed = await port.change(device.id, now, old).finally(stopWatching);
       if (changed.ok && isRunning) choose(changed.value.device);
       return changed;
     }
-    let id = created;
+    let id = startId;
     if (!id) {
       const made = await port.create(now);
       if (!made.ok) return made;
@@ -158,7 +164,7 @@ export function EmulatorDialog({
           </>
         ) : (
           <>
-            {device && (
+            {device && !saved && (
               <Button
                 variant="quiet"
                 className="mr-auto text-error!"
@@ -174,8 +180,12 @@ export function EmulatorDialog({
               </Button>
             </DialogClose>
             {!hasToInstall ? (
-              <Button variant="primary" disabled={isBusy || isSame} onClick={() => void wait(save)}>
-                {device ? "Save" : created ? "Start again" : "Create and start"}
+              <Button
+                variant="primary"
+                disabled={isBusy || (!saved && isSame)}
+                onClick={() => void wait(save)}
+              >
+                {startId ? "Start again" : device ? "Save" : "Create and start"}
               </Button>
             ) : installation.hasFailed ? (
               <Button onClick={installation.readAgain}>Try again</Button>
@@ -193,7 +203,8 @@ export function EmulatorDialog({
       }
     >
       {created && <p>Emulator created.</p>}
-      {!created && !isDeleting && (
+      {saved && <p>Settings saved.</p>}
+      {!startId && !isDeleting && (
         <>
           <Choice
             label="Size"
@@ -236,7 +247,7 @@ export function EmulatorDialog({
           </p>
         )}
         {isDeleting && <p>Delete {device?.name} with the apps and data on it?</p>}
-        {!isDeleting && old && old.version !== now.version && (
+        {!startId && !isDeleting && old && old.version !== now.version && (
           <p className="text-appr-badge-fg">
             With another Android it starts empty. The apps and data on it are deleted.
           </p>
