@@ -1352,11 +1352,15 @@ class ForgeStore(
         }
     }
 
+    private val commentKind
+        get() = if (view.detail != null) "issue" else "pullRequest"
+
     fun comments() {
         val first = view.commentPage ?: return
         val number = view.item?.toIntOrNull() ?: return
         if (!view.moreComments || Part.COMMENTS in view.busy || Part.DETAIL in view.busy) return
-        read(Part.COMMENTS, forgeComments(target, number, first.next), ::comments) { result ->
+        read(Part.COMMENTS, forgeComments(target, number, first.next, commentKind), ::comments) {
+            result ->
             val items = first.items + result.items
             val combined = ForgeComments(items.take(200), result.next)
             view =
@@ -1376,7 +1380,7 @@ class ForgeStore(
                     .none { it.id == id && it.cut }
         )
             return
-        read(Part.EXPAND, forgeComment(target, id), { expand(id) }) { result ->
+        read(Part.EXPAND, forgeComment(target, id, commentKind), { expand(id) }) { result ->
             if (result.comment.id == id) view = view.copy(expanded = result.comment)
             else {
                 retries[Part.EXPAND] = { expand(id) }

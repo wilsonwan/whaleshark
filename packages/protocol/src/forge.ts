@@ -39,6 +39,7 @@ export function redactForgeTokens(text: string) {
   return text.replace(/(?:gh[pousr]_|github_pat_)[\w.-]+/gi, "***");
 }
 
+const itemKind = z.enum(["issue", "pullRequest"]);
 const commentId = z.string().regex(/^[A-Za-z0-9_=-]{1,200}$/);
 const threadId = commentId.refine((id) => redactForgeTokens(id) === id);
 const comment = z.object({
@@ -579,18 +580,18 @@ export const forgeMethods = {
       .object({
         target,
         number,
-        kind: z.enum(["issue", "pullRequest"]),
+        kind: itemKind,
         repository: repository.optional(),
       })
       .refine(({ kind, repository }) => !repository || kind === "pullRequest"),
     result: z.object({ text: boundedText(16_384), remote: refPartSchema.optional() }),
   },
   "forge.comments": {
-    params: z.object({ target, number, cursor: cursor.optional() }),
+    params: z.object({ target, number, kind: itemKind.optional(), cursor: cursor.optional() }),
     result: commentPage,
   },
   "forge.comment": {
-    params: z.object({ target, id: commentId }),
+    params: z.object({ target, id: commentId, kind: itemKind.optional() }),
     result: z.object({ comment }),
   },
   "forge.choices": {

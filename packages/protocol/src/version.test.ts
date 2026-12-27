@@ -37,6 +37,7 @@ describe("compatibility", () => {
       "phoneDoor",
       "github-sign-in",
       "github-tool",
+      "forge-comment-kind",
       "forge-start-remote",
       "forge-comparison",
       "forge-confirmation",
