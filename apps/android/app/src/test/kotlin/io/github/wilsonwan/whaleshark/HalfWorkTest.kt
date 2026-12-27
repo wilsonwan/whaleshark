@@ -12,6 +12,7 @@ class HalfWorkTest {
             setOf("a.kt", "b.kt", ".env"),
             WrittenPull("Title", "Line\nline", "main", true, "Message", "topic"),
             WrittenComment("a.kt", LinePlace(true, 7, "old()", "row"), "Why?", 3L to "Wh"),
+            restage = setOf("b.kt"),
         )
 
     private fun HalfWork.ended() = HalfWork().also { it.restore(save()) }

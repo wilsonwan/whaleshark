@@ -46,6 +46,8 @@ internal data class WrittenWork(
     val comment: WrittenComment? = null,
     val otherPulls: List<WrittenPull> = emptyList(),
     val explicitChoice: Boolean = false,
+    val restage: Set<String> = emptySet(),
+    val reviewedIndex: String? = null,
 )
 
 /** What the person wrote about the changes of sessions and did not send. */
@@ -103,6 +105,8 @@ internal class HalfWork {
         put("message", work.message?.let(::hideKeys))
         put("left", JsonArray(work.left.map(::JsonPrimitive)))
         put("included", JsonArray(work.included.map(::JsonPrimitive)))
+        if (work.restage.isNotEmpty()) put("restage", JsonArray(work.restage.map(::JsonPrimitive)))
+        work.reviewedIndex?.let { put("reviewedIndex", it) }
         work.known?.let { put("known", JsonArray(it.map(::JsonPrimitive))) }
         if (work.explicitChoice) put("explicitChoice", true)
         work.pull?.let { put("pull", writePull(it)) }
@@ -145,6 +149,8 @@ internal class HalfWork {
             },
             row["otherPulls"]?.jsonArray.orEmpty().map { readPull(it.jsonObject) },
             row["explicitChoice"]?.jsonPrimitive?.boolean == true,
+            if ("restage" in row) row.texts("restage") else emptySet(),
+            row["reviewedIndex"]?.jsonPrimitive?.contentOrNull,
         )
 
     private fun writePull(pull: WrittenPull) = buildJsonObject {
