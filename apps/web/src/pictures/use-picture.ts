@@ -16,7 +16,10 @@ export const paperOf = (url: string): CSSProperties | undefined =>
 const waiting: PictureState = { state: "waiting" };
 
 /** The picture, read once `wanted`. One that a lost connection cut off is read again after it. */
-export function usePicture(picture: PictureRef, wanted = true): PictureState {
+export function usePicture(
+  picture: PictureRef,
+  wanted: "preview" | "open" | false = "open",
+): PictureState {
   const source = useSource();
   const connection = connectionId(useConnection());
   const { session, kind, item, id } = picture;
@@ -29,16 +32,11 @@ export function usePicture(picture: PictureRef, wanted = true): PictureState {
   const read = known !== undefined;
   useEffect(() => {
     if (!wanted || read || connection === null) return;
-    let left = false;
-    void pictures.read({ session, kind, item, id }).then((outcome) => {
-      if (left) return;
+    return pictures.read({ session, kind, item, id }, wanted, (outcome) => {
       if (outcome.ok) setShown({ of: id, url: outcome.value });
       else if (connectionId(source.getConnection()) === connection)
         setFailure({ of: id, message: outcome.failure.message });
     });
-    return () => {
-      left = true;
-    };
   }, [pictures, source, connection, session, kind, item, id, wanted, read, attempt]);
   if (read) return { state: "shown", url: known };
   if (failure?.of !== id) return waiting;

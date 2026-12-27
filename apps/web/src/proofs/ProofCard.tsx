@@ -31,8 +31,8 @@ function Preview({
   item: string;
   picture: ProofPicture;
 }) {
-  const { place, near } = useNear();
-  const read = usePicture({ kind: "proof", session, item, id: picture }, near);
+  const { place, near } = useNear("continuous");
+  const read = usePicture({ kind: "proof", session, item, id: picture }, near && "preview");
   return (
     <span
       ref={place}

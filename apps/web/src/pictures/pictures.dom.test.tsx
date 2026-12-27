@@ -53,8 +53,8 @@ test("the pictures of a message open over the window, one after the other", asyn
   const second = await pictureButton("two");
   expect(second.querySelector("img")!.getAttribute("src")).toBe(url("two"));
   expect(readPicture.mock.calls).toEqual([
-    ["a", { kind: "sent", item: "i1", id: "one" }],
-    ["a", { kind: "sent", item: "i1", id: "two" }],
+    ["a", { kind: "sent", item: "i1", id: "one" }, expect.any(Function)],
+    ["a", { kind: "sent", item: "i1", id: "two" }, expect.any(Function)],
   ]);
   await user.click(second);
   const shown = within(viewer()!);
@@ -110,8 +110,8 @@ test("the picture files of an answer show and open, by the address the answer gi
   expect(await within(reply).findByRole("button", { name: /night\.webp/ })).toBeTruthy();
   expect(reply.textContent).toContain("Before");
   expect(readPicture.mock.calls).toEqual([
-    ["a", { kind: "reply", item, id: "out/a b.png" }],
-    ["a", { kind: "reply", item, id: "night.webp" }],
+    ["a", { kind: "reply", item, id: "out/a b.png" }, expect.any(Function)],
+    ["a", { kind: "reply", item, id: "night.webp" }, expect.any(Function)],
   ]);
   await user.click(within(reply).getAllByRole("button", { name: "Copy picture" })[0]!);
   expect(write).toHaveBeenCalledOnce();
@@ -235,6 +235,35 @@ test("a small reply picture opens with its actions beside it", async () => {
   expect(within(viewer()!).getByRole("img", { name: "Picture, dot.png" })).toBeTruthy();
 });
 
+test("a visible picture that failed while connected returns after reconnecting", async () => {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      readonly notify;
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        this.notify = notify;
+      }
+      observe(target: Element) {
+        observers.set(target, () => this.notify([{ isIntersecting: target.isConnected }]));
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const answers = [failed<string>("Picture unavailable."), ok(url("one"))];
+  const { source, readPicture } = await open([file("one")], async () => answers.shift()!);
+  const loading = screen.getByRole("img", { name: "Loading picture, one.png" });
+  const check = observers.get(loading.parentElement!)!;
+  await act(async () => check());
+  expect(screen.getByRole("group", { name: /^one\.png/ })).toBeTruthy();
+  act(check);
+  act(() => source.disconnect());
+  await act(async () => source.reconnect());
+  expect(readPicture).toHaveBeenCalledTimes(2);
+  expect(await pictureButton("one")).toBeTruthy();
+});
+
 test("a picture that a lost connection cut off is read again after it", async () => {
   const first = deferred<Outcome<string>>();
   const answers = [first.promise, Promise.resolve(ok(url("one")))];
@@ -254,12 +283,13 @@ test("three pictures are read at once, one read serves all who ask, and old ones
       new Promise((resolve) => reads.push({ id, give: (value) => resolve(ok(value)) })),
   });
   const ref = (id: string) => ({ session: "s", kind: "sent" as const, item: "i", id });
-  const all = ["a", "b", "c", "d"].map((id) => pictures.read(ref(id)));
-  expect(pictures.read(ref("a"))).toBe(all[0]);
+  const request = (id: string) =>
+    new Promise<Outcome<string>>((resolve) => pictures.read(ref(id), "preview", resolve));
+  const all = ["a", "b", "c", "d", "a"].map(request);
   expect(reads.map(({ id }) => id)).toEqual(["a", "b", "c"]);
   const large = "x".repeat(maxKeptLength / 2);
   reads[0]!.give(large);
-  await all[0];
+  expect(await all[0]).toEqual(await all[4]);
   await vi.waitFor(() => expect(reads).toHaveLength(4));
   for (const { give } of reads.slice(1)) give(large);
   await Promise.all(all);

@@ -26,11 +26,12 @@ export function PictureButton({
   classes: { place: string; waiting: string; button: string; image: string };
   open: () => void;
 }) {
-  const { place, near } = useNear();
-  const read = usePicture(picture, near && ready);
+  const { place, near } = useNear("continuous");
+  const priority = picture.kind === "file" ? "open" : "preview";
+  const read = usePicture(picture, near && ready && priority);
   const [small, setSmall] = useState(false);
   const [broken, setBroken] = useState(false);
-  if (read.state === "missing" || broken) return otherwise;
+  if (read.state === "missing" || broken) return <span ref={place}>{otherwise}</span>;
   return (
     <span
       ref={place}

@@ -1,6 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { siNpm, siStackoverflow, siWikipedia } from "simple-icons";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { PicturesSession, ReplyText } from "../pictures";
+import { SourceProvider } from "../sessions";
+import { flush, liveSource, result } from "../test/server";
 import { cachedIcons, CitationIcons } from "./CitationIcon";
 import { Markdown } from "./Markdown";
 
@@ -38,6 +41,56 @@ test("a website keeps its globe until the image loads and on errors, mail needs 
   await act(async () => view.rerender(draw(true)));
   await act(async () => view.rerender(draw(false)));
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("scrolling away stops a preview but returning keeps the citation icon", async () => {
+  type Notify = (entries: { isIntersecting: boolean }[]) => void;
+  const observers = new Set<Notify>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      readonly notify;
+      constructor(notify: Notify) {
+        this.notify = notify;
+      }
+      observe() {
+        observers.add(this.notify);
+      }
+      disconnect() {
+        observers.delete(this.notify);
+      }
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const near = (isIntersecting: boolean) =>
+    act(async () => {
+      for (const notify of observers) notify([{ isIntersecting }]);
+    });
+  const { fake, source } = await liveSource();
+  const read = vi.fn(async () => "data:image/png;base64,AA==");
+  render(
+    <SourceProvider source={source}>
+      <PicturesSession.Provider value="s1">
+        <CitationIcons.Provider value={read}>
+          <ReplyText item="i1" text="[Map](https://atlas.example) ![Plan](plan.png)" />
+        </CitationIcons.Provider>
+      </PicturesSession.Provider>
+    </SourceProvider>,
+  );
+  await near(true);
+  fireEvent.load(screen.getByRole("link").querySelector("img")!);
+  await near(false);
+  await act(async () => {
+    fake.replyTo(
+      "images.read",
+      result({ mediaType: "image/png", version: "1", size: 6, data: "AAAA", next: 3 }),
+    );
+    await flush();
+  });
+  expect(fake.waiting()).not.toContain("images.read");
+  await near(true);
+  expect(fake.waiting()).toContain("images.read");
+  expect(read).toHaveBeenCalledOnce();
 });
 
 test("a long source list shares pending work and releases slots even on failure", async () => {

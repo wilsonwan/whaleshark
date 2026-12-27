@@ -1,7 +1,7 @@
 import { writeSavedSetting } from "../saved-settings";
 import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vite-plus/test";
+import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { agentWith, deferred } from "../test/agents";
 import { createMockDictationSource, resetToolTabs } from "../test/app";
 import { startApp } from "../test/devices";
@@ -116,6 +116,53 @@ test("a proof review waits for the end when selected", async () => {
   });
   await at.user.click(review().getByRole("button", { name: "Take it" }));
   expect(at.requests("sessions.send")[0]!.params).toMatchObject({ delivery: "queue" });
+});
+
+test("an open proof gets the next reader and skipped previews stop at the current page", async () => {
+  const observers = new Map<Element, (near: boolean) => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      readonly notify;
+      constructor(notify: (entries: { isIntersecting: boolean }[]) => void) {
+        this.notify = notify;
+      }
+      observe(target: Element) {
+        observers.set(target, (near) => this.notify([{ isIntersecting: near }]));
+      }
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const at = await startApp(["proofs", "image-read"]);
+  const ids = [1, 2, 3, 4, 5, 6, 7];
+  await at.timeline(...ids.map((seq) => ({ ...item, seq, id: "i" + seq, title: "Proof " + seq })));
+  const buttons = screen.getAllByRole("button", { name: /^Review Proof/ });
+  const near = (seq: number, value: boolean) => {
+    const target = [...observers.keys()].find((element) => buttons[seq - 1]!.contains(element));
+    act(() => observers.get(target!)!(value));
+  };
+  for (const seq of ids) near(seq, true);
+  const pending = () => at.requests("images.read").map(({ params }) => params);
+  const picture = (seq: number) => ({ source: { item: "i" + seq } });
+  expect(pending()).toMatchObject([picture(1), picture(2), picture(3)]);
+  await at.user.click(buttons[6]!);
+  for (const seq of [1, 4, 5, 7]) near(seq, false);
+  const page = async (next: number | null) => {
+    await act(async () => {
+      at.fake.replyTo(
+        "images.read",
+        result({ mediaType: "image/png", version: "1", size: 6, data: "AAAA", next }),
+      );
+      await flush();
+    });
+  };
+  await page(3);
+  expect(pending()).toMatchObject([picture(2), picture(3), picture(7)]);
+  await page(null);
+  expect(pending()).toMatchObject([picture(3), picture(7), picture(6)]);
+  await page(null);
+  expect(pending()).toMatchObject([picture(7), picture(6)]);
 });
 
 test("a card says what it is, and one press takes the work", async () => {
