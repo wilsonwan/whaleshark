@@ -295,6 +295,7 @@ export function AutomationList({
   useEffect(() => tell(), [order]);
   const tabbable = used !== undefined && ids.has(used) ? used : visible[0]?.id;
   const menuRow = rows.find((row) => row.id === menu?.id);
+  if (menu && !store.known(menu.id)) setMenu(undefined);
   const point = menu?.at;
   const anchor = useMemo(
     () =>

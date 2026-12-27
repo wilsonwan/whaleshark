@@ -314,23 +314,6 @@ export function Automation({
             </p>
           )}
           {value.waiting && <TooOld machine={machine}>{oldScriptAdvice}</TooOld>}
-          <ItemColumns
-            main={
-              <>
-                <Prompt key={value.prompt} text={value.prompt} />
-                <div className="-mx-2.5">
-                  <Runs
-                    project={project}
-                    store={store}
-                    row={row}
-                    offline={offline}
-                    manual={manual}
-                  />
-                </div>
-              </>
-            }
-            aside={<Facts session={session} project={project} value={value} machine={computer} />}
-          />
         </>
       ) : read.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2">
@@ -340,6 +323,19 @@ export function Automation({
       ) : (
         offline && <p className="text-muted">Its details were not read.</p>
       )}
+      <ItemColumns
+        main={
+          <>
+            {value && <Prompt key={value.prompt} text={value.prompt} />}
+            <div className="-mx-2.5">
+              <Runs project={project} store={store} row={row} offline={offline} manual={manual} />
+            </div>
+          </>
+        }
+        aside={
+          value && <Facts session={session} project={project} value={value} machine={computer} />
+        }
+      />
     </div>
   );
 }

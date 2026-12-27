@@ -88,7 +88,8 @@ internal fun AutomationForm(
         book.saved = null
         if (forms[key] == null) actions.saved(id)
     }
-    val original = key.id?.let { book.find(source.directory, it)?.detail }
+    val automation = key.id?.let { book.find(source.directory, it) }
+    val original = automation?.detail
     val gone =
         key.id != null &&
             original == null &&
@@ -118,7 +119,16 @@ internal fun AutomationForm(
                 original != null -> Text(AUTOMATION_UNKNOWN, side.padding(vertical = 16.dp))
                 else ->
                     Column(side.padding(vertical = 16.dp), Arrangement.spacedBy(8.dp)) {
-                        ConnectionStatus(source.state)
+                        if (automation?.failure != null) {
+                            Revealed(automation.failure)
+                            Action(
+                                "Try again",
+                                "automation-retry",
+                                enabled = source.connected != null,
+                            ) {
+                                book.retry(automation.id)
+                            }
+                        } else ConnectionStatus(source.state)
                         if (draft.typed)
                             Text(
                                 "What you changed is kept. It shows here once the automation was read."

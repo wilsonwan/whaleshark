@@ -45,7 +45,7 @@ private fun SessionResult.Failure.automationMessage() =
         else -> message
     }
 
-/** An automation of one connection. The [detail] is null until it was read once. */
+/** An automation of one connection. The [detail] is null until the current version is read. */
 internal class Automation(
     val id: String,
     val data: EntityData.Schedule,
@@ -193,7 +193,7 @@ internal class AutomationBook(private val machine: MachineSessions) {
         Automation(
             id,
             data,
-            read[id]?.value,
+            read[id]?.value?.takeIf { it.updatedAt >= data.updatedAt },
             failures[id],
             wanted[id]?.enabled ?: data.enabled,
             id in changing,
