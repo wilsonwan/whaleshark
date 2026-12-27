@@ -603,6 +603,27 @@ class QueueStateTest {
     }
 
     @Test
+    fun restoringTheOriginalTextDuringSaveKeepsItWhenTheMessageLeavesTheQueue() = runTest {
+        for (revisions in listOf(true, false)) {
+            openEditable(listOf(queued(text = "one")), revisions)
+            act(QueueAction.EDIT)
+            controls.input.edit("two")
+            val reply = fake.hold("sessions.editQueued")
+            send(SendAction.SAVE)
+            testScheduler.runCurrent()
+            controls.input.edit("one")
+            reply.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals("two", rows.single().text)
+
+            fake.setQueue("s", emptyList())
+            testScheduler.runCurrent()
+            assertNull(controls.editing)
+            assertEquals("one", controls.draft.text)
+        }
+    }
+
+    @Test
     fun staleEditKeepsTheDraftAndSendsTheOpenedRevision() = runTest {
         openEditable(listOf(JsonObject(queued() + ("revision" to JsonPrimitive(1)))))
         act(QueueAction.EDIT)

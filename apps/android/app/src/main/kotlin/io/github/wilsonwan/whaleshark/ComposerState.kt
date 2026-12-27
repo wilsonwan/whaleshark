@@ -288,8 +288,12 @@ internal class ComposerState(
                     action,
                     away = away,
                     onSuccess = {
-                        if (draft !== sent && QUEUE_REVISIONS in connection.features)
-                            machine.drafts.advanceEditRevision(key, entry)
+                        if (draft !== sent) {
+                            val savedRevision =
+                                if (QUEUE_REVISIONS in connection.features) (revision ?: 0) + 1
+                                else revision
+                            machine.drafts.savedEdit(key, entry, sent, savedRevision)
+                        }
                     },
                 ) {
                     editQueued(
