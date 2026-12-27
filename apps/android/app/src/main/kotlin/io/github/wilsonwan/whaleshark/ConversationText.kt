@@ -310,9 +310,57 @@ internal fun LinkDialog(url: String, open: (() -> Unit)? = null, dismiss: () -> 
     )
 }
 
+@Composable
+internal fun CodeBlock(
+    block: MarkdownBlock.Code,
+    reveal: Boolean = false,
+    wrap: Boolean = false,
+    copyLabel: String = "Copy code",
+    tag: String = "code",
+) {
+    val context = LocalContext.current
+    Surface(
+        Modifier.fillMaxWidth(),
+        MaterialTheme.shapes.medium,
+        MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column {
+            Row(
+                Modifier.padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    ProvideTextStyle(MaterialTheme.typography.labelMedium) {
+                        DisableSelection {
+                            block.language?.let { if (reveal) Revealed(it) else Text(it) }
+                        }
+                    }
+                }
+                IconAction(
+                    LineIcons.copy,
+                    copyLabel,
+                    "copy-$tag",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    context.copyText(block.text)
+                }
+            }
+            Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                if (wrap)
+                    Text(
+                        block.words,
+                        Modifier.testTag(tag),
+                        style = codeStyle(MaterialTheme.typography.bodyMedium),
+                    )
+                else Monospace(block.words, reveal = reveal)
+            }
+        }
+    }
+}
+
 /** While text streams in, the first [present] blocks were there when it came into view. */
 @Composable
-private fun MarkdownBlocks(
+internal fun MarkdownBlocks(
     blocks: List<MarkdownBlock>,
     reveal: Boolean,
     named: Boolean,
@@ -350,40 +398,7 @@ private fun MarkdownBlocks(
             }
         MarkdownBlock.Rule -> HorizontalDivider()
         is MarkdownBlock.Picture -> picture(block)
-        is MarkdownBlock.Code -> {
-            val context = LocalContext.current
-            Surface(
-                Modifier.fillMaxWidth(),
-                MaterialTheme.shapes.medium,
-                MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Column {
-                    Row(
-                        Modifier.padding(start = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.weight(1f)) {
-                            ProvideTextStyle(MaterialTheme.typography.labelMedium) {
-                                DisableSelection {
-                                    block.language?.let { if (reveal) Revealed(it) else Text(it) }
-                                }
-                            }
-                        }
-                        IconAction(
-                            LineIcons.copy,
-                            "Copy code",
-                            "copy-code",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ) {
-                            context.copyText(block.text)
-                        }
-                    }
-                    Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
-                        Monospace(block.words, reveal = reveal)
-                    }
-                }
-            }
-        }
+        is MarkdownBlock.Code -> CodeBlock(block, reveal)
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
                 val folder = LocalSessionFolder.current

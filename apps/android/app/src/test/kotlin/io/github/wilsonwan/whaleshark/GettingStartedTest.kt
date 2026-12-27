@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import android.app.Application
+import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
@@ -80,6 +82,15 @@ class StartSettingTest {
 }
 
 class GettingStartedShellTest : ShellFixture() {
+    @Test
+    fun onlyBundledGuidesOpenInTheApp() {
+        val files = setOf("hub.md")
+        val base = "$REPOSITORY/blob/main/docs/"
+        assertEquals("hub.md#reach", localGuide("${base}hub.md#reach", files))
+        assertNull(localGuide("${base}missing.md", files))
+        assertNull(localGuide("https://example.org/hub.md", files))
+    }
+
     private suspend fun TestScope.connected(
         vararg entities: JsonObject,
         features: List<String> = emptyList(),
@@ -101,19 +112,59 @@ class GettingStartedShellTest : ShellFixture() {
         }
 
     @Test
-    fun aFreshPhoneOpensOnGettingStartedUntilItIsSetAside() {
+    fun bothWaysHideTheBarAndLeadBackToGettingStarted() {
         compose.runOnIdle { app.start.reopen() }
         awaitTag("getting-started")
         tag("start-title").assertTextEquals("Connect your computer")
-        tag("start-add").assertExists()
+        tag("start-add").assertTextEquals("Connect manually").performClick()
+        tag("places").assertDoesNotExist()
+        tag("host0").assertExists()
+        tag("user").assertExists()
+        tag("port0").assertDoesNotExist()
+        tag("paste").assertDoesNotExist()
+        tag("scan").assertDoesNotExist()
+        compose.onNodeWithText("password", substring = true).assertDoesNotExist()
+        systemBack()
+        tap("start-scan")
+        tag("paste").assertExists()
+        tag("places").assertDoesNotExist()
+        tap("back")
         tag("start-scan").assertExists()
         tag("start-next").assertDoesNotExist()
         tag("places").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFreshPhoneCanReadGuidesAndSetSetupAside() {
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("getting-started")
         tag("phone-guide").performScrollTo().performClick()
+        awaitTag("guide-connect-your-phone.md")
+        val link = hasText("Tailscale", substring = true)
+        compose.waitUntil(10000) { compose.onAllNodes(link).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Connect your phone").assertExists()
+        compose
+            .onNode(link)
+            .assertTextContains("or even exist.", substring = true)
+            .performFirstLinkClick()
+        awaitTag("guide-connect-a-computer.md")
+        assertNull(shadowOf(app).nextStartedActivity)
+        leaveGuide("connect-a-computer.md")
+        awaitTag("guide-connect-your-phone.md")
+        compose.waitUntil(10000) { compose.onAllNodes(link).fetchSemanticsNodes().isNotEmpty() }
+        val list = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)
+        val install = hasText("install the server by hand", substring = true)
+        compose
+            .onNode(list and hasAnyAncestor(hasTestTag("guide-connect-your-phone.md")))
+            .performScrollToNode(install)
+        compose.onNode(install).performFirstLinkClick()
+        val browser = shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, browser.action)
         assertEquals(
-            "$REPOSITORY/blob/main/docs/connect-your-phone.md",
-            shadowOf(app).nextStartedActivity.dataString,
+            "$REPOSITORY/blob/main/CONTRIBUTING.md#install-the-server-from-a-checkout",
+            browser.dataString,
         )
+        leaveGuide("connect-your-phone.md")
         tag("start-later").performClick()
         awaitTag("add")
         tag("places").assertIsDisplayed()

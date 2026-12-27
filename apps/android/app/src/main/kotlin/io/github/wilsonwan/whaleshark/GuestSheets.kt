@@ -156,7 +156,6 @@ private fun ShareFields(
     hub: String,
     change: () -> Unit,
 ) {
-    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(
@@ -229,7 +228,7 @@ private fun ShareFields(
         "They can read along in a browser: what you write, the answers, and a line for each step. They cannot write, answer or open files."
     )
     Quietly(Guests.HIDING)
-    Chip("More about guests", "share-guide") { context.openPage(GuidePage.GUESTS.url) }
+    Chip("More about guests", "share-guide", onClick = guideLink(GuidePage.GUESTS))
 }
 
 @Composable

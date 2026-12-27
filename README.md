@@ -84,7 +84,7 @@ This is all you need. You do not need the desktop app.
 
 1. [Turn on the SSH server](docs/connect-a-computer.md#1-prepare-the-linux-computer) of the Linux
    computer, and write down its user name, address and fingerprint.
-2. On the phone, press **Use address and password** and sign in once. Then press **Let in**, so that
+2. On the phone, press **Connect manually** and sign in once. Then press **Let in**, so that
    the phone does not need the password again.
 3. Press **Install the server**.
 

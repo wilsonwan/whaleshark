@@ -21,8 +21,8 @@ the computer, or on another computer that is connected to it:
 
 1. On the computer, open **Settings**, then **Connections**, and press **Add a phone**. If it says that
    something is missing, it also says what to do.
-2. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, then **Add a
-   connection**, then **Scan a code**. No camera? Open **Details** on the computer, press **Copy
+2. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, **Connections**,
+   **Add a connection**, then **Scan a code**. No camera? Open **Details** on the computer, press **Copy
    as text**, and paste it into **Paste a code** on the phone.
 3. Both now show a number. When it is the same, press **Let in** on the computer.
 
@@ -33,7 +33,8 @@ computer needs an SSH server.
 [Prepare the Linux computer](connect-a-computer.md#1-prepare-the-linux-computer) shows how to turn it
 on, and how to find the address and the user name.
 
-1. In **Getting started**, press **Use address and password**. Later, use **Menu**, then **Add a connection**.
+1. In **Getting started**, press **Connect manually**. Later, use **Menu**, **Connections**,
+   **Add a connection**, then **Connect manually**.
 2. Fill in **Computer's address** and **User name**. You can also paste both at once, as
    `sam@192.168.1.20`. If the computer uses another port than 22, it is under **More**.
 3. Press **Add**. If Android asks whether Whaleshark may find and connect to nearby devices, press
@@ -202,8 +203,8 @@ close the window and still connect, [keep it running](#keep-whaleshark-running).
    turns it off.
 4. Wait for the code. The first time, Linux gets an SSH server for phones, which takes a minute or
    two.
-5. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, then **Add a
-   connection**, then **Scan a code**.
+5. On the phone, press **Scan a code** in **Getting started**. Later, use **Menu**, **Connections**,
+   **Add a connection**, then **Scan a code**.
 6. Both show a number. When it is the same, press **Let in** on the computer.
 
 Then go on with [step 4](#4-when-the-computer-is-ready).

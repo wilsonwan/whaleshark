@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextDecoration
+import java.net.URI
 import kotlinx.coroutines.*
 import org.intellij.markdown.MarkdownElementTypes as Block
 import org.intellij.markdown.MarkdownTokenTypes as Token
@@ -131,12 +132,13 @@ internal suspend fun parseMarkdown(
     source: String,
     pictures: Boolean = false,
     answer: MarkdownSource? = null,
+    guide: URI? = null,
 ): List<MarkdownBlock> {
     val context = currentCoroutineContext()
     val parser =
         MarkdownParser(GFMFlavourDescriptor(), cancellationToken = { context.ensureActive() })
     val root = parser.buildMarkdownTreeFromString(source as CharSequence)
-    val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source), pictures, answer)
+    val reader = MarkdownReader(source, LinkMap.buildLinkMap(root, source), pictures, answer, guide)
     return reader.blocks(root).ifEmpty { listOf(MarkdownBlock.Prose(AnnotatedString(source))) }
 }
 
@@ -157,6 +159,7 @@ private class MarkdownReader(
     private val references: LinkMap,
     private val pictures: Boolean,
     private val answer: MarkdownSource?,
+    private val guide: URI?,
 ) {
     private val ASTNode.raw
         get() = source.substring(startOffset, endOffset)
@@ -337,6 +340,11 @@ private class MarkdownReader(
         }
     }
 
+    private fun startsLine(node: ASTNode) =
+        source.substring(source.lastIndexOf('\n', node.startOffset - 1) + 1, node.startOffset).all {
+            it in " >"
+        }
+
     private fun AnnotatedString.Builder.draw(node: ASTNode) {
         fun contents() = node.children.forEach { draw(it) }
         when (node.type) {
@@ -359,6 +367,11 @@ private class MarkdownReader(
                 val text = node.raw.removeSurrounding("<", ">")
                 address(text) { append(text) }
             }
+            Token.EOL ->
+                if (guide != null && !source.startsWith("  ", node.startOffset - 2)) append(" ")
+                else words(node.startOffset, node.endOffset)
+            Token.WHITE_SPACE ->
+                if (guide == null || !startsLine(node)) words(node.startOffset, node.endOffset)
             Token.BLOCK_QUOTE,
             Token.HARD_LINE_BREAK -> Unit
             Token.EMPH,
@@ -371,7 +384,7 @@ private class MarkdownReader(
 
     private fun AnnotatedString.Builder.link(node: ASTNode, image: Boolean) {
         val title = title(node)
-        val url = destination(node)
+        val url = destination(node)?.let { guide?.resolve(it)?.toString() ?: it }
         if (title == null || url == null) {
             append(node.raw)
             return

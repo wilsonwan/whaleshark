@@ -59,13 +59,7 @@ internal fun AboutPage(
             NavRow("Storage", "about-storage") { open("storage") }
             Group("Help")
             StartAgainRow()
-            NavRow(
-                "Documentation",
-                "about-guide",
-                trailing = { RowEnd(LineIcons.arrowUpRight, "Opens in your browser") },
-            ) {
-                context.openPage(GuidePage.START.url)
-            }
+            NavRow("Documentation", "about-guide", onClick = guideLink(GuidePage.START))
             NavRow("Diagnostics", "about-diagnostics") { open("diagnostics") }
             NavRow("Report a problem", "about-report") { open(REPORT) }
             NavRow(

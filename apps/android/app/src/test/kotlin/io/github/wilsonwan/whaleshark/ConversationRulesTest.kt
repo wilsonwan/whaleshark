@@ -4,12 +4,30 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextDecoration
 import io.github.wilsonwan.whaleshark.protocol.*
+import java.net.URI
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 
 class ConversationRulesTest {
+    @Test
+    fun aGuideJoinsItsWrappedLinesWithOneSpace() = runTest {
+        fun texts(blocks: List<MarkdownBlock>): List<String> = blocks.flatMap {
+            when (it) {
+                is MarkdownBlock.Prose -> listOf(it.text.text)
+                is MarkdownBlock.Indented -> texts(it.body)
+                else -> emptyList()
+            }
+        }
+        val source =
+            "one\ntwo\n\n1. three\n   **four**\n   five\n   - six\n     seven\n\n> eight\n> nine\n\nten  \neleven"
+        assertEquals(
+            listOf("one two", "three four five", "six seven", "eight nine", "ten\neleven"),
+            texts(parseMarkdown(source, guide = URI("https://example.org/"))),
+        )
+    }
+
     @Test
     fun revealedTableWordsKeepTheTableAndTheirAnswerPart() = runTest {
         val table = "| Name | Count |\n| --- | --- |\n| Oak\u200btree | 3 |"

@@ -1189,7 +1189,10 @@ internal fun ShellScreen(shell: Shell) {
                         !wide &&
                             showsPlaces(route, fullScreenSessions) &&
                             !(route == DEVICE && source?.devices?.isTakenBy(session) == true) &&
-                            !(gettingStarted && route == "home")
+                            !gettingStarted &&
+                            !(all.size == 1 && pages.firstOrNull()?.startsWith(READY) == true) &&
+                            !(all.isEmpty() &&
+                                route in setOf("page/add", "page/scan", "page/choose-add"))
                     fun barShare(route: String) =
                         when {
                             route == "home" || route.startsWith("archive/") -> 1f - expansion
@@ -1246,14 +1249,10 @@ internal fun ShellScreen(shell: Shell) {
                                         leaveConnections,
                                         ConnectionActions(
                                             {
-                                                show(
-                                                    "settings",
-                                                    "connections",
-                                                    "connection",
-                                                    connection = it,
-                                                )
+                                                subject = it
+                                                pages = pages + "connection"
                                             },
-                                            { show("settings", "connections", "add") },
+                                            { pages = pages + "choose-add" },
                                         ) { id ->
                                             all.find { it.entry.id == id }
                                                 ?.let { connect(it.entry) }
@@ -1262,7 +1261,7 @@ internal fun ShellScreen(shell: Shell) {
                                         shell,
                                         { pages = pages + "key" },
                                     ) {
-                                        show("settings", "connections", "$ADD_LISTED${it.id}")
+                                        pages = pages + "$ADD_LISTED${it.id}"
                                     }
                                 },
                                 app?.hub,
@@ -1317,11 +1316,7 @@ internal fun ShellScreen(shell: Shell) {
                                     },
                                     {
                                         sheet.open = false
-                                        show("connection", connection = it)
-                                    },
-                                    {
-                                        sheet.open = false
-                                        show("add")
+                                        show("choose-add")
                                     },
                                 ),
                             )
@@ -1956,6 +1951,7 @@ private fun SettingsPage(
         "word-list" -> WordListPage(machine, machines, back)
         "conversation" -> VoiceConversationPage(back)
         "read-aloud" -> ReadAloudPage(machines, back)
+        "choose-add" -> AddConnection(back, open)
         "add",
         "scan" ->
             MachineForm(

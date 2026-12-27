@@ -1,10 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
 import android.os.Looper
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.protocol.MachineIcon
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -71,6 +75,24 @@ class ConnectionIdentityTest : ShellFixture() {
         MachineEntry(id, name, "sam", listOf(Address(host, 22)))
 
     @Test
+    @Config(qualifiers = "w320dp-h800dp-mdpi", fontScale = 2f)
+    fun aLongNameLeavesRoomForTheSignInWarning() = runTest {
+        val name = "Studio ".repeat(9).trim()
+        val fake = open(machine(name))
+        fake.disconnect(MachineState.NeedsPerson(NeedsPersonReason.SignInNeeded))
+        settle()
+        tap("side-sheet-open")
+        val summary = compose.onNodeWithText("$name needs you", useUnmergedTree = true)
+        val layouts = mutableListOf<TextLayoutResult>()
+        summary.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+            assertTrue(it(layouts))
+        }
+        val layout = layouts.single()
+        assertFalse(layout.hasVisualOverflow)
+        assertFalse(layout.isLineEllipsized(layout.lineCount - 1))
+    }
+
+    @Test
     fun sharedNamesCarryTheAddress() {
         val entries = listOf(entry("a", "office"), entry("b", "b"), entry("c", "c"))
         assertEquals(
@@ -83,6 +105,7 @@ class ConnectionIdentityTest : ShellFixture() {
     fun theServersNameIsShownAndKeptWhileTheConnectionIsOff() = runTest {
         val fake = open(machine("Studio"))
         tap("side-sheet-open")
+        tap("menu-connections")
         tag("open-m").assert(hasAnyDescendant(hasText("Studio")) or hasText("Studio"))
         awaitFile("Studio")
         fake.change(machine("Loft", seq = 6))
@@ -250,6 +273,7 @@ class ConnectionIdentityTest : ShellFixture() {
     fun theIconIsTheChosenOneThenTheDetectedOneThenTheLastOne() = runTest {
         val fake = open(machine("Studio", detected = "laptop"))
         tap("side-sheet-open")
+        tap("menu-connections")
         assertIcon("laptop")
         fake.change(machine("Studio", seq = 6, icon = "cloud", detected = "laptop"))
         settle()

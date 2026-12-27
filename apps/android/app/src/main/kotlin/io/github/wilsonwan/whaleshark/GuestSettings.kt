@@ -46,7 +46,6 @@ internal fun GuestSettings(
                 if (picture.hub in picture.old) "Update the server on $name for guest links."
                 else "Checking guest links on $name…"
             )
-    val context = LocalContext.current
     val acts = retain { GuestActs(desk) }
     val rows = retain { GuestActs(desk) }
     var leaving by rememberSaveable { mutableStateOf(false) }
@@ -134,9 +133,12 @@ internal fun GuestSettings(
                         }
                     }
             }
-            NavRow("How guest links work", "guests-guide", LineIcons.info) {
-                context.openPage(GuidePage.GUESTS.url)
-            }
+            NavRow(
+                "How guest links work",
+                "guests-guide",
+                LineIcons.info,
+                onClick = guideLink(GuidePage.GUESTS),
+            )
         }
     if (leaving) {
         val links = if (picture.guests.isEmpty()) "" else "Every guest link ends now. "

@@ -215,7 +215,7 @@ class LetInTest : ShellFixture() {
     }
 
     private fun paste(text: String) {
-        tap("add")
+        tap("start-scan")
         tag("paste").performTextReplacement(text)
     }
 
@@ -313,7 +313,7 @@ class LetInTest : ShellFixture() {
     fun theLocalNetworkIsAskedForBeforeThePhoneAsks() {
         val command = takesOnlyTheOneTimeKey()
         paste(code("192.168.1.20"))
-        compose.waitUntil(10000) { shadowOf(compose.activity).lastRequestedPermission != null }
+        awaitPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)
         val request = shadowOf(compose.activity).lastRequestedPermission
         assertEquals(
             listOf(Manifest.permission.ACCESS_LOCAL_NETWORK),
