@@ -228,7 +228,11 @@ export class GitWriter {
     });
   }
 
-  async #checkStage(scene: Scene, expected: ParsedParams<"git.stage">["expected"]) {
+  async #checkStage(scene: Scene, { expected, paths }: ParsedParams<"git.stage">) {
+    if (paths === undefined) {
+      const unmerged = await git(scene, ["ls-files", "--unmerged", "-z"]);
+      checkNoConflicts(unmerged.stdout.length > 0);
+    }
     if (!expected) return;
     const before = await statusBefore(scene);
     checkCheckout(before, expected);
@@ -244,7 +248,7 @@ export class GitWriter {
 
   stage(params: ParsedParams<"git.stage">): Promise<Result<"git.stage">> {
     return this.#write("git.stage", params.target, async (scene) => {
-      await this.#checkStage(scene, params.expected);
+      await this.#checkStage(scene, params);
       if (params.paths === undefined) {
         await stageAll(scene);
       } else {
@@ -260,7 +264,7 @@ export class GitWriter {
 
   unstage(params: ParsedParams<"git.unstage">): Promise<Result<"git.unstage">> {
     return this.#write("git.unstage", params.target, async (scene) => {
-      await this.#checkStage(scene, params.expected);
+      await this.#checkStage(scene, params);
       if (params.paths === undefined) {
         // A `git reset` without paths would also end a merge in progress.
         await git(scene, ["reset", "-q", "--", "."]);
@@ -775,7 +779,11 @@ export function checkCommit(before: GitRepository, all: boolean) {
       all ? "There are no changes to commit." : nothingStagedMessage,
     );
   }
-  if (before.counts.conflicted > 0) {
+  checkNoConflicts(before.counts.conflicted > 0);
+}
+
+function checkNoConflicts(conflicted: boolean) {
+  if (conflicted) {
     throw new MethodError(
       errorCode.operationInProgress,
       "Some files are in conflict. Resolve and stage them first.",

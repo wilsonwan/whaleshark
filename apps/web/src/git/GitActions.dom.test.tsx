@@ -90,6 +90,37 @@ test("a renamed row's Unstage sends both its paths and shows the status returned
   ]);
 });
 
+test("conflicts block bulk actions until each resolved file is staged", async () => {
+  const { user, git } = await start({
+    files: [
+      { path: "a.txt", head: "1", index: "2", worktree: "3" },
+      { path: "b.txt", head: "1", conflict: "both-modified", worktree: "2" },
+    ],
+  });
+  expect(disabled("Stage all")).toBe(true);
+  expect(disabled("Unstage all")).toBe(true);
+  await user.click(button("Other ways to commit"));
+  const all = await screen.findByRole("menuitem", { name: "Commit all files" });
+  expect(all.getAttribute("aria-disabled")).toBe("true");
+  await user.keyboard("{Escape}");
+  await user.click(button("Stage b.txt"));
+  await waitFor(() => expect(disabled("Stage all")).toBe(false));
+  expect(disabled("Unstage all")).toBe(false);
+  expect(actionCalls(git)).toEqual([
+    { action: "stage", session: "s1", params: { paths: ["b.txt"] } },
+  ]);
+});
+
+test("Include cannot stage all files during a conflict", async () => {
+  await start({
+    files: [
+      { path: ".env", worktree: "x", leftOut: true },
+      { path: "b.txt", head: "1", conflict: "both-modified", worktree: "2" },
+    ],
+  });
+  expect(disabled("Include")).toBe(true);
+});
+
 test("a file in both lists is staged and unstaged by each list's own button, and Stage all and Unstage all send all and move focus", async () => {
   const { git, user } = await start();
   const changes = within(screen.getByRole("list", { name: "Changes, 3" }));

@@ -263,6 +263,68 @@ describe("writes", () => {
     ]);
   });
 
+  test("bulk requests stop at a conflict, including one found before an older server stages", async () => {
+    const { source, store } = await started({ files: [files[0]!] });
+    source.canAutoStage = () => false;
+    store.setMessage("Save");
+    source.edit("s1", (repo) => {
+      repo.files[0]!.conflict = "both-modified";
+    });
+    await store.commit();
+    expect(writesOf(source)).toEqual([]);
+    store.refresh();
+    await vi.waitFor(() => expect(listed(store, "conflicts")).toEqual(["a.txt"]));
+    await store.stageAll();
+    await store.unstageAll();
+    expect(writesOf(source)).toEqual([]);
+  });
+
+  test.each(["stageAll", "unstageAll", "includeLeftOut"] as const)(
+    "%s checks for new conflicts and refreshes without writing",
+    async (action) => {
+      const { source, store } = await started({
+        files: [
+          files[0]!,
+          action === "unstageAll" ? files[2]! : { path: ".env", leftOut: true, worktree: "x" },
+        ],
+      });
+      source.canAutoStage = () => false;
+      source.edit("s1", (repo) => {
+        repo.files[0]!.conflict = "both-modified";
+      });
+      expect(listed(store, "conflicts")).toEqual([]);
+      await store[action]();
+      expect(writesOf(source)).toEqual([]);
+      await vi.waitFor(() => expect(listed(store, "conflicts")).toEqual(["a.txt"]));
+    },
+  );
+
+  test("Include stages only the left out file when the panel showed no other changes", async () => {
+    const { source, store } = await started({
+      files: [
+        { path: "a.txt", head: "one", index: "one", worktree: "one" },
+        { path: ".env", leftOut: true, worktree: "x" },
+      ],
+    });
+    source.edit("s1", (repo) => {
+      repo.files[0]!.worktree = "two";
+    });
+    expect(listed(store, "changes")).toEqual([".env"]);
+    await store.includeLeftOut();
+    expect(listed(store, "staged")).toEqual([".env"]);
+    expect(listed(store, "changes")).toEqual(["a.txt"]);
+  });
+
+  test("stage all stops when the latest status is incomplete", async () => {
+    const { source, store } = await started();
+    source.edit("s1", (repo) => {
+      repo.report.complete = false;
+    });
+    await store.stageAll();
+    expect(writesOf(source)).toEqual([]);
+    await vi.waitFor(() => expect(repositoryOf(store).complete).toBe(false));
+  });
+
   test("no second write is sent while one runs", async () => {
     const { source, store } = await started();
     source.setHold(["stage", "fetch", "commit"]);

@@ -299,6 +299,12 @@ export function writeAvailability(moment: Moment): Availability {
   return momentRefusal(moment) ?? enabled;
 }
 
+export function bulkStageAvailability(repository: GitRepository, moment: Moment): Availability {
+  return repository.counts.conflicted > 0
+    ? refuse("Resolve the conflicts first")
+    : writeAvailability(moment);
+}
+
 export const fetchAvailability = writeAvailability;
 
 export function refreshAvailability({ connected }: Moment): Availability {
