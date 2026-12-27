@@ -262,6 +262,10 @@ export class Visuals {
     const visual = this.hold(summary);
     if (summary.rev !== undefined) this.#update(visual, summary, true);
     else {
+      if (visual.version === undefined) {
+        visual.version = summary.version;
+        visual.versions = summary.versions;
+      }
       visual.newestTitle = summary.title;
       if (visual.earlier === undefined) visual.title = summary.title;
       if (
@@ -338,9 +342,14 @@ export class Visuals {
   home(visual: Visual) {
     return visual.places[visual.beside ? "beside" : "reply"]?.getBoundingClientRect() ?? null;
   }
+  reconcile(visual: Visual, item: Summary) {
+    const previous = visual.rev;
+    this.#update(visual, item, true);
+    if (visual.rev !== previous) this.#publish();
+  }
   #update(visual: Visual, item: Summary, snapshot: boolean) {
     if (item.rev === undefined || item.rev <= (visual.rev ?? 0)) return;
-    const firstRevision = visual.rev === undefined;
+    const firstSnapshot = snapshot && visual.rev === undefined;
     const { version: newest } = visual;
     const shown = visual.earlier;
     visual.newestTitle = item.title;
@@ -350,10 +359,10 @@ export class Visuals {
     visual.versions = item.versions;
     this.#keepToVersions(visual);
     if (visual.earlier === undefined) this.#rename(visual, item.title);
-    if (snapshot && firstRevision && failed(visual) && !item.removed) return;
+    if (firstSnapshot && failed(visual) && !item.removed) return;
     const sameVersion =
       visual.earlier === undefined
-        ? shown === undefined && newest !== undefined && newest === item.version
+        ? shown === undefined && newest === item.version && (newest !== undefined || firstSnapshot)
         : visual.earlier === shown;
     if (sameVersion && !item.removed && live(visual)) return;
     this.#reset(visual);

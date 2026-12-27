@@ -1,5 +1,5 @@
 import { Maximize2 } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useDesktop } from "../connection";
 import { plainText } from "../git/paths";
 import { inSentence, useNoticeMachine } from "../machines/name";
@@ -135,6 +135,9 @@ export function VisualItem({ item }: { item: PageItem }) {
         ? null
         : `Not connected to ${plainText(inSentence(machine.name))}.`;
   const visual = unavailable === null && visuals?.hold(item);
+  useLayoutEffect(() => {
+    if (visual && visuals) visuals.reconcile(visual, item);
+  }, [visuals, visual, item]);
   const title = visual && visual.earlier !== undefined ? visual.title : item.title;
   return (
     <figure data-visual={item.page} aria-label={visualName(title)} className="min-w-0">
