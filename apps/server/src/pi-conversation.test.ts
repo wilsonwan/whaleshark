@@ -900,6 +900,32 @@ test("only recognised dialogs receive a response and notify remains a notice", (
   expect(f.commands).toHaveLength(3);
 });
 
+test.each(["acceptance", "reply", "settlement", "stats"])(
+  "Pi keeps the completed turn when its input closes before %s",
+  (last) => {
+    const { pi, input, events, reply, send, settle } = fixture();
+    pi.start("exit");
+    reply(0);
+    if (last === "acceptance") input.end();
+    reply(1, { disposition: "started" });
+    if (last !== "acceptance") reply(2);
+    if (last === "reply") input.end();
+    send({ type: "message_start", message: { role: "assistant" } });
+    send(delta);
+    if (last !== "settlement") send({ type: "turn_end" });
+    if (last === "settlement") input.end();
+    settle();
+    if (last === "stats") input.end();
+    pi.exited({ code: 0, signal: null });
+    expect(events).toContainEqual({ type: "reference", reference: "ref" });
+    expect(events.some((event) => event.type === "item-added")).toBe(true);
+    expect(events.slice(-2)).toEqual([
+      { type: "turn-ended", outcome: "done" },
+      { type: "exited", code: 0, signal: null },
+    ]);
+  },
+);
+
 test("a prompt that finds the input ended is told as untaken", () => {
   const { pi, input, events, running, settle } = fixture();
   running();

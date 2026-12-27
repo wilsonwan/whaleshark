@@ -332,7 +332,7 @@ export class PiConversation {
   #askPoint(active: Active) {
     if (active.pointAsked || active.manual) return;
     active.pointAsked = true;
-    this.#rpc.send("get_fork_messages", (record) => {
+    this.#rpc.sendIfWritable("get_fork_messages", (record) => {
       const messages = record.success && fields(record.data) ? record.data.messages : undefined;
       const last: unknown = Array.isArray(messages) ? messages.at(-1) : undefined;
       if (this.#active !== active || !fields(last) || typeof last.entryId !== "string") return;
@@ -346,7 +346,7 @@ export class PiConversation {
       return this.#end({ outcome: "failed", error: piError(record.error, this.#output.clean) });
     if (!this.#needsReference) {
       this.#needsReference = true;
-      this.#rpc.send("get_state", (response) => {
+      this.#rpc.sendIfWritable("get_state", (response) => {
         const id = fields(response.data) ? response.data.sessionId : undefined;
         if (response.success && validSessionId(id)) this.#reference(id);
         else this.#output.log("Pi did not give a usable session id");
@@ -479,7 +479,7 @@ export class PiConversation {
       active.workModel === undefined ? (this.#selection.current?.id ?? null) : active.workModel,
     );
     active.workModel = undefined;
-    active.stats = this.#rpc.send("get_session_stats", (record) => {
+    active.stats = this.#rpc.sendIfWritable("get_session_stats", (record) => {
       active.stats = undefined;
       const data = record.success && fields(record.data) ? record.data : undefined;
       if (data) this.#usage.read(data, this.#output.drop);
@@ -495,7 +495,7 @@ export class PiConversation {
 
   #readCommands(startup = false) {
     if (this.#commandId) this.#rpc.discard(this.#commandId);
-    const id = this.#rpc.send("get_commands", (record) => {
+    const id = this.#rpc.sendIfWritable("get_commands", (record) => {
       if (startup) this.#startupCommands = undefined;
       else this.#commandId = undefined;
       const list =
@@ -766,6 +766,10 @@ export class PiConversation {
   exited(exit: ProcessExit) {
     this.#dialogs.clear(false);
     this.#saveReference();
+    if (this.#active?.ending && this.#active.stats) {
+      this.#active.stats = undefined;
+      this.#finish(this.#active);
+    }
     if (!this.#ready && this.#diagnostic)
       this.#end({ outcome: "failed", error: piError(this.#diagnostic, this.#output.clean) });
     if (this.#active) this.#usage.finish(this.#output.report, this.#active.workModel);
