@@ -238,7 +238,6 @@ internal class Updates(
 
     suspend fun check() {
         if (state.checking || install?.active == true || !published) return
-        install?.cancel()
         state = state.copy(checking = true)
         val found =
             try {
@@ -248,7 +247,10 @@ internal class Updates(
             }
         val version = found.getOrNull()
         val available = version != null && channel.newer(version, running)
-        val kept = found.isFailure || install?.active == true
+        val offered =
+            if (found.isFailure || install?.active == true) state.version
+            else version?.takeIf { available }
+        if (offered != state.version) install?.cancel()
         state =
             state.copy(
                 checking = false,
@@ -260,7 +262,7 @@ internal class Updates(
                         available -> UpdateResult.AVAILABLE
                         else -> UpdateResult.CURRENT
                     },
-                version = if (kept) state.version else version?.takeIf { available },
+                version = offered,
             )
         if (found.isSuccess) save { putString(VERSION, state.version) }
     }

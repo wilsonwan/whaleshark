@@ -95,7 +95,7 @@ private constructor(
                     )
                 is InstallState.Waiting ->
                     UpdateNotice(
-                        "Waiting for dictation or upload to finish…",
+                        install.message,
                         CLOSES,
                         listOf(UpdateChoice.CANCEL),
                     )

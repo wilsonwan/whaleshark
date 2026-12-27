@@ -198,6 +198,7 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
   buttons, and never shows what is read.
 - It pauses for a call and for the sound of another app.
 - It stays paused while you dictate. When you finish, press **Go on reading** to continue.
+- A phone update waits for the reading to finish. If it is paused, resume it or press **Stop reading**.
 - Code is left out, unless you turn off **Skip code blocks** in the settings.
 
 ## Answer the agent

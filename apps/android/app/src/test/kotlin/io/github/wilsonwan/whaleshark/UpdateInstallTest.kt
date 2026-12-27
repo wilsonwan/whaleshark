@@ -5,12 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import android.provider.Settings
+import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -84,7 +86,7 @@ open class UpdatingApp : ScriptedApp() {
             web.files,
             installs,
             { getSharedPreferences("updates", Context.MODE_PRIVATE) },
-            { busy },
+            { if (busy) InstallState.Waiting.SESSION else updateWait() },
         )
 }
 
@@ -233,7 +235,7 @@ class UpdateInstallTest : ShellFixture() {
         updating.busy = true
         tag("about-update-download").performScrollTo()
         tap("about-update-download")
-        until { state == InstallState.Waiting }
+        until { state is InstallState.Waiting }
         compose.waitForIdle()
         tag("update-check").assertIsNotEnabled()
         tag("about-update-cancel").performScrollTo()
@@ -379,13 +381,58 @@ class UpdateInstallTest : ShellFixture() {
     }
 
     @Test
+    fun aFailedReadingDoesNotDelayTheDownload() {
+        found()
+        val player = updating.readAloud.player
+        compose.runOnUiThread {
+            player.read(ReadTarget("m", "s", "a")) { throw ReadingFailed("No voice.") }
+        }
+        until { player.phase == ReadingPhase.FAILED }
+        tap("update-download")
+        until { state is InstallState.Waiting || updating.web.asked.isNotEmpty() }
+        assertTrue(updating.web.asked.isNotEmpty())
+        committed()
+    }
+
+    @Test
+    fun itWaitsForReadAloud() {
+        found()
+        val player = updating.readAloud.player
+        val voice =
+            object : Voice {
+                override fun say(text: String) =
+                    object : Utterance {
+                        override suspend fun next() = Sound(ShortArray(1000), 1000)
+                    }
+            }
+        compose.runOnUiThread {
+            player.read(ReadTarget("m", "s", "a")) { Prepared(listOf("Hello"), voice) }
+        }
+        until { player.phase == ReadingPhase.PLAYING }
+        tap("update-download")
+        until { state is InstallState.Waiting }
+        compose.waitForIdle()
+        tag("update-line").assertTextEquals("Waiting for the reading to finish…")
+        compose.runOnUiThread { player.pause() }
+        until { state == InstallState.Waiting.PAUSED }
+        compose.waitForIdle()
+        tag("update-line").assertTextEquals("Resume or stop the reading to continue.")
+        assertTrue(updating.web.asked.isEmpty())
+        compose.runOnUiThread { player.stop() }
+        committed()
+    }
+
+    @Test
     fun itWaitsForDictationAndUploadsBeforeDownloadingAndBeforeInstalling() {
         found()
         updating.busy = true
         tap("update-download")
-        until { state == InstallState.Waiting }
+        until { state is InstallState.Waiting }
         compose.waitForIdle()
-        tag("update-line").assertTextEquals("Waiting for dictation or upload to finish…")
+        tag("update-line")
+            .assertTextEquals(
+                "Waiting for dictation, an upload, a voice conversation or sign-in to finish…"
+            )
         assertEquals(emptyList<String>(), updating.web.asked)
         val app = updating
         app.apk = {
@@ -393,7 +440,7 @@ class UpdateInstallTest : ShellFixture() {
             WebAnswer(ByteArray(10))
         }
         compose.runOnUiThread { updating.busy = false }
-        until { state == InstallState.Waiting && phone.prepared == 1 }
+        until { state is InstallState.Waiting && phone.prepared == 1 }
         assertEquals(0, phone.committed.size)
         compose.runOnUiThread { updating.busy = false }
         committed()
@@ -477,13 +524,25 @@ class UpdateInstallTest : ShellFixture() {
         fun restarted(running: String): Updates {
             val scope = app.scope
             updating.installs.left = true
-            val updates = Updates(app, scope, running, { "1.2.3" }, { app.createInstall(scope) })
+            stored().edit().putLong("started", System.currentTimeMillis() - UPDATE_EVERY).apply()
+            val updates =
+                Updates(app, scope, running, { app.latestRelease() }, { app.createInstall(scope) })
             compose.runOnUiThread { scope.launch { updates.start() } }
-            until { updates.install != null }
+            until { updates.state.checked != null && !updates.state.checking }
             return updates
         }
         val interrupted = InstallState.Failed(UpdateProblem.INTERRUPTED)
-        assertEquals(interrupted, restarted("1.0.0").install?.state)
+        val again = restarted("1.0.0")
+        val activity = compose.activity
+        compose.runOnUiThread { activity.setContent { WhalesharkTheme { UpdateLine(again) } } }
+        compose.waitForIdle()
+        assertEquals(interrupted, again.install?.state)
+        tag("update-line").assertTextEquals(UpdateProblem.INTERRUPTED.message)
+        tag("update-retry").assertExists()
         assertEquals(InstallState.Idle, restarted("1.2.3").install?.state)
+        app.latestRelease = { "1.2.4" }
+        compose.runOnUiThread { again.checkNow() }
+        until { again.offer == "1.2.4" }
+        assertEquals(InstallState.Idle, again.install?.state)
     }
 }

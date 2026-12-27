@@ -116,7 +116,7 @@ open class WhalesharkApp : Application() {
         val key = releaseKey(assets, channel) ?: return null
         val files = ReleaseFiles(running, key)
         val store = { getSharedPreferences("updates", MODE_PRIVATE) }
-        return UpdateInstall(scope, files, PhoneInstaller(this, channel), store, ::occupied)
+        return UpdateInstall(scope, files, PhoneInstaller(this, channel), store, ::updateWait)
     }
 
     private fun archiveGone(): suspend (String) -> Boolean =
@@ -124,9 +124,17 @@ open class WhalesharkApp : Application() {
             ReleaseArchives(buildVersion)::gone
         else { _ -> false }
 
-    private fun occupied() =
-        readAloud.player.phase != null ||
-            shell.machines.value.orEmpty().any { it.sessions?.occupied == true }
+    internal fun updateWait() =
+        when (readAloud.player.phase) {
+            ReadingPhase.STARTING,
+            ReadingPhase.PLAYING -> InstallState.Waiting.READING
+            ReadingPhase.PAUSED -> InstallState.Waiting.PAUSED
+            ReadingPhase.FAILED,
+            null ->
+                InstallState.Waiting.SESSION.takeIf {
+                    shell.machines.value.orEmpty().any { it.sessions?.occupied == true }
+                }
+        }
 
     internal fun lookForUpdates() {
         scope.launch { updates.start() }

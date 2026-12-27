@@ -63,7 +63,11 @@ internal sealed interface InstallState {
     /** Waits for the person to allow installing apps, in Android's settings. */
     data object Permission : InstallState
 
-    data object Waiting : InstallState
+    enum class Waiting(val message: String) : InstallState {
+        READING("Waiting for the reading to finish…"),
+        PAUSED("Resume or stop the reading to continue."),
+        SESSION("Waiting for dictation, an upload, a voice conversation or sign-in to finish…"),
+    }
 
     data class Downloading(val received: Long, val total: Long?) : InstallState
 
@@ -119,7 +123,7 @@ internal class UpdateInstall(
     private val files: ReleaseFiles,
     private val phone: PackageInstalls,
     private val store: () -> SharedPreferences,
-    private val busy: () -> Boolean,
+    private val waiting: () -> InstallState.Waiting?,
 ) {
     var state by mutableStateOf<InstallState>(InstallState.Idle)
         private set
@@ -245,9 +249,10 @@ internal class UpdateInstall(
     }
 
     private suspend fun quiet() {
-        while (busy()) {
-            state = InstallState.Waiting
-            snapshotFlow(busy).first { !it }
+        while (true) {
+            val reason = waiting() ?: return
+            state = reason
+            snapshotFlow(waiting).first { it != reason }
         }
     }
 
