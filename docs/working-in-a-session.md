@@ -297,6 +297,9 @@ While some run, a line at the top of the conversation says how many. Press **Sho
 its own opens that session, with all its steps. In the list of sessions it stands under the session
 that started it, and shows by itself only when it needs you.
 
+With an older server, **Open its session** appears only when one session matches. If several match,
+choose the session from **Subagents** in the menu.
+
 To end one, press **Stop** beside it. What it has already changed stays. Not every agent can stop a
 single subagent. Then there is no such button.
 

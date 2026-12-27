@@ -168,14 +168,17 @@ internal class SubagentsShown(
     val computers: Map<SubagentPlace, KnownComputer> = emptyMap(),
 ) {
     val list = subagentList(book.session, children, runs)
+    val background = list.filterNot {
+        it is Subagent.Task &&
+            it.content.matchingChildren(book.session, children, forBackground = true).any()
+    }
 
     /** Whether there is one, or may be one further back. */
     val found
         get() = timeline.detached || list.isNotEmpty() || book.hasOlder(timeline)
 
-    fun childOf(run: Subagent.Task) = children.find {
-        it.session.parent == book.session && run.content.tellsOf(it)
-    }
+    fun childOf(run: Subagent.Task) =
+        run.content.matchingChildren(book.session, children).singleOrNull()
 
     fun computerOf(subagent: Subagent) =
         (subagent as? Subagent.Task)?.content?.on?.let(computers::get)

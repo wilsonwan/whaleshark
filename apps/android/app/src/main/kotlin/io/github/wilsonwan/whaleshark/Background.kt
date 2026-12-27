@@ -228,7 +228,7 @@ internal fun rememberBackground(
         remember(book, entries, subagents, connection) {
             BackgroundShown(
                 book,
-                backgroundRows(entries, subagents.list, subagents::title),
+                backgroundRows(entries, subagents.background, subagents::title),
                 subagents,
                 connection,
             ) {
