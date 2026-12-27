@@ -66,6 +66,7 @@ export class HostConnection {
   #pending = new Map<number, Pending>();
   #nextId = 1;
   #lateCreate?: number;
+  #lateShells = new Set<number>();
   #lateCommands = new Map<number, { session: string | undefined; line: string }>();
   #closed = false;
   #helloSeen = false;
@@ -199,7 +200,8 @@ export class HostConnection {
         () => {
           if (!this.#pending.delete(id)) return;
           if (trackedCreate) this.#lateCreate = id;
-          if (command) this.#lateCommands.set(id, command);
+          else if (command) this.#lateCommands.set(id, command);
+          else if (request.op === "create") this.#lateShells.add(id);
           if (request.op === "create" && request.job) this.#send({ type: "cancelJob", id });
           if (remaining <= hostRequestLimitMs) return reject(expired());
           this.#log(
@@ -278,8 +280,8 @@ export class HostConnection {
         continue;
       }
       const command = this.#lateCommands.delete(message.id);
-      if (command || message.id === this.#lateCreate) {
-        if (!command) this.#lateCreate = undefined;
+      if (command || this.#lateShells.delete(message.id) || message.id === this.#lateCreate) {
+        if (message.id === this.#lateCreate) this.#lateCreate = undefined;
         if (
           "result" in message &&
           message.result &&
@@ -288,7 +290,7 @@ export class HostConnection {
         ) {
           const terminal = parseHostTerminal(message.result.terminal);
           if (command && terminal?.command) this.#events.lateCommand(terminal);
-          else if (terminal?.startedBy === "agent" || terminal?.job) {
+          else if (!command && terminal) {
             this.#send({ type: "request", id: this.#nextId++, op: "close", terminal: terminal.id });
           }
         }
