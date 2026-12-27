@@ -431,6 +431,69 @@ class UsageScreenTest : ShellFixture() {
     }
 
     @Test
+    fun limitsRefreshAtReset() = runTest {
+        val fake = usage()
+        val now = System.currentTimeMillis()
+        fun reading(used: Double, reset: Long) = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    fake.usage.agentLimits(
+                        "claudecode",
+                        "max",
+                        fake.usage.window("week", "Weekly", 604_800_000, 40.0, 86_400_000, now),
+                        fake.usage.window("five", "5h", 18_000_000, used, reset, now),
+                    )
+                )
+            }
+        }
+        fake.usage.limits = reading(100.0, 10_000)
+        tap("usage-limits")
+        settle()
+        compose.onNodeWithText("0% left").assertExists()
+        val held = fake.hold("usage.limits")
+        fake.usage.limits = reading(0.0, 18_010_000)
+        compose.mainClock.advanceTimeBy(12_000)
+        settle()
+        assertEquals(2, fake.params("usage.limits").size)
+        compose.onNodeWithText("0% left").assertDoesNotExist()
+        text("60% left").assertExists()
+        held.complete(Unit)
+        settle()
+        text("100% left").assertExists()
+    }
+
+    @Test
+    fun aRefreshAcrossResetRetriesTheOldReadingOnce() = runTest {
+        val fake = usage()
+        val now = System.currentTimeMillis()
+        fake.usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    fake.usage.agentLimits(
+                        "claudecode",
+                        "max",
+                        fake.usage.window("five", "5h", 18_000_000, 100.0, 10_000, now),
+                    )
+                )
+            }
+        }
+        tap("usage-limits")
+        settle()
+        val held = fake.hold("usage.limits")
+        tap("usage-refresh")
+        settle()
+        compose.mainClock.advanceTimeBy(12_000)
+        settle()
+        assertEquals(2, fake.params("usage.limits").size)
+        held.complete(Unit)
+        settle()
+        kotlinx.coroutines.delay(10_000)
+        settle()
+        assertEquals(3, fake.params("usage.limits").size)
+        text("0% left").assertDoesNotExist()
+    }
+
+    @Test
     fun limitsShowWhatIsLeftAndWhenItResets() = runTest {
         val now = System.currentTimeMillis()
         usage {

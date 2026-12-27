@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
@@ -613,7 +614,7 @@ class SessionMenuTest : ShellFixture() {
                         "fake",
                         "max",
                         fake.usage.window("five", "5h", 18_000_000, 40.0, 7_500_000, from = now),
-                        fake.usage.window("week", "Weekly", 604_800_000, 90.5, null, from = now),
+                        fake.usage.window("week", "Weekly", 604_800_000, 90.5, 10_000, from = now),
                     )
                 )
                 add(
@@ -633,6 +634,34 @@ class SessionMenuTest : ShellFixture() {
         compose.onNodeWithText("Resets in 2h", substring = true).assertExists()
         compose.onNodeWithText("9.5% left", substring = true).assertExists()
         compose.onNodeWithText("99% left", substring = true).assertDoesNotExist()
+
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.STARTED)
+        compose.mainClock.advanceTimeBy(12_000)
+        flush()
+        assertEquals(1, fake.params("usage.limits").size)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        val held = fake.hold("usage.limits")
+        compose.mainClock.advanceTimeBy(12_000)
+        flush()
+        assertEquals(2, fake.params("usage.limits").size)
+        fake.usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    fake.usage.agentLimits(
+                        "fake",
+                        "max",
+                        fake.usage.window("five", "5h", 18_000_000, 0.0, null),
+                    )
+                )
+            }
+        }
+        held.complete(Unit)
+        flush()
+        compose.mainClock.advanceTimeBy(5000)
+        flush()
+        assertEquals(3, fake.params("usage.limits").size)
+        compose.onNodeWithText("100% left", substring = true).assertExists()
     }
 
     @Test

@@ -116,6 +116,13 @@ internal sealed interface UsageAnswer {
     }
 }
 
+internal fun AgentLimits.stillBefore(reset: Long?, duringRead: LongRange = LongRange.EMPTY) =
+    state == LimitState.OK &&
+        limits?.windows?.any {
+            val end = it.resetsAt ?: return@any false
+            (end == reset || end in duringRead) && (readAt ?: Long.MAX_VALUE) < end
+        } == true
+
 private class UsageFailure(val connection: Connected, val message: String, val old: Boolean)
 
 /** The last answer of one connection to the question on the page, and how it stands. */
@@ -215,6 +222,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     private class Read(val question: UsageQuestion, val connection: Connected) {
         var scanning by mutableStateOf(false)
         var job: Job? = null
+        var pendingReset: Long? = null
     }
 
     private data class View(val range: UsageRange?, val machine: String?)
@@ -301,6 +309,15 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         }
     }
 
+    fun refreshLimits(source: UsageSource, reset: Long) {
+        val connection = source.connection ?: return
+        val sessions = source.sessions
+        if (asked[sessions] !== connection || metric != UsageMetric.LIMITS) return
+        val read = reads[sessions]
+        if (read != null) read.pendingReset = reset
+        else start(UsageQuestion(sessions, null), connection, refresh = false, reset = reset)
+    }
+
     /** Makes the next [observe] ask again, as when the person comes back to the page. */
     fun leave() {
         asked.clear()
@@ -326,8 +343,14 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         failures.remove(question)
     }
 
-    private fun start(question: UsageQuestion, connection: Connected, refresh: Boolean) {
+    private fun start(
+        question: UsageQuestion,
+        connection: Connected,
+        refresh: Boolean,
+        reset: Long? = null,
+    ) {
         val read = Read(question, connection)
+        read.pendingReset = reset
         reads[question.sessions] = read
         read.job =
             question.sessions.scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -338,10 +361,21 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                         if (reads[question.sessions] === read) finish(read, result)
                     } else {
                         while (reads[question.sessions] === read) {
+                            val started = clock()
                             val result = readLimits(question.sessions, connection, refresh)
                             if (reads[question.sessions] !== read) break
                             finish(read, result)
-                            if (result !is SessionResult.Success || !result.value.waiting) break
+                            if (result !is SessionResult.Success) break
+                            if (!result.value.waiting) {
+                                val duringRead = (started + 1)..result.value.at
+                                if (
+                                    result.value.entries.none {
+                                        it.stillBefore(read.pendingReset, duringRead)
+                                    }
+                                )
+                                    break
+                                read.pendingReset = null
+                            }
                             delay(USAGE_SCAN_PAUSE_MS)
                         }
                     }

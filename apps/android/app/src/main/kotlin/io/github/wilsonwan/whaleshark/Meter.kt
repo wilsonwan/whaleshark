@@ -5,16 +5,20 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.protocol.LimitWindow
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import kotlinx.coroutines.delay
 
 private const val LOW_PERCENT = 15
 
@@ -52,6 +56,23 @@ internal fun Meter(
     }
 }
 
+@Composable
+internal fun limitReset(windows: List<LimitWindow>): Long? {
+    var passed by remember { mutableStateOf<Long?>(null) }
+    val opened = remember { System.currentTimeMillis() }
+    val since = passed ?: opened
+    val next = windows.mapNotNull { it.resetsAt }.filter { it > since }.minOrNull()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(next, lifecycle) {
+        if (next == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(next - System.currentTimeMillis())
+            passed = next
+        }
+    }
+    return passed
+}
+
 /** What is left of one usage limit of [agent], and when it starts anew. */
 @Composable
 internal fun LimitPart(
@@ -61,7 +82,9 @@ internal fun LimitPart(
     color: Color = agentColor(agent),
     detail: TimeWords? = null,
 ) {
-    val left = window.percentUsed?.let { Math.round((100 - it) * 10) / 10.0 }
+    val reset = window.resetsAt?.takeIf { it > now }
+    val used = if (window.resetsAt != null && reset == null) null else window.percentUsed
+    val left = used?.let { Math.round((100 - it) * 10) / 10.0 }
     val low = left != null && left < LOW_PERCENT
     Meter(
         windowName(agent, window),
@@ -71,9 +94,8 @@ internal fun LimitPart(
         left?.let { (it / 100).toFloat() },
         if (low) LocalWhalesharkColors.current[ColorTokens.highlightIcon] else color,
         low,
-        if (detail != null)
-            window.resetsAt?.let { "Resets ${detail.dated(it)}" } ?: "Reset time unknown"
-        else window.resetsAt?.takeIf { it > now }?.let { "Resets in " + timeLeft(it - now) },
+        if (detail != null) reset?.let { "Resets ${detail.dated(it)}" } ?: "Reset time unknown"
+        else reset?.let { "Resets in " + timeLeft(it - now) },
     )
 }
 

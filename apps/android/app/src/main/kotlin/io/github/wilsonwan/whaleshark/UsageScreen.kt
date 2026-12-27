@@ -678,15 +678,21 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
 
 @Composable
 private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
-    val now = clock(if (state.account == null) 60_000 else 1000)
-    val readings =
-        shown
-            .flatMap { one ->
-                (one.answer as? UsageAnswer.Limits)?.entries.orEmpty().map {
-                    Reading(one.source.id, one.source.name, it, one.current && one.failure == null)
-                }
+    var now = clock(if (state.account == null) 60_000 else 1000)
+    val all = shown.flatMap { one ->
+        val entries = (one.answer as? UsageAnswer.Limits)?.entries.orEmpty()
+        key(one.source.sessions) {
+            val reset = limitReset(entries.flatMap { it.limits?.windows.orEmpty() })
+            if (reset != null) {
+                now = maxOf(now, reset)
+                LaunchedEffect(reset) { state.refreshLimits(one.source, reset) }
             }
-            .filter { state.agent == null || it.entry.agent == state.agent }
+        }
+        entries.map {
+            Reading(one.source.id, one.source.name, it, one.current && one.failure == null)
+        }
+    }
+    val readings = all.filter { state.agent == null || it.entry.agent == state.agent }
     val plans = accounts(readings)
     val failures = readings.filter { it.entry.state == LimitState.FAILED }
     plans
