@@ -61,4 +61,5 @@ When the goal is reached, the coordinator says how it checked that, and may sugg
 next. Press a suggestion to go on with it.
 
 To put a project away, choose **Archive the project** in its menu. Its sessions go with it. Nothing is
-deleted: under **Projects** you find it again, and **Bring back** opens it.
+deleted. Under **Projects**, open the archived project and choose **Rules** to read its rules and
+memory. Press **Bring back** to change them again.

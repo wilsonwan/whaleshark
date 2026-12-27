@@ -104,14 +104,17 @@ function Words({
 export function Rules({
   store,
   detail: { mission, files },
+  offline,
   disabled,
 }: {
   store: Missions;
   detail: MissionDetail;
+  offline: boolean;
   disabled: boolean;
 }) {
   const { failure, busy, call } = useCall(store);
   const { id, rules } = mission;
+  const fileProps = { store, mission: id, offline, disabled };
   const index = files.find(({ name }) => name === missionIndexFile);
   const others = files.filter(({ name }) => name !== missionIndexFile);
   return (
@@ -134,19 +137,12 @@ export function Rules({
       <section aria-label="Memory" className="flex flex-col gap-2">
         <h3 className="text-small font-medium text-muted">What the coordinator remembers</h3>
         {index ? (
-          <MemoryFile
-            key={index.name}
-            store={store}
-            mission={id}
-            file={index}
-            disabled={disabled}
-            limit={missionLimits.index}
-          />
+          <MemoryFile key={index.name} {...fileProps} file={index} limit={missionLimits.index} />
         ) : (
           <p className="text-small text-muted">Nothing yet.</p>
         )}
         {others.map((file) => (
-          <FoldedFile key={file.name} store={store} mission={id} file={file} disabled={disabled} />
+          <FoldedFile key={file.name} {...fileProps} file={file} />
         ))}
       </section>
     </div>
@@ -157,6 +153,7 @@ interface FileProps {
   store: Missions;
   mission: string;
   file: MissionDetail["files"][number];
+  offline: boolean;
   disabled: boolean;
 }
 
@@ -191,6 +188,7 @@ function MemoryFile({
   store,
   mission,
   file: { name, updatedAt },
+  offline,
   disabled,
   limit,
 }: FileProps & { limit: number }) {
@@ -198,7 +196,7 @@ function MemoryFile({
   const [problem, setProblem] = useState("");
   const { failure, busy, call } = useCall(store);
   useEffect(() => {
-    if (disabled) return;
+    if (offline) return;
     let left = false;
     store.call("missions.readFile", { id: mission, name }).then(
       (file) => {
@@ -216,7 +214,7 @@ function MemoryFile({
     return () => {
       left = true;
     };
-  }, [store, mission, name, updatedAt, disabled]);
+  }, [store, mission, name, updatedAt, offline]);
   if (!read)
     return problem ? (
       <Failure>{problem}</Failure>
