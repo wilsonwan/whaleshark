@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { Project } from "../sessions";
-import { distinctRows, endedShown, groupRows, withAround } from "./groups";
+import { distinctRows, endedShown, groupRows, withAround, withRead } from "./groups";
 import type { Row, Tab } from "./navigation";
 import type { Show } from "./show";
 
@@ -70,6 +70,12 @@ test("runs that go on come before those that ended", () => {
     ["Running", 2],
     ["Earlier", 1],
   ]);
+});
+
+test("an older detail cannot replace a newer row", () => {
+  const row = { ...pull(1, "ann"), updatedAt: 2 };
+  const older = { ...row, title: "Old title", updatedAt: 1 };
+  expect(withRead([row], { repository: "o/r", row: older })).toEqual([row]);
 });
 
 test("what is read beside an open list joins it once, and only the last ended ones", () => {

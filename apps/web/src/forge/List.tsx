@@ -1,4 +1,12 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { showView } from "../history/history";
 import { Button } from "../ui/Button";
 import { ItemSlots } from "./ItemFrame";
@@ -17,7 +25,7 @@ import {
   type ForgeView,
   type Row,
 } from "./navigation";
-import { useForge, useRead, type ReadItem } from "./reads";
+import { ForgeListContext, useForge, useRead } from "./reads";
 import { Empty, ListFrame, readingText } from "./ListParts";
 import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
 import {
@@ -62,17 +70,16 @@ export function List({
   memory,
   shown,
   preview,
-  read,
   onListed,
 }: {
   memory: Partial<Record<Tab, Fields>>;
   shown: ForgeView;
   preview?: ForgeView;
   onListed: OnListed;
-  read?: ReadItem;
 }) {
   const { forge, view, current } = useForge();
 
+  const { read, refresh: refreshDetail } = useContext(ForgeListContext)!;
   const { tab } = view;
   const [fields, setFields] = useState<Fields>(() => memory[tab] ?? defaultFields(tab));
   const [page, setPage] = useState<Page & { fields: Fields }>();
@@ -169,6 +176,7 @@ export function List({
   function refresh() {
     if (load.pending()) return;
     restore.current = undefined;
+    refreshDetail();
     setRound({ refresh: true });
     fetchPage(fields, undefined, { refresh: true });
   }

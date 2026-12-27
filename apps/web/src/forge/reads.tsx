@@ -1,5 +1,12 @@
 import { checkedSource, type Verify } from "./identity";
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Failure, Outcome } from "../sessions";
 import { Problem, problemText } from "./Problem";
 import type { ForgeSource } from "./source";
@@ -10,6 +17,13 @@ export interface ReadItem {
   repository: string;
   row: Row;
 }
+
+export const ForgeListContext = createContext<{
+  picker: ReactNode;
+  read?: ReadItem;
+  refresh: () => void;
+  takeRefresh?: (item: ForgeView) => boolean;
+} | null>(null);
 
 export interface Access {
   reads?: Set<() => void>;

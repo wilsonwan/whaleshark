@@ -20,10 +20,9 @@ import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/SearchSelect";
 import { AllList } from "./AllList";
 import { EmptyForge } from "./EmptyForge";
-import { Item, type WatchLinks } from "./Item";
+import { Item, refreshDetails, type WatchLinks } from "./Item";
 import { ReviewLeaveGuard } from "./LeaveGuard";
 import { List } from "./List";
-import { ForgePicker } from "./ListParts";
 import type { OnListed } from "./ListRow";
 import {
   allView,
@@ -38,7 +37,7 @@ import {
   type ForgeNavigation,
   type ForgeView,
 } from "./navigation";
-import { ForgeContext, type ReadItem } from "./reads";
+import { ForgeContext, ForgeListContext, type ReadItem } from "./reads";
 import { createdNotices } from "./work";
 
 let nextRoute = 0;
@@ -120,6 +119,12 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
     setBeside(undefined);
   }, [view]);
   const known = listed?.list === listName ? listed.items : undefined;
+  const [takeRefresh, setTakeRefresh] = useState<ReturnType<typeof refreshDetails>>();
+  function refresh() {
+    setRead(undefined);
+    const take = refreshDetails(known ?? []);
+    setTakeRefresh(() => take);
+  }
   const preview = view.item || !known ? undefined : (beside ?? itemBeside(view, known));
   function onListed(items: readonly ForgeView[]) {
     setListed({ list: listName, items });
@@ -135,7 +140,7 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
     </div>
   );
   return (
-    <ForgePicker.Provider value={picker}>
+    <ForgeListContext.Provider value={{ picker, read, refresh, takeRefresh }}>
       <section data-forge="" aria-label="Forge" className="flex min-h-0 flex-1 flex-col">
         {view.all || reached ? (
           <ListDetail
@@ -172,19 +177,12 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
             list={
               view.all ? (
                 <SourceProvider source={directory ?? own}>
-                  <AllProjects
-                    key={view.tab}
-                    view={view}
-                    read={read}
-                    preview={preview}
-                    onListed={onListed}
-                  />
+                  <AllProjects key={view.tab} view={view} preview={preview} onListed={onListed} />
                 </SourceProvider>
               ) : (
                 <Repository
                   key={[view.machine, view.project, view.tab, key].join("/")}
                   {...repository}
-                  read={read}
                   preview={preview}
                   onListed={onListed}
                   list
@@ -203,7 +201,7 @@ export function Forge({ view, navigation, directory }: ForgeProps) {
           )
         )}
       </section>
-    </ForgePicker.Provider>
+    </ForgeListContext.Provider>
   );
 }
 
@@ -243,7 +241,6 @@ function AllProjects({
   ...rest
 }: {
   view: ForgeView;
-  read?: ReadItem;
   preview?: ForgeView;
   onListed: OnListed;
 }) {
@@ -337,7 +334,6 @@ function Repository({
   list = false,
   view: shown,
   from,
-  read,
   preview,
   onListed,
   connection,
@@ -350,7 +346,6 @@ function Repository({
   view: ForgeView;
   /** The list an item stands beside without being opened. */
   from?: ForgeView;
-  read?: ReadItem;
   preview?: ForgeView;
   onListed?: OnListed;
   connection: ConnectionStatus;
@@ -361,7 +356,7 @@ function Repository({
 }) {
   const source = useSource();
   const [message, unavailable] = useState<string>();
-  const picker = useContext(ForgePicker);
+  const picker = useContext(ForgeListContext)?.picker;
   const { machine, project, tab } = shown;
   const listed = useMemo(
     () => listFor({ kind: "forge", machine, project, tab }),
@@ -405,7 +400,6 @@ function Repository({
         <List
           memory={memory.filters}
           shown={shown}
-          read={read}
           preview={preview}
           onListed={onListed ?? nothing}
         />
