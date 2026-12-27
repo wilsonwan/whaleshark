@@ -94,8 +94,8 @@ class WidgetDataTest {
     @Test
     fun nothingIsStoredAgainWhileTheSessionsStayTheSame() {
         val sessions = listOf(live("a", "1"))
-        val known = Known(sessions, at = 1000, live = true)
         val fresh = mapOf("a" to sessions)
+        val known = mergeSessions(Known(), fresh, setOf("a"), 1000)
         assertSame(known, mergeSessions(known, fresh, setOf("a"), 60_000))
         assertEquals(600_000, mergeSessions(known, fresh, setOf("a"), 600_000).at)
         assertEquals(500, mergeSessions(known, fresh, setOf("a"), 500).at)
@@ -204,6 +204,103 @@ class WidgetViewsTest {
         get() = RuntimeEnvironment.getApplication() as ScriptedApp
 
     private fun text(view: View, id: Int) = view.findViewById<TextView>(id).text.toString()
+
+    @Test
+    fun anUnreadComputerDoesNotHideTheLastReadingTime() {
+        val at = ScriptedUsage.CLOCK_START
+        val first = mergeSessions(Known(), mapOf("a" to emptyList()), setOf("a"), at)
+        val ids = setOf("a", "b", "c")
+        val now = at + 3600000
+        val later = mergeSessions(first, mapOf("c" to emptyList()), ids, now)
+        val offline = mergeSessions(later, emptyMap(), ids, now + 1000)
+        val drawing = WidgetDrawing(app, now)
+        val choice = WidgetChoice(withoutComputers = setOf("c"))
+        val view = drawing.sessions(1, offline, choice).apply(app, null)
+        assertEquals(asOf(at, false, now, drawing::stamp), text(view, R.id.widget_when))
+    }
+
+    @Test
+    fun anOfflineQuestionSurvivesABusyComputer() {
+        val ids = setOf("a", "b")
+        val first =
+            mergeSessions(
+                Known(),
+                mapOf("a" to listOf(live("a", "ask", true).copy(line = "x".repeat(6000)))),
+                ids,
+                1,
+            )
+        val store = WidgetStore(File(app.noBackupFilesDir, "widgets"))
+        val onlyA = WidgetChoice(setOf(WidgetRows.NEEDS_YOU), withoutComputers = setOf("b"))
+        for (choice in listOf(onlyA, onlyA.copy(withoutComputers = emptySet()), WidgetChoice())) {
+            val size = if (WidgetRows.RUNNING in choice.rows) 13500 else 5000
+            val rows = (1..60).map { live("b", "run-$it").copy(line = "x".repeat(size)) }
+            val merged = mergeSessions(first, mapOf("b" to rows), ids, 2)
+            assertTrue(store.write(WidgetState(merged), listOf(choice)))
+            val saved = store.read().sessions
+            assertTrue(saved.items.any { it.target.machine == "a" && it.away })
+            val drawing = WidgetDrawing(app, 3)
+            if (choice.withoutComputers.isEmpty()) {
+                val mixed = drawing.sessions(1, saved, choice).apply(app, null)
+                assertEquals(app.getString(R.string.app_name), text(mixed, R.id.widget_title))
+            }
+            val offline = if (choice == onlyA) saved else mergeSessions(saved, emptyMap(), ids, 3)
+            val view = drawing.sessions(1, offline, choice).apply(app, null)
+            assertEquals("1 needs you", text(view, R.id.widget_title))
+        }
+    }
+
+    @Test
+    fun aWidgetWithNoComputersSelectedDoesNotAskToLoad() {
+        val ids = setOf("a", "b")
+        val known = mergeSessions(Known(), ids.associateWith { emptyList() }, ids, 1)
+        val choice = WidgetChoice(withoutComputers = ids)
+        val view = WidgetDrawing(app, 1).sessions(1, known, choice).apply(app, null)
+        assertEquals("No computers selected", text(view, R.id.widget_when))
+    }
+
+    @Test
+    fun onlyTheSelectedComputerDatesTheSessionsWidget() {
+        val ids = setOf("a", "b")
+        val at = ScriptedUsage.CLOCK_START
+        val first =
+            mergeSessions(
+                Known(),
+                mapOf("a" to listOf(live("a", "ask", true)), "b" to emptyList()),
+                ids,
+                at,
+            )
+        val now = at + 3600000
+        val merged = mergeSessions(first, mapOf("b" to listOf(live("b", "run"))), ids, now)
+        val store = WidgetStore(File(app.noBackupFilesDir, "widgets"))
+        assertTrue(store.write(WidgetState(merged)))
+        val drawing = WidgetDrawing(app, now)
+        val choice = WidgetChoice(setOf(WidgetRows.NEEDS_YOU), withoutComputers = setOf("b"))
+        val view = drawing.sessions(1, store.read().sessions, choice).apply(app, null)
+        assertEquals(asOf(at, false, now, drawing::stamp), text(view, R.id.widget_when))
+        assertEquals("1 needs you", text(view, R.id.widget_title))
+        assertEquals("", text(view, R.id.widget_empty))
+        val online =
+            drawing
+                .sessions(2, store.read().sessions, WidgetChoice(withoutComputers = setOf("a")))
+                .apply(app, null)
+        assertEquals(asOf(now, true, now, drawing::stamp), text(online, R.id.widget_when))
+    }
+
+    @Test
+    fun aComputerWithNoSessionsStillHasItsOwnReadingTime() {
+        val ids = setOf("a", "b")
+        val at = ScriptedUsage.CLOCK_START
+        val first = mergeSessions(Known(), ids.associateWith { emptyList() }, ids, at)
+        val now = at + 60000
+        val merged = mergeSessions(first, mapOf("b" to emptyList()), ids, now)
+        val drawing = WidgetDrawing(app, now)
+        val view =
+            drawing
+                .sessions(1, merged, WidgetChoice(withoutComputers = setOf("b")))
+                .apply(app, null)
+        assertEquals(asOf(at, false, now, drawing::stamp), text(view, R.id.widget_when))
+        assertEquals("", text(view, R.id.widget_empty))
+    }
 
     @Test
     fun aFailedFeedUpdateNeitherDrawsNorPublishesUnsavedData() = runTest {
@@ -320,6 +417,17 @@ class WidgetViewsTest {
         assertEquals(listOf("other"), laptop.shown(sessions, 1).rows.ids())
         val running = WidgetChoice(setOf(WidgetRows.RUNNING), withoutComputers = setOf("b"))
         assertEquals(listOf("local"), running.shown(sessions, 1).rows.ids())
+    }
+
+    @Test
+    fun extraLimitsCannotMakeTheWidgetFileTooLargeToRead() {
+        val limits =
+            (1..640).map { WidgetLimit("codex", "界".repeat(150), 40.0, null, machine = "m$it") }
+        val store = WidgetStore(File(app.cacheDir, "widgets-store"))
+        assertTrue(store.write(WidgetState(limits = limits.knownLimits())))
+        val saved = store.read().limits.items
+        assertTrue(saved.size > MOST_WIDGET_ROWS)
+        assertEquals(limits.take(saved.size), saved)
     }
 
     @Test
@@ -498,9 +606,9 @@ class WidgetFeedTest : ShellFixture() {
         assertEquals(before.items.map { it.copy(current = false) }, after.items)
     }
 
-    private fun FakeMachine.balance(agent: String, state: String, at: Long) {
+    private fun FakeMachine.balance(agent: String, state: String, at: Long, used: Double = 40.0) {
         val entry =
-            usage.agentLimits(agent, "plus", usage.window("five", "5h", 18_000_000, 40.0, null))
+            usage.agentLimits(agent, "plus", usage.window("five", "5h", 18_000_000, used, null))
         usage.limits = buildJsonObject {
             putJsonArray("agents") {
                 add(
@@ -668,18 +776,68 @@ class WidgetFeedTest : ShellFixture() {
 
     @Test
     fun aDisconnectedComputerKeepsBalancesUntilForgotten() = runTest {
-        val (_, second) = twoBalances()
+        val (first, second) = twoBalances()
         val before = store.read().limits
+        first.balance("codex", "ok", ScriptedUsage.CLOCK_START + 1000)
         second.drop()
-        awaitLimits { it != before }
-        assertStale(before, store.read().limits)
+        awaitLimits { it.items.any { row -> row.readAt == ScriptedUsage.CLOCK_START + 1000 } }
+        val now = ScriptedUsage.CLOCK_START + 900000
+        first.balance("codex", "ok", now, 75.0)
+        val calls = first.params("usage.limits").size
+        awaitLimits { limits ->
+            if (first.params("usage.limits").size == calls)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(15))
+            limits.items.any { it.readAt == now }
+        }
+        val limits = store.read().limits
+        val drawing = WidgetDrawing(app, now)
+        val view =
+            drawing
+                .limits(limits, WidgetChoice(withoutAgents = setOf("claudecode")))
+                .apply(app, null)
+        assertEquals("25% left", view.findViewById<TextView>(R.id.widget_percent).text.toString())
+        assertEquals(
+            drawing.stamp(now),
+            view.findViewById<TextView>(R.id.widget_when).text.toString(),
+        )
+        assertEquals(
+            before.items.single { it.machine == "two" }.copy(current = false),
+            limits.items.single { it.machine == "two" },
+        )
+        first.balance("codex", "ok", now + 1000)
         app.shell.machines.value = app.shell.machines.value!!.take(1)
-        awaitLimits { it.live && it.items.size == 1 }
+        awaitLimits { it.live && it.items.size == 1 && it.at == now + 1000 }
         assertEquals("codex", store.read().limits.items.single().agent)
     }
 
     @Test
-    fun aPartialFirstReadShowsTheAvailableBalanceAsStale() = runTest {
+    fun aFullUsageWidgetKeepsAnOfflineBalanceForOtherWidgets() = runTest {
+        val (first, second) = twoBalances()
+        val saved = store.read().limits.items.single { it.machine == "two" }
+        val windows =
+            (1..10)
+                .map { first.usage.window("win-$it", "$it h", it * 3600000L, 75.0, null) }
+                .toTypedArray()
+        first.usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(first.usage.agentLimits("codex", "plus", *windows))
+                add(first.usage.agentLimits("grok", "plus", *windows))
+            }
+        }
+        second.drop()
+        awaitLimits { it.items.size >= MOST_WIDGET_ROWS }
+        val limits = store.read().limits
+        val choice = WidgetChoice(withoutAgents = setOf("codex", "grok"))
+        val view =
+            WidgetDrawing(app, ScriptedUsage.CLOCK_START).limits(limits, choice).apply(app, null)
+        assertEquals("60% left", view.findViewById<TextView>(R.id.widget_percent).text.toString())
+        assertEquals("Stale", view.findViewById<TextView>(R.id.widget_when).text.toString())
+        assertEquals(saved.copy(current = false), limits.items.single { it.machine == "two" })
+        assertEquals(MOST_WIDGET_ROWS, limits.filterLimits { true }.items.size)
+    }
+
+    @Test
+    fun aPartialFirstReadShowsTheAvailableBalance() = runTest {
         val (first, second) = twoConnected()
         awaitLimits { store.read().sessions.live }
         assertTrue(first.params("usage.limits").isEmpty())
@@ -690,8 +848,8 @@ class WidgetFeedTest : ShellFixture() {
         val limits = store.read().limits
         assertEquals(listOf("codex"), limits.items.map { it.agent })
         assertEquals(ScriptedUsage.CLOCK_START, limits.at)
-        assertFalse(limits.live)
-        assertFalse(limits.items.single().current)
+        assertTrue(limits.live)
+        assertTrue(limits.items.single().current)
     }
 
     @Test
@@ -701,7 +859,10 @@ class WidgetFeedTest : ShellFixture() {
         second.failNext("usage.limits", "failed", "Try later")
         app.widgets.wanted()
         awaitLimits { it != before }
-        assertStale(before, store.read().limits)
+        assertEquals(
+            before.items.map { it.copy(current = it.machine == "m") }.toSet(),
+            store.read().limits.items.toSet(),
+        )
     }
 
     @Test
