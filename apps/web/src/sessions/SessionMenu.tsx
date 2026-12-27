@@ -87,7 +87,7 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
           }}
           snooze={(until) => actAsRow(id, "snooze", until)}
           onRename={() => renameInHeader(id)}
-          enter={() => {}}
+          enter={(onShown) => onShown?.()}
           places={
             panesInMenu(window) && (
               <MenuItem

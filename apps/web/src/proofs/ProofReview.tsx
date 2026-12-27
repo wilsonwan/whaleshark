@@ -1,3 +1,4 @@
+import { useFullScreenDialog } from "../layout";
 import { useFollowUpDelivery } from "../delivery";
 import { SelectionArea, activeRecording, finishBeforeSend, worktreeBlock } from "../composer";
 import { Dialog } from "@base-ui/react/dialog";
@@ -89,6 +90,7 @@ export function ProofReview({
   /** Called once the person took it, or sent notes on it. */
   onSent?: (hasNotes: boolean) => void;
 }) {
+  useFullScreenDialog();
   const source = useSource();
   const connection = useConnection();
   const { steer, images } = useCapabilities(source, session.agent);

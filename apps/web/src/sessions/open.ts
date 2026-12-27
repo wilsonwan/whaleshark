@@ -4,8 +4,10 @@ import {
   sameView,
   showView,
   showViewIn,
+  viewVisit,
   type View,
 } from "../history/history";
+import { sessionCovered } from "../layout";
 import { noteSession } from "../palette/recent";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
@@ -44,13 +46,31 @@ export function showSession(source: SessionSource, id: string, onShown?: () => v
   showViewIn(place, view, onShown);
 }
 
+let deferredRead: { visit: number; id: string } | undefined;
+
+export function clearOpeningRead(id: string) {
+  if (deferredRead?.visit !== viewVisit() || deferredRead.id !== id) return false;
+  deferredRead = undefined;
+  return true;
+}
+
+export function markVisible(source: SessionSource, id: string) {
+  if (!document.hasFocus()) return;
+  if (clearOpeningRead(id)) {
+    void source.markRead(id);
+  } else {
+    void source.markSeen(id);
+  }
+}
+
 /** Shows the session view for a session, and marks it read through the source. */
 export function openSession(source: SessionSource, session: Session, onShown?: () => void) {
   const view = { kind: "session", id: session.id } as const;
   showSession(source, session.id, () => {
     noteSession(session.id);
     onShown?.();
-    if (session.unread && sameView(currentView(getHistory()), view))
-      void source.markRead(session.id);
+    if (!session.unread || !sameView(currentView(getHistory()), view)) return;
+    deferredRead = { visit: viewVisit(), id: session.id };
+    if (!sessionCovered()) markVisible(source, session.id);
   });
 }

@@ -1402,9 +1402,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                 setMenu({ ...menu, open: false, renaming: true });
                 startRename(menu.id, menu.section);
               }}
-              enter={() => {
+              enter={(onShown) => {
                 clearSelection();
-                openSession(source, menuSession);
+                openSession(source, menuSession, onShown);
               }}
             />
           )}

@@ -939,7 +939,6 @@ shell/tools-tab.ts <- git/GitActions.dom.test.tsx
 shell/tools-tab.ts <- git/commands.ts
 shell/tools-tab.ts <- pages/visuals.ts
 shell/tools-tab.ts <- test/git.tsx
-shell/tools-wide.ts <- test/dom-setup.ts
 terminals/mock-source.ts <- machines/workspace.ts
 terminals/mock-source.ts <- test/app.tsx
 terminals/mock-source.ts <- timeline/Timeline.dom.test.tsx

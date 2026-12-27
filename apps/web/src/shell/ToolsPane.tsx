@@ -55,7 +55,7 @@ import {
   useToolsTab,
   type ToolsTab,
 } from "./tools-tab";
-import { setToolsWide, useToolsWide } from "./tools-wide";
+import { setToolsWide, useToolsWide } from "../layout";
 import { RelocateFolder } from "../projects";
 import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
 
