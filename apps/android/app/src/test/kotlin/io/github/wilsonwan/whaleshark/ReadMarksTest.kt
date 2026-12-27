@@ -172,28 +172,48 @@ class ReadMarksTest : ConversationFixture() {
     }
 
     @Test
-    fun lostReplyAndRefusalAreSilentUntilNewActivity() = runTest {
-        val machine = open(1)
-        await(hasText("message 1"))
-        machine.hold("sessions.markRead")
-        machine.manual()
+    fun reconnectRetriesTheVisibleReplyWhenTheReadNeverArrived() = runTest {
+        val machine = open(0)
+        await(hasText("No messages yet."))
+        machine.stall("sessions.markRead")
+        machine.play("s", Turn.REPLY)
         settle()
-        marks(machine, 1)
+        await(hasText("Hello world"))
+        marks(machine, 2)
+        val cursor = sessions.timeline.value!!.snapshot.value.cursor
+        assertTrue(machine.directory.snapshot.value.sessions().single().session.unread)
         machine.drop()
         settle()
         machine.connect()
         settle()
+        marks(machine, 2, 2)
+        assertEquals(cursor, sessions.timeline.value!!.snapshot.value.cursor)
+        assertFalse(machine.directory.snapshot.value.sessions().single().session.unread)
+    }
+
+    @Test
+    fun unsupportedReadIsSilentUntilNewActivity() = runTest {
+        val machine = open(1)
+        await(hasText("message 1"))
+        machine.stall("sessions.markRead")
+        machine.manual()
         marks(machine, 1)
-        machine.failNext("sessions.markRead", "unknown_method", "Old server")
-        machine.publish("s", row(2))
+        machine.drop()
         settle()
-        await(hasText("message 2"))
-        marks(machine, 1, 2)
+        machine.failNext("sessions.markRead", "unknown_method", "Old server")
+        machine.connect()
+        settle()
+        marks(machine, 1, 1)
+        machine.drop()
+        settle()
+        machine.connect()
+        settle()
+        marks(machine, 1, 1)
         assertNull(sessions.rowActions.failure)
         machine.play("s", Turn.REPLY)
         settle()
         await(hasText("Hello world"))
-        marks(machine, 1, 2, 4)
+        marks(machine, 1, 1, 3)
     }
 
     @Test
