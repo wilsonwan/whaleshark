@@ -154,7 +154,7 @@ export function Editor({
     time.minutes === startTime.minutes
       ? original.nextDueAt
       : null;
-  const setTime = (next: Time) => edit({ time: choose(own.time, time, next) });
+  const setTime = (next: Time) => edit({ time: choose(own.time, time, next, !!original) });
   const suggested = prompt.trim() && nameFrom(prompt, written);
   const saved = initial?.kind === "self" ? whole(source, initial.session) : undefined;
   const offerable = creator ? [creator] : [...ownSessions(state?.sessions).map((s) => s.id), saved];

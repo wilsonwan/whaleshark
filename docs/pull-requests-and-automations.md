@@ -113,6 +113,10 @@ Choose an automation in the list to see what it does and what came of each run. 
 or off, press **Edit**, or open **…** to duplicate or delete it. A right click in the list does the
 last two as well.
 
+If another device changes the automation while you edit it, **Take the new one** discards your edits.
+**Keep my changes** keeps your edits and picks up changes to other fields. If you changed the time
+and the other device switched from daily to hourly, you keep your daily schedule. Press **Save**.
+
 On the phone, open **Automate** and press **+**. The form asks for the same things. It keeps what you
 typed until you save or discard it.
 
