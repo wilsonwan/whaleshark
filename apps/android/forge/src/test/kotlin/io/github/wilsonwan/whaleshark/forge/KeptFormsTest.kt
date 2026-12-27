@@ -98,6 +98,24 @@ class KeptFormsTest {
     }
 
     @Test
+    fun restoredAssigneesNeedTheirOriginalSelection() = runTest {
+        val before = Phone(this)
+        before.open(ForgeTab.ISSUES, "41")
+        before.write(ForgeOperation.ASSIGNEES) { copy(assignees = listOf("sam")) }
+        val row = before.end().single()
+        for (legacy in listOf(false, true)) {
+            val kept = if (legacy) JsonObject(row - "originalField") else row
+            val after = Phone(this, kept = listOf(kept))
+            after.open(ForgeTab.ISSUES, "41")
+            val draft = after.form(ForgeOperation.ASSIGNEES)
+            val issue = after.store.state.value.detail!!
+            assertEquals(listOf("sam"), draft.assignees)
+            assertEquals(legacy, draft.problem(issue) != null)
+            assertNotNull(draft.problem(issue.copy(assignees = emptyList())))
+        }
+    }
+
+    @Test
     fun everythingInAFormIsKept() = runTest {
         val before = Phone(this)
         before.open(ForgeTab.PULLS, "42")

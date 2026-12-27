@@ -323,6 +323,7 @@ const destination = z.object({
   }),
 });
 const existing = destination.extend({ number });
+const replacement = existing.extend({ expectedUpdatedAt: safeCount().optional() });
 const changeRun = destination.extend({ run: forgeRunIdSchema.regex(/^[1-9][0-9]*$/) });
 const partial = boundedText(1000).optional();
 const changed = z.object({ issue: issueSummary });
@@ -512,15 +513,15 @@ export const forgeMethods = {
   ),
   "forge.addComment": write(existing.extend({ body: commentText }), z.object({ comment })),
   "forge.setLabels": write(
-    existing.extend({ labels }),
+    replacement.extend({ labels }),
     z.object({ labels: z.array(label).max(50) }),
   ),
   "forge.setAssignees": write(
-    existing.extend({ assignees }),
+    replacement.extend({ assignees }),
     z.object({ assignees: shared.assignees }),
   ),
   "forge.setMilestone": write(
-    existing.extend({ milestone: number.nullable() }),
+    replacement.extend({ milestone: number.nullable() }),
     z.object({ milestone: shared.milestone }),
   ),
   "forge.addSubIssue": write(subIssue, counts),

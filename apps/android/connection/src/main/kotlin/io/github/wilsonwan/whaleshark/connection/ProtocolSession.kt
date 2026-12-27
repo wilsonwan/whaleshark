@@ -244,6 +244,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",
+        "forge-issue-version",
         GITHUB_REVERT,
         NEW_FOLDER,
         "review-requests",

@@ -153,7 +153,7 @@ export function prepare(form: Form, draft: Draft, issue?: ForgeIssue): string | 
         parent: related ? Number(related) : null,
       });
   if (!issue) return "Load the issue again.";
-  const { number } = issue;
+  const { number, updatedAt: expectedUpdatedAt } = issue;
   switch (form) {
     case "editIssue": {
       const changeTitle = draft.title !== issue.title && title !== issue.title;
@@ -165,7 +165,7 @@ export function prepare(form: Form, draft: Draft, issue?: ForgeIssue): string | 
         forge.editIssue({
           ...checks,
           number,
-          expectedUpdatedAt: issue.updatedAt,
+          expectedUpdatedAt,
           ...(changeTitle && { title }),
           ...(changeBody && { body }),
         });
@@ -183,11 +183,13 @@ export function prepare(form: Form, draft: Draft, issue?: ForgeIssue): string | 
           ...(body && { comment: body }),
         });
     case "setLabels":
-      return (forge, checks) => forge.setLabels({ ...checks, number, labels });
+      return (forge, checks) => forge.setLabels({ ...checks, number, expectedUpdatedAt, labels });
     case "setAssignees":
-      return (forge, checks) => forge.setAssignees({ ...checks, number, assignees });
+      return (forge, checks) =>
+        forge.setAssignees({ ...checks, number, expectedUpdatedAt, assignees });
     case "setMilestone":
-      return (forge, checks) => forge.setMilestone({ ...checks, number, milestone });
+      return (forge, checks) =>
+        forge.setMilestone({ ...checks, number, expectedUpdatedAt, milestone });
     case "addSubIssue":
       return (forge, checks) => forge.addSubIssue({ ...checks, number, child: Number(related) });
   }
