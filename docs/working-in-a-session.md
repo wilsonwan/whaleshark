@@ -274,7 +274,7 @@ Open **Files** in the tools pane, or on the phone in the menu of the session. It
 folder, and a changed or new file says so. Type in the field at the top: files with that name come
 first, then the lines that hold those words. The choices **Match case** and **Regular expression**
 appear once you type, and count for the words only. On the phone they are behind the button in the
-field.
+field. To look inside files for a single character on the phone, press **Search** on the keyboard.
 
 For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
 your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
