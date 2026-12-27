@@ -30,6 +30,9 @@ internal class PageDrawing(
     private val textZoom: () -> Int,
     private val worker: CoroutineDispatcher = Dispatchers.Default,
 ) : VisualDrawing {
+    override val supportsMcpApps
+        get() = canShowMcpApps()
+
     private val turn = Mutex()
     private val visuals = DrawingProcess(context, worker)
     private val visualTurn = Mutex()

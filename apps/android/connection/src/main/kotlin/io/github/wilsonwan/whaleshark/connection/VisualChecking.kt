@@ -23,6 +23,9 @@ class CannotDrawException : Exception()
 
 /** Draws a visual where nobody sees it. */
 fun interface VisualDrawing {
+    val supportsMcpApps: Boolean
+        get() = false
+
     /** Calls [read] for the page only when it can draw, and throws [CannotDrawException] if not. */
     suspend fun draw(wanted: VisualCheck, read: suspend () -> PageRead): VisualSeen
 }

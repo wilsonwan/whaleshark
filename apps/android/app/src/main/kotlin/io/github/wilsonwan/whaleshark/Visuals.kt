@@ -124,6 +124,7 @@ internal class FullVisual(val visual: Visual, val reviewed: Boolean = false) {
 @Stable
 internal class Visuals(val machine: MachineSessions, val store: TimelineStore) {
     val epoch = machine.link.directory.cursor?.epoch
+    val appSlots = McpSlots()
     private val all = mutableMapOf<String, Visual>()
     private val context = MutableContextWrapper(null)
     private val job = SupervisorJob(machine.scope.coroutineContext[Job])

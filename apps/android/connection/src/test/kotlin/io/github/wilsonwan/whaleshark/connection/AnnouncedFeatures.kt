@@ -138,3 +138,5 @@ internal val announcedFeatures =
         "message-keys",
         "skills",
     )
+
+internal val announcedWithApps = announcedFeatures + listOf("visualChecks", "mcp-apps")

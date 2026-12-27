@@ -50,11 +50,21 @@ internal fun ConversationItem(
     speech: Speech? = null,
     lastAnswer: Boolean = false,
     quickReply: QuickReply? = null,
+    keepApp: (Float, Float) -> Unit = { _, _ -> },
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
     when (row.part) {
-        RowPart.STEPS -> return StepsLine(row.steps, row.waiting) { open(row.key) }
+        RowPart.STEPS -> {
+            val tool = item.content.appTool
+            if (tool == null || visuals == null)
+                return StepsLine(row.steps, row.waiting) { open(row.key) }
+            Column {
+                StepsLine(row.steps, row.waiting) { open(row.key) }
+                key(visuals, tool.app) { McpApp(visuals, tool, keepApp) }
+            }
+            return
+        }
         RowPart.TOGETHER -> return FilesLine(row.steps) { open(row.key) }
         RowPart.SUBAGENTS -> return SubagentsLine(row.steps, subagents)
         RowPart.CHANGES -> return ChangesLine(row.steps) { open(row.key) }
