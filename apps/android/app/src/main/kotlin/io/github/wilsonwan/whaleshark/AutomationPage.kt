@@ -280,7 +280,8 @@ private fun AutomationFacts(
             "Run now",
             "automation-run",
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            enabled = free && automation.data.lastRun?.outcome != RunOutcome.STARTING,
+            enabled =
+                free && detail != null && automation.data.lastRun?.outcome != RunOutcome.STARTING,
             look = Look.TONAL,
             icon = LineIcons.play,
         ) {

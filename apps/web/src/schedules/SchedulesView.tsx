@@ -183,6 +183,9 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
   const [action, change] = useState<Action>();
   const [error, report] = useState("");
   const [created, setCreated] = useState<string>();
+  useLayoutEffect(() => {
+    if (created !== undefined && rows.has(created)) setCreated(undefined);
+  }, [created, rows]);
   const opener = useRef<HTMLElement | null>(null);
   const page = useRef<HTMLDivElement>(null);
   const shownId = useRef(id);
@@ -309,7 +312,7 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
           </p>
         )
       )}
-      {!outdated && !failed && rows.size > 0 ? (
+      {!outdated && !failed && (rows.size > 0 || id !== undefined) ? (
         <div ref={page} className="flex min-h-0 flex-1 flex-col">
           <ListDetail
             name="automation list"

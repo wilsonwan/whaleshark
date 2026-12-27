@@ -199,18 +199,25 @@ export function createSchedules(request: Request, sample = false) {
       return schedule;
     });
   }
+  function currentDetail(id: string) {
+    const value = known.get(id);
+    return value?.updatedAt === rows.get(id)?.data.updatedAt ? value : undefined;
+  }
   /** The automation of a row, read once for as long as the row says it did not change. */
   function detail(row: Row, signal: AbortSignal): Promise<Detail> {
-    const held = known.get(row.id);
-    if (held && held.updatedAt === row.data.updatedAt && readIn.get(row.id) === generation)
-      return Promise.resolve(held);
+    const held = currentDetail(row.id);
+    if (held && readIn.get(row.id) === generation) return Promise.resolve(held);
     let entry = shared.get(row);
     if (!entry) {
       const controller = new AbortController();
       entry = {
         controller,
         users: 0,
-        read: get(row, controller.signal).then(keep),
+        read: get(row, controller.signal).then((schedule) => {
+          const value = keep(schedule);
+          publish();
+          return value;
+        }),
       };
       shared.set(row, entry);
       void entry.read.catch(() => {
@@ -298,7 +305,7 @@ export function createSchedules(request: Request, sample = false) {
     /** The newest runs last read for an automation, kept while its connection is away. */
     knownRuns: (id: string) => firstRuns.get(id),
     /** The details last read for an automation, kept while its connection is away. */
-    known: (id: string) => known.get(id),
+    known: currentDetail,
     snapshot: () => snapshot,
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);
