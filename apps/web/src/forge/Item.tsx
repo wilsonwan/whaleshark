@@ -389,6 +389,7 @@ export function Item({
                 <Run run={detail.row} job={job} selectJob={selectJob} revision={detail.revision} />
               ) : (
                 <Conversation
+                  kind={"threads" in detail.row ? "pullRequest" : "issue"}
                   key={"threads" in detail.row ? detail.row.headCommit : detail.revision}
                   revision={detail.revision}
                 >

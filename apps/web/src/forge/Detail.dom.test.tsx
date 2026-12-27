@@ -46,7 +46,7 @@ describe("item detail", () => {
     if (!result.ok) throw Error(result.failure.message);
     return result.value;
   }
-  const open = async (item = "100", tab: "pullRequests" | "runs" = "pullRequests") =>
+  const open = async (item = "100", tab: "issues" | "pullRequests" | "runs" = "pullRequests") =>
     act(async () => {
       showView({ kind: "forge", project: "p1", machine: "local", tab, item });
     });
@@ -129,6 +129,17 @@ describe("item detail", () => {
     expect(groups[0]?.getAttribute("aria-label")).toBe("file[U+202E] new line 1");
     expect(groups[1]?.textContent).toContain("Resolved");
   });
+  test("issue comments keep the item kind when paging and expanding", async () => {
+    const { forge } = setup();
+    const more = vi.spyOn(forge, "comments");
+    const expand = vi.spyOn(forge, "comment");
+    await open("1", "issues");
+    await tab("Activity");
+    await click(within(region()).getAllByText("Show the whole comment")[0]!);
+    expect(expand).toHaveBeenCalledWith({ id: "1", kind: "issue" });
+    await click(button("Load more comments"));
+    expect(more).toHaveBeenCalledWith({ number: 1, cursor: "50", kind: "issue" });
+  });
   test("conversation pages and expands a single comment across threads", async () => {
     const forge = await conversation();
     const more = vi.spyOn(forge, "comments");
@@ -139,11 +150,15 @@ describe("item detail", () => {
     await click(within(region()).getAllByText("Show the whole comment")[0]!);
     expect(content()).toContain("Reply 1 in full");
     await click(within(threadGroups()[0] as HTMLElement).getByText("Show the whole comment"));
-    expect(expand).toHaveBeenLastCalledWith({ id: "2" });
+    expect(expand).toHaveBeenLastCalledWith({ id: "2", kind: "pullRequest" });
     expect(content()).not.toContain("Reply 1 in full");
     expect(content()).toContain("still cut short");
     await click(button("Load more comments"));
-    expect(more).toHaveBeenCalledExactlyOnceWith({ number: 100, cursor: "50" });
+    expect(more).toHaveBeenCalledExactlyOnceWith({
+      number: 100,
+      cursor: "50",
+      kind: "pullRequest",
+    });
     expect(content()).toContain("Reply 100");
   });
   test("Activity shows the last hundred commits", async () => {

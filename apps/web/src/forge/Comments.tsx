@@ -18,7 +18,9 @@ import { useWho } from "./ItemDetails";
 import { ItemEdits, ItemSlots } from "./ItemFrame";
 import { useRead } from "./reads";
 
-function useExpansion(revision: number) {
+type Kind = "issue" | "pullRequest";
+
+function useExpansion(revision: number, kind: Kind) {
   const [whole, setWhole] = useState<ForgeComment>();
   const [selected, setSelected] = useState<string>();
 
@@ -31,15 +33,23 @@ function useExpansion(revision: number) {
     setWhole(undefined);
     setSelected(undefined);
   }, [revision]);
-  return { whole, setWhole, selected, setSelected, expand };
+  return { kind, whole, setWhole, selected, setSelected, expand };
 }
 const Expansion = createContext<ReturnType<typeof useExpansion> | null>(null);
-export function Conversation({ children, revision }: { children: ReactNode; revision: number }) {
-  return <Expansion.Provider value={useExpansion(revision)}>{children}</Expansion.Provider>;
+export function Conversation({
+  children,
+  revision,
+  kind,
+}: {
+  children: ReactNode;
+  revision: number;
+  kind: Kind;
+}) {
+  return <Expansion.Provider value={useExpansion(revision, kind)}>{children}</Expansion.Provider>;
 }
 /** One comment, drawn as a message. `bare` leaves out the bubble, inside a review thread's card. */
 export function Comment({ item, bare = false }: { item: ForgeComment; bare?: boolean }) {
-  const { whole, setWhole, selected, setSelected, expand } = useContext(Expansion)!;
+  const { kind, whole, setWhole, selected, setSelected, expand } = useContext(Expansion)!;
   const { login: me } = useContext(ItemEdits);
   const who = useWho();
   const comment = whole?.id === item.id ? whole : item;
@@ -73,7 +83,7 @@ export function Comment({ item, bare = false }: { item: ForgeComment; bare?: boo
               onClick={() => {
                 setSelected(item.id);
                 expand.read(
-                  (forge) => forge.comment({ id: item.id }),
+                  (forge) => forge.comment({ id: item.id, kind }),
                   (r) => setWhole(r.comment),
                 );
               }}
@@ -113,11 +123,12 @@ export function Activity({
 }) {
   const [page, setPage] = useState(() => appendComments([], issue.commentPage));
   const load = useRead();
+  const { kind } = useContext(Expansion)!;
   const { comment, commentWaits, disabled } = useContext(ItemEdits);
   const slots = useContext(ItemSlots);
   function more() {
     load.read(
-      (forge) => forge.comments({ number: issue.number, cursor: page.next! }),
+      (forge) => forge.comments({ kind, number: issue.number, cursor: page.next! }),
       (next) => setPage(appendComments(page.items, next)),
       (failure) => {
         if (failure.code !== "invalid_params") return false;

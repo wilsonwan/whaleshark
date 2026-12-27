@@ -205,21 +205,28 @@ fun forgeIssue(target: FileTarget, number: Int, refresh: Boolean? = null) =
         },
     )
 
-fun forgeComments(target: FileTarget, number: Int, cursor: String? = null) =
+private fun JsonObjectBuilder.itemKind(kind: String) {
+    require(kind == "issue" || kind == "pullRequest")
+    put("kind", kind)
+}
+
+fun forgeComments(target: FileTarget, number: Int, cursor: String? = null, kind: String? = null) =
     SessionCall(
         Forge.comments,
         buildJsonObject {
             target(target)
+            kind?.let { itemKind(it) }
             number(number)
             cursor?.let { put("cursor", it.checked(512)) }
         },
     )
 
-fun forgeComment(target: FileTarget, id: String) =
+fun forgeComment(target: FileTarget, id: String, kind: String? = null) =
     SessionCall(
         Forge.comment,
         buildJsonObject {
             target(target)
+            kind?.let { itemKind(it) }
             require(commentId.matches(id))
             put("id", id)
         },
@@ -244,9 +251,8 @@ fun forgeStartText(
         buildJsonObject {
             target(target)
             number(number)
-            require(kind == "issue" || kind == "pullRequest")
+            itemKind(kind)
             repository?.let { repository(it) }
-            put("kind", kind)
         },
     )
 

@@ -76,6 +76,7 @@ export const cancelUploadFeature = "cancel-upload";
 export const forgeSinceLookFeature = "forge-since-look";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
+export const forgeCommentKindFeature = "forge-comment-kind";
 export const forgeStartRemoteFeature = "forge-start-remote";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeIssueVersionFeature = "forge-issue-version";
@@ -139,6 +140,7 @@ export const supportedFeatures: readonly string[] = [
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
+  forgeCommentKindFeature,
   forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
@@ -279,6 +281,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
  * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
+ * `forge-comment-kind`: comment reads can select the issue or pull request repository.
  * `forge-start-remote`: a pull request start can ask for the fetch remote of its repository.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-issue-version`: it checks the issue version before replacing labels, assignees or a milestone.
@@ -433,6 +436,7 @@ export const serverFeatures: readonly string[] = [
   phoneDoorFeature,
   forgeSignInFeature,
   forgeToolFeature,
+  forgeCommentKindFeature,
   forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,

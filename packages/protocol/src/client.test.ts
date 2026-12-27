@@ -101,6 +101,7 @@ describe("client connection", () => {
           "timeline-edits",
           "github-sign-in",
           "github-tool",
+          "forge-comment-kind",
           "forge-start-remote",
           "forge-comparison",
           "forge-confirmation",
