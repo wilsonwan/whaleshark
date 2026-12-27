@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.MoveChoice
 import io.github.wilsonwan.whaleshark.protocol.MoveTicket
@@ -163,6 +165,33 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         shown("message 240")
         endAndReturn()
         shown("message 240")
+    }
+
+    @Test
+    fun aDesktopRestoredBeforeTheDeviceListStillNeedsControl() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.devices.offer()
+        fake.features = fake.features + AGENT_DESKTOPS + DESKTOP_CONTROL
+        val id = "desktop/one"
+        fake.devices.add(id, "Editor", kind = "desktop")
+        fake.devices.has(id, "session" to JsonPrimitive("s1"), "platform" to JsonPrimitive("linux"))
+        openList(fake)
+        press("session-s1")
+        press("watch-desktop")
+        val list = fake.hold("devices.list")
+        endAndReturn()
+        list.complete(Unit)
+        settle()
+        val transfer = fake.devices.attached.keys.last()
+        fake.devices.size(transfer, 800, 600)
+        fake.devices.picture(transfer, testPng(800, 600), full = true, file = true)
+        settle()
+        val conflict = "Another window controls this desktop."
+        fake.failNext("devices.control", "conflict", conflict)
+        press("take-control")
+        tag("device-control").assertTextEquals("Watching desktop")
+        compose.onNodeWithText(conflict).assertIsDisplayed()
     }
 
     @Test

@@ -238,7 +238,7 @@ private fun DevicePage(
                 DeviceHold(
                     held,
                     hasAgent = desktop || use != null,
-                    take = { sessions.devices.take(id) },
+                    take = { sessions.devices.take(shown) },
                     giveBack = { sessions.devices.giveBack(id, newest) },
                     typing,
                 )

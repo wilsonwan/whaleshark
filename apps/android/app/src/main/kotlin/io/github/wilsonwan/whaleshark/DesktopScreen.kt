@@ -41,6 +41,7 @@ internal fun DesktopScreen(
     devices: (() -> Unit)?,
     back: () -> Unit,
 ) {
+    val control = shown.control
     val held = hold?.takeIf { it.isHeld }
     BackHandler(onBack = held?.giveBack ?: back)
     val window = LocalWindowInfo.current.containerDpSize
@@ -109,20 +110,21 @@ internal fun DesktopScreen(
                     if (it != IntSize.Zero) shown.showAt(it)
                 }
         }
-        var bar by remember(held, landscape) { mutableStateOf(true) }
+        val refusal = control?.message
+        var bar by remember(held, landscape, refusal) { mutableStateOf(true) }
         val timeout =
             LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
                 3000L,
                 containsText = true,
                 containsControls = true,
             ) ?: 3000L
-        LaunchedEffect(bar, landscape, held, timeout) {
-            if (bar && landscape && held == null) {
+        LaunchedEffect(bar, landscape, held, timeout, control?.pending, refusal) {
+            if (bar && landscape && held == null && control?.pending != true) {
                 delay(timeout)
                 bar = false
             }
         }
-        if (held != null)
+        if (held != null && control == null)
             LaunchedEffect(shown) {
                 while (true) {
                     delay(15000)
@@ -154,6 +156,7 @@ internal fun DesktopScreen(
                         if (held == null) "Take over" else "Give back",
                         if (held == null) "take-control" else "give-back",
                         look = Look.FILLED,
+                        enabled = control?.pending != true,
                         onClick = held?.giveBack ?: hold.take,
                     )
             }
@@ -193,6 +196,16 @@ internal fun DesktopScreen(
                         Modifier.fillMaxSize(),
                     )
             }
+            if (bar && refusal != null)
+                Text(
+                    refusal,
+                    Modifier.align(Alignment.BottomCenter)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(12.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
             if (!shown.showing)
                 Text(
                     "Waiting for the desktop…",
