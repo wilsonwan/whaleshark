@@ -318,6 +318,20 @@ test.each(["stage", "unstage"] as const)(
 );
 
 describe("git.stage", () => {
+  test("one status read checks both checkout and folders before each path write", async () => {
+    write(repo, "a", "first");
+    const bin = join(root, "bin");
+    const log = join(root, "status-reads");
+    writeGitWrapper(bin, env, `case " $* " in *" status "*) printf x >> '${log}';; esac`);
+    const scene = open(repo, { environment: { ...env, PATH: pathWith(env, bin) } });
+    const { root: path, branch, head, index } = (await open().status()).repository!;
+    const expected = { root: path, branch, head, index };
+    const staged = await scene.stage({ paths: ["a"], expected });
+    expected.index = staged.status!.repository!.index;
+    await scene.unstage({ paths: ["a"], expected });
+    expect(readFileSync(log, "utf8")).toBe("xxxx");
+  });
+
   test("staging invalidates the next status page", async () => {
     for (let i = 0; i <= 1000; i++) write(repo, String(i).padStart(4, "0"), "x");
     const scene = open();
@@ -505,6 +519,65 @@ describe("git.commit", () => {
     expect(git(env, repo, "show", ":z.txt")).toBe("prepared");
   });
 
+  test("status refuses an index changed between listing and hashing", async () => {
+    write(repo, "a", "first");
+    write(repo, "b", "second");
+    git(env, repo, "add", "a");
+    const bin = join(root, "bin");
+    writeGitWrapper(bin, env, `case " $* " in *" diff --cached "*) "$real" add b;; esac`);
+    const scene = open(repo, { environment: { ...env, PATH: pathWith(env, bin) } });
+    await expect(scene.status()).rejects.toMatchObject({ code: errorCode.gitFailed });
+  });
+
+  test("oversized staged output is hashed through the final byte", async () => {
+    write(repo, "a", "first");
+    git(env, repo, "add", "a");
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in
+      *" status "*) "$real" "$@"; head -c ${maxStatusOutputBytes} /dev/zero | tr '\\0' x; exit 0;;
+      *" diff --cached "*) head -c ${maxStatusOutputBytes} /dev/zero; cat tail; exit 0;;
+    esac`,
+    );
+    const scene = open(repo, { environment: { ...env, PATH: pathWith(env, bin) } });
+    write(repo, "tail", "a");
+    const first = (await scene.status()).repository!;
+    expect(first.complete).toBe(false);
+    write(repo, "tail", "b");
+    expect((await scene.status()).repository!.index).not.toBe(first.index);
+  });
+
+  test("cut status still checks the complete staged index", async () => {
+    write(repo, "a.txt", "first");
+    write(repo, "z.txt", "last");
+    git(env, repo, "add", "a.txt");
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in
+      *" status "*)
+        "$real" "$@" -- a.txt
+        head -c ${maxStatusOutputBytes} /dev/zero | tr '\\0' x
+        exit 0;;
+    esac`,
+    );
+    const scene = open(repo, { environment: { ...env, PATH: pathWith(env, bin) } });
+    const { root: path, branch, head, index, complete } = (await scene.status()).repository!;
+    expect(complete).toBe(false);
+    expect(index).toBe((await open().status()).repository!.index);
+    const checkout = { root: path, branch, head, index };
+    git(env, repo, "add", "z.txt");
+    await expect(scene.call("git.commit", { message: "Save", checkout })).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+    });
+    checkout.index = (await scene.status()).repository!.index;
+    await scene.call("git.commit", { message: "Save", checkout });
+    expect(git(env, repo, "show", "HEAD:z.txt")).toBe("last");
+  });
+
   test("automatic commit leaves another writer's index lock alone", async () => {
     write(repo, "a.txt", "new");
     const lock = join(repo, ".git", "index.lock");
@@ -533,6 +606,40 @@ describe("git.commit", () => {
     expect(snapshot(repo)).toEqual(before);
   });
 
+  test("a second client staging another file stops the reviewed commit", async () => {
+    const scene = open();
+    write(repo, "a.txt", "prepared");
+    write(repo, "b.txt", "unchecked");
+    await scene.stage({ paths: ["a.txt"] });
+    const { root, branch, head, index } = (await scene.status()).repository!;
+    await open().stage({ paths: ["b.txt"] });
+    const before = snapshot(repo);
+    const checkout = { root, branch, head, index };
+    await expect(scene.call("git.commit", { message: "Save", checkout })).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+    });
+    expect(snapshot(repo)).toEqual(before);
+    checkout.index = (await scene.status()).repository!.index;
+    await scene.call("git.commit", { message: "Save", checkout });
+  });
+
+  test("the reviewed index tracks staged content but ignores edits left on disk", async () => {
+    const scene = open();
+    write(repo, "a.txt", "prepared");
+    await scene.stage({ paths: ["a.txt"] });
+    const { root, branch, head, index } = (await scene.status()).repository!;
+    const checkout = { root, branch, head, index };
+    write(repo, "a.txt", "replacement");
+    await open().stage({ paths: ["a.txt"] });
+    await expect(scene.call("git.commit", { message: "Save", checkout })).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+    });
+    checkout.index = (await scene.status()).repository!.index;
+    write(repo, "a.txt", "later");
+    await scene.call("git.commit", { message: "Save", checkout });
+    expect(git(env, repo, "show", "HEAD:a.txt")).toBe("replacement");
+  });
+
   test("a staged commit checks the repository and HEAD even on the same branch", async () => {
     const scene = open();
     write(repo, "a.txt", "new");
@@ -551,6 +658,30 @@ describe("git.commit", () => {
       checkout: { root, branch, head },
     });
     expect(saved.status?.repository?.head).toBe(saved.commit);
+  });
+
+  test("automatic commit accepts its own staging after checking the index", async () => {
+    write(repo, "a.txt", "new");
+    const scene = open();
+    const { root, branch, head, index } = (await scene.status()).repository!;
+    expect(index).toMatch(/^[a-f0-9]{64}$/);
+    await open().stage({ paths: ["a.txt"] });
+    const before = snapshot(repo);
+    await expect(
+      scene.call("git.commit", {
+        message: "Save",
+        all: true,
+        checkout: { root, branch, head, index },
+      }),
+    ).rejects.toMatchObject({ code: errorCode.gitFailed });
+    expect(snapshot(repo)).toEqual(before);
+    await open().unstage({ paths: ["a.txt"] });
+    await scene.call("git.commit", {
+      message: "Save",
+      all: true,
+      checkout: { root, branch, head, index },
+    });
+    expect(git(env, repo, "show", "HEAD:a.txt")).toBe("new");
   });
 
   test("automatic commit stages changes only when needed and leaves out new secrets", async () => {
