@@ -149,6 +149,7 @@ private fun AskRow(view: MissionView, ask: MissionAsk) {
     var words by rememberSaveable(ask.id) { mutableStateOf("") }
     val part = view.detail.parts.find { it.id == ask.part }
     val look = view.opens(ask.session ?: part?.session.takeIf { ask.look })
+    val canAnswer = view.able && view.row.archivedAt == null
     fun answer(text: String?) = view.desk.act(Missions.answer(view.id, ask.id, text))
     ItemRow(
         ask.text,
@@ -170,7 +171,7 @@ private fun AskRow(view: MissionView, ask: MissionAsk) {
             for ((index, choice) in ask.choices.withIndex()) Action(
                 choice,
                 "ask-choice-${ask.id}-$index",
-                enabled = view.able,
+                enabled = canAnswer,
                 look = if (index == 0 && !ask.look) Look.FILLED else Look.TONAL,
             ) {
                 answer(choice)
@@ -179,7 +180,7 @@ private fun AskRow(view: MissionView, ask: MissionAsk) {
                 Action(
                     "Looks good",
                     "ask-good-${ask.id}",
-                    enabled = view.able,
+                    enabled = canAnswer,
                     look = Look.TONAL,
                 ) {
                     answer(if (ask.blocks) "Looks good" else null)
@@ -203,7 +204,7 @@ private fun AskRow(view: MissionView, ask: MissionAsk) {
                             LineIcons.arrowUp,
                             "Send",
                             "ask-send-${ask.id}",
-                            enabled = view.able && fits,
+                            enabled = canAnswer && fits,
                         ) {
                             answer(written)
                         }
