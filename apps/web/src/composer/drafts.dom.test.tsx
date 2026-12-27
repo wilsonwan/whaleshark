@@ -114,6 +114,81 @@ test.each(["count", "characters"])(
   },
 );
 
+test.each(["uploading", "failed"] as const)(
+  "a file still blocks sending after restart when its upload state was %s",
+  (state) => {
+    const pdf = { name: "report.pdf", kind: "file", size: 42 } as const;
+    a().update({
+      text: "Review this report",
+      chips: [
+        state === "uploading"
+          ? { state, file: pdf, controller: new AbortController() }
+          : { state, file: pdf, message: "Full" },
+      ],
+    });
+    reload();
+    const { text, chips } = a().read();
+    expect(text).toBe("Review this report");
+    expect(chips).toMatchObject([{ state: "failed", file: pdf }]);
+    expect(blockedBy(chips)).toBe("Remove the attachments that failed");
+    a().remove(chips[0]!);
+    reload();
+    expect(a().read().chips).toEqual([]);
+  },
+);
+
+test.each(["Review today", ""])(
+  "an older window changing text to %j keeps a live upload until removal",
+  (text) => {
+    const chip = {
+      state: "uploading",
+      file: { name: "report.pdf", kind: file.kind, size: file.size },
+      controller: new AbortController(),
+    } as const;
+    a().update({ text: "Review", chips: [chip] });
+    if (text) localStorage.setItem(storageKey(), JSON.stringify({ at: Date.now(), text }));
+    else localStorage.removeItem(storageKey());
+    a().follow();
+    expect(a().read().text).toBe(text);
+    expect(chip.controller.signal.aborted).toBe(false);
+    expect(a().read().chips[0]).toBe(chip);
+    expect(blockedBy(a().read().chips)).toBe("Waiting for uploads");
+    const other = new Draft({ machine, session: "a" });
+    expect(other.read().chips).toMatchObject([{ state: "failed", file: chip.file }]);
+    other.remove(other.read().chips[0]!);
+    a().follow();
+    expect(chip.controller.signal.aborted).toBe(true);
+    expect(a().read().chips).toEqual([]);
+    if (!text) expect(savedPlaces()).toEqual([]);
+  },
+);
+
+test("removing an interrupted file survives a concurrent text edit", () => {
+  a().update({ text: "Review", chips: [{ state: "failed", file, message: "Full" }] });
+  const other = new Draft({ machine, session: "a" });
+  a().update({ text: "Review today" });
+  other.remove(other.read().chips[0]!);
+  expect(other.read().chips).toEqual([]);
+  reload();
+  expect(a().read()).toMatchObject({ text: "Review today", chips: [] });
+});
+
+test("a second window follows an upload through completion", () => {
+  const chip = {
+    state: "uploading",
+    file: { name: file.name, kind: file.kind, size: file.size },
+    controller: new AbortController(),
+  } as const;
+  a().update({ chips: [chip] });
+  const other = new Draft({ machine, session: "a" });
+  expect(other.read().chips).toMatchObject([{ state: "failed" }]);
+  other.update({ text: "Review" });
+  a().finish(chip, { state: "ready", file });
+  other.follow();
+  expect(other.read().chips).toMatchObject([{ state: "ready", file }]);
+  expect(other.read().text).toBe("Review");
+});
+
 describe("paste recovery", () => {
   const paste = (text: string) => ({ id: "paste", text, lines: 1, start: 0, end: 0, into: "" });
   const quote = { kind: "quote", source: "You", text: "a quote" } as const;
@@ -139,7 +214,7 @@ describe("paste recovery", () => {
       if (action === "merge") a().update({ text: "Keep" });
       a().finish(chip, { state: "ready", file });
       other.follow();
-      expect(other.read().chips).toEqual([]);
+      expect(other.read().chips).toMatchObject([{ state: "failed", file: { name: file.name } }]);
       expect(chip.controller.signal.aborted).toBe(true);
       expect(a().read().chips).toEqual([local]);
     },
@@ -915,6 +990,19 @@ describe("in the conversation", () => {
     expect(sending()).toBeNull();
     await user.keyboard("{Enter}");
     expect(localStorage.getItem(storageKey())).toBeNull();
+  });
+
+  test("a background window keeps a failed file removed after sending", async () => {
+    a().update({ text: "Review", chips: [{ state: "failed", file, message: "Full" }] });
+    const background = new Draft({ machine, session: "a" });
+    const { source, user } = start();
+    await openSession();
+    await user.click(screen.getByRole("button", { name: "Remove a.txt" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(source.send).toHaveBeenCalledOnce();
+    background.follow();
+    expect(background.read()).toMatchObject({ text: "", chips: [] });
+    expect(savedPlaces()).toEqual([]);
   });
 
   test("a reopened paste can be previewed and put in the message", async () => {

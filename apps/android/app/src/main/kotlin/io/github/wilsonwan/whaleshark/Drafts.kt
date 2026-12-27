@@ -141,6 +141,7 @@ internal class Draft(
             chips.mapNotNull { it.saved },
             excerpts,
             chips.mapNotNull { if (it.saved == null) it.pasted else null },
+            chips.mapNotNull { it.interrupted },
             uncertainRemoval,
             returned?.let {
                 ReturnedWords(
@@ -495,6 +496,7 @@ internal class Drafts(
                                 saved.files,
                                 saved.excerpts,
                                 saved.pending,
+                                saved.interrupted,
                                 saved.uncertainRemoval,
                                 saved.returned,
                             )
@@ -594,6 +596,7 @@ internal class Drafts(
             files,
             hidden = hidden,
             pending = pending,
+            interrupted = body.interrupted,
             edits = edits(key),
             revision = editRevision(key),
             excerpts = excerpts,

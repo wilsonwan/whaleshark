@@ -656,6 +656,25 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aWaitingImageSurvivesOnItsOwnAndWhenSetAsideForAnEdit() = runTest {
+        val drafts = load()
+        val image = PickedFile("sample.png", 12, true) { error("not opened") }
+        drafts[inSession] = Draft(chips = listOf(UploadChip(image)))
+        assertTrue(drafts.saveCurrent(inSession))
+        val again = load()
+        assertFalse(again[inSession].empty)
+        assertTrue(again.beginEdit(inSession, "one", Draft("edit")))
+        assertTrue(again.saveCurrent(inSession))
+        val back = load()
+        back.dropEdit(inSession)
+        val chip = back[inSession].chips.single()
+        assertEquals("sample.png", chip.name)
+        assertEquals(AttachmentKind.IMAGE, chip.kind)
+        assertEquals(12L, chip.size)
+        assertTrue(chip.state is ChipState.Failed)
+    }
+
+    @Test
     fun unfinishedPasteReturnsReadyToRetry() {
         val drafts = load()
         val key = "ghp_" + "a1B2".repeat(9)
