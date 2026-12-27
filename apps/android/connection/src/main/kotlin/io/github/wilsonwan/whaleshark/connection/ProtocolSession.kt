@@ -106,6 +106,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
+import io.github.wilsonwan.whaleshark.protocol.RESTORE_PIN
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
@@ -246,6 +247,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         QUOTE_PLACES,
         KEEP_RUNS,
         CHECKED_SESSION_ACTIONS,
+        RESTORE_PIN,
         MANUAL_WAKE,
         SUGGEST_NAME,
         DELETE_SESSION,

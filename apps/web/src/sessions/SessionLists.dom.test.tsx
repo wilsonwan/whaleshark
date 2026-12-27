@@ -905,8 +905,12 @@ describe("session cards", () => {
   });
 
   test("pinning and unpinning a session each offer Undo", async () => {
-    const { source, user } = startCards();
-    const pin = vi.spyOn(source, "pin");
+    const { source, user } = start([
+      session("a", { title: "A", pinnedAt: 1 }),
+      session("b", { title: "B", pinnedAt: 2 }),
+      session("c", { title: "C", pinnedAt: 3 }),
+      session("plain", { title: "Restore" }),
+    ]);
     const unpin = vi.spyOn(source, "unpin");
     const act = async (title: string, name: string) => {
       await user.hover(card(title));
@@ -917,10 +921,11 @@ describe("session cards", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(unpin).toHaveBeenCalledExactlyOnceWith("plain"));
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
-    await act("Pinned work", "Unpin");
+    expect(titles("Sessions")).toEqual(["C", "B", "A", "Restore"]);
+    await act("B", "Unpin");
     expect(await screen.findByText("Session unpinned")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(pin).toHaveBeenLastCalledWith("pinned"));
+    await waitFor(() => expect(titles("Sessions")).toEqual(["C", "B", "A", "Restore"]));
   });
 
   test("a session whose computer is not connected keeps its mark, names the computer and says so to a screen reader", () => {
@@ -1048,6 +1053,21 @@ describe("row actions", () => {
   });
 
   describe("row menu", () => {
+    test("Undo restores a pin received while the menu was open", async () => {
+      const { user, source } = start([
+        session("a", { title: "A", pinnedAt: 1 }),
+        session("b", { title: "B" }),
+        session("c", { title: "C", pinnedAt: 3 }),
+      ]);
+      await openMenu("B");
+      expect(menuItems()).toContain("Pin");
+      act(() => source.put({ sessions: [session("b", { title: "B", pinnedAt: 2 })] }));
+      expect(titles("Sessions")).toEqual(["C", "B", "A"]);
+      await user.click(screen.getByRole("menuitem", { name: "Unpin" }));
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(titles("Sessions")).toEqual(["C", "B", "A"]));
+    });
+
     const places = [
       "Changes",
       "Files",

@@ -490,7 +490,10 @@ export const sessionsUnsentParamsSchema = z.object({
 });
 export const sessionsUnsentResultSchema = z.object({});
 
+export const restorePinFeature = "restore-pin";
+
 export const sessionsPinParamsSchema = z.object({
+  restore: safeCount().optional(),
   session: entityIdSchema,
   pinned: z.boolean(),
 });

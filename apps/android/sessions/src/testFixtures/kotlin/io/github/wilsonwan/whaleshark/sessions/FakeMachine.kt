@@ -1636,7 +1636,8 @@ class FakeMachine(
                     update(id) {
                         put(
                             "pinnedAt",
-                            if (params.getValue("pinned").jsonPrimitive.boolean) directorySeq + 1
+                            if (params.getValue("pinned").jsonPrimitive.boolean)
+                                params["restore"]?.jsonPrimitive?.long ?: (directorySeq + 1)
                             else null,
                         )
                     }

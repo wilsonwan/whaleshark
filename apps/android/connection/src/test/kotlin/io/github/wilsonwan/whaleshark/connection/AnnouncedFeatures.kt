@@ -66,6 +66,7 @@ internal val announcedFeatures =
         "quote-places",
         "keep-runs",
         "checked-session-actions",
+        "restore-pin",
         "manual-wake",
         "suggest-name",
         "delete-session",

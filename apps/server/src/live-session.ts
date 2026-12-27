@@ -146,6 +146,7 @@ export type RestingScope = RequestScope & { state: SessionRecord["state"] };
 type RecordedUsageTurn = UsageTurn & { record: TurnRecord };
 
 export interface Live {
+  removedPin?: number;
   /** The message on its way that takes the place of an earlier one. */
   replacing?: { key?: string; done: Promise<Record<string, never>> };
   record: SessionRecord;

@@ -783,7 +783,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       } else if (action === "snooze") {
         if (sameSnooze(target, until)) await run(session, "wake", () => owner.wake(id, until));
       } else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
-      else await run(session, "pin", () => owner.pin(id));
+      else await run(session, "pin", () => owner.pin(id, session.pinnedAt ?? undefined));
     }
   }
 
@@ -1394,7 +1394,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               run={(action, call) => {
                 if (!currentRoute(menu)) return;
                 if (action === "archive") return archiveSession(menu);
-                if (action === "pin" || action === "unpin") return perform(menu, action);
+                if (action === "pin" || action === "unpin")
+                  return perform({ ...menu, session: menuSession }, action);
                 void run(menuSession, action, call);
               }}
               onDelete={() => setDeleting(menu)}

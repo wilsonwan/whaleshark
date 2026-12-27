@@ -2134,13 +2134,23 @@ export class Sessions implements ToolSessions {
 
   pin(params: ParsedParams<"sessions.pin">): Result<"sessions.pin"> {
     const live = this.#get(params.session);
+    const { pinnedAt, archivedAt } = live.record;
     if (!params.pinned) {
-      if (live.record.pinnedAt !== null && live.record.archivedAt === null)
+      if (params.restore !== undefined)
+        throw new MethodError(errorCode.invalidParams, "Cannot restore a pin while unpinning.");
+      if (pinnedAt !== null && archivedAt === null) {
         this.#change(live, { pinnedAt: null });
+        live.removedPin = pinnedAt;
+      }
       return {};
     }
     this.#refuseArchived(live, "pinned");
-    if (live.record.pinnedAt === null) this.#change(live, { pinnedAt: this.#clock.now() });
+    if (params.restore !== undefined && params.restore !== live.removedPin)
+      throw new MethodError(errorCode.sessionBusy, "The pin has changed.");
+    if (pinnedAt === null) {
+      this.#change(live, { pinnedAt: params.restore ?? this.#clock.now() });
+      live.removedPin = undefined;
+    }
     return {};
   }
 

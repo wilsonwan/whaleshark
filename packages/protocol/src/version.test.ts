@@ -136,6 +136,7 @@ describe("compatibility", () => {
       "quote-places",
       "keep-runs",
       "checked-session-actions",
+      "restore-pin",
       "manual-wake",
       "suggest-name",
       "session-move",

@@ -234,6 +234,23 @@ describe("actions", () => {
     },
   );
 
+  test.each([true, false])("Undo sends the pin time if supported (%s)", async (supported) => {
+    const fake = fakeServer(connectedState(1, "0.0.0", supported ? ["restore-pin"] : []));
+    const source = createServerSource(fake.server);
+    await flush();
+    fake.subscribed(1, { epoch: "e1", seq: 1, reset: true, entities: [sessionEntity("s1", 1)] });
+    await flush();
+    const restored = source.pin("s1", 42);
+    expect(fake.requests.find((request) => request.method === "sessions.pin")?.params).toEqual({
+      session: "s1",
+      pinned: true,
+      ...(supported && { restore: 42 }),
+    });
+    fake.replyTo("sessions.pin", result({}));
+    expect((await restored).ok).toBe(true);
+    source.close();
+  });
+
   test.each([true, false])("wake checks the deadline if supported (%s)", async (supported) => {
     const fake = fakeServer(
       connectedState(1, "0.0.0", supported ? ["checked-session-actions"] : []),

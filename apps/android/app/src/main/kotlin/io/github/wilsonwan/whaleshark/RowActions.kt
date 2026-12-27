@@ -278,8 +278,15 @@ internal class RowActions(
                     machine.actions.write(target.connection) {
                         if (!eligible()) return@write null
                         when (action) {
-                            RowAction.PIN,
-                            RowAction.UNPIN -> pin(id, action == RowAction.PIN)
+                            RowAction.PIN ->
+                                pin(
+                                    id,
+                                    true,
+                                    undoing?.row?.session?.pinnedAt?.takeIf {
+                                        RESTORE_PIN in target.connection.features
+                                    },
+                                )
+                            RowAction.UNPIN -> pin(id, false)
                             RowAction.KEEP,
                             RowAction.RELEASE -> keep(id, action == RowAction.KEEP)
                             RowAction.RENAME ->
