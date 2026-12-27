@@ -61,6 +61,9 @@ colours are used. Older apps still follow the light or dark setting.
 - Which computers a folder is still to be added to.
 - Which computers it is connected to, and which of the others it hides.
 
+If the desktop or web app can’t save your settings on this device, it warns you and keeps trying.
+Leave the window open until the warning disappears. If storage is full, free up some space.
+
 Passwords, keys and tokens are never copied from one computer to another.
 
 Settings that belong to a computer itself stay with that computer: its name, its worktree folder, and

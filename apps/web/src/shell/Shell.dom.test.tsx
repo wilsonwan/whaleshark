@@ -826,6 +826,19 @@ describe("tool tabs", () => {
     expect(selected()).toBe("Changes");
   });
 
+  test("a failed sidebar resize stays visible as a warning while tools are wide", async () => {
+    const { user } = await start();
+    await setWidth(1600);
+    await user.click(button("Make wide"));
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    setItem.mockRestore();
+    expect(screen.getByRole("alert").closest("[inert], .hidden")).toBeNull();
+  });
+
   test("Make wide hides the conversation until the same button or Esc", async () => {
     const { user } = await start();
     const main = () => screen.getByRole("main", { hidden: true });

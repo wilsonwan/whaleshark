@@ -1,5 +1,7 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { createKept } from "./kept";
+import { openSettings, renderApp } from "../test/app";
 import {
   readSavedSetting,
   resetSavedSettings,
@@ -72,14 +74,102 @@ test.each(["setItem", "both"])(
       throw new Error("blocked");
     };
     writeSavedSetting("readAloud.speed", 1.25);
+    const { unmount } = renderApp();
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(refuse);
     if (refused === "both") vi.spyOn(Storage.prototype, "getItem").mockImplementation(refuse);
-    writeSavedSetting("readAloud.speed", 2);
+    act(() => writeSavedSetting("readAloud.speed", 2));
     expect(readSavedSetting("readAloud.speed")).toBe(2);
+    expect(screen.getByRole("alert").textContent).toContain("until you close this window");
+    unmount();
     resetSavedSettings();
     expect(readSavedSetting("readAloud.speed")).toBe(refused === "both" ? 1 : 1.25);
   },
 );
+
+test("the warning stays until every change is saved and the latest choices survive reopening", () => {
+  const { unmount } = renderApp();
+  act(() => openSettings("general"));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const save = localStorage.setItem.bind(localStorage);
+  let full = true;
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation((name, value) => {
+    if (full || name === key("messageTextSize")) throw new Error("full");
+    save(name, value);
+  });
+  act(() => {
+    writeSavedSetting("messageTextSize", 16);
+    writeSavedSetting("messageTextSize", 17);
+    writeSavedSetting("keyboard.shortcuts", { "session.new": null });
+  });
+  expect(screen.getByRole("alert").textContent).toContain("until you close this window");
+  full = false;
+  act(() => void window.dispatchEvent(new Event("pagehide")));
+  expect(localStorage.getItem("whaleshark.keyboard.shortcuts")).toBeTruthy();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  vi.restoreAllMocks();
+  act(() => void vi.advanceTimersByTime(5000));
+  expect(screen.queryByRole("alert")).toBeNull();
+  unmount();
+  resetSavedSettings();
+  expect(readSavedSetting("messageTextSize")).toBe(17);
+  expect(readSavedSetting("keyboard.shortcuts")).toEqual({ "session.new": null });
+});
+
+test.each([
+  { first: "older", notified: true },
+  { first: "newer", notified: true },
+  { first: "newer", notified: false },
+])(
+  "two windows keep the latest reading speed when $first retries first, notified=$notified",
+  ({ first, notified }) => {
+    const name = "readAloud.speed";
+    const older = createKept(
+      () => localStorage,
+      () => 100,
+    );
+    const newer = createKept(
+      () => localStorage,
+      () => 200,
+    );
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    older.change(name, 1.25);
+    newer.change(name, 2);
+    setItem.mockRestore();
+    const early = first === "older" ? older : newer;
+    const late = first === "older" ? newer : older;
+    early.retryUnsaved();
+    if (notified) {
+      late.changedElsewhere(key(name));
+      expect(late.hasUnsaved()).toBe(late === newer);
+      expect(late.get(name)?.value).toBe(2);
+    }
+    late.retryUnsaved();
+    expect(late.hasUnsaved()).toBe(false);
+    expect(createKept(() => localStorage).get(name)?.value).toBe(2);
+  },
+);
+
+test("a computer renamed while storage is full keeps its new name", () => {
+  const name = "dictation.computer";
+  const kept = createKept(
+    () => localStorage,
+    () => 100,
+  );
+  kept.stamp(name, "connection");
+  const { stamp } = kept.get(name)!;
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  kept.write(name, "server", stamp);
+  setItem.mockRestore();
+  kept.changedElsewhere(key(name));
+  expect(kept.hasUnsaved()).toBe(true);
+  kept.retryUnsaved();
+  expect(kept.hasUnsaved()).toBe(false);
+  expect(createKept(() => localStorage).get(name)?.value).toBe("server");
+});
 
 test("shortcuts survive a restart outside the keys earlier versions sync and follow other windows", () => {
   const choices = { "layout.sidebar": "Ctrl+J", "session.new": null };

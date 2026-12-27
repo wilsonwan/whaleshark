@@ -3,6 +3,7 @@ import { type InStep, ownSync } from "./sync";
 
 export { createKept, type Kept, ownKept } from "./kept";
 export { JoinedNotice } from "./JoinedNotice";
+export { UnsavedNotice } from "./UnsavedNotice";
 export { MetNotice } from "./MetNotice";
 export { chosenOn, changedOnAnotherDevice, markSeen, seenBeside } from "./seen";
 export {

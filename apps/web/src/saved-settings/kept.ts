@@ -1,6 +1,7 @@
 import {
   firstMetStamp,
   lowestStamp,
+  newestSetting,
   nextStamp,
   savedSettings,
   settingStampSchema,
@@ -49,32 +50,50 @@ export const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.
  * unless it belongs to the device.
  */
 export function createKept(storage: () => Storage, now: () => number = () => Date.now()) {
-  /** What storage did not take, by key. It holds until the window closes. */
   const unsaved = new Map<string, string>();
   const listeners = new Set<(name: string) => void>();
   /** Two windows, and two devices with a copy of one storage, must never make the same stamp. */
   const windowId = hex(4);
   let device: string | undefined;
 
-  function text(name: string): string | null {
-    const held = unsaved.get(storageKey(name));
-    if (held !== undefined) return held;
+  function storedText(key: string): string | null {
     try {
-      return storage().getItem(storageKey(name));
+      return storage().getItem(key);
     } catch {
       return null;
     }
   }
 
-  function put(name: string, next: string): boolean {
-    let saved = true;
+  function text(name: string): string | null {
+    const key = storageKey(name);
+    return unsaved.get(key) ?? storedText(key);
+  }
+
+  function newestCopy(key: string) {
+    const pending = unsaved.get(key);
+    if (pending === undefined) return;
+    const mine = parse(pending);
+    if (!mine?.stamp) return;
+    const theirs = parse(storedText(key));
+    if (!theirs?.stamp) return;
+    const newest = newestSetting(mine, theirs, now());
+    // Renaming a computer changes the value and keeps the stamp.
+    return newest === "neither" && !sameValue(mine, theirs) ? "mine" : newest;
+  }
+
+  function save(key: string, next: string): boolean {
     try {
-      storage().setItem(storageKey(name), next);
-      unsaved.delete(storageKey(name));
+      storage().setItem(key, next);
+      unsaved.delete(key);
+      return true;
     } catch {
-      unsaved.set(storageKey(name), next);
-      saved = false;
+      unsaved.set(key, next);
+      return false;
     }
+  }
+
+  function put(name: string, next: string): boolean {
+    const saved = save(storageKey(name), next);
     announce(name);
     return saved;
   }
@@ -111,6 +130,18 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
     put,
     remove,
     now,
+
+    hasUnsaved: () => unsaved.size > 0,
+
+    retryUnsaved() {
+      for (const [key, next] of unsaved) {
+        const newest = newestCopy(key);
+        if (newest === "theirs" || newest === "neither") {
+          unsaved.delete(key);
+          announce(settingName(key));
+        } else save(key, next);
+      }
+    },
 
     get(name: string): KeptSetting | undefined {
       return parse(text(name));
@@ -180,6 +211,7 @@ export function createKept(storage: () => Storage, now: () => number = () => Dat
         unsaved.clear();
         for (const listener of listeners) listener("");
       } else if (key === shortcutsKey || key.startsWith(prefix)) {
+        if (newestCopy(key) === "mine") return;
         unsaved.delete(key);
         announce(settingName(key));
       }
