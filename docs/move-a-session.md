@@ -9,7 +9,8 @@ code with you, even the changes you have not committed.
 2. Let the turn and any subagents finish. Answer any open question. In the session menu choose
    **Move to another computer…** and choose the computer.
 3. If the project is missing, add its folder there first. If there are several copies, choose one.
-   If your agent is not ready there, choose one that is.
+   If your agent is not ready there, choose one that is. On your phone, if the list fails to load,
+   press **Try again**.
 4. Check what goes along and which model and thinking level the other computer will use.
    Choose **Move**. You can close the app. To change your mind, choose **Stop** before the other
    computer has the session.
