@@ -121,6 +121,11 @@ again**. On the phone, press the round arrow at the top of the agent's page.
 
 To turn the agent off, or to sign in with another account, press **…** beside its name. On the
 phone, press the name.
+
+On the web and desktop, **Model to start with** sets the model to use when you switch to that
+agent in a session. If the model is unavailable, the switch still goes ahead and you see why
+the model could not be set.
+
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
 ## Permission modes

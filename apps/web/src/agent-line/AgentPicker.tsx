@@ -88,6 +88,7 @@ interface Choice {
   connection: ReturnType<typeof connectionId>;
   from: string;
   to: Agent;
+  model: string | null;
   pending?: boolean;
   failure?: { message: string; code?: string };
 }
@@ -105,7 +106,13 @@ export function AgentPicker({ session }: { session: Session }) {
   const { list, reload } = useOfferedAgents(source, session.agent);
   const known = useKnownAgent(source, session.agent);
   const [choice, setChoice] = useState<Choice>();
-  const [notice, setNotice] = useState<{ source: SessionSource; agent: string; message: string }>();
+  const [notice, setNotice] = useState<{
+    source: SessionSource;
+    agent: string;
+    from?: string;
+    modelRefused?: boolean;
+    message: string;
+  }>();
   const target = useKnownAgent(source, choice?.to.id ?? "");
   const state = useSourceState();
   const picker = useId();
@@ -149,7 +156,16 @@ export function AgentPicker({ session }: { session: Session }) {
       return state?.sessions.find((row) => row.id === id);
     });
   const disabled = !!reason || !target || !canRun(target) || mode === null;
-  if (notice && (notice.source !== source || notice.agent !== session.agent)) setNotice(undefined);
+  if (notice) {
+    if (
+      notice.source !== source ||
+      (notice.agent !== session.agent && notice.from !== session.agent) ||
+      (notice.modelRefused && notice.agent === session.agent && session.model !== null)
+    )
+      setNotice(undefined);
+    else if (notice.from && notice.agent === session.agent)
+      setNotice({ ...notice, from: undefined });
+  }
   if (choice && (choice.source !== source || choice.connection !== connection)) {
     if (pending && choice.source === source)
       setNotice({ source, agent: session.agent, message: uncertain });
@@ -167,12 +183,12 @@ export function AgentPicker({ session }: { session: Session }) {
     setChoice(undefined);
   }
 
-  function select(id: string) {
+  function select(id: string, model: string | null) {
     if (reason || id === session.agent || list.status !== "listed") return;
     const to = list.agents.find((agent) => agent.id === id);
     if (to && canRun(to)) {
       setNotice(undefined);
-      setChoice({ source, connection, from: session.agent, to });
+      setChoice({ source, connection, from: session.agent, to, model: chosenModel(id, model) });
     }
   }
 
@@ -184,6 +200,17 @@ export function AgentPicker({ session }: { session: Session }) {
     const request = { ...choice, pending: true, failure: undefined };
     setChoice(request);
     const outcome = await source.switchAgent(session.id, target.id);
+    if (outcome.ok && choice.model !== null) {
+      const result = await source.setModel(session.id, choice.model, null);
+      if (!result.ok)
+        setNotice({
+          source,
+          agent: target.id,
+          from: choice.from,
+          modelRefused: true,
+          message: `The agent switched, but the model did not change. ${cut(result.failure.message, descriptionLimit)}`,
+        });
+    }
     setChoice((active) => {
       if (active !== request) return active;
       if (outcome.ok) return undefined;
@@ -247,7 +274,7 @@ export function AgentPicker({ session }: { session: Session }) {
           changeMode: permission.choose,
         }}
       />
-      {notice && (
+      {notice?.agent === session.agent && (
         <p role="alert" className="text-small text-error wrap-anywhere">
           <Revealed controls text={notice.message} />
         </p>
@@ -265,7 +292,12 @@ export function AgentPicker({ session }: { session: Session }) {
           <span className="wrap-anywhere">
             The next message will carry a written record of the conversation to {next}. The old
             conversation with <Revealed controls text={label(choice?.from ?? session.agent)} /> will
-            not resume. The model and thinking level reset to {next}'s defaults.
+            not resume.{" "}
+            {choice?.model ? (
+              <>The saved starting model will be used. The thinking level resets.</>
+            ) : (
+              <>The model and thinking level reset to {next}'s defaults.</>
+            )}
           </span>
         }
         footer={
