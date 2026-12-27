@@ -28,6 +28,10 @@ stay in the old draft. Attach them again on the other computer. If you tried to 
 while offline and the session moved, look for the unsent text in the new session’s draft.
 The notice stays there until you edit the message or dismiss it.
 
+On your phone, draft text and quotes follow you. If you were editing a sent or queued message,
+your changes go into the new draft above what you had already written. The message stays as it
+was. Attachments stay in the old draft.
+
 In a Git project you get a new worktree. It has your commits, staged and unstaged changes and new
 files. The branch keeps its name if it is free. Nothing is pushed. Files Git ignores, such as
 `.env`, stay behind. If you leave out the code, you start at the latest commit on the remote’s
