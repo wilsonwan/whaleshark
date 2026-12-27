@@ -2631,8 +2631,15 @@ describe("the timeline in the app", () => {
       expect(button()).toBeNull();
     });
 
-    test("loads the message first when the conversation starts after it", async () => {
-      setUp({ items: [userDraft("u1"), ...replies(1, 119)] });
+    test("loads past an automatic continuation to reach the question in one click", async () => {
+      setUp({
+        items: [
+          userDraft("u1"),
+          ...replies(1, 48),
+          { id: "auto", kind: "user", text: "Continue", time: T0, automatic: "limit-reset" },
+          ...replies(49, 70),
+        ],
+      });
       const region = await open();
       fakeLayout(region, 500);
       region.scrollTop = 4500;
@@ -2645,10 +2652,53 @@ describe("the timeline in the app", () => {
       expect(region.scrollTop).toBe(0);
     });
 
+    test("shows yesterday's question to the coordinator in one click", async () => {
+      const chat = session("a");
+      const source = createMockSource({
+        projects: [],
+        sessions: [chat],
+        timelines: {
+          a: [
+            userDraft("u1", "Question", T0 - 24 * 60 * minute),
+            {
+              id: "auto",
+              kind: "user",
+              text: "Continue",
+              time: T0 - 10 * minute,
+              automatic: "limit-reset",
+            },
+            ...replies(1, 49),
+          ],
+        },
+      });
+      render(
+        <SourceProvider source={source}>
+          <Timeline session={chat} foldsEarlier />
+        </SourceProvider>,
+      );
+      await act(async () => Promise.resolve());
+      const region = screen.getByRole("region", { name: "Conversation" });
+      fakeLayout(region, 500);
+      region.scrollTop = 4500;
+      fireEvent.scroll(region);
+      expect(articles(region)).toHaveLength(50);
+      act(() => button()!.click());
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).getByText("Question")).toBeTruthy();
+      expect(region.scrollTop).toBe(0);
+    });
+
     test("is not there for messages that no person wrote", async () => {
       setUp({
         items: [
           { id: "u1", kind: "user", text: "Run", time: T0, automatic: "schedule" },
+          {
+            id: "news",
+            kind: "user",
+            text: "Update",
+            time: T0,
+            news: { reported: 1, merged: 0, decided: 0 },
+          },
           ...replies(1, 19),
         ],
       });

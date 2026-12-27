@@ -34,7 +34,10 @@ const textLimit = 300;
 /** The messages a person typed, newest first: not those of another session or of Whaleshark. */
 export function ownMessages(items: readonly TimelineItem[]) {
   return items
-    .filter((item): item is UserMessage => item.kind === "user" && !item.from && !item.automatic)
+    .filter(
+      (item): item is UserMessage =>
+        item.kind === "user" && !item.from && !item.automatic && !item.news,
+    )
     .reverse();
 }
 
