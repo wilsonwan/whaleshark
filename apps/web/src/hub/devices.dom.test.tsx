@@ -270,7 +270,7 @@ test("the changed-key question starts number comparison without a second SSH att
   await tick();
   await user.click(button("Check with another device"));
   expect(await screen.findByRole("dialog", { name: "Connect to Lathe" })).toBeTruthy();
-  expect(shelf.of("access.ask")).toHaveLength(1);
+  await vi.waitFor(() => expect(shelf.of("access.ask")).toHaveLength(1));
   expect(join).toHaveBeenCalledOnce();
   expect(screen.queryByText("Use the password instead")).toBeNull();
 });
