@@ -74,7 +74,7 @@ test("resolve even the fiftieth label directly, verify the entire set and return
       ["POST " + issues]: { ...applied, status: 201 },
     },
   );
-  const set = () => gh.forge.setLabels(repository, 42, labels, request());
+  const set = () => gh.forge.setLabels(repository, 42, { labels }, request());
   const result = await set();
   expect(result.map((l) => l.name)).toEqual(labels.toReversed());
   expect(result.every((l) => l.description === "***")).toBe(true);
@@ -104,9 +104,9 @@ test("unknown labels abort creates and replacements without asking GitHub to cre
   ]) {
     gh.answer({}, { ...answers, IssueLabels });
     await expect(create()).rejects.toMatchObject(failure);
-    await expect(gh.forge.setLabels(repository, 42, ["bug"], request())).rejects.toMatchObject(
-      failure,
-    );
+    await expect(
+      gh.forge.setLabels(repository, 42, { labels: ["bug"] }, request()),
+    ).rejects.toMatchObject(failure);
   }
   expect(changes(gh)).toEqual([]);
 });
@@ -156,8 +156,17 @@ test("a broken issue result retains the created number, an unsafe id stops just 
 });
 
 test("assignees, milestone and sub-issues are replaced, cleared and unlinked by the exact child id", async () => {
-  expect(await gh.forge.setAssignees(repository, 42, ["wave"], request())).toEqual(issue.assignees);
-  expect((await gh.forge.setMilestone(repository, 42, 4, request()))?.number).toBe(4);
+  expect(
+    await gh.forge.setAssignees(
+      repository,
+      42,
+      { assignees: ["wave"], expectedUpdatedAt: Date.parse(issue.updated_at) },
+      request(),
+    ),
+  ).toEqual(issue.assignees);
+  expect((await gh.forge.setMilestone(repository, 42, { milestone: 4 }, request()))?.number).toBe(
+    4,
+  );
   gh.answer(
     {},
     {
@@ -165,8 +174,8 @@ test("assignees, milestone and sub-issues are replaced, cleared and unlinked by 
       ["PATCH " + item]: { ...success, json: { ...issue, assignees: [], milestone: null } },
     },
   );
-  expect(await gh.forge.setAssignees(repository, 42, [], request())).toEqual([]);
-  expect(await gh.forge.setMilestone(repository, 42, null, request())).toBeNull();
+  expect(await gh.forge.setAssignees(repository, 42, { assignees: [] }, request())).toEqual([]);
+  expect(await gh.forge.setMilestone(repository, 42, { milestone: null }, request())).toBeNull();
   expect(await gh.forge.removeSubIssue(repository, 42, 7, request())).toEqual(
     issue.sub_issues_summary,
   );
@@ -184,12 +193,14 @@ test("refusals, ignored metadata and missing items preserve distinct codes", asy
     {},
     { ...answers, [patch]: [success, success, { status: 403 }, { status: 404 }, { status: 401 }] },
   );
-  const clear = () => gh.forge.setMilestone(repository, 42, null, request());
+  const clear = () => gh.forge.setMilestone(repository, 42, { milestone: null }, request());
   await expect(clear()).rejects.toMatchObject({
     ...failure,
     message: expect.stringContaining("milestone"),
   });
-  await expect(gh.forge.setAssignees(repository, 42, [], request())).rejects.toMatchObject({
+  await expect(
+    gh.forge.setAssignees(repository, 42, { assignees: [] }, request()),
+  ).rejects.toMatchObject({
     ...failure,
     message: expect.stringContaining("assignees"),
   });
@@ -288,7 +299,9 @@ test("a rounded issue number cannot confirm a patch or a link", async () => {
     {},
     { ...answers, ["PATCH " + item]: response, ["POST " + item + "/sub_issues"]: response },
   );
-  await expect(gh.forge.setAssignees(repository, 42, ["wave"], request())).rejects.toMatchObject({
+  await expect(
+    gh.forge.setAssignees(repository, 42, { assignees: ["wave"] }, request()),
+  ).rejects.toMatchObject({
     code: "not_found",
     ...uncertain,
   });
@@ -420,10 +433,12 @@ test("reject a misdirected comment or an unreadable change without replay", asyn
   await expect(add()).rejects.toMatchObject(failure);
   expect(changes(gh)).toEqual([]);
   await expect(add()).rejects.toMatchObject({ ...failure, ...uncertain });
-  await expect(gh.forge.setLabels(repository, 42, [], request())).rejects.toMatchObject({
-    ...failure,
-    ...uncertain,
-  });
+  await expect(gh.forge.setLabels(repository, 42, { labels: [] }, request())).rejects.toMatchObject(
+    {
+      ...failure,
+      ...uncertain,
+    },
+  );
   expect(changes(gh)).toHaveLength(2);
 });
 

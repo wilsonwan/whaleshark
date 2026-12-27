@@ -78,6 +78,7 @@ export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeStartRemoteFeature = "forge-start-remote";
 export const forgeComparisonFeature = "forge-comparison";
+export const forgeIssueVersionFeature = "forge-issue-version";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
 export const keptFiltersFeature = "kept-filters";
@@ -140,6 +141,7 @@ export const supportedFeatures: readonly string[] = [
   forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
+  forgeIssueVersionFeature,
   forgeRevertFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
@@ -275,6 +277,7 @@ export const androidAppName = "whaleshark-android";
  * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
  * `forge-start-remote`: a pull request start can ask for the fetch remote of its repository.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
+ * `forge-issue-version`: it checks the issue version before replacing labels, assignees or a milestone.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
  * `github-sign-in`: it signs in to GitHub with `forge.signIn`. `github-tool`: that also
@@ -427,6 +430,7 @@ export const serverFeatures: readonly string[] = [
   forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
+  forgeIssueVersionFeature,
   forgeRevertFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,

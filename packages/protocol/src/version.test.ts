@@ -40,6 +40,7 @@ describe("compatibility", () => {
       "forge-start-remote",
       "forge-comparison",
       "forge-confirmation",
+      "forge-issue-version",
       "github-revert",
       "forge-since-look",
       "saved-settings",

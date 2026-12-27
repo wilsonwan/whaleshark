@@ -48,6 +48,12 @@ internal fun ForgeForm.kept(machine: String) = buildJsonObject {
             put("cut", it.cut)
         }
     }
+    originalField?.let { field ->
+        putJsonObject("originalField") {
+            putJsonArray("values") { field.values.forEach(::add) }
+            put("partialAt", field.partialAt)
+        }
+    }
     put("title", hideKeys(title))
     put("body", hideKeys(body))
     put("reason", reason)
@@ -125,6 +131,10 @@ private fun JsonObject.read(link: MachineLink, epoch: String) =
         flag("complete"),
         flag("replacementChosen"),
         flag("conflict"),
+        originalField =
+            get("originalField")?.jsonObject?.let {
+                IssueField(it.words("values").toSet(), it.text("partialAt")?.toLong())
+            },
         refusals = words("hidden").associateWith { HIDDEN_IN_FORM },
         commit = text("commit"),
         anchor = get("anchor")?.jsonObject?.anchor(),

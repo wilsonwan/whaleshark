@@ -42,6 +42,10 @@ fails or someone comments. It stops after five times in a row that did not fix t
 **Forge** shows the pull requests, issues and runs that your folders have on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
+On the phone, **Cancel** keeps your draft. If someone changes the labels, assignees or milestone
+you were editing, you can’t press **Apply** on that draft. Press **Discard draft**, open the field
+again and make your change on the latest issue.
+
 When pull requests build on each other, the page shows them in order, and you can press one to open it.
 The **Merge** button says which branch your changes go into and which pull request you are waiting for.
 

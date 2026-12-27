@@ -73,6 +73,7 @@ internal val announcedFeatures =
         "github-sign-in",
         "github-tool",
         "forge-confirmation",
+        "forge-issue-version",
         "github-revert",
         "new-folder",
         "review-requests",
