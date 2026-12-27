@@ -41,7 +41,7 @@ function Actions({ again, waits }: { again: SendAgain; waits: boolean }) {
   return (
     <>
       <div className="flex flex-wrap justify-end gap-2">
-        {waits && goOn && scheduled && (
+        {goOn && scheduled && (
           <Button variant="quiet" disabled={busy} onClick={() => void press(() => goOn(false))}>
             Undo
           </Button>
@@ -125,6 +125,9 @@ export function LimitEnd({
   const waits = usable(resetsAt) && resetsAt > now;
   const docked = useContext(DockedLimit) === id && (waits || !usable(resetsAt));
   const goesOn = again?.end === id && again.scheduled;
+  const notice = waits
+    ? "This session goes on by itself then."
+    : "This session will go on by itself.";
   return (
     <End
       id={id}
@@ -132,9 +135,9 @@ export function LimitEnd({
       reason={
         docked
           ? goesOn
-            ? "This session goes on by itself then."
+            ? notice
             : "Turn failed"
-          : `${limitWords(resetsAt, now)}${goesOn ? " This session goes on by itself then." : ""}`
+          : `${limitWords(resetsAt, now)}${goesOn ? ` ${notice}` : ""}`
       }
       error={error}
     />

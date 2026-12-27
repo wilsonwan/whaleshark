@@ -1624,10 +1624,12 @@ describe("a turn stopped by a plan limit", () => {
     report(limitStop(resetsAt));
     expect(data(session).limitWait).toEqual({ resetsAt, action: "none" });
     sessions.goOn({ session, on: true });
+    clock.advance(day + 20_000);
     expect(data(session).limitWait).toEqual({ resetsAt, action: "continue" });
     sessions.goOn({ session, on: false });
     expect(data(session).limitWait).toEqual({ resetsAt, action: "none" });
-    clock.advance(day + minute);
+    clock.advance(minute - 20_000 + 1);
+    await tick();
     expect(continued(scene, session)).toEqual([]);
     sessions.goOn({ session, on: true });
     clock.advance(1);

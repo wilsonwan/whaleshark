@@ -112,6 +112,15 @@ test("going on after the limit can be taken back", async () => {
   expect(goOn).toHaveBeenCalledWith(false);
 });
 
+test("Undo stays available after reset while the session is still scheduled", async () => {
+  const goOn = vi.fn(async () => null);
+  const end = <LimitEnd id="e" error={raw} resetsAt={now - 20_000} />;
+  const { user } = show(end, { goOn, scheduled: true });
+  expect(screen.getByText(/has ended. This session will go on by itself.$/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  expect(goOn).toHaveBeenCalledWith(false);
+});
+
 test.each([
   ["a server that cannot go on by itself", now + hour, {}, /It ends at 13:00/],
   ["an unknown end", null, { goOn: vi.fn() }, /did not say when it ends/],

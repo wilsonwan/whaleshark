@@ -211,7 +211,8 @@ The end of the conversation says why the agent stopped. **Details** has the word
 - **Try again** carries on where the agent stopped. To use another model, choose it in the message box
   first.
 - **Go on then** appears when a usage limit stopped the agent and Whaleshark knows when the limit
-  ends. The session then goes on by itself. Press **Undo** to take that back, or just write.
+  ends. The session goes on by itself a minute later. You can press **Undo** or write a message
+  any time before it starts.
 
 ## Steer, queue and stop
 
