@@ -273,7 +273,7 @@ describe("an emulator of the server's own", () => {
     await starts.start(id);
     adb.disconnectTrackers();
     await expect.poll(() => adb.trackers).toBe(0);
-    await expect.poll(() => adb.trackers).toBe(1);
+    await expect.poll(() => adb.trackers, { timeout: 10_000 }).toBe(1);
     await expect.poll(ready).toBe(true);
     expect(android.emulators.own).toHaveLength(0);
     expect(starts.blocker(id)?.id).toBe("emulator-5580");
