@@ -20,6 +20,7 @@ internal class WaitingState(private val owner: ComposerState) {
     class Removal(
         entry: QueueEntry,
         after: List<String>,
+        val name: String,
         val done: Deferred<SessionResult<Unit>?>,
     ) : RemovedEntry(entry, after)
 
@@ -71,7 +72,7 @@ internal class WaitingState(private val owner: ComposerState) {
     }
 
     /** Removes [entry], which [undo] can put back for [time] milliseconds. */
-    fun remove(connection: Connected, entry: QueueEntry, time: Long) {
+    fun remove(connection: Connected, entry: QueueEntry, time: Long, name: String) {
         if (!has(connection, entry)) return
         val after = rows(connection).after(entry)
         owner.failure = null
@@ -81,7 +82,7 @@ internal class WaitingState(private val owner: ComposerState) {
                 if (result is Failure) owner.failure = result.removalFailure()
                 result
             }
-        val removal = Removal(entry, after, done)
+        val removal = Removal(entry, after, name, done)
         removals += removal
         machine.scope.launch {
             val result = done.await()

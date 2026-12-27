@@ -31,6 +31,26 @@ class HeldMessagesTest : ConversationFixture() {
     }
 
     @Test
+    fun pendingUnsentNamesSurviveEarlierExpiry() = runTest {
+        val machine = openWithKeys()
+        machine.drop()
+        settle()
+        send("again")
+        send("again")
+        val (first, second) = held.map { it.key }
+        tag("remove-$first").performClick()
+        settle()
+        advanceTimeBy(1000)
+        tag("remove-$second").performClick()
+        settle()
+        advanceTimeBy(5200)
+        settle()
+        tag("undo-$first").assertDoesNotExist()
+        tag("undo-$second")
+            .assertContentDescriptionEquals("Undo removal of unsent message 2, again")
+    }
+
+    @Test
     fun aWaitingEditCannotBeStoppedWhileSaving() = runTest {
         val machine = openWithKeys()
         machine.drop()
@@ -61,9 +81,13 @@ class HeldMessagesTest : ConversationFixture() {
         text("Not sent yet").assertIsDisplayed()
         val (one, two) = held.map { it.key }
         tag("edit-$one").assertTextContains("one")
-        tag("remove-$two").performClick()
+        tag("remove-$two")
+            .assertContentDescriptionEquals("Remove unsent message 2, two")
+            .performClick()
         settle()
-        tag("undo-$two").performClick()
+        tag("undo-$two")
+            .assertContentDescriptionEquals("Undo removal of unsent message 2, two")
+            .performClick()
         settle()
         tag("edit-$two").performClick()
         settle()
@@ -118,7 +142,9 @@ class HeldMessagesTest : ConversationFixture() {
         settle()
         assertTrue(machine.params("sessions.send").isEmpty())
         text("May not have arrived").assertExists()
-        tag("again-${held.single().key}").performClick()
+        tag("again-${held.single().key}")
+            .assertContentDescriptionEquals("Send again, unsent message 1, unsure")
+            .performClick()
         settle()
         assertEquals(1, machine.params("sessions.send").size)
         tag("held").assertDoesNotExist()

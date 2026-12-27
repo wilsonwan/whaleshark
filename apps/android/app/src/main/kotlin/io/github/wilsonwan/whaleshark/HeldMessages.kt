@@ -3,7 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +28,7 @@ internal class HeldState(private val owner: ComposerState) {
         FAILED,
     }
 
-    private class Removal(val message: UnsentMessage) {
+    private class Removal(val message: UnsentMessage, val name: String) {
         var undo by mutableStateOf(Undo.AVAILABLE)
     }
 
@@ -84,7 +84,9 @@ internal class HeldState(private val owner: ComposerState) {
             message.delivery != Delivery.QUEUE && items.none(message::isIn)
         }
 
-    fun removed(message: UnsentMessage) = removals.any { it.message.key == message.key }
+    fun removalName(message: UnsentMessage) = removals.find { it.message.key == message.key }?.name
+
+    fun removed(message: UnsentMessage) = removalName(message) != null
 
     fun edit(message: UnsentMessage) {
         owner.edit(message.key, message.content.draft())
@@ -94,7 +96,7 @@ internal class HeldState(private val owner: ComposerState) {
     fun again(message: UnsentMessage) = unsent.again(owner.id, message.key)
 
     /** Removes [message], which [undo] can put back for [time] milliseconds. */
-    fun remove(message: UnsentMessage, time: Long) {
+    fun remove(message: UnsentMessage, time: Long, name: String = message.text) {
         if (removing(message) || removed(message)) return
         pendingRemovals += message.key
         owner.machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -106,7 +108,7 @@ internal class HeldState(private val owner: ComposerState) {
                 return@launch
             }
             if (failedRemoval == message.key) failedRemoval = null
-            val removal = Removal(message)
+            val removal = Removal(message, name)
             removals += removal
             unsent.send(owner.id)
             delay(time)
@@ -171,19 +173,28 @@ internal fun HeldMessages(controls: ComposerState, queue: List<QueueEntry>, room
             if (rows.any { it.state == UnsentState.WAITING && !held.removed(it) })
                 RowsWait("Not sent yet")
             LazyColumn(Modifier.heightIn(max = waitingHeight(room)).testTag("held")) {
-                items(rows, { it.key }) { message ->
+                itemsIndexed(rows, { _, message -> message.key }) { index, message ->
                     val entry = remember(message) { message.asEntry() }
                     val motion = Modifier.animateItem()
+                    val removed = held.removalName(message)
                     when {
-                        held.removed(message) ->
-                            RemovedRow(motion, entry.id, held.dismissAction(message)) {
+                        removed != null ->
+                            RemovedRow(motion, entry.id, removed, held.dismissAction(message)) {
                                 held.undo(message)
                             }
                         message.key == controls.editing ->
                             EditedRow(motion, entry, !controls.sending && !controls.dictating) {
                                 controls.stopEditing()
                             }
-                        else -> HeldRow(motion, controls, message, entry, time)
+                        else ->
+                            HeldRow(
+                                motion,
+                                controls,
+                                message,
+                                entry,
+                                "unsent ${entry.actionName(index)}",
+                                time,
+                            )
                     }
                 }
             }
@@ -197,6 +208,7 @@ private fun HeldRow(
     controls: ComposerState,
     message: UnsentMessage,
     entry: QueueEntry,
+    name: String,
     time: Long,
 ) {
     val held = controls.held
@@ -237,19 +249,21 @@ private fun HeldRow(
         if (message.state == UnsentState.UNSURE)
             TextButton(
                 { held.again(message) },
-                Modifier.heightIn(min = touchTarget).testTag("again-${entry.id}"),
+                Modifier.heightIn(min = touchTarget).testTag("again-${entry.id}").semantics {
+                    contentDescription = "Send again, $name"
+                },
                 enabled = !removing,
             ) {
                 Text("Send again")
             }
         IconAction(
             LineIcons.x,
-            "Remove",
+            "Remove $name",
             "remove-${entry.id}",
             enabled = !removing,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         ) {
-            held.remove(message, time)
+            held.remove(message, time, name)
         }
     }
 }

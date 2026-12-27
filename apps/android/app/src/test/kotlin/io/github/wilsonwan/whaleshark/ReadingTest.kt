@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -84,6 +86,37 @@ class ReadingSettingsTest {
 }
 
 class ReadingShellTest : ShellFixture() {
+    @Test
+    @Config(qualifiers = "w320dp-h900dp-mdpi", fontScale = 2f)
+    fun largeSizeChoicesFitAndChangeTheSample() {
+        openSettings("appearance")
+        awaitTag("appearance")
+        fun layout(name: String): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            tag(name).performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                assertTrue(it(results))
+            }
+            return results.single()
+        }
+        val before = layout("code-sample").layoutInput.style.fontSize
+        for (kind in listOf("message", "code")) {
+            for (size in TextSize.entries) {
+                val name = "$kind-size-$size"
+                tag(name).performScrollTo().assertTextEquals(size.label)
+                val result = layout(name)
+                assertEquals(name, 1, result.lineCount)
+                assertEquals(name, size.label.length, result.getLineEnd(0, visibleEnd = true))
+                assertFalse(name, result.isLineEllipsized(0))
+            }
+            tag("$kind-size-LARGEST").performClick().assertIsSelected()
+        }
+        assertEquals(TextSize.LARGEST, app.reading.messages)
+        assertEquals(
+            before * TextSize.LARGEST.scale,
+            layout("code-sample").layoutInput.style.fontSize,
+        )
+    }
+
     @Test
     fun hidingAndMovingPlacesChangesTheBar() {
         openSettings("appearance")

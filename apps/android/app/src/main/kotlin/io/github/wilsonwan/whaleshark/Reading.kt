@@ -232,6 +232,7 @@ internal fun ReadingSection() {
         TextSize.entries.map { Segment(it.label, "message-size-$it") },
         TextSize.entries.indexOf(reading.messages),
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        stacks = true,
     ) {
         reading.messages(TextSize.entries[it])
     }
@@ -240,6 +241,7 @@ internal fun ReadingSection() {
         TextSize.entries.map { Segment(it.label, "code-size-$it") },
         TextSize.entries.indexOf(reading.code),
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        stacks = true,
     ) {
         reading.code(TextSize.entries[it])
     }
