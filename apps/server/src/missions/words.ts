@@ -34,11 +34,10 @@ export function newsBatch(news: readonly News[], about: (session: string) => str
   const lines = [head];
   let length = head.length;
   for (const { kind, session, text } of news) {
-    const subject = session === null ? "The project" : about(session);
-    const line = `${subject} ${newsWords[kind]}.`;
+    const line = session === null ? "Project update." : `${about(session)} ${newsWords[kind]}.`;
     const full = !text
       ? line
-      : bySession.includes(kind)
+      : session !== null && bySession.includes(kind)
         ? `${line}\n${fence("report of an agent", unfenced(text))}`
         : `${line} ${text}`;
     length += 2 + full.length;
@@ -51,9 +50,15 @@ export function newsBatch(news: readonly News[], about: (session: string) => str
 export const beginText =
   "The person started this project. Read the goal and the rules, split the work into parts, and start the first sessions.";
 
-export const projectUpdate = (goal: string, rules: string) =>
+const whenDone = (endless: boolean) =>
+  endless
+    ? "This project has no end. When all parts are done, wait."
+    : "When all parts are done, check whether the goal is reached. If it is, say so with mission_reached, and then wait. Invent no work.";
+
+export const projectUpdate = (goal: string, rules: string, endless?: boolean) =>
   [
     "Use this goal and these rules in place of the previous ones.",
+    ...(endless === undefined ? [] : [whenDone(endless)]),
     fence("goal, written by the person", goal),
     fence("rules, written by the person", rules),
   ].join("\n\n");
@@ -114,9 +119,7 @@ export function coordinatorBrief(
       "- What you need from the person, or want them to look at, goes into mission_ask. When a session showed its work, give the session and the item with it. Permissions, and questions meant for the person, only the person answers.",
       "- Keep the parts and the memory up to date as you go. This conversation may be replaced by a fresh one that knows only them.",
       "- Write to the person seldom and briefly: what is there now, not what you did. They see the parts, decisions and questions beside the chat.",
-      mission.endless
-        ? "- This project has no end. When all parts are done, wait."
-        : "- When all parts are done, check whether the goal is reached. If it is, say so with mission_reached, and then wait. Invent no work.",
+      `- ${whenDone(mission.endless)}`,
     ].join("\n"),
     fence("goal, written by the person", mission.goal),
     fence("rules, written by the person", mission.rules),
