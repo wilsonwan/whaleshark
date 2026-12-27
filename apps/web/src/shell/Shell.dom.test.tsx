@@ -284,6 +284,25 @@ describe("panes", () => {
     expect(region("Bottom pane")).toBeNull();
   });
 
+  test.each([
+    ["Bottom pane", "bottom.height", 300, 1440, 480, 120, "ArrowUp"],
+    ["Tools pane", "tools.width", 600, 1100, 900, 404, "ArrowLeft"],
+  ] as const)(
+    "%s keeps its saved size when an arrow cannot enlarge it",
+    async (pane, setting, size, width, height, limit, key) => {
+      writeSavedSetting(setting, size);
+      const { user } = renderApp();
+      await user.click(button(pane));
+      const handle = screen.getByRole("separator", { name: `Resize ${pane.toLowerCase()}` });
+      act(() => setWindowSize(width, height));
+      expect(handle.getAttribute("aria-valuenow")).toBe(String(limit));
+      fireEvent.keyDown(handle, { key });
+      act(() => setWindowSize(1440, 900));
+      expect(handle.getAttribute("aria-valuenow")).toBe(String(size));
+      expect(readSavedSetting(setting)).toBe(size);
+    },
+  );
+
   test("the tools pane handle moves 16px per arrow key, stops at its limits and resets on double-click", async () => {
     const { user } = renderApp();
     await user.click(button("Tools pane"));
