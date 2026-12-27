@@ -755,6 +755,7 @@ export function Shell({
         />
       ) : null}
       <div
+        inert={sidebarOver}
         className={cx(
           "flex min-w-0 flex-1 flex-col py-2 pr-2 transition-[padding] duration-(--motion-panel) ease-out",
           !beside && "pl-2",
@@ -771,7 +772,7 @@ export function Shell({
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
-            inert={toolsWide || toolsOver || sidebarOver}
+            inert={toolsWide || toolsOver}
             className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
             <TopBar
