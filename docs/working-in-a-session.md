@@ -37,6 +37,7 @@ should be and what must stay as it is.
 
 For a question on its own, choose **No folder** at the end of the list. To keep the work in
 a folder of your own, choose **Make it a folder** in the session menu and give it a name and a place.
+OpenCode continues the same conversation there. Pi keeps each conversation in its original folder.
 
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
@@ -715,7 +716,9 @@ A worktree is a second copy of your folder, with its own branch in Git. Use one 
 at the same time, or when the folder itself must stay as it is.
 
 - In a new session, choose **In a new worktree** below the message box before you send.
-- In a session that already runs, choose **Move to worktree…**.
+- In a session that already runs, choose **Move to worktree…**. OpenCode moves the conversation
+  when you next send a message. For Pi or a program you added that cannot resume a conversation,
+  Whaleshark leaves the session and changes in place.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then

@@ -46,7 +46,8 @@ const definition = acpCommand.extend({
   signedOut: z.boolean().default(false),
   modes: z.partialRecord(z.enum(permissionModes), z.string()).default({ auto: "initial" }),
 });
-type Definition = z.output<typeof definition>;
+const resume = Symbol("resume");
+type Definition = z.output<typeof definition> & { [resume]?: boolean };
 function refuse(text: string): never {
   throw new MethodError(errorCode.invalidParams, text);
 }
@@ -103,6 +104,15 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
   let base = create();
   return {
     ...base,
+    get canResumeInAnotherFolder() {
+      return (
+        row[resume] ??
+        (async (options: CheckOptions) => {
+          await inspect(row, options, resume);
+          return row[resume] === true;
+        })
+      );
+    },
     get permissionModes() {
       return base.permissionModes;
     },
@@ -144,7 +154,11 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
     open: (options) => base.open({ ...options, env: { ...row.defaults, ...options.env } }),
   };
 }
-async function inspect(row: Definition, options: CheckOptions, authMethod?: string) {
+async function inspect(
+  row: Definition,
+  options: CheckOptions,
+  authMethod?: string | typeof resume,
+) {
   const run = { ...options, env: { ...row.defaults, ...options.env } };
   const file = program(row, run.env);
   const config = hooks(row);
@@ -158,6 +172,8 @@ async function inspect(row: Definition, options: CheckOptions, authMethod?: stri
       (reply) => validateInitialize(config, reply),
       {
         initialized: async (reply, ask, folder, facts) => {
+          row[resume] = facts.load || facts.resume;
+          if (authMethod === resume) return;
           row.images = facts.prompt.image;
           row.auth =
             isObject(reply) && Array.isArray(reply.authMethods)
@@ -212,7 +228,7 @@ async function inspect(row: Definition, options: CheckOptions, authMethod?: stri
     );
   } catch {
     refuse(
-      authMethod
+      typeof authMethod === "string"
         ? `Could not sign in with ${row.command}.`
         : `Could not start ${row.command}. Check the command and its arguments.`,
     );

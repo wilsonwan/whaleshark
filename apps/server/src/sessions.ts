@@ -98,7 +98,7 @@ import { publicAttachment, type StoredAttachment } from "./attachments/store.ts"
 import { commandFor, SessionCommands } from "./agent-commands.ts";
 import { chooseMode, type AgentModes } from "./agent-modes.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
-import { scrubbedError, type AgentVariableValues } from "./variables.ts";
+import { agentEnvironment, scrubbedError, type AgentVariableValues } from "./variables.ts";
 import { agentVariable } from "./agent-programs.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
@@ -109,7 +109,7 @@ import type { PageInput } from "./tools/show-page.ts";
 import { cleanIssue, cleanPull } from "./link-text.ts";
 import { TextCleaner } from "./clean-text.ts";
 import { GivenSecrets, maxGivenSecrets, secretMark, type ScrubOptions } from "./given-secrets.ts";
-import { deleteSessionRecords } from "./project-records.ts";
+import { deleteSessionRecords, previousFolderKey, projectSessionIds } from "./project-records.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
 import type { RawLogWriter } from "./raw-log.ts";
@@ -314,6 +314,7 @@ export interface SideChatSource {
   /** Whether a turn of the session runs. */
   working: boolean;
   folder: string;
+  movedFrom?: (folder: string, forkOf?: string) => boolean;
   /** Whether an agent may start in the folder with what the folder brings along. */
   trusted: () => Promise<boolean>;
   /** Replaces the secrets the session was given. */
@@ -417,6 +418,7 @@ export interface SessionsOptions {
   quickReplies?: () => QuickReplies | undefined;
   quickEnabled?: (agent: string) => boolean;
   sideChatWorking?: (session: string) => boolean;
+  closeSideChats?: (session: string) => Promise<void> | undefined;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
   presence?: Pick<WorktreePresence, "present">;
@@ -3547,6 +3549,7 @@ export class Sessions implements ToolSessions {
       refusal: this.#sideChatRefusal(live),
       working: live.turn !== undefined,
       folder: this.#folderOf(live),
+      movedFrom: this.#movedFrom(live.record.project),
       trusted: async () =>
         project?.trust === "trusted" || (project?.trust === "ask" && !(await this.#mustAsk(live))),
       scrub: {
@@ -3564,6 +3567,7 @@ export class Sessions implements ToolSessions {
         "The session is archived, so it has no side chat",
       );
     try {
+      this.#refuseSource(live);
       this.#refuseClaim(id);
       this.#refuseWorktree(live);
     } catch (error) {
@@ -4194,6 +4198,86 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  #movedFrom(project: string) {
+    return (folder: string, forkOf?: string) =>
+      this.#options.projects.get(project)?.path === folder ||
+      (forkOf !== undefined &&
+        !!this.#options.db
+          .prepare(`SELECT 1 FROM sessions s JOIN worktrees w ON w.id=s.worktree_id
+            WHERE s.project_id=?1 AND w.session_folder=?2 AND (
+              (s.agent='opencode' AND s.agent_reference=?3) OR EXISTS (
+                SELECT 1 FROM turn_points WHERE session_id=s.id AND agent_reference=?3
+              )
+            )`)
+          .get(project, folder, forkOf)) ||
+      !!this.#options.db
+        .prepare("SELECT 1 FROM settings WHERE name=?")
+        .get(previousFolderKey(project, folder));
+  }
+
+  async #checkResume(agent: string, canResume?: boolean) {
+    const adapter = this.#findAdapter(agent);
+    const resume = canResume ?? adapter?.canResumeInAnotherFolder;
+    if (resume === undefined || resume === true) return;
+    if (
+      resume &&
+      (await resume({
+        ...agentEnvironment(await this.#options.environment(), agent, this.#options.variables),
+        signal: AbortSignal.timeout(120_000),
+      }))
+    )
+      return;
+    throw new MethodError(
+      errorCode.notAllowed,
+      `${adapter?.name ?? "This program"} cannot resume this conversation in another folder. Keep it here.`,
+    );
+  }
+
+  async #requireResume(ids: string[]) {
+    const chats = this.#options.db.prepare(
+      "SELECT agent FROM side_chats WHERE session_id=? AND deleted_at IS NULL AND agent_reference IS NOT NULL",
+    );
+    for (const id of ids) {
+      if (this.#options.sideChatWorking?.(id))
+        throw new MethodError(
+          errorCode.sessionBusy,
+          "Wait for the side chat to finish before moving.",
+        );
+      const chat = chats.get(id);
+      if (chat) await this.#checkResume(String(chat.agent));
+      const live = this.#find(id);
+      const record = live?.record ?? this.#store.session(id);
+      if (record?.reference || record?.wentBack?.session.reference)
+        await this.#checkResume(record.agent, live?.adapter?.canResume);
+    }
+  }
+
+  usesProjectFolder(id: string) {
+    return !this.#store.session(folderOwner(this.#options.db, id))?.worktree;
+  }
+
+  #projectUsers(project: string) {
+    return projectSessionIds(this.#options.db, project).filter((id) => this.usesProjectFolder(id));
+  }
+
+  checkRelocation(project: string) {
+    return this.#requireResume(this.#projectUsers(project));
+  }
+
+  closeForPromotion(project: string) {
+    return this.#closeForMove(this.#projectUsers(project));
+  }
+
+  async #closeForMove(ids: string[]) {
+    await this.#requireResume(ids);
+    for (const id of ids) {
+      await this.#options.closeSideChats?.(id);
+      await this.#closing.get(id);
+      const member = this.#find(id);
+      if (member) await this.#closeAgent(member, "its session is moving to another folder");
+    }
+  }
+
   #moveOwner(id: string) {
     const live = this.#get(id);
     if (live.record.archivedAt !== null)
@@ -4373,21 +4457,11 @@ export class Sessions implements ToolSessions {
 
   moveOwner(id: string) {
     const live = this.#moveOwner(id);
-    const users = [...this.#tree(id)]
-      .map((key) => this.#find(key))
-      .filter(
-        (member): member is Live => !!member && this.#owner(member.record.id) === this.#owner(id),
-      );
     return {
       project: live.record.project,
       scrub: live.secrets.snapshot(),
       title: live.record.title,
-      close: async () => {
-        for (const member of users) {
-          await this.#closing.get(member.record.id);
-          await this.#closeAgent(member, "its session is moving to a worktree");
-        }
-      },
+      close: () => this.#closeForMove([id, ...this.#store.descendants(id, true)]),
       publish: (worktree: SessionWorktree) => {
         live.record = { ...live.record, worktree };
         if (live.record.search?.branch) this.#syncLinks(live);
@@ -5029,6 +5103,7 @@ export class Sessions implements ToolSessions {
               }),
               latestLimits: () => this.#options.limits?.latest(adapter.id),
               folder: worktree?.sessionFolder ?? project.path,
+              movedFrom: this.#movedFrom(live.record.project),
               mode: live.record.mode,
               ...(live.record.fast &&
                 (live.record.agent === "claudecode" || !live.record.reference) && { fast: true }),

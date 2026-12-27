@@ -5,6 +5,16 @@ import { MethodError } from "./method-error.ts";
 
 export const projectIdentityKey = (id: string) => "projectIdentity/" + id;
 
+export function previousFolderKey(project: string, path: string) {
+  return "previous-folder:" + project + ":" + path;
+}
+
+export function rememberPreviousFolder(db: DatabaseSync, project: string, path: string) {
+  db.prepare("INSERT OR IGNORE INTO settings (name,value) VALUES (?, '1')").run(
+    previousFolderKey(project, path),
+  );
+}
+
 export function saveProjectIdentity(db: DatabaseSync, id: string, value: string) {
   db.prepare(
     "INSERT INTO settings (name,value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value WHERE value<>excluded.value",
@@ -58,6 +68,7 @@ export function deleteProjectRecords(
   db.prepare("DELETE FROM settings WHERE name = 'folder-commands:' || ?").run(project);
   db.prepare("DELETE FROM word_list_terms WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = ?").run(projectIdentityKey(project));
+  db.prepare("DELETE FROM settings WHERE name GLOB ?").run(previousFolderKey(project, "*"));
   db.prepare("UPDATE projects SET removed_at = ?, env = '[]' WHERE id = ?").run(now, project);
   return { sessions, archived, ...files };
 }

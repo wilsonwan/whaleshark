@@ -36,6 +36,7 @@ export function piAdapter(
   return {
     id: "pi",
     name: "Pi",
+    canResumeInAnotherFolder: false,
     setup: {
       install: {
         command: "curl -fsSL https://pi.dev/install.sh | sh",

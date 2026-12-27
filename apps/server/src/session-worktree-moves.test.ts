@@ -19,6 +19,7 @@ import {
   write,
   writeGitWrapper,
 } from "./git-test-support.ts";
+import { testAdapter } from "./test-sessions.ts";
 import { worktreeStartsBusyMessage } from "./session-worktrees.ts";
 import { waitForStep } from "./worktree-test-support.ts";
 import {
@@ -44,6 +45,59 @@ vi.setConfig({ testTimeout: 120_000 });
 useWorktreeScene();
 
 describe("moving a session into a worktree", () => {
+  test.each([false, true])(
+    "a side chat follows the move only if it can resume (resumable: %s)",
+    async (resumable) => {
+      const program = testAdapter(resumable ? "opencode" : "pi");
+      const scene = await open({
+        grant: true,
+        writer: {
+          ...program.adapter,
+          tools: "http",
+          copies: true,
+          onlyTools: true,
+          canResumeInAnotherFolder: resumable,
+        },
+      });
+      const { call, project } = scene;
+      const {
+        session: { id: session },
+      } = await call("sessions.start", { project, agent: program.adapter.id });
+      await call("sessions.send", { session, text: "start" });
+      await vi.waitFor(() => expect(program.last().turns).toHaveLength(1));
+      program.report({ type: "reference", reference: "main" });
+      program.report({ type: "turn-ended", outcome: "done" });
+      await vi.waitFor(async () => expect((await scene.data(session)).state).toBe("done"));
+      const { chat } = await call("sideChats.open", { session });
+      await call("sideChats.send", { chat: chat.id, text: "first" });
+      await vi.waitFor(() => expect(program.last().options.sessionId).toBe(chat.id));
+      const first = program.last();
+      await vi.waitFor(() => expect(first.turns).toHaveLength(1));
+      write(repo, "a.txt", "edit");
+      if (resumable)
+        await expect(call("sessions.moveToWorktree", { session })).rejects.toMatchObject({
+          code: "session_busy",
+        });
+      program.report({ type: "reference", reference: "aside" });
+      program.report({ type: "turn-ended", outcome: "done" });
+      if (!resumable) await call("sessions.switchAgent", { session, agent: "test" });
+      const move = call("sessions.moveToWorktree", { session, branch: "new" });
+      if (!resumable) {
+        await expect(move).rejects.toThrow(/cannot resume/);
+        expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("edit");
+        return;
+      }
+      await move;
+      expect(first.closes).toBe(1);
+      await call("sideChats.send", { chat: chat.id, text: "second" });
+      const { sessionFolder } = await scene.details(session);
+      await vi.waitFor(() =>
+        expect(program.last().options).toMatchObject({ folder: sessionFolder, reference: "aside" }),
+      );
+      program.report({ type: "turn-ended", outcome: "done" });
+    },
+  );
+
   test.each([
     ["feature", "feature/test"],
     ["feature/test", "feature"],
@@ -506,6 +560,9 @@ describe("move guards and recovery", () => {
           .sessions()
           .setHold(id, { reason: "hold", until: scene.clock.now() + 10000 }),
       ).toThrow();
+      await expect(scene.call("sideChats.open", { session: id })).rejects.toMatchObject({
+        code: "session_busy",
+      });
       await expect(scene.call("sessions.compact", { session: id })).rejects.toMatchObject({
         code: "session_busy",
       });

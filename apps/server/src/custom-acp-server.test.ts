@@ -1,8 +1,16 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import {
+  renameSync,
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+} from "node:fs";
 import { join } from "node:path";
 import { settingsEntityId } from "@whaleshark/protocol";
 import { acpTexts } from "./acp-texts.ts";
 import { expect, test } from "vite-plus/test";
+import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import { begin, lastAgentText } from "./acp-server-support.ts";
 import { askText, historyText } from "./acp-stand-in-scripts.ts";
 import { acpStandIn } from "./test-setups.ts";
@@ -10,6 +18,7 @@ import {
   addProject,
   folder,
   home,
+  root,
   connect,
   dataDir,
   entityData,
@@ -120,6 +129,91 @@ test("a program without permission controls decides when to ask", async () => {
   const session = await startSession(peer, id, undefined, "auto");
   expect(await turn(peer, session, "default")).toBe("done");
 }, 60000);
+test("adding and refreshing keep the command readable and prevent unsupported moves", async () => {
+  const { peer, agent } = await added(false);
+  const saved = () => JSON.parse(readFileSync(join(dataDir, "custom-acp.json"), "utf8"))[0];
+  expect(saved()).not.toHaveProperty("canResume");
+  const project = await addProject(peer);
+  const session = await startSession(peer, agent, project, "accept-edits");
+  expect(await turn(peer, session, "default")).toBe("done");
+  await peer.client.call("sessions.archive", { session, archived: true });
+  await peer.client.call("agents.models", { agent, refresh: "now" });
+  expect(saved()).not.toHaveProperty("canResume");
+  const path = folder + "-new";
+  renameSync(folder, path);
+  await expect(peer.client.call("projects.relocate", { project, path })).rejects.toThrow(
+    /Pebble cannot resume/,
+  );
+}, 60000);
+
+test("a saved command without resume information is checked before moving", async () => {
+  const { peer, agent, server } = await added(false);
+  const { session } = await peer.client.call("sessions.start", {
+    agent,
+    project: "no-folder",
+    mode: "accept-edits",
+  });
+  await peer.client.call("projects.setTrust", { project: session.data.project, trust: "trusted" });
+  expect(await turn(peer, session.id, "default")).toBe("done");
+  await stop(server);
+  const path = join(dataDir, "custom-acp.json");
+  const rows = JSON.parse(readFileSync(path, "utf8"));
+  delete rows[0].canResume;
+  writeFileSync(path, JSON.stringify(rows));
+  await begin();
+  const again = await connect();
+  await expect(
+    again.client.call("projects.create", { session: session.id, name: "Notes", parent: folder }),
+  ).rejects.toThrow(/Pebble cannot resume/);
+}, 60000);
+
+test("renaming the repository keeps a conversation open in an independent worktree", async () => {
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  write(folder, "file", "first");
+  commitAll(env, folder);
+  const { peer, agent } = await added(false);
+  const project = await addProject(peer);
+  const {
+    session: { id: session },
+  } = await peer.client.call("sessions.start", {
+    agent,
+    project,
+    mode: "accept-edits",
+    worktree: { base: { kind: "current" }, branch: "notes" },
+  });
+  expect(await turn(peer, session, "default")).toBe("done");
+  const path = folder + "-new";
+  renameSync(folder, path);
+  expect((await peer.client.call("projects.relocate", { project, path })).warning).toBe("");
+  expect(await turn(peer, session, "history")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+}, 60000);
+
+test("a move leaves a conversation that cannot reopen in its original folder", async () => {
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  write(folder, "file", "first");
+  commitAll(env, folder);
+  const { peer, agent } = await added(false);
+  const project = await addProject(peer);
+  const session = await startSession(peer, agent, project, "accept-edits");
+  expect(await turn(peer, session, "default")).toBe("done");
+  write(folder, "file", "second");
+  await expect(
+    peer.client.call("sessions.moveToWorktree", { session, branch: "new" }),
+  ).rejects.toThrow(/Pebble cannot resume/);
+  expect(readFileSync(join(folder, "file"), "utf8")).toBe("second");
+  const path = folder + "-new";
+  renameSync(folder, path);
+  await expect(peer.client.call("projects.relocate", { project, path })).rejects.toThrow(
+    /Pebble cannot resume/,
+  );
+  renameSync(path, folder);
+  expect(await turn(peer, session, "history")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+}, 60000);
+
 test("a program without load cannot silently start over", async () => {
   const { server, peer, agent } = await added(false);
   const session = await startSession(peer, agent, undefined, "accept-edits");

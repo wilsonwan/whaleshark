@@ -1,6 +1,7 @@
 import { mkdirSync, renameSync, symlinkSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
+import { testAdapter } from "./test-sessions.ts";
 import { git, initRepository } from "./git-test-support.ts";
 import {
   head,
@@ -34,6 +35,36 @@ test("a renamed repository keeps its sessions and repairs its marked worktrees",
   await scene.turnDone(first);
   expect(scene.agent.last().options.folder).toBe((await scene.details(first)).folder);
 });
+
+test.each([false, true])(
+  "relocation reopens a worktree and its side chat only if trust changes (trust reset: %s)",
+  async (reset) => {
+    const program = testAdapter("other");
+    const { call, project, db } = await open({
+      grant: true,
+      writer: { ...program.adapter, tools: "http", copies: true, onlyTools: true },
+    });
+    const {
+      session: { id: session },
+    } = await call("sessions.start", {
+      project,
+      agent: "other",
+      worktree: { base: { kind: "current" }, branch: "notes" },
+    });
+    await call("sessions.send", { session, text: "start" });
+    await vi.waitFor(() => expect(program.last().turns).toHaveLength(1));
+    program.report({ type: "reference", reference: "main" });
+    program.report({ type: "turn-ended", outcome: "done" });
+    await call("sideChats.open", { session });
+    await vi.waitFor(() => expect(program.opened).toHaveLength(2));
+    const path = join(root, "new");
+    renameSync(repo, path);
+    if (reset) db.prepare("DELETE FROM settings WHERE name=?").run("projectIdentity/" + project);
+    const review = await call("projects.relocate", { project, path });
+    if (reset) await call("projects.relocate", { project, path, confirm: review.confirm });
+    expect(program.opened.map((entry) => entry.closes)).toEqual(reset ? [1, 1] : [0, 0]);
+  },
+);
 
 test("a different Git repository needs a yes for that place and refuses another added folder", async () => {
   const scene = await open();

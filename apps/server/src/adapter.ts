@@ -69,6 +69,7 @@ export interface AgentAdapter {
   readonly id: string;
   /** The agent's name, for people. */
   readonly name: string;
+  readonly canResumeInAnotherFolder?: boolean | ((options: CheckOptions) => Promise<boolean>);
   ownMcpServers?(home: string): Promise<OwnMcpServers>;
   projectMcpFiles?(): readonly string[];
   /** Whether it starts in a folder that is not trusted, and leaves out what the folder brings. */
@@ -231,6 +232,7 @@ export interface AdapterOpenOptions {
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
   sessionId: string;
+  movedFrom?: (folder: string, forkOf?: string) => boolean;
   /** The folder the session runs in: its project's folder. */
   folder: string;
   mode: PermissionMode;
