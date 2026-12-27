@@ -155,6 +155,7 @@ phone, hold the message. An entry that the agent cannot do is not there.
 
 If the agent is working, the first two stop it. After you went back, press **Undo** at the end of the
 conversation to get everything back, also on another device. Undo is there until you send a new message.
+If the session is archived, unarchive it first.
 
 Files come back only in a Git repository, for the newest 50 messages and for 30 days. Whaleshark never
 touches your commits and branches, files that Git ignores, and files that look like keys. It keeps the

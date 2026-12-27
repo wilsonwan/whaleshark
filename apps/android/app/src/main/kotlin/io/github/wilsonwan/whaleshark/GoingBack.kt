@@ -192,7 +192,7 @@ internal fun OwnMessageMenu(
 
 /** The end of a conversation that went back. */
 @Composable
-internal fun WentBackLine(enabled: Boolean, undo: () -> Unit) {
+internal fun WentBackLine(enabled: Boolean, archived: Boolean, undo: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.fillMaxWidth().heightIn(min = touchTarget).testTag("went-back"),
@@ -211,9 +211,14 @@ internal fun WentBackLine(enabled: Boolean, undo: () -> Unit) {
             style = quietText,
         )
         Text(" ·", Modifier.clearAndSetSemantics {}, color = muted, style = quietText)
-        TextButton(undo, Modifier.heightIn(min = touchTarget).testTag("undo-went-back"), enabled) {
+        TextButton(
+            undo,
+            Modifier.heightIn(min = touchTarget).testTag("undo-went-back"),
+            enabled && !archived,
+        ) {
             Text("Undo")
         }
+        if (archived) Text("Unarchive to undo.", color = muted, style = quietText)
     }
 }
 

@@ -8,6 +8,7 @@ import { dismissQuestion, undoGoBack, useGoing, type Question } from "./store";
 /** The end of a conversation that went back: how to undo it, and what was in the way. */
 export function WentBack({ session }: { session: Session }) {
   const source = useSource();
+  const archived = session.archivedAt !== null;
   const { busy, failure, question } = useGoing(source, session.id);
   return (
     <>
@@ -20,12 +21,13 @@ export function WentBack({ session }: { session: Session }) {
           Went back
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || archived}
             onClick={() => void undoGoBack(source, session.id)}
             className="rounded-mark px-1 text-accent hover:underline disabled:opacity-50"
           >
             Undo
           </button>
+          {archived && <span>Unarchive to undo.</span>}
         </div>
       )}
       {failure && (
@@ -33,7 +35,7 @@ export function WentBack({ session }: { session: Session }) {
           <Revealed text={failure} />
         </p>
       )}
-      {question && (
+      {question && !archived && (
         <LostFiles question={question} onClose={() => dismissQuestion(source, session.id)} />
       )}
     </>

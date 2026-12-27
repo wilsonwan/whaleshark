@@ -39,7 +39,7 @@ import {
   moveDraft,
 } from "./drafts";
 import { blockedBy } from "./attachments";
-import { editSent, stopEditingSent } from "./put-back";
+import { editSent, putBack, stopEditingSent } from "./put-back";
 
 const machine = "local";
 const a = () => draftFor("a", machine);
@@ -618,6 +618,19 @@ describe("after the app starts again", () => {
     expect(a().read()).toMatchObject({ text: "Said better", chips: [{ file: sent }] });
     reload();
     expect(a().read().replaces).toBeUndefined();
+  });
+
+  test("stopping an edit after restarting removes it below the returned message", () => {
+    a().update({ text: "Draft" });
+    editSent(a(), "one", { text: "Continue", attachments: [file] });
+    putBack(a(), { text: "Continue\nOnly run tests" }, "two", { previous: "one" });
+    reload();
+    stopEditingSent(a());
+    expect(a().read()).toMatchObject({
+      text: "Continue\nOnly run tests\nDraft",
+      restored: { item: "two" },
+      chips: [],
+    });
   });
 
   test("stopping an edit after restarting keeps a retyped first line", () => {

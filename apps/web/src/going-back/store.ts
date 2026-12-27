@@ -1,6 +1,13 @@
 import { maxSessionPoints, type LostFiles } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
-import { focusComposer, putBack, sessionDraft, takeOut, type SentWords } from "../composer";
+import {
+  focusComposer,
+  putBack,
+  sessionDraft,
+  stopEditingSent,
+  takeOut,
+  type SentWords,
+} from "../composer";
 import { currentView, getHistory } from "../history";
 import {
   mayHaveArrived,
@@ -114,9 +121,9 @@ export const goBack = (
     (listed) => !listed.includes(message.id) && (!previous || listed.at(-1) === previous),
     (listed) => {
       const draft = sessionDraft(source, session);
-      const { restored, replaces } = draft.read();
-      if (replaces && items.slice(index).includes(replaces.item))
-        draft.update({ replaces: undefined });
+      const { replaces } = draft.read();
+      if (replaces && items.slice(index).includes(replaces.item)) stopEditingSent(draft);
+      const { restored } = draft.read();
       if (alreadyBack && restored && restored.previous === items.at(-1)) takeOut(draft, restored);
       putBack(draft, message, message.id, { previous: listed?.at(-1) ?? previous });
       focusComposer(session, "end");

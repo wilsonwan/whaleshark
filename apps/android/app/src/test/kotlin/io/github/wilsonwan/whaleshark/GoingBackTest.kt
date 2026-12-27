@@ -319,6 +319,24 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
+    fun undoWaitsUntilTheSessionIsUnarchived() = runTest {
+        val fake = show()
+        hold("message 3")
+        choose("message-go-back")
+        tag("undo-went-back").assertIsEnabled()
+        fake.archive("s")
+        settle()
+        tag("undo-went-back").assertIsNotEnabled()
+        text("Unarchive to undo.").assertIsDisplayed()
+        fake.archive("s", false)
+        settle()
+        tag("undo-went-back").assertIsEnabled()
+        choose("undo-went-back")
+        await(hasText("message 4"))
+        tag("went-back").assertDoesNotExist()
+    }
+
+    @Test
     fun undoRemovesTheOldestListedMessageAndItsFile() = runTest {
         undoOldestListed(lost = false)
     }
@@ -414,6 +432,11 @@ class GoingBackTest : ConversationFixture() {
         fake.lostFiles = lost
         tag("undo-went-back").performClick()
         repeat(3) { settle() }
+        fake.archive("s")
+        settle()
+        tag("lost-files").assertDoesNotExist()
+        fake.archive("s", false)
+        settle()
         tag("keep-files").performClick()
         repeat(3) { settle() }
         assertEquals(JsonPrimitive(true), fake.params("sessions.undoGoBack").last()["keepFiles"])
