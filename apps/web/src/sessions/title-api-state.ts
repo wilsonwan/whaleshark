@@ -22,6 +22,13 @@ export function useTitleApiState(target?: {
     return () => {
       current = false;
     };
-  }, [source, target?.connection, api?.kind, api?.address, revision]);
+  }, [
+    source,
+    target?.connection,
+    api?.kind,
+    api?.address,
+    target?.settings?.titleKeySet,
+    revision,
+  ]);
   return { status, refresh: () => setRevision((n) => n + 1) };
 }

@@ -413,13 +413,14 @@ private fun ColumnScope.Main(
                     show()
                 }
             }
-            val settings = target?.machine?.serverSettings?.current
+            val settings =
+                target?.machine?.link?.directory?.snapshot?.collectAsState()?.value?.settings()
             if (
                 target != null &&
                     SUGGEST_NAME in target.connection.features &&
                     settings?.titleWriter == TitleWriter.Api
             ) {
-                LaunchedEffect(target, settings.titleApi) {
+                LaunchedEffect(target, settings.titleApi, settings.titleKeySet) {
                     target.apiReady = false
                     val state = target.machine.actions.titleApi(target.connection)
                     target.apiReady = state is SessionResult.Success && state.value.canWriteTitles

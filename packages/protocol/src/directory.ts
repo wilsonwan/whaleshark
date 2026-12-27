@@ -699,6 +699,7 @@ export const entityKinds = {
       /** Null while none is set. Absent from older servers. */
       titleWriter: titleWriterSchema.nullable().optional(),
       titleApi: titleApiSchema.nullable().optional(),
+      titleKeySet: z.boolean().optional(),
       /** The folder new worktrees go into, or null for the default. Absent from older servers. */
       worktreeFolder: boundedText(maxPathLength).nullable().optional(),
       /** The folder for new projects. Null for `newProjectsFolder`. Absent from older servers. */

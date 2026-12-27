@@ -167,6 +167,7 @@ sealed interface EntityData {
         val newSessionAgent: NewSessionAgent? = null,
         val titleWriter: TitleWriter? = null,
         val titleApi: TitleApi? = null,
+        val titleKeySet: Boolean? = null,
         val worktreeFolder: String? = null,
         val projectsFolder: String? = null,
         val branchPrefix: String? = null,
@@ -377,6 +378,7 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         },
                     titleWriter = data.optional("titleWriter", ::readTitleWriter),
                     titleApi = data.nullable("titleApi", ::readTitleApi),
+                    titleKeySet = data.optional("titleKeySet", ::readBoolean),
                     knowsNewSessionAgent = "newSessionAgent" in data.json,
                     newSessionAgent = data.nullable("newSessionAgent", ::readNewSessionAgent),
                     worktreeFolder =

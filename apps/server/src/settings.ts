@@ -257,6 +257,7 @@ export interface SettingsOptions {
   containsToken(text: string): boolean;
   /** `before` holds the values from before the change. */
   changed?: (params: Values, before: SettingsValues) => void;
+  titleKeySet?: () => boolean;
   removeTitleKey?: () => void;
   db: DatabaseSync;
   directory: Directory;
@@ -315,7 +316,7 @@ export class Settings {
       if (!sameStoredValue(this.#value(name), common))
         this.#values = { ...this.#values, [name]: common };
     }
-    this.#put();
+    this.publish();
   }
 
   /** What this server has from before settings followed the person goes to them, once. */
@@ -385,7 +386,7 @@ export class Settings {
     inTransaction(this.#options.db, () => this.#storeOnlyHere(onlyHere));
     this.#onlyHere = onlyHere;
     this.#take(back);
-    this.#put();
+    this.publish();
   }
 
   #access(name: Name) {
@@ -576,7 +577,7 @@ export class Settings {
         proposal.stale.abort();
     }
     this.#options.changed?.(params, before);
-    this.#put();
+    this.publish();
     for (const [name, value] of given) {
       if (caller !== "person" || unloggedValues.has(name) || typeof value !== "string")
         this.#options.log(`Set the setting ${name}`);
@@ -594,8 +595,12 @@ export class Settings {
     ]);
   }
 
-  #put(): void {
-    const data = { ...this.#values, onlyHere: [...this.#onlyHere].sort() };
+  publish(): void {
+    const data = {
+      ...this.#values,
+      onlyHere: [...this.#onlyHere].sort(),
+      ...(this.#values.titleApi && { titleKeySet: this.#options.titleKeySet?.() }),
+    };
     this.#options.directory.put({ kind: "settings", id: settingsEntityId, data });
   }
 }

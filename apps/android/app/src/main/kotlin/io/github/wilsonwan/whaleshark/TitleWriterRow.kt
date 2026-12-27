@@ -30,6 +30,7 @@ internal fun TitleWriterRow(
     sessions: MachineSessions,
     writer: TitleWriter,
     api: TitleApi?,
+    titleKeySet: Boolean?,
     enabled: Boolean,
     interrupted: (String) -> Unit,
 ) {
@@ -38,7 +39,7 @@ internal fun TitleWriterRow(
     var state by remember(connection, api) { mutableStateOf<SessionResult<TitleApiState>?>(null) }
     var editing by remember(sessions) { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(connection, api, sheet.open, revision) {
+    LaunchedEffect(connection, api, titleKeySet, sheet.open, revision) {
         if (connection != null) {
             state = sessions.actions.titleApi(connection)
             if ((state as? SessionResult.Success)?.value?.keySet == true)
