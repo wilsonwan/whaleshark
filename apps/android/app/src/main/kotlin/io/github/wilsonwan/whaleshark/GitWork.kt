@@ -81,6 +81,19 @@ internal data class GitProblem(
     val interrupted: Boolean = false,
 )
 
+internal class GitHubDraft(val checkout: GitRepository, val owners: List<String>) {
+    var owner by mutableStateOf(owners.first())
+    var name by
+        mutableStateOf(
+            checkout.root
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .replace(Regex("[^a-zA-Z0-9._-]+"), "-")
+                .take(100)
+        )
+    var public by mutableStateOf(false)
+}
+
 /** The words of a pull request that is not open yet. */
 @Stable
 internal class PullDraft(base: String, message: String, var branch: String?) {
@@ -716,31 +729,30 @@ internal class GitWork(
             repository?.noRemote == true &&
                 machine.connection?.features?.contains(PUT_ON_GITHUB) == true
 
-    var owners by mutableStateOf<List<String>?>(null)
+    var creation by mutableStateOf<GitHubDraft?>(null)
         private set
 
-    private var creationCheckout: GitRepository? = null
-
     fun openGitHub() {
-        if (running != null || !offersGitHub || refusal(GitStep.PUSH) != null) return
-        creationCheckout = repository
-        run(GitStep.PUSH, { send(repositoryOwners(target)) }) { owners = it }
+        if (creation != null || running != null || !offersGitHub || refusal(GitStep.PUSH) != null)
+            return
+        val checkout = repository ?: return
+        run(GitStep.PUSH, { send(repositoryOwners(target)) }) {
+            creation = GitHubDraft(checkout, it)
+        }
     }
 
     fun closeGitHub() {
-        creationCheckout = null
-        owners = null
+        creation = null
         problem = null
     }
 
     fun putFolder(owner: String, name: String, private: Boolean) {
-        if (running != null || refusal(GitStep.PUSH) != null || owners?.contains(owner) != true)
-            return
-        val before = creationCheckout ?: return
+        val form = creation ?: return
+        if (running != null || refusal(GitStep.PUSH) != null || owner !in form.owners) return
         run(
             GitStep.PUSH,
             {
-                pushChecked(before) { checkout ->
+                pushChecked(form.checkout) { checkout ->
                     send(putOnGitHub(target, owner, name, private, checkout))
                 }
             },
