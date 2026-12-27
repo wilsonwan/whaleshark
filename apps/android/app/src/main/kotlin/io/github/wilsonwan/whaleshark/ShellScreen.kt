@@ -1158,7 +1158,7 @@ internal fun ShellScreen(shell: Shell) {
                             } else split.hidden = !split.hidden
                         }
                     }
-                    val beside = wide && !listOutside && pages.isNotEmpty()
+                    val beside = wide && !listOutside
                     val stack: List<String> =
                         Place.entries.filter { it != Place.SESSIONS && it != place }.map { "$it" } +
                             listOfNotNull(
@@ -1489,7 +1489,10 @@ internal fun ShellScreen(shell: Shell) {
                                                             }
                                                         }
                                                     val side: (@Composable () -> Unit)? =
-                                                        if (beside) ({ pageOf(pages.last()) })
+                                                        if (beside)
+                                                            pages.lastOrNull()?.let { next ->
+                                                                { pageOf(next) }
+                                                            }
                                                         else null
                                                     val replacement =
                                                         replacementSession(
@@ -1604,7 +1607,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 side,
                                                             )
                                                         route == "${Place.FORGE}" ->
-                                                            key(subjected?.sessions) {
+                                                            key(forgeOverview) {
                                                                 ForgeScreen(
                                                                     routeFrame,
                                                                     all,
@@ -1619,6 +1622,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                         )
                                                                     },
                                                                     {
+                                                                        pages = emptyList()
                                                                         if (
                                                                             it.entry.id !=
                                                                                 subjected?.entry?.id
