@@ -457,6 +457,28 @@ class UsageScreenTest : ShellFixture() {
     }
 
     @Test
+    fun failedLimitsShowTheReasonInsteadOfAnEmptyPlanList() = runTest {
+        usage {
+            usage.limits = buildJsonObject {
+                putJsonArray("agents") {
+                    addJsonObject {
+                        put("agent", "codex")
+                        put("state", "failed")
+                        put("message", "Sign in to read plan limits.")
+                        put("limits", JsonNull)
+                        put("readAt", JsonNull)
+                        put("spendReset", false)
+                    }
+                }
+            }
+        }
+        tap("usage-limits")
+        settle()
+        text("office · Codex · Sign in to read plan limits.").assertExists()
+        text("No plan limits reported").assertDoesNotExist()
+    }
+
+    @Test
     fun anOldServerSaysItCannotReportUsage() = runTest {
         usage { usage.supported = false }
         compose.waitUntil(10000) {

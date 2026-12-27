@@ -243,7 +243,7 @@ private fun LazyListScope.status(
     shown: List<UsageShown>,
     empty: Boolean,
     reading: String,
-    none: String,
+    none: String?,
 ) {
     for (one in shown) {
         if (one.troubled) note { MessageLine(one.trouble(state.now(), rememberTimeWords())) }
@@ -679,12 +679,16 @@ private fun Breakdown(state: UsageState, reports: List<UsageReport>) {
 @Composable
 private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
     val now = clock(if (state.account == null) 60_000 else 1000)
-    val readings = shown.flatMap { one ->
-        (one.answer as? UsageAnswer.Limits)?.entries.orEmpty().map {
-            Reading(one.source.id, one.source.name, it, one.current && one.failure == null)
-        }
-    }
-    val plans = accounts(readings.filter { state.agent == null || it.entry.agent == state.agent })
+    val readings =
+        shown
+            .flatMap { one ->
+                (one.answer as? UsageAnswer.Limits)?.entries.orEmpty().map {
+                    Reading(one.source.id, one.source.name, it, one.current && one.failure == null)
+                }
+            }
+            .filter { state.agent == null || it.entry.agent == state.agent }
+    val plans = accounts(readings)
+    val failures = readings.filter { it.entry.state == LimitState.FAILED }
     plans
         .find { it.key == state.account }
         ?.let { plan ->
@@ -699,8 +703,17 @@ private fun Limits(state: UsageState, shown: List<UsageShown>, split: Boolean) {
             shown,
             plans.isEmpty(),
             reading,
-            if (unread) reading else "No plan limits reported",
+            when {
+                unread -> reading
+                failures.isNotEmpty() -> null
+                else -> "No plan limits reported"
+            },
         )
+        for (failure in failures) {
+            val entry = failure.entry
+            val message = entry.message?.takeIf { it.isNotBlank() } ?: "Could not read plan limits."
+            note { MessageLine("${failure.name} · ${usageAgentName(entry.agent)} · $message") }
+        }
         val rows = if (split) plans.chunked(2) else plans.map { listOf(it) }
         itemsIndexed(rows, { _, row -> row.joinToString { it.key } }) { index, row ->
             if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 8.dp))

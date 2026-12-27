@@ -196,15 +196,16 @@ function Panel({
     refresh + spent,
     metric === "Limits" ? "" : prices,
   );
-  const plans = accounts(data.readings.filter((r) => !agent || r.entry.agent === agent));
-  const waiting =
-    data.pending ||
-    data.readings.some((r) => r.entry.state === "waiting" && (!agent || agent === r.entry.agent));
+  const readings = data.readings.filter((r) => !agent || r.entry.agent === agent);
+  const plans = accounts(readings);
+  const failures = readings.filter((r) => r.entry.state === "failed");
+  const waiting = data.pending || readings.some((r) => r.entry.state === "waiting");
   const scanning = data.reports.some((r) => r.scanning);
   const populated = data.reports.some((r) => r.totals.turns);
   const limits = metric === "Limits";
   const filled = limits ? plans.length > 0 : populated && !scanning;
   const unread =
+    (limits && failures.length > 0) ||
     machines.length === 0 ||
     (data.errors.length > 0 && !data.reports.length && !data.readings.length);
   const stale = !limits && !data.pending && data.period !== periodOf(days, agent);
@@ -218,6 +219,16 @@ function Panel({
           {outdated !== undefined && <UpdateHere machine={outdated} />}
         </div>
       ))}
+      {limits &&
+        failures.map(({ machine, name, entry }) => (
+          <p
+            key={JSON.stringify([machine, entry.agent])}
+            role="alert"
+            className="text-small text-error"
+          >
+            {name} · {agentName(entry.agent)} · {entry.message || "Could not read plan limits."}
+          </p>
+        ))}
       {!filled && (waiting || !unread) && (
         <Status quiet={waiting || scanning}>
           {scanning
