@@ -84,8 +84,8 @@ internal fun SideConversation(
     }
     LaunchedEffect(works) { if (atEnd()) list.requestScrollToItem(0) }
     val state = page.snapshot
-    LaunchedEffect(store, state.older, state.loadingOlder, state.problem) {
-        if (state.older && !state.loadingOlder && state.problem == null)
+    LaunchedEffect(store, state.older, state.loadingOlder, state.restoringHistory, state.problem) {
+        if (state.older && !state.restoringHistory && !state.loadingOlder && state.problem == null)
             snapshotFlow { list.canScrollForward }.collect { if (!it) store.loadOlder() }
     }
     LaunchedEffect(store, state.newerUntil, state.loadingOlder, state.problem, wanted) {

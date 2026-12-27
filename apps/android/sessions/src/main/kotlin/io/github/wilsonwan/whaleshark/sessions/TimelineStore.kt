@@ -28,10 +28,13 @@ import io.github.wilsonwan.whaleshark.protocol.unsubscribeTimeline
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.util.Collections
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +43,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -82,6 +86,7 @@ data class TimelineSnapshot(
     val detached: Boolean = false,
     val problem: TimelineFailure? = null,
     val loadingOlder: Boolean = false,
+    val restoringHistory: Boolean = false,
     val appended: Long = 0,
     val cursor: Cursor? = null,
     val pages: Map<String, PageRevision> = emptyMap(),
@@ -222,6 +227,18 @@ internal constructor(
     private val replies = MutableStateFlow<Map<String, QuickReply>>(emptyMap())
     val quickReplies = replies.asStateFlow()
     private var mode = Mode.FOLLOWING
+    @Volatile private var followingAgain: CompletableDeferred<Unit>? = null
+    var readingHistory: Boolean
+        get() = followingAgain != null
+        set(value) {
+            if (value == readingHistory) return
+            if (value) followingAgain = CompletableDeferred()
+            else {
+                followingAgain?.complete(Unit)
+                followingAgain = null
+            }
+        }
+
     private var viewingPage = false
     private var watchingRequests = false
     private val changedEpoch
@@ -240,6 +257,7 @@ internal constructor(
 
     private var connection: MachineState.Connected? = null
     private var subscription: Job? = null
+    private var recovery: Job? = null
     private var page: Job? = null
     private var detachedAt: Cursor? = null
     /** Runs while the person sees nothing of the session yet. */
@@ -292,7 +310,8 @@ internal constructor(
         connection = next
         if (next != null && QUICK_REPLIES !in next.features) replies.value = emptyMap()
         subscribed = false
-        mutable.value = mutable.value.copy(current = false, loadingOlder = false)
+        mutable.value =
+            mutable.value.copy(current = false, loadingOlder = false, restoringHistory = false)
         if (next != null && mode != Mode.STOPPED) subscribe()
     }
 
@@ -313,6 +332,12 @@ internal constructor(
 
     private fun cancelWork() {
         cancelSubscription()
+        cancelPages()
+    }
+
+    private fun cancelPages() {
+        recovery?.cancel()
+        recovery = null
         page?.cancel()
         page = null
     }
@@ -368,12 +393,13 @@ internal constructor(
                                     reply.code == ErrorCodes.TOO_MANY_SUBSCRIPTIONS
                             ) {
                                 mode = Mode.STOPPED
-                                page?.cancel()
+                                cancelPages()
                                 mutable.value =
                                     mutable.value.copy(
                                         problem =
                                             TimelineFailure(reply.message, TimelineRetry.REOPEN),
                                         loadingOlder = false,
+                                        restoringHistory = false,
                                     )
                                 return@launch
                             }
@@ -387,9 +413,40 @@ internal constructor(
                         is Success -> {
                             subscribed = true
                             backOff.reset()
-                            val history = reloadHistory(reply.value)
+                            val previous = mutable.value
+                            val reading = followingAgain
+                            val wait = reading != null && !previous.detached && reply.value.reset
+                            val pending =
+                                if (wait)
+                                    async {
+                                        reloadHistory(reply.value, previous, keepPlace = true)
+                                    }
+                                else null
+                            val history =
+                                when {
+                                    previous.detached ->
+                                        reloadHistory(reply.value, previous, keepPlace = true)
+                                    pending != null ->
+                                        select {
+                                            pending.onAwait { it }
+                                            checkNotNull(reading).onAwait { null }
+                                        }
+                                    else -> null
+                                }
                             if (!isActive || connection !== client.online) return@launch
                             applyReply(reply.value, history)
+                            if (
+                                !previous.detached &&
+                                    history == null &&
+                                    reply.value.reset &&
+                                    previous.cursor != null &&
+                                    reply.value.older
+                            ) {
+                                if (pending != null && previous.staysDetached(reply.value)) {
+                                    pending.cancel()
+                                    restoreHistory(reply.value, previous, null)
+                                } else restoreHistory(reply.value, previous, pending)
+                            }
                             if (!isActive) return@launch
                             val caughtUp = !overflow && held.all { applyChange(it) && isActive }
                             clearEvents()
@@ -415,22 +472,60 @@ internal constructor(
     private fun TimelineSnapshot.staysDetached(reply: TimelineSubscription) =
         items.last().seq < if (detached) reply.items.last().seq else reply.items.first().seq
 
-    private suspend fun reloadHistory(reply: TimelineSubscription): TimelinePage? {
-        val state = mutable.value
+    private fun restoreHistory(
+        reply: TimelineSubscription,
+        previous: TimelineSnapshot,
+        pending: Deferred<TimelinePage?>?,
+    ) {
+        mutable.value = mutable.value.copy(restoringHistory = true)
+        recovery =
+            owner.scope.launch {
+                val history =
+                    if (pending == null) reloadHistory(reply, previous, keepPlace = false)
+                    else pending.await()
+                if (!isActive || connection !== client.online) return@launch
+                val latest = mutable.value.copy(restoringHistory = false)
+                if (history == null || latest.pageBoundary != reply.items.first().seq) {
+                    mutable.value = latest
+                    return@launch
+                }
+                merge(
+                    history.items,
+                    checkNotNull(latest.cursor),
+                    latest.copy(
+                        pageBoundary = history.items.firstOrNull()?.seq ?: latest.pageBoundary,
+                        older = history.older,
+                    ),
+                )
+            }
+        if (pending != null) recovery?.invokeOnCompletion { pending.cancel() }
+    }
+
+    private suspend fun reloadHistory(
+        reply: TimelineSubscription,
+        state: TimelineSnapshot,
+        keepPlace: Boolean,
+    ): TimelinePage? {
         val cursor = state.cursor ?: return null
         if (!reply.reset || !state.detached && cursor.epoch == reply.epoch) return null
         val boundary = state.pageBoundary ?: return null
         val last = state.items.lastOrNull() ?: return null
         val first = reply.items.firstOrNull()?.seq ?: return null
-        val separate = state.staysDetached(reply)
+        val separate = keepPlace && state.staysDetached(reply)
         if (!separate && (!reply.older || boundary >= first)) return null
-        if (!separate && reply.items.none { it.seq == last.seq && it.id == last.id }) return null
+        if (
+            !separate &&
+                last.seq >= first &&
+                reply.items.none { it.seq == last.seq && it.id == last.id }
+        )
+            return null
         var before = if (separate) last.seq + 1 else first
         val items = ArrayDeque<TimelineItem>()
         var bytes = 0L
         while (true) {
             val result = client.call(fetchTimeline(session, before))
-            if (result !is Success || mutable.value.items !== state.items) return null
+            if (result !is Success || state.detached && mutable.value.items !== state.items)
+                return null
             val page = result.value
             if (
                 separate &&
@@ -457,8 +552,7 @@ internal constructor(
             merge(reply.items, cursor)
             return
         }
-        page?.cancel()
-        page = null
+        cancelPages()
         val previous = mutable.value
         val base =
             TimelineSnapshot(
@@ -655,7 +749,9 @@ internal constructor(
             if (page != null || !state.current && mode != Mode.DETACHED) return@withContext
             val source = client.online ?: return@withContext
             if (source !== connection || changedEpoch) return@withContext
-            mutable.value = state.copy(loadingOlder = true, problem = null)
+            recovery?.cancel()
+            mutable.value =
+                state.copy(loadingOlder = true, restoringHistory = false, problem = null)
             page =
                 owner.scope.launch(start = CoroutineStart.LAZY) {
                     val result =
@@ -773,11 +869,11 @@ internal constructor(
     suspend fun returnToLatest() =
         withContext(owner.dispatcher) {
             if (mode != Mode.DETACHED) {
-                page?.cancel()
-                page = null
+                cancelPages()
                 mutable.value =
                     mutable.value.copy(
                         loadingOlder = false,
+                        restoringHistory = false,
                         problem =
                             mutable.value.problem?.takeUnless { it.retry == TimelineRetry.PAGE },
                     )
