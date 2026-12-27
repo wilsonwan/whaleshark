@@ -148,10 +148,12 @@ export const undoGoBack = (source: SessionSource, session: string) => {
     },
     (listed) => listed.length > 0,
     (listed) => {
-      if (put && draft.read().restored === put) {
+      const current = draft.read().restored;
+      if (put?.restoration && current?.restoration === put.restoration) {
         const outsideWindow =
           listed?.length === maxSessionPoints && (!put.previous || !listed.includes(put.previous));
-        if (matches && (!listed || listed.includes(put.item) || outsideWindow)) takeOut(draft, put);
+        if (matches && (!listed || listed.includes(put.item) || outsideWindow))
+          takeOut(draft, current);
         draft.update({ restored: undefined });
       }
       focusComposer(session);
