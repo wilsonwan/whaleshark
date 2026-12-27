@@ -78,7 +78,7 @@ async function setup(name = "grok") {
   return { server, client, project, start, session, ask, answer };
 }
 
-test("auto and full access are available, trust waits at opening and in the turn, lasting grants are cancelled", async () => {
+test("auto and full access are available, trust waits at opening and in the turn, lasting grants are refused", async () => {
   const { client, project, session, ask, answer } = await setup();
   for (const mode of ["ask", "accept-edits"] as const) {
     expect(
@@ -93,7 +93,7 @@ test("auto and full access are available, trust waits at opening and in the turn
   await answer(second);
   await waitForState(client, session, "done");
   expect(await turn(client, session, "ask-always-only")).toBe("done");
-  expect(lastAgentText(known(await timeline(client, session)))).toBe(askText("cancelled"));
+  expect(lastAgentText(known(await timeline(client, session)))).toBe(askText("reject_once"));
   expect(sentMethods(session)).not.toContain("session/set_mode");
 });
 
