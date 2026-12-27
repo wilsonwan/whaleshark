@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { KnownItem, SessionEntity } from "@whaleshark/protocol";
-import { afterAll, afterEach, expect, onTestFinished, test } from "vite-plus/test";
+import { afterAll, afterEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import type { AdapterEvent, BackgroundWork } from "./adapter.ts";
+import { claudeCodeAdapter } from "./claude-code.ts";
+import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
+import { standIn, standInVersion } from "./test-setups.ts";
 import { AgentModels } from "./agent-models.ts";
 import { AgentModes } from "./agent-modes.ts";
 import { PatientDatabase, roomFrom } from "./full-disk.ts";
@@ -699,6 +702,65 @@ test("a message that the agent did nothing with yet is given again", async () =>
   const h = await restart(db);
   expect(h.agent.last().turns[0]).toMatch(/may not have reached you:\n\nPaint the fence$/);
 });
+
+test.each(["message", "steer"])(
+  "a restart during Claude's tool input does not repeat the %s or picture",
+  { timeout: 30_000 },
+  async (delivery) => {
+    const { agent, sessions, running, data, db, clock } = setup();
+    const receipts: AdapterEvent["type"][] = [];
+    const claude = claudeCodeAdapter({ locate: () => standIn(standInVersion) });
+    vi.spyOn(agent.adapter, "open").mockImplementation((options) =>
+      claude.open({
+        ...options,
+        report(event) {
+          if (event.type === "turn-accepted" || event.type === "message-taken")
+            receipts.push(event.type);
+          options.report(event);
+        },
+        folder: dataDir,
+        env: { HOME: dataDir, PATH: process.env.PATH ?? "" },
+      }),
+    );
+    onTestFinished(() => sessions.close());
+    const id = await running();
+    const wait = { timeout: 10_000 };
+    await vi.waitFor(() => expect(data(id).state).toBe("done"), wait);
+    expect(receipts).toEqual(["turn-accepted"]);
+    receipts.length = 0;
+    const spy = vi.spyOn(ClaudeCodeMapping.prototype, "message");
+    onTestFinished(() => {
+      spy.mockRestore();
+    });
+    const picture = addPicture(db, clock.now());
+    if (delivery === "steer") {
+      sessions.send({ session: id, text: "steer-before-tool Paint the fence" });
+      await vi.waitFor(
+        () => expect(spy).toHaveBeenCalledWith(expect.objectContaining({ subtype: "init" })),
+        wait,
+      );
+      sessions.send({ session: id, text: "In green", attachments: [picture], delivery });
+    } else {
+      sessions.send({ session: id, text: "tool-input Paint the fence", attachments: [picture] });
+    }
+    await vi.waitFor(
+      () =>
+        expect(spy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            event: expect.objectContaining({
+              delta: expect.objectContaining({ type: "input_json_delta" }),
+            }),
+          }),
+        ),
+      wait,
+    );
+    expect(receipts).toEqual([delivery === "steer" ? "message-taken" : "turn-accepted"]);
+    await sessions.close();
+    const next = await restart(db);
+    expect(next.agent.last().turns).toEqual([expect.stringMatching(/then go on\.$/)]);
+    expect(next.agent.last().turnAttachments).toEqual([[]]);
+  },
+);
 
 test("a restart continues an accepted turn without repeating its message or picture", async () => {
   const { db, id, done, sessions, clock, report } = await inTurn();

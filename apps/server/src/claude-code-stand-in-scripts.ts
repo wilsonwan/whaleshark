@@ -643,11 +643,11 @@ class Assistant {
     await this.#stream({ type: "content_block_stop", index });
   }
 
-  async tool(
+  async startTool(
     name: string,
     input: Record<string, unknown>,
     id = this.#player.next("toolu"),
-  ): Promise<string> {
+  ): Promise<number> {
     const index = this.#index++;
     await this.#stream({
       type: "content_block_start",
@@ -659,6 +659,15 @@ class Assistant {
       index,
       delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
     });
+    return index;
+  }
+
+  async tool(
+    name: string,
+    input: Record<string, unknown>,
+    id = this.#player.next("toolu"),
+  ): Promise<string> {
+    const index = await this.startTool(name, input, id);
     await this.#complete({ type: "tool_use", id, name, input });
     await this.#stream({ type: "content_block_stop", index });
     return id;
@@ -880,6 +889,12 @@ async function playWrite(player: StandInPlayer, tool: "Write" | "Bash"): Promise
   await toolResult(player, id, { text: "Done", structured: {} });
   await player.released("finish");
   await closeWith(player, `Wrote ${name}`);
+}
+
+async function playToolInput(player: StandInPlayer): Promise<void> {
+  const message = new Assistant(player, { partial: true });
+  await message.startTool(askCall.name, askCall.input);
+  await player.waitForSteer();
 }
 
 async function playOneCall(
@@ -1676,6 +1691,14 @@ export const standInScripts: Record<string, StandInScript> = {
     playOneCall(player, askCall, bypass, (outcome) =>
       allowed(outcome) ? askAllowedText : askDeniedText,
     ),
+
+  async "steer-before-tool"(player) {
+    await player.waitForSteer();
+    player.takeSteers();
+    await playToolInput(player);
+  },
+
+  "tool-input": playToolInput,
 
   async "ask-edit"(player) {
     for (const call of askEditCalls) {
