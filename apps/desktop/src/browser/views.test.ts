@@ -1467,7 +1467,7 @@ test("a fixed page shrinks inside the pane, keeps its size on reload and starts 
   expect(b.last().preview).toEqual({ size: null, scheme: "app" });
 });
 
-test("a connection without browser preview ignores size and colour commands", async () => {
+test("without browser preview, size and colour commands are ignored but closing the tab ends the page", async () => {
   const b = setup(undefined, false);
   await b.request(load);
   await tick();
@@ -1480,6 +1480,9 @@ test("a connection without browser preview ignores size and colour commands", as
   });
   expect(wc.debugger.sendCommand).not.toHaveBeenCalled();
   expect(wc.enableDeviceEmulation).not.toHaveBeenCalled();
+  await b.request({ ...target, action: "closeTab" });
+  expect(wc.isDestroyed()).toBe(true);
+  expect(await b.request({ ...target, action: "status" })).toBeUndefined();
 });
 
 test("a film and its pictures use the chosen page size even in a small pane", async () => {
