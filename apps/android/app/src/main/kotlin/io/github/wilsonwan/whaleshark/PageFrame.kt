@@ -274,8 +274,25 @@ internal class PageFrame(context: Context) : FrameLayout(context) {
         if (whole || !disallow) super.requestDisallowInterceptTouchEvent(disallow)
     }
 
+    var style: String? = null
+        set(value) {
+            if (value == field) return
+            field = value
+            if (ready) applyStyle()
+        }
+
+    private fun applyStyle() {
+        val css = style ?: return
+        ask(
+            "document.getElementById('$VISUAL_STYLE_ID')?.replaceChildren(" +
+                org.json.JSONObject.quote(css) +
+                ")"
+        ) {}
+    }
+
     private fun drawn() {
         ready = true
+        applyStyle()
         requestLayout()
         finished()
     }

@@ -8,7 +8,6 @@ import android.view.ContextThemeWrapper
 import android.view.View.MeasureSpec
 import android.webkit.ConsoleMessage
 import android.webkit.WebView
-import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withScale
 import io.github.wilsonwan.whaleshark.connection.CannotDrawException
@@ -53,11 +52,9 @@ internal suspend fun paintVisual(
     measured: (VisualSeen) -> Unit,
 ): Painted {
     val themed = context.themed(order.dark)
-    val start = visualStart(themed)
-    val bytes = withContext(worker) { start.encodeToByteArray() + order.html }
     val page = UnseenPage(themed, order, worker, measured)
     try {
-        page.load(bytes, order.textZoom)
+        page.load(order.html, order.textZoom)
         val fault = withTimeoutOrNull(drawTime) { page.draw() }
         val end = fault ?: page.drawn ?: VisualEnd.Fault.UNRESPONSIVE
         return Painted(page.seen(end), fault == null && page.frame.answers())
@@ -172,9 +169,8 @@ private class UnseenPage(
 
     /** The page as it looks on the app's own background, which it lets through. */
     private fun picture(height: Int): Bitmap {
-        val background = visualColours(context).getValue("--bg")
         val picture = createBitmap(order.width, height)
-        picture.eraseColor((if (order.dark) background.dark else background.light).toArgb())
+        picture.eraseColor(order.background)
         Canvas(picture).withScale(1 / pixels, 1 / pixels) { frame.draw(this) }
         return picture
     }

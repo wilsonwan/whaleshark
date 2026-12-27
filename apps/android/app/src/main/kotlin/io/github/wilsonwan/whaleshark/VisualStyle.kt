@@ -6,16 +6,24 @@ import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import kotlin.math.roundToInt
 
+internal const val VISUAL_STYLE_ID = "whaleshark-theme"
+
 internal class VisualColour(val light: Color, val dark: Color)
 
 /** The colours a page can use, by their names in `packages/protocol/src/visual-style.ts`. */
 internal fun visualColours(context: Context): Map<String, VisualColour> {
-    fun look(light: Int, dark: Int) =
-        VisualColour(Color(context.getColor(light)), Color(context.getColor(dark)))
-    fun token(token: ColorToken) = VisualColour(token.light, token.dark)
+    val themes = context.colourThemes()
+    val day = themes[false]
+    val night = themes[true]
+    fun look(token: ColorToken, light: Int, dark: Int) =
+        VisualColour(
+            if (day.original) Color(context.getColor(light)) else day[token],
+            if (night.original) Color(context.getColor(dark)) else night[token],
+        )
+    fun token(token: ColorToken) = VisualColour(day[token], night[token])
     return mapOf(
-        "--bg" to look(R.color.look_sheet_light, R.color.look_sheet_dark),
-        "--surface" to look(R.color.look_group_light, R.color.look_group_dark),
+        "--bg" to look(ColorTokens.bgSheet, R.color.look_sheet_light, R.color.look_sheet_dark),
+        "--surface" to look(ColorTokens.bgFill, R.color.look_group_light, R.color.look_group_dark),
         "--text" to token(ColorTokens.textPrimary),
         "--muted" to token(ColorTokens.textMuted),
         "--line" to token(ColorTokens.borderSubtle),
@@ -60,15 +68,19 @@ private fun Color.css() =
  * page wins over it. It holds the colours of both themes, so a page follows the phone by itself.
  */
 internal fun visualStart(context: Context): String {
+    return "<!doctype html><style id=\"$VISUAL_STYLE_ID\">" + visualCss(context) + "</style>"
+}
+
+internal fun visualCss(context: Context): String {
     val colours = visualColours(context)
     fun variables(pick: (VisualColour) -> Color) =
         colours.entries.joinToString(";") { (name, colour) -> "$name:${pick(colour).css()}" }
     val rest = visualRest.entries.joinToString(";") { (name, value) -> "$name:$value" }
-    return "<!doctype html><style>@layer whaleshark{" +
+    return "@layer whaleshark{" +
         ":root{color-scheme:light dark;${variables { it.light }};$rest;accent-color:var(--accent);" +
         "background:transparent;color:var(--text);font-family:var(--font);" +
         "font-size:${VISUAL_TEXT_SIZE}px;line-height:1.5}" +
         "@media(prefers-color-scheme:dark){:root{${variables { it.dark }}}}" +
         "body{margin:0}a{color:var(--accent)}code,kbd,pre,samp{font-family:var(--mono)}" +
-        "button,input,select,textarea{font:inherit}$ROOT_BACKGROUND}</style>"
+        "button,input,select,textarea{font:inherit}$ROOT_BACKGROUND}"
 }

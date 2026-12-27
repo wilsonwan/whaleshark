@@ -14,26 +14,27 @@ private const val CODE_LIMITS = 12
 private val smallSize = SizeF(100f, 40f)
 private val fullSize = SizeF(150f, 110f)
 
-private fun RemoteViews.show(limit: WidgetLimit) {
-    setTextViewText(R.id.widget_name, noticeText(limit.name))
-    color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
-    val left = limit.left
-    setTextViewText(R.id.widget_percent, left?.let { percent(it) + " left" } ?: "Not reported")
-    color(
-        R.id.widget_percent,
-        "setTextColor",
-        if (left != null && left < LOW_LEFT) ColorTokens.statusApprBadgeFg
-        else ColorTokens.textPrimary,
-    )
-    setViewVisibility(R.id.widget_bar, if (left == null) View.GONE else View.VISIBLE)
-    setProgressBar(R.id.widget_bar, 1000, ((left ?: 0.0) * 10).toInt(), false)
-    tint(
-        R.id.widget_bar,
-        "setProgressTintList",
-        agentColors[limit.agent] ?: ColorTokens.textMuted,
-    )
-    tint(R.id.widget_bar, "setProgressBackgroundTintList", ColorTokens.borderSubtle)
-}
+private fun RemoteViews.show(limit: WidgetLimit, drawing: WidgetDrawing) =
+    with(drawing) {
+        setTextViewText(R.id.widget_name, noticeText(limit.name))
+        color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
+        val left = limit.left
+        setTextViewText(R.id.widget_percent, left?.let { percent(it) + " left" } ?: "Not reported")
+        color(
+            R.id.widget_percent,
+            "setTextColor",
+            if (left != null && left < LOW_LEFT) ColorTokens.statusApprBadgeFg
+            else ColorTokens.textPrimary,
+        )
+        setViewVisibility(R.id.widget_bar, if (left == null) View.GONE else View.VISIBLE)
+        setProgressBar(R.id.widget_bar, 1000, ((left ?: 0.0) * 10).toInt(), false)
+        tint(
+            R.id.widget_bar,
+            "setProgressTintList",
+            agentColors[limit.agent] ?: ColorTokens.textMuted,
+        )
+        tint(R.id.widget_bar, "setProgressBackgroundTintList", ColorTokens.borderSubtle)
+    }
 
 /** The usage widget: every chosen limit, or in a small one the limit with the least left. */
 internal fun WidgetDrawing.limits(known: Known<WidgetLimit>, choice: WidgetChoice): RemoteViews {
@@ -62,7 +63,7 @@ internal fun WidgetDrawing.tightest(known: Known<WidgetLimit>): RemoteViews {
         views.setTextViewText(R.id.widget_when, "")
         return views
     }
-    views.show(limit)
+    views.show(limit, this)
     views.setTextViewText(R.id.widget_when, stamp(known.at))
     views.color(R.id.widget_when, "setTextColor", ColorTokens.textMuted)
     return views
@@ -80,7 +81,7 @@ internal fun WidgetDrawing.all(known: Known<WidgetLimit>): RemoteViews {
     val rows = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
     for ((index, limit) in known.items.withIndex()) {
         val row = RemoteViews(context.packageName, R.layout.widget_limit)
-        row.show(limit)
+        row.show(limit, this)
         row.setTextViewText(
             R.id.widget_detail,
             limit.resetsAt?.let { resetWords(it, now, ::stamp) } ?: "",

@@ -23,6 +23,29 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SharedSettingsTest {
+    @Test
+    fun offlineChoiceMeetsAThemeMadeAndThenDeletedOnTheComputer() = runTest {
+        val phone = phone()
+        phone[Settings.lightTheme] = "Paper"
+        val kiln = computer()
+        val name = "colourTheme/night"
+        val custom =
+            Json.parseToJsonElement(
+                """{"name":"Moon","scheme":"dark","background":"#000000","surface":"#101010","text":"#ffffff","accent":"#ccddee","border":"#123456"}"""
+            )
+        kiln.savedSettings.keep("theme.dark", text("night"), NOW)
+        kiln.savedSettings.keep(name, custom, NOW)
+        meet(phone, "kiln", kiln)
+        quiet()
+        assertEquals(text("Paper"), kiln.savedSettings["theme.light"])
+        assertEquals("night", phone[Settings.darkTheme])
+        assertEquals(custom, phone.colourThemes["night"])
+        kiln.savedSettings.keep(name, JsonNull, NOW + 1)
+        kiln.emit(kiln.savedSettings.changed(name))
+        quiet()
+        assertEquals(JsonNull, phone.colourThemes["night"])
+    }
+
     private val theme = Settings.theme.name
     private val dark = text("dark")
 
@@ -157,6 +180,8 @@ class SharedSettingsTest {
     fun thePhoneAloneCarriesSettingsBetweenTwoComputersAlsoThoseItDoesNotHave() = runTest {
         assertTrue("theme.light" in SettingNames.everywhere)
         assertTrue("theme.dark" in SettingNames.everywhere)
+        assertEquals("Original", Settings.all["theme.light"]?.initial)
+        assertEquals("Original", Settings.all["theme.dark"]?.initial)
         val phone = phone()
         val (forge, kiln) = computer() to computer()
         meet(phone, "forge", forge)

@@ -459,6 +459,22 @@ val releaseFileScripts =
         "scripts/test-release-signature.ts",
     )
 
+val exportThemeExamples =
+    tasks.register<ExportFromRepository>("exportThemeExamples") {
+        script = repository.file("scripts/android-theme-examples.ts")
+        sources.from(
+            script,
+            repository.file("scripts/android-colours.ts"),
+            repository.file("scripts/android-tokens-convert.ts"),
+            repository.file("scripts/android-bounded-read.ts"),
+            repository.file("apps/web/src/theme/colours.ts"),
+            repository.file("apps/web/src/theme/tokens.css"),
+        )
+        fileName = "themes.json"
+        outputDirectory = layout.buildDirectory.dir("generated/testResources/themes")
+        dependsOn(":checkNodeVersion")
+    }
+
 val exportUpdateExamples =
     tasks.register<ExportFromRepository>("exportUpdateExamples") {
         script = repository.file("scripts/android-update-examples.ts")
@@ -550,13 +566,21 @@ androidComponents.onVariants { variant ->
             layout.buildDirectory.dir("generated/testResources/connectionWords").get().asFile.path
         )
         test.sources.resources?.addGeneratedSourceDirectory(
+            exportThemeExamples,
+            ExportFromRepository::outputDirectory,
+        )
+        test.sources.resources?.addGeneratedSourceDirectory(
             exportUpdateExamples,
             ExportFromRepository::outputDirectory,
         )
     }
     for ((name, script, read) in
         listOf(
-            Triple("ColorTokens", "android-tokens.ts", listOf("apps/web/src/theme/tokens.css")),
+            Triple(
+                "ColorTokens",
+                "android-tokens.ts",
+                listOf("apps/web/src/theme/tokens.css", "apps/web/src/theme/colours.ts"),
+            ),
             Triple("LineIcons", "android-icons.ts", listOf("apps/web/package.json")),
             Triple(
                 "AgentMarks",

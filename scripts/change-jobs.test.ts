@@ -128,10 +128,10 @@ test.each([
 ])("%s, which a test of the phone runs, sets android", (path) => {
   expect(jobsForPaths([path])).toMatchObject({ android: true, test: true });
 });
-test("the tokens set android and the web jobs", () => {
-  expect(jobsForPaths(["apps/web/src/theme/tokens.css"])).toEqual({
+test.each(["tokens.css", "colours.ts"])("%s sets android and the web jobs", (file) => {
+  expect(jobsForPaths([`apps/web/src/theme/${file}`])).toEqual({
     ...all,
-    test: false,
+    test: file === "colours.ts",
     windows: false,
     android: true,
   });

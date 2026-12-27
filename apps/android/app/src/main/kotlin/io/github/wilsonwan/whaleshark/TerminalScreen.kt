@@ -34,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -58,7 +57,6 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
-private const val DARK_BELOW = 0.5f
 private const val SELECTED = 0.3f
 
 @Composable
@@ -497,13 +495,13 @@ private fun CloseDialog(record: TerminalRecord, close: () -> Unit, dismiss: () -
 
 /** The app's own colours for the ones that programs name, so that each reads on the ground. */
 @Composable
-private fun terminalLook(): TerminalLook {
+internal fun terminalLook(): TerminalLook {
     val colors = LocalWhalesharkColors.current
     val ground = LocalLookColors.current.page
     val reading = LocalReading.current
     val textSize = codeStyle().fontSize
     return remember(colors, ground, reading.font, textSize) {
-        val dark = ground.luminance() < DARK_BELOW
+        val dark = colors.dark
         val palette =
             listOf(
                 if (dark) ColorTokens.bgWindow else ColorTokens.textPrimary,

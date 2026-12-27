@@ -20,6 +20,7 @@ internal class VisualOrder(
     val pictureHeight: Int,
     val dark: Boolean,
     val textZoom: Int,
+    val background: Int,
 ) {
     fun bundle() =
         Bundle().apply {
@@ -28,6 +29,7 @@ internal class VisualOrder(
             putInt("pictureHeight", pictureHeight)
             putBoolean("dark", dark)
             putInt("textZoom", textZoom)
+            putInt("background", background)
         }
 }
 
@@ -38,6 +40,7 @@ internal fun readOrder(bundle: Bundle) =
         bundle.getInt("pictureHeight"),
         bundle.getBoolean("dark"),
         bundle.getInt("textZoom"),
+        bundle.getInt("background"),
     )
 
 /** A binder call takes less than a page or a picture may have, and fails above that. */

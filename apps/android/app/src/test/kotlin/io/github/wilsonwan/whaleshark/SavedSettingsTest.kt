@@ -89,7 +89,7 @@ private val freeOfValues =
         .filter { it.startsWith("readAloud.") }
         .toSet() - setOf("readAloud.service", "readAloud.skipCode") +
         "readAloud.deviceVoice" +
-        setOf("forge.issueFilters", "forge.pullRequestFilters") +
+        setOf("forge.issueFilters", "forge.pullRequestFilters", "theme.light", "theme.dark") +
         setOf("dictation.modelComputer", "dictation.cloudComputer", "dictation.computer")
 
 /** Settings of the shared list that this app has too. */
@@ -106,6 +106,7 @@ private val stateNames =
                 "issueFilters" to setOf("forge.issueFilters"),
                 "pullRequestFilters" to setOf("forge.pullRequestFilters"),
                 "theme" to setOf("theme"),
+                "colours" to setOf("theme.light", "theme.dark"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),

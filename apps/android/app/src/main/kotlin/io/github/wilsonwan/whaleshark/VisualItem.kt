@@ -258,10 +258,13 @@ internal fun LiveFrame(
     actions: QuoteActions?,
 ) {
     val zoom = visualZoom(LocalDensity.current)
+    val context = LocalContext.current
+    val css = remember(context, context.colourThemes()) { visualCss(context) }
     AndroidView(
         factory = { FrameLayout(it) },
         modifier = modifier.testTag("visual-content"),
         update = {
+            frame?.style = css
             frame?.textZoom = zoom
             frame?.selection = actions?.let { PageSelection(title, it) }
             if (frame == null) it.removeAllViews()
