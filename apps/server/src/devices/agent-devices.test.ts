@@ -254,6 +254,29 @@ test("a touch of the person makes the refs of the agent old", async () => {
   expect(await agent.act(call, { type: "tap", ref: 1 })).toEqual({ wasTouched: false });
 });
 
+test.each([{ app: "com.example.other" }, { link: "https://example.com" }])(
+  "a build leaves the device list only after %j opens successfully",
+  async (target) => {
+    const { all, agent, call, clock, folder, platform } = setup();
+    const file = join(folder, "app.apk");
+    writeFileSync(file, "apk");
+    const app = "com.example.pantry";
+    await all.opens.open({ id: "build-1", session: call.session, app, size: 3, file });
+    const build = async () => (await all.list()).devices[0]!.build;
+    await expect.poll(build).toMatchObject({ id: "build-1", state: "open" });
+    clock.advance(30_000);
+
+    await agent.open(call, { app, isFresh: true });
+    expect(await build()).toMatchObject({ id: "build-1", state: "open" });
+    vi.spyOn(platform, "open").mockRejectedValueOnce(new Error("Cannot open"));
+    await expect(agent.open(call, { ...target, isFresh: false })).rejects.toThrow("Cannot open");
+    expect(await build()).toMatchObject({ id: "build-1", state: "open" });
+
+    await agent.open(call, { ...target, isFresh: false });
+    expect(await build()).toBeUndefined();
+  },
+);
+
 test("an app is installed from a file in the session's folder, and only an app", async () => {
   const { platform, agent, call, folder, approve } = setup();
   const app = Buffer.from("PK\x03\x04 an app");
