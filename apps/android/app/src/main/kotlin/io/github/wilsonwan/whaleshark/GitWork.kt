@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -173,8 +174,8 @@ internal class GitWork(
     var writesMessage by mutableStateOf(true)
         private set
 
-    /** The files of a choice made before Android ended the app, until all files are compared. */
-    private var known = before.known
+    /** The paths reviewed in a restored selection, including files seen on later refreshes. */
+    private var known by mutableStateOf(before.known)
     private var listed = emptySet<String>()
 
     private enum class PageChoice {
@@ -270,7 +271,10 @@ internal class GitWork(
         get() =
             WrittenWork(
                 message.takeIf { typed },
-                left.keys.toSet(),
+                if (changes.choosing && usesIndex)
+                    left.keys +
+                        choosable.filter { !it.leftOut && it.staged == null }.map { it.path }
+                else left.keys.toSet(),
                 included.keys.toSet(),
                 known ?: listed.takeIf { chose },
                 draft?.written(),
@@ -299,7 +303,7 @@ internal class GitWork(
         get() = choosable.filter { it.leftOut && it.path !in included }
 
     val needsAllPages
-        get() = hasExceptions || known != null
+        get() = hasExceptions || known != null || laterPages != PageChoice.ALL
 
     private val hasExceptions
         get() = left.isNotEmpty() || included.isNotEmpty()
@@ -307,7 +311,8 @@ internal class GitWork(
     private val pendingExclusions
         get() =
             laterPages != PageChoice.ALL ||
-                left.isNotEmpty() && repository?.let { !it.complete || it.truncated } == true
+                (known != null || left.isNotEmpty()) &&
+                    repository?.let { !it.complete || it.truncated } == true
 
     /** Whether every file goes in, apart from those that are [leftOut]. */
     val allChosen
@@ -316,11 +321,16 @@ internal class GitWork(
     private var explicitChoice by
         mutableStateOf(before.explicitChoice || before.known?.isEmpty() == true || hasExceptions)
 
-    private val serverChooses
+    private val matchesIndex
         get() =
-            !explicitChoice &&
-                (!hasExceptions ||
-                    !pendingExclusions && choosable.all { chosen(it) != it.excludedByDefault })
+            (repository?.counts?.staged ?: 0L) > 0L &&
+                choosable.all { chosen(it) == (it.staged != null) }
+
+    private val serverChooses by derivedStateOf {
+        !explicitChoice &&
+            !pendingExclusions &&
+            (!hasExceptions || choosable.all { chosen(it) != it.excludedByDefault } || matchesIndex)
+    }
 
     val usesIndex
         get() = serverChooses && (repository?.counts?.staged ?: 0L) > 0L
@@ -329,20 +339,17 @@ internal class GitWork(
         if (entry.excludedByDefault) entry.path in included else entry.path !in left
 
     private val chose
-        get() = explicitChoice || hasExceptions || changes.choosing && !usesIndex
+        get() = explicitChoice || hasExceptions || changes.choosing
 
     private fun compare(repository: GitRepository) {
         val before = known ?: return
-        if (usesIndex) {
-            known = null
-            return
-        }
         val added = choosable.filter { it.path !in before }
-        for (entry in added) changeChoice(entry, false)
+        for (entry in added) setChosen(entry, false)
         fresh = fresh + added.map { it.path }
-        known =
-            if (repository.complete && !repository.truncated) null
-            else before + choosable.map { it.path }
+        if (repository.complete && !repository.truncated) {
+            known = listed
+            if (matchesIndex) explicitChoice = false
+        } else known = before + choosable.map { it.path }
     }
 
     fun checked(entry: GitEntry) = if (usesIndex) entry.staged != null else chosen(entry)
@@ -604,7 +611,7 @@ internal class GitWork(
         val connection = machine.connection ?: return
         if (writingMessage || !writesMessage || chosen.isEmpty() || typed && !asked) return
         val selection = messageSelection ?: return
-        val paths = if (allChosen) null else selection.paths
+        val paths = if (selection.staged || allChosen) null else selection.paths
         if (paths != null && paths.size > MAX_STAGED_PATHS) return
         val before = edits
         writingMessage = true
@@ -636,6 +643,7 @@ internal class GitWork(
     }
 
     private fun forgetMessage(text: String) {
+        known = null
         explicitChoice = false
         laterPages = PageChoice.ALL
         replaced = null

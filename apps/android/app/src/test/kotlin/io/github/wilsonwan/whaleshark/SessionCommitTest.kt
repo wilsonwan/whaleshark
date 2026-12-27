@@ -343,6 +343,18 @@ class SessionCommitTest : ShellFixture() {
         return fake
     }
 
+    @Test
+    fun untouchedPickerCommitsOnlyTheCheckedStagedChanges() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        way("commit-only")
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertNotEquals(JsonPrimitive(true), fake.params("git.commit").single()["all"])
+    }
+
     private fun TestScope.reselectAll() {
         way("choose-files")
         press("choose-all")
@@ -886,6 +898,20 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun clearingAllAlsoClearsLaterPages() = runTest {
+        val fake = openPagedSelection()
+        press("choose-all")
+        press("choose-all")
+        press("choose-0")
+        press("more-changes")
+        tag("choose-2").assertIsOff()
+        tag("git-message").performTextReplacement("Keep one")
+        way("commit-only")
+        assertEquals(listOf("a"), fake.params("git.stage").single().paths())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
     fun refreshKeepsTheChosenFilesOnLaterPages() = runTest {
         val fake = openList()
         val files = fake.files
@@ -897,19 +923,7 @@ class SessionCommitTest : ShellFixture() {
         openChanges()
         reselectAll()
         press("choose-2")
-        val counts = "counts" to all.getValue("repository").jsonObject.getValue("counts")
-        fake.answers("git.status") { params ->
-            if ("after" in params) files.status(b, z).with(counts)
-            else
-                buildJsonObject {
-                    val first = files.status(a).with("truncated" to JsonPrimitive(true), counts)
-                    for ((key, value) in first) put(key, value)
-                    putJsonObject("next") {
-                        put("group", 1)
-                        put("path", "a")
-                    }
-                }
-        }
+        fake.statusPages(all, files.status(a), "a", files.status(b, z))
         val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
         compose.runOnIdle { changes.load() }
         settle()
@@ -1405,9 +1419,6 @@ class SessionCommitTest : ShellFixture() {
         settle()
     }
 
-    private fun JsonObject.with(vararg changed: Pair<String, JsonElement>) =
-        JsonObject(this + ("repository" to JsonObject(getValue("repository").jsonObject + changed)))
-
     @Test
     fun aCommitMadeWhileTheConnectionWasLostTakesItsMessageAlong() = runTest {
         val fake = openList()
@@ -1764,3 +1775,27 @@ class SessionCommitTest : ShellFixture() {
         assertFalse(sent.getValue("private").jsonPrimitive.boolean)
     }
 }
+
+internal fun FakeMachine.statusPages(
+    all: JsonObject,
+    page: JsonObject,
+    path: String,
+    last: JsonObject,
+) {
+    val counts = "counts" to all.getValue("repository").jsonObject.getValue("counts")
+    answers("git.status") { params ->
+        if ("after" in params) last.with(counts)
+        else
+            buildJsonObject {
+                val first = page.with("truncated" to JsonPrimitive(true), counts)
+                for ((key, value) in first) put(key, value)
+                putJsonObject("next") {
+                    put("group", 1)
+                    put("path", path)
+                }
+            }
+    }
+}
+
+private fun JsonObject.with(vararg changed: Pair<String, JsonElement>) =
+    JsonObject(this + ("repository" to JsonObject(getValue("repository").jsonObject + changed)))
