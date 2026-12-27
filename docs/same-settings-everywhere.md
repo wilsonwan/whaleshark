@@ -47,6 +47,9 @@ any adjustments needed to keep text readable. Choose **Save theme**. Select a th
 edit, copy or delete it. Each theme is shared separately, so choosing a theme on one computer
 keeps the ones you made offline on another.
 
+If someone changes or deletes the theme while you edit it, **Save theme** keeps your edits open.
+Choose **Save theme** again to save a separate copy, or **Cancel** to discard your edits.
+
 **Export** saves a theme as a JSON file. **Import theme** opens one to review and save. You can
 also open a VS Code colour theme file with solid editor background and text colours. Only matching
 colours are used. Older apps still follow the light or dark setting.
