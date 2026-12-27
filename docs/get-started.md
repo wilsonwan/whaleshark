@@ -180,6 +180,11 @@ brings the folder to a computer that does not have it yet.
 On the web and desktop, you can open another conversation and come back to **New session**.
 Your unfinished message keeps its folder.
 
+On your phone, you can share text or a picture from another app to Whaleshark. If you’re offline,
+your phone keeps it until a connection works or you press **Discard**. For a picture, choose a
+folder and an agent that accepts pictures. A waiting picture stays with the computer you chose.
+If the message is full, remove an attachment to make room.
+
 Already started in a terminal? On **New session**, choose the computer and press
 [**Continue from the command line**](working-in-a-session.md#continue-from-the-command-line).
 On your phone, it’s below the message box.

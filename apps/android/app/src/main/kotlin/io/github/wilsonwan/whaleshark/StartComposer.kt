@@ -217,7 +217,7 @@ internal fun StartComposer(
                         Chip("Use the agent's default", "reset-model") {
                             form.chooseModel(connection, agent.id, choices.choice, ModelChoice())
                         }
-                    WaitingLines(form, connection != null && read != null, agent)
+                    WaitingLines(form, connection != null && read != null)
                     for (error in form.input.attachmentErrors) MessageLine(revealHidden(error).text)
                     problem?.let { MessageLine(it) }
                     if (!busy) choices.modeProblem?.let { MessageLine(it) }
@@ -244,6 +244,7 @@ internal fun StartComposer(
                             connections.map { key(it.entry.id) { it.entry.id to it.directory() } }
                         )
                     ConnectionChip(connections, machine, enabled = !held, showUse = true) { id ->
+                        if (id == machine.entry.id) return@ConnectionChip
                         val project =
                             choices.project?.id?.let { here ->
                                 projects.find { it.on(machine.entry.id)?.id == here }
