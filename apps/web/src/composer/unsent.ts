@@ -380,7 +380,10 @@ class Unsent {
   #held(message: UnsentMessage) {
     return (
       this.#editing.has(message.key) ||
-      this.removals.some(({ before }) => !before.includes(placementKey(message)))
+      this.removals.some(
+        (removal) =>
+          removal.message.state !== "unsure" && !removal.before.includes(placementKey(message)),
+      )
     );
   }
 
