@@ -214,6 +214,7 @@ internal class MachineSessions(
 
     /** The terminal that each session's page showed last. */
     val shownTerminals = mutableMapOf<String, String>()
+    val drainingTerminals = mutableMapOf<String, SessionTerminals>()
 
     /** Whether the page with the files opens on the changes instead of on all files. */
     var filesShowChanges = true

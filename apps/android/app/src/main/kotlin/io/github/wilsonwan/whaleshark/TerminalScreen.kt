@@ -75,7 +75,7 @@ internal fun TerminalRoute(
     val terminals =
         retain(sessions, id, epoch) {
             if (chosen != null) sessions.shownTerminals.putIfAbsent(id, chosen)
-            SessionTerminals(sessions, id)
+            sessions.drainingTerminals[id]?.reopen() ?: SessionTerminals(sessions, id)
         }
     RetainedEffect(terminals) { onRetire { terminals.leave() } }
     val connection = sessions.link.state.collectAsState().value as? Connected
