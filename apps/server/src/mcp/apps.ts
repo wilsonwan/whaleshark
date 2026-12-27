@@ -136,7 +136,7 @@ export class McpApps {
     if (view.session !== session) return {};
     if (!call && view.page) return view.page;
     const link = view.link.deref();
-    if (!link || link.closed) return {};
+    if (!link || link.closed) return call ? {} : { gone: true };
     const client = new McpSession(link, "attached");
     if (call) {
       if (!view.page) return {};
@@ -183,7 +183,7 @@ export class McpApps {
       return {};
     }
     const reply = await client.readApp(view.uri, AbortSignal.timeout(10000));
-    if ("failure" in reply) return {};
+    if ("failure" in reply) return view.page ?? (link.closed ? { gone: true } : {});
     const data = z.tuple([resource]).safeParse(reply.result.contents).data?.[0];
     if (!data || data.uri !== view.uri || (data.text === undefined) === (data.blob === undefined))
       return {};

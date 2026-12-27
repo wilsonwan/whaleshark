@@ -8,9 +8,8 @@ import { maxPayload, RelayBudget } from "../tools/relay-buffers.ts";
 import { RelayLink } from "../tools/relay-link.ts";
 import { McpApps } from "./apps.ts";
 
-test("a managed app uses only its own listed tools and keeps its first view", async () => {
-  const apps = new McpApps();
-  const link = new RelayLink({
+function relay(apps: McpApps) {
+  return new RelayLink({
     clock: new TestClock(),
     budget: new RelayBudget(),
     name: "notes",
@@ -19,6 +18,30 @@ test("a managed app uses only its own listed tools and keeps its first view", as
     refused: () => {},
     apps,
   });
+}
+
+test("an app expires if its relay closes before or during its first load", async () => {
+  const apps = new McpApps();
+  const link = relay(apps);
+  const tools = [{ name: "show", _meta: { ui: { resourceUri: "ui://notes/show" } } }];
+  apps.list(link, { tools }, true);
+  const capture = () => {
+    const result = { content: [] };
+    apps.capture(link, JSON.stringify({ params: { name: "show" } }))!(result);
+    const app = apps.match("s", [link], "show", {}, result);
+    expect(app).toBeTruthy();
+    return { session: "s", app: app! };
+  };
+  const unopened = capture();
+  const loading = apps.request(capture());
+  link.close();
+  expect.soft(await apps.request(unopened)).toEqual({ gone: true });
+  expect.soft(await loading).toEqual({ gone: true });
+});
+
+test("a managed app uses only its own listed tools and keeps its first view", async () => {
+  const apps = new McpApps();
+  const link = relay(apps);
   const uri = "ui://notes/show";
   const tool = { inputSchema: { type: "object" } };
   const result = {

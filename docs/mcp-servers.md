@@ -19,9 +19,12 @@ The app can use read-only tools on the same server. For other tools, check the n
 what will be sent before you press **Allow**. You also choose whether to open a link or
 add text to your message. You still press **Send** yourself.
 
-When you return, Whaleshark shows the saved view if it still has it. If the server is away,
-you can still read the step. Scroll away and back to try loading the app again. Whaleshark
-also tries again when it reconnects if the step is in view. Neither runs the tool again.
+When you return, Whaleshark shows the saved view if it still has it. If the original
+connection closed before the app loaded, that step can no longer show the app.
+You can still read the step.
+
+If the server is away, scroll away and back to try loading the app again.
+Whaleshark also tries again when it reconnects if the step is in view. Neither runs the tool again.
 
 ## Add one with a web address
 
