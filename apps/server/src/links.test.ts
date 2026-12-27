@@ -357,7 +357,7 @@ test("a branch started from a linked pull request's head is published on top of 
   const upper = numbered(2, "upper", { base: { ref: "topic" } });
   gh.answer(none, {
     ...answers,
-    [open("upper")]: { json: [] },
+    [open("upper") + "&base=topic"]: { json: [] },
     [closed("upper")]: { json: [] },
     [pulls]: { json: upper },
     ...answered(lower, upper),

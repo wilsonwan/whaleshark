@@ -65,6 +65,40 @@ class IssueProposalTest {
     }
 
     @Test
+    fun clearingAPullRestoresTheFolderUnlessAWorktreeWasChosen() = runTest {
+        for (chosen in listOf(false, true)) {
+            issue()
+            fake.bases["a/b"] = PlaceSheetTest.bases(byDefault = false)
+            val source = PullSource("acme", "widget", "team", "topic", "release")
+            assertTrue(form.propose("a/b", "Review", StartedFrom(true, 42, source)))
+            testScheduler.runCurrent()
+            assertTrue(form.worktree.worktree)
+            if (chosen) form.worktree.choose(true)
+            form.edit("")
+            form.edit("New message")
+            assertTrue(form.start(machine.connection!!, choices()))
+            testScheduler.runCurrent()
+            assertEquals(chosen, "worktree" in fake.params("sessions.start").single())
+        }
+    }
+
+    @Test
+    fun clearingAProposalAfterRemovalStartsAFreshMessageInTheRemainingFolder() = runTest {
+        issue().prepare()
+        testScheduler.runCurrent()
+        fake.removeProject("a/b")
+        testScheduler.runCurrent()
+        assertNull(choices().project)
+        form.edit("")
+        form.edit("New message")
+        testScheduler.runCurrent()
+        assertEquals("p", choices().project?.id)
+        assertTrue(form.start(machine.connection!!, choices()))
+        testScheduler.runCurrent()
+        assertNull(fake.params("sessions.start").single()["from"])
+    }
+
+    @Test
     fun completeProposalAndFailedFirstSend() = runTest {
         val proposal = issue()
         val text = "🐋".repeat(16384)

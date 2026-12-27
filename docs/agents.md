@@ -13,13 +13,17 @@ Search the ACP registry, or choose **Use your own command**. Enter the program n
 or its full path. Put each argument on a separate line, without quotes.
 On a phone, press **Add variable** for each secret and enter its name and value separately.
 On a computer, enter secret variables as `NAME=value`, one per line.
+If you turn your phone or unfold it, the form keeps your command and variable names.
+Enter secret values again before you press **Add**.
+If the computer disconnects before you press **Add**, keep the form open.
+You can finish adding the command when that computer reconnects.
 
 Check the name, command and variables before you press **Add**.
 For secrets, you see only the variable names.
 The program runs with your access to that computer.
-If your command fails, correct it and try again. On a phone, leaving the form clears
-your entries, including secrets. You can still see the result under **Agents**.
-If the connection drops, check the list before trying again.
+If your command fails, correct it and try again. Closing the form clears
+your entries, including secrets. On a phone, you can still see the result under **Agents**.
+If the connection drops after you press **Add**, check the list before trying again.
 
 Open the entry to see the command and variable names or to sign in if needed.
 On a phone, you can also press **Check again** or update the program here. Once it is ready, you can choose it for a new session.
@@ -117,6 +121,11 @@ again**. On the phone, press the round arrow at the top of the agent's page.
 
 To turn the agent off, or to sign in with another account, press **…** beside its name. On the
 phone, press the name.
+
+On the web and desktop, **Model to start with** sets the model to use when you switch to that
+agent in a session. If the model is unavailable, the switch still goes ahead and you see why
+the model could not be set.
+
 What a new session starts with is in **Settings**, then **Sessions**, as **Agent and model**.
 
 ## Permission modes

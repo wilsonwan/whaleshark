@@ -536,6 +536,7 @@ function serverHandlers(
     (notice) => hub.made(notice),
     (session) => sessions.restsAfterOwnTurn(session),
     (session, request) => hub.answered(session, request),
+    (session, request) => sessions.personOnlyQuestion(session, request),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
@@ -813,6 +814,7 @@ function serverHandlers(
     beforePullChange: (id) => missions.beforePullChange(id),
     brief: (id, isNew) => missions.brief(id, isNew),
     forgetBrief: (id) => missions.forgetBrief(id),
+    cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
     archived: (id) => {
       browser.withdraw(id);
@@ -2153,6 +2155,10 @@ function serverHandlers(
     },
     ...recordHandlers(parts.dataDir, receiver),
     ...skillsHandlers({
+      commands: (session, agent) =>
+        sessions.scheduleTarget(session).agent === agent
+          ? sessions.commands({ session })
+          : undefined,
       adapters: options.adapters,
       home: parts.home,
       environment: () => environments.get(),

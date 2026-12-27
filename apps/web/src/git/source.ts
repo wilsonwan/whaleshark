@@ -55,7 +55,9 @@ export interface DiffFile {
 
 export type BaseFiles = GitBaseFilesResult;
 
-export type PathsChange = { paths: readonly string[] } | { all: true };
+export type PathsChange = ({ paths: readonly string[] } | { all: true }) & {
+  expected?: Params<"git.stage">["expected"];
+};
 
 /** `status` is null when the server could not read it in time after the write: read it again. */
 export interface WriteResult {

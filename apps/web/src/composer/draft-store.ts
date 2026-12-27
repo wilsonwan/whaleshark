@@ -9,7 +9,7 @@ import {
   type Attachment,
   type WorktreeBase,
 } from "@whaleshark/protocol";
-import { pictureSource, withNotes, isExcerptKind, type Excerpt } from "./excerpts";
+import { pictureSource, withNotes, isExcerptKind, pickedCommand, type Excerpt } from "./excerpts";
 
 export interface Place {
   machine: string;
@@ -33,6 +33,7 @@ export interface SavedDraft extends SavedMessage {
 }
 
 export interface SavedMessage {
+  command?: string;
   /** When it was saved, in milliseconds since the epoch. */
   at: number;
   text: string;
@@ -41,7 +42,13 @@ export interface SavedMessage {
   from?: StartedFrom;
   base?: WorktreeBase;
   project?: string;
-  replaces?: { item: string; text: string; restoration?: string; changed?: true };
+  replaces?: {
+    item: string;
+    text: string;
+    restoration?: string;
+    changed?: true;
+    offset?: number;
+  };
   restored?: NonNullable<SavedMessage["replaces"]> & { previous?: string };
   /** Whether a key in it was masked. */
   hidden?: true;
@@ -164,13 +171,14 @@ export function restoreNotes(excerpts: readonly Excerpt[], files: DraftFile[]) {
 }
 
 export function replacedOf(value: unknown): SavedDraft["replaces"] {
-  const { item, text, restoration, changed } = record(value) ?? {};
+  const { item, text, restoration, changed, offset } = record(value) ?? {};
   if (typeof item !== "string" || typeof text !== "string") return;
   return {
     item,
     text,
     restoration: string(restoration),
     ...(changed === true && { changed: true }),
+    ...(typeof offset === "number" && Number.isSafeInteger(offset) && offset > 0 && { offset }),
   };
 }
 
@@ -265,6 +273,7 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
     pending,
     at: value.at,
     text: value.text,
+    command: pickedCommand(value.text, value.command),
     excerpts: excerptsOf(value),
     issue: itemOf(value.issue),
     ...(from &&
@@ -415,6 +424,7 @@ function masked(message: SavedMessage): SavedMessage {
   };
   return {
     ...message,
+    command: pickedCommand(text, message.command),
     files: files?.length ? files : undefined,
     pending: pending?.length ? pending : undefined,
     replaces,

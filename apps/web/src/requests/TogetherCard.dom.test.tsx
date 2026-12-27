@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { failed, type Session } from "../sessions";
@@ -254,6 +254,71 @@ test("a separate instruction stays with its file after the command is allowed", 
     ["a", "c", yes],
     ["a", "r2", { ...no, instead: "Use the cache" }],
   ]);
+});
+
+test.each(["r1", "r2"])("reopening keeps instructions with file %s alone", async (id) => {
+  const { user } = await opened(command("c"), zod, next);
+  await user.click(button("1 of 3 · Next request"));
+  if (id === "r2") await user.click(button("2 of 3 · Next request"));
+  await user.click(screen.getByRole("combobox", { name: "How far this reaches" }));
+  await user.click(await screen.findByRole("option", { name: "For the rest of this session" }));
+  const field = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What to do instead" });
+  await user.type(field(), "Use the cache");
+  cleanup();
+  const reopened = await opened(command("c"), zod, next);
+  await reopened.user.click(button("Allow"));
+  if (id === "r2") await reopened.user.click(button("1 of 2 · Next request"));
+  expect(field().value).toBe("Use the cache");
+  await reopened.user.clear(field());
+  expect(button("Allow")).toBeTruthy();
+  await reopened.user.type(field(), "Use the cache");
+  now += 600;
+  await reopened.user.click(button("Send"));
+  expect(reopened.answer.mock.calls).toEqual([
+    ["a", "c", yes],
+    ["a", id, { ...no, instead: "Use the cache" }],
+  ]);
+});
+
+test("reopening starts with the approval defaults", async () => {
+  const { user, source } = await opened(zod, next);
+  await user.click(screen.getAllByRole("checkbox")[1]!);
+  await user.click(screen.getByRole("combobox", { name: "How far this reaches" }));
+  await user.click(await screen.findByRole("option", { name: "For the rest of this session" }));
+  await user.type(screen.getByRole("textbox", { name: "What to do instead" }), "Skip both");
+  cleanup();
+  renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  const group = await card("Read 2 files outside the folder?");
+  expect(
+    within(group).getByRole<HTMLTextAreaElement>("textbox", { name: "What to do instead" }).value,
+  ).toBe("Skip both");
+  cleanup();
+  await opened(zod, next);
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What to do instead" }).value,
+  ).toBe("");
+  expect(screen.getAllByRole("checkbox").map((row) => row.getAttribute("aria-checked"))).toEqual([
+    "true",
+    "true",
+  ]);
+  expect(button("Allow 2")).toBeTruthy();
+});
+
+test("group instructions stay in memory after a partial failure", async () => {
+  const { user, answer } = await opened(zod, next);
+  answer
+    .mockResolvedValueOnce({ ok: true, value: undefined })
+    .mockResolvedValueOnce(failed("Try again", errorCode.invalidParams));
+  const field = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What to do instead" });
+  await user.type(field(), "Skip both{Enter}");
+  await screen.findByText("Try again");
+  expect(field().value).toBe("Skip both");
+  cleanup();
+  await opened(zod, next);
+  expect(field().value).toBe("");
 });
 
 test("each grouped file has a link and an outcome at its own place", async () => {

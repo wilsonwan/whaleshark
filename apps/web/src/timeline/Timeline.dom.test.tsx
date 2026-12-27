@@ -2279,6 +2279,28 @@ describe("the timeline in the app", () => {
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     });
 
+    test("joining the live page below a search result keeps unseen replies unread", async () => {
+      const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      onTestFinished(() => focus.mockRestore());
+      const { source } = longSetUp(100);
+      const seen = vi.spyOn(source, "markSeen");
+      const region = await open();
+      const sizes = { scrollHeight: 500, clientHeight: 500 };
+      fakeScroll(region, sizes);
+      act(() => openSessionAt(source, session("a"), 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).queryByText("u100")).toBeNull();
+      act(() => source.put({ sessions: [session("a", { unread: true })] }));
+
+      sizes.scrollHeight = 5000;
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).getByText("u100")).toBeTruthy();
+      expect(seen).not.toHaveBeenCalled();
+      region.scrollTop = 4500;
+      fireEvent.scroll(region);
+      expect(seen).toHaveBeenCalledWith("a");
+    });
+
     test("opens an old result before loading the intervening messages", async () => {
       const { source, fetches } = longSetUp(3000);
       const region = await open();
@@ -2609,8 +2631,15 @@ describe("the timeline in the app", () => {
       expect(button()).toBeNull();
     });
 
-    test("loads the message first when the conversation starts after it", async () => {
-      setUp({ items: [userDraft("u1"), ...replies(1, 119)] });
+    test("loads past an automatic continuation to reach the question in one click", async () => {
+      setUp({
+        items: [
+          userDraft("u1"),
+          ...replies(1, 48),
+          { id: "auto", kind: "user", text: "Continue", time: T0, automatic: "limit-reset" },
+          ...replies(49, 70),
+        ],
+      });
       const region = await open();
       fakeLayout(region, 500);
       region.scrollTop = 4500;
@@ -2623,10 +2652,53 @@ describe("the timeline in the app", () => {
       expect(region.scrollTop).toBe(0);
     });
 
+    test("shows yesterday's question to the coordinator in one click", async () => {
+      const chat = session("a");
+      const source = createMockSource({
+        projects: [],
+        sessions: [chat],
+        timelines: {
+          a: [
+            userDraft("u1", "Question", T0 - 24 * 60 * minute),
+            {
+              id: "auto",
+              kind: "user",
+              text: "Continue",
+              time: T0 - 10 * minute,
+              automatic: "limit-reset",
+            },
+            ...replies(1, 49),
+          ],
+        },
+      });
+      render(
+        <SourceProvider source={source}>
+          <Timeline session={chat} foldsEarlier />
+        </SourceProvider>,
+      );
+      await act(async () => Promise.resolve());
+      const region = screen.getByRole("region", { name: "Conversation" });
+      fakeLayout(region, 500);
+      region.scrollTop = 4500;
+      fireEvent.scroll(region);
+      expect(articles(region)).toHaveLength(50);
+      act(() => button()!.click());
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).getByText("Question")).toBeTruthy();
+      expect(region.scrollTop).toBe(0);
+    });
+
     test("is not there for messages that no person wrote", async () => {
       setUp({
         items: [
           { id: "u1", kind: "user", text: "Run", time: T0, automatic: "schedule" },
+          {
+            id: "news",
+            kind: "user",
+            text: "Update",
+            time: T0,
+            news: { reported: 1, merged: 0, decided: 0 },
+          },
           ...replies(1, 19),
         ],
       });

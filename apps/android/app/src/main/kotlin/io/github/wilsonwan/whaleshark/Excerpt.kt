@@ -56,9 +56,13 @@ internal data class Excerpt(
 
 internal fun List<Excerpt>.distinctExcerpts() = distinctBy { Triple(it.kind, it.source, it.text) }
 
-internal fun List<Excerpt>.quoteLinks() =
+internal fun String.pickedCommand(command: String?) = command?.takeIf {
+    it.startsWith('/') && takeWhile { c -> !c.space() } == it
+}
+
+internal fun List<Excerpt>.quoteLinks(command: String? = null) =
     buildList<QuoteLink> {
-        var start = 0
+        var start = if (command == null) 0 else command.length + 2
         for (excerpt in this@quoteLinks) {
             val words = excerpt.kind.write(excerpt)
             if (words.isEmpty()) continue
@@ -71,9 +75,13 @@ internal fun List<Excerpt>.quoteLinks() =
         }
     }
 
-/** The message as the agent gets it: the excerpts, then what the person wrote. */
-internal fun List<Excerpt>.with(text: String) =
-    (map { it.kind.write(it) } + text).filter { it.isNotEmpty() }.joinToString("\n\n")
+internal fun List<Excerpt>.with(text: String, command: String? = null): String {
+    if (isEmpty()) return text
+    val rest = if (command == null) text else text.drop(command.length).removePrefix(" ")
+    return (listOfNotNull(command) + map { it.kind.write(it) } + rest)
+        .filter { it.isNotEmpty() }
+        .joinToString("\n\n")
+}
 
 @Composable
 internal fun ExcerptChip(excerpt: Excerpt, index: Int, enabled: Boolean, remove: () -> Unit) {

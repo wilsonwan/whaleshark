@@ -629,7 +629,7 @@ describe("read marks", () => {
       expect(unread("Shown")).toBe(true);
       focused = true;
       act(() => void source.write("a", { id: "v", kind: "user", text: "Again", time: Date.now() }));
-      expect(markSeen).toHaveBeenCalledWith("a");
+      await waitFor(() => expect(markSeen).toHaveBeenCalledWith("a"));
       await waitFor(() => expect(unread("Shown")).toBe(false));
       await act(async () => {
         await source.markUnread("a");
@@ -697,17 +697,20 @@ describe("read marks", () => {
       expect(marks(fake)).toEqual([{ session: "a", seq: 10 }]);
     });
 
-    test("a reply behind Tools stays unread until the conversation is visible", async () => {
-      const { user, fake } = await startLive([["a", "First", { state: "working" }]]);
-      await user.click(row("First"));
-      await startOver(fake, 1, 10);
-      await user.click(button("Tools pane"));
-      await user.click(button("Make wide"));
+    function completeTurn(fake: FakeServer) {
       act(() =>
         fake.changed(1, "e1", 1, 2, [
           sessionEntity("a", 2, { title: "First", state: "done", unread: true }),
         ]),
       );
+    }
+
+    function finishReply(fake: FakeServer) {
+      completeTurn(fake);
+      deliverReply(fake);
+    }
+
+    function deliverReply(fake: FakeServer) {
       act(() => {
         fake.emit({
           kind: "event",
@@ -723,6 +726,86 @@ describe("read marks", () => {
         });
         fireEvent.focus(window);
       });
+    }
+
+    async function readingOlderMessages() {
+      const { user, fake } = await startLive([["a", "First", { state: "working" }]]);
+      await user.click(row("First"));
+      await startOver(fake, 1, 10);
+      const conversation = screen.getByRole("region", { name: "Conversation" });
+      const hidden = () => conversation.closest(".hidden");
+      let height = 500;
+      Object.defineProperties(conversation, {
+        scrollHeight: {
+          get: () => (hidden() ? 0 : conversation.textContent.includes("Reply 11") ? 2500 : 2000),
+        },
+        clientHeight: { get: () => (hidden() ? 0 : height) },
+      });
+      conversation.scrollTop = 1500;
+      fireEvent.wheel(conversation, { deltaY: -1500 });
+      conversation.scrollTop = 0;
+      fireEvent.scroll(conversation);
+      return {
+        user,
+        fake,
+        conversation,
+        enlarge: () => {
+          height = 2000;
+          fireEvent.scroll(conversation);
+        },
+      };
+    }
+
+    test("a reply that overflows a resized conversation waits until it is in view", async () => {
+      useFastClock();
+      const { fake, conversation, enlarge } = await readingOlderMessages();
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      enlarge();
+      deliverReply(fake);
+      completeTurn(fake);
+      fireEvent.focus(window);
+      await act(() => vi.advanceTimersByTimeAsync(16));
+      expect(conversation.scrollHeight).toBe(2500);
+      expect(conversation.scrollTop).toBe(0);
+      expect(marks(fake)).toEqual([]);
+      conversation.scrollTop = 500;
+      fireEvent.scroll(conversation);
+      expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
+    });
+
+    test("a reply below the conversation stays unread until Jump to latest", async () => {
+      const { user, fake, conversation } = await readingOlderMessages();
+      finishReply(fake);
+      await screen.findByText("Reply 11");
+      expect(marks(fake)).toEqual([]);
+      expect(unread("First")).toBe(true);
+      await user.click(button("Jump to latest"));
+      fireEvent.scroll(conversation);
+      expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
+    });
+
+    test("revealing a scrolled conversation behind wide Tools checks its current height", async () => {
+      const { user, fake, conversation } = await readingOlderMessages();
+      await user.click(button("Tools pane"));
+      await user.click(button("Make wide"));
+      fireEvent.scroll(conversation);
+      finishReply(fake);
+      await screen.findByText("Reply 11");
+      await user.click(button("Show the conversation"));
+      expect(marks(fake)).toEqual([]);
+      conversation.scrollTop = conversation.scrollHeight;
+      fireEvent.scroll(conversation);
+      expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
+    });
+
+    test("a reply behind Tools stays unread until the conversation is visible", async () => {
+      const { user, fake } = await startLive([["a", "First", { state: "working" }]]);
+      await user.click(row("First"));
+      await startOver(fake, 1, 10);
+      await user.click(button("Tools pane"));
+      await user.click(button("Make wide"));
+      finishReply(fake);
+      await screen.findByText("Reply 11");
       expect(marks(fake)).toEqual([]);
       act(() => setWindowSize(800));
       await user.click(button("Show the conversation"));

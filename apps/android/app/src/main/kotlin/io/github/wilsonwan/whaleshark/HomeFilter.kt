@@ -76,6 +76,36 @@ internal fun FoldedHeading(
     }
 }
 
+@Composable
+private fun homeProjects(sources: List<HomeSource>): List<JoinedProject> {
+    val directories = sources.map { it.id to it.directory }
+    return remember(directories) { joinProjects(directories) }
+}
+
+@Composable
+internal fun ProjectFilter.resolve(sources: List<HomeSource>): ProjectFilter? {
+    val (pending, live) = sources.partition { it.directory.cursor == null }
+    val kept =
+        pending
+            .mapNotNull { source ->
+                places[source.id]?.let { source.id to it }
+            }
+            .toMap()
+    val projects = homeProjects(live)
+    val current =
+        projects.find { it.id == id }
+            ?: projects.find { group ->
+                group.places.any { places[it.machine] == it.project.id }
+            }
+    if (current != null) {
+        val updated = ProjectFilter(current)
+        return updated.copy(places = kept + updated.places)
+    }
+    if (kept.isNotEmpty() || pending.isNotEmpty() && id.startsWith("shared:"))
+        return copy(places = kept)
+    return null
+}
+
 /** What the search looks through: everything, one connection, or one project. */
 @Composable
 internal fun SearchChips(
@@ -97,10 +127,7 @@ internal fun SearchChips(
             }
         }
     val about = sources.filter { filter.connection == null || filter.connection == it.id }
-    val projects =
-        remember(about.map { it.id to it.directory }) {
-            joinProjects(about.map { it.id to it.directory })
-        }
+    val projects = homeProjects(about)
     val enabled =
         about
             .filter { it.connected?.features?.contains(FOLDER_PINS) == true }
@@ -108,15 +135,17 @@ internal fun SearchChips(
     for (project in projects.pinsFirst(LocalReading.current.pinnedFolders, enabled)) key(
         project.id
     ) {
-        val own = ProjectFilter(project.places.associate { it.machine to it.project.id })
+        val first = project.places.first()
+        val own = ProjectFilter(project)
         val computers = about.filter { it.id in own.places }.joinToString { it.name }
         HeaderChip(
             project.name,
-            "project-${project.places.first().project.id}",
-            filter.project == own,
+            "project-${first.project.id}",
+            filter.project?.id == project.id,
             label = if (several) "${project.name}, on $computers" else project.name,
         ) {
-            change(filter.copy(project = own))
+            if (filter.project?.places?.get(first.machine) != first.project.id)
+                change(filter.copy(project = own))
         }
     }
 }

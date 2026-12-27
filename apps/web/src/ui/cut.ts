@@ -5,3 +5,7 @@ export function cut(text: string, limit: number): string {
   const keep = end >= 0xd800 && end <= 0xdbff ? limit - 1 : limit;
   return `${text.slice(0, keep)}…`;
 }
+
+export const nameLimit = 80;
+
+export const choiceName = (text: string) => cut(text, nameLimit);

@@ -1,8 +1,13 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.test.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -587,6 +592,220 @@ class SeveralComputersTest : ComputersFixture() {
         settle()
         tag("session-s").assertExists()
         tag("session-u").assertExists()
+        tag("session-t").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSharedFolderFilterIncludesAComputerThatConnectsLater() = runTest {
+        val all =
+            computers(
+                "laptop" to
+                    listOf(
+                        atlas,
+                        notes,
+                        FakeMachine.session("s", "a"),
+                        FakeMachine.session("t", "n"),
+                    ),
+                "office" to listOf(atlasAt("b"), FakeMachine.session("u", "b")),
+                off = setOf("office"),
+            )
+        press("search")
+        tag("project-a")
+            .assertContentDescriptionEquals("Atlas, on laptop")
+            .performScrollTo()
+            .performClick()
+        press("session-search-close")
+        tag("session-t").assertDoesNotExist()
+        all.getValue("office").connect()
+        settle()
+        tag("session-s").assertExists()
+        tag("session-u").assertExists()
+        tag("session-t").assertDoesNotExist()
+        press("search")
+        tag("project-a")
+            .assertContentDescriptionEquals("Atlas, on laptop, office")
+            .assertIsSelected()
+    }
+
+    @Test
+    fun aSharedFolderFilterLeavesOutSeparateCopiesAndOtherComputersWhenScoped() = runTest {
+        val all =
+            computers(
+                "laptop" to listOf(atlas, FakeMachine.session("s", "a")),
+                "office" to listOf(atlasAt("b"), FakeMachine.session("u", "b")),
+                off = setOf("office"),
+            )
+        filterBy("filter-laptop", "project-a")
+        val office = all.getValue("office")
+        office.connect()
+        settle()
+        tag("session-u").assertDoesNotExist()
+        assertNull(shell.machines.value!!.single { it.entry.id == "office" }.project.value)
+        filterBy("filter-all", "project-a")
+        tag("session-u").assertExists()
+        office.change(
+            FakeMachine.project("b", "Atlas", "/src/atlas", sharedKey = KEY, apart = true)
+        )
+        settle()
+        tag("session-s").assertExists()
+        tag("session-u").assertDoesNotExist()
+    }
+
+    @Test
+    fun aCachedFolderKeepsItsFilterWhenItsSharedKeyArrives() = runTest {
+        shell.lists.write(
+            "laptop",
+            snapshot(
+                    "a" to EntityData.Project("Atlas", "/code/atlas", null, sharedKey = KEY),
+                    "s" to session(SessionState.IDLE).copy(project = "a"),
+                )
+                .forTheList(),
+        )
+        val all =
+            computers(
+                "laptop" to listOf(atlas, FakeMachine.session("s", "a")),
+                "office" to
+                    listOf(
+                        atlasAt("b"),
+                        FakeMachine.session("u", "b"),
+                        notes,
+                        FakeMachine.session("t", "n"),
+                    ),
+                off = setOf("laptop"),
+            )
+        filterBy("project-a")
+        tag("session-u").assertDoesNotExist()
+        all.getValue("laptop").connect()
+        settle()
+        tag("session-t").assertDoesNotExist()
+        tag("session-u").assertExists()
+        tag("session-s").assertExists()
+        press("search")
+        tag("project-a").assertIsSelected()
+    }
+
+    @Test
+    fun aFolderFilterWaitsForItsReplacementConnection() = runTest {
+        computers(
+            "laptop" to listOf(atlas, FakeMachine.session("s", "a")),
+            "office" to listOf(notes, FakeMachine.session("t", "n")),
+        )
+        filterBy("project-a")
+        press("session-s")
+        val replacement = FakeMachine(backgroundScope, listOf(atlas, FakeMachine.session("s", "a")))
+        supply(replacement)
+        val entries =
+            shell.machines.value!!.map {
+                if (it.entry.id == "laptop")
+                    it.entry.copy(addresses = listOf(Address("new.example", 22)))
+                else it.entry
+            }
+        shell.lists.drop("laptop")
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(entries)
+        shell.load()
+        settle()
+        press("back")
+        tag("session-t").assertDoesNotExist()
+        tag("chip-project").assertContentDescriptionEquals("Remove filter: Atlas")
+        replacement.connect()
+        settle()
+        tag("session-s").assertExists()
+        tag("session-t").assertDoesNotExist()
+    }
+
+    @Test
+    fun aRestoredSharedFolderKeepsBothCopiesWhenTheSecondComputerReturnsFirst() = runTest {
+        val laptop = listOf(atlas, FakeMachine.session("s", "a"))
+        val office =
+            listOf(
+                atlasAt("b"),
+                FakeMachine.session("u", "b"),
+                notes,
+                FakeMachine.session("t", "n"),
+            )
+        val online = computers("laptop" to laptop, "office" to office)
+        filterBy("project-a")
+        val offline =
+            mapOf(
+                "laptop" to FakeMachine(backgroundScope, laptop),
+                "office" to FakeMachine(backgroundScope, office),
+            )
+        val machines = shell.machines
+        val restored =
+            machines.value!!.map { machine ->
+                val id = machine.entry.id
+                val project = MutableStateFlow<String?>(null)
+                val sessions =
+                    MachineSessions(
+                        offline.getValue(id),
+                        id,
+                        backgroundScope,
+                        project,
+                        StandardTestDispatcher(testScheduler),
+                    )
+                val cached = online.getValue(id).directory.snapshot.value.forTheList()
+                sessions.last = KeptList(id, shell.lists, cached)
+                machine.copy(project = project, sessions = sessions)
+            }
+        compose.activity.lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_DESTROY) machines.value = restored
+            }
+        )
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("session-s").assertExists()
+        tag("session-t").assertDoesNotExist()
+        tag("session-u").assertExists()
+        filterBy("project-a")
+        offline.getValue("office").connect()
+        settle()
+        tag("session-u").assertExists()
+        tag("session-s").assertExists()
+        tag("session-t").assertDoesNotExist()
+        press("search")
+        tag("project-b").assertIsSelected()
+    }
+
+    @Test
+    fun aSharedFilterWaitsForAnUnknownCopyAfterTheLastKnownCopyIsRemoved() = runTest {
+        val all =
+            computers(
+                "laptop" to listOf(atlas, notes, FakeMachine.session("t", "n")),
+                "office" to listOf(atlasAt("b"), FakeMachine.session("u", "b")),
+                off = setOf("office"),
+            )
+        filterBy("project-a")
+        all.getValue("laptop").removeProject("a")
+        settle()
+        tag("session-t").assertDoesNotExist()
+        tag("chip-project").assertExists()
+        all.getValue("office").connect()
+        settle()
+        tag("session-u").assertExists()
+        tag("session-t").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFolderKeepsItsFilterWhenAnotherFolderTakesTheSameName() = runTest {
+        val all =
+            computers(
+                "laptop" to listOf(notes, FakeMachine.session("s", "n")),
+                "office" to listOf(atlas, FakeMachine.session("t", "a")),
+                off = setOf("office"),
+            )
+        filterBy("project-n")
+        val laptop = all.getValue("laptop")
+        laptop.change(FakeMachine.project("m", "notes", "/other/notes"))
+        laptop.change(FakeMachine.project("n", "notes", "/notes"))
+        laptop.change(FakeMachine.session("u", "m"))
+        settle()
+        tag("session-s").assertExists()
+        tag("session-u").assertDoesNotExist()
+        all.getValue("office").connect()
+        settle()
+        tag("session-s").assertExists()
+        tag("session-u").assertDoesNotExist()
         tag("session-t").assertDoesNotExist()
     }
 

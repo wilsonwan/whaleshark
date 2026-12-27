@@ -324,10 +324,15 @@ class SessionCommitTest : ShellFixture() {
         return fake
     }
 
-    private suspend fun TestScope.openMixedChanges(checked: Boolean = false): FakeMachine {
+    private suspend fun TestScope.openMixedChanges(
+        checked: Boolean = false,
+        index: String? = null,
+    ): FakeMachine {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
         if (checked) fake.features = fake.features + "pull-publish-expected"
+        if (index != null)
+            fake.features = fake.features + listOf("git-commit-checkout", "git-commit-index")
         openList(fake)
         fake.pull()
         fake.account("signed-in")
@@ -339,6 +344,7 @@ class SessionCommitTest : ShellFixture() {
                 files.changed("b.kt"),
                 branch = "topic",
             )
+        if (index != null) files.status = files.status!!.with("index" to JsonPrimitive(index))
         openChanges()
         return fake
     }
@@ -464,6 +470,48 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun stagingAnUncheckedFileElsewhereStopsCommitAndPush() = runTest {
+        val fake = openMixedChanges()
+        way("choose-files")
+        val files = fake.files
+        files.status =
+            files.status(
+                files.changed("a.kt", staged = "modified"),
+                files.changed("b.kt", staged = "modified"),
+                branch = "topic",
+            )
+        press("git-next")
+        assertTrue(fake.params("git.commit").isEmpty())
+        assertTrue(fake.params("git.push").isEmpty())
+        tag("git-problem").assertExists()
+    }
+
+    @Test
+    fun preparedCommitChecksTheReviewedIndex() = runTest {
+        val index = "c".repeat(64)
+        val fake = openMixedChanges(index = index)
+        way("choose-files")
+        way("commit-only")
+        val checkout = fake.params("git.commit").single().getValue("checkout").jsonObject
+        assertEquals(JsonPrimitive(index), checkout["index"])
+        assertTrue(fake.params("git.stage").isEmpty())
+    }
+
+    @Test
+    fun publicationChecksTheIndexReturnedByStaging() = runTest {
+        val fake = openMixedChanges(checked = true, index = "c".repeat(64))
+        val files = fake.files
+        reselectAll()
+        val updated = JsonPrimitive("d".repeat(64))
+        files.after["git.stage"] = files.status!!.with("index" to updated)
+        way("commit-publish")
+        val stage = fake.params("git.stage").single().getValue("expected").jsonObject
+        assertEquals(JsonPrimitive("c".repeat(64)), stage["index"])
+        val publish = fake.params("pullRequests.publish").single().getValue("expected").jsonObject
+        assertEquals(updated, publish["index"])
+    }
+
+    @Test
     fun preparedCommitKeepsTheStagedVersion() = runTest {
         val fake = openWithEdit("modified")
         way("commit-only")
@@ -549,6 +597,29 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun reopeningAfterFailedPublicationUsesTheStagedIndex() = runTest {
+        val fake = openMixedChanges(checked = true, index = "c".repeat(64))
+        reselectAll()
+        openMenu()
+        press("git-publish")
+        val updated = JsonPrimitive("d".repeat(64))
+        fake.files.after["git.stage"] = fake.files.status!!.with("index" to updated)
+        fake.failNext("pullRequests.publish", "git_failed", "The hook said no.")
+        press("git-next")
+        tag("git-problem").assertTextEquals("The hook said no.")
+        press("git-next")
+        tag("git-problem").assertTextContains("Reopen the form", substring = true)
+        assertEquals(1, fake.params("git.stage").size)
+        press("back")
+        openMenu()
+        press("git-publish")
+        press("git-next")
+        val expected = fake.params("git.stage").last().getValue("expected").jsonObject
+        assertEquals(updated, expected["index"])
+        assertFalse(exists("pull-form"))
+    }
+
+    @Test
     fun refreshingTheHeadRequiresReviewBeforePublishing() = runTest {
         val fake = openWithEdit()
         openMenu()
@@ -583,6 +654,22 @@ class SessionCommitTest : ShellFixture() {
         tag("pull-base").performTextReplacement("release")
         settle()
         assertTrue(fake.params("pullRequests.publish").isEmpty())
+    }
+
+    @Test
+    fun changingBaseDiscardsThePendingDescription() = runTest {
+        val fake = openWithEdit()
+        val writing = fake.hold("pullRequests.generate")
+        openMenu()
+        press("git-publish")
+        assertEquals(JsonPrimitive("main"), fake.params("pullRequests.generate").single()["base"])
+        tag("pull-base").performTextReplacement("develop")
+        writing.complete(Unit)
+        settle()
+        tag("pull-title").assert(hasText(""))
+        tag("pull-body").assert(hasText(""))
+        press("pull-write")
+        assertEquals(JsonPrimitive("develop"), fake.params("pullRequests.generate").last()["base"])
     }
 
     @Test
@@ -644,9 +731,8 @@ class SessionCommitTest : ShellFixture() {
         files.status = files.status(files.changed("a.kt", staged = "modified"), branch = "topic")
     }
 
-    private fun FakeMachine.assertPublishedIndex() {
-        val commit = params("pullRequests.publish").single().getValue("commit").jsonObject
-        assertEquals(JsonPrimitive(false), commit["all"])
+    private fun FakeMachine.assertStoppedBeforePublishing() {
+        assertTrue(params("pullRequests.publish").isEmpty())
         assertTrue(params("git.stage").isEmpty())
     }
 
@@ -657,7 +743,7 @@ class SessionCommitTest : ShellFixture() {
         press("git-publish")
         fake.stageEdit()
         press("git-next")
-        fake.assertPublishedIndex()
+        fake.assertStoppedBeforePublishing()
     }
 
     @Test
@@ -665,11 +751,26 @@ class SessionCommitTest : ShellFixture() {
         val fake = openWithEdit()
         fake.stageEdit()
         way("commit-publish")
-        fake.assertPublishedIndex()
+        fake.assertStoppedBeforePublishing()
     }
 
     @Test
-    fun automaticCommitLeavesNewlyStagedFilesToTheServer() = runTest {
+    fun automaticCommitStopsForNewlyStagedChangesOnOlderServers() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.commitText = "Save"
+        files.status = files.status(files.changed("a"), files.changed("b"))
+        openChanges()
+        files.status = files.status(files.changed("a", staged = "modified"), files.changed("b"))
+        press("git-next")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.commit").isEmpty())
+        assertTrue(fake.params("git.push").isEmpty())
+        tag("git-problem").assertExists()
+    }
+
+    @Test
+    fun automaticCommitUsesTheServerWhenTheIndexIsStillEmpty() = runTest {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
         fake.features = listOf("git-auto-stage", "git-commit-checkout")
@@ -807,7 +908,10 @@ class SessionCommitTest : ShellFixture() {
         assertEquals(1, fake.params("git.commit").size)
     }
 
-    private suspend fun TestScope.openPagedSelection(allStaged: Boolean = false): FakeMachine {
+    private suspend fun TestScope.openPagedSelection(
+        allStaged: Boolean = false,
+        index: String? = null,
+    ): FakeMachine {
         val fake = openList()
         val files = fake.files
         val a = files.changed("a", "modified", null)
@@ -821,6 +925,11 @@ class SessionCommitTest : ShellFixture() {
                 buildJsonObject {
                     val first = files.status(a, b).with("truncated" to JsonPrimitive(true), counts)
                     for ((key, value) in first) put(key, value)
+                    if (index != null)
+                        put(
+                            "repository",
+                            first.with("index" to JsonPrimitive(index)).getValue("repository"),
+                        )
                     putJsonObject("next") {
                         put("group", if (allStaged) 1 else 2)
                         put("path", "b")
@@ -831,6 +940,59 @@ class SessionCommitTest : ShellFixture() {
         openChanges()
         way("choose-files")
         return fake
+    }
+
+    @Test
+    fun changedIndexRestartsPaging() = runTest {
+        val fake = openPagedSelection(index = "b".repeat(64))
+        tag("choose-1").assertIsOff()
+        val files = fake.files
+        val a = files.changed("a", "modified", null)
+        val b = files.changed("b", "modified", null)
+        val c = files.changed("c")
+        val index = "index" to JsonPrimitive("c".repeat(64))
+        val current = files.status(a, b, c).with(index)
+        fake.answers("git.status") { params ->
+            if ("after" in params)
+                files
+                    .status(c)
+                    .with(
+                        index,
+                        "counts" to current.getValue("repository").jsonObject.getValue("counts"),
+                    )
+            else current
+        }
+        press("more-changes")
+        tag("choose-1").assertIsOn()
+    }
+
+    @Test
+    fun replacedStagedFileOnLaterPageStopsCommit() = runTest {
+        val fake = openPagedSelection(allStaged = true)
+        val files = fake.files
+        val a = files.changed("a", "modified", null)
+        val b = files.changed("b", "modified", null)
+        val d = files.changed("d", "modified", null)
+        val counts =
+            "counts" to files.status(a, b, d).getValue("repository").jsonObject.getValue("counts")
+        fake.answers("git.status") { params ->
+            if ("after" in params) files.status(d).with(counts)
+            else
+                buildJsonObject {
+                    for ((key, value) in
+                        files.status(a, b).with(counts, "truncated" to JsonPrimitive(true))) put(
+                        key,
+                        value,
+                    )
+                    putJsonObject("next") {
+                        put("group", 1)
+                        put("path", "b")
+                    }
+                }
+        }
+        way("commit-only")
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertExists()
     }
 
     @Test
@@ -1763,15 +1925,21 @@ class SessionCommitTest : ShellFixture() {
         tag("github-name").assertTextContains("app")
         tag("github-public").assertIsOff()
         press("github-owner-team")
+        tag("github-name").performTextReplacement("notes")
         tag("github-public").performScrollTo().performClick()
         settle()
         compose.onNodeWithText("Everyone can read all files and their history.").assertExists()
+        openMenu()
+        tag("git-github").assertIsNotEnabled()
+        press("git-refresh")
+        compose.activityRule.scenario.recreate()
+        settle()
         tag("github-put").performScrollTo().performClick()
         settle()
         val sent = fake.params("git.putOnGitHub").single()
         assertEquals(JsonPrimitive("main"), sent.getValue("checkout").jsonObject["branch"])
         assertEquals("team", sent.getValue("owner").jsonPrimitive.content)
-        assertEquals("app", sent.getValue("name").jsonPrimitive.content)
+        assertEquals("notes", sent.getValue("name").jsonPrimitive.content)
         assertFalse(sent.getValue("private").jsonPrimitive.boolean)
     }
 }

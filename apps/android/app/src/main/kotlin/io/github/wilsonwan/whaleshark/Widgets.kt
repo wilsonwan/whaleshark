@@ -159,7 +159,7 @@ internal class WidgetDrawing(val context: Context, val now: Long) {
         layout: Int,
         title: String,
         known: Known<*>,
-        empty: Int,
+        empty: Int?,
         stale: String = "Offline · last known",
         waiting: Int = R.string.widget_waiting,
     ) =
@@ -176,7 +176,10 @@ internal class WidgetDrawing(val context: Context, val now: Long) {
                 },
             )
             color(R.id.widget_when, "setTextColor", ColorTokens.textMuted)
-            setTextViewText(R.id.widget_empty, if (known.at == 0L) "" else context.getString(empty))
+            setTextViewText(
+                R.id.widget_empty,
+                if (known.at == 0L || empty == null) "" else context.getString(empty),
+            )
             color(R.id.widget_empty, "setTextColor", ColorTokens.textMuted)
             setEmptyView(R.id.widget_list, R.id.widget_empty)
         }
@@ -345,17 +348,17 @@ internal class WidgetFeed(
                 .distinctUntilChanged()
                 .combine(asked) { connected, _ -> connected }
                 .collectLatest { (ids, connected) ->
-                    val away = ids - connected.map { it.entry.id }.toSet()
-                    var paused = connected.isEmpty()
+                    val online = connected.map { it.entry.id }.toSet()
                     change { state ->
                         val limits =
-                            state.limits.filterLimits {
-                                if (it.machine == null) ids.isNotEmpty() else it.machine in ids
-                            }
-                        paused = paused || limits.items.any { it.machine in away }
-                        state.copy(limits = if (paused) limits.stale() else limits)
+                            state.limits.items
+                                .filter {
+                                    if (it.machine == null) ids.isNotEmpty() else it.machine in ids
+                                }
+                                .map { if (it.machine in online) it else it.copy(current = false) }
+                        state.copy(limits = limits.knownLimits())
                     }
-                    if (paused) return@collectLatest
+                    if (connected.isEmpty()) return@collectLatest
                     while (true) {
                         val waiting = widgets.limitsShown && readLimits(connected)
                         if (waiting) delay(USAGE_SCAN_PAUSE_MS) else delay(LIMITS_EVERY)
@@ -365,18 +368,22 @@ internal class WidgetFeed(
     }
 
     private suspend fun readLimits(connected: List<Machine>): Boolean {
-        val answers = connected.mapNotNull { machine ->
-            val sessions = machine.sessions ?: return@mapNotNull null
-            val connection = sessions.connection ?: return@mapNotNull null
-            when (val result = sessions.actions.usageLimits(connection, false)) {
-                is SessionResult.Success ->
-                    result.value.map { Reading(machine.entry.id, machine.name, it) }
-                is SessionResult.Failure ->
-                    if (result.code == "unknown_method") emptyList() else null
-            }
-        }
-        val complete = answers.size == connected.size
-        val readings = answers.flatten()
+        val answers =
+            connected
+                .mapNotNull { machine ->
+                    val sessions = machine.sessions ?: return@mapNotNull null
+                    val connection = sessions.connection ?: return@mapNotNull null
+                    val entries =
+                        when (val result = sessions.actions.usageLimits(connection, false)) {
+                            is SessionResult.Success -> result.value
+                            is SessionResult.Failure ->
+                                if (result.code == "unknown_method") emptyList()
+                                else return@mapNotNull null
+                        }
+                    machine.entry.id to entries.map { Reading(machine.entry.id, machine.name, it) }
+                }
+                .toMap()
+        val readings = answers.values.flatten()
         val waiting = readings.any { it.entry.state == LimitState.WAITING }
         val limits =
             accounts(readings).flatMap { plan ->
@@ -387,7 +394,7 @@ internal class WidgetFeed(
                         it.percentUsed?.let { used -> (100 - used).coerceIn(0.0, 100.0) },
                         it.resetsAt,
                         plan.reading.entry.readAt,
-                        complete && plan.current,
+                        plan.current,
                         plan.reading.machine,
                         plan.limits.accountKey,
                     )
@@ -398,12 +405,15 @@ internal class WidgetFeed(
                 (it.entry.state == LimitState.FAILED || it.entry.state == LimitState.WAITING)
         }
         change { state ->
-            if (!complete && state.limits.items.isNotEmpty())
-                return@change state.copy(limits = state.limits.stale())
             val saved =
                 state.limits.items
                     .filter { row ->
-                        missing.any { it.machine == row.machine && it.entry.agent == row.agent }
+                        if (row.machine == null) answers.isEmpty()
+                        else
+                            row.machine !in answers ||
+                                missing.any {
+                                    it.machine == row.machine && it.entry.agent == row.agent
+                                }
                     }
                     .map { it.copy(current = false) }
             val merged =
@@ -415,7 +425,7 @@ internal class WidgetFeed(
                         val best = rows.maxWith(compareBy({ it.current }, { it.readAt }))
                         rows.filter { it.machine == best.machine }
                     }
-            state.copy(limits = merged.take(MOST_WIDGET_ROWS).knownLimits())
+            state.copy(limits = merged.knownLimits())
         }
         return waiting
     }

@@ -410,6 +410,7 @@ export interface SessionsOptions {
   beforePullChange?: (session: string) => (() => void) | undefined;
   brief?: (id: string, isNew: boolean) => string | undefined;
   forgetBrief?: (id: string) => void;
+  cancelReopening?: (id: string) => void;
   finishNews?: (id: string, done: boolean) => void;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
@@ -2228,7 +2229,7 @@ export class Sessions implements ToolSessions {
    * Terminals close after the directory changes unless the session moved to another computer.
    */
   async archive(
-    params: ParsedParams<"sessions.archive">,
+    params: ParsedParams<"sessions.archive"> & { offlineDraft?: boolean },
     inArchiveTransaction?: () => void,
     moved?: SessionMoveItem,
   ): Promise<Result<"sessions.archive">> {
@@ -2278,7 +2279,13 @@ export class Sessions implements ToolSessions {
           ...(moved && live === root && { seq: root.timeline.seq }),
         });
       if (!archived)
-        for (const live of affected) restored(this.#options.db, live.record.id, this.#clock.now());
+        for (const live of affected)
+          restored(
+            this.#options.db,
+            live.record.id,
+            this.#clock.now(),
+            live === root && !params.offlineDraft,
+          );
       inArchiveTransaction?.();
       if (archived)
         for (const live of affected) {
@@ -2360,7 +2367,7 @@ export class Sessions implements ToolSessions {
       if (
         db
           .prepare(`SELECT 1 WHERE
-        EXISTS(SELECT 1 FROM settings WHERE name=? AND (value='-1' OR CAST(value AS INTEGER)>?))
+        EXISTS(SELECT 1 FROM settings WHERE name=? AND (value='-1' OR value LIKE '[%' OR CAST(value AS INTEGER)>?))
         OR EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND (creator=? OR json_extract(definition,'$.target.session')=?))
         OR EXISTS(SELECT 1 FROM terminal_jobs WHERE session=? AND told=0 AND suppressed=0)
         OR (SELECT json_extract(body,'$.time') FROM timeline_items WHERE session_id=? ORDER BY seq DESC LIMIT 1)>?
@@ -2640,6 +2647,7 @@ export class Sessions implements ToolSessions {
       for (const id of ids) {
         const live = this.#find(id);
         const turn = live?.turn;
+        if (turn || live?.hold) this.#options.cancelReopening?.(id);
         this.#cutOff.clearInstead(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
@@ -3412,8 +3420,14 @@ export class Sessions implements ToolSessions {
     const before = record.wentBack;
     const worked = this.#points.changedFiles(id, from);
     const at = before?.at ?? live.timeline.seq;
-    const removed =
-      before && live.timeline.seq > before.at ? this.#points.drop(id, before.at, keep) : [];
+    let removed: string[] = [];
+    if (before && live.timeline.seq > before.at) {
+      if (!sent && from > before.at) {
+        const [message] = this.#points.items(id, from, from + 1);
+        if (message?.kind === "user") keep = message.attachments?.map((file) => file.id) ?? [];
+      }
+      removed = this.#points.drop(id, before.at, keep);
+    }
     this.#points.leave(id, from);
     // What to do instead answered a request that leaves the conversation here.
     this.#cutOff.clearInstead(id);
@@ -3424,6 +3438,7 @@ export class Sessions implements ToolSessions {
       from: Math.min(from, before?.from ?? from),
       at,
       sent,
+      ...(sent && (!before || before.editsOnly) && { editsOnly: true }),
       filesNewer: !files && (worked || before?.filesNewer === true),
       ...(kept && {
         files: {
@@ -5138,6 +5153,7 @@ export class Sessions implements ToolSessions {
           .step("open_agent", () =>
             adapter.open({
               sessionId: id,
+              knownSkills: this.#commands.knownSkills(id),
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
               onModelFallback:
                 adapter.usesInheritedModel &&
@@ -5327,6 +5343,7 @@ export class Sessions implements ToolSessions {
         return;
       }
       case "turn-accepted":
+        if (turn) turn.queuedMessage = undefined;
         if (turn?.messageSeq !== undefined)
           this.#cutOff.saveRecovery(live.record.id, { seq: turn.messageSeq, accepted: true });
         return;
@@ -5355,7 +5372,11 @@ export class Sessions implements ToolSessions {
             this.adapter(live.record.agent).capabilities.limitStop
               ? event.limit
               : undefined;
-          return this.#settle(live, { kind: "failed", error, limit });
+          return this.#settle(
+            live,
+            { kind: "failed", error, limit },
+            event.unavailableSkill ? turn.queuedMessage : undefined,
+          );
         }
         return this.#settle(live, {
           kind: event.outcome === "interrupted" ? "interrupted" : "done",
@@ -5390,6 +5411,16 @@ export class Sessions implements ToolSessions {
           this.#store.setSteerPending(live.record.id, event.key, event.pending);
           entry.kind = event.pending ? "pending" : "steer";
         }
+        return;
+      }
+      case "message-refused": {
+        const entry = turn && live.queue.find((queued) => queued.id === event.key);
+        if (entry?.kind === "steer" || entry?.kind === "pending")
+          this.#holdMessage(
+            live,
+            entry,
+            cutString(live.secrets.scrub(event.text), maxNoticeLength),
+          );
         return;
       }
       case "message-taken":
@@ -6118,7 +6149,7 @@ export class Sessions implements ToolSessions {
     };
   }
 
-  #settle(live: Live, outcome: TurnOutcome): void {
+  #settle(live: Live, outcome: TurnOutcome, retry?: Turn["queuedMessage"]): void {
     const turn = live.turn;
     if (turn === undefined) return;
     if (outcome.kind !== "done") this.#options.forgetBrief?.(live.record.id);
@@ -6131,6 +6162,7 @@ export class Sessions implements ToolSessions {
       outcome.kind === "failed" && outcome.limit
         ? {
             resetsAt: resolveReset(
+              live.record.agent,
               outcome.limit.resetsAt,
               now,
               this.#options.limits?.latest(live.record.agent),
@@ -6238,6 +6270,12 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
       if (context !== undefined) this.#store.setContext(live.record.id, context.figure);
       returned = this.#store.steersToFront(live.record.id);
+      if (retry) {
+        const id = randomUUID();
+        this.#store.appendEntry(next.id, { id, kind: "held", text: retry.text, at: now });
+        if (retry.quotes) this.#store.saveQueueLinks(next.id, id, retry.quotes);
+        this.#options.attachments.queue(retry.files, next.id, id, now);
+      }
       if (
         outcome.kind === "done" &&
         live.queue.length &&
@@ -6268,7 +6306,7 @@ export class Sessions implements ToolSessions {
     this.#options.attachments.release(turn);
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     live.record = next;
-    if (returned.length > 0) this.#changeQueue(live);
+    if (returned.length > 0 || retry) this.#changeQueue(live);
     this.#endDrops(live);
     this.#put(live);
     if (limit && !this.#closed) {
@@ -6479,6 +6517,7 @@ export class Sessions implements ToolSessions {
     let run: Turn["run"];
     let removed: string[] = [];
     let cutOff: Turn["cutOff"];
+    let queuedMessage: Turn["queuedMessage"];
     let messageSeq: number | undefined;
     const timelines = parent ? [live.timeline, parent.timeline] : [live.timeline];
     const save = () => {
@@ -6503,6 +6542,14 @@ export class Sessions implements ToolSessions {
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       const queuedLinks =
         entry !== undefined ? this.#store.removeEntry(live.record.id, entry) : undefined;
+      if (
+        entry &&
+        adapter.id === "codex" &&
+        input.kind === "message" &&
+        !input.origin &&
+        !input.automatic
+      )
+        queuedMessage = { text: input.text, files: ids(input.attachments), quotes: queuedLinks };
       let recoveryPrefix: CutMessage | undefined;
       const replacing = input.kind === "message" && input.replacingDenial === true;
       const left = this.#leftOff(next.id, replacing);
@@ -6630,6 +6677,7 @@ export class Sessions implements ToolSessions {
       run,
       firstSeq,
       messageSeq,
+      queuedMessage,
       preparing: input.kind !== "own",
       compact: input.kind === "compact",
       own: input.kind === "own",
@@ -6707,6 +6755,17 @@ export class Sessions implements ToolSessions {
   /** Whether the agent began the session's last turn by itself. */
   restsAfterOwnTurn(id: string): boolean {
     return this.#find(id)?.restsAfterOwnTurn ?? false;
+  }
+
+  personOnlyQuestion(id: string, request: string): boolean {
+    const live = this.#find(id);
+    return (
+      !!live &&
+      scopesOf(live).some(({ requests }) => {
+        const open = requests.get(request);
+        return open?.kind === "question" && open.personOnly;
+      })
+    );
   }
 
   resumeQueue(id: string): void {
@@ -6843,23 +6902,24 @@ export class Sessions implements ToolSessions {
     } catch (error) {
       if (!(error instanceof MethodError)) throw error;
     }
+    this.#holdMessage(
+      live,
+      entry,
+      "A queued message was held because the sender’s original and current permissions could not both be confirmed for this session.",
+    );
+    return false;
+  }
+
+  #holdMessage(live: Live, entry: QueuedEntry, text: string): void {
     const next = { ...live.record };
     live.timeline.commit(() => {
       this.#store.holdEntry(live.record.id, entry.id);
-      live.timeline.addNow(
-        randomUUID(),
-        {
-          kind: "notice",
-          text: "A queued message was held because the sender’s original and current permissions could not both be confirmed for this session.",
-        },
-        this.#clock.now(),
-      );
+      live.timeline.addNow(randomUUID(), { kind: "notice", text }, this.#clock.now());
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
     this.#changeQueue(live, next);
     this.#put(live);
-    return false;
   }
 
   #handSteer(
@@ -6996,7 +7056,7 @@ export class Sessions implements ToolSessions {
   }
 
   #checkRoom(live: Live): void {
-    if (live.queue.length >= maxSessionQueue) {
+    if (live.queue.length + (live.turn?.queuedMessage ? 1 : 0) >= maxSessionQueue) {
       throw new ActionError(
         errorCode.queueFull,
         `The session's queue already holds ${maxSessionQueue} messages, its most, so it cannot take another`,

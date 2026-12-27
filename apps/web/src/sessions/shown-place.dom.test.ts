@@ -30,6 +30,7 @@ test("only an approved search jump changes recents and the conversation position
     expect(result.current).toBeNull();
     act(() => ask.mock.calls[3]![0]());
     expect(result.current?.seq).toBe(23);
+    expect(read).toHaveBeenCalledTimes(1);
     act(() => openSessionAt(source, target, 34));
     expect(result.current?.seq).toBe(34);
     act(() => arrivedAt(result.current!));

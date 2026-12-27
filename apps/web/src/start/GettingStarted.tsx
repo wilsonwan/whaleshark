@@ -10,7 +10,7 @@ import { GuideLink } from "../help";
 import { closeStart, currentView, showView, useHistory } from "../history";
 import { ConnectionDialog } from "../machines/ConnectionDialog";
 import { useMachines } from "../machines/context";
-import { chooseTarget, memoryFor } from "../new-session";
+import { chooseTarget, getMemory, memoryFor, pickedIn, remember } from "../new-session";
 import { modeName } from "../permissions";
 import { defaultPermissionMode } from "../settings";
 import { useSavedSetting } from "../saved-settings";
@@ -137,16 +137,15 @@ function Content(props: SheetProps & { client: boolean; noLinux: boolean; machin
       onDone={() => {
         addedIsShown();
         onStart();
-        leaveToNewSession(machine);
+        leaveToNewSession();
       }}
     />
   );
 }
 
 /** Finishes Getting started and opens a new session. */
-function leaveToNewSession(machine: string | undefined, project?: string) {
+function leaveToNewSession() {
   finishGettingStarted();
-  if (machine && project !== undefined) chooseTarget(machine, project);
   closeStart();
   showView({ kind: "new" });
   queueMicrotask(() => focusComposer(newSessionKey));
@@ -272,7 +271,19 @@ function Sheet({
 
   function start(project: string | undefined) {
     onStart();
-    leaveToNewSession(machine, project);
+    if (machine && project !== undefined) chooseTarget(machine, project);
+    const memory = getMemory();
+    const current = source.getState();
+    const folder = current?.projects.find(({ id }) => id === project);
+    const picked =
+      pickedIn(memory, folder).model ?? folder?.startAgent ?? current?.settings?.newSessionAgent;
+    if (agents.choice && picked?.agent !== agents.choice.agent) {
+      const choice =
+        folder?.startAgent?.agent === agents.choice.agent ? folder.startAgent : agents.choice;
+      const { agent, model, thinkingLevel: level, fast } = choice;
+      remember({ carried: { ...memory.carried, model: { agent, model, level, fast } } });
+    }
+    leaveToNewSession();
   }
 
   function body(): { title: string; sentence: string; content: ReactNode } {

@@ -1,11 +1,11 @@
 import { useFollowUpDelivery } from "../delivery";
-import { maxMessageLength } from "@whaleshark/protocol";
+import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
 import { List, X } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { focusComposer, sessionDraft, worktreeBlock } from "../composer";
 import { PathText } from "../git";
 import { useCapabilities } from "../new-session";
-import { agentRunning, useConnection, useSource, type Session } from "../sessions";
+import { agentRunning, hasFeature, useConnection, useSource, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { Popover } from "../ui/Popover";
@@ -107,9 +107,14 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
       return;
     }
     setFailure(null);
+    const keyed = connection.source === "server" && hasFeature(connection, messageKeysFeature);
+    const key = keyed ? comments.prepareKey(text) : undefined;
+    if (key === null) return;
     setSending(true);
     const delivery = agentRunning(session) ? followUp : "start";
-    const outcome = await comments.reply.send(source, session.id, text, delivery);
+    const outcome = key
+      ? await source.send(session.id, text, delivery, undefined, undefined, key)
+      : await source.send(session.id, text, delivery);
     setSending(false);
     if (outcome.ok) comments.sent(written);
     else setFailure(outcome.failure.message);
@@ -118,7 +123,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
     <div className="flex shrink-0 flex-col gap-1.5 px-3 py-2">
       {detached && (
         <div className="@container">
-          <Editor open={detached} comments={comments} detached />
+          <Editor key={detached.id} open={detached} comments={comments} detached />
         </div>
       )}
       <div role="alert" className="text-small text-error empty:hidden">

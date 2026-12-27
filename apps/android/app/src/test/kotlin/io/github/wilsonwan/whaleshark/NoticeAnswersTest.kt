@@ -317,6 +317,110 @@ class NoticeAnswersTest {
             assertFalse(notice(id).extras.toString().contains("private answer"))
         }
         assertTrue(answers.isEmpty())
+        assertEquals(0, machine.drafts.answers.writtenCount("m"))
+    }
+
+    @Test
+    fun lockingBeforeDisconnectDiscardsAPendingReply() = runTest {
+        open()
+        ask(Turn.QUESTION)
+        worker.paused = true
+        notices.answer(reply("private answer"))
+        assertEquals("Sending…", text())
+        lock.setIsDeviceLocked(true)
+        fake.drop()
+        refresh()
+        worker.resume()
+        testScheduler.runCurrent()
+        assertEquals(0, machine.drafts.answers.writtenCount("m"))
+        assertTrue(answers.isEmpty())
+    }
+
+    @Test
+    fun aDisconnectedReplyWaitsForManualRetry() = runTest {
+        open()
+        ask(Turn.QUESTION)
+        val value = " private answer "
+        worker.paused = true
+        notices.answer(reply(value))
+        assertEquals("Sending…", text())
+        fake.drop()
+        refresh()
+        worker.resume()
+        retryAfterReconnect(value)
+    }
+
+    @Test
+    fun replyDeliveredAfterDisconnectBeforeRefresh() = runTest {
+        deliverOffline(refreshFirst = false)
+    }
+
+    @Test
+    fun replyDeliveredAfterDisconnectAndRefresh() = runTest {
+        deliverOffline(refreshFirst = true)
+    }
+
+    @Test
+    fun replyDeliveredOfflineStillRequiresAnUnlockedPhoneAndValidText() = runTest {
+        open()
+        ask(Turn.QUESTION)
+        for (value in listOf("locked", " ", "x".repeat(10001))) {
+            val action = reply(value)
+            fake.drop()
+            refresh()
+            lock.setIsDeviceLocked(value == "locked")
+            notices.answer(action)
+            lock.setIsDeviceLocked(false)
+            assertTrue(notice().actions.isNullOrEmpty())
+            assertEquals(0, machine.drafts.answers.writtenCount("m"))
+            fake.connect()
+            testScheduler.runCurrent()
+            refresh()
+            testScheduler.runCurrent()
+        }
+        val value = " private answer "
+        val action = reply(value)
+        fake.drop()
+        refresh()
+        notices.answer(action)
+        retryAfterReconnect(value)
+    }
+
+    private suspend fun TestScope.deliverOffline(refreshFirst: Boolean) {
+        open()
+        ask(Turn.QUESTION)
+        val value = " private answer "
+        val action = reply(value)
+        fake.drop()
+        if (refreshFirst) refresh()
+        notices.answer(action)
+        refresh()
+        assertTrue(notice().actions.isNullOrEmpty())
+        retryAfterReconnect(value)
+    }
+
+    private suspend fun TestScope.retryAfterReconnect(value: String) {
+        testScheduler.runCurrent()
+        assertFalse(notice().extras.toString().contains(value))
+        fake.connect()
+        testScheduler.runCurrent()
+        refresh()
+        testScheduler.runCurrent()
+        checkPrivacy(notice())
+        assertFalse(notice().extras.toString().contains(value))
+        machine.selected.value = "s1"
+        testScheduler.runCurrent()
+        val request = checkNotNull(machine.composer?.request)
+        assertEquals(value, request.responses.single().written.text)
+        assertTrue(answers.isEmpty())
+        request.answer(
+            checkNotNull(machine.connection),
+            Answer.Questions(request.responses.map { it.answer() }),
+        )
+        testScheduler.runCurrent()
+        val sent = answers.single().getValue("answer").jsonObject.getValue("answers").jsonArray
+        assertEquals(JsonPrimitive(value), sent.single().jsonObject["written"])
+        assertEquals(0, machine.drafts.answers.writtenCount("m"))
     }
 
     @Test

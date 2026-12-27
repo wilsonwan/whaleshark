@@ -2,11 +2,13 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.decision
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
+import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.test.TestScope
@@ -189,6 +191,44 @@ class MissionsTest : ShellFixture() {
         tag("overview").assertDoesNotExist()
         go("place-SESSIONS")
         tag("session-mine").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun newProjectLeavesNoTerminalOrBrowserBehind() = newProjectFromBrowser(rail = false)
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun newProjectFromTheRailLeavesNoTerminalOrBrowserBehind() = newProjectFromBrowser(rail = true)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun newProjectFromBrowser(rail: Boolean) = runTest {
+        open {
+            shop()
+            features += PORT_STREAMS
+            ScriptedTerminals(this).offer()
+        }
+        if (rail) go("session-mine", "menu-New session")
+        else go("place-MISSIONS", "project-${id("shop")}", "menu-Session chat")
+        go("session-terminal")
+        testScheduler.advanceTimeBy(600)
+        settle()
+        compose.runOnIdle { drawings.made.last().acts.openLink("http://localhost:3000") }
+        go("open-link")
+        loaded("browser-page")
+        if (rail) go("place-MISSIONS")
+        go("project-new")
+        tag("project-form").assertExists()
+        systemBack()
+        settle()
+        tag("project-form").assertDoesNotExist()
+        systemBack()
+        settle()
+        tag("session-mine").assertIsDisplayed()
+        tag("browser-page").assertDoesNotExist()
+        val activity = compose.activity
+        systemBack()
+        assertTrue(activity.isFinishing)
     }
 
     @Test

@@ -11,9 +11,10 @@ import {
   type Place,
   type SavedDraft,
 } from "./draft-store";
-import { withExcerpts, withNotes, type Excerpt } from "./excerpts";
+import { pickedCommand, withExcerpts, withNotes, type Excerpt } from "./excerpts";
 
 export interface UnsentMessage {
+  command?: string;
   /** Made on this device. The server takes a message with the same key once. */
   key: string;
   originalKey?: string;
@@ -52,11 +53,12 @@ const states: readonly unknown[] = [
 
 /** The message as the agent gets it. */
 export const fullText = ({
+  command,
   excerpts,
   text,
   files,
-}: Pick<UnsentMessage, "excerpts" | "text" | "files">) =>
-  withExcerpts(withNotes(excerpts, files), text);
+}: Pick<UnsentMessage, "command" | "excerpts" | "text" | "files">) =>
+  withExcerpts(withNotes(excerpts, files), text, command);
 
 function attemptOf(value: unknown): UnsentMessage["attempt"] {
   if (value === "keyed") return value;
@@ -94,6 +96,7 @@ function messageOf(value: unknown): UnsentMessage[] {
       ...(typeof row.originalKey === "string" && { originalKey: row.originalKey }),
       at: row.at,
       text: row.text,
+      command: pickedCommand(row.text, row.command),
       excerpts: restoreNotes(excerptsOf(row), files),
       files,
       delivery: row.delivery as Delivery,
@@ -129,7 +132,15 @@ function masked(message: UnsentMessage): UnsentMessage {
     ...message.replaces,
     text: hideKeys(message.replaces.text),
   };
-  return { ...message, text, excerpts, files, replaces, ...(hidden && { hidden }) };
+  return {
+    ...message,
+    command: pickedCommand(text, message.command),
+    text,
+    excerpts,
+    files,
+    replaces,
+    ...(hidden && { hidden }),
+  };
 }
 
 export function readUnsent(place: Place): { raw: string | null; messages: UnsentMessage[] } {

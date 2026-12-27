@@ -208,7 +208,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun goTo(project: String) {
         startsSession = adder?.opensSession == true
         closeAdder()
-        machine.newSession.startIn(project)
+        if (startsSession || machine.newSession.draft.empty) machine.newSession.startIn(project)
     }
 
     /**
@@ -552,7 +552,8 @@ internal class MachineProjects(private val machine: MachineSessions) {
                 when (val result = machine.actions.changeProject(connection, call, ::current)) {
                     is SessionResult.Success -> {
                         val id = result.value.id
-                        machine.newSession.startIn(id)
+                        if (view.opensSession || machine.newSession.draft.empty)
+                            machine.newSession.startIn(id)
                         alsoOn[id] = others
                         bringAdded()
                         if (view === adder) arrive(connection, id)

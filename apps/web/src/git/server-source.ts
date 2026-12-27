@@ -147,10 +147,11 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   const reading = (outcome: Outcome<Result<"pullRequests.get">>): Outcome<PullRequestReading> =>
     outcome.ok && several ? ok({ ...outcome.value, several }) : outcome;
 
-  const writeParams = (session: string, change: PathsChange) =>
-    "paths" in change
-      ? { target: { session }, paths: [...change.paths] }
-      : { target: { session }, all: true as const };
+  const writeParams = (session: string, change: PathsChange) => ({
+    target: { session },
+    ...(change.expected && { expected: change.expected }),
+    ...("paths" in change ? { paths: [...change.paths] } : { all: true as const }),
+  });
 
   return {
     sample: false,

@@ -588,12 +588,44 @@ test("a waiting message is changed in its row, and a removed one comes back to i
   await user.click(screen.getByRole("button", { name: "Save" }));
   await user.click(within(rows()[0]!).getByRole("button", { name: "Remove" }));
   expect(rows().map((row) => row.textContent)).toEqual(["Removed·Undo", "Two"]);
-  await user.click(screen.getByRole("button", { name: "Undo" }));
-  expect(rows()[0]!.textContent).toBe("One more");
   await act(async () => source.reconnect());
+  expect(source.send).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Undo" }));
   await waitFor(() =>
     expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One more", "Two"]),
   );
+});
+
+test.each(["expiry", "leaving"])(
+  "reconnecting sends only earlier messages until Undo ends by %s",
+  async (end) => {
+    const { user, source } = start([session("a"), session("b")]);
+    await openSession();
+    act(() => source.disconnect());
+    await write(user, "One");
+    await write(user, "Two");
+    await user.click(within(rows()[1]!).getByRole("button", { name: "Remove" }));
+    await write(user, "Three");
+    await act(async () => source.reconnect());
+    expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One"]);
+    if (end === "leaving") await openSession("b");
+    else await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One", "Three"]);
+  },
+);
+
+test("leaving with an edit and a removal sends the remaining message", async () => {
+  const { user, source } = start([session("a"), session("b")]);
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.click(within(rows()[1]!).getByRole("button", { name: "Remove" }));
+  await act(async () => source.reconnect());
+  expect(source.send).not.toHaveBeenCalled();
+  await openSession("b");
+  expect(source.send.mock.calls.map((call) => call[1])).toEqual(["One"]);
 });
 
 const editField = () =>
@@ -1561,6 +1593,42 @@ test("a changed agent returns offline instructions in their original order", asy
   act(() => source.put({ sessions: [session("a", { agent: "sample-careful" })] }));
   await act(async () => source.reconnect());
   expect(field().value).toBe("First\nSecond\nThird");
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test.each(["changing the agent", "archiving"])(
+  "undoing the last removal after %s returns both messages to the draft in order",
+  async (change) => {
+    const { user, source } = start();
+    await openSession();
+    act(() => source.disconnect());
+    await write(user, "One");
+    await write(user, "Two");
+    await user.click(within(rows()[1]!).getByRole("button", { name: "Remove" }));
+    const update =
+      change === "archiving" ? { archivedAt: Date.now() } : { agent: "sample-careful" };
+    act(() => source.put({ sessions: [session("a", update)] }));
+    await act(async () => source.reconnect());
+    expect.soft(field().value).toBe("");
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(field().value).toBe("One\nTwo");
+    expect(source.send).not.toHaveBeenCalled();
+  },
+);
+
+test("a changed agent returns messages in order when Undo expires after reconnecting", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "One");
+  await write(user, "Two");
+  await write(user, "Three");
+  await user.click(within(rows()[1]!).getByRole("button", { name: "Remove" }));
+  act(() => source.put({ sessions: [session("a", { agent: "sample-careful" })] }));
+  await act(async () => source.reconnect());
+  expect.soft(field().value).toBe("");
+  await act(() => vi.advanceTimersByTimeAsync(6000));
+  expect(field().value).toBe("One\nThree");
   expect(source.send).not.toHaveBeenCalled();
 });
 

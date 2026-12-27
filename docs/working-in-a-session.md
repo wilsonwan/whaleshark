@@ -52,6 +52,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.
 - A message you did not send stays in the box, also after you close the app.
+  On your phone, the draft keeps its folder choice when you reconnect. If the folder was removed
+  or **No folder** is no longer available, choose a folder before sending.
 - Press **+**, then **Keep for later** to put the message and its files aside on this device.
   In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
   remove one to make room when you have 20 in this session.
@@ -66,8 +68,12 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   works at the start of any word. It lists the skills, your saved prompts and the commands of the
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
+  Until Codex reports its enabled skills, the list shows installed skills. If a skill you pick
+  is unavailable, the message stops with an error. If you used **Send now**, the message stays
+  in the queue until you decide what to do with it.
   On the web and desktop, Enter does nothing while the list says “Loading…”. Press Enter when a
   choice appears to select it, or Escape to close the list.
+  When you pick a command, it goes first. Any quotes follow it, above the rest of your message.
 - Press **+**, then **Attach files or images** to add a picture or a file.
   On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
@@ -112,7 +118,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
-  **Jump to latest** takes you to the end.
+  **Jump to latest** takes you to the end. If you’re reading older messages, new replies
+  stay unread until you reach the end.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
@@ -146,13 +153,15 @@ phone, hold the message. An entry that the agent cannot do is not there.
   send. Then the new message takes the place of the old one, and what came after it leaves the
   conversation. The files in the folder stay as they are.
 - **Go back to here** takes the message and all after it out of the conversation. It brings the files in
-  the folder back as they were then, and puts your words into the message box. If files would change
-  that the agent did not change itself, you see their names first.
+  the folder back as they were then and puts your words and attachments back in the message box.
+  If you switch to another agent that accepts those files, you can send them again. If files would
+  change that the agent did not change itself, you see their names first.
 - **New session from here** makes a copy that knows the conversation up to the answer. It works in the
   same folder. Running subagents keep working in the original session. The copy shows them as stopped.
 
 If the agent is working, the first two stop it. After you went back, press **Undo** at the end of the
-conversation to get everything back, also on another device. Undo is there until you send a new message.
+conversation to get everything back, also on another device. Undo is there until you send a new message or
+switch agents. If the session is archived, unarchive it first.
 
 Files come back only in a Git repository, for the newest 50 messages and for 30 days. Whaleshark never
 touches your commits and branches, files that Git ignores, and files that look like keys. It keeps the
@@ -206,6 +215,13 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
 Sometimes a session needs you. It waits until you answer. On the desktop the request is a card in the
 conversation. Press its title to fold it. When you scroll away from it, a button above the message box
 takes you back.
+
+On the web and desktop, you can finish answering on the same device after you reopen the app.
+It keeps completed uploads with each answer. If a file expires, remove it and attach it again.
+It also keeps what you wrote in **What to do instead** for a single request. Instructions for a group
+of files, approval settings and file ticks start over. If the questions change or the request ends
+elsewhere, look for your writing and files in the message box.
+Secrets are never saved.
 
 After your answer you see how many other sessions need you, for example **2 more need you · Next**,
 above the message box. Press it to open the next one, also when that is on another computer.
@@ -271,6 +287,8 @@ Messages that wait are rows above the message box.
 - Press a row to change its text. It keeps its place.
 - **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
 - The cross removes it. The row then says **Removed** and offers **Undo** for a few seconds.
+  If you remove a message while offline, later messages in that session wait until you press
+  **Undo** or the offer ends.
 - To change the order, drag the handle of a row on the desktop, or hold a row on the phone and move it.
 
 You cannot change or send a report or a question of a subagent that waits there, only move or remove it.
@@ -328,6 +346,8 @@ diffs, even in folded files. Choose **Match case** to use capitals as typed, pre
 
 In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
+If a diff fails to load, the mark disappears and **Try again** stays visible even when the file is
+folded. The mark returns if the diff is unchanged.
 
 If you do not like a change, comment on its line:
 
@@ -338,9 +358,10 @@ If you do not like a change, comment on its line:
    To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
 
 Waiting comments stay on this device when you close the app. On the desktop and in the browser,
-you can also pick up an unfinished comment or edit where you left off. Keys are hidden in saved text.
-If the connection drops while you send, retry in the same review. With a server that supports
-retries, the agent gets unchanged comments once.
+unfinished comments and edits reopen one at a time. Finish or cancel one to see the next.
+Keys are hidden in saved text.
+If the connection drops while you send, you can retry even after reopening the app on that device.
+With a server that supports retries, unchanged comments arrive only once.
 The desktop remembers whether long lines wrap.
 
 ## Find a file, or words in one
@@ -371,7 +392,8 @@ it if you like: what you typed stays. The button with the wand writes it again, 
 own text back.
 
 On either device, changing which files go into the commit updates the suggested message. If you
-edited the message, your text stays.
+edited the message, your text stays. If the staged files change on another device, review the files
+again before you commit or publish. Nothing is pushed when this check stops a commit.
 
 **Push** sends commits to the branch with the same name on your push remote. If you pull from
 another branch or push to a fork, you can still be ahead of the branch you pull from after a push.
@@ -493,6 +515,9 @@ On the desktop, hold **Ctrl** (**Command** on a Mac) and click a web address to 
 or a file name to go to the line shown in **Files**. On the desktop and phone, pages on the session’s
 computer, such as `http://localhost:3000`, open in the session’s **Browser** and other pages open in
 your own browser.
+
+On the phone, **Back** goes through earlier pages in the session’s **Browser**, then returns
+to the terminal you opened the link from.
 
 On the same Linux computer, **Browser** tries IPv4 when you open `localhost` or enter a port number.
 If the connection is refused, it tries IPv6. To choose one, use `127.0.0.1` or `[::1]`.
@@ -784,3 +809,5 @@ snoozes alone.
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves
 alone pinned sessions, sessions of a project and sessions you bring back and write in again.
+If you choose **Unarchive** after a merge, the session stays visible until another pull request
+merges, even if you only read it.

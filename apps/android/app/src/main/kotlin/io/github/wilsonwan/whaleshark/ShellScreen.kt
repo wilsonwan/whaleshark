@@ -16,7 +16,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.RetainedEffect
 import androidx.compose.runtime.retain.retain
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -76,6 +78,12 @@ internal const val FILES = "files"
 internal const val TERMINAL = "terminal"
 internal const val BROWSER = "browser"
 internal const val DEVICE = "device"
+private const val TERMINAL_BROWSER = "terminal/browser"
+
+private fun SaveableStateHolder.shellEntry(route: String, content: @Composable () -> Unit) =
+    NavEntry(route, route) {
+        if (route in tabRoots) SaveableStateProvider(route, content) else content()
+    }
 
 internal fun replacementSession(
     route: String,
@@ -143,6 +151,7 @@ internal fun ShellScreen(shell: Shell) {
     var pages by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var subject by rememberSaveable { mutableStateOf<String?>(null) }
     var only by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedFolder by rememberSaveable { mutableStateOf<ProjectFilter?>(null) }
     var composing by rememberSaveable { mutableStateOf(false) }
     var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
@@ -417,6 +426,7 @@ internal fun ShellScreen(shell: Shell) {
                 visited?.links?.visiting = false
                 place = Place.SESSIONS
             }
+            over == TERMINAL_BROWSER -> over = TERMINAL
             over == CHANGE_PROJECT -> over = OVERVIEW
             over != null -> over = null
             session != null -> {
@@ -639,6 +649,15 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    val connection = only?.takeIf { id -> sources.any { it.id == id } }
+                    val folder =
+                        selectedFolder?.resolve(sources.filter { only == null || it.id == only })
+                    val homeFilter = HomeFilter(connection, folder)
+                    SideEffect {
+                        selectedFolder = folder
+                        for (choice in all) choice.project.value =
+                            folder?.places?.get(choice.entry.id)
+                    }
                     MovedDrafts(sources)
                     if (opened != null && sessions != null && bare() && pending == null)
                         key(sessions.machineId, opened) {
@@ -847,24 +866,11 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                             }
                         else {
-                            val filter =
-                                HomeFilter(
-                                    only?.takeIf { id -> all.any { it.entry.id == id } },
-                                    all.mapNotNull { choice ->
-                                            key(choice.entry.id) {
-                                                choice.project.collectAsState().value?.let {
-                                                    choice.entry.id to it
-                                                }
-                                            }
-                                        }
-                                        .ifEmpty { null }
-                                        ?.let { ProjectFilter(it.toMap()) },
-                                )
                             fun find(id: String) = all.find { it.entry.id == id }
                             HomePane(
                                 homeFrame,
                                 sources,
-                                filter,
+                                homeFilter,
                                 homeView,
                                 opened?.let { "$selected/$it" },
                                 HomeActions(
@@ -879,8 +885,7 @@ internal fun ShellScreen(shell: Shell) {
                                     menu = sessionsMenu,
                                     filter = { next ->
                                         only = next.connection
-                                        for (choice in all) choice.project.value =
-                                            next.project?.places?.get(choice.entry.id)
+                                        selectedFolder = next.project
                                     },
                                     addProject = { show("projects", connection = it) },
                                     openConnection = { show("connection", connection = it) },
@@ -1087,6 +1092,14 @@ internal fun ShellScreen(shell: Shell) {
                             },
                             refreshAll,
                             back,
+                            {
+                                missions.makes = true
+                                if (wide) {
+                                    over = null
+                                    session = null
+                                    go(Place.MISSIONS)
+                                }
+                            },
                             { on, id -> machineOf(on)?.let { openMission(it, id) } },
                             { on, id -> machineOf(on)?.let { openSession(it, id) } },
                         )
@@ -1162,18 +1175,17 @@ internal fun ShellScreen(shell: Shell) {
                             } else split.hidden = !split.hidden
                         }
                     }
-                    val beside = wide && !listOutside && pages.isNotEmpty()
+                    val beside = wide && !listOutside
+                    val tabs = rememberSaveableStateHolder()
                     val stack: List<String> =
-                        Place.entries.filter { it != Place.SESSIONS && it != place }.map { "$it" } +
-                            listOfNotNull(
-                                "home",
-                                archived?.let { "archive/${it.entry.id}" },
-                                opened
-                                    ?.takeIf { wide || !composing }
-                                    ?.let { "session/$selected/$it" },
-                                OVERVIEW.takeIf { over == CHANGE_PROJECT },
-                                over.takeIf { !deviceBeside },
-                            ) +
+                        listOfNotNull(
+                            "home",
+                            archived?.let { "archive/${it.entry.id}" },
+                            opened?.takeIf { wide || !composing }?.let { "session/$selected/$it" },
+                            TERMINAL.takeIf { over == TERMINAL_BROWSER },
+                            OVERVIEW.takeIf { over == CHANGE_PROJECT },
+                            over.takeIf { !deviceBeside },
+                        ) +
                             listOfNotNull(
                                 "$place".takeIf { place != Place.SESSIONS },
                                 automation
@@ -1388,11 +1400,8 @@ internal fun ShellScreen(shell: Shell) {
                                                                     row.id,
                                                                 )
                                                             },
-                                                        ) {
-                                                            missions.makes = true
-                                                            session = null
-                                                            go(Place.MISSIONS)
-                                                        }
+                                                            missionActions.create,
+                                                        )
                                                 }
                                             }
                                         }
@@ -1446,7 +1455,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 )
                                             },
                                         ) { route ->
-                                            NavEntry(route, route) {
+                                            tabs.shellEntry(route) {
                                                 val base = latestFrame.value
                                                 val routeFrame =
                                                     Frame(
@@ -1493,7 +1502,10 @@ internal fun ShellScreen(shell: Shell) {
                                                             }
                                                         }
                                                     val side: (@Composable () -> Unit)? =
-                                                        if (beside) ({ pageOf(pages.last()) })
+                                                        if (beside)
+                                                            pages.lastOrNull()?.let { next ->
+                                                                { pageOf(next) }
+                                                            }
                                                         else null
                                                     val replacement =
                                                         replacementSession(
@@ -1608,7 +1620,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                 side,
                                                             )
                                                         route == "${Place.FORGE}" ->
-                                                            key(subjected?.sessions) {
+                                                            key(forgeOverview) {
                                                                 ForgeScreen(
                                                                     routeFrame,
                                                                     all,
@@ -1623,6 +1635,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                         )
                                                                     },
                                                                     {
+                                                                        pages = emptyList()
                                                                         if (
                                                                             it.entry.id !=
                                                                                 subjected?.entry?.id
@@ -1715,10 +1728,14 @@ internal fun ShellScreen(shell: Shell) {
                                                                                     place ==
                                                                                         Place
                                                                                             .SESSIONS,
-                                                                                { over = BROWSER },
+                                                                                {
+                                                                                    over =
+                                                                                        TERMINAL_BROWSER
+                                                                                },
                                                                                 back,
                                                                             )
-                                                                    route == BROWSER ->
+                                                                    route == BROWSER ||
+                                                                        route == TERMINAL_BROWSER ->
                                                                         if (opened != null)
                                                                             BrowserRoute(
                                                                                 current.sessions,
@@ -1728,6 +1745,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                                         Place
                                                                                             .SESSIONS,
                                                                                 back,
+                                                                                { over = null },
                                                                             )
                                                                     route == DEVICE ->
                                                                         if (opened != null)

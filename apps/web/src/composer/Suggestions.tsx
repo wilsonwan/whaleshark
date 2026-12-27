@@ -76,9 +76,11 @@ function useCommands(
     ]).then(([skills, commands]) => {
       if (!current) return;
       const failed = [skills, commands].find((reply) => reply && !reply.ok);
+      const codex = agent === "codex" && commands?.ok && commands.value.known;
+      const reported = commands?.ok ? commands.value.commands : [];
       setKnown({
-        skills: skills?.ok ? skills.value.skills : [],
-        commands: commands?.ok ? commands.value.commands : [],
+        skills: skills?.ok && !codex ? skills.value.skills : [],
+        commands: codex ? [...reported].sort((a, b) => a.name.localeCompare(b.name)) : reported,
         ...(failed && !failed.ok && { failure: failed.failure.message }),
       });
     });
@@ -134,7 +136,7 @@ function useFiles(target: GitTarget | null, query: string | undefined) {
 export function useSuggestions(
   field: Field,
   value: string,
-  change: (next: string) => void,
+  change: (next: string, command?: string) => void,
   target: GitTarget | null,
   agent: string | undefined,
   /** Whether the agent reports commands of its own. */
@@ -197,7 +199,7 @@ export function useSuggestions(
     close();
     if (field.current && next.text.length > field.current.maxLength) return;
     afterPick.current = next.caret;
-    change(next.text);
+    change(next.text, offer.kind === "command" ? "/" + offer.name : undefined);
     field.current?.focus();
   };
   /** Writes the sign that opens a list at the caret. */

@@ -37,14 +37,15 @@ export function useStartAgent(machine: string) {
   );
   if (automatic !== null && automatic !== first) setFirst(automatic);
   const chosen = saved !== undefined && isReady(saved) ? saved : automatic;
+  const defaults = (agent: string) => ({
+    agent,
+    model: preferences?.[agent]?.startWith ?? null,
+    thinkingLevel: null,
+    fast: false,
+  });
   const choose = (agent: string) => {
     setFirst(agent);
-    setting.choose({
-      agent,
-      model: preferences?.[agent]?.startWith ?? null,
-      thinkingLevel: null,
-      fast: false,
-    });
+    setting.choose(defaults(agent));
   };
   return {
     list,
@@ -53,6 +54,8 @@ export function useStartAgent(machine: string) {
     known,
     ready: ready.length > 0,
     chosen: ready.find((agent) => agent.id === chosen) ?? null,
+    choice:
+      chosen === null ? null : setting.value?.agent === chosen ? setting.value : defaults(chosen),
     problem: setting.problem,
     choose,
     /** Saves the agent that was chosen by itself, unless the server has a choice already. */

@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -62,7 +64,11 @@ internal fun ProjectIconSheet(place: StartPlace, close: () -> Unit, choose: (Str
             return@Sheet LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp))
         read.failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
         FlowRow(
-            Modifier.fillMaxWidth().padding(16.dp).selectableGroup().testTag("icon-choices"),
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
+                .selectableGroup()
+                .testTag("icon-choices"),
             Arrangement.spacedBy(8.dp),
             Arrangement.spacedBy(8.dp),
         ) {

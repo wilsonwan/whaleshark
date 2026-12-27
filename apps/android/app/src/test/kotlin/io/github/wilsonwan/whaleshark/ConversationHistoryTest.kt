@@ -18,6 +18,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -381,12 +383,14 @@ class ConversationHistoryTest : ConversationFixture() {
         machine.connect()
         settle()
         jump().assertIsEnabled()
+        assertEquals(2, machine.calls.count { it.method == "timeline.subscribe" })
+        assertEquals(2, machine.calls.count { it.method == "timeline.unsubscribe" })
         timeline.performScrollToKey("u1000")
         jump().performClick()
         settle()
         await(hasText("message 1050"))
         assertFalse(store.snapshot.value.detached)
-        assertEquals(2, machine.calls.count { it.method == "timeline.subscribe" })
+        assertEquals(3, machine.calls.count { it.method == "timeline.subscribe" })
     }
 
     @Test
@@ -663,8 +667,18 @@ class ConversationHistoryTest : ConversationFixture() {
     }
 
     @Test
-    fun yourMessageLoadsTheMessageWhenTheConversationStartsAfterIt() = runTest {
-        val machine = open(150, { if (it == 1) row(it) else reply(it, "answer $it\n\nmore", it) })
+    fun yourMessageLoadsPastAnAutomaticContinuation() = runTest {
+        val machine =
+            open(
+                150,
+                {
+                    when (it) {
+                        1 -> row(it)
+                        75 -> row(it).changed { put("automatic", "limit-reset") }
+                        else -> reply(it, "answer $it\n\nmore", it)
+                    }
+                },
+            )
         settle()
         val loaded = machine.params("timeline.fetch").size
         compose.onNodeWithTag("own-message").performClick()
@@ -672,6 +686,38 @@ class ConversationHistoryTest : ConversationFixture() {
         assertTrue(machine.params("timeline.fetch").size > loaded)
         text("message 1").assertIsDisplayed()
         compose.onNodeWithTag("own-message").assertDoesNotExist()
+    }
+
+    @Test
+    fun yourMessageShowsYesterdaysQuestionToTheCoordinator() = runTest {
+        val today = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        open(
+            51,
+            {
+                when (it) {
+                    1 -> row(it).changed { put("time", today - 1) }
+                    2 ->
+                        row(it).changed {
+                            put("time", today)
+                            put("automatic", "limit-reset")
+                        }
+                    else -> reply(it, "answer $it\n\nmore", it).changed { put("time", today) }
+                }
+            },
+        ) {
+            change(
+                conversation().sessionData {
+                    putJsonObject("mission") {
+                        put("id", "m".repeat(22))
+                        put("part", JsonNull)
+                    }
+                }
+            )
+        }
+        settle()
+        compose.onNodeWithTag("own-message").performClick()
+        repeat(4) { settle() }
+        text("message 1").assertIsDisplayed()
     }
 
     @Test

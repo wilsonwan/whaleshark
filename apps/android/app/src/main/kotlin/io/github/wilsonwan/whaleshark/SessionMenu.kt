@@ -562,8 +562,8 @@ private fun Aside(text: String, tag: String = "aside", warns: Boolean = false) =
 
 @Composable
 private fun ColumnScope.MakeFolder(sessions: MachineSessions, id: String, dismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var parent by remember { mutableStateOf("") }
+    var name by rememberSaveable(id) { mutableStateOf("") }
+    var parent by rememberSaveable(id) { mutableStateOf("") }
     var failure by remember { mutableStateOf<String?>(null) }
     val busy = sessions.projects.busy(id)
     Column(

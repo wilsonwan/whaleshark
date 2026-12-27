@@ -191,6 +191,26 @@ class RequestInTheBoxTest : ConversationFixture() {
     }
 
     @Test
+    fun anOpenQuestionCanBeAnsweredAfterReturningToLatest() = runTest {
+        val machine = open(300)
+        machine.play("s", Turn.QUESTION)
+        settle()
+        tag("written-0").performTextInput("README.md")
+        assertTrue(machine.params("timeline.fetch").isEmpty())
+        machine.publish("s", *(302..360).map { row(it) }.toTypedArray())
+        settle()
+        val store = checkNotNull(sessions.timeline.value)
+        assertTrue(store.loadTo(40))
+        assertTrue(store.snapshot.value.detached)
+        store.returnToLatest()
+        settle()
+        assertTrue(store.snapshot.value.items.none { it.seq == 301L })
+        tag("send-answer").performClick()
+        settle()
+        assertEquals(1, machine.answers())
+    }
+
+    @Test
     fun halfAnswersOutliveThePage() = runTest {
         open(3) { play("s", Turn.QUESTION) }
         settle()

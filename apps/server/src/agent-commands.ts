@@ -60,7 +60,7 @@ export function readCommands(
  * process ends.
  */
 export class SessionCommands {
-  #lists = new Map<string, AgentCommand[]>();
+  #lists = new Map<string, { commands: AgentCommand[]; skills: Set<string> }>();
   #hasOpenProcess: (sessionId: string) => boolean;
 
   constructor(hasOpenProcess: (sessionId: string) => boolean) {
@@ -92,8 +92,14 @@ export class SessionCommands {
           ...(skill && { skill }),
         });
     }
+    const skills = this.#lists.get(sessionId)?.skills ?? new Set<string>();
+    for (const command of list) if (command.skill) skills.add(command.name);
     if (!this.#lists.delete(sessionId) && this.#lists.size >= maxCommandSessions) this.#letGo();
-    this.#lists.set(sessionId, list);
+    this.#lists.set(sessionId, { commands: list, skills });
+  }
+
+  knownSkills(sessionId: string): ReadonlySet<string> | undefined {
+    return this.#lists.get(sessionId)?.skills;
   }
 
   clearWhere(matches: (sessionId: string) => boolean): void {
@@ -101,7 +107,7 @@ export class SessionCommands {
   }
 
   get(sessionId: string): SessionsCommandsResult {
-    const commands = this.#lists.get(sessionId);
+    const commands = this.#lists.get(sessionId)?.commands;
     return commands === undefined ? { commands: [], known: false } : { commands, known: true };
   }
 

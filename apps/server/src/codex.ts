@@ -1,6 +1,7 @@
 import { codexCli } from "./cli-servers.ts";
 import { CodexRequests, threadIdPattern } from "./codex-requests.ts";
-import { codexSkills } from "./skills/folders.ts";
+import { readSkills as diskSkills } from "./skills/read.ts";
+import { codexSkills, foldersOfProject } from "./skills/folders.ts";
 import {
   type Answer,
   permissionModes,
@@ -46,7 +47,7 @@ import {
   readExitCode,
 } from "./agent-versions.ts";
 import { CodexBackground } from "./codex-background.ts";
-import { codexInput, readSkills } from "./codex-input.ts";
+import { codexInput, readSkills, skillWords, UnavailableSkillError } from "./codex-input.ts";
 import {
   configuredModels,
   initialise,
@@ -300,7 +301,8 @@ class CodexSession implements AdapterSession {
   #models: CodexModel[] = [];
   #defaultModel: string | undefined;
   #paths = new Map<string, string>();
-  #reading = false;
+  #knownSkills: Set<string>;
+  #reading: Promise<void> | undefined;
   #again = false;
   #liveSwitch = true;
   #previous = new Set<string>();
@@ -345,6 +347,7 @@ class CodexSession implements AdapterSession {
   }
 
   private constructor({ tools, ...open }: AdapterOpenOptions, clock: SessionClock) {
+    this.#knownSkills = new Set(open.knownSkills);
     this.#onlyTools = tools?.preAllowed ?? [];
     if (tools) {
       this.#tools = new CodexTools(tools, (text) => {
@@ -469,6 +472,7 @@ class CodexSession implements AdapterSession {
       interrupt: "none",
     };
     turn.steers = new CodexSteers({
+      validateSkills: (text) => this.#validateSkills(text),
       input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.model),
       send: (expectedTurnId, clientUserMessageId, input) =>
         this.#request("turn/steer", {
@@ -483,7 +487,11 @@ class CodexSession implements AdapterSession {
         this.#giveUp(
           "Codex did not confirm which steered messages it took, so Whaleshark closed it.",
         ),
-      log: () => this.#open.log("Codex could not take a steered message"),
+      refused: (key, error) => {
+        if (error instanceof UnavailableSkillError)
+          this.#report({ type: "message-refused", key, text: error.message });
+        else this.#open.log("Codex could not take a steered message");
+      },
     });
     this.#start(turn, text, attachments);
   }
@@ -761,8 +769,18 @@ class CodexSession implements AdapterSession {
       this.#mapping.setModel(pair.model);
       let input: Fields[];
       try {
+        await this.#validateSkills(text);
         input = await codexInput(text, attachments, this.#paths, turn.model);
       } catch (error) {
+        if (error instanceof UnavailableSkillError && this.#turn === turn) {
+          this.#mapping.turnRefused(error.message);
+          return this.#report({
+            type: "turn-ended",
+            outcome: "failed",
+            error: error.message,
+            unavailableSkill: true,
+          });
+        }
         throw new CodexAnswerError(
           error instanceof Error ? error.message : "The attachment could not be read",
         );
@@ -870,12 +888,37 @@ class CodexSession implements AdapterSession {
     this.#mapping.notification(method, params);
   }
 
-  async #skills(): Promise<void> {
+  async #validateSkills(text: string): Promise<void> {
+    if (this.#reading && /(?:^|\s)\/\S/u.test(text)) await this.#reading;
+    const missing = new Set<string>();
+    for (const match of text.matchAll(skillWords)) {
+      const name = match[1]!;
+      if (!this.#paths.has(name)) missing.add(name);
+    }
+    if (!missing.size) return;
+    let unavailable = [...missing].find((name) => this.#knownSkills.has(name));
+    if (!unavailable) {
+      const { folder, env } = this.#open;
+      const folders = codexSkills.folders(homeFolder(env), env, await foldersOfProject(folder));
+      const skills = await diskSkills(folders, codexSkills);
+      unavailable = skills.find(({ name }) => missing.has(name))?.name;
+    }
+    if (unavailable)
+      throw new UnavailableSkillError(`The skill /${unavailable} is unavailable in Codex.`);
+  }
+
+  #skills(): Promise<void> {
     if (this.#reading) {
       this.#again = true;
-      return;
+      return this.#reading;
     }
-    this.#reading = true;
+    this.#reading = this.#readSkills().finally(() => {
+      this.#reading = undefined;
+    });
+    return this.#reading;
+  }
+
+  async #readSkills(): Promise<void> {
     const deadline = this.#clock.now() + requestTimeoutMs;
     do {
       this.#again = false;
@@ -885,7 +928,7 @@ class CodexSession implements AdapterSession {
           { cwds: [this.#open.folder] },
           deadline - this.#clock.now(),
         );
-        const { commands, paths } = readSkills(
+        const { commands, paths, disabled } = readSkills(
           answer,
           this.#open.folder,
           this.#open.clean,
@@ -893,13 +936,19 @@ class CodexSession implements AdapterSession {
         );
         if (!this.#again) {
           this.#paths = paths;
+          for (const name of paths.keys()) this.#knownSkills.add(name);
+          for (const name of disabled) this.#knownSkills.add(name);
           this.#report({ type: "commands", commands });
+          return;
         }
       } catch {
         if (!this.#over) this.#open.log("Whaleshark could not read the skills of Codex");
       }
     } while (this.#again && !this.#over && !this.#failure && this.#clock.now() < deadline);
-    this.#reading = false;
+    if (!this.#over && this.#knownSkills.size) {
+      this.#paths.clear();
+      this.#report({ type: "commands", commands: [] });
+    }
   }
 
   async #resolveDefault(): Promise<string> {

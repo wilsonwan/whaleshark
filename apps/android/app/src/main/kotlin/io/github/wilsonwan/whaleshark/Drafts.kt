@@ -30,7 +30,10 @@ internal class Draft(
     val excerpts: List<Excerpt> = emptyList(),
     val returned: ReturnedMessage? = null,
     val uncertainRemoval: Boolean = false,
+    command: String? = null,
 ) {
+    val command = text.pickedCommand(command)
+
     val attachments
         get() = chips.mapNotNull { it.ready }
 
@@ -39,6 +42,7 @@ internal class Draft(
             text,
             attempted,
             chips = next,
+            command = command,
             excerpts = excerpts,
             returned = returned,
             uncertainRemoval = uncertainRemoval,
@@ -50,13 +54,14 @@ internal class Draft(
             attempted,
             chips = chips,
             excerpts = next.distinctExcerpts(),
+            command = command,
             returned = returned,
             uncertainRemoval = uncertainRemoval,
         )
 
     /** What goes to the agent. */
     val message
-        get() = excerpts.with(text)
+        get() = excerpts.with(text, command)
 
     /** Whether the excerpts leave no room for the [text]. */
     val overfull
@@ -69,6 +74,7 @@ internal class Draft(
         limit: Int,
         puttingBack: Boolean = false,
         replaced: TextRange? = null,
+        command: String? = this.command,
     ): Draft {
         val count = value.codePointCount(0, value.length)
         val kept = returned?.takeIf {
@@ -79,13 +85,21 @@ internal class Draft(
                 else -> value.endsWith("\n\n${it.text}")
             }
         }
-        if (count <= limit) return Draft(value, chips = chips, excerpts = excerpts, returned = kept)
+        if (count <= limit)
+            return Draft(
+                value,
+                chips = chips,
+                excerpts = excerpts,
+                returned = kept,
+                command = command,
+            )
         val keep = puttingBack || text.codePointCount(0, text.length) > limit
         return Draft(
             if (keep) value else text,
             count,
             chips = chips,
             excerpts = excerpts,
+            command = if (keep) command else this.command,
             returned = if (keep) kept else returned,
         )
     }
@@ -128,6 +142,7 @@ internal class Draft(
         return Draft(
             listOf(text.trimEnd(), other.text).filter { it.isNotEmpty() }.joinToString("\n\n"),
             chips = chips + added,
+            command = if (text.isBlank()) other.command else command,
             excerpts = (excerpts + other.excerpts).distinctExcerpts(),
             returned =
                 if (undoable) ReturnedMessage(other.text, added, previous) else other.returned,
@@ -150,6 +165,7 @@ internal class Draft(
                     it.previous,
                 )
             },
+            command = command,
         )
 }
 
@@ -332,7 +348,10 @@ internal class Drafts(
         if (!rest.empty && to !in entries && !canReserve(to)) return
         val warning = warnings[from]
         val source = draftFileName(from)
-        val destination = this[to].append(Draft(before.text, excerpts = before.excerpts))
+        val destination =
+            this[to].append(
+                Draft(before.text, excerpts = before.excerpts, command = before.command)
+            )
         reserved += from
         try {
             if (!writeNow(to, destination, hidden(to), kept(to), source)) {
@@ -379,6 +398,11 @@ internal class Drafts(
 
     fun settle(key: DraftKey) {
         restored -= key
+    }
+
+    fun forgetOrigin(key: DraftKey) {
+        settle(key)
+        origins -= key
     }
 
     fun belongsTo(key: DraftKey, origin: Origin) {
@@ -444,6 +468,7 @@ internal class Drafts(
         return Draft(
             text = if (draft.text == original.text) "" else draft.text,
             chips = draft.chips - original.chips.toSet(),
+            command = draft.command,
             excerpts = draft.excerpts - original.excerpts.toSet(),
         )
     }
@@ -491,6 +516,7 @@ internal class Drafts(
                 rest,
                 chips = now.chips - added.chips.toSet(),
                 excerpts = now.excerpts,
+                command = now.command,
                 uncertainRemoval = now.uncertainRemoval,
             )
         setOrdinary(key, remaining)
@@ -528,6 +554,7 @@ internal class Drafts(
                                 saved.interrupted,
                                 saved.uncertainRemoval,
                                 saved.returned,
+                                saved.command,
                             )
                             .draft(queued = saved.edits != null)
                 }
@@ -664,6 +691,7 @@ internal class Drafts(
             kept = kept,
             uncertainRemoval = draft.uncertainRemoval,
             returned = body.returned,
+            command = body.command,
             handledAnswers = handledAnswers.filter { it.box == key },
             movedFrom = movedFrom[key],
             returnedMessage = returnedMessages[key],

@@ -162,7 +162,7 @@ test.each([false, true])(
 );
 
 test.each([true, false])(
-  "commit and push keeps a newly staged version with automatic staging support %s",
+  "commit and push stops for newly staged changes with automatic staging support %s",
   async (supported) => {
     const { source, store } = await started({ files: [files[0]!] });
     source.canAutoStage = () => supported;
@@ -173,10 +173,7 @@ test.each([true, false])(
     });
     store.setMessage("Save");
     await store.commitAndPush();
-    expect(repositoryOf(store).counts.unstaged).toBe(1);
-    source.edit("s1", (repo) => {
-      expect(repo.files[0]?.head).toBe("prepared");
-    });
+    expect(writesOf(source)).toEqual([]);
   },
 );
 
@@ -349,6 +346,21 @@ const writesOf = (source: ReturnType<typeof setup>["source"]) =>
   );
 
 describe("writes", () => {
+  test.each(["stage", "unstage", "stageAll", "unstageAll"] as const)(
+    "%s carries the displayed index",
+    async (action) => {
+      const { source, store } = await started();
+      const repo = repositoryOf(store);
+      repo.index = "c".repeat(64);
+      if (action === "stage") await store.stage(rowOf(store, "changes", "b.txt"));
+      else if (action === "unstage") await store.unstage(rowOf(store, "staged", "c.txt"));
+      else await store[action]();
+      expect(writesOf(source)[0]?.params).toMatchObject({
+        expected: { root: repo.root, head, branch: repo.branch, index: repo.index },
+      });
+    },
+  );
+
   test("stage and unstage send a row's path or a staged rename's both paths, and all sends all", async () => {
     const { source, store } = await started();
     await store.stage(rowOf(store, "changes", "b.txt"));
@@ -403,6 +415,25 @@ describe("writes", () => {
       await vi.waitFor(() => expect(listed(store, "conflicts")).toEqual(["a.txt"]));
     },
   );
+
+  test("Include uses the index returned by Stage all", async () => {
+    const { source, store } = await started({
+      files: [files[0]!, { path: ".env", leftOut: true, worktree: "x" }],
+    });
+    const repo = repositoryOf(store);
+    repo.index = "a".repeat(64);
+    const index = "b".repeat(64);
+    vi.spyOn(source, "stage").mockResolvedValueOnce({
+      ok: true,
+      value: { status: { folder: repo.root, repository: { ...repo, index } } },
+    });
+    await store.includeLeftOut();
+    expect(source.stage).toHaveBeenNthCalledWith(
+      2,
+      "s1",
+      expect.objectContaining({ expected: expect.objectContaining({ index }) }),
+    );
+  });
 
   test("Include stages only the left out file when the panel showed no other changes", async () => {
     const { source, store } = await started({
@@ -844,7 +875,7 @@ test("a Git link read cannot acquire a replacement connection while it waits", a
 });
 
 test.each(["publish", "publishNow"] as const)(
-  "an older server publishes only newly staged changes with %s",
+  "an older server stops publication for newly staged changes with %s",
   async (action) => {
     const { source, store } = await started({ files: [files[0]!] });
     source.canAutoStage = () => false;
@@ -857,7 +888,7 @@ test.each(["publish", "publishNow"] as const)(
       repo.files[0]!.worktree = "later";
     });
     await store[action]();
-    expect(callsOf(source, "publish")).toMatchObject([{ params: { commit: { all: false } } }]);
+    expect(callsOf(source, "publish")).toEqual([]);
     store.dispose();
   },
 );
@@ -1131,16 +1162,29 @@ test.each([false, true])(
   },
 );
 
+test("commit carries the reviewed index", async () => {
+  const { source, store } = await started();
+  const index = "a".repeat(64);
+  repositoryOf(store).index = index;
+  const commit = vi.spyOn(source, "commit");
+  store.setMessage("Save");
+  await store.commit();
+  expect(commit.mock.calls[0]?.[3]).toMatchObject({ index });
+  store.dispose();
+});
+
 test("quick publish carries the reviewed checkout and destination", async () => {
   const { source, store } = await started({ branch: "topic", suggestedBase: "release" });
   await flush();
+  const index = "a".repeat(64);
+  repositoryOf(store).index = index;
   store.setMessage("Save topic");
   await store.publishNow();
   expect(callsOf(source, "publish")).toMatchObject([
     {
       params: {
         base: "release",
-        expected: { branch: "topic", head, repository: { name: "whaleshark" } },
+        expected: { index, branch: "topic", head, repository: { name: "whaleshark" } },
       },
     },
   ]);
@@ -1177,6 +1221,35 @@ test("a refreshed checkout cannot publish another branch's form and restores its
   store.openPublish();
   await flush();
   expect(store.getSnapshot().form?.title).toBe("Topic only");
+  store.dispose();
+});
+
+test("reopening Publish after a refusal uses the refreshed index", async () => {
+  const { source, store } = await started({ suggestedBase: "release" });
+  await flush();
+  const repo = repositoryOf(store);
+  repo.index = "a".repeat(64);
+  store.openPublish();
+  await flush();
+  const index = "b".repeat(64);
+  vi.spyOn(source, "status").mockResolvedValue({
+    ok: true,
+    value: { folder: repo.root, repository: { ...repo, index } },
+  });
+  const publish = vi.spyOn(source, "publish").mockResolvedValueOnce({
+    ok: false,
+    failure: { message: "The staged files changed." },
+  });
+  await store.publish();
+  await flush();
+  expect(repositoryOf(store).index).toBe(index);
+  await store.publish();
+  expect(publish).toHaveBeenCalledTimes(1);
+  store.cancelPublish();
+  store.openPublish();
+  await flush();
+  await store.publish();
+  expect(publish.mock.calls[1]?.[1].expected?.index).toBe(index);
   store.dispose();
 });
 

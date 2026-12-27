@@ -757,15 +757,50 @@ class NewSessionTest {
     }
 
     @Test
-    fun aResetFallsBackToTheFirstRemainingProjectAndKeepsTheTextWithNone() = runTest {
+    fun anEmptyDraftFallsBackWhenNoFolderIsNoLongerOffered() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.features = listOf(NO_FOLDER)
+        fake.connect()
+        val machine = owner(fake)
+        machine.newSession.edit("")
+        machine.newSession.chooseProject(NO_FOLDER)
+        fake.drop()
+        testScheduler.runCurrent()
+        assertEquals(NO_FOLDER, machine.choices().project?.id)
+        fake.features = emptyList()
+        fake.connect()
+        testScheduler.runCurrent()
+        assertEquals("p", machine.choices().project?.id)
+    }
+
+    @Test
+    fun clearingADraftAfterRemovalSelectsTheFirstRemainingFolder() = runTest {
         val fake = FakeMachine(backgroundScope)
         fake.connect()
         val machine = owner(fake)
-        val project = EntityData.Project("Same", "/test", null)
         val form = machine.newSession
-        val reset = snapshot("b" to project, "a" to project)
-        form.updateDirectory(reset)
-        assertEquals("a", form.choices(reset, reset.projectList(null)).project?.id)
+        fake.change(projectEntry("q", "Other"))
+        testScheduler.runCurrent()
+        form.chooseProject("q")
+        fake.removeProject("q")
+        testScheduler.runCurrent()
+        assertNull(machine.choices().project)
+        assertEquals(Origin("q"), machine.drafts.origin(DraftKey("office", null)))
+        form.edit("")
+        form.edit("next")
+        testScheduler.runCurrent()
+        assertEquals("p", machine.choices().project?.id)
+        machine.tap()
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive("p"), fake.params("sessions.start").single()["project"])
+    }
+
+    @Test
+    fun aResetKeepsTheTextWithNoFolders() = runTest {
+        val fake = FakeMachine(backgroundScope)
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
         val empty = snapshot()
         form.updateDirectory(empty)
         val choice = form.choices(empty, empty.projectList(null))

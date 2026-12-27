@@ -63,6 +63,14 @@ test("automatic staging travels with the commit on a server that offers it", asy
   ]);
 });
 
+test("staging requests keep the reviewed index", async () => {
+  const { source, fake } = await connected();
+  const expected = { root: "/work", head: null, branch: "topic", index: "c".repeat(64) };
+  void source.stage("s1", { paths: ["a"], expected });
+  void source.unstage("s1", { all: true, expected });
+  expect(fake.requests).toMatchObject([{ params: { expected } }, { params: { expected } }]);
+});
+
 describe("the actions", () => {
   test("only sends a commit's push to a server that checks the expected branch", async () => {
     const { fake, source } = await connected();

@@ -3,7 +3,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
 import { connectedState } from "../test/server";
 import { startWithEdits } from "../test/git";
-import { commentsOf, SessionComments } from "./comments";
+import { commentsMessage, commentsOf, SessionComments } from "./comments";
 import { resetComments } from "./index";
 
 test("line comments wait for the end when selected", async () => {
@@ -45,8 +45,8 @@ test("comments on lines wait, can be changed, removed and brought back, and go t
   expect(send).toHaveBeenCalledExactlyOnceWith(
     "s1",
     [
-      "src/a.ts, removed line 1\n> old one\n\nKeep this",
       "src/a.ts, line 1\n> new one\n\nName it well",
+      "src/a.ts, removed line 1\n> old one\n\nKeep this",
     ].join("\n\n"),
     "start",
   );
@@ -94,8 +94,8 @@ test("comments still wait after reopening if the message could not be saved", as
   screen.getByRole("group", { name: "Words from 1 comment" });
 });
 
-test("retrying the same comments reuses the message key", async () => {
-  const { user, source, send, show } = await startWithEdits();
+test("retrying the same comments after reopening sends one message", async () => {
+  const { user, source, send, show, leave } = await startWithEdits();
   vi.spyOn(source, "getConnection").mockReturnValue({
     source: "server",
     state: connectedState(1, undefined, ["message-keys"]),
@@ -106,16 +106,150 @@ test("retrying the same comments reuses the message key", async () => {
   const { panel, file } = await show();
   await user.click(within(file).getByRole("button", { name: "Comment on line 2" }));
   await user.keyboard("Name it{Enter}");
-  const button = within(panel).getByRole("button", { name: "Send 1 comment" });
-  send.mockResolvedValueOnce({
-    ok: false,
-    failure: { code: "connection_lost", message: "The connection was lost." },
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Why?{Enter}");
+  const button = within(panel).getByRole("button", { name: "Send 2 comments" });
+  const setItem = localStorage.setItem.bind(localStorage);
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation((key, value) => {
+    if (key === "whaleshark.comments") throw new Error("full");
+    setItem(key, value);
   });
   await user.click(button);
+  write.mockRestore();
+  expect(send).not.toHaveBeenCalled();
+  const messages = new Map<string, string>();
+  send.mockImplementation(async (_session, text, _delivery, _ids, _again, key) => {
+    messages.set(key!, text);
+    if (send.mock.calls.length === 1)
+      return {
+        ok: false,
+        failure: { code: "connection_lost", message: "The connection was lost." },
+      };
+    return { ok: true, value: undefined };
+  });
   await user.click(button);
-  const key = send.mock.calls[0]![5];
+  resetComments();
+  await leave();
+  const again = await show();
+  await user.click(within(again.panel).getByRole("button", { name: "Send 2 comments" }));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[0]![5]).toBeTruthy();
+  expect(send.mock.calls[1]![1]).toBe(send.mock.calls[0]![1]);
+  expect(messages.size).toBe(1);
+  expect(new SessionComments("s1").waiting()).toEqual([]);
+});
+
+function twoComments(session: string) {
+  const comments = new SessionComments(session);
+  for (const line of [1, 2]) {
+    comments.open("a", { side: "new", line, code: "a", at: "0:0:" + line });
+    comments.write("Note " + line);
+    comments.save();
+  }
+  return comments;
+}
+
+test("an older app can edit a batch without the old key swallowing the edit", () => {
+  const comments = twoComments("older");
+  const key = comments.prepareKey(commentsMessage(comments.waiting()));
   expect(key).toBeTruthy();
-  expect(send.mock.calls[1]![5]).toBe(key);
+  const stored = JSON.parse(localStorage.getItem("whaleshark.comments")!) as {
+    older: [object, object];
+  };
+  stored.older[1] = { ...stored.older[1], text: "Edited" };
+  localStorage.setItem("whaleshark.comments", JSON.stringify(stored));
+  const reopened = new SessionComments("older");
+  const text = commentsMessage(reopened.ready()!);
+  expect(text).toContain("Edited");
+  expect(reopened.prepareKey(text)).not.toBe(key);
+});
+
+test("removing the same comment in a stale tab preserves the remaining message key", () => {
+  const first = twoComments("tabs");
+  const stale = new SessionComments("tabs");
+  first.remove(first.waiting()[1]!);
+  const key = first.prepareKey(commentsMessage(first.waiting()));
+  expect(key).toBeTruthy();
+  stale.remove(stale.waiting()[1]!);
+  const reopened = new SessionComments("tabs");
+  expect(reopened.prepareKey(commentsMessage(reopened.ready()!))).toBe(key);
+});
+
+test.each([true, false])(
+  "undo keeps the retry key but sending in another tab retires it (checked before writing: %s)",
+  (checkFirst) => {
+    const write = (tab: SessionComments) => {
+      tab.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+      tab.write("Check this");
+      tab.save();
+    };
+    const first = new SessionComments("retry");
+    write(first);
+    const key = first.prepareKey(commentsMessage(first.ready()!));
+    expect(key).toBeTruthy();
+    const second = new SessionComments("retry");
+    second.remove(second.waiting()[0]!);
+    second.undoRemove();
+    expect(second.prepareKey(commentsMessage(second.ready()!))).toBe(key);
+    const retry = first.ready()!;
+    expect(first.prepareKey(commentsMessage(retry))).toBe(key);
+    first.sent(retry);
+    if (checkFirst) {
+      expect(second.ready()).toBeNull();
+      expect(second.waiting()).toEqual([]);
+    }
+    write(second);
+    const next = second.prepareKey(commentsMessage(second.ready()!));
+    expect(next).toBeTruthy();
+    expect(next).not.toBe(key);
+  },
+);
+
+test("an identical replacement from another tab gets a new message key", () => {
+  const first = twoComments("replacement");
+  const text = commentsMessage(first.ready()!);
+  const key = first.prepareKey(text);
+  expect(key).toBeTruthy();
+  const second = new SessionComments("replacement");
+  const retry = second.ready()!;
+  expect(second.prepareKey(commentsMessage(retry))).toBe(key);
+  second.sent(retry);
+  twoComments("replacement");
+  expect(first.ready()).toBeNull();
+  expect(commentsMessage(first.ready()!)).toBe(text);
+  const next = first.prepareKey(text);
+  expect(next).toBeTruthy();
+  expect(next).not.toBe(key);
+});
+
+test("undo preserves the retry key for comments on both sides of the same line", () => {
+  const comments = new SessionComments("sides");
+  for (const side of ["new", "old"] as const) {
+    comments.open("a", { side, line: 1, code: side, at: side });
+    comments.write(side);
+    comments.save();
+  }
+  const text = commentsMessage(comments.ready()!);
+  const key = comments.prepareKey(text);
+  comments.remove(comments.waiting()[0]!);
+  comments.undoRemove();
+  const reopened = new SessionComments("sides");
+  expect(commentsMessage(reopened.ready()!)).toBe(text);
+  expect(reopened.prepareKey(text)).toBe(key);
+});
+
+test("changing a waiting comment gives the new message its own key", () => {
+  const comments = new SessionComments("edited");
+  comments.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  comments.write("First");
+  comments.save();
+  const key = comments.prepareKey(commentsMessage(comments.waiting()));
+  const reopened = new SessionComments("edited");
+  reopened.edit(reopened.waiting()[0]!);
+  reopened.write("Second");
+  reopened.save();
+  const changed = new SessionComments("edited");
+  expect(changed.prepareKey(commentsMessage(changed.waiting()))).not.toBe(key);
 });
 
 test("a comment that could not be sent stays with the reason, and what is typed or waits is there again after the page was left or the app closed", async () => {
@@ -183,6 +317,111 @@ test.each(["original", "restored"])(
     expect(new SessionComments("switch").waiting()).toEqual(saving.waiting());
   },
 );
+
+test("switching lines leaves a restored draft unfinished until added or cancelled", () => {
+  const first = new SessionComments("later");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("One");
+  const second = new SessionComments("later");
+  second.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  second.write("Two");
+
+  const reopened = new SessionComments("later");
+  expect(reopened.waiting()).toEqual([]);
+  expect(reopened.draft()).toMatchObject({ line: 2, text: "Two" });
+  reopened.close();
+  expect(reopened.draft()).toMatchObject({ line: 1, text: "One" });
+  second.close();
+  expect(second.draft()).toEqual(first.draft());
+});
+
+test("cancelling without typing leaves another tab's live edit alone", () => {
+  const first = twoComments("live");
+  first.edit(first.waiting()[0]!);
+  first.write("Started");
+  const second = new SessionComments("live");
+  expect(second.draft()?.text).toBe("Started");
+  second.open("a", { side: "new", line: 3, code: "c", at: "0:0:2" });
+  first.write("Still editing");
+  second.edit(second.waiting()[0]!);
+  expect.soft(second.draft()?.text).toBe("Note 1");
+  second.close();
+  expect(new SessionComments("live").draft()?.text).toBe("Still editing");
+});
+
+test("saving an untouched recovered edit keeps another tab's saved correction", () => {
+  const first = twoComments("correction");
+  first.edit(first.waiting()[0]!);
+  first.write("Started");
+  const second = new SessionComments("correction");
+  expect(second.draft()?.text).toBe("Started");
+  first.write("Correction");
+  first.save();
+  second.save();
+  expect(second.draft()).toBeNull();
+  expect(second.waiting()[0]?.text).toBe("Correction");
+  expect(new SessionComments("correction").waiting()[0]?.text).toBe("Correction");
+});
+
+test("saving an edit reuses its draft slot after another draft is cancelled", () => {
+  const first = twoComments("slots");
+  const second = new SessionComments("slots");
+  first.open("a", { side: "new", line: 3, code: "c", at: "0:0:2" });
+  first.write("Other");
+  second.edit(second.waiting()[0]!);
+  second.write("Earlier");
+  expect(localStorage.getItem("whaleshark.comments.draft.slots")).toContain("Other");
+  expect(new SessionComments("slots").draft()).toEqual(second.draft());
+  first.close();
+  first.edit(first.waiting()[0]!);
+  first.write("Correction");
+  first.save();
+
+  const reopened = new SessionComments("slots");
+  expect(reopened.waiting()[0]?.text).toBe("Correction");
+  expect(reopened.draft()).toBeNull();
+});
+
+test("unfinished comments from two tabs reopen on their own lines before either is added", () => {
+  const first = new SessionComments("unfinished");
+  const second = new SessionComments("unfinished");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("One");
+  second.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  second.write("Two");
+
+  const reopened = new SessionComments("unfinished");
+  expect(reopened.waiting()).toEqual([]);
+  const one = reopened.draft();
+  reopened.save();
+  const two = reopened.draft();
+  expect([one, two]).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ line: 1, text: "One" }),
+      expect.objectContaining({ line: 2, text: "Two" }),
+    ]),
+  );
+  expect(new SessionComments("unfinished").draft()).toEqual(two);
+  reopened.close();
+  expect(new SessionComments("unfinished").draft()).toBeNull();
+});
+
+test("cancelling a detached draft shows the other tab's unfinished text", async () => {
+  const { user, show } = await startWithEdits();
+  const first = new SessionComments("s1");
+  const second = new SessionComments("s1");
+  first.open("gone", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("One");
+  second.open("gone", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  second.write("Two");
+  resetComments();
+  const { panel } = await show();
+  const field = () => within(panel).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  expect(field().value).toBe("Two");
+  await user.type(field(), " more");
+  await user.click(within(panel).getByRole("button", { name: "Cancel" }));
+  expect(field().value).toBe("One");
+});
 
 test("two tabs can add drafts on different lines", () => {
   const first = new SessionComments("lines");

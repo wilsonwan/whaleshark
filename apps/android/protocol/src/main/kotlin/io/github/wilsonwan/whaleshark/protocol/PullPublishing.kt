@@ -84,7 +84,7 @@ fun publishPullRequest(session: String, plan: PullPlan) =
             require(plan.base == null || validBranchName(plan.base))
             require(plan.commit == null || validCommitMessage(plan.commit.message))
             put("session", entityId(session))
-            expectedCheckout(plan.expected, plan.repository)
+            expectedCheckout(plan.expected, plan.repository, checkIndex = plan.commit != null)
             put("title", plan.title)
             put("body", plan.body)
             if (plan.base != null) put("base", plan.base)

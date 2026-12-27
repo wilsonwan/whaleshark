@@ -32,6 +32,7 @@ export function observeNotifications(
   sender: NotificationSender,
   log: (line: string) => void,
   ownTurnEnded: (session: string) => boolean = () => false,
+  personOnlyQuestion?: (session: string, request: string) => boolean,
 ) {
   const standing = new Map<string, Notification>();
   /** The questions of a coordinator that notifications are about, as no session has them open. */
@@ -65,6 +66,7 @@ export function observeNotifications(
         at,
         standing.get(key),
         ownTurnEnded(session),
+        personOnlyQuestion,
       );
       if (decision === undefined) return;
       const about = standing.get(key)?.request?.id;

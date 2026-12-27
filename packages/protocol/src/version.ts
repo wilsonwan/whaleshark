@@ -100,6 +100,7 @@ export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
 export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
+export const gitCommitIndexFeature = "git-commit-index";
 export const gitCommitCheckoutFeature = "git-commit-checkout";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
@@ -177,6 +178,7 @@ export const supportedFeatures: readonly string[] = [
   putOnGitHubFeature,
   gitPushExpectedFeature,
   gitCommitCheckoutFeature,
+  gitCommitIndexFeature,
   gitPushCheckoutFeature,
   "review-requests",
   "pull-chains",
@@ -320,6 +322,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
  * `git-status-pages`: it can read the rest of a long Git status.
  * `git-init`: it can start Git in a working folder.
+ * `git-commit-index`: staging, committing and publishing can check the reviewed index.
  * `git-commit-checkout`: a commit checks the displayed checkout before staging.
  * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
@@ -491,6 +494,7 @@ export const serverFeatures: readonly string[] = [
   putOnGitHubFeature,
   gitPushExpectedFeature,
   gitCommitCheckoutFeature,
+  gitCommitIndexFeature,
   gitPushCheckoutFeature,
   "review-requests",
   "pull-chains",

@@ -119,7 +119,13 @@ export const gitUpstreamSchema = z
     message: "expected ahead and behind to be null when gone, and only then",
   });
 
+const reviewedIndex = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/)
+  .optional();
+
 export const gitRepositorySchema = z.object({
+  index: reviewedIndex,
   root: realPathSchema,
   noRemote: z.boolean().optional(),
   /** Null when the HEAD is detached. */
@@ -329,6 +335,7 @@ export const gitDestinationSchema = z.object({
   name: boundedText(100),
 });
 export const gitCheckoutSchema = z.object({
+  index: reviewedIndex,
   repository: gitDestinationSchema.optional(),
   root: realPathSchema,
   branch: boundedText(maxPathLength),
@@ -442,7 +449,7 @@ export const gitPullResultSchema = z.object({
 });
 
 const pushCheckout = gitCheckoutSchema
-  .omit({ repository: true })
+  .omit({ repository: true, index: true })
   .extend({ head: gitCommitIdSchema });
 
 export const gitPushParamsSchema = gitTargetParamsSchema.extend({

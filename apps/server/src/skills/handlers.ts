@@ -8,6 +8,7 @@ import { readSkills } from "./read.ts";
 export interface SkillsOptions {
   adapters: readonly AgentAdapter[];
   home: string;
+  commands: (session: string, agent: string) => Result<"sessions.commands"> | undefined;
   environment: () => Promise<AgentEnvironment>;
   variables: (agent: string) => AgentVariableValues;
   /** The working folder, and whether its project is trusted. */
@@ -31,6 +32,15 @@ export function skillsHandlers(options: SkillsOptions) {
       const { path, trusted } = await options.folder(target);
       const skills = options.adapters.find(({ id }) => id === agent)?.skills;
       if (!skills) return { skills: [] };
+      if (agent === "codex" && target.session) {
+        const reported = options.commands(target.session, agent);
+        if (reported?.known)
+          return {
+            skills: reported.commands
+              .filter((command) => command.skill)
+              .sort((a, b) => a.name.localeCompare(b.name)),
+          };
+      }
       const env = { ...(await options.environment()), ...variables(agent) };
       const within = trusted ? await foldersOfProject(path) : [];
       return { skills: await readSkills(skills.folders(options.home, env, within), skills) };

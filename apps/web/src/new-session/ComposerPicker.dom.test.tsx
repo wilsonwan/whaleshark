@@ -14,7 +14,14 @@ import {
   unansweredText,
 } from "./favorites";
 import { renderApp } from "../test/app";
-import { effortButton, openModes, chooseModel, openPicker, picker } from "../test/composer-picker";
+import {
+  closePicker,
+  effortButton,
+  openModes,
+  chooseModel,
+  openPicker,
+  picker,
+} from "../test/composer-picker";
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
 import { createMockSource, sampleSettings } from "../sessions/mock";
@@ -22,7 +29,7 @@ import { type Session, noCapabilities, type Agent, type Model } from "../session
 
 beforeEach(useFastClock);
 
-async function openAgents() {
+async function openAgents(piName = "Large") {
   const agents: Agent[] = ["codex", "pi", "antigravity"].map((id) => ({
     id,
     name: id,
@@ -51,7 +58,7 @@ async function openAgents() {
           { ...model, fast: true },
           { ...model, id: "small", name: "Small", isDefault: false },
         ],
-        pi: [model],
+        pi: [{ ...model, name: piName }],
       },
     },
   );
@@ -79,6 +86,51 @@ test("agents stand in order, a search finds models, and Fast mode shows only for
   await openPicker(user);
   await user.type(screen.getByRole("searchbox"), "large");
   expect(screen.queryByRole("button", { name: "Small" })).toBeNull();
+});
+
+test("a renamed custom model keeps its star and shows its new name in both lists", async () => {
+  const preferences = (name: string) => ({ "sample-ready": { added: [{ id: "mine", name }] } });
+  const source = createMockSource({
+    projects: [project("p1", "alpha")],
+    sessions: [],
+    settings: { ...sampleSettings, agentPreferences: preferences("Dawn") },
+  });
+  const { user } = renderApp({ source });
+  await screen.findByRole("button", { name: /^Agent and model, Sample agent/ });
+  const popup = await openPicker(user);
+  await user.click(await popup.findByRole("button", { name: "Favorite Dawn" }));
+  await closePicker(user);
+  await act(async () => {
+    await source.updateSettings({ agentPreferences: preferences("Dusk") });
+  });
+  const reopened = await openPicker(user);
+  const checkStar = () => {
+    expect(reopened.getByRole("button", { name: "Dusk" })).toBeTruthy();
+    expect(
+      reopened.getByRole("button", { name: "Favorite Dusk" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+  };
+  checkStar();
+  await user.click(reopened.getByRole("button", { name: "Sample agent" }));
+  checkStar();
+});
+
+test("a long favorite keeps the same label and search text when switching agents", async () => {
+  const prefix = "a".repeat(80);
+  const name = prefix + "suffix";
+  localStorage.setItem(browserKey(), JSON.stringify([{ agent: "pi", model: "large", name }]));
+  const { user, button } = await openAgents(name);
+  async function checkFavorite() {
+    expect(button(`Favorite ${prefix}…`).getAttribute("aria-pressed")).toBe("true");
+    await user.type(screen.getByRole("searchbox"), "suffix");
+    expect(await screen.findByText("No matching models")).toBeTruthy();
+  }
+  await checkFavorite();
+  for (const owner of ["pi", "codex"]) {
+    await user.click(button(owner));
+    await user.click(button("Favorite models"));
+    await checkFavorite();
+  }
 });
 
 test("a session starts with a favorite model and the chosen effort, speed and permissions", async () => {

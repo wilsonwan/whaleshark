@@ -32,9 +32,11 @@ import {
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
-import { separateApproval, waitingTogether } from "../requests";
+import { recoverAnswers, separateApproval, waitingTogether } from "../requests";
 import {
   arrivedAt,
+  clearOpeningRead,
+  markVisible,
   connectionId,
   openSessionAt,
   useConnection,
@@ -130,10 +132,12 @@ export interface TimelineHandle {
 export function Timeline({
   session,
   handle,
+  visible = false,
   foldsEarlier = false,
 }: {
   session: Session;
   handle?: Ref<TimelineHandle>;
+  visible?: boolean;
   /** Shows the days before today as one line that opens. */
   foldsEarlier?: boolean;
 }) {
@@ -251,19 +255,18 @@ export function Timeline({
       select(null);
   }, [selection, requestId, requests]);
   const placeKey = JSON.stringify([source.routeKey, machineOf(connection), session.id]);
-  const together = useMemo(
-    () =>
-      !request
-        ? undefined
-        : waitingTogether(
-            requests.filter(
-              (item) =>
-                !separateApproval(source, placeKey, request, { id: item.request, seq: item.seq }),
-            ),
-            request.id,
-          ),
-    [requests, request, source, placeKey],
-  );
+  useEffect(() => {
+    if (connected !== null && loaded)
+      recoverAnswers(source, placeKey, session.id, request, requests);
+  }, [connected, loaded, source, placeKey, session.id, request, requests]);
+  const together = useMemo(() => {
+    if (!request) return undefined;
+    const separate = separateApproval(source, placeKey, session.id, request);
+    return waitingTogether(
+      requests.filter((item) => !separate({ id: item.request, seq: item.seq })),
+      request.id,
+    );
+  }, [requests, request, source, placeKey, session.id]);
   const { quoteAction } = useQuoteAction(session.id, view);
   const place = useShownPlace(session.id);
   const [lastRevealed, setLastRevealed] = useState<string>();
@@ -339,6 +342,9 @@ export function Timeline({
     endShown.current = inView;
     setEndInView(inView);
   }, []);
+  useLayoutEffect(() => {
+    if (visible && scrollRoot) noteView(scrollRoot);
+  }, [visible, scrollRoot, noteView]);
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newest = live.at(-1)?.seq ?? 0;
   const newestRef = useRef(newest);
@@ -368,13 +374,10 @@ export function Timeline({
     [motion],
   );
 
-  const own = useMemo(
-    () => ({
-      seqs: ownMessages(items).map((item) => item.seq),
-      notLoaded: !fold && view.timeline.hasOlder && !items.some((item) => item.kind === "user"),
-    }),
-    [items, fold, view.timeline.hasOlder],
-  );
+  const own = useMemo(() => {
+    const seqs = ownMessages(items).map((item) => item.seq);
+    return { seqs, notLoaded: !fold && view.timeline.hasOlder && seqs.length === 0 };
+  }, [items, fold, view.timeline.hasOlder]);
   const ownRef = useRef(own);
   useLayoutEffect(() => {
     ownRef.current = own;
@@ -533,6 +536,22 @@ export function Timeline({
     motion.rise(content.current, element.getBoundingClientRect(), entry, element.scrollTop - top);
   }, [settle, rows, view.loadingOlder, working, loaded, sent, motion, sending.length]);
 
+  const atLatest = visible && loaded && !place && !gap && endInView;
+  useEffect(() => {
+    if (!session.unread) {
+      clearOpeningRead(session.id);
+      return;
+    }
+    if (!atLatest || !scrollRoot || !feed) return;
+    const see = () => {
+      if (feed.isCurrent(view.timeline) && distanceFromEnd(scrollRoot) < 1)
+        markVisible(source, session.id);
+    };
+    see();
+    window.addEventListener("focus", see);
+    return () => window.removeEventListener("focus", see);
+  }, [source, session.id, session.unread, atLatest, scrollRoot, feed, view.timeline]);
+
   useEffect(() => {
     const element = scroller.current;
     if (!element || typeof ResizeObserver === "undefined") return;
@@ -646,6 +665,7 @@ export function Timeline({
 
   const seekingFrom = useRef<number | null>(null);
   const seekOwn = () => {
+    setEarlierShown(true);
     seekingFrom.current = view.timeline.from;
     loadOlder();
   };

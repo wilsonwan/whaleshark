@@ -41,7 +41,13 @@ export const validBase = (base: string) => !base || pullRequestBranchSchema.safe
 
 export function reviewedCheckout(repo: GitRepository, reading: PullRequestReading | null) {
   if (!repo.branch || !reading?.repository) return;
-  return { root: repo.root, branch: repo.branch, head: repo.head, repository: reading.repository };
+  return {
+    root: repo.root,
+    branch: repo.branch,
+    head: repo.head,
+    ...(repo.index && { index: repo.index }),
+    repository: reading.repository,
+  };
 }
 
 export function checkoutChanged(
@@ -115,6 +121,8 @@ export function publishAvailability(
   if (reading.branch !== repo.branch) return refuse("The checkout changed. Refresh and try again.");
   if (form?.reused) return refuse("This pull request is already open.");
   if (checkoutChanged(repo, form?.expected)) return refuse("The checkout changed. Reopen Publish.");
+  if (form?.expected?.index && form.expected.index !== repo.index)
+    return refuse("The staged files changed. Reopen Publish.");
   if (!form) return { enabled: true };
   const { title, body, base, message } = form;
   if (!title.trim()) return refuse("Write a title");

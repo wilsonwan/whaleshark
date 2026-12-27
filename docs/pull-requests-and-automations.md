@@ -30,19 +30,27 @@ A pull request offers your changes to a repository on GitHub, so that someone ca
 4. Press **Publish** again. This sends your changes to GitHub.
 
 On the phone, choose **Changes** in the menu of the session, then **Open pull request** at the bottom or
-in the menu of that page.
+in the menu of that page. If you change **Base** while the phone is writing, it ignores the old
+suggestion. Press **Write again** to compare against the new branch.
 
 You can also ask the agent to do it.
 
 The same place shows the checks and the reviews. Turn on **Watch pull request** to wake the agent when a check
-fails or someone comments. It stops after five times in a row that did not fix the problem.
+fails or someone comments. If GitHub is unavailable at first, the watch picks up new comments and reviews
+from when you turned it on. If you switch GitHub accounts, the watch skips comments and reviews already
+there when it first reads the pull request with the new account.
+If a failed check passes before the next wake, the watch skips that failure.
+It stops after five times in a row that did not fix the problem.
 
 ## Forge
 
 **Forge** shows the pull requests, issues and runs that your folders have on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
-On the phone, **Cancel** keeps your draft. If the phone can’t tell whether an issue change went
+On the phone, open **Issues** and tap **New issue**. If the form can’t open, sign in if asked,
+press **Try again**, or tap **Cancel** to return to the list.
+
+**Cancel** keeps your draft. If the phone can’t tell whether an issue change went
 through, the same draft keeps a warning and can’t be sent again. Check the issues before you
 press **Discard draft** and start over.
 

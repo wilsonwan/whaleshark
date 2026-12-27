@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.saved.SavedPrompt
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -54,19 +55,23 @@ class MessageInputTest {
         commands: Boolean = true,
         projects: Boolean = true,
         skills: Boolean = false,
+        quotes: Boolean = false,
+        agent: String = "fake",
     ) {
         val entities =
             if (projects)
                 listOf(
                     FakeMachine.project(),
                     projectEntry("b", "Other"),
-                    FakeMachine.session("s"),
+                    FakeMachine.session("s", agent = agent),
                     FakeMachine.session("other"),
                 )
             else emptyList()
         fake = FakeMachine(backgroundScope, entities)
+        if (agent != "fake") fake.agents = catalogue(capable(agent, "commands"))
         if (commands) fake.capabilities("commands")
         if (skills) fake.features = listOf(SKILLS)
+        if (quotes) fake.features = listOf(QUOTE_PLACES)
         fake.connect()
         worker = ComposerRulesTest.PausableWorker(StandardTestDispatcher(testScheduler))
         owner =
@@ -88,6 +93,32 @@ class MessageInputTest {
         field.change(TextFieldValue(text, selection))
 
     @Test
+    fun codexUsesDiskSkillsOnlyUntilItReportsItsList() = runTest {
+        open(skills = true, agent = "codex")
+        fake.skills = skillReply("review")
+        fake.commands = buildJsonObject {
+            put("known", false)
+            putJsonArray("commands") {}
+        }
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals("/review", shown.rows.single().label)
+        edit("")
+        fake.commands = commandReply()
+        edit("/")
+        testScheduler.runCurrent()
+        assertTrue(shown.rows.isEmpty())
+        edit("")
+        fake.commands = buildJsonObject {
+            put("known", true)
+            put("commands", skillReply("example", "changed").getValue("skills"))
+        }
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals(listOf("/changed", "/example"), shown.rows.map { it.label })
+    }
+
+    @Test
     fun aCaretInsideASurrogatePairCannotSearchOrSplitTheDraft() = runTest {
         open()
         fake.foundFiles = fileReply("file")
@@ -107,6 +138,53 @@ class MessageInputTest {
         assertEquals(listOf("🐋", ""), queries)
         field.pick(shown, shown.rows.single())
         assertEquals("@file 🐋", field.draft.text)
+    }
+
+    @Test
+    fun movingACommandKeepsTheNextLine() = runTest {
+        open()
+        fake.commands = commandReply("review")
+        edit("Review /rev\nKeep the tests unchanged", TextRange(11))
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows.single())
+        assertEquals("/review Review \nKeep the tests unchanged", field.draft.text)
+    }
+
+    @Test fun aPickedCommandReceivesTheLinkedQuote() = checkQuotedCommand("review")
+
+    @Test
+    fun aCommandWithAnInternalSlashReceivesTheLinkedQuote() = checkQuotedCommand("git:commit/all")
+
+    private fun checkQuotedCommand(name: String) = runTest {
+        open(quotes = true)
+        fake.commands = commandReply(name)
+        val composer = checkNotNull(owner.composer)
+        composer.ask(Excerpt(ExcerptKind.QUOTE, "Answer", "First", AnswerPlace("a", 1)))
+        edit("/" + name.take(3))
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows.single())
+        edit(field.draft.text + "Check")
+        composer.send(owner.connection, field.draft, "fake", SendAction.SEND)
+        testScheduler.runCurrent()
+        val sent = fake.params("sessions.send").single()
+        assertEquals("/$name\n\n> First\n\nCheck", sent.getValue("text").jsonPrimitive.content)
+        val link = sent.getValue("quotes").jsonArray.single().jsonObject
+        assertEquals(name.length + 3, link.getValue("start").jsonPrimitive.int)
+        assertEquals(name.length + 10, link.getValue("end").jsonPrimitive.int)
+    }
+
+    @Test
+    fun pickingTheExactWordKeepsItsIdentityUntilItIsEditedIntoAPath() = runTest {
+        open()
+        fake.commands = commandReply("git:commit/all")
+        checkNotNull(owner.composer).ask(Excerpt(ExcerptKind.QUOTE, "Answer", "First"))
+        val command = "/git:commit/all"
+        edit(command)
+        testScheduler.runCurrent()
+        field.pick(shown, shown.rows.single())
+        assertEquals("$command\n\n> First", savedText(field.draft.saved().encode()).draft().message)
+        edit("/usr/bin is missing")
+        assertEquals("> First\n\n/usr/bin is missing", field.draft.message)
     }
 
     @Test

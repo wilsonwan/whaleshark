@@ -16,6 +16,7 @@ export interface FeedView {
 
 export interface Feed {
   getView(): FeedView;
+  isCurrent(timeline: HeldTimeline): boolean;
   /** Includes revisions waiting to be merged. */
   latest(id: string): TimelineItem | undefined;
   subscribe(listener: () => void): () => void;
@@ -310,6 +311,14 @@ export function openFeed(
 
   return {
     getView: () => view,
+    isCurrent(timeline) {
+      if (closed || timeline !== view.timeline) return false;
+      for (const item of queue.values()) {
+        const held = timeline.versions.get(item.id);
+        if (!held || held.rev < item.rev) return false;
+      }
+      return true;
+    },
     latest(id) {
       const held = view.timeline.versions.get(id);
       const pending = queue.get(id);

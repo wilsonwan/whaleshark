@@ -21,7 +21,18 @@ internal class ReadMarks(private val machine: MachineSessions) {
     @Volatile private var opening: Mark? = null
     @Volatile private var displayed: Mark? = null
 
-    private data class Attempt(val id: String, val epoch: String, val seq: Long?)
+    private data class Attempt(
+        val id: String,
+        val epoch: String,
+        val seq: Long?,
+        val onlyOn: Connected?,
+    ) {
+        fun covers(mark: Mark) =
+            id == mark.id &&
+                epoch == mark.epoch &&
+                (seq == null || seq == mark.seq) &&
+                (onlyOn == null || onlyOn === mark.connection)
+    }
 
     private var attempted: Attempt? = null
 
@@ -83,11 +94,9 @@ internal class ReadMarks(private val machine: MachineSessions) {
                         opening?.takeIf { it.id == id }
                             ?: displayed?.takeIf { it.id == id }
                             ?: break
-                    val key = Attempt(id, mark.epoch, mark.seq)
-                    if (
-                        mark.seq != null && (attempted == key || attempted == key.copy(seq = null))
-                    ) {
-                        attempted = key
+                    val previous = attempted
+                    if (mark.seq != null && previous?.covers(mark) == true) {
+                        attempted = previous.copy(seq = mark.seq)
                         break
                     }
                     var openingCursor: Cursor? = null
@@ -104,6 +113,11 @@ internal class ReadMarks(private val machine: MachineSessions) {
                             markRead(id, mark.seq)
                         }
                     if (result != null && machine.selected.value == id) {
+                        val onlyOn =
+                            if (result is SessionResult.Failure && result.code == null)
+                                mark.connection
+                            else null
+                        val key = Attempt(id, mark.epoch, mark.seq, onlyOn)
                         if (mark.seq != null) attempted = key
                         else if (result is SessionResult.Failure && opening === mark)
                             attempted =

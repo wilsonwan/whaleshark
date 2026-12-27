@@ -189,7 +189,7 @@ test("shutdown aborts a forge read and a refresh after shutdown between create a
   const publishing = peer.client
     .call("pullRequests.publish", { session, ...input })
     .catch(() => null);
-  await gh.waitFor(6);
+  await gh.waitFor(5);
   expect(gh.api().at(-1)?.args[1]).toBe(checks);
   expect(gh.api().filter((c) => c.input)).toHaveLength(1);
   await stop(server);

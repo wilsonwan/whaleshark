@@ -39,6 +39,8 @@ export interface WentBack {
   at: number;
   /** A new message was sent. It counts as undone only once the agent took it. */
   sent: boolean;
+  /** Only edits removed these messages, so no go-back draft needs their attachments. */
+  editsOnly?: true;
   /** The files in the folder may be newer than what the agent knows. */
   filesNewer: boolean;
   /** `turn` is the turn whose first files the last go-back brought back. */
@@ -311,7 +313,9 @@ export class PointStore {
 
   /** What left is gone for good. */
   forgetLeft(session: string): string[] {
-    const sent = sentAttachments(this.db, session, "left_items");
+    const sent = this.wentBack(session)?.editsOnly
+      ? sentAttachments(this.db, session, "left_items")
+      : [];
     this.db
       .prepare(`${keepMessageKeys} FROM left_items
         WHERE session_id = ? AND json_extract(body, '$.kind') = 'user'`)

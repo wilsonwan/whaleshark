@@ -239,6 +239,103 @@ test("the 21st concurrent watch is refused until a paused watch is turned off", 
   await watch(false);
   expect((await watch(true, ids[20])).watch?.state).toBe("paused");
 });
+test("a review during the first pause wakes the session once across two successful reads", async () => {
+  const { watch, gh, clock, db, session, items, responses } = await linked();
+  clock.advance(400);
+  gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
+  const paused = (await watch()).watch!;
+  expect(paused.state).toBe("paused");
+  clock.advance(400);
+  const review = {
+    id: "review",
+    author: note.author,
+    state: "CHANGES_REQUESTED",
+    submittedAt: new Date(clock.now()).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    comments: connection(),
+  };
+  const store = new SessionStore(db);
+  for (const title of ["recovered", "again"]) {
+    gh.answer(none, {
+      ...responses,
+      Watch: state([], { title, comments: connection([note]), reviews: connection([review]) }),
+      WatchBodies: answer({
+        nodes: [{ id: review.id, __typename: "PullRequestReview", body: "Fix the typo" }],
+      }),
+    });
+    if (title === "recovered") clock.advance(paused.until! - clock.now());
+    else {
+      await vi.waitFor(() => expect(watchIn(db, session)?.wakes).toBe(1));
+      clock.advance((watchIn(db, session)!.offset || 60) * 1000);
+    }
+    await vi.waitFor(() => expect(store.links.main(session)?.pullRequest.title).toBe(title), {
+      timeout: 10000,
+    });
+  }
+  expect(watchIn(db, session)).toMatchObject({ wakes: 1, events: [] });
+  expect((await items()).filter((i) => i.kind === "user")).toMatchObject([
+    { automatic: "watch", text: expect.stringContaining("Fix the typo") },
+  ]);
+});
+test("repeating a watch before its first successful read keeps the original start time", async () => {
+  const { watch, gh, clock, responses, watches, session } = await linked();
+  gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
+  const paused = (await watch()).watch!;
+  expect(paused.state).toBe("paused");
+  clock.advance(2000);
+  const { repository, number, version } = watches.target(session);
+  const retry = await watches.change({ session, repository, number, on: true }, "allowed", version);
+  expect(retry.watch).toMatchObject({ state: "paused", since: paused.since });
+});
+test("switching accounts during the first pause skips the new account's history", async () => {
+  const { watch, gh, clock, responses, db, session } = await linked();
+  gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
+  const paused = (await watch()).watch!;
+  expect(paused.state).toBe("paused");
+  expect(watchIn(db, session)?.account).toBe("ada");
+  const createdAt = new Date(clock.now() + 1000).toISOString();
+  gh.answer(none, {
+    ...responses,
+    user: { json: { login: "bob" } },
+    Watch: state([], { comments: connection([{ ...note, createdAt }]) }),
+    WatchBodies: answer({
+      nodes: [{ id: note.id, __typename: "IssueComment", body: "Earlier comment" }],
+    }),
+  });
+  clock.advance(paused.until! - clock.now());
+  await vi.waitFor(() => expect(watchIn(db, session)?.account).toBe("bob"), { timeout: 10000 });
+  expect(watchIn(db, session)).toMatchObject({ wakes: 0, events: [], cursor: { ids: [note.id] } });
+  expect(gh.api().some((c) => c.input.includes("query WatchBodies"))).toBe(false);
+});
+test("a check that passes during the cooldown does not wake the session again", async () => {
+  const { watch, gh, clock, db, session, items, responses, agent } = await linked();
+  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+  await watch();
+  await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(1));
+  agent.report({ type: "turn-ended", outcome: "done" });
+  gh.answer(none, { ...responses, Watch: state([failedRun]) });
+  clock.advance((watchIn(db, session)!.offset || 60) * 1000);
+  await vi.waitFor(() => expect(watchIn(db, session)?.events).toHaveLength(1), { timeout: 10000 });
+  const store = new SessionStore(db);
+  for (const title of ["passed", "still passing"]) {
+    gh.answer(none, {
+      ...responses,
+      Watch: state(
+        [{ ...failedRun, id: "rerun", conclusion: "SUCCESS" }],
+        { title },
+        {
+          checkRunCountsByState: [{ state: "SUCCESS", count: 1 }],
+        },
+      ),
+    });
+    if (title === "still passing") clock.jump(300000);
+    clock.advance(60000);
+    await vi.waitFor(() => expect(store.links.main(session)?.pullRequest.title).toBe(title), {
+      timeout: 10000,
+    });
+  }
+  expect(watchIn(db, session)).toMatchObject({ wakes: 1, events: [] });
+  expect((await items()).filter((i) => i.kind === "user")).toHaveLength(1);
+});
 test("a signed-out pause is kept until the retry, then an immediate merged result stops it", async () => {
   const { watch, gh, clock, db, session, items, responses } = await linked();
   gh.answer(none, { ...responses, user: { code: 4 } });
@@ -473,6 +570,25 @@ test("publish refuses each unready checkout before staging or changing either re
   await expect(publish({ commit })).rejects.toMatchObject({ code: "not_a_repository" });
   expect(gh.calls()).toHaveLength(calls);
 });
+test("publishing stops before commit and push if the staged files changed", async () => {
+  const { run, remote, handlers, call, session, publish } = await setup();
+  write(folder, "first");
+  run("add", "first");
+  const status = await handlers["git.status"]({ target: { session } }, call);
+  const { root, head, index } = status.repository!;
+  const refs = remote("for-each-ref");
+  write(folder, "second");
+  run("add", "second");
+  await expect(
+    publish({
+      expected: { root, branch: "topic", head, index },
+      commit: { ...commit, all: false },
+    }),
+  ).rejects.toMatchObject({ code: "git_failed" });
+  expect(run("rev-parse", "HEAD")).toBe(head);
+  expect(remote("for-each-ref")).toBe(refs);
+});
+
 test("an existing open draft pull request is reused unchanged", async () => {
   const { run, gh, answers, publish, wait, refresh } = await setup();
   const branch = "test/" + "x".repeat(250);
@@ -481,6 +597,7 @@ test("an existing open draft pull request is reused unchanged", async () => {
   gh.answer(none, {
     ...answers,
     [open(branch)]: { json: [match] },
+    [open(branch) + "&base=main"]: { json: [match] },
     [pulls + "/42"]: { json: match },
   });
   await refresh();
@@ -557,7 +674,7 @@ fs.writeFileSync(file,"");
       await expect(publish({ session: other })).rejects.toMatchObject({ code: "git_busy" });
       write(root, hook + ".done");
     }
-    await gh.waitFor(5);
+    await gh.waitFor(4);
     await expect(publish()).rejects.toMatchObject({ code: "git_busy" });
     await handlers["git.stage"]({ target: { session }, all: true }, call);
   } finally {
@@ -602,8 +719,8 @@ test("a timed out create is recovered after a commit and push", async () => {
   write(folder, "new");
   gh.answer(none, { ...answers, [pulls]: { wait: "forever" } });
   const result = publish({ commit });
-  await gh.waitFor(5);
-  gh.answer(none, { ...answers, [open()]: { json: [pull] } });
+  await gh.waitFor(4);
+  gh.answer(none, { ...answers, [open() + "&base=main"]: { json: [pull] } });
   clock.advance(30000);
   const prefix = "Committed " + run("rev-parse", "HEAD").slice(0, 7) + " and pushed it. ";
   await expect(result).rejects.toMatchObject({
@@ -613,9 +730,31 @@ test("a timed out create is recovered after a commit and push", async () => {
   await wait();
   expect((await get()).pullRequest).toMatchObject({ linkedBy: "branch", number: 42 });
 });
+test("publish skips an open pull request into another base", async () => {
+  const { gh, answers, publish, wait } = await setup();
+  const release = { ...pull, number: 43, base: { ref: "release" } };
+  gh.answer(none, {
+    ...answers,
+    [open()]: { json: [pull] },
+    [open() + "&base=release"]: { json: [] },
+    [pulls]: { json: release },
+    [pulls + "/43"]: { json: release },
+  });
+  expect(await publish({ base: "release" })).toMatchObject({
+    created: true,
+    pullRequest: { number: 43, base: "release" },
+  });
+  await wait();
+});
 test("a closed match is replaced and each publish refreshes sign-in before changing Git", async () => {
   const { gh, answers, publish, wait } = await setup();
-  gh.answer(none, { ...answers, [closed()]: { json: [{ ...pull, state: "closed" }] } });
+  const release = { ...pull, base: { ref: "release" } };
+  gh.answer(none, {
+    ...answers,
+    [open() + "&base=release"]: { json: [] },
+    [closed()]: { json: [{ ...release, state: "closed" }] },
+    [pulls]: { json: release },
+  });
   const result = await publish({ base: "release" });
   expect(result.created).toBe(true);
   expect(result.pullRequest).not.toHaveProperty("existing");
@@ -674,6 +813,29 @@ test("a hook making another commit stops publication", async () => {
   expect(run("log", "-1", "--format=%s")).toBe("generated");
   expect(remote("for-each-ref")).toBe("");
   expect(gh.api().some((call) => call.input)).toBe(false);
+});
+
+test.each([true, false])("staging during sign-in stops publication with all=%s", async (all) => {
+  const { run, remote, gh, answers, publish, handlers, session, call } = await setup();
+  write(folder, "first");
+  if (!all) run("add", "first");
+  write(folder, "second");
+  const { root, head, index } = (await handlers["git.status"]({ target: { session } }, call))
+    .repository!;
+  gh.answer(none, { ...answers, user: { ...answers.user, wait: "file" } });
+  const pending = publish({
+    expected: { root, head, index, branch: "topic" },
+    commit: { ...commit, all },
+  });
+  try {
+    await gh.waitFor(1);
+    run("add", "second");
+  } finally {
+    gh.release();
+  }
+  await expect(pending).rejects.toMatchObject({ code: "git_failed" });
+  expect(run("rev-parse", "HEAD")).toBe(head);
+  expect(remote("for-each-ref")).toBe("");
 });
 
 test("a new commit while checking sign-in stops publication without a commit", async () => {
@@ -912,7 +1074,9 @@ test.each([false, true])(
     const next = again ? restart(h).agent : agent;
     gh.answer(none, {
       ...responses,
-      Watch: state([failedStatus], { comments: connection([note]) }),
+      Watch: state([failedStatus], {
+        comments: connection([{ ...note, createdAt: new Date(clock.now() + 1000).toISOString() }]),
+      }),
       WatchBodies: answer({
         nodes: [{ id: note.id, __typename: "IssueComment", body: "another comment" }],
       }),

@@ -257,7 +257,7 @@ export class CodexLimits {
       { plan: null, banked: null, windows: [...windows.values()] },
       () => {},
     );
-    return resolveReset(null, this.#clock.now(), reading);
+    return resolveReset("codex", null, this.#clock.now(), reading);
   }
 
   close() {

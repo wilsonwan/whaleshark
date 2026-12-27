@@ -60,12 +60,14 @@ function store(session: string, marks: Marks) {
 /** The files of a session's changes that the person has seen, each as it was then. */
 export class SeenFiles {
   #marks: Marks;
+  #unverified: Set<string>;
   #listeners = new Set<() => void>();
   #session: string;
 
   constructor(session: string) {
     this.#session = session;
     this.#marks = stored()[session] ?? {};
+    this.#unverified = new Set(Object.keys(this.#marks));
   }
 
   subscribe = (listener: () => void) => {
@@ -75,15 +77,32 @@ export class SeenFiles {
     };
   };
 
-  marks = () => this.#marks;
+  verifiedMark(key: string) {
+    return this.#unverified.has(key) ? undefined : this.#marks[key];
+  }
+
+  unverified(key: string) {
+    if (!this.verifiedMark(key)) return;
+    this.#unverified.add(key);
+    for (const listener of this.#listeners) listener();
+  }
+
+  verify(key: string, view: string, stamp: (() => string) | null) {
+    const mark = this.#marks[key];
+    if (!mark?.startsWith(view)) return;
+    if (!stamp || mark !== view + stamp()) return this.forget(key);
+    if (this.#unverified.delete(key)) for (const listener of this.#listeners) listener();
+  }
 
   mark(key: string, stamp: string) {
+    this.#unverified.delete(key);
     this.#change({ ...this.#marks, [key]: stamp });
   }
 
   /** Forgets files that are not seen any more. */
   forget(key: string) {
     if (!(key in this.#marks)) return;
+    this.#unverified.delete(key);
     const { [key]: _, ...others } = this.#marks;
     this.#change(others);
   }
@@ -112,6 +131,6 @@ export function resetSeenFiles() {
 
 /** The stamp the file was marked with, or undefined while it is not marked. */
 export function useMark(seen: SeenFiles, key: string): string | undefined {
-  const read = useCallback(() => seen.marks()[key], [seen, key]);
+  const read = useCallback(() => seen.verifiedMark(key), [seen, key]);
   return useSyncExternalStore(seen.subscribe, read, read);
 }

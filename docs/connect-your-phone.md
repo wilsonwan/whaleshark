@@ -132,7 +132,10 @@ Press **Done** when you like, and start a session as in
   come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
   Each session has one notification. When you answer in it, it shows that the agent works, and then the
-  result. If the notification says **Answer not sent**, tap it to open the session and answer there.
+  result. If the connection drops while you reply, open the session after reconnecting. If the
+  question is still waiting, your reply is in the answer box. Press **Send** to try again.
+
+  If the notification says **Answer not sent**, tap it to open the session and answer there.
 
 To use GitHub, open **Forge**, press **Sign in**, then **Get a code**. **Copy** the code, press **Open
 GitHub** and enter it there. Then come back to Whaleshark. If the computer has no GitHub tool yet,
@@ -271,11 +274,15 @@ Press and hold an empty place on the home screen, choose **Widgets**, then **Wha
   to see sessions that finished, stopped or ended with an error in the last 24 hours. Idle sessions
   appear only under **Pinned**. When sessions need you, press the number at the top to open the next
   one. The microphone and the plus start a session by voice or by text.
+  If all the computers you chose are offline, the widget shows their last known sessions and the
+  oldest known reading time. While some are connected, only questions from those computers count.
+  If you turn off every computer, the widget says **No computers selected**.
 - **Usage limits** shows what is left of the limits of your agents. Make it small, and it shows only
   the limit with the least left. The time is the oldest reading among the limits you choose.
   If a refresh fails, the widget shows **Last known** and the reading time if available. The small
   widget says **Stale**. If a computer that supplied a balance disconnects, the widget keeps the last
-  balances until you reconnect or forget that computer. With no reading to show, it says **Unavailable**.
+  balance until you reconnect or forget that computer. Balances from other computers keep updating.
+  With no reading to show, it says **Unavailable**.
 
 When you place a widget, you choose what it shows. To change that later, press and hold the widget
 and press the pencil. The time in a widget says when it was last read: a widget changes while the

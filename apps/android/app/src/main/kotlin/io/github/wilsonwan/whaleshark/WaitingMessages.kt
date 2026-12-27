@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -68,7 +69,9 @@ internal fun WaitingMessages(
         if (waiting.removals.isNotEmpty())
             LazyColumn(Modifier.heightIn(max = waitingHeight(room))) {
                 items(waiting.removals, { it.entry.id }) { removal ->
-                    RemovedRow(Modifier, removal.entry.id) { waiting.undo(removal) }
+                    RemovedRow(Modifier, removal.entry.id, removal.name) {
+                        waiting.undo(removal)
+                    }
                 }
             }
         return
@@ -134,8 +137,8 @@ internal fun WaitingMessages(
                 }
                     .takeIf { !session.running || acts && agent?.steer == true },
             canSend = free && (acts || controls.canRecover),
-            remove = {
-                    if (acts) waiting.remove(connection, entry, time)
+            remove = { name: String ->
+                    if (acts) waiting.remove(connection, entry, time, name)
                     else act(entry, QueueAction.REMOVE)
                 }
                     .takeIf { free },
@@ -157,7 +160,7 @@ internal fun WaitingMessages(
                 Modifier.heightIn(max = waitingHeight(room)).testTag("waiting"),
                 list,
             ) {
-                items(rows, { it.id }) { entry ->
+                itemsIndexed(rows, { _, entry -> entry.id }) { index, entry ->
                     val held = drag.row == entry.id
                     val reply = replies?.value?.get(entry.id)
                     val motion =
@@ -170,7 +173,10 @@ internal fun WaitingMessages(
                             .background(if (held) look.quiet else look.group, listShape)
                     val removal = waiting.removal(entry.id)
                     when {
-                        removal != null -> RemovedRow(motion, entry.id) { waiting.undo(removal) }
+                        removal != null ->
+                            RemovedRow(motion, entry.id, removal.name) {
+                                waiting.undo(removal)
+                            }
                         entry.id == controls.editing ->
                             EditedRow(
                                 motion,
@@ -180,11 +186,13 @@ internal fun WaitingMessages(
                             ) {
                                 controls.stopEditing()
                             }
-                        entry.kind != "follow-up" -> WaitingRow(motion, entry, null, reply = reply)
+                        entry.kind != "follow-up" ->
+                            WaitingRow(motion, entry, index, null, reply = reply)
                         else ->
                             WaitingRow(
                                 motion,
                                 entry,
+                                index,
                                 actions(entry),
                                 if (!acts || here.size < 2) Modifier
                                 else Modifier.movedBy(drag, entry.id, ids) { place(entry, it) },
@@ -215,7 +223,7 @@ private class WaitingActs(
     val edit: (() -> Unit)?,
     val send: (() -> Unit)?,
     val canSend: Boolean,
-    val remove: (() -> Unit)?,
+    val remove: ((String) -> Unit)?,
     val up: (() -> Unit)?,
     val down: (() -> Unit)?,
 )
@@ -229,10 +237,18 @@ private fun statusOf(entry: QueueEntry) =
         else -> "Waiting"
     }
 
+internal fun QueueEntry.actionName(index: Int): String {
+    val label = subagentWord()?.title ?: text.ifBlank { attachments.firstOrNull()?.name.orEmpty() }
+    val message = "message ${index + 1}"
+    return if (label.isBlank()) message
+    else "$message, ${revealHidden(label.take(60).oneLine().trim()).text}"
+}
+
 @Composable
 private fun WaitingRow(
     modifier: Modifier,
     entry: QueueEntry,
+    index: Int,
     actions: WaitingActs?,
     hold: Modifier = Modifier,
     problem: String? = null,
@@ -273,22 +289,25 @@ private fun WaitingRow(
             reply,
         )
         if (actions == null) return@Row
+        val name = entry.actionName(index)
         if (actions.send != null && word == null)
             TextButton(
                 actions.send,
-                Modifier.heightIn(min = touchTarget).testTag("now-${entry.id}"),
+                Modifier.heightIn(min = touchTarget).testTag("now-${entry.id}").semantics {
+                    contentDescription = "Send now, $name"
+                },
                 enabled = actions.canSend && problem == null,
             ) {
                 Text("Send now")
             }
         IconAction(
             LineIcons.x,
-            "Remove",
+            "Remove $name",
             "remove-${entry.id}",
             enabled = actions.remove != null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         ) {
-            actions.remove?.invoke()
+            actions.remove?.invoke(name)
         }
     }
 }
@@ -395,6 +414,7 @@ internal fun RowText(
 internal fun RemovedRow(
     modifier: Modifier,
     id: String,
+    name: String,
     dismiss: (() -> Unit)? = null,
     undo: () -> Unit,
 ) {
@@ -410,9 +430,21 @@ internal fun RemovedRow(
             style = quietText,
         )
         Text(" ·", Modifier.clearAndSetSemantics {}, color = muted, style = quietText)
-        TextButton(undo, Modifier.heightIn(min = touchTarget).testTag("undo-$id")) { Text("Undo") }
+        TextButton(
+            undo,
+            Modifier.heightIn(min = touchTarget).testTag("undo-$id").semantics {
+                contentDescription = "Undo removal of $name"
+            },
+        ) {
+            Text("Undo")
+        }
         if (dismiss != null)
-            TextButton(dismiss, Modifier.heightIn(min = touchTarget).testTag("dismiss-$id")) {
+            TextButton(
+                dismiss,
+                Modifier.heightIn(min = touchTarget).testTag("dismiss-$id").semantics {
+                    contentDescription = "Dismiss removal of $name"
+                },
+            ) {
                 Text("Dismiss")
             }
     }

@@ -445,6 +445,40 @@ test.each(["Test agent", "Other agent"])(
   },
 );
 
+test("going back after a failed open keeps the new attachment across a switch", async () => {
+  const { path, remove } = await temporaryFolder();
+  onTestFinished(remove);
+  const other = testAdapter("other");
+  const h = setup({ copies: true, dataDir: path, others: [other.adapter] });
+  const session = await h.started();
+  h.report({ type: "reference", reference: "first" });
+  h.report(done);
+  await h.sessions.goBack({ session, item: h.items(session)[0]!.id });
+
+  const folder = join(path, "attachments", "file");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "sample.txt"), "hello");
+  new AttachmentStore(h.db).insert({
+    id: "file",
+    name: "sample.txt",
+    file: "sample.txt",
+    kind: "file",
+    size: 5,
+    mediaType: null,
+    since: h.clock.now(),
+  });
+  const send = { session, text: "second", attachments: ["file"] };
+  h.failures.open = new Error("Cannot open");
+  h.sessions.send(send);
+  await tick();
+  expect(h.data(session)).toMatchObject({ state: "error", wentBack: { files: false } });
+  await h.sessions.goBack({ session, item: h.items(session)[0]!.id });
+  await h.sessions.switchAgent({ session, agent: "other" }, available);
+  h.sessions.send({ ...send, again: true });
+  await tick();
+  expect(other.last().turnAttachments).toMatchObject([[{ name: "sample.txt", size: 5 }]]);
+});
+
 test.each(["check", "close"])(
   "a claim during %s refuses overlapping operations and keeps an upload pending",
   async (stage) => {

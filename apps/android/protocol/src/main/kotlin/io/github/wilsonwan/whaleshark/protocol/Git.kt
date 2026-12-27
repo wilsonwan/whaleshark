@@ -11,6 +11,7 @@ import kotlinx.serialization.json.putJsonObject
 const val GIT_STATUS_PAGES = "git-status-pages"
 const val GIT_INIT = "git-init"
 const val GIT_COMMIT_CHECKOUT = "git-commit-checkout"
+const val GIT_COMMIT_INDEX = "git-commit-index"
 const val GIT_PUSH_CHECKOUT = "git-push-checkout"
 const val GIT_PUSH_EXPECTED = "git-push-expected"
 const val GIT_COMMITS = "git-commits"
@@ -73,6 +74,7 @@ data class GitRepository(
     val noRemote: Boolean? = null,
     val pushAhead: Long? = null,
     val pushBehind: Long? = null,
+    val index: String? = null,
 )
 
 data class StatusCursor(val group: Long, val path: String)
@@ -205,6 +207,7 @@ private fun readRepository(f: Fields): GitRepository {
         f.optional("noRemote") { _, _ -> f.boolean("noRemote") },
         f.optional("pushAhead") { _, _ -> f.count("pushAhead") },
         f.optional("pushBehind") { _, _ -> f.count("pushBehind") },
+        f.optional("index") { _, _ -> f.match("index", Regex("[0-9a-f]{64}")) },
     )
 }
 
@@ -374,7 +377,7 @@ private fun staging(
         method,
         buildJsonObject {
             fileTarget(target)
-            expectedCheckout(expected, destination, allowDetached = true)
+            expectedCheckout(expected, destination, allowDetached = true, checkIndex = true)
             if (paths == null) put("all", true) else gitPaths(paths)
         },
     )
@@ -410,7 +413,7 @@ fun gitCommit(
             fileTarget(target)
             put("message", message)
             if (all) put("all", true)
-            expectedCheckout(checkout, key = "checkout", allowDetached = true)
+            expectedCheckout(checkout, key = "checkout", allowDetached = true, checkIndex = true)
         },
     )
 
@@ -434,12 +437,14 @@ internal fun JsonObjectBuilder.expectedCheckout(
     repository: ForgeRepository? = null,
     key: String = "expected",
     allowDetached: Boolean = false,
+    checkIndex: Boolean = false,
 ) {
     if (expected == null) return
     putJsonObject(key) {
         put("root", expected.root)
         put("branch", if (allowDetached) expected.branch else requireNotNull(expected.branch))
         put("head", expected.head)
+        if (checkIndex) expected.index?.let { put("index", it) }
         if (repository != null)
             putJsonObject("repository") {
                 put("forge", repository.forge)

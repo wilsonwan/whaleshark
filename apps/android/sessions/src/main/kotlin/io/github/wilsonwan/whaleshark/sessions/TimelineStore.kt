@@ -224,9 +224,13 @@ internal constructor(
     private var mode = Mode.FOLLOWING
     private var viewingPage = false
     private var watchingRequests = false
+    private val changedEpoch
+        get() = mutable.value.cursor?.epoch != client.link.directory.cursor?.epoch
+
     private val following
         get() =
-            mode == Mode.FOLLOWING || (mode == Mode.DETACHED && (viewingPage || watchingRequests))
+            mode == Mode.FOLLOWING ||
+                (mode == Mode.DETACHED && (viewingPage || watchingRequests || subscription != null))
 
     internal var left = false
         private set
@@ -257,7 +261,7 @@ internal constructor(
     fun setViewingPage(open: Boolean) {
         owner.scope.launch {
             viewingPage = open
-            if (mode != Mode.DETACHED || watchingRequests) return@launch
+            if (mode != Mode.DETACHED || watchingRequests || subscription != null) return@launch
             if (open) {
                 if (connection != null) subscribe()
             } else {
@@ -289,7 +293,7 @@ internal constructor(
         if (next != null && QUICK_REPLIES !in next.features) replies.value = emptyMap()
         subscribed = false
         mutable.value = mutable.value.copy(current = false, loadingOlder = false)
-        if (next != null && following) subscribe()
+        if (next != null && mode != Mode.STOPPED) subscribe()
     }
 
     private fun clearEvents() {
@@ -383,7 +387,9 @@ internal constructor(
                         is Success -> {
                             subscribed = true
                             backOff.reset()
-                            applyReply(reply.value)
+                            val history = reloadHistory(reply.value)
+                            if (!isActive || connection !== client.online) return@launch
+                            applyReply(reply.value, history)
                             if (!isActive) return@launch
                             val caughtUp = !overflow && held.all { applyChange(it) && isActive }
                             clearEvents()
@@ -396,6 +402,7 @@ internal constructor(
                                 opening?.end()
                                 opening = null
                                 subscription = null
+                                if (!following) unsubscribe()
                                 return@launch
                             }
                         }
@@ -405,21 +412,79 @@ internal constructor(
         subscription?.start()
     }
 
-    private fun applyReply(reply: TimelineSubscription) {
-        val resetHistory = reply.reset && mode != Mode.DETACHED
-        if (resetHistory) {
-            page?.cancel()
-            page = null
+    private fun TimelineSnapshot.staysDetached(reply: TimelineSubscription) =
+        items.last().seq < if (detached) reply.items.last().seq else reply.items.first().seq
+
+    private suspend fun reloadHistory(reply: TimelineSubscription): TimelinePage? {
+        val state = mutable.value
+        val cursor = state.cursor ?: return null
+        if (!reply.reset || !state.detached && cursor.epoch == reply.epoch) return null
+        val boundary = state.pageBoundary ?: return null
+        val last = state.items.lastOrNull() ?: return null
+        val first = reply.items.firstOrNull()?.seq ?: return null
+        val separate = state.staysDetached(reply)
+        if (!separate && (!reply.older || boundary >= first)) return null
+        if (!separate && reply.items.none { it.seq == last.seq && it.id == last.id }) return null
+        var before = if (separate) last.seq + 1 else first
+        val items = ArrayDeque<TimelineItem>()
+        var bytes = 0L
+        while (true) {
+            val result = client.call(fetchTimeline(session, before))
+            if (result !is Success || mutable.value.items !== state.items) return null
+            val page = result.value
+            if (
+                separate &&
+                    items.isEmpty() &&
+                    page.items.lastOrNull()?.let { it.seq == last.seq && it.id == last.id } != true
+            )
+                return null
+            val start = page.items.firstOrNull()?.seq ?: return null
+            if (start >= before) return null
+            val rows = page.items.filter { it.seq >= boundary }
+            bytes += rows.sumOf { it.encodedBytes.toLong() }
+            if (bytes > MAX_BYTES || items.size + rows.size > MAX_ITEMS) return null
+            items.addAll(0, rows)
+            if (!page.older || start <= boundary)
+                return TimelinePage(items.toList(), page.older || start < boundary)
+            before = start
         }
+    }
+
+    private fun applyReply(reply: TimelineSubscription, history: TimelinePage?) {
+        val cursor = Cursor(reply.epoch, reply.seq)
         growing = GrowingItems(reply.items)
+        if (!reply.reset) {
+            merge(reply.items, cursor)
+            return
+        }
+        page?.cancel()
+        page = null
+        val previous = mutable.value
         val base =
-            if (resetHistory)
-                TimelineSnapshot(
-                    older = reply.older,
-                    historyGeneration = mutable.value.historyGeneration + 1,
-                )
-            else if (reply.reset) mutable.value.copy(openRequests = emptyList()) else mutable.value
-        merge(reply.items, Cursor(reply.epoch, reply.seq), base)
+            TimelineSnapshot(
+                older = history?.older ?: reply.older,
+                historyGeneration = previous.historyGeneration + 1,
+            )
+        if (history != null && previous.staysDetached(reply)) {
+            if (mode == Mode.FOLLOWING) watchingRequests = true
+            mode = Mode.DETACHED
+            detachedAt = cursor
+            merge(
+                reply.items,
+                cursor,
+                base.copy(
+                    items = history.items,
+                    pageBoundary = history.items.first().seq,
+                    detached = true,
+                    newerUntil = reply.items.last().seq,
+                    liveTurn = if (watchingRequests) emptyList() else null,
+                    pages = previous.pages,
+                ),
+            )
+        } else {
+            mode = Mode.FOLLOWING
+            merge(history?.items.orEmpty() + reply.items, cursor, base)
+        }
     }
 
     internal fun receive(reply: QuickReply) {
@@ -589,8 +654,7 @@ internal constructor(
             if (forward && state.newerUntil == null || !forward && !state.older) return@withContext
             if (page != null || !state.current && mode != Mode.DETACHED) return@withContext
             val source = client.online ?: return@withContext
-            if (source !== connection || state.cursor?.epoch != client.link.directory.cursor?.epoch)
-                return@withContext
+            if (source !== connection || changedEpoch) return@withContext
             mutable.value = state.copy(loadingOlder = true, problem = null)
             page =
                 owner.scope.launch(start = CoroutineStart.LAZY) {
@@ -615,6 +679,13 @@ internal constructor(
                             val latest = mutable.value
                             if (target != null && result.value.items.isEmpty()) {
                                 mutable.value = latest.copy(loadingOlder = false)
+                                return@launch
+                            }
+                            if (
+                                forward &&
+                                    result.value.items.none { it.seq > latest.items.last().seq }
+                            ) {
+                                returnToLatest()
                                 return@launch
                             }
                             val base =

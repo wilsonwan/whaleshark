@@ -429,6 +429,7 @@ class ClaudeCodeSession implements AdapterSession {
   stoppingBackground: Promise<void> | undefined;
   /** The message that began the turn, until Claude Code says that it took it. */
   #untaken: UUID | undefined;
+  #awaitingTranscript: UUID | undefined;
   #closed = false;
   #closing: Promise<void> | undefined;
   #loopEnded = false;
@@ -625,6 +626,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#ownTurn = false;
     this.#halted = false;
     this.#untaken = uuid;
+    this.#awaitingTranscript = uuid;
     return uuid;
   }
 
@@ -1005,6 +1007,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #reportTaken({ key, isCompactCommand: compacts }: HandedSteer): void {
+    this.#awaitingTranscript = undefined;
     if (compacts) this.#mapping.compactionAsked();
     this.#report({ type: "message-taken", key });
   }
@@ -1143,7 +1146,7 @@ class ClaudeCodeSession implements AdapterSession {
             });
           }
         }
-        this.#reportReference(message);
+        this.#reportTranscript(message);
         this.#notePoint(message);
         this.#mapping.message(message);
       }
@@ -1157,8 +1160,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   /** By its first main-thread stream event or reply, Claude Code has written the user's message to its transcript. */
-  #reportReference(message: SDKMessage): void {
-    if (this.#referenceReported) return;
+  #reportTranscript(message: SDKMessage): void {
     if (message.session_id !== this.#conversation) return;
     if (message.type === "system" && message.subtype === "compact_boundary") {
       if (!this.#open.copyOf || message.compact_metadata?.trigger !== "manual") return;
@@ -1167,8 +1169,19 @@ class ClaudeCodeSession implements AdapterSession {
       message.parent_tool_use_id != null
     )
       return;
-    this.#referenceReported = true;
-    this.#report({ type: "reference", reference: this.#conversation });
+    if (!this.#referenceReported) {
+      this.#referenceReported = true;
+      this.#report({ type: "reference", reference: this.#conversation });
+    }
+    const uuid = this.#awaitingTranscript;
+    if (
+      uuid &&
+      message.type !== "system" &&
+      (message.user_message_uuid === uuid || message.user_message_uuids?.includes(uuid))
+    ) {
+      this.#awaitingTranscript = undefined;
+      this.#report({ type: "turn-accepted" });
+    }
   }
 
   /**
@@ -1233,6 +1246,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#turnRunning = false;
     this.#ownTurn = false;
     this.#untaken = undefined;
+    this.#awaitingTranscript = undefined;
     this.#interruptAsked = false;
     this.#turnEndHeldForSteer = undefined;
     this.#dropSteers();

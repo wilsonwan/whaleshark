@@ -2,7 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -15,6 +15,21 @@ import java.util.Date
 internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessage) -> Unit) {
     val removed = input.removedKept
     val rows = (input.kept + removed).sortedByDescending { it.at }
+    val names = rows.map { row ->
+        val body = row.body
+        body.text
+            .trim()
+            .ifEmpty {
+                body.excerpts.firstOrNull()?.text
+                    ?: body.files.firstOrNull()?.attachment?.name
+                    ?: "Message"
+            }
+            .lineSequence()
+            .first()
+            .take(200)
+            .trim()
+    }
+    val actions = rowActionNames(names)
     val time = undoTime()
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     if (rows.isEmpty()) {
@@ -27,19 +42,10 @@ internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessag
             Modifier.weight(1f, fill = false).padding(top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(rows, { it.at }) { row ->
+            itemsIndexed(rows, { _, row -> row.at }) { index, row ->
                 val body = row.body
-                val name =
-                    body.text
-                        .trim()
-                        .ifEmpty {
-                            body.excerpts.firstOrNull()?.text
-                                ?: body.files.firstOrNull()?.attachment?.name
-                                ?: "Message"
-                        }
-                        .lineSequence()
-                        .first()
-                        .take(200)
+                val name = names[index]
+                val actionName = input.removalName(row) ?: actions[index]
                 val count = body.files.size
                 val files =
                     when (count) {
@@ -51,8 +57,9 @@ internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessag
                     RemovedRow(
                         Modifier.animateItem().padding(horizontal = sheetMargin),
                         row.at.toString(),
+                        actionName,
                     ) {
-                        input.changeRemoval(row, undo = true, time, close)
+                        input.changeRemoval(row, actionName, undo = true, time, close)
                     }
                 else
                     SheetRow(
@@ -69,11 +76,11 @@ internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessag
                         trailing = {
                             IconAction(
                                 LineIcons.x,
-                                "Remove ${revealHidden(name).text}",
+                                "Remove $actionName",
                                 "remove-${row.at}",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             ) {
-                                input.changeRemoval(row, undo = false, time, close)
+                                input.changeRemoval(row, actionName, undo = false, time, close)
                             }
                         },
                     )

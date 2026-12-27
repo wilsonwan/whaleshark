@@ -270,6 +270,8 @@ test("images are paths only, with no empty text block, and unavailable attachmen
 });
 
 function steering() {
+  const prepared: string[] = [];
+  const refused: string[] = [];
   const taken: string[] = [];
   const ends: string[] = [];
   const writes: {
@@ -278,8 +280,11 @@ function steering() {
     reject: (error: unknown) => void;
   }[] = [];
   const steers = new CodexSteers({
+    validateSkills: async (text) => {
+      if (text === "bad") throw new Error();
+    },
     input: async (m) => {
-      if (m.text === "bad") throw new Error();
+      prepared.push(m.key);
       return [];
     },
     send: async (turn, id) => {
@@ -288,13 +293,28 @@ function steering() {
     },
     taken: (key) => taken.push(key),
     end: (event) => ends.push(event.outcome),
-    log: () => {},
+    refused: (key) => refused.push(key),
     failed: () => ends.push("failed"),
   });
-  return { steers, taken, ends, writes };
+  return { steers, taken, ends, writes, refused, prepared };
 }
 const soon = { interval: 1 };
 describe("steering", () => {
+  test("waiting validation finishes before the turn ends without sending another steer", async () => {
+    const { steers, ends, writes, refused, prepared } = steering();
+    steers.start("turn");
+    steers.add("first", "good", []);
+    await vi.waitFor(() => expect(writes).toHaveLength(1), soon);
+    steers.add("next", "bad", []);
+    steers.add("later", "good", []);
+    steers.receipt(writes[0]!.id);
+    steers.end({ outcome: "done" });
+    writes[0]!.resolve({ turnId: "turn" });
+    await vi.waitFor(() => expect(ends).toEqual(["done"]), soon);
+    expect(refused).toEqual(["next"]);
+    expect(prepared).toEqual(["first"]);
+    expect(writes).toHaveLength(1);
+  });
   test("holds twenty until the id, writes serially, and takes identical messages once before replies", async () => {
     const { steers, taken, ends, writes } = steering();
     for (let i = 0; i < 21; i++) steers.add(String(i), "same", []);

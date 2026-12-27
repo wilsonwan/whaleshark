@@ -406,6 +406,30 @@ class RowActionsTest {
     }
 
     @Test
+    fun lostOpeningAllowsOnlyASequenceReadAfterReconnect() = runTest {
+        start()
+        fake.play("s", Turn.REPLY)
+        testScheduler.runCurrent()
+        fake.stall("sessions.markRead")
+        machine.reads.open("s") { true }
+        testScheduler.runCurrent()
+        assertEquals(listOf(markRead("s").params), fake.params("sessions.markRead"))
+        fake.drop()
+        testScheduler.runCurrent()
+        fake.connect()
+        fake.call("sessions.markUnread", markUnread("s").params)
+        testScheduler.runCurrent()
+        val store = machine.timeline.value!!
+        machine.reads.show(store, store.snapshot.value.cursor!!, machine.connection!!) { true }
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf(markRead("s").params, markRead("s", 2).params),
+            fake.params("sessions.markRead"),
+        )
+        assertTrue(target().row.session.unread)
+    }
+
+    @Test
     fun refusedOpeningWaitsForANewCursorOrFreshOpening() = runTest {
         start()
         fake.call("sessions.markUnread", markUnread("s").params)

@@ -28,7 +28,7 @@ export { useAttach } from "./attach";
 export { composerOf, focusComposer } from "./focus";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";
-export { editSent, putBack, takeOut, type SentWords } from "./put-back";
+export { editSent, putBack, stopEditingSent, takeOut, type SentWords } from "./put-back";
 export { AwayBar } from "./AwayBar";
 export { closeBox, forgetBoxes, useBox, useFinishBeforeClosing } from "./ongoing";
 export { askInSideChat, sideChatDraft } from "./side-chat";
@@ -54,3 +54,10 @@ export { canDropFiles } from "./attach";
 export { dropFiles } from "./attach";
 export { SelectionArea, SelectionBar, useWordActions } from "./SelectionBar";
 export { sourceOf } from "./selection";
+export {
+  answerFiles,
+  answerPlaces,
+  savedAnswers,
+  writeAnswer,
+  type SavedAnswer,
+} from "./answer-store";

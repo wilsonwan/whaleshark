@@ -205,15 +205,16 @@ private fun ColumnScope.StarredModels(
         items(shown, { "${it.agent}/${it.model}" }) { star ->
             val ref = ModelRef(star.agent, star.model)
             val model = listed(star)?.find { it.id == star.model }
+            val name = model?.name ?: star.name
             SheetRow(
-                (model?.name ?: star.name).oneLine(),
+                name.oneLine(),
                 "starred-${star.agent}-${star.model}",
                 chooses(ref == current) { pick(ref) },
                 selected = ref == current,
                 plain = true,
                 detail = choices.source(star.agent, model?.provider ?: star.provider),
                 icon = { AgentIcon(star.agent, size = 24.dp) },
-                trailing = { StarToggle(true, star.name) { stars.toggle(star) } },
+                trailing = { StarToggle(true, name) { stars.toggle(star) } },
             )
         }
     }

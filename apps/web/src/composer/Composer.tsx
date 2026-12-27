@@ -217,19 +217,23 @@ export function Composer({
     element.setSelectionRange(element.value.length, element.value.length);
   }, [text]);
 
-  const type = (next: string, files = draft.read().chips, start?: number) => {
-    draft.update({ text: next, chips: files, failure: null }, start);
+  const type = (next: string, files = draft.read().chips, start?: number, command?: string) => {
+    draft.update({ text: next, chips: files, failure: null, ...(command && { command }) }, start);
   };
 
   const deliver = (
     {
       text,
+      command,
       delivery,
       excerpts,
       files,
       replaces,
       again,
-    }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
+    }: Pick<
+      UnsentMessage,
+      "command" | "text" | "delivery" | "excerpts" | "files" | "replaces" | "again"
+    >,
     originalSpans?: readonly Span[],
     next = false,
     spoken?: (failure: string | null) => void,
@@ -241,6 +245,7 @@ export function Composer({
         key: newKey(),
         at,
         text,
+        command,
         delivery,
         excerpts,
         files,
@@ -251,7 +256,7 @@ export function Composer({
         ...(replaces && { replaces, replaceThrough: source.timelinePosition(id, "visible") ?? 0 }),
         ...(again?.length && { again }),
       },
-      (outcome, { text, files, originalKey }) => {
+      (outcome, { text, files, originalKey, command: sentCommand }) => {
         if (!outcome) return spoken?.("Message removed.");
         spoken?.(outcome.ok ? null : outcome.failure.message);
         const spans = originalKey ? undefined : originalSpans;
@@ -273,6 +278,7 @@ export function Composer({
         const shift = text ? text.length + 1 : 0;
         draft.update({
           ...(recording?.send && { dictation: { ...recording, send: undefined } }),
+          command: text ? sentCommand : current.command,
           excerpts: joinExcerpts(excerpts, current.excerpts),
           insertion: text && current.text ? recording?.prepend(text, spans ?? []) : undefined,
           text: [text, current.text].filter(Boolean).join("\n"),
@@ -346,19 +352,19 @@ export function Composer({
   };
 
   const send = (delivery: Delivery, next: boolean) => {
-    const { text, chips, spans, excerpts, replaces } = draft.read();
+    const { text, command, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
     if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
       return;
     const files = readyFiles(chips);
-    const failure = tooLong(current, withNotes(excerpts, files));
+    const failure = tooLong(current, withNotes(excerpts, files), command);
     if (failure) {
       draft.update({ failure });
       return;
     }
     const trim = text.indexOf(current);
     deliver(
-      { text: current, delivery, excerpts, files, replaces, again: sentBefore(chips) },
+      { text: current, command, delivery, excerpts, files, replaces, again: sentBefore(chips) },
       spans
         .map((span) => ({
           ...span,

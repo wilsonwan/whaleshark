@@ -1,3 +1,4 @@
+import { answerPlaces, clearAnswers, savedAnswers } from "./answer-store";
 import type { PastedText } from "./paste";
 import { forgetCorrections } from "./learning";
 import { editSpans, type Span } from "./spans";
@@ -34,7 +35,7 @@ import {
   type StartedFrom,
 } from "./draft-store";
 import { tooLong } from "./length";
-import { joinExcerpts, sameExcerpt, type Excerpt } from "./excerpts";
+import { joinExcerpts, pickedCommand, sameExcerpt, type Excerpt } from "./excerpts";
 import { readUnsent, unsentPlaces, writeUnsent } from "./unsent-store";
 
 export const sideChatPrefix = "side-chat:";
@@ -157,6 +158,7 @@ export interface Insertion {
 export type Replaced = NonNullable<SavedDraft["replaces"]>;
 
 interface DraftState {
+  command?: string;
   question?: Pick<DraftState, "text" | "excerpts"> & { key?: string };
   kept: readonly SavedMessage[];
   excerpts: readonly Excerpt[];
@@ -183,6 +185,7 @@ interface DraftState {
 
 type SavedPart = Pick<
   DraftState,
+  | "command"
   | "question"
   | "text"
   | "excerpts"
@@ -264,6 +267,7 @@ function reopened(saved: SavedDraft | null): SavedPart {
   };
   return {
     question,
+    command: saved?.command,
     text: pending?.length ? text.slice(pending.length + 1) : text,
     excerpts: excerpts.slice(pending?.count ?? 0),
     issue,
@@ -346,6 +350,7 @@ function messageToSave(state: DraftState) {
     return null;
   return {
     text,
+    command: state.command,
     excerpts,
     issue,
     from,
@@ -619,6 +624,7 @@ export class Draft {
       ...mine,
       question,
       text,
+      command: pickedCommand(text, mine.command) ?? pickedCommand(text, theirs.command),
       spans: editSpans(mine.spans, mine.text, text),
       excerpts: joinExcerpts(excerpts, sending.excerpts),
       issue: mine.issue ?? theirs.issue,
@@ -728,21 +734,34 @@ export class Draft {
 
   update(change: Partial<DraftState>, start = Infinity, movedTo?: string) {
     const { restored, replaces } = this.#state;
-    const changed = (words: string) =>
-      change.text !== undefined &&
-      words !== "" &&
-      (start < words.length || !hasOriginal(change.text, words));
+    const follow = <T extends Replaced>(message: T) => {
+      if (change.text === undefined || !message.text || message.changed) return message;
+      const offset = message.offset ?? 0;
+      const next = offset + change.text.length - this.#state.text.length;
+      if (change.replaces || change.restored) return { ...message, offset: next };
+      if (
+        start >= offset + message.text.length &&
+        hasOriginal(change.text.slice(offset), message.text)
+      )
+        return message;
+      if (
+        offset &&
+        (start < offset || start === Infinity) &&
+        (next === 0
+          ? change.text === this.#state.text.slice(offset)
+          : change.text.endsWith(this.#state.text.slice(offset - 1)))
+      )
+        return { ...message, offset: next };
+      return undefined;
+    };
     const hadUnsent = this.hasUnsent;
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
+        command: pickedCommand(change.text, this.#state.command),
         ...(!change.text && { issue: undefined, from: undefined, base: undefined }),
-        ...(restored && !change.replaces && changed(restored.text) && { restored: undefined }),
-        ...(replaces &&
-          !replaces.changed &&
-          changed(replaces.text) && {
-            replaces: { ...replaces, changed: true as const },
-          }),
+        ...(restored && { restored: follow(restored) }),
+        ...(replaces && { replaces: follow(replaces) ?? { ...replaces, changed: true as const } }),
         insertion: undefined,
         uncertainRemoval: undefined,
         returnedOnArchive: undefined,
@@ -844,14 +863,14 @@ export class Draft {
     this.update({ chips: this.#state.chips.filter((other) => other !== chip) });
   }
 
-  moveFilesTo(box: Draft) {
+  moveFilesTo(box: Draft, sent: ReadonlySet<string>) {
     const chips = this.#state.chips.filter(
-      ({ state }) => state === "ready" || state === "uploading",
+      (chip) => (chip.state === "ready" && !sent.has(chip.file.id)) || chip.state === "uploading",
     );
     if (!chips.length) return;
     this.#uploadsTo = box;
     this.update({ chips: this.#state.chips.filter((chip) => !chips.includes(chip)) });
-    box.update({ chips: [...box.read().chips, ...chips] });
+    box.update({ chips: bothChips(box.read().chips, chips) });
   }
 
   finish(chip: Chip, result: Exclude<Chip, { state: "uploading" }>) {
@@ -1051,6 +1070,7 @@ function savedOn(machine: string) {
 }
 
 export function dropSessionDrafts(machine: string, session: string) {
+  clearAnswers({ machine, session });
   dropDraft({ machine, session });
   dropDraft({ machine, session: sideChatPrefix + session });
   writeUnsent({ machine, session }, []);
@@ -1061,6 +1081,11 @@ export function dropMissingDrafts(
   sessions: ReadonlySet<string>,
   projects: ReadonlySet<string>,
 ) {
+  for (const place of answerPlaces()) {
+    if (place.machine !== machine || sessions.has(place.session)) continue;
+    const project = savedAnswers(place)[0]?.project;
+    if (project !== undefined && !projects.has(project)) clearAnswers(place);
+  }
   const open = [...(drafts.get(machine)?.keys() ?? [])];
   const known = new Set([...open, ...savedOn(machine).map(({ session }) => session)]);
   for (const session of known) {
@@ -1116,6 +1141,7 @@ export function unsentMessageCount(machine: string) {
 export function deleteMachineDrafts(machine: string) {
   for (const draft of drafts.get(machine)?.values() ?? []) draft.detach();
   closeMachineDrafts(machine);
+  for (const place of answerPlaces()) if (place.machine === machine) clearAnswers(place);
   for (const place of savedOn(machine)) writeDraft(place, null);
   for (const place of unsentPlaces()) if (place.machine === machine) writeUnsent(place, []);
 }
@@ -1141,17 +1167,19 @@ export function resetDrafts() {
 }
 
 export function moveDraft(from: Draft, to: Draft, project: string) {
-  const { text, excerpts, chips, returnedOnArchive } = from.read();
+  const { text, command: sourceCommand, excerpts, chips, returnedOnArchive } = from.read();
   if (!text && !excerpts.length && !chips.length && !returnedOnArchive) return;
   const files = chips.filter((chip) => !chip.paste);
   const pasted = chips.flatMap((chip) => (chip.paste ? [chip.paste.text] : []));
   const current = to.read();
   const quotes = joinExcerpts(current.excerpts, excerpts);
   const words = joined(current.text, text, ...pasted);
-  const separate = tooLong(words, quotes);
+  const command = current.text ? current.command : sourceCommand;
+  const separate = tooLong(words, quotes, command);
   to.update(
     {
       text: separate ? joined(current.text, text) : words,
+      command,
       excerpts: quotes,
       chips: separate
         ? [...current.chips, ...pasted.map((value) => pendingPaste(value))]

@@ -15,6 +15,7 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 private const val SAME = "github.com/acme/atlas"
 
@@ -420,16 +421,25 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
-    fun theIconIsOneOfItsPicturesOrTheLetter() = runTest {
+    @Config(qualifiers = "w600dp-h320dp-land-mdpi")
+    fun theIconIsOneOfItsPicturesOrTheLetter() = checkIcons()
+
+    @Test
+    @Config(qualifiers = "w600dp-h320dp-land-mdpi", fontScale = 2f)
+    fun theIconListFitsWithLargeText() = checkIcons()
+
+    private fun checkIcons() = runTest {
         val all =
             shown("laptop" to listOf(atlas("a")), "office" to listOf(atlas("b"))) {
                 answers("projects.icons") {
                     buildJsonObject {
                         putJsonArray("icons") {
-                            addJsonObject {
-                                put("path", "public/logo.png")
-                                put("type", "image/png")
-                                put("data", png())
+                            repeat(12) { index ->
+                                addJsonObject {
+                                    put("path", "public/logo$index.png")
+                                    put("type", "image/png")
+                                    put("data", png(index))
+                                }
                             }
                         }
                     }
@@ -438,10 +448,11 @@ class ProjectPageTest : ComputersFixture() {
         fromMenu("Atlas", "change-icon")
         compose.waitUntil(10000) {
             settle()
-            compose.onAllNodesWithTag("icon-public/logo.png").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("icon-public/logo11.png").fetchSemanticsNodes().isNotEmpty()
         }
         tag("icon-$LETTER_ICON").assertContentDescriptionEquals("The letter A")
-        tag("icon-public/logo.png").assertIsSelected()
+        tag("icon-public/logo0.png").assertIsSelected()
+        tag("icon-$LETTER_ICON").performScrollTo().assertIsDisplayed()
         press("icon-$LETTER_ICON")
         for (fake in all.values) assertEquals(
             JsonPrimitive(LETTER_ICON),
@@ -463,9 +474,12 @@ class ProjectPageTest : ComputersFixture() {
         assertTrue(compose.onAllNodesWithTag("session-s").fetchSemanticsNodes().isNotEmpty())
     }
 
-    private fun png(): String {
+    private fun png(index: Int): String {
         val out = ByteArrayOutputStream()
         Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+            .apply {
+                eraseColor(android.graphics.Color.HSVToColor(floatArrayOf(index * 30f, .65f, .8f)))
+            }
             .compress(Bitmap.CompressFormat.PNG, 100, out)
         return Base64.getEncoder().encodeToString(out.toByteArray())
     }

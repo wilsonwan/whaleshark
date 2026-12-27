@@ -37,15 +37,20 @@ export function putBack(
 }
 
 /** Takes what `putBack` put there out again, unless the person changed the words. */
-export function takeOut(
-  draft: Draft,
-  { text: words, restoration }: Pick<Replaced, "text" | "restoration">,
-) {
-  const { text, chips, uncertainRemoval } = draft.read();
-  if ((words || !restoration) && !hasOriginal(text, words)) return;
+export function takeOut(draft: Draft, message: Replaced) {
+  const { text: words, restoration } = message;
+  const { text, chips, uncertainRemoval, replaces } = draft.read();
+  const offset = message.offset ?? 0;
+  if ((words || !restoration) && !hasOriginal(text.slice(offset), words)) return;
+  const end = offset + words.length;
   draft.update({
     uncertainRemoval,
-    text: words ? text.slice(words.length + 1) : text,
+    ...(message === replaces ? { replaces: undefined } : { restored: undefined }),
+    text: !words
+      ? text
+      : end === text.length
+        ? text.slice(0, Math.max(0, offset - 1))
+        : text.slice(0, offset) + text.slice(end + 1),
     chips: chips.filter(
       (chip) =>
         chip.state !== "ready" ||

@@ -6,6 +6,7 @@ import android.graphics.Insets
 import android.view.WindowInsets
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
@@ -654,6 +655,48 @@ class TerminalScreenTest : ShellFixture() {
         settle()
         tag("terminal-first").assertIsDisplayed()
         assertEquals(1, fake.params("terminals.create").size)
+    }
+
+    @Test
+    fun backFromALinkReturnsToTheSameTerminalAfterRotation() = runTest {
+        fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                    FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(true)),
+                ),
+            )
+        fake.features += PORT_STREAMS
+        terminals = ScriptedTerminals(fake)
+        terminals.offer()
+        terminals.add("a", "Terminal 1")
+        terminals.add("b", "Terminal 2")
+        openList(fake)
+        visit()
+        tap("terminal-b")
+        settle()
+        compose.runOnIdle { drawing.acts.openLink("http://localhost:3000") }
+        tap("open-link")
+        settle()
+        tag("browser-page").assertIsDisplayed()
+        org.robolectric.RuntimeEnvironment.setQualifiers("w800dp-h420dp")
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("browser-back").assertIsNotEnabled()
+        systemBack()
+        settle()
+        tag("terminal-b").assertIsSelected()
+        systemBack()
+        settle()
+        tap("menu-New session")
+        tap("session-browser")
+        settle()
+        tag("browser-page").assertIsDisplayed()
+        systemBack()
+        settle()
+        tag("conversation").assertIsDisplayed()
     }
 
     @Test

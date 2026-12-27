@@ -24,6 +24,7 @@ internal class MessageInput(
     private val editable: () -> Boolean,
     private val uploadAgent: () -> String?,
     private val project: () -> String?,
+    private val onEmpty: () -> Unit = {},
     private val target: (Connected) -> SuggestionTarget?,
 ) {
     val draft
@@ -43,7 +44,11 @@ internal class MessageInput(
     val offersLater
         get() = editable() && machine.drafts.offersLater(key)
 
-    private val removals = mutableStateMapOf<KeptMessage, Job>()
+    private class Removal(val name: String, val expiry: Job)
+
+    private val removals = mutableStateMapOf<KeptMessage, Removal>()
+
+    fun removalName(row: KeptMessage) = removals[row]?.name
 
     val removedKept
         get() = removals.keys
@@ -62,7 +67,13 @@ internal class MessageInput(
         }
     }
 
-    fun changeRemoval(row: KeptMessage, undo: Boolean, time: Long, onFailure: () -> Unit) {
+    fun changeRemoval(
+        row: KeptMessage,
+        name: String,
+        undo: Boolean,
+        time: Long,
+        onFailure: () -> Unit,
+    ) {
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val error =
                 if (undo) machine.drafts.undoRemoval(key, row)
@@ -70,13 +81,15 @@ internal class MessageInput(
             if (error != null) {
                 report(error)
                 onFailure()
-            } else if (undo) removals.remove(row)?.cancel()
-            else
-                removals[row] =
+            } else if (undo) removals.remove(row)?.expiry?.cancel()
+            else {
+                val expiry =
                     machine.scope.launch {
                         delay(time)
                         removals.remove(row)
                     }
+                removals[row] = Removal(name, expiry)
+            }
         }
     }
 
@@ -171,12 +184,12 @@ internal class MessageInput(
             return
         dismiss()
         attachmentErrors = emptyList()
-        machine.drafts[key] = shown.withChips(shown.chips - chip)
+        replaceDraft(shown.withChips(shown.chips - chip))
     }
 
     fun remove(shown: Draft, excerpt: Excerpt) {
         if (!editable() || machine.drafts.sending(key) || draft !== shown) return
-        machine.drafts[key] = shown.withExcerpts(shown.excerpts - excerpt)
+        replaceDraft(shown.withExcerpts(shown.excerpts - excerpt))
     }
 
     fun moveCaret(index: Int) {
@@ -309,15 +322,24 @@ internal class MessageInput(
         }
     }
 
-    fun applyDictation(next: Draft, replaced: TextRange) {
+    private fun replaceDraft(next: Draft, replaced: TextRange? = null) {
         machine.drafts.replace(key, next, replaced)
+        if (next.empty) onEmpty()
     }
 
-    fun edit(text: String, puttingBack: Boolean = false, replaced: TextRange? = null) {
+    fun applyDictation(next: Draft, replaced: TextRange) = replaceDraft(next, replaced)
+
+    fun edit(
+        text: String,
+        puttingBack: Boolean = false,
+        replaced: TextRange? = null,
+        command: String? = draft.command,
+    ) {
         if (!editable()) return
         invalidatePicker()
-        val next = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced)
-        machine.drafts.replace(key, next, replaced?.takeIf { next.text == text })
+        val next =
+            draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced, command)
+        replaceDraft(next, replaced?.takeIf { next.text == text })
     }
 
     var pastedKey by mutableStateOf<PastedKey?>(null)
@@ -422,13 +444,17 @@ internal class MessageInput(
         )
     }
 
-    fun change(next: TextFieldValue, puttingBack: Boolean = false) {
+    fun change(
+        next: TextFieldValue,
+        puttingBack: Boolean = false,
+        command: String? = draft.command,
+    ) {
         if (!editable()) return
         val previous = value
         if (next.text != previous.text) {
             val replaced =
                 previous.selection.takeIf { !it.collapsed && next.replacesSelectionOf(previous) }
-            edit(next.text, puttingBack, replaced)
+            edit(next.text, puttingBack, replaced, command)
             if (draft.text != next.text) return dismiss()
         }
         selection = next.selection
@@ -497,9 +523,12 @@ internal class MessageInput(
             else async { machine.actions.commands(connection, session) }
         val listed = skills?.await()
         val reported = commands?.await()
+        val inventory = (reported as? SessionResult.Success)?.value
+        val codex = target.agent == "codex" && inventory?.known == true
+        val names = inventory?.commands.orEmpty()
         KnownNames(
-            (listed as? SessionResult.Success)?.value.orEmpty(),
-            (reported as? SessionResult.Success)?.value?.commands.orEmpty(),
+            if (codex) emptyList() else (listed as? SessionResult.Success)?.value.orEmpty(),
+            if (codex) names.sortedBy { it.name } else names,
             listOf(listed, reported).firstNotNullOfOrNull {
                 (it as? SessionResult.Failure)?.message
             },
@@ -535,6 +564,9 @@ internal class MessageInput(
         if (shown !== suggestions || row !in shown.rows || !current(read)) return
         val word = read.word
         dismiss()
-        change(draft.text.with(word, row))
+        change(
+            draft.text.with(word, row),
+            command = if (row.kind == SuggestionKind.COMMAND) row.label else draft.command,
+        )
     }
 }

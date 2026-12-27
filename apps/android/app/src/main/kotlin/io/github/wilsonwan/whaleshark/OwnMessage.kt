@@ -48,9 +48,10 @@ internal fun rememberWayToOwnMessage(
     store: TimelineStore,
     state: TimelineSnapshot,
     canFetch: Boolean,
+    showEarlier: () -> Unit,
 ): (() -> Unit)? {
     val own = remember(rows) { rows.ownMessages() }
-    val notLoaded = remember(rows, canFetch) { canFetch && rows.none { it.message != null } }
+    val notLoaded = canFetch && own.isEmpty()
     val above by
         remember(list, own) {
             derivedStateOf {
@@ -72,7 +73,10 @@ internal fun rememberWayToOwnMessage(
     val place = above
     return when {
         place != null -> ({ list.requestScrollToItem(place) })
-        notLoaded && hidden -> ({ seeking = true })
+        notLoaded && hidden -> ({
+                showEarlier()
+                seeking = true
+            })
         else -> null
     }
 }

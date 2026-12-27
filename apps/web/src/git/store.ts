@@ -425,21 +425,27 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     return latest;
   }
 
-  async function mayStageAll(
+  async function checkEmptyIndex(
     expected?: Pick<GitRepository, "root" | "branch" | "head">,
-  ): Promise<Outcome<boolean>> {
+  ): Promise<Outcome<GitStatus>> {
     const latest = await checkedStageStatus(expected);
     if (!latest.ok) return latest;
     const repo = latest.value.repository;
-    return { ok: true, value: !!repo?.complete && repo.counts.staged === 0 };
+    if (!repo?.complete || repo.counts.staged)
+      return {
+        ok: false,
+        failure: { message: "The staged files changed. Review them and try again." },
+      };
+    return latest;
   }
 
   async function publishChanges(fields: PublishFields) {
-    const automatic = fields.commit?.all && !source.canAutoStage?.();
-    if (!source.checksPublish?.() || automatic) {
-      const all = await mayStageAll(fields.expected);
-      if (!all.ok) return all;
-      if (automatic && fields.commit) fields.commit.all = all.value;
+    if (fields.commit?.all && !fields.expected?.index) {
+      const latest = await checkEmptyIndex(fields.expected);
+      if (!latest.ok) return latest;
+    } else if (!source.checksPublish?.()) {
+      const latest = await checkedStageStatus(fields.expected);
+      if (!latest.ok) return latest;
     }
     return source.publish(session, fields);
   }
@@ -652,19 +658,20 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     }
     if (!current) return;
     const { root, branch, head } = current;
-    const checkout = { root, branch, head };
+    let checkout = { root, branch, head, ...(current.index && { index: current.index }) };
     const all = current.counts.staged === 0;
     await write(
       "commit",
       availability?.enabled === true,
       async () => {
         const autoStage = all && source.canAutoStage?.();
-        if (all && !autoStage) {
-          const latest = await mayStageAll(checkout);
+        if (all && (!autoStage || !current.index)) {
+          const latest = await checkEmptyIndex(checkout);
           if (!latest.ok) return latest;
-          if (latest.value) {
-            const staged = await source.stage(session, { all: true });
+          if (!autoStage) {
+            const staged = await stageBefore(current);
             if (!staged.ok) return staged;
+            if (staged.value.expected) checkout = staged.value.expected;
           }
         }
         if (source.machine() !== machine)
@@ -852,6 +859,24 @@ export function createGitStore(source: GitSource, session: string): GitStore {
 
   const writable = () => repository() !== null && writeAvailability(moment()).enabled;
 
+  function staging(repo: GitRepository | null) {
+    if (!repo?.index) return {};
+    const { root, branch, head, index } = repo;
+    return { expected: { root, branch, head, index } };
+  }
+
+  async function stageBefore(repo: GitRepository) {
+    const change = staging(repo);
+    const staged = await source.stage(session, { all: true, ...change });
+    if (!staged.ok) return staged;
+    if (change.expected) {
+      const index = staged.value.status?.repository?.index;
+      if (!index) return { ok: false as const, failure: { message: "Refresh and try again." } };
+      change.expected = { ...change.expected, index };
+    }
+    return { ok: true as const, value: change };
+  }
+
   async function bulk(action: "stage" | "unstage" | "include") {
     const repo = repository();
     if (!repo) return;
@@ -869,12 +894,14 @@ export function createGitStore(source: GitSource, session: string): GitStore {
             ok: false,
             failure: { message: "Git could not check every file for conflicts." },
           };
-        if (action !== "include") return source[action](session, { all: true });
+        if (action !== "include") return source[action](session, { all: true, ...staging(repo) });
+        let change = staging(repo);
         if (!nothingToCommit(repo) && current.counts.staged === 0 && !nothingToCommit(current)) {
-          const others = await source.stage(session, { all: true });
+          const others = await stageBefore(repo);
           if (!others.ok) return others;
+          change = others.value;
         }
-        return source.stage(session, { paths });
+        return source.stage(session, { paths, ...change });
       },
       () => null,
     );
@@ -1030,7 +1057,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       await write(
         "stage",
         writable(),
-        () => source.stage(session, { paths: pathsOf(row) }),
+        () => source.stage(session, { paths: pathsOf(row), ...staging(repository()) }),
         () => null,
       );
     },
@@ -1038,7 +1065,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       await write(
         "unstage",
         writable(),
-        () => source.unstage(session, { paths: pathsOf(row) }),
+        () => source.unstage(session, { paths: pathsOf(row), ...staging(repository()) }),
         () => null,
       );
     },
