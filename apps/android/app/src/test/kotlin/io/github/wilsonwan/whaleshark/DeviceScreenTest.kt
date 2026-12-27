@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.view.Surface
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertHasClickAction
@@ -370,6 +372,9 @@ class DeviceScreenTest : ShellFixture() {
         enter("idle", "Pixel 9")
         watch()
         val first = transfer
+        devices.size(first, 1080, 2400)
+        settle()
+        tag("take-control").assertIsDisplayed()
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         settle(1000)
         assertTrue(devices.attached.isEmpty())
@@ -378,6 +383,38 @@ class DeviceScreenTest : ShellFixture() {
         settle()
         assertFalse(transfer == first)
         assertTrue(devices.watched)
+        tag("take-control").assertDoesNotExist()
+        compose.onNodeWithText("Waiting for the picture…").assertIsDisplayed()
+    }
+
+    @Test
+    fun aBriefReturnWaitsForTheNewSurfaceToDraw() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        val first = transfer
+        val shown = shell.machines.value!!.single().sessions!!.devices.screen(PIXEL)
+        val surface = Surface(SurfaceTexture(0))
+        shown.show(surface, turned = false)
+        devices.picture(first, ByteArray(70), full = true)
+        settle()
+        tag("device-keyboard").assertIsDisplayed()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        shown.hide(surface)
+        surface.release()
+        settle()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        settle()
+        assertEquals(first, transfer)
+        tag("device-keyboard").assertDoesNotExist()
+        compose.onNodeWithText("Waiting for the picture…").assertIsDisplayed()
+        val next = Surface(SurfaceTexture(1))
+        shown.show(next, turned = false)
+        devices.picture(first, ByteArray(70), full = true)
+        settle()
+        tag("device-keyboard").assertIsDisplayed()
+        shown.hide(next)
+        next.release()
     }
 
     @Test
@@ -412,6 +449,13 @@ class DeviceScreenTest : ShellFixture() {
         watch()
         compose.mainClock.advanceTimeBy(1000)
         compose.onNodeWithText("Waiting for the picture…").assertExists()
+        devices.size(transfer, 9, 20)
+        devices.picture(transfer, png(), full = true, file = true)
+        settle()
+        compose.onNodeWithText("Waiting for the picture…").assertDoesNotExist()
+        fake.deliver(transfer, byteArrayOf(4))
+        settle()
+        compose.onNodeWithText("Waiting for the picture…").assertIsDisplayed()
         devices.size(transfer, 9, 20)
         devices.picture(transfer, png(), full = true, file = true)
         settle()
@@ -504,6 +548,112 @@ class DeviceScreenTest : ShellFixture() {
     }
 
     private val arrived = listOf(4) + List(8) { 0 }
+
+    @Test
+    fun controlPausesUntilTheNewVideoArrives() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        fake.deliver(transfer, byteArrayOf(4))
+        settle()
+        compose.onNodeWithText("Waiting for the picture…").assertIsDisplayed()
+        tag("device-keyboard").assertDoesNotExist()
+        tag("take-control").assertDoesNotExist()
+        tag("device-screen").performTouchInput { click(center) }
+        settle()
+        assertEquals(listOf(arrived), done(transfer))
+        decoders.quick = false
+        val surface = Surface(SurfaceTexture(0))
+        val shown = shell.machines.value!!.single().sessions!!.devices.screen(PIXEL)
+        shown.show(surface, turned = false)
+        devices.size(transfer, 1080, 2400)
+        devices.picture(transfer, ByteArray(70), full = true)
+        settle()
+        tag("device-keyboard").assertDoesNotExist()
+        compose.onNodeWithText("Waiting for the picture…").assertIsDisplayed()
+        decoders.open.single().drew()
+        settle()
+        compose.onNodeWithText("Waiting for the picture…").assertDoesNotExist()
+        tag("device-keyboard").assertIsDisplayed()
+        tag("device-screen").performTouchInput { click(center) }
+        settle()
+        assertEquals(listOf(0, 1), done(transfer).drop(1).map { it[1] })
+        tag("device-screen").performTouchInput { down(center) }
+        decoders.open.single().fail()
+        settle()
+        assertEquals(listOf(0, 3), done(transfer).takeLast(2).map { it[1] })
+        tag("device-screen").performTouchInput { up() }
+        tag("device-keyboard").assertDoesNotExist()
+        compose.onNodeWithText("Waiting for the picture…").assertIsDisplayed()
+        devices.picture(transfer, ByteArray(70), full = true)
+        settle()
+        tag("device-keyboard").assertDoesNotExist()
+        decoders.open.single().drew()
+        settle()
+        tag("device-keyboard").assertIsDisplayed()
+        shown.hide(surface)
+        surface.release()
+    }
+
+    @Test
+    fun aLateDrawCannotUndoAnAcknowledgedPause() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        decoders.quick = false
+        val surface = Surface(SurfaceTexture(0))
+        val shown = shell.machines.value!!.single().sessions!!.devices.screen(PIXEL)
+        shown.show(surface, turned = false)
+        devices.picture(transfer, ByteArray(70), full = true)
+        settle()
+        val old = decoders.open.single()
+        val before = sent(transfer).size
+        fake.deliver(transfer, byteArrayOf(4))
+        val confirmedBeforePause = sent(transfer).size > before && !shown.paused
+        old.drew()
+        settle()
+        assertTrue(shown.paused)
+        assertFalse(confirmedBeforePause)
+        assertEquals(before + 1, sent(transfer).size)
+        shown.hide(surface)
+        surface.release()
+    }
+
+    @Test
+    fun backGivesControlBackDuringAPause() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        backWhilePaused("device")
+    }
+
+    @Test
+    fun backGivesControlBackDuringAFullScreenPause() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control(2400, 1080)
+        backWhilePaused("device-over-window")
+    }
+
+    @Test
+    fun headerBackGivesControlBackDuringAPause() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        backWhilePaused("device") { tap("back") }
+    }
+
+    private suspend fun TestScope.backWhilePaused(page: String, back: () -> Unit = ::systemBack) {
+        tag("device-home").assertIsDisplayed()
+        fake.deliver(transfer, byteArrayOf(4))
+        settle()
+        compose.onNodeWithText("Waiting for the picture…").assertIsDisplayed()
+        tag("device-home").assertDoesNotExist()
+        back()
+        settle()
+        assertEquals(PIXEL, fake.params("devices.giveBack").single().text("device"))
+        tag(page).assertIsDisplayed()
+    }
 
     @Test
     fun thePersonTakesControlAndGivesTheDeviceBack() = runTest {
@@ -611,7 +761,15 @@ class DeviceScreenTest : ShellFixture() {
         watch()
         devices.size(transfer, 1080, 2400)
         settle()
+        tag("take-control").assertDoesNotExist()
+        val surface = Surface(SurfaceTexture(0))
+        val shown = shell.machines.value!!.single().sessions!!.devices.screen(PIXEL)
+        shown.show(surface, turned = false)
+        devices.picture(transfer, ByteArray(70), full = true)
+        settle()
         tag("take-control").assertIsDisplayed()
+        shown.hide(surface)
+        surface.release()
     }
 
     @Test

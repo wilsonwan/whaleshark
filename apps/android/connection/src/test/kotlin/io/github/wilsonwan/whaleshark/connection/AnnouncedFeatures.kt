@@ -116,6 +116,7 @@ internal val announcedFeatures =
         "queue-actions",
         "devices",
         "device-input",
+        "device-pause",
         "device-use",
         "agent-desktops",
         "desktop-control",

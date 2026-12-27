@@ -13,6 +13,7 @@ import { boundedText } from "./messages.ts";
 /** The server shows devices with the `devices.*` methods. */
 export const devicesFeature = "devices";
 export const desktopPasteFeature = "desktop-paste";
+export const devicePauseFeature = "device-pause";
 export const desktopControlFeature = "desktop-control";
 /** The server sends a desktop as H.264 to a client that also announces it, and not as images. */
 export const desktopVideoFeature = "desktop-video";
@@ -314,7 +315,7 @@ export const deviceEvents = {
 };
 
 /** The kinds of data frames on a device's transfer. A receiver skips any other kind. */
-const kind = { size: 1, picture: 2, more: 3, confirm: 1, renew: 2, shown: 10 } as const;
+const kind = { size: 1, picture: 2, more: 3, pause: 4, confirm: 1, renew: 2, shown: 10 } as const;
 const isFull = 1;
 const isImage = 2;
 const pictureHeader = 10;
@@ -343,9 +344,14 @@ export interface DevicePictureSize {
 }
 
 export type DeviceFrame =
+  | { type: "pause" }
   | ({ type: "size" } & DevicePictureSize)
   | { type: "picture"; head: DevicePictureHead; size: number; bytes: Uint8Array }
   | { type: "more"; bytes: Uint8Array };
+
+export function encodeDevicePause(): Uint8Array {
+  return Uint8Array.of(kind.pause);
+}
 
 /** The size of the pictures that follow, in pixels. */
 export function encodeDeviceSize(
@@ -392,6 +398,7 @@ export function encodeDevicePicture(picture: DevicePicture, pieceBytes: number):
 export function decodeDeviceFrame(data: Uint8Array): DeviceFrame | undefined {
   if (data.length > maxDataBytes) return;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data[0] === kind.pause) return { type: "pause" };
   if (data[0] === kind.size && data.length >= 5) {
     const [width, height] = [view.getUint16(1), view.getUint16(3)];
     if (!width || !height) return;
@@ -455,9 +462,19 @@ export function decodeDeviceAnswer(data: Uint8Array): DeviceAnswer | undefined {
 export class DevicePictures {
   #picture: { head: DevicePictureHead; bytes: Uint8Array; filled: number } | undefined;
 
+  readonly #paused: (() => void) | undefined;
+
+  constructor(paused?: () => void) {
+    this.#paused = paused;
+  }
+
   receive(data: Uint8Array): DevicePicture | DevicePictureSize | undefined {
     const frame = decodeDeviceFrame(data);
     if (!frame) return;
+    if (frame.type === "pause") {
+      this.#paused?.();
+      return;
+    }
     if (frame.type === "size") {
       const { type: _, ...size } = frame;
       return size;

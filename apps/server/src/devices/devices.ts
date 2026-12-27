@@ -356,7 +356,7 @@ export class Devices {
           return;
         view.desktop.act(action);
         this.uses.touched(device);
-      } else if (input) this.#act(view, input);
+      } else if (input && !line.isPaused) this.#act(view, input);
     };
     if (!transfers.open(transfer, () => this.#remove(view), received))
       throw new MethodError(
@@ -453,6 +453,7 @@ export class Devices {
       view.desktop.lower();
       return;
     }
+    if (view.video && view.line instanceof PictureLine) view.line.pause();
     this.#leave(view);
     if (desktopId(view.device) && this.desktops && view.line instanceof PictureLine) {
       const { path, leave, keepClipboard } = this.desktops.watch(view.device);
@@ -469,12 +470,12 @@ export class Devices {
     view.video.add(view.line);
   }
 
-  #act({ device, video, fingers, quality }: View, input: DeviceInput): void {
-    if (quality === "still") return;
+  #act({ device, video, fingers }: View, input: DeviceInput): void {
+    if (!video?.takesInput) return;
     const own = input.type === "touch" ? fingers.touch(input) : input;
     if (!own) return;
     this.uses.touched(device);
-    video?.act(own);
+    video.act(own);
   }
 
   #leave(view: View): void {
@@ -502,6 +503,12 @@ export class Devices {
         quality === "still" || !platform.video
           ? stillVideo(platform, device, sink, clock)
           : platform.video(device, quality, sink),
+      interrupted: () => {
+        for (const view of this.#viewsOf(video)) {
+          view.fingers.lift();
+          if (view.line instanceof PictureLine) view.line.pause();
+        }
+      },
       failed: (problem) => {
         this.#options.log(`The ${quality} picture of a device failed: ${problem}`);
         for (const view of this.#viewsOf(video)) {

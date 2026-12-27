@@ -202,6 +202,7 @@ class DevicesTest {
     @Test
     fun aPictureIsPutTogetherFromItsFrames() {
         val images = DeviceImages()
+        assertEquals(DeviceImage.Pause, images.receive(byteArrayOf(4)))
         assertEquals(DeviceImage.Size(1080, 40000), images.receive(size(1080, 40000)))
         assertNull(images.receive(picture(1, 0xFFFFFFFFL, 5, byteArrayOf(1, 2))))
         assertNull(images.receive(more(3)))

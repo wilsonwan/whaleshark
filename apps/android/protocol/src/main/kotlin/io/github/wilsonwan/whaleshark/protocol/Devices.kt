@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 
 /** Feature of servers that show the devices of their computer. */
 const val DEVICES = "devices"
+const val DEVICE_PAUSE = "device-pause"
 const val AGENT_DESKTOPS = "agent-desktops"
 const val DESKTOP_CONTROL = "desktop-control"
 const val DESKTOP_PASTE = "desktop-paste"
@@ -307,6 +308,8 @@ fun detachDevice(transfer: Long) =
 
 /** What the frames of a device's transfer make together. */
 sealed interface DeviceImage {
+    data object Pause : DeviceImage
+
     /**
      * The pictures after it have this size in pixels, and the first of them is a full one. The
      * [screen] is the size of the screen itself, when its pictures are smaller.
@@ -329,6 +332,7 @@ sealed interface DeviceImage {
 private const val SIZE_FRAME = 1
 private const val PICTURE_FRAME = 2
 private const val MORE_FRAME = 3
+const val DEVICE_PAUSE_FRAME = 4
 private const val FULL_FLAG = 1
 private const val FILE_FLAG = 2
 private const val SIZE_LENGTH = 5
@@ -351,6 +355,7 @@ class DeviceImages {
     fun receive(frame: ByteArray): DeviceImage? {
         val data = ByteBuffer.wrap(frame)
         when (frame.firstOrNull()?.toInt()) {
+            DEVICE_PAUSE_FRAME -> return DeviceImage.Pause
             SIZE_FRAME -> {
                 if (frame.size < SIZE_LENGTH) return null
                 val screen = if (frame.size < WHOLE_SIZE_LENGTH) null else data.size(5)

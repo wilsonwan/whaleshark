@@ -184,6 +184,11 @@ export function scrcpyVideo(options: ScrcpyVideoOptions): Video {
     process.once("close", () => end(problem()));
     const video = await connect();
     video.once("close", () => end(problem()));
+    const socket = await connect();
+    socket.once("close", () => end(problem()));
+    const line = new ControlLine((bytes) => socket.write(bytes));
+    socket.on("data", (bytes: Buffer) => line.receive(bytes));
+    control = line;
     video.on("data", (bytes: Buffer) => {
       if (isDone) return;
       try {
@@ -192,10 +197,6 @@ export function scrcpyVideo(options: ScrcpyVideoOptions): Video {
         end((error as Error).message);
       }
     });
-    const socket = await connect();
-    const line = new ControlLine((bytes) => socket.write(bytes));
-    socket.on("data", (bytes: Buffer) => line.receive(bytes));
-    control = line;
   }
   start().catch((error: unknown) => end((error as Error).message));
 

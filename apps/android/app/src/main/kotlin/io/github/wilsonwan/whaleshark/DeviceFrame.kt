@@ -185,16 +185,16 @@ private fun DevicePicture(
         }
         val still = shown.still
         when {
-            still != null ->
+            still != null && !shown.paused ->
                 Image(
                     remember(still) { still.asImageBitmap() },
                     contentDescription = null,
                     if (turned) Modifier.quarterTurned() else Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit,
                 )
-            !shown.showing ->
+            shown.paused || !shown.showing ->
                 Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
-                    if (slow && !isAsleep)
+                    if (shown.paused || slow && !isAsleep)
                         Text(
                             "Waiting for the picture…",
                             color = dimText,
@@ -202,7 +202,7 @@ private fun DevicePicture(
                         )
                 }
         }
-        if (isAsleep)
+        if (isAsleep && !shown.paused)
             Box(if (turned) Modifier.quarterTurned() else Modifier, Alignment.Center) {
                 Text(
                     if (act == null) "The screen is off."
@@ -241,7 +241,7 @@ internal fun DeviceOverWindow(
     back: () -> Unit,
 ) {
     val held = hold?.takeIf { it.isHeld }
-    BackHandler(onBack = held?.giveBack ?: back)
+    BackHandler(onBack = back)
     HideSystemBars()
     val size = shown.size ?: return
     var bar by remember { mutableStateOf(true) }

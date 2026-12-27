@@ -22,6 +22,7 @@ export type VideoWatcher = Pick<PictureLine, "size" | "picture" | "restart">;
 export interface SharedVideoOptions {
   start(sink: VideoSink): Video;
   clock: SessionClock;
+  interrupted(): void;
   /** The video ended too often in a short time, and is not started again. */
   failed(problem: string): void;
   /** The device takes longer and longer to encode its pictures, as on a busy computer. */
@@ -78,6 +79,10 @@ export class SharedVideo {
       clock.clearTimeout(this.#restTimer);
       this.#video?.renew();
     }, at - now);
+  }
+
+  get takesInput(): boolean {
+    return !!this.#size && !!this.#video?.act;
   }
 
   act(input: DeviceInput): void {
@@ -137,6 +142,8 @@ export class SharedVideo {
       },
       ended: (problem) => {
         this.#video = undefined;
+        this.#size = undefined;
+        this.#options.interrupted();
         clock.clearTimeout(this.#restTimer);
         const now = clock.now();
         this.#ends = [...this.#ends.filter((at) => now - at < withinMs), now];
