@@ -407,7 +407,7 @@ internal class Drafts(
         id: String,
         draft: Draft,
         sent: Boolean = false,
-        original: Draft? = null,
+        original: Draft? = if (sent) null else draft,
         revision: Long? = null,
     ): Boolean {
         val aside = this[key]
@@ -436,17 +436,15 @@ internal class Drafts(
         endEdit(key)
     }
 
+    fun unchangedEdit(key: DraftKey, draft: Draft = this[key]): Boolean {
+        val original = edits[key]?.original ?: return false
+        return draft.text == original.text &&
+            draft.chips == original.chips &&
+            draft.excerpts == original.excerpts
+    }
+
     fun finishReplacement(key: DraftKey) {
-        val original = edits[key]?.original
-        val now = this[key]
-        if (
-            original != null &&
-                now.text == original.text &&
-                now.chips == original.chips &&
-                now.excerpts == original.excerpts
-        )
-            dropEdit(key)
-        else endEdit(key)
+        if (unchangedEdit(key)) dropEdit(key) else endEdit(key)
     }
 
     private fun ordinary(key: DraftKey) = if (key in edits) asides[key] ?: empty else this[key]
@@ -510,9 +508,11 @@ internal class Drafts(
         edits =
             back
                 .mapNotNull { saved ->
+                    val original = if (saved.unchangedEdit) entries[saved.key] else null
                     val edited =
-                        saved.edits?.let { Edited(it, sent = false, revision = saved.revision) }
-                            ?: saved.replaces?.let { Edited(it, sent = true) }
+                        saved.edits?.let {
+                            Edited(it, sent = false, original = original, revision = saved.revision)
+                        } ?: saved.replaces?.let { Edited(it, sent = true, original = original) }
                     edited?.let { saved.key to it }
                 }
                 .toMap() + edits
@@ -606,7 +606,8 @@ internal class Drafts(
         hidden: Boolean,
         kept: List<KeptMessage>,
     ): SavedDraft {
-        val body = withQuestion(key, draft).saved()
+        val current = withQuestion(key, draft)
+        val body = current.saved()
         val (text, files, excerpts, pending) = body
         return SavedDraft(
             key,
@@ -618,6 +619,7 @@ internal class Drafts(
             interrupted = body.interrupted,
             edits = edits(key),
             revision = editRevision(key),
+            unchangedEdit = unchangedEdit(key, current),
             excerpts = excerpts,
             aside = asides[key]?.saved(),
             replaces = replaces(key),

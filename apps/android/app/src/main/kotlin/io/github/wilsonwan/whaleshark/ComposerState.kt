@@ -101,8 +101,6 @@ internal class ComposerState(
     val replacing
         get() = machine.drafts.replaces(key)
 
-    private var before: Draft? = null
-
     /** Whether the box should take the focus as soon as it can. */
     var wantsFocus by mutableStateOf(false)
 
@@ -418,12 +416,7 @@ internal class ComposerState(
      * place.
      */
     fun edit(entry: String, draft: Draft, revision: Long? = null) {
-        if (
-            !canEdit ||
-                !machine.drafts.beginEdit(key, entry, draft, original = draft, revision = revision)
-        )
-            return
-        before = draft
+        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft, revision = revision)) return
         failure = null
         input.moveCaret(draft.text.length)
         wantsFocus = true
@@ -466,7 +459,7 @@ internal class ComposerState(
     }
 
     private fun lostEdit() {
-        val kept = draft !== before && !draft.empty
+        val kept = !draft.empty && !machine.drafts.unchangedEdit(key)
         stopEditing(keep = kept)
         note =
             "That message is no longer in the queue." +
