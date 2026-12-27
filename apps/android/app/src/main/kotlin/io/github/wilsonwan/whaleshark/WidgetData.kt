@@ -29,9 +29,6 @@ internal data class WidgetSession(
     val needsYou
         get() = state == SessionState.NEEDS_YOU && !away
 
-    val finished
-        get() = state != SessionState.NEEDS_YOU && state != SessionState.WORKING
-
     /** The session without what the person or the agent wrote in it. */
     fun masked() = copy(title = "Session in $project", line = null)
 }
@@ -122,7 +119,7 @@ internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<
         val lively =
             session.pinnedAt != null ||
                 session.state == SessionState.WORKING ||
-                row.at > now - RECENT
+                session.state.recentlyFinished(row.at, now)
         if (!asks && !(own && lively)) return@mapNotNull null
         WidgetSession(
             NoticeDestination(machine, row.id),
@@ -137,8 +134,12 @@ internal fun DirectorySnapshot.widgetSessions(machine: String, now: Long): List<
         )
     }
 
+internal fun SessionState.recentlyFinished(at: Long, now: Long) =
+    at > now - RECENT &&
+        (this == SessionState.DONE || this == SessionState.STOPPED || this == SessionState.ERROR)
+
 /** How long a finished session counts as recent. */
-internal val RECENT = 24.hours.inWholeMilliseconds
+private val RECENT = 24.hours.inWholeMilliseconds
 
 /** Nothing is drawn again within this time when only the time of reading differs. */
 private val SAME_FOR = 5.minutes.inWholeMilliseconds

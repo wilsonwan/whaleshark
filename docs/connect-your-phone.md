@@ -262,9 +262,10 @@ If you pressed **Later**, the same button is in **Settings**, then **Connections
 
 Press and hold an empty place on the home screen, choose **Widgets**, then **Whaleshark**.
 
-- **Sessions** shows your pinned sessions and those that run. When sessions need you, their number is
-  at the top; press it to open the next one. The microphone and the plus start a session by voice or
-  by text.
+- **Sessions** shows your pinned sessions and those that run. You can also choose **Recently finished**
+  to see sessions that finished, stopped or ended with an error in the last 24 hours. Idle sessions
+  appear only under **Pinned**. When sessions need you, press the number at the top to open the next
+  one. The microphone and the plus start a session by voice or by text.
 - **Usage limits** shows what is left of the limits of your agents. Make it small, and it shows only
   the limit with the least left. The time is the oldest reading among the limits you choose.
   If a refresh fails, the widget shows **Last known** and the reading time if available. The small

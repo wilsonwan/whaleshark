@@ -84,8 +84,8 @@ class WidgetDataTest {
         val merged = mergeSessions(known, fresh, setOf("on", "off"), 10)
         val shown = WidgetChoice().shown(merged.items, 10)
         assertEquals(emptyList<String>(), shown.asking.ids())
-        assertEquals(listOf("old", "asks", "runs"), shown.rows.ids())
-        assertEquals(listOf(false, true, true), shown.rows.map { it.away })
+        assertEquals(listOf("old", "runs"), shown.rows.ids())
+        assertEquals(listOf(false, true), shown.rows.map { it.away })
         val back = mapOf("on" to fresh.getValue("on"), "off" to known.items)
         val again = mergeSessions(merged, back, setOf("on", "off"), 11)
         assertEquals(listOf("asks"), WidgetChoice().shown(again.items, 11).asking.ids())
@@ -132,6 +132,19 @@ class WidgetDataTest {
     }
 
     @Test
+    fun idleSessionsOnlyShowWhenPinned() {
+        val sessions =
+            listOf(
+                live("a", "new", state = SessionState.IDLE, at = 100),
+                live("a", "pin", state = SessionState.IDLE, at = 100, pinnedAt = 100),
+            )
+        fun rows(kind: WidgetRows) = WidgetChoice(setOf(kind)).shown(sessions, 100).rows.ids()
+        assertTrue(rows(WidgetRows.RUNNING).isEmpty())
+        assertTrue(rows(WidgetRows.FINISHED).isEmpty())
+        assertEquals(listOf("pin"), rows(WidgetRows.PINNED))
+    }
+
+    @Test
     fun onlySessionsAWidgetCanShowAreKept() {
         val now = 100 * 3_600_000L
         val directory =
@@ -144,6 +157,7 @@ class WidgetDataTest {
                             project = "p",
                             line = SessionLine(SessionLineKind.REQUEST, "Wants to run git push"),
                         ),
+                "new" to session(SessionState.IDLE, at = now).copy(project = "p"),
                 "old" to session(SessionState.IDLE, at = 1).copy(project = "p"),
                 "pinned" to session(SessionState.IDLE, at = 1).copy(project = "p", pinnedAt = 3),
                 "recent" to session(SessionState.DONE, at = now - 5).copy(project = "p"),
