@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import { open, readdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { isSystemError } from "./exit.ts";
@@ -48,7 +49,8 @@ export async function lines(path: string, limit: number, tail?: "pi" | "claude")
     const { bytesRead } = await file.read(data, 0, data.length, start);
     const cutoff = Math.max(0, bytesRead - limit);
     const first = cutoff ? data.lastIndexOf("\n", cutoff - 1) + 1 : 0;
-    const rows = data.toString("utf8", first, bytesRead).split("\n");
+    const text = data.toString("utf8", first, bytesRead);
+    const rows = path.endsWith(".json") ? [text] : text.split("\n");
     function isHistory(record: Record<string, unknown>) {
       if (tail === "claude")
         return (
@@ -131,11 +133,25 @@ export async function claudeCli(
     signal.removeEventListener("abort", stop);
     stop();
   });
+  const dir = join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), ".claude"), "sessions");
+  const live = new Map<number, string>();
+  for (const name of await readdir(dir).catch(() => [])) {
+    signal.throwIfAborted();
+    if (!/^\d+\.json$/u.test(name)) continue;
+    const record = (await lines(join(dir, name), headerBytes).catch(() => undefined))?.records[0];
+    if (
+      typeof record?.pid === "number" &&
+      name === record.pid + ".json" &&
+      typeof record.sessionId === "string"
+    )
+      live.set(record.pid, record.sessionId);
+  }
   const rows: CliConversation[] = [];
   for (const info of sessions) {
     if (!info?.cwd || info.archived || typeof info.summary !== "string") continue;
     const row: CliConversation = {
       folder: info.cwd,
+      sessions: live,
       reference: info.sessionId,
       title: info.summary,
       updated: info.lastModified,
@@ -243,6 +259,7 @@ export async function piCli({ clean, env, signal, onReadError }: CliOptions, ref
           const title = first && first.length <= headerBytes ? first : "Pi conversation";
           const row: CliConversation = {
             reference: header.id,
+            log: path,
             folder: header.cwd,
             title,
             updated: head.updated,

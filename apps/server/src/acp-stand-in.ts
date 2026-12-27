@@ -1170,6 +1170,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         _meta: { requestId: id },
       });
     if (method === "session/load") {
+      const lock = join(homedir(), "held-session");
+      if (existsSync(lock) && statSync(lock).size)
+        return fail(id, -32000, "Session is locked by another process");
       if (existsSync(listedSession)) writeFileSync(join(homedir(), "loaded-session"), sessionId);
       await replay(sessionId);
     }
@@ -1307,6 +1310,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     running?.restored?.();
   } else if (method === "session/prompt") {
+    const lock = join(homedir(), "held-prompt");
+    if (existsSync(lock) && statSync(lock).size)
+      return fail(id, -32000, "Authentication required: Session is locked by another process");
     if (
       ["later", "legacy", "broken", "retire", "level"].includes(
         process.env.STAND_IN_FIRST_MODEL ?? "",

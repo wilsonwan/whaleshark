@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   renameSync,
   mkdirSync,
@@ -23,6 +25,7 @@ import {
   dataDir,
   entityData,
   known,
+  refusal,
   startSession,
   stop,
   timeline,
@@ -536,3 +539,50 @@ test("custom command line conversations can be listed and loaded", async () => {
   expect(await turn(peer, session, "history")).toBe("done");
   expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
 }, 60000);
+
+test("a custom Node script open in a terminal warns on listing and opening", async () => {
+  const { peer, agent, id } = await listedCommand();
+  const { command, args } = acpStandIn();
+  const terminal = spawn(command, args.slice(1), { cwd: folder, env: { HOME: home } });
+  const closed = once(terminal, "close");
+  try {
+    const { conversations } = await peer.client.call("sessions.cli", {});
+    expect(conversations.find((row) => row.agent === agent)?.active).toBe(true);
+    expect((await refusal(peer.client.call("sessions.continueCli", { id }))).code).toBe("conflict");
+    expect(existsSync(join(home, "loaded-session"))).toBe(false);
+  } finally {
+    terminal.stdin.end();
+    await closed;
+  }
+}, 60000);
+
+test("a locked ACP conversation stays available to retry", async () => {
+  const { peer, id } = await listedCommand();
+  const lock = join(home, "held-session");
+  writeFileSync(lock, "held");
+  const take = () => peer.client.call("sessions.continueCli", { id, confirmed: true });
+  expect((await refusal(take())).code).toBe("conflict");
+  writeFileSync(lock, "");
+  expect((await take()).session).toBeTruthy();
+}, 60000);
+
+test.each(["session", "prompt"])(
+  "a lock on the first message after import allows retry without signing in (%s)",
+  async (stage) => {
+    const { peer, id } = await listedCommand();
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    const lock = join(home, "held-" + stage);
+    writeFileSync(lock, "held");
+    expect(await turn(peer, session, "history")).toBe("error");
+    const end = (await timeline(peer, session)).at(-1);
+    expect(end).toMatchObject({
+      kind: "turn-end",
+      why: "Another program has this conversation open. Close it there and try again.",
+    });
+    expect(end).not.toHaveProperty("signedOut");
+    writeFileSync(lock, "");
+    expect(await turn(peer, session, "history")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+  },
+  60000,
+);

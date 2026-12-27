@@ -19,8 +19,10 @@ drops, the list refreshes when you reconnect and keeps your place. A note below 
 any tool that is signed out or whose conversations could not be read.
 
 Choose a conversation to open it in its original folder. Whaleshark adds the folder if needed.
-If the conversation is still open in a terminal, close it there first so both windows do not write
-to it.
+Whaleshark warns you if the conversation looks open in a terminal. If it cannot tell, it warns
+you about conversations used in the last two minutes. Close the conversation in the terminal
+first so both windows do not write to it. If another program blocks your message, close the
+conversation there and press **Try again**.
 
 When the conversation opens, you can type straight into the message box.
 

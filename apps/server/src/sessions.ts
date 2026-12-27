@@ -88,7 +88,7 @@ import { takenKinds } from "./adapter.ts";
 import { cliImages, type CliConversation } from "./cli-conversations.ts";
 import type { AgentChecks } from "./agent-checks.ts";
 import { UntrustedError } from "./untrusted.ts";
-import { failureInWords, noErrorGiven, unexpectedExit } from "./failure-words.ts";
+import { conversationHeld, failureInWords, noErrorGiven, unexpectedExit } from "./failure-words.ts";
 import { isOurOwn, saysSignedOut, signedOutError } from "./signed-out.ts";
 import { buildHandover, handoverOpening } from "./handover.ts";
 import { isStorageError } from "./database.ts";
@@ -6062,7 +6062,7 @@ export class Sessions implements ToolSessions {
     if (outcome.limit || outcome.untrusted) return outcome;
     const { agent } = live.record;
     const { name } = this.adapter(agent);
-    if (!saysSignedOut(outcome.error)) {
+    if (conversationHeld.test(outcome.error) || !saysSignedOut(outcome.error)) {
       const computer = this.#options.computerName?.() || "its computer";
       return { ...outcome, why: failureInWords(outcome.error, { name, computer }) };
     }

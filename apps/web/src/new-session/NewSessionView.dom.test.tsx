@@ -1240,17 +1240,23 @@ test.each([true, false])(
     await dialog.findByText("This folder is gone.");
     expect(dialog.queryByText("Map")).toBeNull();
     take.mockClear();
+    take.mockResolvedValueOnce(failed("Still open", errorCode.conflict));
+    const held = "Another program has this conversation open. Close it there and try again.";
+    take.mockResolvedValueOnce(failed(held, errorCode.conflict));
     take.mockResolvedValueOnce(failed("Trust this folder.", errorCode.trustRequired));
     const add = vi.spyOn(source, "addProject").mockResolvedValue(ok(project("p1")));
     const trust = vi.spyOn(source, "setProjectTrust");
     await user.click(dialog.getByText("Tide chart"));
-    expect(take).not.toHaveBeenCalled();
-    await user.click(dialog.getByText("Continue anyway"));
+    expect(take).toHaveBeenCalledWith("c1", false);
+    await user.click(await dialog.findByText("Continue anyway"));
+    expect((await dialog.findByRole("alert")).textContent).toBe(held);
+    await user.click(dialog.getByRole("button", { name: "Try again" }));
+    expect(take).toHaveBeenNthCalledWith(3, "c1", true);
     await user.click(await screen.findByRole("button", { name: "Trust" }));
     if (existing) expect(add).not.toHaveBeenCalled();
     else expect(add).toHaveBeenCalledWith("/code/p1");
     expect(trust).toHaveBeenCalledWith("p1", "trusted");
-    expect(take).toHaveBeenCalledTimes(2);
+    expect(take).toHaveBeenCalledTimes(4);
     expect(take).toHaveBeenCalledWith("c1", true);
     if (!existing) {
       act(() => source.put({ projects: [project("p1")] }));
@@ -1300,7 +1306,7 @@ test.each([true, false])(
     const { user } = renderApp({ source: root });
     act(() => openCli(remote));
     await user.click(await screen.findByText("Tides"));
-    await user.click(await screen.findByText("Continue anyway"));
+    expect(remote.continueCli).toHaveBeenCalledWith("c", false);
     if (!added) {
       expect(await screen.findByText("Cannot add this folder.")).toBeTruthy();
       return;
@@ -1319,6 +1325,19 @@ const tide = {
   active: false,
   updated: 0,
 };
+
+test("the first lock refusal explains how to retry without confirming again", async () => {
+  const { source, user } = start();
+  const held = "Another program has this conversation open. Close it there and try again.";
+  vi.spyOn(source, "listCli").mockResolvedValue(ok({ missing: false, conversations: [tide] }));
+  const take = vi.spyOn(source, "continueCli").mockResolvedValue(failed(held, errorCode.conflict));
+  act(() => openCli(source));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(await dialog.findByText("Tides"));
+  expect((await dialog.findByRole("alert")).textContent).toBe(held);
+  await user.click(dialog.getByRole("button", { name: "Try again" }));
+  expect(take).toHaveBeenNthCalledWith(2, tide.id, true);
+});
 
 test("a long command line list leaves room for search and reports missing sources", async () => {
   const { source } = start();
@@ -1415,6 +1434,7 @@ test.each(["confirmation", "trust"])(
       .mockResolvedValue(ok({ missing: false, conversations: [{ ...tide, id: "new" }] }));
     const take = vi
       .spyOn(source, "continueCli")
+      .mockResolvedValueOnce(failed("Still open", errorCode.conflict))
       .mockResolvedValue(failed("Trust", errorCode.trustRequired));
     act(() => openCli(source));
     const dialog = within(await screen.findByRole("dialog"));
@@ -1518,7 +1538,11 @@ test.each(["trust", "confirmation"])("a missing selection clears the %s prompt",
       }),
     )
     .mockResolvedValue(ok({ missing: false, conversations: [] }));
-  vi.spyOn(source, "continueCli").mockResolvedValue(failed("Trust", errorCode.trustRequired));
+  vi.spyOn(source, "continueCli").mockResolvedValue(
+    step === "trust"
+      ? failed("Trust", errorCode.trustRequired)
+      : failed("Still open", errorCode.conflict),
+  );
   act(() => openCli(source));
   const dialog = within(await screen.findByRole("dialog"));
   await user.click(await dialog.findByText("Tides"));

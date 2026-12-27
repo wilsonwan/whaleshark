@@ -1,3 +1,5 @@
+import { conversationHeld } from "./failure-words.ts";
+import { cliProgram } from "./cli-processes.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import {
@@ -219,6 +221,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       tools: needsOpeningProof(hooks) ? "http-after-proof" : "http",
     }),
     id: hooks.id,
+    cliCommand: cliProgram(hooks.program.file, hooks.args).name,
     ...(hooks.setup && {
       setup: {
         install: hooks.setup.install,
@@ -1362,7 +1365,7 @@ class AcpSession implements AdapterSession {
   }
 
   #failureOf(error: { code: number; message: string }): AcpFailure {
-    if (error.code === authenticationRequired) {
+    if (error.code === authenticationRequired && !conversationHeld.test(error.message)) {
       return new AcpFailure(acpTexts.signedOutTurn(this.#hooks.name));
     }
     return new AcpFailure(this.#agentText(error.message) ?? acpTexts.didNotStart(this.#hooks.name));

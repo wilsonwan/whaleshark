@@ -243,30 +243,68 @@ class CliSheetTest : ShellFixture() {
     fun warningThenTrustKeepsConfirmation() = runTest {
         val fake = start(active = true)
         showList()
+        fake.failNext(take, "conflict", "Still open.")
         tap("cli-$second")
+        flush()
         tap("cli-back")
-        assertTrue(fake.params(take).isEmpty())
-        fake.failNext(take, "trust_required", "Choose trust.")
+        assertEquals(buildJsonObject { put("id", second) }, fake.params(take).single())
+        fake.failNext(take, "conflict", "Still open.")
         tap("cli-$second")
+        flush()
+        fake.failNext(take, "trust_required", "Choose trust.")
         tap("cli-confirm")
         flush()
         assertEquals(JsonPrimitive("/home/sky"), fake.params("projects.add").single()["path"])
         tap("trust-new")
         flush()
         loaded("conversation")
-        assertEquals(2, fake.params(take).size)
-        for (params in fake.params(take)) {
+        assertEquals(4, fake.params(take).size)
+        for (params in fake.params(take).drop(2)) {
             assertEquals(JsonPrimitive(true), params["confirmed"])
             assertEquals(JsonPrimitive(second), params["id"])
         }
     }
 
     @Test
+    fun closedSinceListingOpensWithoutWarning() = runTest {
+        val fake = start(active = true)
+        showList()
+        tap("cli-$first")
+        flush()
+        assertEquals(buildJsonObject { put("id", first) }, fake.params(take).single())
+        loaded("conversation")
+    }
+
+    @Test
+    fun lockedConversationCanBeRetriedWithoutAnotherWarning() = runTest {
+        val fake = start(extra = 100)
+        val id = entryId(80)
+        showList()
+        val held = "Another program has this conversation open. Close it there and try again."
+        fake.failNext(take, "conflict", held)
+        compose
+            .onNode(hasScrollToIndexAction() and hasAnyAncestor(isDialog()))
+            .performScrollToKey(id)
+        tap("cli-$id")
+        flush()
+        compose.onNodeWithText(held).assertIsDisplayed()
+        tag("cli-retry").assertIsDisplayed()
+        tag("cli-confirm").assertDoesNotExist()
+        tap("cli-retry")
+        flush()
+        loaded("conversation")
+        assertEquals(JsonPrimitive(id), fake.params(take).last()["id"])
+        assertEquals(JsonPrimitive(true), fake.params(take).last()["confirmed"])
+    }
+
+    @Test
     fun reconnectAfterTrustWaitsForRetry() = runTest {
         val fake = start(active = true)
         showList()
-        fake.failNext(take, "trust_required", "Choose trust.")
+        fake.failNext(take, "conflict", "Still open.")
         tap("cli-$first")
+        flush()
+        fake.failNext(take, "trust_required", "Choose trust.")
         tap("cli-confirm")
         flush()
         val held = fake.hold("projects.setTrust")
@@ -279,13 +317,13 @@ class CliSheetTest : ShellFixture() {
         fake.holdDirectory = false
         fake.connect()
         flush()
-        assertEquals(1, fake.params(take).size)
+        assertEquals(2, fake.params(take).size)
         tap("cli-retry")
         flush()
         held.complete(Unit)
         loaded("conversation")
-        assertEquals(2, fake.params(take).size)
-        assertEquals(fake.params(take).first(), fake.params(take).last())
+        assertEquals(3, fake.params(take).size)
+        assertEquals(fake.params(take)[1], fake.params(take).last())
     }
 
     @Test
@@ -340,9 +378,11 @@ class CliSheetTest : ShellFixture() {
     fun lostFolderReplyKeepsConfirmationForRetry() = runTest {
         val fake = start(active = true)
         showList()
+        fake.failNext(take, "conflict", "Still open.")
+        tap("cli-$second")
+        flush()
         fake.failNext(take, "trust_required", "Choose trust.")
         val held = fake.hold("projects.add")
-        tap("cli-$second")
         tap("cli-confirm")
         flush()
         assertEquals(1, fake.params("projects.add").size)
@@ -350,7 +390,7 @@ class CliSheetTest : ShellFixture() {
         flush()
         fake.connect()
         flush()
-        assertEquals(1, fake.params(take).size)
+        assertEquals(2, fake.params(take).size)
         fake.failNext(take, "trust_required", "Choose trust.")
         tap("cli-retry")
         flush()
@@ -363,7 +403,7 @@ class CliSheetTest : ShellFixture() {
             put("id", second)
             put("confirmed", true)
         }
-        assertEquals(List(3) { confirmed }, fake.params(take))
+        assertEquals(List(3) { confirmed }, fake.params(take).drop(1))
     }
 
     @Test

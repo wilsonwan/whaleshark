@@ -203,6 +203,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
   }
   return {
     id: claudeCodeId,
+    cliCommand: "claude",
     name: claudeCodeName,
     setup: {
       install: {
