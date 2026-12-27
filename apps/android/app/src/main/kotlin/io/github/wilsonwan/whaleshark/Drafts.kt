@@ -438,6 +438,16 @@ internal class Drafts(
         endEdit(key)
     }
 
+    fun editChanges(key: DraftKey): Draft {
+        val draft = this[key]
+        val original = edits[key]?.original ?: return draft
+        return Draft(
+            text = if (draft.text == original.text) "" else draft.text,
+            chips = draft.chips - original.chips.toSet(),
+            excerpts = draft.excerpts - original.excerpts.toSet(),
+        )
+    }
+
     fun unchangedEdit(key: DraftKey, draft: Draft = this[key]): Boolean {
         val original = edits[key]?.original ?: return false
         return draft.text == original.text &&

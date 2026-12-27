@@ -101,6 +101,12 @@ internal class ComposerState(
     val replacing
         get() = machine.drafts.replaces(key)
 
+    private var failedEdit: Draft? = null
+    private var retryRevision by mutableStateOf<Long?>(null)
+
+    val editConflict
+        get() = retryRevision != null
+
     /** Whether the box should take the focus as soon as it can. */
     var wantsFocus by mutableStateOf(false)
 
@@ -272,7 +278,7 @@ internal class ComposerState(
                 draft === sent &&
                 sent.sendable
         if (entry != null && !held.changes) {
-            val revision = machine.drafts.editRevision(key)
+            val revision = retryRevision ?: machine.drafts.editRevision(key)
             fun eligible(row: EntityData.Session) =
                 editing == entry &&
                     ready(row) &&
@@ -293,6 +299,7 @@ internal class ComposerState(
                                 if (QUEUE_REVISIONS in connection.features) (revision ?: 0) + 1
                                 else revision
                             machine.drafts.savedEdit(key, entry, sent, savedRevision)
+                            retryRevision = null
                         }
                     },
                 ) {
@@ -352,6 +359,7 @@ internal class ComposerState(
         accepted: (() -> Unit)? = null,
         after: () -> Long,
     ): Boolean {
+        if (chosen == SendAction.SAVE && editing == null) return false
         val session = session() ?: return false
         val connection = machine.connection
         val agent = connection?.let { machine.agents.agent(it, session.agent) }
@@ -443,6 +451,8 @@ internal class ComposerState(
     }
 
     fun stopEditing(keep: Boolean = false) {
+        failedEdit = null
+        retryRevision = null
         if (!keep) draft = Draft()
         failure = null
         machine.drafts.endEdit(key)
@@ -459,12 +469,30 @@ internal class ComposerState(
     /** Ends a change to a message that left the queue, and keeps what the person changed. */
     fun followQueue(entries: List<QueueEntry>) {
         val entry = editing ?: return
-        if (!held.changes && entries.none { it.id == entry }) lostEdit()
+        if (held.changes) return
+        val current = entries.find { it.id == entry && it.kind == "follow-up" } ?: return lostEdit()
+        if (sendsWhenWritten) return
+        val sent = failedEdit ?: return
+        val revision = current.revision ?: return
+        if (revision <= (retryRevision ?: machine.drafts.editRevision(key) ?: 0)) return
+        if (
+            draft === sent &&
+                current.text == sent.message &&
+                current.attachments.map { it.id } == sent.attachments.map { it.id }
+        ) {
+            if (machine.dictation.deferUntilDone(this) { followQueue(entries) }) return
+            stopEditing()
+        } else {
+            retryRevision = revision
+            failure = null
+        }
     }
 
     private fun lostEdit() {
-        val kept = !draft.empty && !machine.drafts.unchangedEdit(key)
-        stopEditing(keep = kept)
+        if (machine.dictation.deferUntilDone(this, ::lostEdit)) return
+        draft = machine.drafts.editChanges(key)
+        val kept = !draft.empty
+        stopEditing(keep = true)
         note =
             "That message is no longer in the queue." +
                 if (kept) " Your version is still in the box." else ""
@@ -645,6 +673,7 @@ internal class ComposerState(
         if (operation == Operation.SEND) {
             input.invalidatePicker()
             machine.dictation.closeFirstTalk(this)
+            failedEdit = null
             machine.drafts.beginSend(key)
         } else pending += operation
         if (operation == Operation.COMPACT) compactFailure = null
@@ -673,6 +702,10 @@ internal class ComposerState(
                     if (inDialog) compactFailure = result.displayMessage()
                     if (!inDialog || result.replyLost)
                         failure = if (sent != null) result.sendFailure(sent) else explain(result)
+                    if (action == SendAction.SAVE && editing != null) {
+                        failedEdit = sent
+                        machine.queue.refresh(this@ComposerState, connection)
+                    }
                     sent?.let(result::markLost)
                     if (result.code == ErrorCodes.MODE_UNAVAILABLE)
                         machine.agents.refresh(connection)

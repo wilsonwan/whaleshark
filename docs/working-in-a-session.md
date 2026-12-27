@@ -234,6 +234,10 @@ sends, you can also press Ctrl+Shift+Enter. This opens the first request in list
 connected computers, or the first unread answer if no request waits. You stay here if nothing
 waits, the send fails or the message waits for a connection.
 
+If someone changes a waiting message while you edit it, **Save** keeps your work open.
+Compare the updated message above your edit. Choose **Replace** on the web or desktop, or
+tap **Save** again on the phone, to put your version in the queue.
+
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 
 If Pi reaches the model's output limit, you can still read the partial reply. Queued messages
