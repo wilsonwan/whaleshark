@@ -46,6 +46,7 @@ export interface MockUpstream {
 }
 
 export interface MockStatusOverrides {
+  pushBehind?: number;
   complete?: boolean;
   truncated?: boolean;
   unlisted?: number;
@@ -240,6 +241,7 @@ export function statusOf(repository: MockRepository): GitStatus {
         ahead: upstream.gone ? null : upstream.ahead,
         behind: upstream.gone ? null : upstream.behind,
       },
+      pushBehind: repository.report.pushBehind,
       operation: repository.operation,
       entries: ordered.map(entryOf),
       counts,

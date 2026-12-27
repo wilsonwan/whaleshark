@@ -13,7 +13,7 @@ import { inSentence, useMachineName } from "../machines";
 import { requestFocus } from "./focus";
 import { ActionButton } from "./ActionButton";
 import { ChecksLabel } from "./ChecksLabel";
-import { pushAvailability, refreshAvailability, type Moment } from "./model";
+import { commitsToPush, pushAvailability, refreshAvailability, type Moment } from "./model";
 import { plainText } from "./paths";
 import { diagnostic, githubAddress, offerPublish, publishAvailability } from "./publish";
 import { useGitSource, type GitRepository, type LinkedPullRequest } from "./source";
@@ -98,9 +98,8 @@ export function PullUpdates({
     own &&
     (link.state === "open" || link.state === "draft") &&
     link.head === repository?.branch &&
-    repository.upstream &&
-    !repository.upstream.gone &&
-    (repository.upstream.ahead ?? 0) > 0;
+    !repository.pushBehind &&
+    (commitsToPush(repository) ?? 0) > 0;
   return (
     <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
       <Watch session={session} target={target} />
@@ -262,7 +261,7 @@ export function PullRequestSection({
   const signIn = reading?.repository && account?.state === "signed-out" ? offered : null;
   const retry = () => store.readPullRequest("retry");
   const availability = publishAvailability(repository, moment, snapshot);
-  const publish = !form && offerPublish(snapshot) && (!inForge || availability.enabled);
+  const publish = !form && offerPublish(snapshot, repository) && (!inForge || availability.enabled);
   const gone = inForge && !!link && !error && !publish;
   const wasGone = useRef(gone);
   useLayoutEffect(() => {

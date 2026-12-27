@@ -62,7 +62,7 @@ internal fun CommitPanel(changes: SessionChanges) {
         }
         OtherWays(changes)
     }
-    if (work.mainBranch != null && work.pushes && work.writesMessage)
+    if (work.mainBranch != null && work.writesMessage)
         Action(
             GitStep.BRANCH.label,
             "git-branch",

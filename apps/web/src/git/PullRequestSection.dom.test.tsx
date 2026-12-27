@@ -316,6 +316,14 @@ test("Push to update and the GitHub link need a matching ahead branch, an open l
   const offered = (shown: boolean) =>
     expect(!!section().queryByText("Push to update #12")).toBe(shown);
   offered(true);
+  await reread((repo) => {
+    repo.report.pushBehind = 1;
+  });
+  offered(false);
+  await reread((repo) => {
+    repo.report.pushBehind = 0;
+  });
+  offered(true);
   expect(section().getByRole("link", { name: "Open on GitHub" })).toBeTruthy();
   expect(view().available()).toBe(true);
   for (const change of [

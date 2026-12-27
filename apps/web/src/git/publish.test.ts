@@ -9,11 +9,14 @@ function offered(fields: { branch?: string | null; several?: boolean; state?: "o
   const { branch = "next", several, state = "open" } = fields;
   const pullRequest = { ...sampleLink(12, head), head: "topic", state };
   const reading = { ...readingOf(createRepository({ head })), suggestedBase: "main" };
-  return offerPublish({
-    reading: { ...reading, branch, pullRequest, ...(several && { several }) },
-    account: { state: "signed-in", login: "sample" },
-    readError: null,
-  });
+  return offerPublish(
+    {
+      reading: { ...reading, branch, pullRequest, ...(several && { several }) },
+      account: { state: "signed-in", login: "sample" },
+      readError: null,
+    },
+    {},
+  );
 }
 
 test("with one pull request for a session, Publish waits until that one is merged or closed", () => {

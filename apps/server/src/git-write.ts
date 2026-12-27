@@ -18,7 +18,7 @@ import {
 } from "@whaleshark/protocol";
 import { diffCommand, summaryOptions } from "./git.ts";
 import { gitMessage, type GitOutput, type RunGit } from "./git-run.ts";
-import { chooseRemote, configValue } from "./git-remote.ts";
+import { chooseRemote, configValue, pushRemote } from "./git-remote.ts";
 import { creationProgress, unfinishedCreation } from "./github-creation.ts";
 import { grantScope } from "./forge-run.ts";
 import { signInOptions } from "./forge-github-clone.ts";
@@ -47,6 +47,8 @@ import type { SessionClock } from "./timeline.ts";
 const stageTimeLimitMs = 60_000;
 const commitTimeLimitMs = 300_000;
 const remoteTimeLimitMs = 120_000;
+const pushRefreshLimitMs = 5000;
+const statusReserveMs = 5000;
 
 export const writeBusyMessage =
   "Another Git action is running in this folder. Try again when it ends.";
@@ -301,9 +303,12 @@ export class GitWriter {
   }
 
   fetch(params: ParsedParams<"git.fetch">, owner: object = this): Promise<Result<"git.fetch">> {
+    const { clock, runGit } = this.#options;
+    const refreshDeadline = clock.now() + remoteTimeLimitMs - statusReserveMs;
     return this.#remote("git.fetch", params, owner, async (scene) => {
       const before = await statusBefore(scene);
-      const remote = await selectRemote(scene, before.branch, "fetch");
+      const names = await remoteNames(scene);
+      const remote = await selectRemote(scene, before.branch, "fetch", names);
       const output = await scene.run({
         cwd: scene.repository.root,
         args: ["fetch", "--no-write-fetch-head", "--end-of-options", remote],
@@ -312,6 +317,22 @@ export class GitWriter {
       });
       if (output.code !== 0) {
         throw authenticationFailure(output.stderr, remote) ?? failed(scene, output.stderr);
+      }
+      const startedAt = clock.now();
+      const timeLimitMs = Math.min(pushRefreshLimitMs, refreshDeadline - startedAt);
+      if (before.branch && before.head && timeLimitMs > 0) {
+        const signal = scene.transfer?.controller.signal;
+        const run: Run = (command) =>
+          runGit({ ...command, startedAt, timeLimitMs, ...(signal && { signal }) });
+        const refresh = { ...scene, run };
+        try {
+          const push = await pushRemote(refresh, names, before.branch);
+          if (push && (push !== remote || (await narrowFetch(refresh, push))))
+            await refreshPushBranch(refresh, push, before.branch);
+        } catch (error) {
+          signal?.throwIfAborted();
+          if (!(error instanceof MethodError)) throw error;
+        }
       }
       return { status: await statusAfter(scene) };
     });
@@ -412,6 +433,7 @@ export class GitWriter {
         branch,
         before.upstream !== null,
         expected?.head ?? checkout?.head,
+        before.head ?? undefined,
       );
       return { ...pushed, status: await statusAfter(scene) };
     });
@@ -643,6 +665,28 @@ export class GitWriter {
 function stopped(method: WriteMethod) {
   if (method === "git.pull") return "Pull stopped. Check the folder before you try again.";
   return method === "git.push" ? "Push stopped." : "Fetch stopped.";
+}
+
+async function narrowFetch(scene: Scene, remote: string) {
+  return (
+    (await configValue(scene, `remote.${remote}.fetch`)) !==
+    `+refs/heads/*:refs/remotes/${remote}/*`
+  );
+}
+
+async function refreshPushBranch(scene: Scene, remote: string, branch: string) {
+  const ref = `refs/heads/${branch}`;
+  const target = `refs/remotes/${remote}/${branch}`;
+  if (await fetchBranch(scene, remote, `+${ref}:${target}`)) return;
+  const remembered = await refCommit(scene, target, "exact");
+  if (!remembered) return;
+  const check = await scene.run({
+    cwd: scene.repository.root,
+    args: ["ls-remote", "--exit-code", "--refs", "--", remote, ref],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  if (check.code === 2) await git(scene, ["update-ref", "--no-deref", "-d", target, remembered]);
 }
 
 async function fetchBranch(scene: Scene, remote: string, ref: string) {
@@ -1006,7 +1050,7 @@ async function publishBranch(
     }
     progress = "Created " + path + " and added origin. Could not push.";
     const tool = await github.program(request());
-    const pushed = await pushBranch(scene, "origin", branch, false, before.head, tool);
+    const pushed = await pushBranch(scene, "origin", branch, false, before.head, before.head, tool);
     receipt.clear();
     return { ...pushed, status: await statusAfter(scene) };
   } catch (error) {
@@ -1021,6 +1065,7 @@ async function pushBranch(
   branch: string,
   upstream: boolean,
   head?: string,
+  remembered = head,
   githubTool?: Awaited<ReturnType<GitHub["program"]>>,
 ) {
   const ref = `refs/heads/${branch}`;
@@ -1055,13 +1100,19 @@ async function pushBranch(
     await git(scene, ["config", `branch.${branch}.remote`, remote]);
     await git(scene, ["config", "--replace-all", `branch.${branch}.merge`, ref]);
   }
+  const target = `refs/remotes/${remote}/${branch}`;
   if (!upstream) {
     const tracking = await git(scene, ["for-each-ref", "--format=%(upstream)", ref]);
     if (tracking.stdout.toString("utf8").trim() === "") {
-      const target = `refs/remotes/${remote}/${branch}`;
       await git(scene, ["config", "--add", `remote.${remote}.fetch`, `+${ref}:${target}`]);
-      await git(scene, ["update-ref", target, head ?? ref]);
+      await git(scene, ["update-ref", target, remembered ?? ref]);
     }
+  } else if (
+    remembered &&
+    (await refCommit(scene, target, "exact")) !== remembered &&
+    (await narrowFetch(scene, remote))
+  ) {
+    await git(scene, ["update-ref", target, remembered]);
   }
   return { remote: name(remote), branch: name(branch) };
 }
@@ -1304,8 +1355,9 @@ async function selectRemote(
   scene: Scene,
   branch: string | null,
   purpose: "fetch" | "push",
+  names?: string[],
 ): Promise<string> {
-  const remote = await chooseRemote(scene, await remoteNames(scene), branch, purpose);
+  const remote = await chooseRemote(scene, names ?? (await remoteNames(scene)), branch, purpose);
   return useRemote(scene, remote);
 }
 

@@ -1,4 +1,4 @@
-import { nothingToCommit } from "./model";
+import { commitsToPush, nothingToCommit } from "./model";
 import { offerPublish, type PullRequestState } from "./publish";
 import type { GitRepository, PullRequestReading } from "./source";
 
@@ -26,14 +26,16 @@ export function nextStep(
   differs: boolean | null,
 ): NextStep | null {
   const { branch, head, upstream } = repository;
-  if (repository.noRemote) return nothingToCommit(repository) ? null : "commit";
+  if (repository.noRemote || repository.pushBehind)
+    return nothingToCommit(repository) ? null : "commit";
   if (!nothingToCommit(repository))
     return branch !== null && canReachRemote(repository, state.reading)
       ? "commit-and-push"
       : "commit";
   if (branch === null || head === null) return null;
   const live = upstream?.gone ? null : upstream;
-  if (live?.ahead) return live.behind ? null : "push";
+  if (live?.ahead && live.behind) return null;
+  if (commitsToPush(repository)) return live?.behind ? null : "push";
   return offersPublish(repository, state) && differs ? "publish" : null;
 }
 
@@ -44,7 +46,7 @@ export function offersPublish(repository: GitRepository, state: PullRequestState
   return (
     branch !== null &&
     !onMainBranch(repository, state.reading) &&
-    offerPublish(state) &&
+    offerPublish(state, repository) &&
     !(link?.state === "merged" && link.head === branch)
   );
 }
