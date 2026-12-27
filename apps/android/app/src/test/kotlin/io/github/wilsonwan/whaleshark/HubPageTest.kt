@@ -134,6 +134,123 @@ class HubPageTest : ComputersFixture() {
         }
     }
 
+    private val enabledMembers = mutableSetOf<String>()
+
+    private suspend fun TestScope.startHubReviews(
+        extraDevice: Boolean = false
+    ): Map<String, FakeMachine> {
+        val members =
+            computers(
+                "kiln" to listOf(machine("kiln", KILN)),
+                "lamp" to listOf(machine("lamp", LAMP)),
+                off = setOf("kiln", "lamp"),
+            )
+        enabledMembers.addAll(members.keys)
+        val key = shell.testDeviceKey()
+        for ((name, fake) in members) {
+            val affected = buildJsonArray {
+                addJsonObject {
+                    put("key", if (name == "kiln") key else "L".repeat(43) + "=")
+                    put("name", "Phone on $name")
+                    put("connected", true)
+                }
+            }
+            fake.features += listOf(Hub.FEATURE, Hub.DEVICES)
+            fake.answers("hub.subscribe") {
+                buildJsonObject {
+                    put("hub", OFFICE)
+                    putJsonArray("removed") {}
+                }
+            }
+            fake.answers("hub.devices") {
+                buildJsonObject {
+                    put("enabledFor", OFFICE.takeIf { name in enabledMembers })
+                    put("affected", affected)
+                    putJsonArray("computers") {}
+                }
+            }
+            fake.answers("hub.switchDevices") { params ->
+                if ("keep" in params) enabledMembers.remove(name)
+                buildJsonObject {
+                    put("done", "keep" in params)
+                    putJsonArray("affected") {
+                        addAll(affected)
+                        if (extraDevice && name == "kiln")
+                            addJsonObject {
+                                put("key", "M".repeat(43) + "=")
+                                put("name", "New phone")
+                                put("connected", false)
+                            }
+                    }
+                }
+            }
+            fake.connect()
+        }
+        compose.runOnIdle { app.hub.choice.choose(OFFICE) }
+        awaitDevice { app.hub.computers.picture.value.withDevices.size == 2 }
+        openSettings("hub-computers")
+        switch("hub-off").performClick()
+        tap("confirm")
+        return members
+    }
+
+    private fun TestScope.review(name: String, action: String) {
+        awaitDevice {
+            compose
+                .onAllNodesWithText("Phone on $name", substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        tap(action)
+    }
+
+    @Test
+    fun aNewDeviceAtTheSwitchPreviewStopsTheHubChange() = runTest {
+        val members = startHubReviews(extraDevice = true)
+        review("kiln", "confirm")
+        review("lamp", "confirm")
+        awaitDevice {
+            compose
+                .onAllNodesWithText("The devices changed. Try again.")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals(
+            listOf(Hub.switchDevices(OFFICE, false).params),
+            members
+                .getValue("kiln")
+                .calls
+                .filter { it.method == "hub.switchDevices" }
+                .map { it.params },
+        )
+        assertEquals(OFFICE, app.shared[Settings.hub])
+    }
+
+    @Test
+    fun cancellingTheSecondReviewKeepsBothSwitchesAndTheHub() = runTest {
+        val key = shell.testDeviceKey()
+        val members = startHubReviews()
+        review("kiln", "confirm")
+        review("lamp", "cancel")
+        settle()
+        assertEquals(members.keys, enabledMembers)
+        assertEquals(OFFICE, app.shared[Settings.hub])
+
+        switch("hub-off").performClick()
+        tap("confirm")
+        review("kiln", "confirm")
+        review("lamp", "confirm")
+        awaitDevice { app.shared[Settings.hub] == null }
+        assertTrue(enabledMembers.isEmpty())
+        for ((name, fake) in members) {
+            val keep = if (name == "kiln") listOf(key) else emptyList()
+            assertEquals(
+                Hub.switchDevices(OFFICE, false, keep).params,
+                fake.calls.last { it.method == "hub.switchDevices" }.params,
+            )
+        }
+    }
+
     @Test
     fun turningOffTheHubWaitsForTheChoiceOfWhichDevicesToKeep() = runTest {
         val key = shell.testDeviceKey()

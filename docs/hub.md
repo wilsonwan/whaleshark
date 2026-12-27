@@ -156,7 +156,9 @@ do not change the rules of Tailscale SSH.
 Switch off, remove a computer, change hubs or turn off the hub, and the lines that came from the
 hub go away. Review which devices would lose access first, especially the one you are using.
 Choose the ones to keep on that computer. They become devices you let in there yourself. Lines
-that were already there stay. A new hub needs its own approval on each computer.
+that were already there stay. If you cancel any review while changing hubs or turning off the
+hub, every computer keeps its settings. If a new device appears after you review a computer,
+the app asks you to try again. A new hub needs its own approval on each computer.
 
 ## Reach a computer through the hub
 

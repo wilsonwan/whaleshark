@@ -975,6 +975,43 @@ test("device reports belong to the member on the line and stop waiting when memb
   expect(await take(report)).toEqual({ state: "gone" });
 });
 
+test("a device added after the switch preview requires a new review", async () => {
+  const { db, clock } = computer(hubId);
+  const world = new PhonesWorld(root);
+  const owner = await world.letIn(1, "Owner");
+  const devices = new HubDevices({
+    id: hubId,
+    db,
+    clock,
+    phones: world.phones,
+    current: () => null,
+    way: () => ({ ...way, folder: root }),
+  });
+  devices.use(hubId);
+  const call = { phone: owner.id, transfers: {} } as Call;
+  const approve = (key: string) =>
+    devices.handlers["hub.approveDevice"](
+      { key, name: "Phone", device: "phone", by: "abcdef123456" },
+      call,
+    );
+  const change = devices.handlers["hub.switchDevices"];
+  const off = { hub: hubId, on: false };
+  await change({ hub: hubId, on: true }, call);
+  await approve(publicKey(2));
+  expect(await change(off, call)).toMatchObject({ done: false, affected: [{ key: publicKey(2) }] });
+  await approve(publicKey(3));
+  await expect(change({ ...off, keep: [] }, call)).rejects.toThrow(
+    "The devices changed. Try again.",
+  );
+  expect(await devices.handlers["hub.devices"]({}, call)).toMatchObject({
+    enabledFor: hubId,
+    affected: [{ key: publicKey(2) }, { key: publicKey(3) }],
+  });
+  expect(await change(off, call)).toMatchObject({ done: false });
+  expect(await change({ ...off, keep: [] }, call)).toMatchObject({ done: true });
+  devices.stop();
+});
+
 test("device exchanges back off for ten failures and reset after success or a local change", async () => {
   const lamp = computer(lampId);
   const { clock, db } = lamp;
