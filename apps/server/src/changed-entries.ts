@@ -4,7 +4,6 @@ import {
   type AgentPreference,
   type AgentPreferences,
   type ChangedEntries,
-  type OnlyModels,
   type ParsedParams,
   type SettingsValues,
 } from "@whaleshark/protocol";
@@ -42,7 +41,7 @@ type Entries<T> = Readonly<Record<string, T>>;
 const own = <T>(entries: Entries<T>, name: string): T | undefined =>
   Object.hasOwn(entries, name) ? entries[name] : undefined;
 
-function withChangedLists(now: OnlyModels, sent: OnlyModels, changed: readonly string[]) {
+function withChangedMap<T>(now: Entries<T>, sent: Entries<T>, changed: readonly string[]) {
   const lists = withChangedEntries(
     Object.entries(now),
     Object.entries(sent),
@@ -93,7 +92,13 @@ export function withChangedSettings(
       priceEntryName,
     );
   if (changed.onlyModels && sent.onlyModels)
-    lists.onlyModels = withChangedLists(now.onlyModels ?? {}, sent.onlyModels, changed.onlyModels);
+    lists.onlyModels = withChangedMap(now.onlyModels ?? {}, sent.onlyModels, changed.onlyModels);
+  if (changed.quickReplies && sent.quickReplies)
+    lists.quickReplies = withChangedMap(
+      now.quickReplies ?? {},
+      sent.quickReplies,
+      changed.quickReplies,
+    );
   if (changed.agentPreferences && sent.agentPreferences)
     lists.agentPreferences = withChangedPreferences(
       now.agentPreferences ?? {},

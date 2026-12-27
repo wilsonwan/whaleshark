@@ -38,6 +38,7 @@ import {
   checkedSessionActionsFeature,
   mcpAppsFeature,
   mcpEditsFeature,
+  changedQuickRepliesFeature,
   changedSettingsFeature,
   queueActionRevisionsFeature,
   changedVariablesFeature,
@@ -2362,13 +2363,10 @@ export function createServerSource(
         return failed("The port forwarding setting is unavailable.");
       const error = machineSettingsError(change);
       const { changed, ...values } = change;
+      const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
       return error
         ? failed(error, "invalid_params")
-        : call(
-            "settings.update",
-            changed && announces(changedSettingsFeature) ? change : values,
-            done,
-          );
+        : call("settings.update", changed && announces(feature) ? change : values, done);
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value, replace) => {

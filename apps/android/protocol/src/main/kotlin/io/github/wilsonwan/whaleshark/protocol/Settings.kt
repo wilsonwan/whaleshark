@@ -152,7 +152,8 @@ data class SettingsChange(
     val scope: SettingsScope? = null,
     /**
      * The entries that this changes or removes, by the setting whose list they are in. The server
-     * keeps its other entries. Only for a server that announces [CHANGED_SETTINGS].
+     * keeps its other entries. Requires [CHANGED_QUICK_REPLIES] for quick replies and
+     * [CHANGED_SETTINGS] for other lists.
      */
     val changed: Map<String, List<String>>? = null,
 ) {

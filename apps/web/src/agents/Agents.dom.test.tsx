@@ -1467,7 +1467,11 @@ describe("the agents of several computers", () => {
     size = {},
   } = {}) {
     const local = localSummary(
-      connectedState(1, "1", both ? ["agent-updates", "quick-replies"] : []),
+      connectedState(
+        1,
+        "1",
+        both ? ["agent-updates", "quick-replies", "changed-quick-replies"] : [],
+      ),
       {
         name: "desk",
       },
@@ -1712,6 +1716,7 @@ describe("the agents of several computers", () => {
     await user.click(screen.getByRole("switch", { name: /Quick replies while it works on desk/ }));
     expect(a.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
       quickReplies: { future: expect.any(Boolean) },
+      changed: { quickReplies: ["future"] },
     });
     expect(b.waiting()).not.toContain("settings.update");
     await act(async () =>
