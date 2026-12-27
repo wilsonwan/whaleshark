@@ -76,9 +76,11 @@ function useCommands(
     ]).then(([skills, commands]) => {
       if (!current) return;
       const failed = [skills, commands].find((reply) => reply && !reply.ok);
+      const codex = agent === "codex" && commands?.ok && commands.value.known;
+      const reported = commands?.ok ? commands.value.commands : [];
       setKnown({
-        skills: skills?.ok ? skills.value.skills : [],
-        commands: commands?.ok ? commands.value.commands : [],
+        skills: skills?.ok && !codex ? skills.value.skills : [],
+        commands: codex ? [...reported].sort((a, b) => a.name.localeCompare(b.name)) : reported,
         ...(failed && !failed.ok && { failure: failed.failure.message }),
       });
     });

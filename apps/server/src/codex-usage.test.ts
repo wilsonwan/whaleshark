@@ -364,6 +364,7 @@ test("the completion itself can identify a limit and a deferred steer preserves 
   });
   const ended = vi.fn();
   const steers = new CodexSteers({
+    validateSkills: async () => {},
     input: async () => [],
     send: async (_, id) => {
       sent(id);
@@ -374,7 +375,7 @@ test("the completion itself can identify a limit and a deferred steer preserves 
     failed: () => {
       throw new Error();
     },
-    log: () => {},
+    refused: () => {},
   });
   steers.start("turn");
   steers.add("key", "steer", []);

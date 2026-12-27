@@ -1353,6 +1353,41 @@ describe("suggestions", () => {
       })),
     });
 
+  test("Codex skills come from disk only until the session reports its list", async () => {
+    const { source } = startApp({
+      sessions: [session("a", { agent: "codex" })],
+      agents: [agentWith("codex", { commands: true })],
+      features: [skillsFeature],
+    });
+    vi.spyOn(source, "listSkills").mockResolvedValue(skills("review"));
+    vi.spyOn(source, "listCommands")
+      .mockResolvedValueOnce(ok({ known: false, commands: [] }))
+      .mockResolvedValueOnce(commands())
+      .mockResolvedValue(
+        ok({
+          known: true,
+          commands: ["example", "changed"].map((name) => ({
+            name,
+            description: null,
+            hint: null,
+            skill: true as const,
+          })),
+        }),
+      );
+    await openSession();
+    typeInto("/");
+    await screen.findByRole("option");
+    expect(names()).toEqual(["/review"]);
+    typeInto("");
+    typeInto("/");
+    await screen.findByText("No skills found.");
+    expect(screen.queryByRole("option")).toBeNull();
+    typeInto("");
+    typeInto("/");
+    await screen.findAllByRole("option");
+    expect(names()).toEqual(["/changed", "/example"]);
+  });
+
   test("a slash at the start of any word lists skills, then saved prompts, then the agent's own commands, and gets shorter with each letter", async () => {
     const { source, user } = startTwo();
     const reported = vi.spyOn(source, "listCommands").mockResolvedValue(

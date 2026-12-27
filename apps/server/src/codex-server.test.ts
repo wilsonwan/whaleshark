@@ -901,6 +901,110 @@ describe("Codex conversations", () => {
       ).toEqual([]);
     },
   );
+  test("Send now holds an unavailable skill and explains why before the turn ends", async () => {
+    const { client, session } = await ready();
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await client.client.call("sessions.send", { session, text: "/changed", delivery: "steer" });
+    await client.client.call("sessions.send", { session, text: "continue", delivery: "steer" });
+    await waitForSteers(1);
+    const waiting = await queue(client, session);
+    const items = known(await timeline(client, session));
+    step(1);
+    step(2);
+    await waitForState(client, session, "done");
+    expect(waiting).toMatchObject([{ text: "/changed", held: true }, { text: "continue" }]);
+    expect(items).toContainEqual(
+      expect.objectContaining({
+        kind: "notice",
+        text: "The skill /changed is unavailable in Codex.",
+      }),
+    );
+    expect(await queue(client, session)).toMatchObject([{ text: "/changed", held: true }]);
+    expect(sentRequests(session).filter(({ method }) => method === "turn/start")).toHaveLength(1);
+  });
+
+  test("reopening Codex remembers a removed skill from the session list", async () => {
+    const { client, session, server } = await ready();
+    const directory = join(folder, ".agents/skills/temporary");
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, "SKILL.md");
+    writeFileSync(path, "---\nname: temporary\n---\n");
+    await turn(client, session, "exit");
+    await waitUntilGone(agentPids(server, session)[0]!);
+    rmSync(path);
+    const listed = await client.client.call("sessions.commands", { session });
+    expect(listed.commands.map((skill) => skill.name)).toContain("temporary");
+    expect(await turn(client, session, "/temporary")).toBe("error");
+    expect(sentRequests(session).filter(({ method }) => method === "turn/start")).toHaveLength(1);
+  });
+
+  test("idle Send now keeps a rejected skill and its file held for editing", async () => {
+    const { client, session } = await ready();
+    const file = (await client.client.upload({ name: "kept.txt", bytes: Buffer.from("notes") }))
+      .attachment;
+    await client.client.call("sessions.send", { session, text: "steer" });
+    await client.client.call("sessions.send", {
+      session,
+      text: "/changed",
+      delivery: "steer",
+      attachments: [file.id],
+    });
+    await vi.waitFor(async () => expect((await queue(client, session))[0]?.held).toBe(true), {
+      timeout: 10000,
+    });
+    step(1);
+    step(2);
+    await waitForState(client, session, "done");
+    const [entry] = await queue(client, session);
+    await client.client.call("sessions.sendQueued", { session, entry: entry!.id });
+    await waitForState(client, session, "error");
+    expect(await queue(client, session)).toMatchObject([
+      { text: "/changed", held: true, attachments: [{ id: file.id }] },
+    ]);
+  });
+
+  test("a removed skill in a draft cannot turn into ordinary text", async () => {
+    const { client, session } = await ready();
+    const names = async () =>
+      (await client.client.call("sessions.commands", { session })).commands.map((c) => c.name);
+    await turn(client, session, "skills");
+    await vi.waitFor(async () => expect(await names()).toEqual(["example", "changed"]));
+    await turn(client, session, "skills");
+    await vi.waitFor(async () => expect(await names()).toEqual(["changed"]));
+    expect(await turn(client, session, "Use /example")).toBe("error");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      error: "The skill /example is unavailable in Codex.",
+    });
+  });
+
+  test("Codex skills on disk must be enabled even on the first turn", async () => {
+    const { client, session } = await ready();
+    for (const name of ["changed", "unlisted"]) {
+      const directory = join(folder, ".agents/skills", name);
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    }
+    const names = async () =>
+      (await client.client.call("skills.list", { agent: codexId, target: { session } })).skills.map(
+        (skill) => skill.name,
+      );
+    expect(await names()).toContain("changed");
+    expect(await turn(client, session, "Use /changed")).toBe("error");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      outcome: "failed",
+      error: "The skill /changed is unavailable in Codex.",
+    });
+    expect(await names()).toEqual(["example"]);
+    expect(await turn(client, session, "/unlisted")).toBe("error");
+    expect(sentRequests(session).some(({ method }) => method === "turn/start")).toBe(false);
+    await turn(client, session, "skills");
+    await vi.waitFor(async () => expect(await names()).toEqual(["changed", "example"]));
+    await turn(client, session, "/changed");
+    expect(lastAgentText(await timeline(client, session))).toBe(
+      `$changed\nskill changed ${join(folder, ".agents/skills/changed", "SKILL.md")}`,
+    );
+  });
+
   test("usage flushes the latest sample at settlement and skills refresh and run by exact name", async () => {
     const { client, session } = await ready();
     await turn(client, session, "usage");
@@ -917,7 +1021,7 @@ describe("Codex conversations", () => {
     });
     await turn(client, session, "/changed @notes");
     expect(lastAgentText(await timeline(client, session))).toBe(
-      `$changed @notes\nskill changed ${join(folder, "changed", "SKILL.md")}`,
+      `$changed @notes\nskill changed ${join(folder, ".agents/skills/changed", "SKILL.md")}`,
     );
   });
   test("look receives stored paths in order on a start and an image alone on a steer", async () => {

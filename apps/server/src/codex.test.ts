@@ -149,7 +149,9 @@ if (args[0] === "--version") {
             reply();
           },10);
         }
-      } else if (env.FAKE_SKILLS && ++skillReads === 1) {
+      } else if (env.FAKE_SKILLS === "fail-refresh" && turns > 0) {
+        send({id,result:{data:[]}});
+      } else if (env.FAKE_SKILLS === "yes" && ++skillReads === 1) {
         for (let i = 0; i < 10; i++) send({method:"skills/changed",params:{}});
         send({id,result:{data:[{cwd:"/wrong",skills:[]}]}});
       } else {
@@ -210,6 +212,7 @@ if (args[0] === "--version") {
       send({id,error:{code:-32601,message:"Method not found"}});
     } else if (method === "turn/start") {
       const turn = "turn-" + ++turns;
+      if (env.FAKE_SKILLS === "fail-refresh") send({method:"skills/changed",params:{}});
       const answer = { id, result: { turn: { id: turn, status: "inProgress", items: [], error: null } } };
       const end = {
         method: "turn/completed",
@@ -1158,6 +1161,28 @@ describe("open", () => {
         expect(events.filter((e) => e.type === "reference")).toHaveLength(1);
       },
     );
+    test("a failed skill refresh retires the picker list and the old paths", async () => {
+      const h = harness();
+      const { session, events, logs } = await open(h, { FAKE_SKILLS: "fail-refresh" });
+      await session.startTurn("first", []);
+      await ended(events);
+      await vi.waitFor(
+        () => expect(logs).toContain("Whaleshark could not read the skills of Codex"),
+        wait,
+      );
+      await session.startTurn("/example", []);
+      await ended(events, 2);
+      expect(events.filter((event) => event.type === "commands")).toMatchObject([
+        { commands: [{ name: "example" }] },
+        { commands: [] },
+      ]);
+      expect(events.filter((event) => event.type === "turn-ended").at(-1)).toMatchObject({
+        outcome: "failed",
+        error: "The skill /example is unavailable in Codex.",
+      });
+      expect(h.received().filter((m) => m.method === "turn/start")).toHaveLength(1);
+    });
+
     test("the first invocation on resume waits for an outstanding skills refresh", async () => {
       const h = harness();
       const release = join(root, "release");

@@ -799,13 +799,22 @@ function request(id: unknown, method: string, params: Fields): void {
     });
   } else if (method === "skills/list") {
     skillsReads++;
-    const skills = (skillsReads === 1 ? ["example"] : ["example", "changed"]).map((name) => ({
+    const skills = (skillsReads === 3 ? ["changed"] : ["example", "changed"]).map((name) => ({
       name,
       description: "A skill",
-      enabled: true,
+      enabled: name === "example" || skillsReads > 1,
       scope: "repo",
-      path: join(process.cwd(), name, "SKILL.md"),
+      path: join(process.cwd(), ".agents/skills", name, "SKILL.md"),
     }));
+    const path = join(process.cwd(), ".agents/skills/temporary/SKILL.md");
+    if (existsSync(path))
+      skills.push({
+        name: "temporary",
+        description: "A skill",
+        enabled: true,
+        scope: "repo",
+        path,
+      });
     void respond(id, { data: [{ cwd: process.cwd(), skills }] });
   } else if (method === "turn/steer") steer(id, params);
   else if (method === "thread/settings/update") {

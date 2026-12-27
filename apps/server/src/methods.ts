@@ -2155,6 +2155,10 @@ function serverHandlers(
     },
     ...recordHandlers(parts.dataDir, receiver),
     ...skillsHandlers({
+      commands: (session, agent) =>
+        sessions.scheduleTarget(session).agent === agent
+          ? sessions.commands({ session })
+          : undefined,
       adapters: options.adapters,
       home: parts.home,
       environment: () => environments.get(),

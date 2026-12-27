@@ -7,9 +7,12 @@ import { readCommands } from "./agent-commands.ts";
 import { isFields, type Fields } from "./codex-rpc.ts";
 import type { TextCleaner } from "./clean-text.ts";
 
+export class UnavailableSkillError extends Error {}
+
 export interface Skills {
   commands: AgentCommand[];
   paths: Map<string, string>;
+  disabled: Set<string>;
 }
 
 export function readSkills(
@@ -25,9 +28,12 @@ export function readSkills(
   if (!isFields(entry) || !Array.isArray(entry.skills))
     throw new Error("Codex did not list skills for this folder");
   const commands: AgentCommand[] = [];
+  const disabled = new Set<string>();
   const paths = new Map<string, string>();
   for (const skill of entry.skills) {
-    if (!isFields(skill) || skill.enabled !== true) continue;
+    if (!isFields(skill)) continue;
+    if (skill.enabled === false && typeof skill.name === "string") disabled.add(skill.name);
+    if (skill.enabled !== true) continue;
     const { name, path, description } = skill;
     if (
       typeof path !== "string" ||
@@ -56,8 +62,10 @@ export function readSkills(
     paths.set(command.name, structuredClone(path));
     if (commands.length === maxCommands) break;
   }
-  return { commands, paths };
+  return { commands, paths, disabled };
 }
+
+export const skillWords = /(?<=^|\s)\/([^\s]+)/gu;
 
 export async function codexInput(
   text: string,
@@ -66,7 +74,7 @@ export async function codexInput(
   model: { images: boolean | undefined; audio: boolean } | undefined,
 ): Promise<Fields[]> {
   const called = new Map<string, string>();
-  const named = text.replace(/(?<=^|\s)\/([^\s]+)/gu, (written, name: string) => {
+  const named = text.replace(skillWords, (written, name: string) => {
     const path = paths.get(name);
     if (path === undefined) return written;
     called.set(name, path);

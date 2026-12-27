@@ -228,6 +228,7 @@ export async function prepareCopy(
 }
 
 export interface AdapterOpenOptions {
+  knownSkills?: ReadonlySet<string>;
   openingSignal?: AbortSignal;
   modelDefaultsFile?: string;
   readForWrite?: (path: string) => Promise<string | undefined>;
@@ -545,7 +546,13 @@ export type AdapterEvent =
    * With `untaken`, the agent's process ended before it took the turn, and `exited` follows. With
    * `own`, it ends a turn that began with `turn-started`, and never one of the server's.
    */
-  | ({ type: "turn-ended"; usagePending?: true; untaken?: true; own?: true } & ReportedTurnEnd)
+  | ({
+      type: "turn-ended";
+      unavailableSkill?: true;
+      usagePending?: true;
+      untaken?: true;
+      own?: true;
+    } & ReportedTurnEnd)
   /**
    * All that the agent runs in the background, the oldest first, and the few that ended last: each
    * report replaces the one before. It comes in a turn or between turns.
@@ -600,6 +607,7 @@ export type AdapterEvent =
   | { type: "plan"; steps: readonly PlanStep[] }
   | { type: "message-pending"; key: string; pending: boolean }
   | { type: "message-taken"; key: string }
+  | { type: "message-refused"; key: string; text: string }
   /**
    * The agent's whole list of slash commands: each report replaces the one before. Only an adapter
    * whose capabilities have `commands` reports it, at any time its agent's process is open, in a
