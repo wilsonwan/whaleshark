@@ -418,7 +418,11 @@ internal class ComposerState(
      * place.
      */
     fun edit(entry: String, draft: Draft, revision: Long? = null) {
-        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft, revision = revision)) return
+        if (
+            !canEdit ||
+                !machine.drafts.beginEdit(key, entry, draft, original = draft, revision = revision)
+        )
+            return
         before = draft
         failure = null
         input.moveCaret(draft.text.length)

@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.hub.LinkedPicture
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -9,7 +10,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 private const val HOME = "22222222-2222-4222-8222-222222222222"
 private val otherComputer = NamedComputer(HOME, "Home")
@@ -181,6 +184,83 @@ class SessionMovingTest {
         }
     }
 
+    @get:Rule val phone = TemporaryFolder()
+
+    @Test
+    fun completedMoveKeepsChangedWordsAndPreviousDraftOnceAcrossRestart() =
+        moveAcrossRestart("Changed")
+
+    @Test fun completedMoveKeepsPreviousDraftOnceAfterAnUnchangedEdit() = moveAcrossRestart(null)
+
+    private fun moveAcrossRestart(change: String?) = runTest {
+        val expected = if (change == null) "Previous draft" else "$change\n\nPrevious draft"
+        val files = DraftFiles { phone.root }
+        val from = DraftKey("office", "s")
+        val to = DraftKey("home", "destination")
+        val drafts = Drafts(files)
+        drafts[from] = Draft("Previous draft")
+        val original = Draft("Sent")
+        assertTrue(drafts.beginEdit(from, "one", original, sent = true, original = original))
+        if (change != null) drafts[from] = Draft(change)
+        assertTrue(drafts.saveCurrent(from))
+
+        drafts.moveText(from, to)
+        assertEquals(expected, drafts[to].text)
+        assertTrue(drafts[from].empty)
+        assertNull(drafts.replaces(from))
+
+        val restarted = Drafts(files)
+        restarted.load()
+        restarted.moveText(from, to)
+        assertEquals(expected, restarted[to].text)
+        assertTrue(restarted[from].empty)
+        assertNull(restarted.replaces(from))
+    }
+
+    @Test
+    fun writingBeforeTheOldComputerReconnectsDoesNotRepeatTheMove() = runTest {
+        val files = DraftFiles { phone.root }
+        val from = DraftKey("office", "s")
+        val to = DraftKey("home", "destination")
+        val drafts = Drafts(files)
+        val file = Attachment("photo", AttachmentKind.IMAGE, "sea.png", 10, "image/png")
+        drafts[from] = Draft("Previous", attachments = listOf(file))
+        val original = Draft("Sent")
+        assertTrue(drafts.beginEdit(from, "one", original, sent = true, original = original))
+        drafts[from] = Draft("Changed")
+        drafts.moveText(from, to)
+
+        val restarted = Drafts(files)
+        restarted.load()
+        assertEquals("", restarted[from].text)
+        restarted[to] = Draft(restarted[to].text + " more")
+        restarted.moveText(from, to)
+        assertEquals("Changed\n\nPrevious more", restarted[to].text)
+        assertEquals(listOf(file), restarted[from].attachments)
+        assertEquals("", restarted[from].text)
+    }
+
+    @Test
+    fun completedMoveKeepsOnlyChangesToEarlierMessages() = runTest {
+        val from = DraftKey("office", "s")
+        val to = DraftKey("home", "destination")
+        for (sent in listOf(false, true)) {
+            for (changed in listOf(false, true)) {
+                val drafts = Drafts()
+                drafts[from] = Draft("Previous draft")
+                val original = Draft("Earlier")
+                assertTrue(drafts.beginEdit(from, "one", original, sent, original))
+                if (changed) drafts[from] = Draft("Changed")
+                drafts.moveText(from, to)
+                assertEquals(
+                    if (changed) "Changed\n\nPrevious draft" else "Previous draft",
+                    drafts[to].text,
+                )
+                assertTrue(drafts.canEdit(from))
+            }
+        }
+    }
+
     @Test
     fun movesOnlyTheDraftWordsAndOnlyOnce() = runTest {
         val drafts = Drafts()
@@ -241,6 +321,43 @@ class SessionMoveScreenTest : ComputersFixture() {
                 }
             }
         }
+
+    @Test
+    fun movingWhileEditingShowsTheAttachmentNoticeOnlyOnce() = runTest {
+        val machine =
+            MachineSessions(
+                FakeMachine(backgroundScope),
+                "office",
+                backgroundScope,
+                MutableStateFlow(null),
+            )
+        val drafts = machine.drafts
+        val from = DraftKey("office", "s")
+        val to = DraftKey("home", "destination")
+        val file = Attachment("photo", AttachmentKind.IMAGE, "sea.png", 10, "image/png")
+        drafts[from] = Draft("Previous", attachments = listOf(file))
+        val original = Draft("Sent")
+        assertTrue(drafts.beginEdit(from, "one", original, sent = true, original = original))
+        drafts[from] = Draft("Changed")
+        val done =
+            session(SessionState.IDLE)
+                .copy(archivedAt = 1L, move = SessionMove.Done(otherComputer, "destination"))
+        val office =
+            HomeSource("office", "Office", MachineIcon.SERVER, null, snapshot("s" to done), machine)
+        val home = HomeSource("home", "Home", MachineIcon.SERVER, null, snapshot(), computer = HOME)
+        val activity = compose.activity
+        compose.runOnUiThread { activity.setContent { MovedDrafts(listOf(office, home)) } }
+        settle()
+        assertEquals("Changed\n\nPrevious", drafts[to].text)
+        assertNotNull(drafts.notes[to])
+        drafts[to] = Draft("More words")
+        assertNull(drafts.notes[to])
+        assertTrue(drafts.beginEdit(to, "one", Draft("Sent"), sent = true))
+        settle()
+        drafts.dropEdit(to)
+        settle()
+        assertNull(drafts.notes[to])
+    }
 
     @Test
     fun theArchivedOriginalCannotTakeMoreWordsAfterMoving() = runTest {

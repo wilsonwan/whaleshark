@@ -308,8 +308,19 @@ internal class Drafts(
         return writeNow(key, this[key], hidden(key), kept(key))
     }
 
+    fun canMoveText(from: DraftKey, to: DraftKey) = from != to && !protected(from) && canEdit(to)
+
     suspend fun moveText(from: DraftKey, to: DraftKey) {
-        if (from == to || !canEdit(from) || !canEdit(to)) return
+        if (!canMoveText(from, to)) return
+        val failure = "Could not save the moved draft. Free up space and try again."
+        if (from in edits) {
+            finishReplacement(from)
+            if (!saveCurrent(from)) {
+                notes[from] = failure
+                return
+            }
+            snapshotFlow { canMoveText(from, to) }.first { it }
+        }
         val before = this[from]
         val files = before.chips.isNotEmpty()
         val note = "Uploaded files stayed in the old draft."
@@ -321,17 +332,11 @@ internal class Drafts(
         if (!rest.empty && to !in entries && !canReserve(to)) return
         val warning = warnings[from]
         val source = draftFileName(from)
-        val copied =
-            movedFrom[to] == source &&
-                (before.text.isEmpty() || this[to].text.endsWith(before.text)) &&
-                this[to].excerpts.containsAll(before.excerpts)
-        val destination =
-            if (copied) this[to]
-            else this[to].append(Draft(before.text, excerpts = before.excerpts))
+        val destination = this[to].append(Draft(before.text, excerpts = before.excerpts))
         reserved += from
         try {
             if (!writeNow(to, destination, hidden(to), kept(to), source)) {
-                notes[from] = "Could not save the moved draft. Free up space and try again."
+                notes[from] = failure
                 return
             }
         } finally {
@@ -524,6 +529,20 @@ internal class Drafts(
         }
         restored += back.map { it.key }
         for (draft in back) restoreWarning(draft.key, draft.hidden)
+        val sources = back.associateBy { draftFileName(it.key) }
+        for (destination in back) {
+            val from = sources[destination.movedFrom ?: continue]?.key ?: continue
+            if (!canEdit(from) || !canMoveText(from, destination.key)) continue
+            val before = this[from]
+            if (before.text.isEmpty() && before.excerpts.isEmpty()) continue
+            if (
+                destination.text.endsWith(before.text) &&
+                    destination.excerpts.containsAll(before.excerpts)
+            ) {
+                this[from] = Draft(chips = before.chips)
+                saveCurrent(from)
+            }
+        }
     }
 
     private fun restoreWarning(key: DraftKey, hidden: Boolean) {
