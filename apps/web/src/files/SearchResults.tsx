@@ -81,7 +81,7 @@ function Status({ store }: { store: FilesStore }) {
   const { value } = results;
   const lines = summary(value);
   const nameFailure = found?.ok === false && found.failure.code !== errorCode.unknownMethod;
-  const noNames = !found?.ok || !found.value.paths.length;
+  const noNames = !found?.ok || (found.value.complete && !found.value.paths.length);
   return (
     <>
       {lines}
@@ -140,6 +140,9 @@ export function SearchResults({
       <Names store={store} marks={marks} move={move} />
       <div role="status" className="px-2 text-muted">
         <Status store={store} />
+        {!store.findingNames && store.found?.ok && !store.found.value.complete ? (
+          <p>Not every file was searched.</p>
+        ) : null}
       </div>
       {files.length ? (
         <ul aria-label="Search results">

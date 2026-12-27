@@ -127,6 +127,7 @@ export class FilesStore {
       clearTimeout(this.#delay);
       this.#refreshPending = true;
       this.#findPending = validFindQuery(this.query) && "fresh";
+      this.#publish();
       if (this.#attached) this.#resumeSearch();
     }
     this.#refreshFiles();

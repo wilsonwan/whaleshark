@@ -326,11 +326,10 @@ internal fun FileResults(files: SessionFiles, state: LazyListState, changes: Ses
                     if (files.namesFailed) {
                         MessageLine("Could not search file names.")
                         Action("Try again", "names-retry") { files.retry() }
-                    } else if (paths.isEmpty() && summary.isEmpty())
-                        Caption(
-                            if (search == null) "Press Search to look inside files"
-                            else "No results"
-                        )
+                    } else if (paths.isEmpty() && summary.isEmpty()) {
+                        if (search == null) Caption("Press Search to look inside files")
+                        else if (found?.complete != false) Caption("No results")
+                    }
                 }
             }
         }
