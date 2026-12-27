@@ -35,6 +35,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -137,8 +138,16 @@ internal class WebPages(
         stream: suspend () -> PortStream,
         leaving: (url: String) -> Unit,
     ): PageView = turn.withLock {
-        PageRoom.enter(AppWebViews, mark, { PageProxy(origin, scope, open = stream) }) { room ->
-            WebPage(context, room.proxy, leaving) { turn.withLock { room.leave() } }
+        val facts = PageFacts()
+        fun interrupted() {
+            scope.launch(Dispatchers.Main) { facts.problem = PageProblem.AWAY }
+        }
+        PageRoom.enter(
+            AppWebViews,
+            mark,
+            { PageProxy(origin, scope, documentInterrupted = ::interrupted, open = stream) },
+        ) { room ->
+            WebPage(context, room.proxy, facts, leaving) { turn.withLock { room.leave() } }
         }
     }
 }
@@ -146,10 +155,10 @@ internal class WebPages(
 private class WebPage(
     private val app: Context,
     private val proxy: PageProxy,
+    override val facts: PageFacts,
     private val leaving: (url: String) -> Unit,
     private val leave: suspend () -> Unit,
 ) : PageView {
-    override val facts = PageFacts()
 
     /** What the page may show over the app, such as the choices of a list, needs the activity. */
     private val context = MutableContextWrapper(app)

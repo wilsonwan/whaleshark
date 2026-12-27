@@ -529,8 +529,9 @@ Only what comes from that one port loads. Fonts and scripts from the internet, o
 https, downloads and choosing a file do not work here. What the page stored on the phone is deleted
 when you close it. If the phone asks for it, update **Android System WebView** in the Play Store.
 
-The page comes through the connection that the app already has. **Allow port forwarding** in the
-settings of the computer turns this off.
+The page comes through the connection that the app already has. If the connection drops while the
+page is loading, the phone tries again when it reconnects. **Allow port forwarding** in the settings
+of the computer turns this off.
 
 ## A Linux desktop for a session
 

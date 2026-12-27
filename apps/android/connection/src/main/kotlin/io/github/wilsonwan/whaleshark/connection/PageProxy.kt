@@ -83,6 +83,7 @@ class PageProxy(
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher =
         Dispatchers.IO.limitedParallelism(2 * MOST_CONNECTIONS + 1),
+    private val documentInterrupted: () -> Unit = {},
     private val open: suspend () -> PortStream,
 ) {
     private val random = SecureRandom.getInstanceStrong()
@@ -194,7 +195,11 @@ class PageProxy(
                     val head = request.with(start, hopFields, mapOf("Connection" to "close"))
                     stream.write(head + request.rest)
                 }
-                exchange(client, stream, tunnel)
+                exchange(client, stream, if (tunnel) null else request)
+            } catch (e: PortClosedException) {
+                if (!tunnel) client.failed(e.problem())
+            } catch (_: ConnectionEndedException) {
+                if (!tunnel) client.failed(PageProblem.AWAY)
             } finally {
                 stream.close()
             }
@@ -202,18 +207,34 @@ class PageProxy(
     }
 
     /** Passes bytes both ways until either side is done. */
-    private suspend fun exchange(client: Socket, stream: PortStream, tunnel: Boolean) =
+    private suspend fun exchange(client: Socket, stream: PortStream, request: HttpHead?) =
         coroutineScope {
+            val answering = launch {
+                try {
+                    val head =
+                        if (request == null) null else answer(client, stream) ?: return@launch
+                    try {
+                        while (true) client.write(stream.read() ?: break)
+                    } catch (e: PortClosedException) {
+                        if (!e.connectionEnded || head == null) return@launch
+                        mutableProblem.value = PageProblem.AWAY
+                        if (
+                            request?.get("Sec-Fetch-Dest") == "document" &&
+                                head["Content-Length"] == null &&
+                                head["Transfer-Encoding"] == null
+                        )
+                            documentInterrupted()
+                    }
+                } catch (_: IOException) {}
+            }
             // The browser closes both ways at once, so the end of what it sends ends the answer.
             val sending = launch {
                 try {
                     while (true) stream.write(client.next() ?: break)
-                } catch (_: IOException) {}
-            }
-            val answering = launch {
-                try {
-                    if (!tunnel && !answer(client, stream)) return@launch
-                    while (true) client.write(stream.read() ?: break)
+                } catch (_: ConnectionEndedException) {
+                    answering.join()
+                } catch (e: PortClosedException) {
+                    if (e.connectionEnded) answering.join()
                 } catch (_: IOException) {}
             }
             select {
@@ -225,33 +246,35 @@ class PageProxy(
         }
 
     /** Passes on the head of the answer with the limits of this browser. */
-    private suspend fun answer(client: Socket, stream: PortStream): Boolean {
+    private suspend fun answer(client: Socket, stream: PortStream): HttpHead? {
         var rest = ByteArray(0)
         while (true) {
             val head =
                 try {
                     HttpHead.read(rest) { stream.read() }
-                } catch (_: PortClosedException) {
-                    null
-                } catch (_: IOException) {
-                    return client.isNoPage()
-                } ?: return client.isNoPage()
+                } catch (e: IOException) {
+                    return client.failed(e.problem())
+                } ?: return client.failed(PageProblem.NOT_A_PAGE)
             val status = Regex("HTTP/1\\.[01] ([1-5]\\d\\d)\\b.*").matchEntire(head.start)
-            if (status == null) return client.isNoPage()
+            if (status == null) return client.failed(PageProblem.NOT_A_PAGE)
             if (status.groupValues[1].startsWith("1")) {
                 rest = head.rest
                 continue
             }
             mutableProblem.value = null
             client.write(head.with(head.start, refusedFields, limits()) + head.rest)
-            return true
+            return head
         }
     }
 
-    private fun Socket.isNoPage(): Boolean {
-        mutableProblem.value = PageProblem.NOT_A_PAGE
+    private fun IOException.problem() =
+        if (this is PortClosedException && connectionEnded) PageProblem.AWAY
+        else PageProblem.NOT_A_PAGE
+
+    private fun Socket.failed(problem: PageProblem): Nothing? {
+        mutableProblem.value = problem
         refuse("502 Bad Gateway")
-        return false
+        return null
     }
 
     /**
@@ -294,7 +317,7 @@ class PageProxy(
 
     private fun problemOf(cause: IOException) =
         when ((cause as? PortRefusedException)?.code) {
-            null -> PageProblem.AWAY
+            null -> if (cause is PortClosedException) cause.problem() else PageProblem.AWAY
             PortRefusedException.TIMED_OUT -> PageProblem.SLOW
             PortRefusedException.FORWARDING_DISABLED -> PageProblem.FORWARDING_OFF
             PortRefusedException.SESSION_ARCHIVED -> PageProblem.ARCHIVED

@@ -138,6 +138,42 @@ class BrowserScreenTest : ShellFixture() {
     }
 
     @Test
+    fun anExplicitAddressEnteredOfflineWaitsForAServerThatSupportsIt() = runTest {
+        enter()
+        fake.drop()
+        settle()
+        go("127.0.0.1:5173")
+        compose.runOnIdle { page.facts.problem = PageProblem.AWAY }
+        page.did.clear()
+        fake.connect()
+        settle()
+        assertEquals(emptyList<String>(), page.did)
+        compose.onNodeWithText("Update the server to open explicit IP addresses.").assertExists()
+        fake.drop()
+        settle()
+        fake.features = listOf(PORT_STREAMS, "portForwardFamily")
+        fake.connect()
+        settle()
+        assertEquals(listOf("reload"), page.did)
+    }
+
+    @Test
+    fun reloadingAnOpenIpAddressExplainsWhyTheOlderServerCannotOpenIt() = runTest {
+        enter(features = listOf(PORT_STREAMS, "portForwardFamily"))
+        go("127.0.0.1:5173")
+        page.did.clear()
+        fake.drop()
+        settle()
+        fake.features = listOf(PORT_STREAMS)
+        fake.connect()
+        settle()
+        tap("browser-reload")
+        settle()
+        assertTrue(page.did.isEmpty())
+        compose.onNodeWithText("Update the server to open explicit IP addresses.").assertExists()
+    }
+
+    @Test
     fun aTypedAddressOpensAndOthersSayWhyNot() = runTest {
         ports = emptyList()
         enter()
@@ -274,6 +310,22 @@ class BrowserScreenTest : ShellFixture() {
         settle()
         assertEquals(listOf("reload"), page.did)
         tag("browser-page").assertExists()
+    }
+
+    @Test
+    fun thePageLoadsAgainWhenTheErrorArrivesAfterReconnecting() = runTest {
+        enter()
+        tap("browser-port-5173")
+        settle()
+        page.did.clear()
+        fake.drop()
+        settle()
+        fake.connect()
+        settle()
+        assertTrue(page.did.isEmpty())
+        compose.runOnIdle { page.facts.problem = PageProblem.AWAY }
+        settle()
+        assertEquals(listOf("reload"), page.did)
     }
 
     @Test

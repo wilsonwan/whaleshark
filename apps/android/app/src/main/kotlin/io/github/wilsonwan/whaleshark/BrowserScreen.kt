@@ -135,7 +135,7 @@ internal fun BrowserScreen(
                 }),
     ) {
         AddressField(browser.address.orEmpty(), view?.facts?.progress, browser::go)
-        Lines(browser, sessions, view?.facts)
+        Lines(browser, sessions, view?.facts, connection)
         when {
             view != null -> OpenPage(browser, view, sessions, connection)
             browser.opening != null -> Quiet(LineIcons.globe, "Opening…", Modifier.weight(1f))
@@ -250,9 +250,17 @@ private fun AddressField(address: String, progress: Int?, go: (String) -> Unit) 
 
 /** What the person has to know, above the page. */
 @Composable
-private fun Lines(browser: SessionBrowser, sessions: MachineSessions, facts: PageFacts?) {
+private fun Lines(
+    browser: SessionBrowser,
+    sessions: MachineSessions,
+    facts: PageFacts?,
+    connection: Connected?,
+) {
     val context = LocalContext.current
-    browser.notice?.let { Note(it, "browser-notice", problem = true) }
+    val notice =
+        browser.notice
+            ?: if (facts?.problem == PageProblem.AWAY) null else browser.addressNotice(connection)
+    notice?.let { Note(it, "browser-notice", problem = true) }
     when (val to = browser.leaving) {
         is WebAddress.Here ->
             SlimLine(
@@ -317,7 +325,10 @@ private fun ColumnScope.OpenPage(
         facts.ended -> Stopped("The page stopped.", "Open again", browser::reload)
         problem == PageProblem.FORWARDING_OFF -> ForwardingOff(browser, sessions, connection)
         problem == PageProblem.AWAY ->
-            Stopped("Not connected to $name. The page loads when the connection is back.")
+            Stopped(
+                browser.addressNotice(connection)
+                    ?: "Not connected to $name. The page loads when the connection is back."
+            )
         problem == PageProblem.ARCHIVED ->
             Stopped("This session is archived. Unarchive it to see its pages.")
         problem != null ->
