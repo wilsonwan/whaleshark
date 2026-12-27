@@ -105,7 +105,7 @@ export function routed(
     privateFiles: (id) => entity(id, (s, key) => s.privateFiles(key)),
     deleteSession: (id, ...args) => entity(id, (s, key) => s.deleteSession(key, ...args)),
     unarchive: (id) => entity(id, (s, key) => s.unarchive(key)),
-    markRead: (id) => entity(id, (s, key) => s.markRead(key)),
+    markRead: (id, ...args) => entity(id, (s, key) => s.markRead(key, ...args)),
     markUnread: (id) => entity(id, (s, key) => s.markUnread(key)),
     markSeen: (id) => entity(id, (s, key) => s.markSeen(key)),
     switchAgent: (id, ...args) => entity(id, (s, key) => s.switchAgent(key, ...args)),

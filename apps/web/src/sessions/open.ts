@@ -46,18 +46,34 @@ export function showSession(source: SessionSource, id: string, onShown?: () => v
   showViewIn(place, view, onShown);
 }
 
-let deferredRead: { visit: number; id: string } | undefined;
+export function sameUnreadMark(before: Session, now: Session) {
+  if (before.unreadRevision !== undefined || now.unreadRevision !== undefined)
+    return before.unreadRevision === now.unreadRevision;
+  return before.lastActivity === now.lastActivity && before.state === now.state;
+}
+
+export function readMark(
+  source: SessionSource,
+  { id, unreadRevision }: Pick<Session, "id" | "unreadRevision">,
+) {
+  return unreadRevision === undefined ? source.markRead(id) : source.markRead(id, unreadRevision);
+}
+
+let deferredRead: { visit: number; session: Session } | undefined;
 
 export function clearOpeningRead(id: string) {
-  if (deferredRead?.visit !== viewVisit() || deferredRead.id !== id) return false;
+  if (deferredRead?.visit !== viewVisit() || deferredRead.session.id !== id) return false;
   deferredRead = undefined;
   return true;
 }
 
 export function markVisible(source: SessionSource, id: string) {
   if (!document.hasFocus()) return;
-  if (clearOpeningRead(id)) {
-    void source.markRead(id);
+  const opening = deferredRead;
+  if (opening && clearOpeningRead(id)) {
+    const current = source.getState()?.sessions.find((row) => row.id === id);
+    if (current?.unread && sameUnreadMark(opening.session, current))
+      void readMark(source, opening.session);
   } else {
     void source.markSeen(id);
   }
@@ -76,7 +92,7 @@ export function openSession(source: SessionSource, session: Session, onShown?: (
   visitSession(source, session.id, () => {
     onShown?.();
     if (!session.unread || !sameView(currentView(getHistory()), view)) return;
-    deferredRead = { visit: viewVisit(), id: session.id };
+    deferredRead = { visit: viewVisit(), session };
     if (!sessionCovered()) markVisible(source, session.id);
   });
 }

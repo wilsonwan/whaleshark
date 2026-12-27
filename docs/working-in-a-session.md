@@ -812,8 +812,8 @@ On Android, a shortcut you pinned to your home screen still opens the archived s
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 
 When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
-sessions separately. **Undo** reverses only the changes that succeeded and leaves newer pins and
-snoozes alone.
+sessions separately. If you choose **Mark as read**, replies that arrive after you press it stay
+unread. **Undo** reverses only the changes that succeeded and leaves newer pins and snoozes alone.
 
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves

@@ -65,7 +65,7 @@ import { ownerOf, ownSessions } from "./owner";
 import { arrange, folderOwner, sectionOf, sessionOrder, type Section, type Session } from "./model";
 import { useFolderOrder } from "../folder-pins";
 import { joinProjects } from "./joined";
-import { openSession } from "./open";
+import { openSession, readMark, sameUnreadMark } from "./open";
 import { useMakeFolder } from "./MakeFolder";
 import { RowMenuItems } from "./RowMenu";
 import { GroupHeading, ProjectGroupHeading } from "./ProjectGroupHeading";
@@ -855,6 +855,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       if (
         !currentRoute(target) ||
         !session ||
+        (action === "mark as read" && !sameUnreadMark(target.session, session)) ||
         !applicable(action, [session], live, Date.now()).length
       ) {
         left++;
@@ -868,7 +869,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         {
           pin: () => owner.pin(id),
           unpin: () => owner.unpin(id),
-          "mark as read": () => owner.markRead(id),
+          "mark as read": () => readMark(owner, target.session),
           snooze: () => owner.snooze(id, until),
           archive: () => owner.archive(id),
         }[action],

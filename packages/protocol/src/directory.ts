@@ -649,6 +649,7 @@ export const entityKinds = {
         background: z.array(sessionBackgroundSchema).max(maxBackgroundEntries).optional(),
         /** Whether there is something the user has not seen. Absent from older servers: read as false. */
         unread: z.boolean().optional(),
+        unreadRevision: z.int().optional(),
         /** When it was pinned, in milliseconds since the epoch. Absent from older servers: read as null. */
         pinnedAt: safeCount().nullable().optional(),
         limitWait: z

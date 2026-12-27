@@ -282,6 +282,20 @@ describe("read marks", () => {
     expect(data(read).unread).toBe(false);
   });
 
+  test("a read for an earlier mark leaves a new reply unread even under a manual mark", async () => {
+    const { sessions, start, data, report } = setup();
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    sessions.markUnread({ session });
+    const expected = data(session).unreadRevision;
+    report({ type: "turn-ended", outcome: "done" });
+    expect(() => sessions.markRead({ session, expected })).toThrow("The unread mark has changed.");
+    expect(data(session).unread).toBe(true);
+    sessions.markRead({ session, expected: data(session).unreadRevision });
+    expect(data(session).unread).toBe(false);
+  });
+
   test("markRead without seq clears activity and the user's own mark", async () => {
     const { sessions, startAndRunTurn, start, data } = setup();
     const byActivity = await startAndRunTurn();
@@ -326,6 +340,20 @@ describe("read marks", () => {
     sessions.markUnread({ session: marked });
     sessions.send({ session: marked, text: "go" });
     expect(data(marked).unread).toBe(false);
+  });
+
+  test("a read for one turn does not clear the reply to a queued message", async () => {
+    const { sessions, start, report, data } = setup();
+    const session = start();
+    sessions.send({ session, text: "go" });
+    await tick();
+    sessions.send({ session, text: "next", delivery: "queue" });
+    report({ type: "turn-ended", outcome: "done" });
+    const expected = data(session).unreadRevision;
+    await tick();
+    report({ type: "turn-ended", outcome: "done" });
+    expect(() => sessions.markRead({ session, expected })).toThrow("The unread mark has changed.");
+    expect(data(session).unread).toBe(true);
   });
 
   test("a turn the queue starts with no one at the keyboard leaves the mark of the turn before it", async () => {
