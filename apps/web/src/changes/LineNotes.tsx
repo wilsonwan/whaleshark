@@ -81,7 +81,7 @@ export function Editor({
         />
         <div className="flex gap-1.5">
           <Button size="small" variant="primary" onClick={() => comments.save()}>
-            {open.id === undefined ? "Add" : "Save"}
+            {open.isNew ? "Add" : "Save"}
           </Button>
           <Button size="small" variant="quiet" onClick={() => comments.close()}>
             Cancel
