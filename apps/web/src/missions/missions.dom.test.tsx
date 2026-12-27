@@ -3,7 +3,15 @@ import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
-import { createMockSource, project, session, useFakeClock } from "../test/sessions";
+import { questionRequest } from "../test/requests";
+import {
+  createMockSource,
+  needing,
+  openItem,
+  project,
+  session,
+  useFakeClock,
+} from "../test/sessions";
 import { showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, deferred } from "../test/agents";
@@ -83,6 +91,38 @@ test("a permission of any session is answered beside the chat", async () => {
       "needs-you",
     ),
   );
+});
+
+test("a child of the coordinator can be answered on the overview", async () => {
+  const { mission, sample } = friends();
+  const membership = { id: missionId };
+  const question = questionRequest();
+  const child = needing(
+    "child",
+    "question",
+    Date.now(),
+    { parent: "chat", mission: membership },
+    question,
+  );
+  const source = createMockSource(
+    {
+      projects: sample.projects,
+      sessions: [session("chat", { mission: membership }), child],
+      timelines: { child: [openItem(question)] },
+    },
+    { missions: [{ ...mission, asks: [], needsYou: 1 }] },
+  );
+  const { user } = await open({ source });
+  await screen.findByText("Which part first?");
+  await user.click(screen.getByRole("radio", { name: /Ports/ }));
+  await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+  await user.click(button("Send answers"));
+  await waitFor(() =>
+    expect(source.getState()?.sessions.find(({ id }) => id === "child")?.state).not.toBe(
+      "needs-you",
+    ),
+  );
+  expect(screen.queryByText("Which part first?")).toBeNull();
 });
 
 test("finished work opens in the review that its session has", async () => {
