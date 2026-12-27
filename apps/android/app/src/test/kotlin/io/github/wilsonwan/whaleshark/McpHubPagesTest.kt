@@ -207,6 +207,11 @@ class McpHubPagesTest : ShellFixture() {
         val current = shell
         runBlocking { current.load() }
         awaitTag("search")
+        compose.waitUntil(10_000) {
+            flush()
+            val states = app.hub.computers.picture.value.states
+            all.values.all { it.id in states }
+        }
         compose.runOnIdle {
             app.shared[Settings.hub] = SHELF
             app.hub.choice.confirm()

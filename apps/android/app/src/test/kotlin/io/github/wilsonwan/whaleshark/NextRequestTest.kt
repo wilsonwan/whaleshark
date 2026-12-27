@@ -42,7 +42,7 @@ class NextRequestTest : ShellFixture() {
         flush()
         val gate = fake.hold("sessions.send")
         sendAndGo()
-        flush()
+        waitFor { fake.params("sessions.send").size == 1 }
         assertEquals("s1", selected)
         gate.complete(Unit)
         waitFor { selected == "s2" }
