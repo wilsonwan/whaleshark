@@ -18,7 +18,15 @@ import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { useKeptHighlight } from "./kept-highlight";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Search } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { captureStopTarget } from "../composer/StopDialog";
 import {
   commandMatches,
@@ -231,20 +239,24 @@ function runFromPalette(command: Command) {
   closePalette({ focus: command.focusAfter });
 }
 
-function useArchivedSearch(
-  source: SessionSource,
-  open: boolean,
-  query: string,
-  searchRevision?: number,
-) {
+function useArchivedSearch(source: SessionSource, query: string, searchRevision?: number) {
+  const request = useMemo(
+    () => ({ source, query, searchRevision }),
+    [source, query, searchRevision],
+  );
+  const [finished, setFinished] = useState<typeof request>();
   useEffect(() => {
-    if (!open || !query.trim()) return;
-    void source.searchArchived(query);
-    if (source.forMachine)
-      return () => {
-        void source.searchArchived("");
-      };
-  }, [source, open, query, searchRevision]);
+    if (!request.query) return;
+    let current = true;
+    void request.source.searchArchived(request.query).then(() => {
+      if (current) setFinished(request);
+    });
+    return () => {
+      current = false;
+      if (request.source.forMachine) void request.source.searchArchived("");
+    };
+  }, [request]);
+  return !!query && finished !== request;
 }
 
 function sessionItems(matches: readonly SessionMatch[]): PaletteItem[] {
@@ -287,7 +299,11 @@ export function CommandPalette() {
   const text = commandsOnly ? query.slice(1).trim() : query.trim();
   const searching = palette && !fileMode && !step && !commandsOnly;
   const settled = useSettled(searching ? text : "");
-  useArchivedSearch(source, searching, settled, state?.archived.searchRevision);
+  const searchingArchive = useArchivedSearch(
+    source,
+    searching ? settled : "",
+    state?.archived.searchRevision,
+  );
   const inside = useInside(source, settled, state?.archived.searchRevision);
   const automations = useAutomationNames(
     palette && !fileMode && (step === "automation" || (searching && text !== "")),
@@ -450,7 +466,7 @@ export function CommandPalette() {
     );
   }
   const notes = insideNotes(inside);
-  const stillSearching = searching && (settled !== text || inside.waiting);
+  const stillSearching = searching && (settled !== text || searchingArchive || inside.waiting);
   const readingAutomations =
     automations.searching && (step === "automation" || (searching && text !== ""));
   const notSearched = searching && text ? unreachable(state) : [];
