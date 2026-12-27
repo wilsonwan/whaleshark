@@ -374,13 +374,10 @@ export function Timeline({
     [motion],
   );
 
-  const own = useMemo(
-    () => ({
-      seqs: ownMessages(items).map((item) => item.seq),
-      notLoaded: !fold && view.timeline.hasOlder && !items.some((item) => item.kind === "user"),
-    }),
-    [items, fold, view.timeline.hasOlder],
-  );
+  const own = useMemo(() => {
+    const seqs = ownMessages(items).map((item) => item.seq);
+    return { seqs, notLoaded: !fold && view.timeline.hasOlder && seqs.length === 0 };
+  }, [items, fold, view.timeline.hasOlder]);
   const ownRef = useRef(own);
   useLayoutEffect(() => {
     ownRef.current = own;
@@ -668,6 +665,7 @@ export function Timeline({
 
   const seekingFrom = useRef<number | null>(null);
   const seekOwn = () => {
+    setEarlierShown(true);
     seekingFrom.current = view.timeline.from;
     loadOlder();
   };

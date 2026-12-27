@@ -627,7 +627,8 @@ internal fun Conversation(
             }
         }
         if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
-        val toOwn = rememberWayToOwnMessage(list, rows, store, state, canFetch)
+        val toOwn =
+            rememberWayToOwnMessage(list, rows, store, state, canFetch) { showsEarlier = true }
         Row(
             Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
             Arrangement.spacedBy(8.dp),
