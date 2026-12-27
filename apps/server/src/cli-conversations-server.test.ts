@@ -4,6 +4,7 @@ import { transcript } from "./cli-conversations.ts";
 import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   rmSync,
   symlinkSync,
   existsSync,
@@ -102,6 +103,10 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
   const { conversations } = await list();
   expect(conversations).toMatchObject([{ agent: "claudecode", folder, title: "Find the tide" }]);
   expect(JSON.stringify(conversations)).not.toContain(dir);
+  const again = (await list()).conversations[0]!;
+  expect(again.key).toBeTruthy();
+  expect(again.key).toBe(conversations[0]!.key);
+  expect(again.id).not.toBe(conversations[0]!.id);
   const params = { id: conversations[0]!.id, confirmed: true };
   renameSync(folder, folder + "-gone");
   expect((await list()).missing).toBe(true);
@@ -201,7 +206,10 @@ test.each(["Chart a route", ""])(
         preview ? { name: "UNRELATED_SETTING", value: "yes" } : { name: "CODEX_HOME", value: dir },
       ],
     });
-    const { conversations } = await client.client.call("sessions.cli", {});
+    const listing = await client.client.call("sessions.cli", {});
+    if (!preview)
+      expect(listing).toMatchObject({ problems: [{ name: "Codex", reason: "signed-out" }] });
+    const { conversations } = listing;
     expect(conversations).toMatchObject([{ folder, title, agent: "codex" }]);
     expect(JSON.stringify(conversations)).not.toContain("private storage");
     const { session } = await client.client.call("sessions.continueCli", {
@@ -724,3 +732,59 @@ test("long prompts keep their ending and mark omitted history", () => {
   expect(last?.kind === "user" && last.text.endsWith(" final")).toBe(true);
   expect(Buffer.byteLength(JSON.stringify(items))).toBeLessThanOrEqual(512 * 1024);
 });
+
+test("the command line list names tools it could not read", async () => {
+  await start("agents-unknown");
+  const { client } = await connect();
+  expect(await client.call("sessions.cli", {})).toMatchObject({
+    problems: expect.arrayContaining([{ name: "Codex", reason: "unreadable" }]),
+  });
+});
+
+test("a missing Pi store is empty but an unreadable one is reported", async () => {
+  await start("pi");
+  const { client } = await connect();
+  const list = () => client.call("sessions.cli", {});
+  expect((await list()).problems ?? []).toEqual([]);
+  const dir = join(home, ".pi/agent");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "sessions"), "");
+  expect((await list()).problems).toEqual([{ name: "Pi", reason: "unreadable" }]);
+});
+
+test.skipIf(!process.getuid?.())(
+  "partial Pi reads preserve readable rows and report Pi once",
+  async () => {
+    const root = join(home, ".pi/agent/sessions");
+    const dir = join(root, "project");
+    mkdirSync(dir, { recursive: true });
+    const file = join(root, "locked.jsonl");
+    writeFileSync(file, "");
+    writeFileSync(
+      join(root, "ok.jsonl"),
+      [
+        JSON.stringify({ type: "session", id: "ok", cwd: folder }),
+        JSON.stringify({ type: "message", message: { role: "user", content: "Tides" } }),
+      ].join("\n"),
+    );
+    await start("pi");
+    const { client } = await connect();
+    try {
+      for (const [directory, transcript] of [
+        [0, 0o600],
+        [0o700, 0],
+        [0, 0],
+      ] as const) {
+        chmodSync(dir, directory);
+        chmodSync(file, transcript);
+        expect.soft(await client.call("sessions.cli", {})).toMatchObject({
+          conversations: [{ title: "Tides" }],
+          problems: [{ name: "Pi", reason: "unreadable" }],
+        });
+      }
+    } finally {
+      chmodSync(dir, 0o700);
+      chmodSync(file, 0o600);
+    }
+  },
+);

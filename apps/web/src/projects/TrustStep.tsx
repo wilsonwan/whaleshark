@@ -5,9 +5,17 @@ import { ready, useConnection, useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
 
 /** Asks whether agents may use what the project's folder brings along. */
-export function TrustStep({ project, onDecided }: { project: string; onDecided: () => void }) {
+export function TrustStep({
+  project,
+  onDecided,
+  disabled = false,
+}: {
+  project: string;
+  onDecided: () => void;
+  disabled?: boolean;
+}) {
   const source = useSource();
-  const live = ready(useConnection());
+  const live = ready(useConnection()) && !disabled;
   const path = useSourceState()?.projects.find(({ id }) => id === project)?.path;
   const [isSaving, setIsSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);

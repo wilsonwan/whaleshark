@@ -2,9 +2,10 @@ import { constants } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
+import { isSystemError } from "./exit.ts";
 import { programBeside } from "./paths.ts";
 import type { SDKSessionInfo, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { CheckOptions } from "./adapter.ts";
+import type { CheckOptions, CliOptions } from "./adapter.ts";
 import { ClaudeCodeMapping } from "./claude-code-mapping.ts";
 import { PiTurn } from "./pi-turn.ts";
 import { piSessionFolder, validSessionId } from "./pi-program.ts";
@@ -136,11 +137,16 @@ function piBranch(records: Record<string, unknown>[]) {
   return branch.reverse();
 }
 
-export async function piCli({ clean, env, signal }: CheckOptions, reference?: string) {
+export async function piCli({ clean, env, signal, onReadError }: CliOptions, reference?: string) {
   const root = piSessionFolder(env);
   const rows: CliConversation[] = [];
+  function unreadable(error: unknown) {
+    if (!isSystemError(error) || error.code !== "ENOENT") onReadError?.();
+    return undefined;
+  }
   async function scan(dir: string, nested: boolean) {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(dir, { withFileTypes: true }).catch(unreadable);
+    if (!entries) return;
     for (let i = 0; i < entries.length; i += 16) {
       signal.throwIfAborted();
       await Promise.all(
@@ -148,7 +154,7 @@ export async function piCli({ clean, env, signal }: CheckOptions, reference?: st
           const path = join(dir, entry.name);
           if (!nested && entry.isDirectory()) return scan(path, true);
           if (!entry.isFile() || !entry.name.endsWith(".jsonl")) return;
-          const head = await lines(path, headerBytes).catch(() => undefined);
+          const head = await lines(path, headerBytes).catch(unreadable);
           const header = head?.records[0];
           if (
             !head ||
@@ -159,9 +165,7 @@ export async function piCli({ clean, env, signal }: CheckOptions, reference?: st
             (reference && header.id !== reference)
           )
             return;
-          const log = head.partial
-            ? await lines(path, historyBytes, true).catch(() => undefined)
-            : head;
+          const log = head.partial ? await lines(path, historyBytes, true).catch(unreadable) : head;
           if (!log) return;
           const branch = piBranch(log.records);
           const users = branch
