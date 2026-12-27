@@ -76,7 +76,7 @@ internal fun CommitPanel(changes: SessionChanges) {
 }
 
 private fun commitWords(work: GitWork): String {
-    val files = if (work.allChosen) "" else " ${work.chosen.size} of ${work.choosable.size} files"
+    val files = if (work.allChecked) "" else " ${work.checkedCount} of ${work.choosable.size} files"
     if (!work.pushes) return "Commit$files"
     val main = work.mainBranch?.let { " to $it" }.orEmpty()
     return "Commit$files and push$main"

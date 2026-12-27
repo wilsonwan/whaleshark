@@ -263,10 +263,17 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("file-entries").assertIsDisplayed()
     }
 
-    private suspend fun TestScope.changes(lines: Int = 1): FakeMachine {
+    private suspend fun TestScope.changes(lines: Int = 1, staged: Boolean = false): FakeMachine {
         val fake = openList()
         val files = fake.files
-        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"), branch = "topic")
+        files.status =
+            files.status(
+                if (staged) files.changed("a.kt", staged = "modified", unstaged = null)
+                else files.changed("a.kt"),
+                files.changed("b.kt"),
+                branch = "topic",
+            )
+        if (staged) files.diffs["staged:a.kt"] = files.diff("a.kt", listOf("a.kt 1"))
         for (name in listOf("a.kt", "b.kt")) files.diffs["unstaged:$name"] =
             files.diff(name, (1..lines).map { "$name $it" })
         val read = ScriptedForge().answer("pullRequests.get", JsonObject(emptyMap()))
@@ -290,6 +297,81 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
             flush()
             compose.onAllNodes(hasContentDescription(words)).fetchSemanticsNodes().isNotEmpty()
         }
+
+    @Test
+    fun openingTheChooserKeepsTheStagedCommit() = runTest {
+        val fake = changes(staged = true)
+        press("commit-ways")
+        press("choose-files")
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        tag("git-message").performTextInput("Save the first file")
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        assertNotEquals(JsonPrimitive(true), fake.params("git.commit").single()["all"])
+        assertTrue(fake.params("git.stage").isEmpty())
+    }
+
+    @Test
+    fun explicitlyAddingTheUnstagedFileSurvivesRestoration() = runTest {
+        val fake = changes(staged = true)
+        press("commit-ways")
+        press("choose-files")
+        press("choose-1")
+        tag("git-message").performTextInput("Save both files")
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOn()
+        press("commit-ways")
+        press("commit-only")
+        assertEquals(JsonPrimitive(true), fake.params("git.stage").single()["all"])
+    }
+
+    @Test
+    fun aRestoredSelectionDoesNotTakeANewPage() = runTest {
+        restoreWithNewPage(explicit = true)
+    }
+
+    @Test
+    fun anUntouchedPickerDoesNotTakeANewPage() = runTest {
+        restoreWithNewPage(explicit = false)
+    }
+
+    private suspend fun TestScope.restoreWithNewPage(explicit: Boolean) {
+        val fake = changes(staged = explicit)
+        press("commit-ways")
+        press("choose-files")
+        if (explicit) press("choose-1")
+        tag("git-message").performTextInput("Save both files")
+        val files = fake.files
+        val first = checkNotNull(files.status)
+        fake.answers("git.status") { params ->
+            if ("after" in params) files.status(files.changed("c.kt"), branch = "topic")
+            else
+                buildJsonObject {
+                    put("folder", first.getValue("folder"))
+                    put(
+                        "repository",
+                        JsonObject(
+                            first.getValue("repository").jsonObject +
+                                ("truncated" to JsonPrimitive(true))
+                        ),
+                    )
+                    putJsonObject("next") {
+                        put("group", 2)
+                        put("path", "b.kt")
+                    }
+                }
+        }
+        endAndReturn()
+        press("commit-ways")
+        press("commit-only")
+        val staged = fake.params("git.stage").single().getValue("paths").jsonArray
+        assertEquals(listOf("a.kt", "b.kt"), staged.map { it.jsonPrimitive.content })
+    }
 
     @Test
     fun aCommitHasItsMessageAndItsFiles() = runTest {

@@ -174,6 +174,14 @@ internal class GitWork(
     private var known = before.known
     private var listed = emptySet<String>()
 
+    private enum class PageChoice {
+        ALL,
+        STAGED,
+        NONE,
+    }
+
+    private var laterPages by mutableStateOf(PageChoice.ALL)
+
     /** The files that changed first after the person chose, and wait to be chosen. */
     var fresh by mutableStateOf(emptySet<String>())
         private set
@@ -256,6 +264,7 @@ internal class GitWork(
                 known ?: listed.takeIf { chose },
                 draft?.written(),
                 otherPulls = otherDrafts.values.toList(),
+                explicitChoice = explicitChoice,
             )
 
     private val repository
@@ -264,38 +273,59 @@ internal class GitWork(
     val choosable
         get() = repository?.entries.orEmpty().filter { it.kind != GitEntryKind.CONFLICTED }
 
+    private val GitEntry.excludedByDefault
+        get() = leftOut && staged == null
+
     val chosen
-        get() = choosable.filter(::chosen)
+        get() =
+            choosable.filter(::chosen).map {
+                if (it.leftOut && it.path !in included) it.copy(unstaged = null, leftOut = false)
+                else it
+            }
 
     /** The files that likely hold a secret and go into the commit only when the person says so. */
     val leftOut
-        get() = choosable.filter { it.leftOut && !chosen(it) }
+        get() = choosable.filter { it.leftOut && it.path !in included }
 
     val needsAllPages
+        get() = hasExceptions || known != null
+
+    private val hasExceptions
         get() = left.isNotEmpty() || included.isNotEmpty()
 
     private val pendingExclusions
-        get() = left.isNotEmpty() && repository?.let { !it.complete || it.truncated } == true
+        get() =
+            laterPages != PageChoice.ALL ||
+                left.isNotEmpty() && repository?.let { !it.complete || it.truncated } == true
 
     /** Whether every file goes in, apart from those that are [leftOut]. */
     val allChosen
-        get() = !pendingExclusions && choosable.all { it.leftOut || chosen(it) }
+        get() = !pendingExclusions && choosable.all { it.excludedByDefault || chosen(it) }
 
-    private var explicitChoice by mutableStateOf(before.known != null)
+    private var explicitChoice by
+        mutableStateOf(before.explicitChoice || before.known?.isEmpty() == true || hasExceptions)
 
     private val serverChooses
-        get() = !explicitChoice && !pendingExclusions && choosable.all { chosen(it) != it.leftOut }
+        get() =
+            !explicitChoice &&
+                (!hasExceptions ||
+                    !pendingExclusions && choosable.all { chosen(it) != it.excludedByDefault })
 
     val usesIndex
         get() = serverChooses && (repository?.counts?.staged ?: 0L) > 0L
 
-    fun chosen(entry: GitEntry) = if (entry.leftOut) entry.path in included else entry.path !in left
+    private fun chosen(entry: GitEntry) =
+        if (entry.excludedByDefault) entry.path in included else entry.path !in left
 
     private val chose
-        get() = explicitChoice || changes.choosing || left.isNotEmpty() || included.isNotEmpty()
+        get() = explicitChoice || hasExceptions || changes.choosing && !usesIndex
 
     private fun compare(repository: GitRepository) {
         val before = known ?: return
+        if (usesIndex) {
+            known = null
+            return
+        }
         val added = choosable.filter { it.path !in before }
         for (entry in added) choose(entry, false)
         fresh = fresh + added.map { it.path }
@@ -304,23 +334,49 @@ internal class GitWork(
             else before + choosable.map { it.path }
     }
 
+    fun checked(entry: GitEntry) = if (usesIndex) entry.staged != null else chosen(entry)
+
+    val checkedCount
+        get() = choosable.count(::checked)
+
+    val allChecked
+        get() = !pendingExclusions && choosable.all { it.excludedByDefault || checked(it) }
+
     fun choose(entry: GitEntry, chosen: Boolean) {
+        if (usesIndex) initialize(choosable, PageChoice.STAGED)
         explicitChoice = true
         fresh = fresh - entry.path
-        val exceptions = if (entry.leftOut) included else left
-        if (chosen == entry.leftOut) exceptions[entry.path] = Unit
+        setChosen(entry, chosen)
+    }
+
+    private fun initialize(files: List<GitEntry>, choice: PageChoice) {
+        for (file in files) setChosen(file, choice == PageChoice.STAGED && file.staged != null)
+        laterPages = if (changes.status?.next != null) choice else PageChoice.ALL
+    }
+
+    private fun setChosen(entry: GitEntry, chosen: Boolean) {
+        if (!chosen) included.remove(entry.path)
+        val exceptions = if (entry.excludedByDefault) included else left
+        if (chosen == entry.excludedByDefault) exceptions[entry.path] = Unit
         else exceptions.remove(entry.path)
     }
 
     fun chooseAll(chosen: Boolean) {
         explicitChoice = true
+        laterPages = PageChoice.ALL
         left.clear()
         included.clear()
-        if (!chosen) for (entry in choosable) choose(entry, false)
+        if (!chosen) {
+            fresh = emptySet()
+            initialize(choosable, PageChoice.NONE)
+        }
     }
 
     fun includeLeftOut() {
-        for (entry in leftOut) choose(entry, true)
+        for (entry in leftOut) {
+            choose(entry, true)
+            included[entry.path] = Unit
+        }
     }
 
     val project: String?
@@ -460,6 +516,8 @@ internal class GitWork(
             left.keys.retainAll(paths + keptOut)
             included.keys.retainAll(paths)
         }
+        if (laterPages != PageChoice.ALL && repository != null)
+            initialize(choosable.filter { it.path !in listed }, laterPages)
         listed = repository?.entries.orEmpty().map { it.path }.toSet()
         repository?.let(::compare)
         repository?.let(::settle)
@@ -545,6 +603,7 @@ internal class GitWork(
 
     private fun forgetMessage(text: String) {
         explicitChoice = false
+        laterPages = PageChoice.ALL
         if (message != text) return
         typed = false
         message = ""
