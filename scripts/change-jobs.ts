@@ -143,6 +143,7 @@ const androidInputs = new Set([
   "apps/web/src/new-session/pi.svg",
   "apps/web/src/schedules/sentence-examples.json",
   "apps/web/src/schedules/template-list.ts",
+  "apps/web/src/theme/colours.ts",
 ]);
 
 function affectsAndroid(path: string) {

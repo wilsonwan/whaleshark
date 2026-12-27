@@ -93,17 +93,6 @@ class LimitsWidget : AppWidgetProvider() {
     override fun onDeleted(context: Context, ids: IntArray) = forget(context, ids)
 }
 
-internal fun RemoteViews.color(id: Int, method: String, token: ColorToken) =
-    setColorInt(id, method, token.light.toArgb(), token.dark.toArgb())
-
-internal fun RemoteViews.tint(id: Int, method: String, token: ColorToken) =
-    setColorStateList(
-        id,
-        method,
-        ColorStateList.valueOf(token.light.toArgb()),
-        ColorStateList.valueOf(token.dark.toArgb()),
-    )
-
 /** "Updated 14:05", or the last known time when no connection was up. */
 internal fun asOf(at: Long, live: Boolean, now: Long, time: (Long) -> String): String {
     val zone = ZoneId.systemDefault()
@@ -143,6 +132,19 @@ internal fun resetWords(at: Long, now: Long, time: (Long) -> String): String {
 
 /** What the widgets of both kinds are drawn with, at the time [now]. */
 internal class WidgetDrawing(val context: Context, val now: Long) {
+    private val themes = context.colourThemes()
+
+    internal fun RemoteViews.color(id: Int, method: String, token: ColorToken) =
+        setColorInt(id, method, themes[false][token].toArgb(), themes[true][token].toArgb())
+
+    internal fun RemoteViews.tint(id: Int, method: String, token: ColorToken) =
+        setColorStateList(
+            id,
+            method,
+            ColorStateList.valueOf(themes[false][token].toArgb()),
+            ColorStateList.valueOf(themes[true][token].toArgb()),
+        )
+
     private val time = DateFormat.getTimeFormat(context)
 
     fun stamp(at: Long): String = time.format(Date(at))

@@ -120,6 +120,8 @@ internal fun AppearancePage(back: (() -> Unit)?) {
             ) {
                 phone.choose(Theme.entries[it])
             }
+            ThemeChoices(phone, false)
+            ThemeChoices(phone, true)
             Group("Sessions")
             SwitchRow(
                 "Full-screen sessions",

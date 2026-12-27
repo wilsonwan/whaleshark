@@ -24,7 +24,9 @@ class VisualStyleTest {
 
     @Test
     fun theStyleComesFirstAndLosesToEveryRuleOfThePage() {
-        assertTrue(start.startsWith("<!doctype html><style>@layer whaleshark{"))
+        assertTrue(
+            start.startsWith("<!doctype html><style id=\"whaleshark-theme\">@layer whaleshark{")
+        )
         assertTrue(start.endsWith("}</style>"))
         val open = start.count { it == '{' }
         assertEquals(open, start.count { it == '}' })

@@ -85,10 +85,11 @@ class MainActivity : ComponentActivity() {
         savedInstanceState?.getString(HALF_WORK)?.let(drafts.work::restore)
         if (savedInstanceState == null) intent.opening()?.let(watch::tap)
         setContent {
-            WhalesharkTheme {
+            val app = application as WhalesharkApp
+            if (!app.coloursReady) return@setContent
+            WhalesharkTheme(colours = app.phone.colours) {
                 LockGate((application as WhalesharkApp).lock) {
                     AttachmentPickers {
-                        val app = application as WhalesharkApp
                         Column {
                             val affected = buildList {
                                 if (app.drafts.background.failed) add("messages")

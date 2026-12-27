@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 class VisualOrderTest {
     private val html = ByteArray(ProtocolLimits.MAX_PAGE_HTML_BYTES) { it.toByte() }
-    private val order = VisualOrder(html, 360, 400, true, 130)
+    private val order = VisualOrder(html, 360, 400, true, 130, 42)
 
     private fun picture(
         width: Int = 360,
@@ -45,11 +45,12 @@ class VisualOrderTest {
     fun theProcessIsToldThePageAndItsSizeAndNothingOfWhoseItIs() {
         val bundle = order.bundle()
         assertEquals(
-            setOf("html", "width", "pictureHeight", "dark", "textZoom"),
+            setOf("html", "width", "pictureHeight", "dark", "textZoom", "background"),
             bundle.keySet(),
         )
         val read = readOrder(bundle)
         assertArrayEquals(html, read.html)
+        assertEquals(42, read.background)
         assertEquals(listOf(360, 400, 130), listOf(read.width, read.pictureHeight, read.textZoom))
         assertTrue(read.dark)
     }

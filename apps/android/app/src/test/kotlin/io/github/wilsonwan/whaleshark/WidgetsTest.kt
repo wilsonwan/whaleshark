@@ -252,7 +252,7 @@ class WidgetViewsTest {
         val file = File(app.noBackupFilesDir, "widgets")
         WidgetStore(file).write(WidgetState(Known(listOf(item))))
         assertFalse(key in file.readText())
-        val rendered = item.row(app).apply(app, null)
+        val rendered = item.row(WidgetDrawing(app, 0)).apply(app, null)
         assertEquals(hideKeys("Use $key here"), text(rendered, R.id.widget_name))
         assertEquals(hideKeys("Checking $key"), text(rendered, R.id.widget_detail))
         assertEquals(hideKeys("Notes $key"), item.project)

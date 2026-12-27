@@ -177,6 +177,27 @@ class PageFrameTest {
     }
 
     @Test
+    fun onlyTheInjectedStyleIsUpdatedEvenIfThePagePrependsItsOwn() {
+        val scripts = mutableListOf<String>()
+        frame.style = "first"
+        load { context ->
+            object : WebView(context) {
+                override fun evaluateJavascript(script: String, callback: ValueCallback<String>?) {
+                    scripts += script
+                }
+            }
+        }
+        frame.style = "second"
+        assertEquals(
+            listOf(
+                """document.getElementById('whaleshark-theme')?.replaceChildren("first")""",
+                """document.getElementById('whaleshark-theme')?.replaceChildren("second")""",
+            ),
+            scripts,
+        )
+    }
+
+    @Test
     fun checksProviderBeforeAndAfterCreation() {
         ShadowWebView.setCurrentWebViewPackage(null)
         fun unavailable() {

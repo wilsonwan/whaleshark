@@ -8,17 +8,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 
 @Composable
-fun WhalesharkTheme(
+internal fun WhalesharkTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    colours: ColourThemes = ColourThemes(),
     content: @Composable () -> Unit,
 ) {
-    val look = lookColors(darkTheme)
+    val colors = colours[darkTheme]
+    val look = if (colors.original) lookColors(darkTheme) else colors.look(darkTheme)
     CompositionLocalProvider(
-        LocalWhalesharkColors provides WhalesharkColors(darkTheme),
+        LocalWhalesharkColors provides colors,
         LocalLookColors provides look,
     ) {
         MaterialExpressiveTheme(
-            colorScheme = tokenColorScheme(darkTheme).with(look),
+            colorScheme = tokenColorScheme(darkTheme, colors).with(look),
             motionScheme = MotionScheme.standard(),
             shapes = lookShapes,
             typography = lookTypography,
@@ -27,8 +29,11 @@ fun WhalesharkTheme(
     }
 }
 
-fun tokenColorScheme(dark: Boolean): ColorScheme {
-    fun ColorToken.value() = if (dark) this.dark else light
+fun tokenColorScheme(
+    dark: Boolean,
+    colors: WhalesharkColors = WhalesharkColors(dark),
+): ColorScheme {
+    fun ColorToken.value() = colors[this]
     return with(ColorTokens) {
         ColorScheme(
             primary = accent.value(),
@@ -61,7 +66,7 @@ fun tokenColorScheme(dark: Boolean): ColorScheme {
             outlineVariant = borderSubtle.value(),
             scrim = bgSheet.dark,
             surfaceBright = bgFloat.value(),
-            surfaceDim = if (dark) bgSheet.dark else bgFill.light,
+            surfaceDim = if (dark) bgSheet.value() else bgFill.value(),
             surfaceContainer = bgFillStrong.value(),
             surfaceContainerHigh = bgWindowHover.value(),
             surfaceContainerHighest = borderSubtle.value(),
