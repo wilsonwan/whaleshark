@@ -428,7 +428,7 @@ If a session has no terminal, press **Start a terminal** in the bottom pane.
    ends what runs, as Ctrl+C does. **All keys** shows the others. **ctrl** and **alt** hold for the
    next key.
 3. Press and hold to select and copy. **Paste** is in the menu, and asks first when the text has more
-   than one line.
+   than one line. You can tap **Back** while the paste finishes.
 
 To ask about what a terminal printed, choose **Ask about lines** in its menu, then tap the first and
 the last line. For one line, tap it twice. The lines wait in the message box. If the menu does not have

@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -352,6 +353,73 @@ class TerminalScreenTest : ShellFixture() {
         hold.complete(Unit)
         settle()
         assertEquals(65_536, typed.single().length)
+    }
+
+    private val longPaste = "a".repeat(65_536) + "b".repeat(34_464)
+
+    private suspend fun TestScope.backDuringPaste(
+        text: String = longPaste
+    ): CompletableDeferred<Unit> {
+        enter()
+        val hold = fake.hold("terminals.input")
+        copy(text)
+        choose("terminal-paste")
+        settle()
+        assertEquals(65_536, typed.single().length)
+        tap("back")
+        settle()
+        assertTrue(drawing.closed)
+        return hold
+    }
+
+    @Test
+    fun backFinishesThePasteOnceAfterTheTerminalCloses() = runTest {
+        backDuringPaste().complete(Unit)
+        settle()
+        assertEquals(listOf("t1", "t1"), fake.sent("terminals.input", "terminal"))
+        assertEquals(longPaste, typed.joinToString(""))
+    }
+
+    @Test
+    fun typingAfterReopeningWaitsForThePaste() = runTest {
+        val hold = backDuringPaste()
+        tap("menu-New session")
+        tap("session-terminal")
+        settle()
+        compose.runOnIdle { drawing.type("c") }
+        settle()
+        assertEquals(1, typed.size)
+        hold.complete(Unit)
+        settle()
+        assertEquals(longPaste + "c", typed.joinToString(""))
+    }
+
+    private suspend fun TestScope.stopDuringPaste(stop: suspend TestScope.() -> Unit) {
+        val pieces = listOf("a".repeat(65_536), "b".repeat(65_536))
+        val first = backDuringPaste(pieces.joinToString("") + "c")
+        val second = fake.hold("terminals.input")
+        first.complete(Unit)
+        settle()
+        assertEquals(pieces, typed)
+        stop()
+        settle()
+        second.complete(Unit)
+        settle()
+        assertEquals(pieces, typed)
+    }
+
+    @Test
+    fun aDisconnectAfterBackStopsThePaste() = runTest {
+        stopDuringPaste {
+            fake.drop()
+            settle()
+            fake.connect()
+        }
+    }
+
+    @Test
+    fun anExitAfterBackStopsThePaste() = runTest {
+        stopDuringPaste { terminals.exited("t1", 0) }
     }
 
     @Test

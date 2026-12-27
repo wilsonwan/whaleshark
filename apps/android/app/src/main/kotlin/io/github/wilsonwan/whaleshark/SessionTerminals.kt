@@ -20,6 +20,8 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -75,6 +77,7 @@ internal class SessionTerminals(
     private val inputs = mutableMapOf<String, TerminalInput>()
     private var source: Connected? = null
     private var visible = false
+    private var draining: Job? = null
     private var following: Job? = null
     private var listing: Job? = null
     private var startWhenEmpty = true
@@ -179,6 +182,7 @@ internal class SessionTerminals(
     }
 
     private fun show() {
+        if (draining != null) return
         val record = records.find { it.id == machine.shownTerminals[session] }
         val before = shown
         if (record == null || before?.record?.sameAs(record) != true) {
@@ -292,11 +296,34 @@ internal class SessionTerminals(
         }
     }
 
+    fun reopen(): SessionTerminals {
+        draining?.cancel()
+        draining = null
+        machine.drainingTerminals.remove(session)
+        return this
+    }
+
     fun leave() {
-        connect(null)
         shown?.close()
         shown = null
-        records = emptyList()
+        closing = null
+        val pending = inputs.values.mapNotNull { it.sending }.filter { it.isActive }
+        if (pending.isEmpty()) {
+            connect(null)
+            return
+        }
+        machine.drainingTerminals[session] = this
+        draining =
+            machine.scope.launch {
+                val disconnect = launch {
+                    machine.link.state.first { it !== source }
+                    connect(null)
+                }
+                pending.joinAll()
+                disconnect.cancel()
+                machine.drainingTerminals.remove(session)
+                connect(null)
+            }
     }
 }
 
