@@ -1,7 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
-import { programDir } from "@whaleshark/server-release";
-import { prefix, SetupError } from "@whaleshark/server-release/setup";
+import { prefix, rollbackScript, SetupError } from "@whaleshark/server-release/setup";
 import type { AttemptKind } from "../server-connection";
 import type { SignIn } from "../ssh/askpass-server";
 import {
@@ -362,18 +360,5 @@ export function localScript(local: Local, script: string, run: Run) {
 }
 
 export function localRollback(local: Local, run: Run & { action: "rollback" | "rollbackPreview" }) {
-  const dir = join(programDir(local), "current");
-  const env = cleaned(local);
-  return collect(run, () =>
-    spawn(
-      join(dir, "node"),
-      [
-        join(dir, "lib/main.js"),
-        "rollback",
-        ...(run.action === "rollbackPreview" ? ["--dry-run"] : []),
-        "--json",
-      ],
-      { cwd: local.home, env, stdio: ["ignore", "pipe", "pipe"] },
-    ),
-  );
+  return localScript(local, rollbackScript(run.action === "rollbackPreview"), run);
 }

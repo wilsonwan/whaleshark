@@ -698,8 +698,8 @@ export class Setup {
       request: { action, kind },
     } = job;
     const { connection, name, signal } = target;
-    if (action === "probe") {
-      await this.#probe(job, kind);
+    if (action === "probe" || action === "look") {
+      await this.#look(job, kind);
       return { ok: true };
     }
     if (action === "localInstall") {
@@ -709,10 +709,6 @@ export class Setup {
       return this.#local(job);
     }
     if (action === "enableSystemd") return this.#systemd(job);
-    if (action === "look") {
-      await this.#look(job, kind);
-      return { ok: true };
-    }
     if (action === "handOver") return this.#handOver(job);
     if (action === "hurryHanded" || action === "cancelHanded") return this.#changeHanded(job);
     if (action === "enableLinger") {
@@ -727,6 +723,7 @@ export class Setup {
     if (action === "rollbackPreview" || action === "rollback") {
       const previous = this.#previews.get(signal);
       this.#previews.delete(signal);
+      if (this.#seen.get(signal)?.update) return fail("Cancel the update before rolling back.");
       if (action === "rollback" && !previous) return fail("Preview the rollback first.");
       if (tooOld(connection.state)) return fail(idleProblem(target));
       const state = connection.state;
@@ -750,6 +747,18 @@ export class Setup {
         };
       }
       const guard = await this.#idle(target);
+      const busy = await serverBusy(connection, false);
+      guard();
+      if (busy !== false) {
+        this.#previews.set(signal, previous);
+        return {
+          ok: true,
+          preview,
+          message: busy
+            ? "Other work is running. Try again when it finishes."
+            : idleProblem(target),
+        };
+      }
       try {
         await this.#starting(target, () => this.#rollback(job, "rollback", guard));
         const carried = this.#options.local?.version ?? this.#options.release?.version;

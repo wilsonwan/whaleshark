@@ -84,10 +84,18 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
         val facts = offer?.facts ?: return@Column
         if (view.repair || facts.incomplete) return@Column
         facts.previous?.let { previous ->
+            val stage = machine.updateStage()
+            val waiting = stage is UpdateStage.Waiting
+            if (waiting) Text("Cancel the update before rolling back.")
             Action(
                 "Roll back to ${previous.text}…",
                 "server-preview",
-                enabled = !view.busy && offer.canRollback && offer.confirmation == null,
+                enabled =
+                    !view.busy &&
+                        offer.canRollback &&
+                        offer.confirmation == null &&
+                        !waiting &&
+                        stage !is UpdateStage.Updating,
             ) {
                 dialogs.preview(panel, view)
             }

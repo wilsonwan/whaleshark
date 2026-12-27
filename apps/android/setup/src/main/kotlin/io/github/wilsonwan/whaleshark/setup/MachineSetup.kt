@@ -869,6 +869,7 @@ internal constructor(
         }
 
         private suspend fun rollback(shown: SetupState.Ready): Outcome {
+            if (shown.facts.update != null) refuse("Cancel the update before rolling back.")
             val attempt = shown.attempt ?: refuse(REVIEW)
             fun live() {
                 checkTarget(shown.target)
@@ -893,6 +894,13 @@ internal constructor(
                 }
                 if (preview != shown.plan) refuse(REVIEW)
                 val subscription = fresh(stamp)
+                if (!machine.serverIdle()) {
+                    synchronized(lock) {
+                        live()
+                        plan = shown.reviewed
+                    }
+                    refuse("Other work may still be running. Try again when it finishes.")
+                }
                 val result =
                     rollback(
                         guard {

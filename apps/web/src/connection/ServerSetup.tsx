@@ -442,7 +442,9 @@ export function ServerSetup({
   const installStep = useInstallStep(id);
   const adding = !!machine?.adding;
   const [dialog, setDialog] = useState<Change>();
-  const updates = useUpdateStage(id)?.state === "updating";
+  const stage = useUpdateStage(id)?.state;
+  const updates = stage === "updating";
+  const waiting = stage === "waiting" ? "Cancel the update before rolling back." : undefined;
   const brief = isBrief || updates;
   const key = machine ? route(machine) : "";
   const allowed =
@@ -526,15 +528,18 @@ export function ServerSetup({
           </Button>
         ) : null}
         {info?.previous && !info.system?.incomplete && !exception && !brief ? (
-          <Button
-            disabled={!!busy}
-            onClick={() => {
-              setDialog("rollback");
-              run(id, "rollbackPreview", () => setup.rollbackPreview(id));
-            }}
-          >
-            Roll back to {info.previous}…
-          </Button>
+          <>
+            {waiting && <p>{waiting}</p>}
+            <Button
+              disabled={!!busy || !!waiting}
+              onClick={() => {
+                setDialog("rollback");
+                run(id, "rollbackPreview", () => setup.rollbackPreview(id));
+              }}
+            >
+              Roll back to {info.previous}…
+            </Button>
+          </>
         ) : null}
         {info?.current && linger === "no" ? (
           <Button disabled={!!busy} onClick={() => setDialog("enableLinger")}>
@@ -553,7 +558,13 @@ export function ServerSetup({
           local={local}
           linux={!!linux}
           info={info}
-          hold={dialog === "install" && state.state !== "connected" ? undefined : hold}
+          hold={
+            dialog === "rollback"
+              ? (waiting ?? hold)
+              : dialog === "install" && state.state !== "connected"
+                ? undefined
+                : hold
+          }
           busy={busy}
           preview={result?.preview}
           review={result?.preview ? result.message : undefined}

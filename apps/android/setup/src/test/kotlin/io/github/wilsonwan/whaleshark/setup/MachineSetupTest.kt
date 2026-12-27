@@ -542,6 +542,32 @@ class MachineSetupTest : SetupFixture() {
     }
 
     @Test
+    fun rollbackWaitsForTheUpdateToBeCancelled() = loopback {
+        scripts.told("0123456789ab itself wait 1.2.3")
+        live()
+        assertTrue(setup.rollbackPreview().refusal().message.contains("Cancel"))
+        assertFalse(setup.ready().canRollback)
+    }
+
+    @Test
+    fun rollbackKeepsThePlanWhileACloneRuns() = loopback {
+        var busy = true
+        peer.answer = {
+            if (it.method == "server.activity")
+                Reply.Success(it.id, Json.parseToJsonElement("""{"busy":$busy}""").jsonObject)
+            else Reply.Success(it.id, directory(1))
+        }
+        live()
+        setup.rollbackPreview()
+        val shown = setup.ready()
+        assertTrue(setup.rollback(shown).refusal().message.contains("Other work"))
+        assertFalse("rollback" in scripts.calls)
+        assertSame(shown.plan, setup.ready().plan)
+        busy = false
+        assertTrue(setup.rollback(shown) is Outcome.RolledBack)
+    }
+
+    @Test
     fun rollbackConsumesOnlyTheReviewedPlanAndReportsChangesOnFailure() = loopback {
         setup.cancel()
         setup = MachineSetup(machine, phone.scope, null)

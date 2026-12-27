@@ -658,6 +658,30 @@ class ServerScreenTest : ShellFixture() {
             .toString()
 
     @Test
+    fun waitingUpdateBlocksRollback() = runTest {
+        val panel = machine()
+        panel.updates.stage.value = UpdateStage.Waiting(false, false, automatic = true)
+        card()
+        tag("server-preview").assertIsNotEnabled()
+        text("Cancel the update before rolling back.")
+    }
+
+    @Test
+    fun rollbackCanBeRetriedAfterOtherWorkFinishes() = runTest {
+        val panel = machine()
+        card()
+        tap("server-preview")
+        panel.preview(Preview("1.0.1", "0.8.0", null))
+        tap("server-rollback")
+        val message = "Other work may still be running. Try again when it finishes."
+        panel.report(Progress(Operation.ROLLBACK), ServerFailure(message))
+        tag("server-rollback").assertIsEnabled()
+        text(message)
+        tap("server-rollback")
+        assertEquals(2, panel.calls.count { it == ServerCommand.ROLLBACK })
+    }
+
+    @Test
     fun rollbackReviewsTheActualPlanAndDiscardsChangedBackupOrAttempt() = runTest {
         val panel = machine()
         card()

@@ -25,13 +25,14 @@ data class Probe(
     val result: UpdateResult?,
     val incomplete: Boolean = false,
 ) {
-    /**
-     * False for a version that failed here, that a person went back from, or that was cancelled.
-     */
+    /** Cancelling an update also holds back older versions carried by other apps. */
     internal fun mayUpdateByItself(carried: ServerVersion) =
-        result == null ||
-            result.outcome == UpdateResult.Outcome.DONE ||
-            result.version.compareTo(carried) != 0
+        when (result?.outcome) {
+            null,
+            UpdateResult.Outcome.DONE -> true
+            UpdateResult.Outcome.CANCELLED -> carried > result.version
+            else -> carried.compareTo(result.version) != 0
+        }
 
     val previous = current?.let { installed ->
         versions.filter { it < installed }.sorted().lastOrNull()
