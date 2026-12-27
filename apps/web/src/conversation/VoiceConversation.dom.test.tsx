@@ -19,6 +19,7 @@ import { createMockSource } from "../sessions/mock";
 import type { MockAgent } from "../sessions/mock-agent";
 import { getOverlays, openSettings } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { setRestarting } from "../update";
 import { machinesConnected } from "../test/connections";
 import { openSession } from "../test/git";
 import { project, session } from "../test/sessions";
@@ -193,6 +194,20 @@ async function windows(model: "ready" | "absent" = "ready") {
     });
   return { ...app, close };
 }
+
+test("a voice conversation cannot start while the app restarts", async () => {
+  const { user, start } = await setup();
+  setRestarting(true);
+  try {
+    await user.click(talk());
+    expect(start).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Voice conversation" })).toBeNull();
+  } finally {
+    setRestarting(false);
+  }
+  await user.click(talk());
+  expect(start).toHaveBeenCalledOnce();
+});
 
 test.each(["Voice conversation", "Dictate"])(
   "closing to the Windows tray during a download keeps the microphone off for %s",

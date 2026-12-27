@@ -23,6 +23,7 @@ import { checkShell } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
 let nextUpload = 0;
+let beforeRestart: ((starting: boolean) => Promise<boolean>) | undefined;
 
 function isListener(value: unknown): value is (event: unknown) => void {
   return typeof value === "function";
@@ -163,6 +164,13 @@ contextBridge.exposeInMainWorld("whaleshark", {
     startup?.carriedServer && { carriedServer: startup.carriedServer }),
   window: {
     restart: () => ipcRenderer.send(windowChannels.restart),
+    onBeforeRestart: (listener: NonNullable<typeof beforeRestart>) => {
+      beforeRestart = listener;
+      return () => {
+        if (beforeRestart === listener) beforeRestart = undefined;
+      };
+    },
+    prepareRestart: (starting: boolean) => beforeRestart?.(starting),
     minimise: () => ipcRenderer.send(windowChannels.minimise),
     toggleMaximise: () => ipcRenderer.send(windowChannels.toggleMaximise),
     close: () => ipcRenderer.send(windowChannels.close),

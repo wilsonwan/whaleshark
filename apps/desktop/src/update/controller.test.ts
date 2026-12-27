@@ -52,6 +52,7 @@ let next: string;
 let replaced: boolean;
 const refresh = vi.fn();
 const restart = vi.fn();
+const beforeRestart = vi.fn(async () => true);
 const eligible = vi.fn(() => true);
 const version = "1.2.3";
 const bytes = Buffer.from("stand-in");
@@ -68,6 +69,7 @@ const launch = async (path = old, appVersion = running, ready = true) => {
     version: appVersion,
     feed,
     restart,
+    beforeRestart,
     eligible,
     image: path ? linuxImage(path, process.getuid!()) : undefined,
   });
@@ -151,6 +153,19 @@ test.each([true, false])(
     expect(last.updates.snapshot().result).toBe("current");
   },
 );
+
+test("declining the update restart keeps the old image and offers the update again", async () => {
+  const { updates } = await start();
+  beforeRestart.mockResolvedValueOnce(false);
+  await updates.download(version, 1);
+  expect(restart).not.toHaveBeenCalled();
+  expect(readFileSync(old, "utf8")).toBe("previous");
+  expect(existsSync(next)).toBe(false);
+  expect(store.read().attempt).toBeUndefined();
+  expect(updates.snapshot().kind).toBe("available");
+  await updates.download(version, updates.snapshot().offerId);
+  expect(restart).toHaveBeenCalledOnce();
+});
 
 test("turning off cancels the coalesced automatic check even if its reply arrives late", async () => {
   let finish!: () => void;

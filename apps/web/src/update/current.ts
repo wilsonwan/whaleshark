@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Activity, DesktopUpdate, UpdateState } from "./desktop";
 
+let restarting = false;
 let desktop: DesktopUpdate | undefined;
 let current: UpdateState | undefined;
 const listeners = new Set<() => void>();
@@ -30,7 +31,12 @@ export function observe(update?: DesktopUpdate) {
   };
 }
 
+export function setRestarting(value: boolean) {
+  restarting = value;
+}
+
 export function begin(kind: Activity) {
+  if (restarting && kind === "dictation") return;
   if (!counts[kind] && desktop && !desktop.busy(kind, true)) return;
   counts[kind]++;
   return () => {

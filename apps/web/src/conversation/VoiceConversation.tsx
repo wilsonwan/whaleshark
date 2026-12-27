@@ -433,6 +433,7 @@ function RunningConversation({
       return;
     }
     const finished = beginActivity("dictation");
+    if (!finished) return setActive(null);
     const started = startedIn?.id === id ? startedIn : null;
     const pending = started?.pending;
     startedIn = null;
@@ -481,7 +482,7 @@ function RunningConversation({
           if (startedIn?.pending === conversation) setActive(null);
         });
       } else conversation.end();
-      finished?.();
+      finished();
       setConversation(null);
       if (active === id) {
         if (note) keepEnded(note);

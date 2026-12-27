@@ -42,6 +42,14 @@ beforeEach(async () => {
   await import("./preload");
 });
 
+test("restart waits for the current page's answer", async () => {
+  const window = exposed.window!;
+  const off = window.onBeforeRestart!(async () => false) as () => void;
+  expect(await window.prepareRestart!(true)).toBe(false);
+  off();
+  expect(await window.prepareRestart!(true)).toBeUndefined();
+});
+
 test("a request from the page carries its options and its machine", async () => {
   expect(await exposed.server!.request!("ping", {}, { timeoutMs: 1 }, "local", 2, 4)).toBe(
     "answer",
