@@ -706,6 +706,39 @@ describe("per-machine word lists", () => {
     stop();
   });
 
+  test("word edits negotiate checked-word-edits again after reconnecting", async () => {
+    const { source, fake } = await subscribed();
+    const target = { id: entry.id, original: { term: entry.term, heardAs: entry.heardAs } };
+    const update = { ...target, heardAs: [] };
+    async function write(connection: number) {
+      const editing = source.updateTerm(update);
+      const deleting = source.removeTerm(target);
+      const sent = fake.requests.map(({ method, params }) => [method, params]);
+      fake.replyTo("dictation.updateTerm", { outcome: "result", connection, result: entry });
+      fake.replyTo("dictation.removeTerm", { outcome: "result", connection, result: {} });
+      await Promise.all([editing, deleting]);
+      return sent;
+    }
+    const before = await write(1);
+    fake.setState(connectedState(2, "0.0.0", ["dictation", "checked-word-edits"]));
+    fake.replyTo("dictation.subscribe", {
+      outcome: "result",
+      connection: 2,
+      result: machineState(),
+    });
+    await flush();
+    const after = await write(2);
+    source.close();
+    expect(before).toStrictEqual([
+      ["dictation.updateTerm", { id: entry.id, heardAs: [] }],
+      ["dictation.removeTerm", { id: entry.id }],
+    ]);
+    expect(after).toStrictEqual([
+      ["dictation.updateTerm", update],
+      ["dictation.removeTerm", target],
+    ]);
+  });
+
   test("writes send the specified fields and return the server result or failure", async () => {
     const { source, fake } = await subscribed();
     const add = { term: entry.term, heardAs: entry.heardAs, project };

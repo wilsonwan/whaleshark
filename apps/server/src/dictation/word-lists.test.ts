@@ -132,6 +132,27 @@ test("spellings outside a word window are stored but cannot match", () => {
   expect(vocabulary(entries).correct("C++ .net R&D")).toBe("C++ .net R&D");
 });
 
+test.each([null, "p"])("a stale edit or deletion keeps the first spelling in %s", (list) => {
+  const { connect, db } = setup();
+  project(db);
+  const phone = connect();
+  const desktop = connect();
+  const original = { term: "Minke", heardAs: ["min key"] };
+  const { id } = wordListTermSchema.parse(
+    phone.call("dictation.addTerm", { project: list, ...original }).result,
+  );
+  const read = () => desktop.call("dictation.wordList", { project: list }).result;
+  expect(read()).toMatchObject({ terms: [original] });
+  const heardAs = [...original.heardAs, "mink"];
+  const saved = phone.call("dictation.updateTerm", { id, original, heardAs }).result;
+  expect(saved).toMatchObject({ id, heardAs });
+  const stale = { id, original, heardAs: [...original.heardAs, "min tea"] };
+  expect(desktop.call("dictation.updateTerm", stale).error?.code).toBe("conflict");
+  expect(desktop.call("dictation.removeTerm", { id, original }).error?.code).toBe("conflict");
+  expect(read()).toMatchObject({ terms: [saved] });
+  expect(desktop.events("dictation.wordListChanged")).toHaveLength(1);
+});
+
 test("readers follow just their lists until close and writes never log spellings", () => {
   const { connect, db, clock, logs } = setup();
   project(db);

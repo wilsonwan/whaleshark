@@ -27,6 +27,9 @@ If you change the same setting on two devices, the later change counts. You can 
 without a connection. They go out the next time the app connects.
 Lists are joined: a word you add on one device and a word you add on another are both there.
 
+If a dictation word changes while you have it open, the server asks you to reopen it before
+you save or delete it. Copy any edits you want to keep before you close it.
+
 The first time you dictate after another device changed where your speech goes, the line over the
 message box says where it goes now.
 

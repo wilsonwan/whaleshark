@@ -978,6 +978,57 @@ describe("Word list page", () => {
     },
   );
 
+  test.each([null, "p"])("a rename in %s keeps the spelling draft open", async (project) => {
+    const dictation = mock();
+    const original = { project, term: "Mars", heardAs: ["marks"] };
+    const added = await dictation.addTerm(original);
+    if (!added.ok) throw new Error(added.failure.message);
+    const { id } = added.value;
+    const { user } = await page(dictation);
+    if (project) {
+      await user.click(select());
+      await user.click(await screen.findByRole("option", { name: "Example" }));
+    }
+    await user.click(await screen.findByRole("button", { name: "Edit Mars" }));
+    change("Heard as", "marsh");
+    await act(async () => {
+      if (project) await dictation.updateTerm({ id, term: "Venus" });
+      else {
+        await dictation.removeTerm({ id });
+        await dictation.addTerm({ ...original, term: "Venus" });
+      }
+    });
+    expect(input("Heard as").value).toBe("marsh");
+    expect(screen.getByText(/This word changed/)).toBeTruthy();
+    expect(button("Save").hasAttribute("disabled")).toBe(true);
+    await user.click(button("Cancel"));
+    expect(button("Edit Venus")).toBeTruthy();
+  });
+
+  test("a newer spelling prevents saving or deleting an open word", async () => {
+    const { user, dictation } = await page();
+    await user.click(await screen.findByRole("button", { name: "Edit Whaleshark" }));
+    change("Heard as", "whale sharp");
+    await act(async () => {
+      await dictation.addHeardAs({ project: null, term: "Whaleshark", heardAs: "whale park" });
+    });
+    await user.click(button("Save"));
+    expect(await screen.findByText(/This word changed/)).toBeTruthy();
+    expect(input("Heard as").value).toBe("whale sharp");
+    await user.click(button("Cancel"));
+    await user.click(button("Edit Whaleshark"));
+    expect(screen.queryByText(/This word changed/)).toBeNull();
+    expect(screen.getByDisplayValue("whale park")).toBeTruthy();
+    change("Word", "Whale");
+    await user.click(button("Save"));
+    await user.click(await screen.findByRole("button", { name: "Delete Whale" }));
+    await act(async () => {
+      await dictation.addHeardAs({ project: null, term: "Whale", heardAs: "whale dark" });
+    });
+    await user.click(button("Delete"));
+    expect(await screen.findByText(/This word changed/)).toBeTruthy();
+  });
+
   test("choose a project, add, filter, edit and confirm deletion", async () => {
     const { user, dictation } = await page();
     expect(await screen.findByPlaceholderText("Search 12 words")).toBeTruthy();

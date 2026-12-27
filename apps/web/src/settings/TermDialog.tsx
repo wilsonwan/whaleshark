@@ -17,7 +17,7 @@ import { Revealed } from "../ui/Revealed";
 
 export type TermAction = { opener: HTMLElement } & (
   | { kind: "add" }
-  | { kind: "edit" | "delete"; entry: WordListTerm }
+  | { kind: "edit" | "delete"; entry: WordListTerm; stale?: boolean }
 );
 export const fullList = "This list is full. It holds 500 words.";
 export const updateServer = "The server is too old for word lists.";
@@ -177,17 +177,22 @@ export function TermDialog({
   async function save() {
     setSubmitted(true);
     if (!parsed.success || !begin()) return;
+    const original = entry && { term: entry.term, heardAs: entry.heardAs };
     const outcome =
       action.kind === "delete"
-        ? await source.removeTerm({ id: action.entry.id })
+        ? await source.removeTerm({ id: action.entry.id, original })
         : action.kind === "edit"
-          ? await source.updateTerm({ id: action.entry.id, ...parsed.data })
+          ? await source.updateTerm({ id: action.entry.id, original, ...parsed.data })
           : await source.addTerm({ project, ...parsed.data });
     finish(project, outcome.ok ? undefined : outcome.failure);
     if (outcome.ok) close();
     else if (outcome.failure.code === errorCode.notFound) refresh();
   }
   const deleting = action.kind === "delete";
+  const stale = action.kind === "edit" && action.stale;
+  const message = stale
+    ? "This word changed or was removed. Copy your edits before closing."
+    : failure;
   return (
     <Dialog
       open
@@ -201,7 +206,9 @@ export function TermDialog({
         )
       }
       onOpenChange={(open) => {
-        if (!open) close();
+        if (open) return;
+        if (failure) finish(project);
+        close();
       }}
       finalFocus={() =>
         action.opener.isConnected ? action.opener : document.getElementById(selectId)
@@ -211,7 +218,7 @@ export function TermDialog({
           <DialogClose>
             <Button>Cancel</Button>
           </DialogClose>
-          <Button variant="primary" disabled={pending} onClick={() => void save()}>
+          <Button variant="primary" disabled={pending || stale} onClick={() => void save()}>
             {deleting ? "Delete" : "Save"}
           </Button>
         </>
@@ -247,9 +254,9 @@ export function TermDialog({
           </Button>
         </>
       )}
-      {failure && (
+      {message && (
         <p role="alert" className="text-error wrap-anywhere">
-          <Revealed text={failure} />
+          <Revealed text={message} />
         </p>
       )}
     </Dialog>

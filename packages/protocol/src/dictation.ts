@@ -264,6 +264,18 @@ const distinct = ({ term, heardAs }: { term?: string; heardAs?: string[] }) =>
   !heardAs?.some((value) => value.toLowerCase() === term?.toLowerCase());
 const distinctMessage = "a heard spelling must differ from its term";
 export const wordListEntrySchema = z.object(termFields).refine(distinct, distinctMessage);
+type WordListEntry = z.output<typeof wordListEntrySchema>;
+
+export function sameWordListEntry(a: WordListEntry, b: WordListEntry) {
+  return (
+    a.term === b.term &&
+    a.heardAs.length === b.heardAs.length &&
+    a.heardAs.every((value, i) => value === b.heardAs[i])
+  );
+}
+
+const wordTarget = z.object({ id: entityIdSchema, original: wordListEntrySchema.optional() });
+
 export const wordListTermSchema = z
   .object({
     id: entityIdSchema,
@@ -287,9 +299,8 @@ export const wordListMethods = {
     result: wordListTermSchema,
   },
   "dictation.updateTerm": {
-    params: z
-      .object({
-        id: entityIdSchema,
+    params: wordTarget
+      .extend({
         term: spelling.optional(),
         heardAs: termFields.heardAs.optional(),
       })
@@ -301,7 +312,7 @@ export const wordListMethods = {
     result: wordListTermSchema,
   },
   "dictation.removeTerm": {
-    params: z.object({ id: entityIdSchema }),
+    params: wordTarget,
     result: z.object({}),
   },
   "dictation.addHeardAs": {

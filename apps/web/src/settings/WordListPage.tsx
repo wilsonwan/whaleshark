@@ -112,7 +112,7 @@ function Terms({
   const source = useDictationSource();
   const list = useMemo(() => source.wordList(project), [source, project]);
   const result = useSyncExternalStore(list.subscribe, list.snapshot, list.snapshot);
-  const { failure, finish } = useTermWrite(project);
+  const { pending, failure, finish } = useTermWrite(project);
   const [filter, setFilter] = useState("");
 
   const terms = result?.ok ? result.value.terms : undefined;
@@ -123,14 +123,14 @@ function Terms({
     return terms?.filter(({ id }) => counts.get(id) === 1) ?? [];
   }, [terms]);
   useLayoutEffect(() => {
-    if (
-      terms &&
-      action &&
-      action.kind !== "add" &&
-      !editable.some(({ id, term }) => id === action.entry.id && term === action.entry.term)
-    )
-      setAction(null);
-  }, [action, editable, terms, setAction]);
+    if (!terms || !action || action.kind === "add") return;
+    const current = editable.find(({ id }) => id === action.entry.id);
+    if (!current && terms.some(({ id }) => id === action.entry.id)) setAction(null);
+    else if (current?.term !== action.entry.term) {
+      if (action.kind === "delete") setAction(null);
+      else if (!pending && !action.stale) setAction({ ...action, stale: true });
+    }
+  }, [action, editable, terms, setAction, pending]);
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 px-3.5 pb-1.5">
