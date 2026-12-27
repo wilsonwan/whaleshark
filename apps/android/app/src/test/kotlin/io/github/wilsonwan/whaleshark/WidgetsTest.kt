@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.TextView
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedUsage
 import java.io.File
 import java.time.Duration
 import java.time.LocalDateTime
@@ -15,7 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -423,6 +426,35 @@ class WidgetViewsTest {
     }
 
     @Test
+    fun aLegacyBalanceDoesNotShowThePhoneTime() {
+        val legacy = Known(listOf(WidgetLimit("pi", "Pi", 40.0, null)), 1, true).stale()
+        val drawing = WidgetDrawing(app, 5)
+        assertEquals("Last known", text(drawing.all(legacy).apply(app, null), R.id.widget_when))
+        assertEquals(
+            "40% left",
+            text(drawing.tightest(legacy).apply(app, null), R.id.widget_percent),
+        )
+    }
+
+    @Test
+    fun excludingEveryBalanceLeavesNoReading() {
+        val limits = Known(listOf(WidgetLimit("pi", "Pi", 40.0, null)), 1, true)
+        val choice = WidgetChoice(withoutAgents = setOf("pi"))
+        val view = WidgetDrawing(app, 5).limits(limits, choice).apply(app, null)
+        assertEquals("Unavailable", text(view, R.id.widget_percent))
+    }
+
+    @Test
+    fun limitsWithoutAReadingAreUnavailable() {
+        val drawing = WidgetDrawing(app, 5)
+        assertEquals("Unavailable", text(drawing.all(Known()).apply(app, null), R.id.widget_when))
+        assertEquals(
+            "Unavailable",
+            text(drawing.tightest(Known()).apply(app, null), R.id.widget_percent),
+        )
+    }
+
+    @Test
     fun aSmallUsageWidgetShowsTheLimitWithTheLeastLeft() {
         fun small(vararg limits: WidgetLimit) =
             WidgetDrawing(app, 5).tightest(Known(limits.toList(), 1, true)).apply(app, null)
@@ -434,7 +466,7 @@ class WidgetViewsTest {
             )
         assertEquals("42% left", text(view, R.id.widget_percent))
         assertEquals("Claude Code · 5h", text(view, R.id.widget_name))
-        assertEquals("No limits reported", text(small(), R.id.widget_percent))
+        assertEquals("Unavailable", text(small(), R.id.widget_percent))
         assertEquals(
             "Not reported",
             text(small(WidgetLimit("pi", "Pi", null, null)), R.id.widget_percent),
@@ -445,6 +477,271 @@ class WidgetViewsTest {
 class WidgetFeedTest : ShellFixture() {
     private val store
         get() = WidgetStore(File(app.noBackupFilesDir, "widgets"))
+
+    private fun assertStale(before: Known<WidgetLimit>, after: Known<WidgetLimit>) {
+        assertFalse(after.live)
+        assertEquals(before.at, after.at)
+        assertEquals(before.items.map { it.copy(current = false) }, after.items)
+    }
+
+    private fun FakeMachine.balance(agent: String, state: String, at: Long) {
+        val entry =
+            usage.agentLimits(agent, "plus", usage.window("five", "5h", 18_000_000, 40.0, null))
+        usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    JsonObject(
+                        entry +
+                            mapOf("state" to JsonPrimitive(state), "readAt" to JsonPrimitive(at))
+                    )
+                )
+            }
+        }
+    }
+
+    private fun TestScope.awaitLimits(ready: (Known<WidgetLimit>) -> Boolean) =
+        compose.waitUntil(10000) {
+            testScheduler.runCurrent()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            ready(store.read().limits)
+        }
+
+    private suspend fun TestScope.twoBalances(): Pair<FakeMachine, FakeMachine> {
+        shadowOf(AppWidgetManager.getInstance(app))
+            .createWidget(LimitsWidget::class.java, R.layout.widget_limits)
+        val pair = twoConnected()
+        awaitLimits { it.items.size == 2 && it.live }
+        return pair
+    }
+
+    private suspend fun TestScope.twoConnected(): Pair<FakeMachine, FakeMachine> {
+        val first =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        first.balance("codex", "ok", ScriptedUsage.CLOCK_START)
+        openList(first)
+        val machine = app.shell.machines.value!!.single()
+        val second = FakeMachine(backgroundScope, emptyList())
+        second.balance("claudecode", "ok", ScriptedUsage.CLOCK_START - 3_600_000)
+        second.connect()
+        supply(second)
+        val sessions = app.sessions!!(machine.connection!!, MutableStateFlow(null))
+        app.shell.machines.value =
+            listOf(
+                machine,
+                machine.copy(entry = machine.entry.copy(id = "two"), sessions = sessions),
+            )
+        return first to second
+    }
+
+    private fun FakeMachine.failBalance(agent: String) {
+        val entry = usage.agentLimits(agent, "plus")
+        usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    JsonObject(
+                        entry +
+                            mapOf(
+                                "state" to JsonPrimitive("failed"),
+                                "limits" to JsonNull,
+                                "readAt" to JsonNull,
+                            )
+                    )
+                )
+            }
+        }
+    }
+
+    @Test
+    fun theNewestStaleReadingKeepsAllItsWindows() = runTest {
+        val (first, second) = twoBalances()
+        first.balance("codex", "ok", ScriptedUsage.CLOCK_START - 1000)
+        second.usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    second.usage.agentLimits(
+                        "codex",
+                        "plus",
+                        second.usage.window("five", "5h", 18_000_000, 40.0, null),
+                        second.usage.window("week", "Weekly", 604_800_000, 10.0, null),
+                    )
+                )
+            }
+        }
+        app.widgets.wanted()
+        awaitLimits { it.items.size == 2 && it.items.all { row -> row.machine == "two" } }
+        val before = store.read().limits
+        first.balance("codex", "failed", ScriptedUsage.CLOCK_START - 1000)
+        second.failBalance("codex")
+        app.widgets.wanted()
+        awaitLimits { !it.live }
+        assertStale(before, store.read().limits)
+        first.balance("codex", "failed", ScriptedUsage.CLOCK_START + 1000)
+        app.widgets.wanted()
+        awaitLimits { it.at == ScriptedUsage.CLOCK_START + 1000 }
+        assertEquals("m", store.read().limits.items.single().machine)
+    }
+
+    @Test
+    fun aFreshReadingReplacesTheSameAccountOnAnotherComputer() = runTest {
+        val (_, second) = twoBalances()
+        second.balance("codex", "ok", ScriptedUsage.CLOCK_START + 1000)
+        app.widgets.wanted()
+        awaitLimits { it.items.singleOrNull()?.machine == "two" }
+        second.failBalance("codex")
+        app.widgets.wanted()
+        awaitLimits { it.items.any { row -> row.machine == "m" } }
+        val limits = store.read().limits
+        assertEquals(listOf("m"), limits.items.map { it.machine })
+        assertTrue(limits.live)
+        assertEquals(ScriptedUsage.CLOCK_START, limits.at)
+    }
+
+    @Test
+    fun aProviderWithoutCachedLimitsKeepsItsBalance() = runTest {
+        val (_, second) = twoBalances()
+        val before = store.read().limits
+        second.failBalance("claudecode")
+        app.widgets.wanted()
+        awaitLimits { it != before }
+        val after = store.read().limits
+        assertFalse(after.live)
+        assertEquals(before.at, after.at)
+        assertEquals(
+            before.items.map { it.copy(current = it.agent == "codex") }.toSet(),
+            after.items.toSet(),
+        )
+    }
+
+    @Test
+    fun anEmptyAnswerClearsTheReading() = runTest {
+        shadowOf(AppWidgetManager.getInstance(app))
+            .createWidget(LimitsWidget::class.java, R.layout.widget_limits)
+        val fake = openList()
+        awaitLimits { it.items.isNotEmpty() }
+        fake.usage.limits = buildJsonObject { putJsonArray("agents") {} }
+        app.widgets.wanted()
+        awaitLimits { it.items.isEmpty() }
+        assertEquals(Known<WidgetLimit>(), store.read().limits)
+    }
+
+    @Test
+    fun forgettingTheLastComputerClearsLegacyBalances() = runTest {
+        val fake = openList()
+        awaitLimits { store.read().sessions.live }
+        fake.drop()
+        awaitLimits { !store.read().sessions.live }
+        val legacy = Known(listOf(WidgetLimit("pi", "Pi", 40.0, null)), 1, false)
+        assertTrue(store.write(store.read().copy(limits = legacy)))
+        app.shell.machines.value = emptyList()
+        awaitLimits {
+            store.read().sessions.items.isEmpty() && app.widgets.state.value?.limits == it
+        }
+        assertEquals(Known<WidgetLimit>(), store.read().limits)
+    }
+
+    @Test
+    fun anOlderComputerDoesNotBlockBalances() = runTest {
+        val (_, second) = twoBalances()
+        val before = store.read().limits
+        second.usage.supported = false
+        app.widgets.wanted()
+        awaitLimits { it != before }
+        val limits = store.read().limits
+        assertEquals(listOf("codex"), limits.items.map { it.agent })
+        assertTrue(limits.live)
+        assertEquals(ScriptedUsage.CLOCK_START, limits.at)
+    }
+
+    @Test
+    fun aDisconnectedComputerKeepsBalancesUntilForgotten() = runTest {
+        val (_, second) = twoBalances()
+        val before = store.read().limits
+        second.drop()
+        awaitLimits { it != before }
+        assertStale(before, store.read().limits)
+        app.shell.machines.value = app.shell.machines.value!!.take(1)
+        awaitLimits { it.live && it.items.size == 1 }
+        assertEquals("codex", store.read().limits.items.single().agent)
+    }
+
+    @Test
+    fun aPartialFirstReadShowsTheAvailableBalanceAsStale() = runTest {
+        val (first, second) = twoConnected()
+        awaitLimits { store.read().sessions.live }
+        assertTrue(first.params("usage.limits").isEmpty())
+        second.sends("usage.limits") { ReplyError("failed", "Try later") }
+        shadowOf(AppWidgetManager.getInstance(app))
+            .createWidget(LimitsWidget::class.java, R.layout.widget_limits)
+        awaitLimits { it.items.isNotEmpty() || second.params("usage.limits").size > 1 }
+        val limits = store.read().limits
+        assertEquals(listOf("codex"), limits.items.map { it.agent })
+        assertEquals(ScriptedUsage.CLOCK_START, limits.at)
+        assertFalse(limits.live)
+        assertFalse(limits.items.single().current)
+    }
+
+    @Test
+    fun aFailedComputerKeepsBothBalances() = runTest {
+        val (_, second) = twoBalances()
+        val before = store.read().limits
+        second.failNext("usage.limits", "failed", "Try later")
+        app.widgets.wanted()
+        awaitLimits { it != before }
+        assertStale(before, store.read().limits)
+    }
+
+    @Test
+    fun anExcludedBalanceDoesNotDateTheWidget() = runTest {
+        val (_, second) = twoBalances()
+        second.balance("claudecode", "failed", ScriptedUsage.CLOCK_START - 3_600_000)
+        app.widgets.wanted()
+        awaitLimits { !it.live }
+        val drawing = WidgetDrawing(app, ScriptedUsage.CLOCK_START)
+        val choice = WidgetChoice(withoutAgents = setOf("claudecode"))
+        val view = drawing.limits(store.read().limits, choice).apply(app, null)
+        assertEquals(
+            drawing.stamp(ScriptedUsage.CLOCK_START),
+            view.findViewById<TextView>(R.id.widget_when).text.toString(),
+        )
+    }
+
+    @Test
+    fun failedAndUnfinishedReadsKeepTheLastBalanceTime() = runTest {
+        val manager = shadowOf(AppWidgetManager.getInstance(app))
+        manager.createWidget(LimitsWidget::class.java, R.layout.widget_limits)
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fun answer(state: String) = fake.balance("codex", state, ScriptedUsage.CLOCK_START)
+        answer("ok")
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        awaitTag("session-s1")
+        awaitLimits { it.live }
+        val first = store.read().limits
+        val asked = fake.params("usage.limits").size
+        answer("failed")
+        app.widgets.wanted()
+        awaitLimits { fake.params("usage.limits").size > asked && it != first }
+        val failed = store.read().limits
+        val drawing = WidgetDrawing(app, first.at)
+        val small = drawing.tightest(failed).apply(app, null)
+        val large = drawing.all(failed).apply(app, null)
+        assertEquals(ScriptedUsage.CLOCK_START, first.at)
+        assertStale(first, failed)
+        assertEquals("Stale", small.findViewById<TextView>(R.id.widget_when).text.toString())
+        assertEquals(
+            "Last known ${drawing.stamp(first.at)}",
+            large.findViewById<TextView>(R.id.widget_when).text.toString(),
+        )
+        val count = fake.params("usage.limits").size
+        answer("waiting")
+        app.widgets.wanted()
+        awaitLimits { fake.params("usage.limits").size > count }
+        answer("ok")
+        awaitLimits { it.live }
+        assertEquals(first, store.read().limits)
+    }
 
     @Test
     fun aWidgetPlacedAfterTheAppWasOpenShowsWhatItLastKnew() = runTest {
@@ -571,20 +868,27 @@ class WidgetFeedTest : ShellFixture() {
         val state = store.read()
         assertEquals(listOf(NoticeDestination("m", "s1")), state.sessions.items.map { it.target })
         assertEquals(
-            listOf(WidgetLimit("claudecode", "Claude Code · 5h", 60.0, null)),
+            listOf(
+                WidgetLimit(
+                    "claudecode",
+                    "Claude Code · 5h",
+                    60.0,
+                    null,
+                    ScriptedUsage.CLOCK_START,
+                    true,
+                    "m",
+                    "a".repeat(64),
+                )
+            ),
             state.limits.items,
         )
         fake.failNext("usage.limits", "failed", "Try later")
-        val asked = fake.params("usage.limits").size
         app.widgets.wanted()
         compose.waitUntil(10000) {
             testScheduler.runCurrent()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-            fake.params("usage.limits").size > asked
+            !store.read().limits.live
         }
-        testScheduler.runCurrent()
-        compose.waitForIdle()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-        assertEquals(state.limits, store.read().limits)
+        assertStale(state.limits, store.read().limits)
     }
 }

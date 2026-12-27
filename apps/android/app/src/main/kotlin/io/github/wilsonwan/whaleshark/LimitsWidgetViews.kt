@@ -38,7 +38,7 @@ private fun RemoteViews.show(limit: WidgetLimit, drawing: WidgetDrawing) =
 
 /** The usage widget: every chosen limit, or in a small one the limit with the least left. */
 internal fun WidgetDrawing.limits(known: Known<WidgetLimit>, choice: WidgetChoice): RemoteViews {
-    val chosen = known.copy(items = known.items.filter { it.agent !in choice.withoutAgents })
+    val chosen = known.filterLimits { it.agent !in choice.withoutAgents }
     return RemoteViews(mapOf(smallSize to tightest(chosen), fullSize to all(chosen)))
 }
 
@@ -52,19 +52,14 @@ internal fun WidgetDrawing.tightest(known: Known<WidgetLimit>): RemoteViews {
     if (limit == null) {
         views.setTextViewText(R.id.widget_name, context.getString(R.string.widget_limits))
         views.color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
-        views.setTextViewText(
-            R.id.widget_percent,
-            context.getString(
-                if (known.at == 0L) R.string.widget_waiting else R.string.widget_no_limits
-            ),
-        )
+        views.setTextViewText(R.id.widget_percent, context.getString(R.string.widget_unavailable))
         views.color(R.id.widget_percent, "setTextColor", ColorTokens.textMuted)
         views.setViewVisibility(R.id.widget_bar, View.GONE)
         views.setTextViewText(R.id.widget_when, "")
         return views
     }
     views.show(limit, this)
-    views.setTextViewText(R.id.widget_when, stamp(known.at))
+    views.setTextViewText(R.id.widget_when, if (known.live) stamp(known.at) else "Stale")
     views.color(R.id.widget_when, "setTextColor", ColorTokens.textMuted)
     return views
 }
@@ -76,6 +71,8 @@ internal fun WidgetDrawing.all(known: Known<WidgetLimit>): RemoteViews {
             context.getString(R.string.widget_limits),
             known,
             R.string.widget_no_limits,
+            stale = "Last known",
+            waiting = R.string.widget_unavailable,
         )
     views.setOnClickPendingIntent(R.id.widget_header, open())
     val rows = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
