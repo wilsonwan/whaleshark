@@ -20,7 +20,7 @@ export {
   uploaded,
   readyFiles,
 } from "./drafts";
-export { writeUnsent } from "./unsent-store";
+export { readUnsent, writeUnsent } from "./unsent-store";
 export { mostSavedCharacters, savedPlaces } from "./draft-store";
 export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";

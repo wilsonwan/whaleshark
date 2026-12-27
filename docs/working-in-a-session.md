@@ -61,6 +61,9 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
 - Press **Voice conversation**, at the end of an empty message box, to talk and hear the answers. In a
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
+- If the connection drops while you send a spoken message, the conversation ends. When you
+  reconnect, Whaleshark checks or retries the message. If the server refuses it, your words
+  go back in the message box.
 
 ## Read a long answer
 
