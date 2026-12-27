@@ -267,6 +267,17 @@ describe("the context figure", () => {
     expect(changes.map((change) => change.context?.used)).toEqual([5000, 6000]);
   });
 
+  test("a missing conversation discards a pending figure", async () => {
+    const { running, report, directory, clock, db } = setup();
+    const id = await running();
+    report({ type: "reference", reference: "ref-one" });
+    report(figure(42_000));
+    report({ type: "conversation-gone" });
+    expect(directory.get("session", id)?.data.context).toBeNull();
+    clock.advance(contextIntervalMs);
+    expect(storedContext(db, id)).toEqual({ context_used: null, context_limit: null });
+  });
+
   test("a figure reported at a turn's end is committed with the settling", async () => {
     const { running, report, directory, clock, db } = setup();
     const id = await running();

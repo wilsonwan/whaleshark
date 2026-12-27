@@ -33,6 +33,7 @@ import {
 } from "./codex-stand-in-scripts.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
 import { firstTools } from "./tools/first-tools.ts";
+import { conversationGoneText } from "./sessions.ts";
 import { maxRawLogBytes } from "./raw-log.ts";
 import {
   addProject,
@@ -405,6 +406,25 @@ describe("a turn", () => {
       (fields: Map<string, string>) => fields.get("request") === "thread/start",
     );
     expect(new Set(agentPids(server, session)).size).toBe(2);
+  });
+
+  test("a missing thread clears its context across restarts", async () => {
+    const { client, session } = await shared.open();
+    expect(await turn(client, session, "usage")).toBe("done");
+    expect((await entityData(client, "session", session)).context).toMatchObject({ used: 50 });
+    await shared.stop();
+    rmSync(join(standInFolder(), "threads", storedReference(session) as string));
+
+    const resumed = (await shared.connected()).client;
+    expect(await turn(resumed, session, "env")).toBe("error");
+    expect(known(await timeline(resumed, session)).at(-1)).toMatchObject({
+      error: conversationGoneText,
+    });
+    expect((await entityData(resumed, "session", session)).context).toBeNull();
+
+    const again = await shared.restart();
+    expect((await entityData(again, "session", session)).context).toBeNull();
+    expect((await environment(again, session)).get("request")).toBe("thread/start");
   });
 
   test("env: the session's folder, app-server --listen stdio:// only, full access asked for, and no cwd named, on start and on resume", async () => {
