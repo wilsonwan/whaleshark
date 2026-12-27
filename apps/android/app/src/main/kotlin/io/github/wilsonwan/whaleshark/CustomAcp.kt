@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
@@ -162,6 +163,7 @@ private fun Review(
     update: Boolean,
     back: () -> Unit,
     pending: Boolean = false,
+    needsSecrets: Boolean = false,
     confirm: () -> Unit,
 ) {
     val action = if (update) "Update" else "Add"
@@ -186,13 +188,15 @@ private fun Review(
             defaults?.forEach { (key, value) ->
                 Text("$key=${display(value)}", fontFamily = FontFamily.Monospace)
             }
-            Action(
-                if (pending) "Adding…" else action,
-                "acp-confirm",
-                enabled = !pending,
-                look = Look.FILLED,
-                onClick = confirm,
-            )
+            if (needsSecrets) Action("Enter secrets again", "acp-reenter", onClick = back)
+            else
+                Action(
+                    if (pending) "Adding…" else action,
+                    "acp-confirm",
+                    enabled = !pending,
+                    look = Look.FILLED,
+                    onClick = confirm,
+                )
         }
     }
 }
@@ -230,7 +234,7 @@ internal fun Install(
 
 @Composable
 internal fun AddAgent(computers: List<AgentComputer>, close: () -> Unit) {
-    var selected by remember { mutableStateOf(computers.first().machine.entry.id) }
+    var selected by retain { mutableStateOf(computers.first().machine.entry.id) }
     val computer = computers.find { it.machine.entry.id == selected } ?: computers.first()
     val sessions = computer.sessions
     val changes = sessions.acp
@@ -238,7 +242,7 @@ internal fun AddAgent(computers: List<AgentComputer>, close: () -> Unit) {
     key(sessions, connection) {
         val installed =
             computer.listed.orEmpty().filter { it.acp != null }.map { it.id to it.version }
-        var own by remember { mutableStateOf(false) }
+        var own by retain(sessions, connection) { mutableStateOf(false) }
         val registry = if (!own && changes.busy) null else registry(connection, sessions, installed)
         var search by remember { mutableStateOf("") }
         var choice by remember { mutableStateOf<AcpEntry?>(null) }
@@ -405,7 +409,7 @@ internal fun AcpActions(
         }
 }
 
-private class Variable(val field: SecretField) {
+private class Variable {
     var name by mutableStateOf("")
 }
 
@@ -413,16 +417,23 @@ private class Variable(val field: SecretField) {
 private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> Unit) {
     ProtectPrivateInput()
     val activity = checkNotNull(LocalActivity.current)
-    val variables = remember { mutableStateListOf<Variable>() }
-    DisposableEffect(variables) { onDispose { variables.forEach { it.field.discard() } } }
-    var name by remember { mutableStateOf("") }
-    var command by remember { mutableStateOf("") }
-    var arguments by remember { mutableStateOf("") }
+    val variables = retain { mutableStateListOf<Variable>() }
+    val restored = remember { variables.toSet() }
+    val fields = variables.associateWith { variable ->
+        key(variable) {
+            val field = remember { SecretField(activity) }
+            DisposableEffect(field) { onDispose { field.discard() } }
+            field
+        }
+    }
+    var name by retain { mutableStateOf("") }
+    var command by retain { mutableStateOf("") }
+    var arguments by retain { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var serverError by remember { mutableStateOf<String?>(null) }
-    var reviewing by remember { mutableStateOf(false) }
+    var reviewing by retain { mutableStateOf(false) }
     val changes = computer.sessions.acp
-    var submitted by remember { mutableStateOf(false) }
+    var submitted by retain { mutableStateOf(false) }
     if (submitted && !changes.busy) {
         LaunchedEffect(Unit) {
             if (changes.failure) {
@@ -444,13 +455,16 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             false,
             { if (submitted) close() else reviewing = false },
             pending = submitted,
+            needsSecrets = !submitted && fields.values.any { !it.valid },
         ) {
             val call =
                 addAcp(
                     name.trim(),
                     command.trim(),
                     args,
-                    variables.associate { it.name to it.field.text.toString() },
+                    fields.entries.associate { (variable, field) ->
+                        variable.name to field.text.toString()
+                    },
                 )
             submitted = true
             changes.change(
@@ -503,26 +517,26 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
                         singleLine = true,
                     )
                     val color = MaterialTheme.colorScheme.onSurface.toArgb()
-                    val field = variable.field
+                    val field = fields.getValue(variable)
                     AndroidView(
                         factory = { field },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         update = {
                             it.setTextColor(color)
-                            it.hint = "Secret value"
+                            it.hint =
+                                if (variable in restored) "Enter secret again" else "Secret value"
                             it.contentDescription = "Secret value for ${variable.name}"
                         },
                     )
                     field.feedback?.let { MessageLine(it) }
                     Action("Remove variable", "acp-delete-$index") {
-                        field.discard()
                         variables.remove(variable)
                     }
                 }
             }
             if (variables.size < 32)
                 Action("Add variable", "acp-variable") {
-                    variables.add(Variable(SecretField(activity)))
+                    variables.add(Variable())
                 }
             error?.let { MessageLine(it) }
             Action(
@@ -539,8 +553,8 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
                         variables.any { !validEnvName(it.name) || it.name == "__proto__" } ||
                             variables.distinctBy { it.name }.size != variables.size ->
                             "Use a different name for each variable, with letters, numbers and underscores."
-                        variables.any {
-                            !it.field.valid || !validSecretValue(it.field.text.toString())
+                        fields.values.any {
+                            !it.valid || !validSecretValue(it.text.toString())
                         } -> "Enter at least four characters for each secret."
                         else -> null
                     }

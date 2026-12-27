@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
 
-class CustomAcpTest : ShellFixture() {
+class CustomAcpTest : ComputersFixture() {
     private val method = "agents.acp"
 
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
@@ -249,6 +249,70 @@ class CustomAcpTest : ShellFixture() {
             .assertIsDisplayed()
     }
 
+    @Test
+    fun customCommandSurvivesRecreation() = runTest {
+        val machines =
+            computers("laptop" to emptyList(), "office" to emptyList()) {
+                features += "custom-acp"
+                answers(method) { json("""{"entries":[],"cached":false}""") }
+            }
+        openSettings("agents")
+        settle()
+        press("add-agent")
+        press("acp-computer-office")
+        press("acp-own")
+        tag("acp-name").performTextInput("Orchid")
+        tag("acp-command").performScrollTo().performTextInput("orchid")
+        tag("acp-args").performScrollTo().performTextInput("--file\ntwo words")
+        press("acp-variable")
+        tag("acp-key-0").performScrollTo().performTextInput("TOKEN")
+        val original = secretField()
+        compose.runOnIdle { original.text.append("first-value") }
+        compose.activityRule.scenario.recreate()
+        settle()
+        compose.onNodeWithText("office").assertExists()
+        tag("acp-name").assertTextContains("Orchid")
+        tag("acp-command").assertTextContains("orchid")
+        tag("acp-args").assertTextContains("--file\ntwo words")
+        tag("acp-key-0").assertTextContains("TOKEN")
+        val field = secretField()
+        compose.runOnIdle {
+            assertTrue(original.text.isEmpty())
+            assertTrue(field.text.isEmpty())
+            field.text.append("abcd=123")
+        }
+        tag("acp-review").performScrollTo().performClick()
+        tag("acp-confirm").assertIsEnabled()
+        compose.activityRule.scenario.recreate()
+        settle()
+        compose.onNodeWithText("Add Orchid? It runs as you on office.").assertExists()
+        compose.onNodeWithText("""orchid --file "two words"""").assertExists()
+        compose.onNodeWithText("TOKEN").assertExists()
+        compose.runOnIdle { assertTrue(field.text.isEmpty()) }
+        tag("acp-confirm").assertDoesNotExist()
+        press("acp-reenter")
+        tag("acp-key-0").assertTextContains("TOKEN")
+        val restored = secretField()
+        compose.runOnIdle { assertTrue(restored.text.isEmpty()) }
+        compose.runOnIdle { restored.text.append("new-value") }
+        tag("acp-review").performScrollTo().performClick()
+        tag("acp-confirm").assertIsEnabled()
+        for (fake in machines.values) assertTrue(
+            fake.params(method).all { it["action"] == JsonPrimitive("registry") }
+        )
+    }
+
+    private fun secretField(): SecretField {
+        fun find(view: View): SecretField? =
+            when (view) {
+                is SecretField -> view
+                is ViewGroup ->
+                    (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+                else -> null
+            }
+        return compose.runOnIdle { checkNotNull(find(compose.activity.window.decorView)) }
+    }
+
     private fun TestScope.reviewCommand(fake: FakeMachine): SecretField {
         tap("add-agent")
         flush()
@@ -261,14 +325,7 @@ class CustomAcpTest : ShellFixture() {
         type("args", "--file\ntwo words")
         tap("acp-variable")
         type("key-0", "TOKEN")
-        fun find(view: View): SecretField? =
-            when (view) {
-                is SecretField -> view
-                is ViewGroup ->
-                    (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
-                else -> null
-            }
-        val field = compose.runOnIdle { checkNotNull(find(compose.activity.window.decorView)) }
+        val field = secretField()
         compose.runOnIdle {
             assertTrue(field.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0)
             assertFalse(field.isSaveEnabled)
