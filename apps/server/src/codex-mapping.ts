@@ -457,6 +457,8 @@ export class CodexMapping {
       return this.#sink.drop("an item from Codex that does not match its schema");
     }
     if (!this.#isCurrent(thread, turn, `item/${phase}`, params)) {
+      if (thread === this.#thread && item.type === "subAgentActivity" && item.kind === "completed")
+        return this.subagents.lateCompletion(item.agentThreadId, turn, id);
       if (item.type === "fileChange" && this.#sink.requests?.active(thread, turn)) {
         const edit = phase === "started" ? approvalEdit(readFileChanges(item, phase)) : undefined;
         this.#sink.requests.edit(id, edit, thread, phase === "started");
@@ -475,7 +477,7 @@ export class CodexMapping {
         this.#sink.receipt?.(client);
       return;
     }
-    if (type === "subAgentActivity") return this.subagents.activity(item);
+    if (type === "subAgentActivity") return this.subagents.activity(item, id);
     if (type === "contextCompaction") return this.#compact(key, phase);
     const reader = typeof type === "string" ? itemReaders.get(type) : undefined;
     if (typeof type !== "string" || reader === undefined) {

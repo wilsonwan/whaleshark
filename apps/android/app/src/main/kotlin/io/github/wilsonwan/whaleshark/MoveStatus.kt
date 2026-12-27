@@ -158,9 +158,12 @@ private fun MoveDraftsFrom(source: HomeSource, sources: List<HomeSource>) {
         val other = sources.find { it.computer == done.computer.computer } ?: continue
         val from = DraftKey(source.id, id)
         val to = DraftKey(other.id, done.session)
-        LaunchedEffect(from, to, drafts[from]) {
-            snapshotFlow { drafts.canEdit(from) && drafts.canEdit(to) }.first { it }
-            drafts.moveText(from, to)
+        LaunchedEffect(from, to) {
+            snapshotFlow { drafts[from] }
+                .collect {
+                    snapshotFlow { drafts.canMoveText(from, to) }.first { it }
+                    drafts.moveText(from, to)
+                }
         }
     }
 }

@@ -281,7 +281,19 @@ internal class ComposerState(
                     sent.attachmentProblem(machine.agents.agent(checkNotNull(connection), agent)) ==
                         null
             return connection != null &&
-                write(connection, Operation.SEND, ::eligible, sent, agent, action, away = away) {
+                write(
+                    connection,
+                    Operation.SEND,
+                    ::eligible,
+                    sent,
+                    agent,
+                    action,
+                    away = away,
+                    onSuccess = {
+                        if (draft !== sent && QUEUE_REVISIONS in connection.features)
+                            machine.drafts.advanceEditRevision(key, entry)
+                    },
+                ) {
                     editQueued(
                         id,
                         entry,
@@ -406,7 +418,11 @@ internal class ComposerState(
      * place.
      */
     fun edit(entry: String, draft: Draft, revision: Long? = null) {
-        if (!canEdit || !machine.drafts.beginEdit(key, entry, draft, revision = revision)) return
+        if (
+            !canEdit ||
+                !machine.drafts.beginEdit(key, entry, draft, original = draft, revision = revision)
+        )
+            return
         before = draft
         failure = null
         input.moveCaret(draft.text.length)

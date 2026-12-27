@@ -1,7 +1,7 @@
 import { hubMethods } from "@whaleshark/protocol";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { flush } from "../test/server";
-import { idOf, testHub, wayTo } from "../test/hub";
+import { idOf, memoryStorage, testHub, wayTo } from "../test/hub";
 
 const stamp = (at: number) => ({ at, count: 0, by: "another-device" });
 const memberIds = (state: { members?: { computer: string }[] }) =>
@@ -166,6 +166,104 @@ test("a removed computer stays away until the person adds it, also from the next
   await hub.join(desk!.id, true);
   expect(memberIds(lamp!.hub())).toEqual([shelf!.id, desk!.id]);
   expect(lamp!.hub().removed).toEqual([]);
+
+  await hub.choose(shelf!.id);
+  await flush();
+  expect(shelf!.hub().removed).toEqual([]);
+  expect(memberIds(shelf!.hub())).toContain(desk!.id);
+  expect(desk!.of("hub.join").at(-1)).toMatchObject({ hub: shelf!.id });
+
+  await hub.remove({ computer: desk!.id, name: "Desk" });
+  desk!.connect();
+  await flush();
+  expect(memberIds(shelf!.hub())).toEqual([lamp!.id]);
+});
+
+test("only adds back computers whose removal was reversed, even when they connect later", async () => {
+  const { hub, computers } = await chosen("Shelf", "Desk", "Lamp", "Book", "Clock");
+  const [shelf, desk, lamp, book, clock] = computers;
+  await hub.remove({ computer: desk!.id, name: "Desk" });
+  await hub.remove({ computer: book!.id, name: "Book" });
+  await hub.choose(clock!.id);
+  await flush();
+  await hub.choose(lamp!.id);
+  await flush();
+  await hub.join(desk!.id, true);
+  desk!.disconnect();
+  await hub.choose(clock!.id);
+  await flush();
+  await hub.choose(shelf!.id);
+  await flush();
+  desk!.connect();
+  await flush();
+  expect(memberIds(shelf!.hub())).toContain(desk!.id);
+  expect(memberIds(shelf!.hub())).not.toContain(book!.id);
+});
+
+test("confirming an offline hub does not undo an earlier removal", async () => {
+  const { computers, hub, quit, appWith } = await chosen("Shelf", "Desk", "Lamp");
+  const [shelf, desk, lamp] = computers;
+  await hub.remove({ computer: desk!.id, name: "Desk" });
+  await hub.choose(lamp!.id);
+  await flush();
+  quit();
+  lamp!.disconnect();
+  const other = appWith(memoryStorage());
+  await flush();
+  await other.hub.choose(lamp!.id);
+  await other.hub.choose(shelf!.id);
+  await flush();
+  expect(shelf!.hub().removed).toEqual([{ computer: desk!.id, name: "Desk" }]);
+  expect(memberIds(shelf!.hub())).not.toContain(desk!.id);
+
+  lamp!.connect();
+  await flush();
+  await other.hub.choose(lamp!.id);
+  await flush();
+  await other.hub.join(desk!.id, true);
+  await other.hub.choose(shelf!.id);
+  await flush();
+  expect(memberIds(shelf!.hub())).toContain(desk!.id);
+});
+
+test("a hub that never saw Desk cannot undo its removal", async () => {
+  const { computers, hub, quit, appWith } = await chosen("Shelf", "Desk", "Lamp");
+  const [shelf, desk, lamp] = computers;
+  await hub.remove({ computer: desk!.id, name: "Desk" });
+  quit();
+  shelf!.disconnect();
+  desk!.disconnect();
+  const other = appWith(memoryStorage());
+  await flush();
+  await other.hub.choose(lamp!.id);
+  shelf!.connect();
+  await flush();
+  expect(lamp!.hub().removed).toEqual([]);
+  expect(memberIds(lamp!.hub())).toEqual([shelf!.id]);
+  await other.hub.choose(shelf!.id);
+  await flush();
+  desk!.connect();
+  await flush();
+  expect(shelf!.hub().removed).toEqual([{ computer: desk!.id, name: "Desk" }]);
+  expect(memberIds(shelf!.hub())).not.toContain(desk!.id);
+});
+
+test("replacing an unconfirmed hub uses its live list", async () => {
+  const { computers, hub, quit, appWith } = await chosen("Shelf", "Desk", "Lamp", "Book");
+  const [shelf, desk, lamp, book] = computers;
+  await hub.remove({ computer: desk!.id, name: "Desk" });
+  await hub.choose(lamp!.id);
+  await flush();
+  await hub.join(desk!.id, true);
+  await hub.remove({ computer: book!.id, name: "Book" });
+  quit();
+  const other = appWith(memoryStorage());
+  await flush();
+  expect(other.hub.choice.state().used).toBeNull();
+  await other.hub.choose(shelf!.id);
+  await flush();
+  expect(memberIds(shelf!.hub())).toContain(desk!.id);
+  expect(shelf!.hub().removed).toEqual([{ computer: book!.id, name: "Book" }]);
 });
 
 test("names the computers that a hub was not taken off yet, until they are connected", async () => {

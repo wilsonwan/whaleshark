@@ -75,6 +75,7 @@ export interface FileInfo {
 
 export const goneAttachmentText =
   "The server no longer has this attachment. The message goes without it.";
+export const archivedText = "This session was archived, so the message was not sent.";
 export const hiddenKeyText = "A key in this message was not kept. Add it again before you send it.";
 
 const keptFullText = "You can keep up to 20 messages in this session.";
@@ -174,6 +175,7 @@ interface DraftState {
   uncertainRemoval?: true;
   taking: "edit" | "send" | null;
   chips: readonly Chip[];
+  returnedOnArchive?: true;
   failure: string | null;
   /** What became of the words in the box, where nothing failed. It goes with the next `failure`. */
   note?: string;
@@ -189,6 +191,7 @@ type SavedPart = Pick<
   | "chips"
   | "replaces"
   | "restored"
+  | "returnedOnArchive"
   | "uncertainRemoval"
 >;
 
@@ -213,6 +216,16 @@ function pendingPaste(text: string, id?: string): Chip {
   };
 }
 
+const uploadIds = new WeakMap<FileInfo, string>();
+
+function uploadId(chip: Chip) {
+  if (chip.paste || (chip.state !== "uploading" && chip.state !== "failed")) return;
+  if (chip.clip) return chip.clip.id;
+  const id = uploadIds.get(chip.file) ?? newKey();
+  uploadIds.set(chip.file, id);
+  return id;
+}
+
 function reopened(saved: SavedDraft | null): SavedPart {
   const {
     text = "",
@@ -233,8 +246,27 @@ function reopened(saved: SavedDraft | null): SavedPart {
       : { ...gone(file, paste), pasteId };
   });
   for (const row of saved?.pending ?? []) chips.push(pendingPaste(row.pasted, row.id));
+  for (const { id, ...file } of saved?.interrupted ?? []) {
+    uploadIds.set(file, id);
+    chips.push({
+      state: "failed",
+      file,
+      message: "Upload interrupted. Remove this attachment and add it again.",
+    });
+  }
   const uncertainRemoval = saved?.uncertainRemoval;
-  return { text, excerpts, issue, from, base, replaces, restored, chips, uncertainRemoval };
+  return {
+    text,
+    excerpts,
+    issue,
+    from,
+    base,
+    replaces,
+    restored,
+    chips,
+    uncertainRemoval,
+    returnedOnArchive: saved?.returnedOnArchive,
+  };
 }
 
 export const hasOriginal = (text: string, original: string) =>
@@ -253,8 +285,9 @@ function toSave(state: DraftState, project: string | undefined) {
         }
       : state,
   );
-  if (!state.kept.length) return body && { ...body, project };
-  return { text: "", ...body, project, kept: state.kept };
+  const returnedOnArchive = state.returnedOnArchive;
+  if (!state.kept.length && !returnedOnArchive) return body && { ...body, project };
+  return { text: "", ...body, project, returnedOnArchive, kept: state.kept };
 }
 
 function messageToSave(state: DraftState) {
@@ -277,7 +310,20 @@ function messageToSave(state: DraftState) {
       ? [{ id: chip.paste.id, pasted: chip.paste.text }]
       : [],
   );
-  if (!text && !excerpts.length && !files.length && !pending.length && !replaces) return null;
+  const interrupted = state.chips.flatMap((chip) => {
+    const id = uploadId(chip);
+    const { name, kind, size } = chip.file;
+    return id ? [{ id, name: hideKeys(name), kind, size }] : [];
+  });
+  if (
+    !text &&
+    !excerpts.length &&
+    !files.length &&
+    !pending.length &&
+    !interrupted.length &&
+    !replaces
+  )
+    return null;
   return {
     text,
     excerpts,
@@ -288,6 +334,7 @@ function messageToSave(state: DraftState) {
     restored: state.restored,
     uncertainRemoval: state.uncertainRemoval,
     ...(state.failure === hiddenKeyText && { hidden: true as const }),
+    ...(interrupted.length && { interrupted }),
     ...(pending.length && { pending }),
     ...(files.length && { files }),
   };
@@ -300,6 +347,8 @@ function bothTexts(mine: string, theirs: string) {
 }
 
 function chipKey(chip: Chip) {
+  const upload = uploadId(chip);
+  if (upload) return upload;
   if (!("id" in chip.file)) return chip.paste?.id ?? chip;
   return JSON.stringify([chip.file.id, chip.state === "ready" ? chip.file.restoredBy : undefined]);
 }
@@ -465,10 +514,21 @@ export class Draft {
     return written.raw !== undefined;
   }
 
-  #discardRemovedPastes(saved: SavedDraft | null) {
-    if (!this.#stored || !this.#state.chips.some((chip) => chip.paste)) return;
-    const pending = parseStored(this.#stored)?.pending ?? [];
+  #discardRemovedUploads(saved: SavedDraft | null) {
+    if (!this.#stored) return;
+    const previous = parseStored(this.#stored);
+    const pending = previous?.pending ?? [];
     const chips = this.#state.chips.filter((chip) => {
+      const upload = uploadId(chip);
+      if (
+        upload &&
+        previous?.interrupted?.some((row) => row.id === upload) &&
+        saved?.interrupted &&
+        !saved.interrupted.some((row) => row.id === upload)
+      ) {
+        if (chip.state === "uploading") chip.controller.abort();
+        return false;
+      }
       const id = chip.paste?.id;
       if (
         !id ||
@@ -481,13 +541,17 @@ export class Draft {
       return chip.state === "ready" || chip.state === "gone";
     });
     if (chips.length !== this.#state.chips.length) this.#state = { ...this.#state, chips };
+    return previous?.interrupted;
   }
 
   #join(saved: SavedDraft | null) {
-    this.#discardRemovedPastes(saved);
+    const known = this.#discardRemovedUploads(saved);
     this.#state = { ...this.#state, kept: saved?.kept ?? [] };
     if (!saved) return;
-    const theirs = reopened(saved);
+    const theirs = reopened({
+      ...saved,
+      interrupted: saved.interrupted?.filter((row) => !known?.some(({ id }) => id === row.id)),
+    });
     const mine = this.#state;
     const text = bothTexts(mine.text, theirs.text);
     this.#state = {
@@ -535,7 +599,7 @@ export class Draft {
     }
     if (!this.#changed({ raw, saved })) return;
     const before = this.#state;
-    this.#discardRemovedPastes(saved);
+    this.#discardRemovedUploads(saved);
     const mine = this.#state;
     if (hideKeys(mine.text) !== mine.text) {
       if (before !== mine) this.#notify(hadUnsent);
@@ -562,7 +626,8 @@ export class Draft {
       chips: [...theirs.chips.map((chip) => own.get(chipKey(chip)) ?? chip), ...kept],
       ...(saved?.hidden && { failure: hiddenKeyText }),
     };
-    this.#saved = JSON.stringify(toSave(this.#state, this.#project));
+    if (!saved?.interrupted && kept.some(uploadId)) this.#save("force");
+    else this.#saved = JSON.stringify(toSave(this.#state, this.#project));
     this.#revision = {};
     this.#notify(hadUnsent);
   }
@@ -618,6 +683,7 @@ export class Draft {
           }),
         insertion: undefined,
         uncertainRemoval: undefined,
+        returnedOnArchive: undefined,
         spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),
       }),
       ...(change.failure !== undefined && { note: undefined }),
@@ -727,7 +793,7 @@ export class Draft {
   }
 
   finish(chip: Chip, result: Exclude<Chip, { state: "uploading" }>) {
-    if (chip.paste) this.follow();
+    this.follow();
     if (!this.#state.chips.includes(chip)) {
       this.#uploadsTo?.finish(chip, result);
       return;
@@ -1012,8 +1078,8 @@ export function resetDrafts() {
 }
 
 export function moveDraft(from: Draft, to: Draft, project: string) {
-  const { text, excerpts, chips } = from.read();
-  if (!text && !excerpts.length && !chips.length) return;
+  const { text, excerpts, chips, returnedOnArchive } = from.read();
+  if (!text && !excerpts.length && !chips.length && !returnedOnArchive) return;
   const files = chips.filter((chip) => !chip.paste);
   const pasted = chips.flatMap((chip) => (chip.paste ? [chip.paste.text] : []));
   const current = to.read();
@@ -1027,6 +1093,7 @@ export function moveDraft(from: Draft, to: Draft, project: string) {
       chips: separate
         ? [...current.chips, ...pasted.map((value) => pendingPaste(value))]
         : current.chips,
+      returnedOnArchive: returnedOnArchive ?? current.returnedOnArchive,
       note: files.length
         ? (files.length === 1 ? files[0]!.file.name : files.length + " files") +
           " stayed in the draft on the other computer."
@@ -1037,7 +1104,13 @@ export function moveDraft(from: Draft, to: Draft, project: string) {
   );
   function finish() {
     for (const chip of chips) if (chip.paste && chip.state === "uploading") chip.controller.abort();
-    from.update({ text: "", excerpts: [], chips: files, replaces: undefined });
+    from.update({
+      text: "",
+      excerpts: [],
+      chips: files,
+      replaces: undefined,
+      ...(from.read().failure === archivedText && { failure: null }),
+    });
   }
   if (!to.savingFailed) return finish();
   const source = from.revision;

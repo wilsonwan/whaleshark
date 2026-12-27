@@ -1,5 +1,7 @@
 import { linkedRoute } from "../hub";
 import {
+  addressKey,
+  readAddress,
   sessionMoveFeature,
   moveHistoryFeature,
   type ComputerLinks,
@@ -26,6 +28,13 @@ export function otherMachines(state: SourceState, session: Session) {
     (m) => m.id !== session.machine && (!here?.serverId || m.serverId !== here.serverId),
   );
 }
+
+function moveKey(project: Project) {
+  if (project.sharedKey) return project.sharedKey;
+  const address = project.address && readAddress(project.address);
+  return address ? addressKey(address) : undefined;
+}
+
 export function destination(
   here: string,
   machine: SourceMachine,
@@ -39,15 +48,16 @@ export function destination(
   const from = links?.get(here);
   const to = there ? links?.get(there) : undefined;
 
+  const key = moveKey(project);
   const folders = projects.filter(
     (p) =>
       p.machine === machine.id &&
       !p.withoutFolder &&
       !p.apart &&
       !project.apart &&
-      (project.sharedKey
-        ? p.sharedKey === project.sharedKey
-        : !p.sharedKey && p.address === project.address && p.name === project.name),
+      (key
+        ? moveKey(p) === key
+        : !project.address && !p.address && !p.sharedKey && p.name === project.name),
   );
   if (!connected(machine)) return { reason: "Not connected" };
   if (!there || !hasFeature(machine.connection, sessionMoveFeature))
@@ -78,30 +88,26 @@ export async function beginMove(
   session: Session,
   computer: string,
   params: Params<"sessions.expectMove">,
+  ticket: string,
   compareHistory = false,
 ) {
   const failedHere = (why: string) => why + " The session is still here.";
   const target = splitId(params.project);
   if (!target) return failedHere("Folder unavailable.");
-  const receiver = source.forMachine?.(target.machine);
   const sender = source.forMachine?.(session.machine);
-  const available = () => {
-    const machines = source.getState()?.machines;
-    return (
-      machines?.some(
-        (m) => m.id === session.machine && m.serverId === params.computer && connected(m),
-      ) && machines.some((m) => m.id === target.machine && m.serverId === computer && connected(m))
-    );
-  };
-  if (!receiver || !sender || !available()) return failedHere("A computer disconnected.");
-  const expected = await receiver.expectMove(params);
-  if (!expected.ok) return failedHere(expected.failure.message);
-  if (expected.value.state === "refused") return failedHere(expected.value.message);
-  if (!available()) return failedHere("A computer disconnected.");
+  const machines = source.getState()?.machines;
+  if (
+    !sender ||
+    !machines?.some(
+      (m) => m.id === session.machine && m.serverId === params.computer && connected(m),
+    ) ||
+    !machines.some((m) => m.id === target.machine && m.serverId === computer && connected(m))
+  )
+    return failedHere("A computer disconnected.");
   const result = await sender.startMove({
     session: session.id,
     computer,
-    ticket: expected.value.ticket,
+    ticket,
     ...(compareHistory && { compareHistory }),
     code: params.code,
   });

@@ -10,8 +10,9 @@ code with you, even the changes you have not committed.
    **Move to another computer…** and choose the computer.
 3. If the project is missing, add its folder there first. If there are several copies, choose one.
    If your agent is not ready there, choose one that is.
-4. Check what goes along and choose **Move**. You can close the app. To change your mind, choose
-   **Stop** before the other computer has the session.
+4. Check what goes along and which model and thinking level the other computer will use.
+   Choose **Move**. You can close the app. To change your mind, choose **Stop** before the other
+   computer has the session.
 
 You can move up to two sessions at once on a computer. A subagent, a session that belongs to a
 coordinator, one another computer asked for, or one a guest can write to cannot move.
@@ -23,11 +24,18 @@ subagents, queued messages, title and links to issues and pull requests. The age
 thinking level stay the same where possible. Permissions can go down. You can raise them there.
 
 On the desktop, draft text, quotes and pasted text follow you. Files you attached to the draft
-stay in the old draft. Attach them again on the other computer.
+stay in the old draft. Attach them again on the other computer. If you tried to send a message
+while offline and the session moved, look for the unsent text in the new session’s draft.
+The notice stays there until you edit the message or dismiss it.
+
+On your phone, draft text and quotes follow you. If you were editing a sent or queued message,
+your changes go into the new draft above what you had already written. The message stays as it
+was. Attachments stay in the old draft.
 
 In a Git project you get a new worktree. It has your commits, staged and unstaged changes and new
 files. The branch keeps its name if it is free. Nothing is pushed. Files Git ignores, such as
-`.env`, stay behind. If you leave out the code, you start from the remote’s default branch instead.
+`.env`, stay behind. If you leave out the code, you start at the latest commit on the remote’s
+default branch. If the other computer can’t get that commit, the move stops.
 Outside Git you start in the project folder already there.
 
 ## What stays
@@ -39,6 +47,9 @@ Terminals, previews, running work, side chats, guest links and automations that 
 stay with the old one. The agent starts fresh. It gets a summary when you send your next message.
 
 ## If the move stops
+
+If the model or thinking level you confirmed is no longer available, the move stops.
+Choose **Try again** and check the new selection.
 
 The conversation and code arrive together. If the move fails, the session is still here. Check the
 connection and free space, then choose **Try again**. If the move is over 1 GB or there is too

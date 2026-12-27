@@ -76,7 +76,10 @@ export type MoveOffer = ParsedParams<"sessions.expectMove">;
 
 export interface MovePackingOptions {
   db: DatabaseSync;
-  choose: (wanted: MoveOffer["wanted"]) => Promise<MoveOffer["wanted"] | undefined>;
+  choose: (
+    wanted: MoveOffer["wanted"],
+    refresh?: "now",
+  ) => Promise<MoveOffer["wanted"] | undefined>;
   agentName: (id: string) => string | undefined;
   log: (line: string) => void;
   git: RunGit;

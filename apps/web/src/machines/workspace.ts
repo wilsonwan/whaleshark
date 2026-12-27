@@ -310,7 +310,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       branches: (id) => call(id, (key) => git.branches(key)),
       switchBranch: (id, branch) => call(id, (key) => git.switchBranch(key, branch)),
       startBranch: (id, hint) => call(id, (key) => git.startBranch(key, hint)),
-      commit: (id, text) => call(id, (key) => git.commit(key, text)),
+      commit: (id, ...args) => call(id, (key) => git.commit(key, ...args)),
       fetch: (id, run) => call(id, (key) => git.fetch(key, run)),
       pull: (id, run) => call(id, (key) => git.pull(key, run)),
       push: (id, ...args) => call(id, (key) => git.push(key, ...args)),
@@ -324,7 +324,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
     files: {
       list: (id, path) => call(id, (key) => files.list(key, path)),
       read: (id, ...args) => call(id, (key) => files.read(key, ...args)),
-      find: (id, query) => call(id, (key) => files.find(key, query)),
+      find: (id, ...args) => call(id, (key) => files.find(key, ...args)),
       locate: (id, names) => call(id, (key) => files.locate(key, names)),
       search: (id, ...args) => call(id, (key) => files.search(key, ...args)),
     },

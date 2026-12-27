@@ -103,9 +103,10 @@ export class AgentModels {
     model: string | null,
     thinkingLevel: string | null,
     fast = false,
+    refresh?: ModelsRefresh,
   ) {
     if (model === null) return;
-    const models = await this.list(adapter);
+    const models = await this.list(adapter, refresh);
     const alias = model === adapter.defaultModelAlias;
     const offered = models.find((listed) => (alias ? listed.default : listed.id === model));
     if (offered === undefined) {

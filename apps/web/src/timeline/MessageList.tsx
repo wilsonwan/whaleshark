@@ -10,6 +10,15 @@ import type { TimelineItem, UserMessage } from "./model";
 import { messageTime } from "./time";
 import { useEarlier } from "./use-feed";
 
+export function EarlierError({ retry }: { retry: () => void }) {
+  return (
+    <div role="alert" className="flex items-center justify-between gap-2 px-2 py-1">
+      <span className="text-muted">Could not load earlier messages.</span>
+      <Button onClick={retry}>Try again</Button>
+    </div>
+  );
+}
+
 const step = 20;
 const textLimit = 300;
 
@@ -109,10 +118,7 @@ function Messages({ timeline, loading, loadOlder, now, onOpen }: MessageListProp
         ))}
       </ul>
       {failed ? (
-        <div role="alert" className="flex items-center justify-between gap-2 px-2 py-1">
-          <span className="text-muted">Could not load earlier messages.</span>
-          <Button onClick={retry}>Try again</Button>
-        </div>
+        <EarlierError retry={retry} />
       ) : !timeline.loaded || (wanting && more) ? (
         <p role="status" className="px-2 py-1 text-muted">
           Loading earlier messages…

@@ -24,7 +24,9 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   remove one to make room when you have 20 in this session.
 - When the computer is not connected, "Waiting for connection" stands above the box. You can still
   write and send. The message waits on your device and goes out once by itself when the computer is
-  back, also after you close the app. Until then you can change or remove it. Files can be attached
+  back, also after you close the app. Until then you can change or remove it. If you archive the
+  session on another device, waiting messages and their files return to the box in order.
+  On the web and desktop, they go before your unfinished draft. Files can be attached
   only while the computer is connected. On the phone, a message goes out in the background only while
   the app stays connected there. Otherwise it goes out when you open the app again.
 - Type `@` to name a file from the folder, or `/` for the commands of the agent. On the desktop, `/`
@@ -32,6 +34,8 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
 - Press **+**, then **Attach files or images** to add a picture or a file.
+  If you reopen the app after an upload failed or stopped, remove the failed attachment before
+  sending. To include the file, attach it again.
   On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
   Drop a folder on the app to open **Add folder** with its path filled in, only on this computer.
 - A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
@@ -221,6 +225,9 @@ and the branch, the changes, the subagents, the pull requests and issues, how fu
 what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
 or hides it. In a small window the same button opens it over the page.
 
+If a Codex subagent keeps working after the reply, it appears in the background list. A server
+update waits for it to finish unless you choose **Update now**.
+
 ## Follow the subagents on the phone
 
 An agent can give parts of the work to other agents, its subagents. In the conversation they are a
@@ -274,7 +281,10 @@ Open **Files** in the tools pane, or on the phone in the menu of the session. It
 folder, and a changed or new file says so. Type in the field at the top: files with that name come
 first, then the lines that hold those words. The choices **Match case** and **Regular expression**
 appear once you type, and count for the words only. On the phone they are behind the button in the
-field.
+field. To look inside files for a single character on the phone, press **Search** on the keyboard.
+
+On the web and desktop, while **Files** is open, results update when a turn ends or you return to
+the window. Choose **Files: Refresh** to update them at any time.
 
 For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
 your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
@@ -298,6 +308,9 @@ Git shows what the remote took or where the pull left the folder, without undoin
 The arrow beside the button has the other ways: only commit, do all of it in one go, or choose files. If
 the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
 new branch first.
+
+If another device switches branches or makes a commit while this view is open, your commit stops.
+Refresh and check the branch and files before trying again.
 
 Press the branch name in **Git**, or in **Changes** on the phone, to filter and switch branches.
 If Git would overwrite your work, the list shows which files are in the way.
@@ -376,6 +389,7 @@ session and are deleted with it. When all of them take more than 2 GiB, the olde
 ## Run a command again
 
 In the folder’s settings, choose **Commands** and save up to 20 names and command lines.
+If someone changes or removes a command while you edit it, close the editor and check the list before trying again.
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
 The palette hides these commands while the terminal list loads or a terminal starts.
@@ -627,6 +641,10 @@ name or number, like `142` or `#142`, comes first.
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
 order and `timeout` anywhere in the message. If a match takes you to a question that ended without
 an answer, click the highlighted line to read the question.
+
+If the connection drops while an older result loads, the conversation goes to the match when you
+reconnect. If earlier messages fail to load, choose **Try again**. Leaving the conversation cancels
+the jump.
 
 To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a
 shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and

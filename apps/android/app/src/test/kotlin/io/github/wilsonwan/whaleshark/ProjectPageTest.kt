@@ -134,7 +134,7 @@ class ProjectPageTest : ComputersFixture() {
         atlas("a") { put("commands", JsonArray(commands.toList())) }
 
     @Test
-    fun replacingTheOriginalCommandElsewhereKeepsTheEditAsANewCommand() = runTest {
+    fun changingOrRemovingTheOriginalCommandElsewhereBlocksTheEdit() = runTest {
         val laptop =
             shown("laptop" to listOf(folder(command("Build", "make")))) {
                     features = features + "folder-commands"
@@ -147,13 +147,14 @@ class ProjectPageTest : ComputersFixture() {
         settle()
         tag("save-command").assertIsNotEnabled()
         compose.onNodeWithText("Remove").assertDoesNotExist()
-        laptop.change(folder(commands.first()))
+        laptop.change(folder(command("Build", "other build")))
         settle()
-        press("save-command")
-        assertEquals(
-            JsonArray(listOf(commands.first(), command("Compile", "make"))),
-            laptop.chosen().single()["commands"],
-        )
+        tag("save-command").assertIsNotEnabled()
+        laptop.change(folder())
+        settle()
+        tag("save-command").assertIsNotEnabled()
+        compose.onNodeWithText("This command changed or was removed.").assertExists()
+        assertTrue(laptop.chosen().isEmpty())
     }
 
     @Test

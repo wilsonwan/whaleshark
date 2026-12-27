@@ -110,6 +110,7 @@ export function createHubComputers({
   const followed = new Map<string, Followed>();
   const listeners = new Set<() => void>();
   const joining = new Set<string>();
+  const addBack = new Set<string>();
   const problems = new Map<string, JoinProblem>();
   const waiting = new Map<string, ReturnType<typeof setTimeout>>();
   /** The two connections that each computer was last joined over. */
@@ -173,6 +174,7 @@ export function createHubComputers({
     for (const computer of waiting.keys()) stopWaiting(computer);
     problems.clear();
     tried.clear();
+    addBack.clear();
   }
 
   function publish() {
@@ -233,8 +235,11 @@ export function createHubComputers({
   }
 
   function joinAll(id: string, hub: Talking, open: ReadonlyMap<string, Talking>) {
-    const { members, removed } = hub.state;
+    const { members } = hub.state;
     if (!members) return;
+    for (const computer of addBack)
+      if (!hub.state.removed.some((gone) => gone.computer === computer)) addBack.delete(computer);
+    const removed = hub.state.removed.filter(({ computer }) => !addBack.has(computer));
     choice.told(
       members.map(({ computer, name }) => ({ computer, name })),
       removed,
@@ -255,7 +260,7 @@ export function createHubComputers({
       const pair = [hub.machine, hub.connection, one.machine, one.connection].join(" ");
       if (joining.has(computer) || tried.get(computer) === pair) continue;
       tried.set(computer, pair);
-      void join(computer);
+      void join(computer, addBack.has(computer));
     }
   }
 
@@ -465,12 +470,17 @@ export function createHubComputers({
     async choose(computer: string | null) {
       const { computer: before } = choice.state();
       if (before && before !== computer && !(await devices.leave())) return;
-      const next = computer === null || computer === before ? undefined : talking().get(computer);
+      const open = talking();
+      const next = computer === null || computer === before ? undefined : open.get(computer);
+      const current = before === null ? undefined : open.get(before)?.state;
+      const removed = current?.members
+        ? current.removed.filter(({ computer }) => !addBack.has(computer))
+        : undefined;
       if (next)
-        for (const gone of choice.removed())
+        for (const gone of removed ?? choice.removed())
           if (gone.computer !== computer) await ask(next, "hub.remove", gone);
       if (before !== null && before !== computer) {
-        const members = talking().get(before)?.state.members ?? choice.members();
+        const members = current?.members ?? choice.members();
         choice.leave(before, [
           { computer: before, name: nameOf(before) ?? "The earlier hub" },
           ...(computer === null
@@ -478,7 +488,11 @@ export function createHubComputers({
             : []),
         ]);
       }
+      const joined = new Set(addBack);
+      for (const member of current?.members ?? []) joined.add(member.computer);
       forgetTries();
+      for (const gone of next?.state.removed ?? [])
+        if (joined.has(gone.computer)) addBack.add(gone.computer);
       askedToReach.clear();
       choice.choose(computer);
       look();

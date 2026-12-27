@@ -7,6 +7,7 @@ import {
   type Result,
   putOnGitHubFeature,
   gitPushExpectedFeature,
+  gitCommitCheckoutFeature,
   gitPushCheckoutFeature,
 } from "@whaleshark/protocol";
 import type { DesktopServer, ServerState } from "../desktop/server";
@@ -79,6 +80,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
   let autoStage = false;
   let checksPublish = false;
   let checksPush = false;
+  let checksCommit = false;
   let checksCheckout = false;
   const listeners = new Set<() => void>();
 
@@ -90,6 +92,7 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     switching = state.state === "connected" && state.features.includes(gitSwitchFeature);
     creation = state.state === "connected" && state.features.includes(putOnGitHubFeature);
     checksPublish = state.state === "connected" && state.features.includes("pull-publish-expected");
+    checksCommit = state.state === "connected" && state.features.includes(gitCommitCheckoutFeature);
     checksCheckout = state.state === "connected" && state.features.includes(gitPushCheckoutFeature);
     checksPush = state.state === "connected" && state.features.includes(gitPushExpectedFeature);
     several = state.state === "connected" && state.features.includes("session-links");
@@ -131,11 +134,14 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
     return failed(appFailures[outcome.reason]);
   }
 
-  async function checkStatus(session: string, checkout: Params<"git.push">["checkout"]) {
+  async function checkStatus(
+    session: string,
+    checkout: Params<"git.commit">["checkout"],
+    message = "The checkout changed. Nothing was pushed.",
+  ) {
     const latest = await call("git.status", { target: { session } });
     if (!latest.ok) return latest;
-    if (checkoutChanged(latest.value.repository, checkout))
-      return failed<never>("The checkout changed. Nothing was pushed.");
+    if (checkoutChanged(latest.value.repository, checkout)) return failed<never>(message);
   }
 
   const reading = (outcome: Outcome<Result<"pullRequests.get">>): Outcome<PullRequestReading> =>
@@ -205,12 +211,26 @@ export function createGitServerSource(server: DesktopServer): GitServerSource {
           ),
     startBranch: (session, hint) =>
       call("git.startBranch", { target: { session }, hint }, gitWriteTimeoutsMs.stage),
-    commit: (session, message, all): Promise<Outcome<CommitResult>> =>
-      call(
+    commit: async (session, message, all, checkout): Promise<Outcome<CommitResult>> => {
+      if (checkout && !checksCommit) {
+        const refusal = await checkStatus(
+          session,
+          checkout,
+          "The checkout changed. Refresh and try again.",
+        );
+        if (refusal) return refusal;
+      }
+      return call(
         "git.commit",
-        { target: { session }, message, ...(all && { all: true as const }) },
+        {
+          target: { session },
+          message,
+          ...(all && { all: true as const }),
+          ...(checksCommit && checkout && { checkout }),
+        },
         gitWriteTimeoutsMs.commit,
-      ),
+      );
+    },
     fetch: (session, run): Promise<Outcome<WriteResult>> =>
       call("git.fetch", { target: { session }, ...(run && { run }) }, gitWriteTimeoutsMs.remote),
     pull: (session, run): Promise<Outcome<PullResult>> =>

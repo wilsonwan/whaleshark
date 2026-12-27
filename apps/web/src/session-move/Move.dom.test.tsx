@@ -1,7 +1,7 @@
 import { idOf } from "../test/hub";
 import { forgeId, anvilId } from "../test/machines";
 import { deferred } from "../test/agents";
-import { moveSourceRefusals, moveDestinationRefusals } from "@whaleshark/protocol";
+import { moveSourceRefusals, moveDestinationRefusals, type Params } from "@whaleshark/protocol";
 import { project, session } from "../test/sessions";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
@@ -42,6 +42,12 @@ async function setup() {
   }
   return { user, unmount, source, remote, invite, expectMove, start, dialog, workspace };
 }
+function acceptMove({ wanted }: Params<"sessions.expectMove">) {
+  return Promise.resolve(
+    ok({ state: "ready" as const, ticket: "accepted", expires: Date.now() + 5000, chosen: wanted }),
+  );
+}
+
 test("history stays on the session until Move to another computer closes", async () => {
   const { user, dialog } = await setup();
   act(() => showView({ kind: "new" }));
@@ -58,6 +64,82 @@ test("history stays on the session until Move to another computer closes", async
   }
   await user.click(button("Cancel"));
   expect(document.activeElement === button("Session menu")).toBe(true);
+});
+
+test("the destination shows its defaults before moving a session with a specific model", async () => {
+  const { source, invite, expectMove, start, dialog, user } = await setup();
+  await act(async () => {
+    await source.setModel(id, "sample-large", "high");
+  });
+  invite.mockImplementation(({ wanted, ...offer }) =>
+    expectMove({ ...offer, wanted: { ...wanted, model: null, thinkingLevel: null } }),
+  );
+  const panel = await dialog();
+  expect(invite).toHaveBeenCalledWith(
+    expect.objectContaining({
+      wanted: expect.objectContaining({ model: "sample-large", thinkingLevel: "high" }),
+    }),
+  );
+  expect(panel.getByText(/Default model · Default thinking/)).toBeTruthy();
+  expect(start).not.toHaveBeenCalled();
+  await user.click(button("Move"));
+  expect(invite).toHaveBeenCalledOnce();
+  expect(start).toHaveBeenCalledOnce();
+});
+
+test("an expired invitation waits for the new thinking level before moving", async () => {
+  const { source, invite, remote, start, dialog, user } = await setup();
+  await act(async () => {
+    await source.setModel(id, "sample-large", "high");
+  });
+  const next = deferred<Awaited<ReturnType<typeof remote.expectMove>>>();
+  invite
+    .mockImplementationOnce(async ({ wanted }) =>
+      ok({
+        state: "ready",
+        ticket: "first",
+        expires: Date.now() + 5000,
+        chosen: { ...wanted, thinkingLevel: null },
+      }),
+    )
+    .mockReturnValueOnce(next.promise);
+  const panel = await dialog();
+  expect(panel.getByText("sample-large · Default thinking")).toBeTruthy();
+  await act(async () => vi.advanceTimersByTime(5000));
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  expect(panel.queryByText(/Default thinking/)).toBeNull();
+  await act(async () =>
+    next.resolve(
+      ok({
+        state: "ready",
+        ticket: "second",
+        expires: Date.now() + 5000,
+        chosen: invite.mock.calls[1]![0].wanted,
+      }),
+    ),
+  );
+  expect(panel.getByText("sample-large · high")).toBeTruthy();
+  expect(start).not.toHaveBeenCalled();
+  await user.click(button("Move"));
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ ticket: "second" }));
+});
+
+test("a late reply cannot replace the invitation after changing the code choice", async () => {
+  const { invite, remote, start, dialog, user } = await setup();
+  const pending = deferred<Awaited<ReturnType<typeof remote.expectMove>>>();
+  invite
+    .mockImplementationOnce(acceptMove)
+    .mockReturnValueOnce(pending.promise)
+    .mockImplementationOnce(acceptMove);
+  const panel = await dialog();
+  const code = panel.getByRole("checkbox", { name: "Include my code" });
+  await user.click(code);
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  await user.click(code);
+  await act(async () => pending.resolve(failed("Old reply")));
+  expect(panel.queryByText("Old reply")).toBeNull();
+  await user.click(button("Move"));
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ ticket: "accepted", code: true }));
 });
 
 test("the receiving computer invites the original session and the draft follows it once", async () => {
@@ -113,9 +195,9 @@ test("a refusal keeps the session here, retry can omit code, and Stop restores t
     ok({ state: "refused", reason: "space", message: "Not enough space." }),
   );
   await dialog();
-  await user.click(button("Move"));
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
   expect(start).not.toHaveBeenCalled();
-  expect(screen.getByText(/Not enough space. The session is still here/)).toBeTruthy();
+  expect(screen.getByText("Not enough space.")).toBeTruthy();
   await user.click(button("Try again"));
   await user.click(await screen.findByRole("checkbox", { name: "Include my code" }));
   await user.click(button("Move"));
@@ -243,11 +325,11 @@ test.each(moveSourceRefusals)(
   },
 );
 test.each(moveDestinationRefusals)("a %s refusal never starts the move", async (reason) => {
-  const { dialog, user, invite, start } = await setup();
+  const { dialog, invite, start } = await setup();
   invite.mockResolvedValue(ok({ state: "refused", reason, message: "Check " + reason + "." }));
   await dialog();
-  await user.click(button("Move"));
-  expect(screen.getByText("Check " + reason + ". The session is still here.")).toBeTruthy();
+  expect(button("Move").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("Check " + reason + ".")).toBeTruthy();
   expect(start).not.toHaveBeenCalled();
 });
 
@@ -271,14 +353,24 @@ test("the missing folder action opens Add folder on the receiving computer", asy
   await user.click(panel.getByRole("button", { name: /Add the folder there/ }));
   expect(getOverlays().addMachine).toBe("000000000001");
 });
-test("two matching folders require a choice of path", async () => {
+test("two clones require a choice of path even when only one has a shared key", async () => {
   const { source, user, dialog, invite } = await setup();
+  invite.mockImplementation(acceptMove);
   const local = source.forMachine!("local");
   const state = local.getState()!;
   const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
   vi.spyOn(local, "getState").mockReturnValue({
     ...state,
-    projects: [...state.projects, { ...folder, id: "000000000001/another", path: "/work/other" }],
+    projects: [
+      ...state.projects,
+      {
+        ...folder,
+        id: "000000000001/another",
+        name: "other",
+        path: "/work/other",
+        sharedKey: undefined,
+      },
+    ],
   });
   const panel = await dialog();
   expect(button("Move").hasAttribute("disabled")).toBe(true);
@@ -322,8 +414,8 @@ test("quotes and pasted words follow the draft while uploads stay with the origi
   expect(screen.getByText(/notes.txt stayed/)).toBeTruthy();
 });
 test("a local refusal can be closed or cleared by sending", async () => {
-  const { user, dialog, invite } = await setup();
-  invite.mockResolvedValue(ok({ state: "refused", reason: "busy", message: "Busy." }));
+  const { user, dialog, start } = await setup();
+  start.mockResolvedValue(failed("Busy."));
   await dialog();
   await user.click(button("Move"));
   await user.click(button("Dismiss move notice"));
@@ -355,7 +447,8 @@ test("closing the server failure hides that failure only", async () => {
 test.each(["The folder there is another repository.", "Busy."])(
   "retry remembers folder and agent after %s",
   async (message) => {
-    const { user, dialog, invite, remote, source } = await setup();
+    const { invite, user, dialog, start, remote, source } = await setup();
+    invite.mockImplementation(acceptMove);
     const local = source.forMachine!("local");
     const state = local.getState()!;
     const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
@@ -366,7 +459,7 @@ test.each(["The folder there is another repository.", "Busy."])(
     vi.spyOn(remote, "listAgents").mockResolvedValue(
       ok([{ ...sampleAgents[0]!, id: "agent2", name: "Other agent" }]),
     );
-    invite.mockResolvedValue(ok({ state: "refused", reason: "project", message }));
+    start.mockResolvedValue(failed(message));
     await dialog();
     for (const [name, value] of [
       ["Folder", "/work/other"],
@@ -426,8 +519,44 @@ test("a slower agent check leaves the first ready computer selected", async () =
   expect(fast).toHaveBeenCalledOnce();
 });
 
+test.each(["first attempt", "retry"])(
+  "a second clone appearing during the %s requires a folder choice",
+  async (attempt) => {
+    const { source, remote, dialog, user, start } = await setup();
+    await dialog();
+    if (attempt === "retry") {
+      start.mockResolvedValueOnce(failed("Busy.", "conflict"));
+      await user.click(button("Move"));
+      await user.click(button("Try again"));
+    }
+    await waitFor(() => expect(button("Move").hasAttribute("disabled")).toBe(false));
+    const local = source.forMachine!("local");
+    const state = local.getState()!;
+    const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
+    const other = {
+      ...folder,
+      id: "000000000001/other",
+      path: "/work/other",
+      sharedKey: undefined,
+    };
+    await act(async () => {
+      vi.spyOn(local, "getState").mockReturnValue({
+        ...state,
+        projects: [...state.projects, other],
+      });
+      await remote.renameProject(folder.id, "First clone");
+      vi.advanceTimersByTime(100);
+    });
+    expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain(
+      "Choose a folder",
+    );
+    expect(button("Move").hasAttribute("disabled")).toBe(true);
+  },
+);
+
 test("losing the chosen folder requires choosing the remaining folder", async () => {
-  const { source, remote, user, dialog } = await setup();
+  const { invite, source, remote, user, dialog } = await setup();
+  invite.mockImplementation(acceptMove);
   const local = source.forMachine!("local");
   const state = local.getState()!;
   const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;

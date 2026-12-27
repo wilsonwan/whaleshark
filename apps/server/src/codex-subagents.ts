@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { subagentLimits as limits, type Subagent } from "@whaleshark/protocol";
+import {
+  maxBackgroundTextLength,
+  subagentLimits as limits,
+  type Subagent,
+} from "@whaleshark/protocol";
+import type { BackgroundWork } from "./adapter.ts";
 import { maxEarlyNotifications, maxOpenItems } from "./codex-mapping-limits.ts";
 import type { MappingSink } from "./codex-mapping.ts";
 import { validId } from "./codex-prompts.ts";
@@ -43,7 +48,7 @@ interface Candidate {
   completion?: Run;
   report?: { sender: string; value: Report };
   ambiguous?: boolean;
-  completed?: boolean;
+  completionId?: string;
 }
 
 interface Child {
@@ -55,7 +60,7 @@ interface Child {
   report?: Report;
   parentTurn?: string;
   activity?: boolean;
-  reused: boolean;
+  reused?: "same-turn" | "other-turn";
   previousResult?: string | null;
 }
 
@@ -161,7 +166,7 @@ export class CodexSubagents {
 
   finish() {
     for (const child of this.#children.values())
-      if (child.activity && child.parentTurn === this.#turn && !child.run.end)
+      if (child.activity && child.parentTurn === this.#turn && !child.run.turn && !child.run.end)
         this.#end(child.run, "stopped", child);
     for (const spawn of this.#spawns.values()) if (!spawn.matched) spawn.show?.();
     if (this.#omitted.size) this.#sink.report(omittedSubagents(this.#omitted.size));
@@ -187,6 +192,24 @@ export class CodexSubagents {
     for (const child of this.#children.values()) child.updates.cancel();
     this.#children.clear();
     this.#seen.clear();
+  }
+
+  get background(): BackgroundWork[] {
+    const works: BackgroundWork[] = [];
+    for (const { key, run, parentTurn, content } of this.#children.values()) {
+      if (run.end || (this.#turn && parentTurn === this.#turn)) continue;
+      works.push({
+        key,
+        kind: "subagent",
+        subagent: key,
+        text:
+          this.clean.line(content.description || content.name || "", maxBackgroundTextLength) ||
+          "A subagent",
+        since: run.start,
+        canStop: false,
+      });
+    }
+    return works;
   }
 
   get clean() {
@@ -300,7 +323,7 @@ export class CodexSubagents {
       candidate.name = this.#text(name, limits.name, this.#scrubber({ senderThreadId: id }));
   }
 
-  activity(item: Fields) {
+  activity(item: Fields, itemId: string) {
     const { agentThreadId: id, kind, agentPath, model } = item;
     if (
       !validThread(id) ||
@@ -326,10 +349,10 @@ export class CodexSubagents {
       return;
     }
     if (kind === "completed") {
-      if (child) this.#announceEnd(child);
+      if (child) this.#announceEnd(id, child, itemId);
       else {
         const pending = this.#candidate(id);
-        if (pending) pending.completed = true;
+        if (pending) pending.completionId = itemId;
       }
       return;
     }
@@ -380,12 +403,27 @@ export class CodexSubagents {
     const announced = this.#children.get(id);
     if (announced) {
       announced.activity = true;
-      if (candidate?.completed) this.#announceEnd(announced);
+      if (candidate?.completionId) this.#announceEnd(id, announced, candidate.completionId);
       this.#pairNested(id);
     }
   }
 
-  #announceEnd(child: Child) {
+  lateCompletion(id: unknown, parentTurn: string, itemId: string) {
+    if (!validThread(id)) return;
+    const child = this.#children.get(id);
+    if (child && child.parent === this.#main && child.parentTurn === parentTurn)
+      this.#announceEnd(id, child, itemId);
+  }
+
+  #announceEnd(thread: string, child: Child, itemId: string) {
+    const prefix = "subagent-completed-";
+    const turn = itemId.startsWith(prefix) ? itemId.slice(prefix.length) : undefined;
+    if (child.run.turn) {
+      if ((child.reused === "same-turn" || turn !== undefined) && turn !== child.run.turn) return;
+    } else if (validId(turn)) {
+      child.run.turn = structuredClone(turn);
+      this.#remember(this.#seen, JSON.stringify([thread, turn]));
+    }
     child.activity = true;
     if (child.run.end) {
       if (!child.report && child.run.final) this.#change(child);
@@ -485,7 +523,8 @@ export class CodexSubagents {
           return;
         }
         this.#end(child.run, "stopped", child);
-        return this.#publish(threadId, run, child.parent, child.content, child);
+        const root = validId(turn.rootTurnId) ? structuredClone(turn.rootTurnId) : undefined;
+        return this.#publish(threadId, run, child.parent, child.content, child, undefined, root);
       }
       if (this.#omitted.has(threadId) || this.#invalid.size >= maxEarlyNotifications) return;
       if (this.#extraReceivers.has(threadId)) {
@@ -509,7 +548,7 @@ export class CodexSubagents {
         if (candidate.completion) {
           delete candidate.report;
           delete waiting?.report;
-          delete candidate.completed;
+          delete candidate.completionId;
         }
       }
       delete candidate.completion;
@@ -770,7 +809,8 @@ export class CodexSubagents {
       pending.report ?? (report?.sender === spawn.sender ? report.value : undefined),
     );
     const child = this.#children.get(id);
-    if (child && candidate.completed && spawn.sender === this.#main) this.#announceEnd(child);
+    if (child && candidate.completionId && spawn.sender === this.#main)
+      this.#announceEnd(id, child, candidate.completionId);
     this.#pairNested(id);
   }
 
@@ -788,6 +828,7 @@ export class CodexSubagents {
     details: Pick<Subagent, "name" | "description" | "depth">,
     old?: Child,
     report?: Report,
+    parentTurn = this.#turn,
   ) {
     if (this.#turn && (this.#created >= maxSubagents || (!old && !this.#makeRoom()))) {
       return this.#omit(id);
@@ -797,9 +838,9 @@ export class CodexSubagents {
       run,
       parent,
       report,
-      parentTurn: this.#turn,
+      parentTurn,
       activity: old?.activity,
-      reused: !!old,
+      reused: old && (old.parentTurn === parentTurn ? "same-turn" : "other-turn"),
       previousResult: old?.report?.result ?? old?.previousResult,
       updates: new SubagentProgress(this.#clock),
       content: {

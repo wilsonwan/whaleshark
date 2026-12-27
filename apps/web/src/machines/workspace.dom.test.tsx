@@ -631,6 +631,12 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   void git.switchBranch(key, { name: "fix", remote: null, inUse: false });
   void git.account();
   void git.getPullRequest(key);
+  void files.find(key, "retry", true);
+  expect(b.requests.find((r) => r.method === "files.find")?.params).toEqual({
+    target: { session: raw },
+    query: "retry",
+    refresh: true,
+  });
   void files.list(key);
   void files.read(key, "path", 0);
   void workspace.source.readPicture(key, { kind: "file", id: "map.svg", item: "v" });
@@ -1055,7 +1061,10 @@ describe("leaving a machine", () => {
     );
     expect(draftFor("a", forgeId)).not.toBe(draft);
     expect(controller.signal.aborted).toBe(true);
-    expect(draftFor("a", forgeId).read()).toMatchObject({ text: "private", chips: [] });
+    expect(draftFor("a", forgeId).read()).toMatchObject({
+      text: "private",
+      chips: [{ state: "failed", file: { name: "note" } }],
+    });
     draftFor("a", forgeId).update({ text: "other" });
     act(() => machines.set([localSummary()]));
     expect(controller.signal.aborted).toBe(true);
@@ -1112,10 +1121,21 @@ test("the desktop shortcut starts dictation on the connected computer of the ses
   await user.click(button("Stop dictation"));
 });
 
-test("a remote session keeps both kinds of push checks", async () => {
-  const { workspace, b } = await desktopApp(["git-push-checkout", "git-push-expected"]);
+test("a remote session keeps automatic staging and the commit and push checks", async () => {
+  const { workspace, b } = await desktopApp([
+    "git-push-checkout",
+    "git-push-expected",
+    "git-commit-checkout",
+  ]);
   const { git } = workspace.tools.get(forgeId)!;
   const checkout = { root: "/work", branch: "topic", head: "a".repeat(40) };
+  void git.commit(key, "Save", true, checkout);
+  expect(b.requests.find((r) => r.method === "git.commit")?.params).toEqual({
+    target: { session: raw },
+    message: "Save",
+    all: true,
+    checkout,
+  });
   void git.push(key, undefined, undefined, checkout);
   void git.push(key, undefined, checkout);
   expect(b.requests.filter((r) => r.method === "git.push").map((r) => r.params)).toEqual([

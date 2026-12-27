@@ -218,6 +218,33 @@ test("Settings opens in the main area and returns to the same delivery history",
   expect(await screen.findByRole("region", { name: "Deliveries" })).toBeTruthy();
 });
 
+test.each([true, false])("local receiving after Tailscale sign-out (legacy %s)", async (legacy) => {
+  const { source, fake } = await liveSource();
+  fake.setState(connectedState(1, "1", [webhooksFeature]));
+  const { user } = renderApp({ source });
+  open();
+  const text = "Webhooks stopped because this device left Tailscale.";
+  await act(async () => {
+    fake.replyTo(
+      "webhooks.status",
+      result(
+        legacy
+          ? { on: false, closed: text }
+          : { on: false, outside: { to: "here", is: "off", signedIn: false, notes: [], text } },
+      ),
+    );
+    await flush();
+    fake.replyTo("webhooks.list", result({ webhooks: [] }));
+    await flush();
+  });
+  expect(screen.getByText(text)).toBeTruthy();
+  await user.click(receive());
+  expect(fake.requests.find((r) => r.method === "webhooks.set")?.params).toEqual({
+    on: true,
+    to: "here",
+  });
+});
+
 test("a non-hub explains why, without asking for its list", async () => {
   const source = createMockSource({ projects: [], sessions: [] }, { webhookHub: false });
   const list = vi.spyOn(source.webhooks!, "list");

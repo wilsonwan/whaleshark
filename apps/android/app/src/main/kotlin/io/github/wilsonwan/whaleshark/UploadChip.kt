@@ -36,7 +36,14 @@ private constructor(
     /** Whether an earlier message holds the file, which therefore stays on the server. */
     val again: Boolean = false,
     val pasted: String? = source?.pasted,
+    private val local: InterruptedFile? = source?.let {
+        InterruptedFile(it.name, it.kind, it.size)
+    },
 ) {
+    constructor(
+        file: InterruptedFile
+    ) : this(null, ChipState.Failed("Upload stopped. Attach it again."), local = file)
+
     constructor(file: PickedFile) : this(file, ChipState.Waiting)
 
     constructor(
@@ -62,9 +69,12 @@ private constructor(
     var state by mutableStateOf(initial)
         private set
 
-    private val localName = source?.name
-    private val localSize = source?.size
-    private val localKind = if (source?.image == true) AttachmentKind.IMAGE else AttachmentKind.FILE
+    val interrupted
+        get() = if (saved == null && pasted == null) local else null
+
+    val canRetry
+        get() = source != null || pasted != null
+
     private var expired: SavedFile? = null
 
     init {
@@ -97,13 +107,13 @@ private constructor(
         get() = saved?.attachment
 
     val name
-        get() = stored?.name ?: checkNotNull(localName)
+        get() = stored?.name ?: checkNotNull(local).name
 
     val size
-        get() = stored?.size ?: checkNotNull(localSize)
+        get() = stored?.size ?: checkNotNull(local).size
 
     val kind
-        get() = stored?.kind ?: localKind
+        get() = stored?.kind ?: checkNotNull(local).kind
 
     fun lose() {
         val attachment = ready ?: return
@@ -167,7 +177,7 @@ private constructor(
                             file.size,
                             {
                                 val current = agent()?.let { machine.agents.agent(connection, it) }
-                                if (!current.takes(localKind))
+                                if (!current.takes(file.kind))
                                     throw UploadRefused(SessionResult.Failure(INCOMPATIBLE))
                                 file.open(retry)
                             },

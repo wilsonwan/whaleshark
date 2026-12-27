@@ -25,6 +25,7 @@ import {
 } from "../sessions";
 import type { Place } from "./draft-store";
 import {
+  archivedText,
   backAgain,
   draftFor,
   draftSessions,
@@ -46,7 +47,8 @@ import {
 } from "./unsent-store";
 
 export { fullText };
-export const archivedText = "This session was archived, so the message was not sent.";
+export const messageReturnListeners = new Set<(session: string) => void>();
+
 export const removedText = "The session of this message is gone, so the message was not sent.";
 
 /** How long the message stays in view for its item to arrive after the server took it. */
@@ -304,14 +306,21 @@ class Unsent {
     if (!outcome.ok) this.#finishReturn(message, this.place);
   }
 
-  #refuse(message: UnsentMessage, text: string, place = this.place) {
-    this.#settled.delete(message.key);
-    giveBack(place, message, { message: text });
-    this.#finishReturn(message, place);
+  #refuse(messages: UnsentMessage[], gone: boolean) {
+    const place = gone ? { ...this.place, session: newSessionKey } : this.place;
+    const reason = gone ? removedText : archivedText;
+    const warning = messages.some((row) => row.hidden) ? hiddenKeyText : reason;
+    for (const message of messages.reverse()) {
+      this.#settled.delete(message.key);
+      giveBack(place, message, { message: warning });
+      this.#finishReturn(message, place);
+    }
   }
 
   #finishReturn(message: UnsentMessage, place: Place) {
     const draft = draftFor(place.session, place.machine);
+    if (place.session !== newSessionKey)
+      for (const returned of messageReturnListeners) returned(place.session);
     if (!draft.savingFailed) return this.remove(message.key, false);
     this.#returning.add(message.key);
     this.#update(message.key, {
@@ -333,9 +342,10 @@ class Unsent {
     try {
       await alone(this.place, async () => {
         this.follow();
-        for (const message of this.#messages)
-          if (message.returnToNew && !this.#returning.has(message.key))
-            this.#refuse(message, removedText, { ...this.place, session: newSessionKey });
+        const returning = this.#messages.filter(
+          (row) => row.returnToNew && !this.#returning.has(row.key),
+        );
+        if (returning.length) this.#refuse(returning, true);
         while (await this.#sendNext(source));
       });
     } finally {
@@ -366,8 +376,9 @@ class Unsent {
         !takesKeys(source))
     )
       return this.#lookFor(message, source, !!session);
+    let gone = false;
     if (!session) {
-      let gone =
+      gone =
         message.project !== undefined && !state.projects.some(({ id }) => id === message.project);
       if (!gone) {
         const connection = source.getConnection();
@@ -379,13 +390,17 @@ class Unsent {
         }
         gone = !queue.ok;
       }
-      if (gone) {
-        this.#refuse(message, removedText, { ...this.place, session: newSessionKey });
-        return true;
-      }
     }
-    if (message.hidden || !session || (session.archivedAt !== null && !message.archived)) {
-      this.#refuse(message, message.hidden ? hiddenKeyText : archivedText);
+    const refused = (row: UnsentMessage) =>
+      row.hidden || (session?.archivedAt !== null && !row.archived);
+    if (!session || refused(message)) {
+      const returning = [message];
+      for (const row of this.#messages.slice(this.#messages.indexOf(message) + 1)) {
+        if (row.state !== "waiting" || (session && !refused(row))) break;
+        if (this.#editing.has(row.key)) return false;
+        returning.push(row);
+      }
+      this.#refuse(returning, gone);
       return true;
     }
     if (switched(message)) {
@@ -446,10 +461,10 @@ class Unsent {
       return true;
     }
     if (found) this.#settle(message, { ok: true, value: undefined });
-    else if (listed && message.hidden) this.#refuse(message, hiddenKeyText);
+    else if (!listed || message.hidden) this.#update(message.key, { state: "waiting" });
     else {
-      this.#update(message.key, { state: listed ? "unsure" : "waiting" });
-      if (listed) this.#release(message.key);
+      this.#update(message.key, { state: "unsure" });
+      this.#release(message.key);
     }
     return true;
   }
@@ -570,6 +585,7 @@ function giveBack({ machine, session }: Place, message: UnsentMessage, failure: 
       message.replaces &&
       !current.replaces && { replaces: message.replaces }),
     failure: failure.message,
+    ...(failure.message === archivedText && { returnedOnArchive: true }),
   });
 }
 

@@ -19,6 +19,7 @@ const mostNamed = 5;
 
 interface Kept extends Entry {
   key: string;
+  stopConfirmed?: boolean;
 }
 
 /** What the agent of one session runs in the background now, under ids for the apps. */
@@ -39,12 +40,13 @@ export class SessionBackground {
       const item = (subagent === undefined ? undefined : itemOf(subagent)) ?? known?.item;
       return {
         key,
-        id: known?.id ?? randomUUID(),
+        id: work.canStop === false && item !== undefined ? item : (known?.id ?? randomUUID()),
+        stopConfirmed: known?.stopConfirmed,
         kind,
         text: cutString(scrub(work.text), maxBackgroundTextLength),
         since,
         ...(item !== undefined && { item }),
-        canStop: canStop && !end,
+        canStop: canStop && work.canStop !== false && !end,
         ...(end && { end }),
       };
     });
@@ -55,16 +57,24 @@ export class SessionBackground {
   }
 
   get entries(): Entry[] {
-    return this.#kept.map(({ key: _key, ...entry }) => entry);
+    return this.#kept.map(({ key: _key, stopConfirmed: _confirmed, ...entry }) => entry);
   }
 
   get running(): Entry[] {
     return this.#kept.filter((entry) => !entry.end);
   }
 
-  /** The adapter's key of an entry that runs. */
-  runningKey(id: string): string | undefined {
-    return this.#kept.find((entry) => entry.id === id && !entry.end)?.key;
+  confirmStop(id: string): void {
+    const entry = this.#kept.find((entry) => entry.id === id);
+    if (entry) entry.stopConfirmed = true;
+  }
+
+  get unfinished(): Entry[] {
+    return this.#kept.filter((entry) => !entry.end && !entry.stopConfirmed);
+  }
+
+  runningEntry(id: string): Kept | undefined {
+    return this.#kept.find((entry) => entry.id === id && !entry.end);
   }
 }
 

@@ -23,6 +23,7 @@ internal val announcedFeatures =
         "git-status-pages",
         "put-on-github",
         "git-push-expected",
+        "git-commit-checkout",
         "git-push-checkout",
         "image-read",
         "session-ports",

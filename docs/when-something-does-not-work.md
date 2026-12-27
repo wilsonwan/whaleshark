@@ -5,6 +5,7 @@ Start with the check in the app. It tries each step and says which one fails.
 - **Desktop:** **Settings**, then **Connections**, then the menu of the connection, then
   **Check the connection…**.
 - **Phone:** open the connection, then **Connection help**.
+  If you’re connected through the hub, the check passes even when no direct address answers.
 
 ## A slow computer
 

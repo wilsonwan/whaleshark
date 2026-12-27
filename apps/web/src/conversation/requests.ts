@@ -93,7 +93,7 @@ function listed(labels: readonly string[]) {
 }
 
 function question(question: Question): SpokenRequest {
-  const text = question.text.trim();
+  const text = question.text.slice(question.fieldStart).trim();
   if (question.multiple || text.length > maxQuestionLength)
     return { text: `It asks a question. ${onScreen}`, answer: null };
   const ask = /[?.!]$/.test(text) ? text : `${text}?`;

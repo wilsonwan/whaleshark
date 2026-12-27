@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   errorCode,
@@ -9,7 +9,7 @@ import {
   type Result,
   type ParsedParams,
 } from "@whaleshark/protocol";
-import { expect, test, onTestFinished, vi } from "vite-plus/test";
+import { expect, test as base, type TestContext, vi } from "vite-plus/test";
 import { Directory } from "../directory.ts";
 import { PatientDatabase } from "../full-disk.ts";
 import { commitAll, initRepository, testGitEnvironment, write } from "../git-test-support.ts";
@@ -21,7 +21,7 @@ import { SavedSettings } from "../saved-settings/index.ts";
 import { scheduled } from "../schedules/delivery.ts";
 import { sender } from "../sessions.ts";
 import { setupHandlers } from "../test-connection.ts";
-import { dataDir, home, root, folder, useSessionServers } from "../test-session-server.ts";
+import { root as suiteRoot, useSessionServers } from "../test-session-server.ts";
 import { testAdapter } from "../test-sessions.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { wayPlaces } from "../guests/way/places.ts";
@@ -41,7 +41,8 @@ import {
 import { WebhookWay } from "./way/index.ts";
 import { Webhooks, type ReceiverOptions } from "./index.ts";
 
-useSessionServers();
+useSessionServers("all");
+const test = base.concurrent;
 const call = {} as Call;
 const here = { on: true, to: "here" } as const;
 const plan = webhookMethods["webhooks.create"].params.parse({
@@ -53,7 +54,17 @@ const plan = webhookMethods["webhooks.create"].params.parse({
   sender: "github",
   enabled: true,
 });
-function setup(launcher = unitLauncher({ serviceManager: false, env: {} }), outside = noWay) {
+function setup(
+  { onTestFinished }: TestContext,
+  launcher = unitLauncher({ serviceManager: false, env: {} }),
+  outside = noWay,
+) {
+  const root = mkdtempSync(join(suiteRoot, "hook-"));
+  const home = join(root, "home");
+  const folder = join(root, "project");
+  const dataDir = join(root, "data");
+  mkdirSync(home, { mode: 0o700 });
+  mkdirSync(folder);
   const db = new PatientDatabase(":memory:");
   for (const migration of migrations) migration.run(db);
   db.exec(`PRAGMA user_version = ${migrations.length}`);
@@ -137,6 +148,10 @@ function setup(launcher = unitLauncher({ serviceManager: false, env: {} }), outs
     };
   }
   return {
+    root,
+    home,
+    folder,
+    dataDir,
     db,
     originalSchema,
     directory,
@@ -160,8 +175,8 @@ function setup(launcher = unitLauncher({ serviceManager: false, env: {} }), outs
   };
 }
 
-test("only an app on the hub can enable delivery, and a removed folder loses its hooks", async () => {
-  const s = setup();
+test("only an app on the hub can enable delivery, and a removed folder loses its hooks", async (context) => {
+  const s = setup(context);
   const h = s.server.handlers;
   expect(await h["webhooks.status"]({}, call)).toMatchObject({
     on: false,
@@ -205,11 +220,11 @@ test("only an app on the hub can enable delivery, and a removed folder loses its
   s.server.removed("p");
   expect(s.changes).toEqual([true, false, true, false]);
   expect(await h["webhooks.list"]({}, call)).toEqual({ webhooks: [] });
-  expect(existsSync(join(dataDir, "webhooks", "secrets", webhook.id))).toBe(false);
+  expect(existsSync(join(s.dataDir, "webhooks", "secrets", webhook.id))).toBe(false);
 });
 
-test("a full disk withdraws working addresses and a new revision restores them", async () => {
-  const s = setup(plainLauncher());
+test("a full disk withdraws working addresses and a new revision restores them", async (context) => {
+  const s = setup(context, plainLauncher());
   const key = await s.create();
   await s.enable();
   const h = s.server.handlers;
@@ -232,8 +247,8 @@ test("a full disk withdraws working addresses and a new revision restores them",
   expect(await post(address, s.github(key))).toBe(202);
 });
 
-test("only an outside choice reports the missing outside launcher", async () => {
-  const s = setup(plainLauncher());
+test("only an outside choice reports the missing outside launcher", async (context) => {
+  const s = setup(context, plainLauncher());
   const { webhook } = await s.create();
   await s.enable();
   await addressOf(s.server.handlers, webhook.id);
@@ -245,10 +260,10 @@ test("only an outside choice reports the missing outside launcher", async () => 
   expect(await s.enable()).toMatchObject({ on: true });
 });
 
-test("a requested sign-in survives restart with an agreed name and is used once", async () => {
+test("a requested sign-in survives restart with an agreed name and is used once", async (context) => {
   const tailscale = playedWay(() => undefined, Date.now);
   playHooks(tailscale);
-  const s = setup(plainLauncher(), { launcher: tailscale, source: playedSource() });
+  const s = setup(context, plainLauncher(), { launcher: tailscale, source: playedSource() });
   const set = (name?: string) =>
     s.server.handlers["webhooks.set"]({ on: true, to: "network", name }, call);
   const status = async () => (await s.server.handlers["webhooks.status"]({}, call)).outside;
@@ -272,12 +287,12 @@ test("a requested sign-in survives restart with an agreed name and is used once"
   expect(tailscale.ways.at(-1)?.orderOf("sign-in")).toEqual([]);
 }, 15000);
 
-test("the first enabled hook signs in and the saved audience needs agreement again after a rename", async () => {
+test("the first enabled hook signs in and the saved audience needs agreement again after a rename", async (context) => {
   const launcher = plainLauncher();
   const tailscale = playedWay(() => undefined, Date.now);
   playHooks(tailscale);
   tailscale.network.isSignedIn = false;
-  const s = setup(launcher, { launcher: tailscale, source: playedSource() });
+  const s = setup(context, launcher, { launcher: tailscale, source: playedSource() });
   const set = (name?: string) =>
     s.server.handlers["webhooks.set"]({ on: true, to: "anyone", name }, call);
   const status = () => s.server.handlers["webhooks.status"]({}, call);
@@ -349,21 +364,21 @@ test("the first enabled hook signs in and the saved audience needs agreement aga
   expect(tailscale.ways.at(-1)!.killed).toBe(true);
 }, 15000);
 
-test("the hub holds up to twenty webhooks, including disabled ones", async () => {
-  const s = setup();
+test("the hub holds up to twenty webhooks, including disabled ones", async (context) => {
+  const s = setup(context);
   for (let i = 0; i < 20; i++) await s.create({ enabled: false });
   await expect(s.create()).rejects.toMatchObject({ code: "limit_reached" });
 });
 
-test("raw bytes, rotation, private storage, wrong signatures and unknown names", async () => {
-  const s = setup();
+test("raw bytes, rotation, private storage, wrong signatures and unknown names", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   const { id } = key.webhook;
   const input = s.github(key, "a", ' { "ok": true } ');
   expect(await s.server.receive(input)).toEqual({ status: 202 });
   expect(await s.history(id)).toMatchObject([{ outcome: "off" }]);
   await s.enable();
-  expect(statSync(join(dataDir, "webhooks", "secrets", id, "hook-key")).mode & 0o777).toBe(0o600);
+  expect(statSync(join(s.dataDir, "webhooks", "secrets", id, "hook-key")).mode & 0o777).toBe(0o600);
   for (const attempt of [
     { ...input, body: Buffer.from('{"ok":true}') },
     { ...input, headers: {} },
@@ -410,8 +425,8 @@ function other({ webhook, secret }: Result<"webhooks.create">, at: number, offse
   };
 }
 
-test("other senders sign the seconds and body and may omit id and event", async () => {
-  const s = setup();
+test("other senders sign the seconds and body and may omit id and event", async (context) => {
+  const s = setup(context);
   const { webhook, secret } = await s.create({ sender: "other" });
   await s.enable();
   const input = (offset: number) => other({ webhook, secret }, s.state.now, offset);
@@ -429,8 +444,8 @@ test("other senders sign the seconds and body and may omit id and event", async 
   ]);
 });
 
-test("filters run before the hourly limit, and a manual repeat uses a fresh worktree and mark", async () => {
-  const s = setup();
+test("filters run before the hourly limit, and a manual repeat uses a fresh worktree and mark", async (context) => {
+  const s = setup(context);
   const key = await s.create({
     perHour: 2,
     filter: {
@@ -479,8 +494,8 @@ test("filters run before the hourly limit, and a manual repeat uses a fresh work
   await vi.waitFor(() => expect(s.messages).toHaveLength(3));
 });
 
-test("a pending delivery holds a place until an hour after recovery starts the session", async () => {
-  const s = setup();
+test("a pending delivery holds a place until an hour after recovery starts the session", async (context) => {
+  const s = setup(context);
   const key = await s.create({ perHour: 1 });
   await s.enable();
   await s.server.receive(s.github(key));
@@ -495,8 +510,8 @@ test("a pending delivery holds a place until an hour after recovery starts the s
   await vi.waitFor(() => expect(s.messages).toHaveLength(2));
 });
 
-test("starting a delivery received while off prevents a later automatic start", async () => {
-  const s = setup();
+test("starting a delivery received while off prevents a later automatic start", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   const { id } = key.webhook;
   await s.server.receive(s.github(key));
@@ -510,8 +525,8 @@ test("starting a delivery received while off prevents a later automatic start", 
   expect(s.starts).toHaveLength(1);
 });
 
-test("named values and filter comparisons keep the exact digits of numeric ids", async () => {
-  const s = setup();
+test("named values and filter comparisons keep the exact digits of numeric ids", async (context) => {
+  const s = setup(context);
   const id = "1234567890123456789";
   const raw = '{"id":' + id + "}";
   const key = await s.create({ prompt: "Find {{id}} {{id.rawJSON}}" });
@@ -526,8 +541,8 @@ test("named values and filter comparisons keep the exact digits of numeric ids",
   expect(await s.history(filtered.webhook.id)).toMatchObject([{ outcome: "started" }]);
 });
 
-test("delivery ids survive simultaneous calls, history eviction, expiry and restarts", async () => {
-  const s = setup();
+test("delivery ids survive simultaneous calls, history eviction, expiry and restarts", async (context) => {
+  const s = setup(context);
   const key = await s.create({ perHour: 1 });
   const { id } = key.webhook;
   await s.enable();
@@ -551,8 +566,8 @@ test("delivery ids survive simultaneous calls, history eviction, expiry and rest
   expect(s.starts).toHaveLength(1);
 });
 
-test("recovery between session creation and prompt acceptance uses the same session", async () => {
-  const s = setup();
+test("recovery between session creation and prompt acceptance uses the same session", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   await s.enable();
   const normal = s.options.start;
@@ -577,8 +592,8 @@ test("recovery between session creation and prompt acceptance uses the same sess
   ]);
 });
 
-test("storage must be durable, and failed starts give a reason without agent output", async () => {
-  const s = setup();
+test("storage must be durable, and failed starts give a reason without agent output", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   await s.enable();
   s.state.full = true;
@@ -607,8 +622,8 @@ test("storage must be durable, and failed starts give a reason without agent out
   expect(JSON.stringify(await s.history(key.webhook.id))).not.toContain(key.secret);
 });
 
-test("only signed small bodies are kept, and a large prompt is cut at a character boundary", async () => {
-  const s = setup();
+test("only signed small bodies are kept, and a large prompt is cut at a character boundary", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   await s.enable();
   const id = key.webhook.id;
@@ -657,8 +672,8 @@ async function addressOf(handlers: Pick<Webhooks["handlers"], "webhooks.list">, 
   );
 }
 
-async function recoverOnHub(signedIn: boolean) {
-  const s = setup(plainLauncher());
+async function recoverOnHub(context: TestContext, signedIn: boolean) {
+  const s = setup(context, plainLauncher());
   const key = await s.create();
   expect(await s.enable()).toMatchObject({ on: false, outside: { is: "busy" } });
   s.options.start = (params) =>
@@ -670,6 +685,7 @@ async function recoverOnHub(signedIn: boolean) {
   await s.server.stop();
   await expect(fetch(address)).rejects.toThrow();
   expect(s.starts).toEqual([]);
+  const { root, home, folder, dataDir } = s;
   const env = testGitEnvironment(root);
   if (signedIn) {
     initRepository(env, folder);
@@ -699,14 +715,14 @@ async function recoverOnHub(signedIn: boolean) {
     adapters: [agent.adapter],
     onStop: (f) => stops.push(f),
   });
-  onTestFinished(async () => {
+  context.onTestFinished(async () => {
     await Promise.all(stops.map((f) => f()));
   });
-  return { handlers, agent, db, key, stamp, github: s.github, tailscale };
+  return { handlers, agent, db, dataDir, key, stamp, github: s.github, tailscale };
 }
 
-test("the ordinary handlers recover a signed delivery into a real Git worktree on the chosen hub", async () => {
-  const { handlers, agent, db, key, stamp } = await recoverOnHub(true);
+test("the ordinary handlers recover a signed delivery into a real Git worktree on the chosen hub", async (context) => {
+  const { handlers, agent, db, key, stamp } = await recoverOnHub(context, true);
   await vi.waitFor(
     async () => {
       const { deliveries } = await handlers["webhooks.deliveries"]({ id: key.webhook.id }, call);
@@ -730,10 +746,11 @@ test("the ordinary handlers recover a signed delivery into a real Git worktree o
   });
 }, 30000);
 
-test.each([0, 1])(
+test.for([0, 1])(
   "a signed chunked body of 25 MiB plus %i bytes gets 413",
-  async (extra) => {
-    const s = setup(plainLauncher());
+  { timeout: 36000 },
+  async (extra, context) => {
+    const s = setup(context, plainLauncher());
     const key = await s.create();
     await s.enable();
     const url = new URL(await addressOf(s.server.handlers, key.webhook.id));
@@ -763,11 +780,10 @@ test.each([0, 1])(
     );
     expect(s.starts).toEqual([]);
   },
-  36000,
 );
 
-test("HTTP deliveries from both senders start once each and disabled hooks keep no address", async () => {
-  const { handlers, agent, key, github } = await recoverOnHub(true);
+test("HTTP deliveries from both senders start once each and disabled hooks keep no address", async (context) => {
+  const { handlers, agent, key, github } = await recoverOnHub(context, true);
   const id = key.webhook.id;
   const address = await addressOf(handlers, id);
   const signed = github(key, "pair", ' { "number": 123 } ');
@@ -818,8 +834,8 @@ test("HTTP deliveries from both senders start once each and disabled hooks keep 
   await expect(fetch(address)).rejects.toThrow();
 }, 30000);
 
-test("guest settings hear when webhooks sign the shared device in", async () => {
-  const { handlers, tailscale } = await recoverOnHub(true);
+test("guest settings hear when webhooks sign the shared device in", async (context) => {
+  const { handlers, tailscale, dataDir } = await recoverOnHub(context, true);
   tailscale.network.isSignedIn = false;
   await handlers["guests.switch"]({ on: true }, call);
   const sendEvent = vi.fn();
@@ -844,8 +860,8 @@ test("guest settings hear when webhooks sign the shared device in", async () => 
   );
 }, 15000);
 
-test("guest links and webhooks share the device until the person forgets it", async () => {
-  const { handlers, key, tailscale, github, agent } = await recoverOnHub(true);
+test("guest links and webhooks share the device until the person forgets it", async (context) => {
+  const { handlers, key, tailscale, github, agent } = await recoverOnHub(context, true);
   const address = await addressOf(handlers, key.webhook.id);
   await handlers["guests.switch"]({ on: true }, call);
   await handlers["guests.outside"]({ to: "network", forget: false }, call);
@@ -884,14 +900,26 @@ test("guest links and webhooks share the device until the person forgets it", as
   await set();
   await vi.waitFor(async () => expect((await status()).outside?.confirm).toBe(wayName));
   await handlers["guests.outside"]({ to: "here", forget: true }, call);
-  expect(await status()).toMatchObject({ on: false, closed: expect.stringContaining("Tailscale") });
+  const off = await status();
+  expect(off.closed).toBeUndefined();
+  expect(off).toMatchObject({
+    on: false,
+    outside: { to: "here", is: "off", text: expect.stringContaining("Tailscale") },
+  });
   expect((await handlers["webhooks.list"]({}, call)).webhooks[0]?.address).toBeNull();
   await vi.waitFor(() => expect(device.killed).toBe(true));
   expect(device.orderOf("sign-out")).toHaveLength(1);
+  await handlers["webhooks.set"](here, call);
+  const local = await addressOf(handlers, key.webhook.id);
+  expect((await status()).outside?.text).toBeUndefined();
+  expect(await post(local, github(key, "local", '{"from":"here"}'))).toBe(202);
+  await vi.waitFor(() => expect(agent.opened[2]?.turns[0]).toContain('{"from":"here"}'), {
+    timeout: 10000,
+  });
 }, 15000);
 
-test("losing the hub cancels pending deliveries and leaves the switch off when it returns", async () => {
-  const { handlers, db, key, stamp } = await recoverOnHub(true);
+test("losing the hub cancels pending deliveries and leaves the switch off when it returns", async (context) => {
+  const { handlers, db, key, stamp } = await recoverOnHub(context, true);
   const choose = (value: string | null, count: number) =>
     handlers["savedSettings.put"](
       {
@@ -906,8 +934,8 @@ test("losing the hub cancels pending deliveries and leaves the switch off when i
   expect(deliveries).toMatchObject([{ outcome: "off" }]);
 });
 
-test("turning off cancels waiting runs even if the hub is switched back on immediately", async () => {
-  const s = setup();
+test("turning off cancels waiting runs even if the hub is switched back on immediately", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   await s.enable();
   await s.server.receive(s.github(key));
@@ -929,8 +957,8 @@ test("turning off cancels waiting runs even if the hub is switched back on immed
   expect(s.starts).toHaveLength(0);
 });
 
-test("an edit cannot raise the permission of a delivery already accepted", async () => {
-  const s = setup();
+test("an edit cannot raise the permission of a delivery already accepted", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   const { id, updatedAt: ifUpdatedAt } = key.webhook;
   await s.enable();
@@ -948,8 +976,8 @@ test("an edit cannot raise the permission of a delivery already accepted", async
   expect(s.starts).toHaveLength(0);
 });
 
-test("a signed-out agent starts no worktree and the ordinary methods refuse a non-repository", async () => {
-  const { handlers, db, key } = await recoverOnHub(false);
+test("a signed-out agent starts no worktree and the ordinary methods refuse a non-repository", async (context) => {
+  const { handlers, db, key } = await recoverOnHub(context, false);
   await expect(handlers["webhooks.create"](plan, call)).rejects.toMatchObject({
     code: errorCode.notARepository,
   });
@@ -963,8 +991,8 @@ test("a signed-out agent starts no worktree and the ordinary methods refuse a no
   expect(db.prepare("SELECT * FROM worktrees").all()).toEqual([]);
 }, 30000);
 
-test("the previous schema and database version survive webhook creation and delivery", async () => {
-  const s = setup();
+test("the previous schema and database version survive webhook creation and delivery", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   await s.enable();
   await s.server.receive(s.github(key));
@@ -977,8 +1005,8 @@ test("the previous schema and database version survive webhook creation and deli
   expect(s.db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 
-test("a delivery is refused if the disk fills as its transaction begins", async () => {
-  const s = setup();
+test("a delivery is refused if the disk fills as its transaction begins", async (context) => {
+  const s = setup(context);
   const key = await s.create();
   await s.enable();
   let reads = 0;

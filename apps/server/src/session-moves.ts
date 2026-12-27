@@ -36,6 +36,7 @@ import {
   type IncomingMove,
   type MoveOffer,
   type MovePacking,
+  type MovePackingOptions,
 } from "./session-move-pack.ts";
 import type { Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -77,7 +78,7 @@ interface Options {
   >;
   project: (id: string) => boolean;
   guest: (id: string) => boolean;
-  choose: (wanted: Choice) => Promise<Choice | undefined>;
+  choose: MovePackingOptions["choose"];
 }
 
 const request = z.union([
@@ -404,7 +405,7 @@ export class ComputerMoves {
     ticket.attempt = asked.attempt;
     ticket.tries++;
     const ceiling = lower(asked.mode, source.most ?? asked.mode);
-    const { wanted, ...route } = offer;
+    const { wanted: _wanted, ...route } = offer;
     const move: IncomingMove = { ...route, id, ceiling, name: source.name, chosen: ticket.chosen };
     const stop = new AbortController();
     const signal = AbortSignal.any([stop.signal, stream.signal]);
@@ -412,8 +413,16 @@ export class ComputerMoves {
     const cut = () => stream.close();
     stop.signal.addEventListener("abort", cut, { once: true });
     try {
-      const chosen = await choose({ ...wanted, mode: lower(ceiling, ticket.chosen.mode) });
+      const chosen = await choose(
+        { ...ticket.chosen, mode: lower(ceiling, ticket.chosen.mode) },
+        "now",
+      );
       if (!chosen) return await stream.send({ reason: "agent" });
+      if (
+        chosen.model !== ticket.chosen.model ||
+        chosen.thinkingLevel !== ticket.chosen.thinkingLevel
+      )
+        return await stream.send({ reason: "ticket" });
       move.chosen = chosen;
       const have =
         move.code || asked.compareHistory

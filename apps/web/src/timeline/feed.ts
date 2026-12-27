@@ -25,8 +25,8 @@ export interface Feed {
     A page that fails stops it with what arrived so far kept.
   */
   loadAll(): void;
-  /** As `loadAll`, until the item at `seq` is loaded. */
-  loadTo(seq: number): void;
+  /** As `loadAll`, until the item at `seq` is loaded. Returns whether a fetch started. */
+  loadTo(seq: number): boolean;
   close(): void;
 }
 
@@ -154,7 +154,8 @@ export function openFeed(
 
   function loadDown(to: number) {
     const { timeline, loadingOlder, reloads } = view;
-    if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder) return;
+    if (closed || loadingOlder || !timeline.loaded || !timeline.hasOlder || timeline.from <= to)
+      return false;
     set({ ...view, loadingOlder: true });
     const current = () => !closed && view.reloads === reloads;
     void (async () => {
@@ -202,6 +203,7 @@ export function openFeed(
         if (current()) set({ ...view, loadingOlder: false });
       },
     );
+    return true;
   }
 
   if (!view.timeline.loaded) source.fetchTimeline(session).then(hold, () => {});

@@ -65,7 +65,8 @@ export class FilesStore {
   results?: Outcome<FilesSearchResult>;
   /** The files whose name matches. Those of the text before stay until the new ones are known. */
   found?: Outcome<FilesFindResult>;
-  #findPending = false;
+  #findPending: false | "cached" | "fresh" = false;
+  #refreshPending = false;
   #searchId = 0;
   #searchAt = 0;
   #delay?: ReturnType<typeof setTimeout>;
@@ -104,8 +105,9 @@ export class FilesStore {
   }
   attach() {
     this.#attached = true;
-    this.refresh();
-    if (!this.results || this.#findPending) this.#scheduleSearch();
+    this.#refreshFiles();
+    if (this.#refreshPending) this.#resumeSearch();
+    else if (!this.results || this.#findPending) this.#scheduleSearch();
     window.addEventListener("focus", this.refresh);
     return () => {
       window.removeEventListener("focus", this.refresh);
@@ -121,6 +123,15 @@ export class FilesStore {
     };
   }
   refresh = () => {
+    if (validQuery(this.query)) {
+      clearTimeout(this.#delay);
+      this.#refreshPending = true;
+      this.#findPending = validFindQuery(this.query) && "fresh";
+      if (this.#attached) this.#resumeSearch();
+    }
+    this.#refreshFiles();
+  };
+  #refreshFiles() {
     if (!this.#attached) return;
     if (this.#refreshing) {
       this.#again = true;
@@ -138,10 +149,10 @@ export class FilesStore {
       this.#refreshing = false;
       if (this.#again) {
         this.#again = false;
-        this.refresh();
+        this.#refreshFiles();
       }
     });
-  };
+  }
   list(path: string) {
     if (this.#attached) return this.#queueListings([path]);
   }
@@ -284,7 +295,8 @@ export class FilesStore {
     this.query = query;
     this.options = options;
     this.results = undefined;
-    this.#findPending = validQuery(query) && validFindQuery(query);
+    this.#refreshPending = false;
+    this.#findPending = validQuery(query) && validFindQuery(query) && "cached";
     if (!this.#findPending) this.found = undefined;
     this.#publish();
     this.#searchAt = Date.now() + 300;
@@ -298,24 +310,27 @@ export class FilesStore {
     clearTimeout(this.#delay);
     if (!this.#attached || !validQuery(this.query)) return;
     this.results = undefined;
-    this.#findPending = validFindQuery(this.query);
+    this.#findPending = validFindQuery(this.query) && "cached";
     this.#publish();
     this.#resumeSearch();
   };
   #resumeSearch = () => {
     const id = ++this.#searchId;
-    if (!this.results)
+    if (!this.results || this.#refreshPending)
       void this.source.search(this.session, this.query, this.options).then((result) => {
         if (this.#searchId !== id) return;
+        this.#refreshPending = false;
         this.results = result;
         this.#publish();
       });
     if (this.#findPending)
-      void this.source.find(this.session, this.query).then((found) => {
-        if (this.#searchId !== id) return;
-        this.#findPending = false;
-        this.found = found;
-        this.#publish();
-      });
+      void this.source
+        .find(this.session, this.query, this.#findPending === "fresh")
+        .then((found) => {
+          if (this.#searchId !== id) return;
+          this.#findPending = false;
+          this.found = found;
+          this.#publish();
+        });
   };
 }

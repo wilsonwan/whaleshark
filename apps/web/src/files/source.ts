@@ -47,7 +47,7 @@ export interface FilesSource {
     known?: string,
   ): Promise<Outcome<FilesReadResult>>;
   /** The files whose path matches, best match first. */
-  find(session: string, query: string): Promise<Outcome<FilesFindResult>>;
+  find(session: string, query: string, refresh?: boolean): Promise<Outcome<FilesFindResult>>;
   search(
     session: string,
     query: string,

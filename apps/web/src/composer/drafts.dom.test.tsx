@@ -25,6 +25,7 @@ import {
   uncheckedGrowth,
 } from "./draft-store";
 import {
+  archivedText,
   Draft,
   unsentReporters,
   draftFor,
@@ -113,6 +114,81 @@ test.each(["count", "characters"])(
   },
 );
 
+test.each(["uploading", "failed"] as const)(
+  "a file still blocks sending after restart when its upload state was %s",
+  (state) => {
+    const pdf = { name: "report.pdf", kind: "file", size: 42 } as const;
+    a().update({
+      text: "Review this report",
+      chips: [
+        state === "uploading"
+          ? { state, file: pdf, controller: new AbortController() }
+          : { state, file: pdf, message: "Full" },
+      ],
+    });
+    reload();
+    const { text, chips } = a().read();
+    expect(text).toBe("Review this report");
+    expect(chips).toMatchObject([{ state: "failed", file: pdf }]);
+    expect(blockedBy(chips)).toBe("Remove the attachments that failed");
+    a().remove(chips[0]!);
+    reload();
+    expect(a().read().chips).toEqual([]);
+  },
+);
+
+test.each(["Review today", ""])(
+  "an older window changing text to %j keeps a live upload until removal",
+  (text) => {
+    const chip = {
+      state: "uploading",
+      file: { name: "report.pdf", kind: file.kind, size: file.size },
+      controller: new AbortController(),
+    } as const;
+    a().update({ text: "Review", chips: [chip] });
+    if (text) localStorage.setItem(storageKey(), JSON.stringify({ at: Date.now(), text }));
+    else localStorage.removeItem(storageKey());
+    a().follow();
+    expect(a().read().text).toBe(text);
+    expect(chip.controller.signal.aborted).toBe(false);
+    expect(a().read().chips[0]).toBe(chip);
+    expect(blockedBy(a().read().chips)).toBe("Waiting for uploads");
+    const other = new Draft({ machine, session: "a" });
+    expect(other.read().chips).toMatchObject([{ state: "failed", file: chip.file }]);
+    other.remove(other.read().chips[0]!);
+    a().follow();
+    expect(chip.controller.signal.aborted).toBe(true);
+    expect(a().read().chips).toEqual([]);
+    if (!text) expect(savedPlaces()).toEqual([]);
+  },
+);
+
+test("removing an interrupted file survives a concurrent text edit", () => {
+  a().update({ text: "Review", chips: [{ state: "failed", file, message: "Full" }] });
+  const other = new Draft({ machine, session: "a" });
+  a().update({ text: "Review today" });
+  other.remove(other.read().chips[0]!);
+  expect(other.read().chips).toEqual([]);
+  reload();
+  expect(a().read()).toMatchObject({ text: "Review today", chips: [] });
+});
+
+test("a second window follows an upload through completion", () => {
+  const chip = {
+    state: "uploading",
+    file: { name: file.name, kind: file.kind, size: file.size },
+    controller: new AbortController(),
+  } as const;
+  a().update({ chips: [chip] });
+  const other = new Draft({ machine, session: "a" });
+  expect(other.read().chips).toMatchObject([{ state: "failed" }]);
+  other.update({ text: "Review" });
+  a().finish(chip, { state: "ready", file });
+  other.follow();
+  expect(other.read().chips).toMatchObject([{ state: "ready", file }]);
+  expect(other.read().text).toBe("Review");
+});
+
 describe("paste recovery", () => {
   const paste = (text: string) => ({ id: "paste", text, lines: 1, start: 0, end: 0, into: "" });
   const quote = { kind: "quote", source: "You", text: "a quote" } as const;
@@ -138,7 +214,7 @@ describe("paste recovery", () => {
       if (action === "merge") a().update({ text: "Keep" });
       a().finish(chip, { state: "ready", file });
       other.follow();
-      expect(other.read().chips).toEqual([]);
+      expect(other.read().chips).toMatchObject([{ state: "failed", file: { name: file.name } }]);
       expect(chip.controller.signal.aborted).toBe(true);
       expect(a().read().chips).toEqual([local]);
     },
@@ -916,6 +992,19 @@ describe("in the conversation", () => {
     expect(localStorage.getItem(storageKey())).toBeNull();
   });
 
+  test("a background window keeps a failed file removed after sending", async () => {
+    a().update({ text: "Review", chips: [{ state: "failed", file, message: "Full" }] });
+    const background = new Draft({ machine, session: "a" });
+    const { source, user } = start();
+    await openSession();
+    await user.click(screen.getByRole("button", { name: "Remove a.txt" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(source.send).toHaveBeenCalledOnce();
+    background.follow();
+    expect(background.read()).toMatchObject({ text: "", chips: [] });
+    expect(savedPlaces()).toEqual([]);
+  });
+
   test("a reopened paste can be previewed and put in the message", async () => {
     const text = "x".repeat(5001);
     const paste = { id: "paste", text, lines: 1, start: 0, end: 0, into: "" };
@@ -1301,6 +1390,65 @@ test("comments alone tell the server the draft has unsent work", () => {
   });
   expect(a().saveExcerpt({ kind: "comments", source: "review", text: "Keep this" })).toBe(true);
   expect(report).toHaveBeenCalledExactlyOnceWith(machine);
+});
+
+test("an archive return leaves the destination error visible even after dismissal", async () => {
+  const { user } = startApp({ sessions: [session("a")] });
+  await openSession();
+  const error = "Empty the field first to edit this message.";
+  const from = draftFor("original", "b");
+  from.update({ text: "Follow up", returnedOnArchive: true, failure: archivedText });
+  act(() => {
+    a().update({ failure: error });
+    moveDraft(from, a(), "p1");
+  });
+  expect(screen.getByText(archivedText)).toBeTruthy();
+  expect(screen.getByText(error)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Dismiss archive notice" }));
+  expect(screen.queryByText(archivedText)).toBeNull();
+  expect(screen.getByText(error)).toBeTruthy();
+  const saved = new Draft({ machine, session: "a" });
+  expect(saved.read().text).toBe("Follow up");
+  expect(saved.read().returnedOnArchive).toBeUndefined();
+});
+
+test.each(["Follow up", ""])(
+  "an archive return with caption '%s' survives restart and reaches another window",
+  async (text) => {
+    const other = new Draft({ machine, session: "a" });
+    const from = draftFor("original", "b");
+    from.update({
+      text,
+      chips: [{ state: "ready", file }],
+      returnedOnArchive: true,
+      failure: archivedText,
+    });
+    moveDraft(from, a(), "p1");
+    reload();
+    const { user } = startApp({ sessions: [session("a")] });
+    await openSession();
+    expect(screen.getByText(archivedText)).toBeTruthy();
+    other.follow();
+    expect(other.read()).toMatchObject({ text, returnedOnArchive: true });
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "!");
+    expect(screen.queryByText(archivedText)).toBeNull();
+    other.follow();
+    expect(other.read().returnedOnArchive).toBeUndefined();
+  },
+);
+
+test("an ordinary draft move leaves each composer's errors in place", () => {
+  const from = draftFor("original", "a");
+  const to = draftFor("destination", "b");
+  const error = "Empty the field first to edit this message.";
+  from.update({ text: "Follow up", failure: error });
+  to.update({ failure: "Finish uploads or remove failed files first." });
+  moveDraft(from, to, "p");
+  expect(to.read()).toMatchObject({
+    text: "Follow up",
+    failure: "Finish uploads or remove failed files first.",
+  });
+  expect(from.read()).toMatchObject({ text: "", failure: error });
 });
 
 test("a move cannot evict its own source when storage is full", () => {

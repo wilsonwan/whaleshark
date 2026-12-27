@@ -64,15 +64,22 @@ internal enum class StepMark {
 /** What a check found: the address it got furthest with, or null before one ran. */
 internal data class HelpResult(
     val network: PhoneNetwork,
-    val best: AddressCheck?,
-    val others: List<AddressCheck>,
+    val checks: List<AddressCheck>,
+    private val givenCount: Int,
     val state: MachineState?,
-    /** What each way said, when there are several. */
-    val answers: List<String> = emptyList(),
 ) {
+    val throughHub = (state as? MachineState.Connected)?.throughHub == true
+
+    val best =
+        checks.find { it.failed == null } ?: checks.take(givenCount).maxByOrNull { it.passed }
+
+    val answers =
+        checks.takeIf { throughHub || it.size > 1 }.orEmpty().map { it.answer(throughHub) }
+
     val online: Boolean
         get() =
-            network.online ||
+            throughHub ||
+                network.online ||
                 (best != null && best.passed > CheckStep.Reach.ordinal) ||
                 (best?.failure as? AttachResult.Unreachable)?.kind == UnreachableKind.Refused
 
@@ -80,7 +87,7 @@ internal data class HelpResult(
         get() =
             when {
                 !online -> HelpStep.ONLINE
-                best == null -> null
+                throughHub || best == null -> null
                 best.failed != null -> best.failed?.help()
                 state is MachineState.Incompatible -> HelpStep.VERSION
                 else -> null
@@ -119,6 +126,7 @@ internal fun stepTitle(step: HelpStep, entry: MachineEntry, check: AddressCheck?
  * What went wrong at [result]'s failed step, and what the person can do about it, in plain words.
  */
 internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
+    if (result.throughHub) return hubMessage
     val check = result.best
     val failure = check?.failure
     val host = check?.address?.host ?: entry.addresses.first().host
@@ -193,13 +201,27 @@ internal fun stepAdvice(result: HelpResult, entry: MachineEntry): String {
     }
 }
 
+private const val hubMessage = "Connected through the hub."
+
 private val AddressCheck.answers
     get() = passed > CheckStep.SignIn.ordinal
 
-private fun AddressCheck.answer(): String {
+private fun AddressCheck.answer(throughHub: Boolean): String {
     val address = if (address.port == 22) address.host else "${address.host} port ${address.port}"
+    if ((failure as? AttachResult.NeedsPerson)?.reason is NeedsPersonReason.HostKeyChanged)
+        return ConnectionRefusal.HOST_KEY_CHANGED.sentence(address) +
+            " If you did not set up the computer again, do not connect to this address."
     val way = wayKind(this.address.host)?.let { "${it.words} ($address)" } ?: address
-    return "$way ${if (answers) "answers." else "does not answer."}"
+    if (!throughHub) return "$way ${if (answers) "answers." else "does not answer."}"
+    return when (failed) {
+        CheckStep.Find -> "$way could not be found."
+        CheckStep.Reach -> "$way does not answer."
+        CheckStep.Identity -> "$way failed the identity check."
+        CheckStep.SignIn -> "Sign-in failed for $way."
+        CheckStep.Install -> "$way failed the installation check."
+        CheckStep.Server -> "$way failed the server check."
+        null -> "$way answers."
+    }
 }
 
 private fun AddressCheck.logLine(): String {
@@ -225,8 +247,9 @@ internal fun helpLog(result: HelpResult, lines: List<String>): String = buildStr
         "phone: ${if (result.online) "online" else "offline"}, " +
             "VPN ${if (result.network.vpn) "on" else "off"}"
     )
+    if (result.throughHub) appendLine(hubMessage)
     for (line in lines) appendLine(line)
-    for (check in listOfNotNull(result.best) + result.others) appendLine(check.logLine())
+    for (check in result.checks) appendLine(check.logLine())
     if (result.state is MachineState.Incompatible)
         appendLine("server protocol ${result.state.protocol}, app protocol 1")
 }
@@ -267,10 +290,22 @@ internal class ConnectionHelp(
 
     private var lines = emptyList<String>()
 
-    /** The server that the last check did not find is there now and answers as [state]. */
-    fun arrived(state: MachineState.Connected) {
-        val last = result?.takeIf { !running && it.failed == HelpStep.INSTALL } ?: return
-        val done = last.copy(best = last.best?.copy(failed = null, failure = null), state = state)
+    fun update(state: MachineState?) {
+        val last = result?.takeUnless { running } ?: return
+        val throughHub = state is MachineState.Connected && state.throughHub
+        val done =
+            when {
+                last.throughHub != throughHub -> last.copy(state = state)
+                state is MachineState.Connected && last.failed == HelpStep.INSTALL ->
+                    last.copy(
+                        checks =
+                            last.checks.map {
+                                if (it == last.best) it.copy(failed = null, failure = null) else it
+                            },
+                        state = state,
+                    )
+                else -> return
+            }
         result = done
         log = helpLog(done, lines)
     }
@@ -287,12 +322,7 @@ internal class ConnectionHelp(
                 val beside = told.map { async { check(entry, it, record) } }
                 given.map { check(entry, it, record) } + beside.awaitAll()
             }
-            val best =
-                checks.find { it.failed == null }
-                    ?: checks.take(given.size).maxByOrNull { it.passed }
-            val answers = checks.takeIf { it.size > 1 }.orEmpty().map { it.answer() }
-            val done =
-                HelpResult(phone, best, checks - listOfNotNull(best).toSet(), state(), answers)
+            val done = HelpResult(phone, checks, given.size, state())
             result = done
             lines = synchronized(heard) { heard.toList() }
             log = helpLog(done, lines)
@@ -314,9 +344,7 @@ internal fun ConnectionHelpPage(
     val state = machine.state()
     val latest by rememberUpdatedState(state)
     LaunchedEffect(help) { help.open { latest } }
-    LaunchedEffect(state, help.result) {
-        if (state is MachineState.Connected) help.arrived(state)
-    }
+    LaunchedEffect(state, help.result) { help.update(state) }
     val panel = machine.server
     val view = panel?.let { key(it) { it.view() } }
     ConnectionHelpContent(
@@ -374,7 +402,9 @@ private fun ConnectionHelpContent(
     var copied by remember(help.log) { mutableStateOf(false) }
     Page("Connection help", back, Modifier.testTag("connection-help")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+            val throughHub = !help.running && result?.throughHub == true
             for (step in HelpStep.entries) {
+                if (throughHub && (step == HelpStep.FIND || step == HelpStep.REACH)) continue
                 val mark =
                     when {
                         help.running ->
@@ -419,8 +449,10 @@ private fun ConnectionHelpContent(
                 )
             else if (result != null && result.failed == null)
                 Text(
-                    "Every step works. If the app still does not connect, copy the log and " +
-                        "share it with whoever helps you.",
+                    if (throughHub) stepAdvice(result, entry)
+                    else
+                        "Every step works. If the app still does not connect, copy the log and " +
+                            "share it with whoever helps you.",
                     Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("help-advice"),
                     style = MaterialTheme.typography.bodyMedium,
                 )

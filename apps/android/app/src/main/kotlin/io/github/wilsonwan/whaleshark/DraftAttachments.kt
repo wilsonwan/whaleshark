@@ -148,7 +148,7 @@ internal fun DraftAttachment(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (state is ChipState.Failed) {
+            if (state is ChipState.Failed && chip.canRetry) {
                 IconAction(
                     LineIcons.refreshCw,
                     "Try again",

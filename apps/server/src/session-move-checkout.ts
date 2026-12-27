@@ -21,7 +21,8 @@ import {
 import { dirname, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createDeflate, deflateSync } from "node:zlib";
-import { isBranchName, maxBranchNameBytes } from "@whaleshark/protocol";
+import { errorCode, isBranchName, maxBranchNameBytes } from "@whaleshark/protocol";
+import { MethodError } from "./method-error.ts";
 import { isInside } from "./folders.ts";
 import { isSystemError } from "./exit.ts";
 import { statAt, type BlobEntry } from "./git-move-files.ts";
@@ -166,42 +167,95 @@ async function defaultBase(
   options: MovePackingOptions,
   signal: AbortSignal,
 ) {
-  if (!(await git.command(["rev-list", "--all", "--max-count=1"])).length) {
-    const format = (await git.command(["rev-parse", "--show-object-format"])).toString().trim();
-    return {
-      head: "0".repeat(format === "sha256" ? 64 : 40),
-      branch: "session",
-      base: { kind: "current" } as const,
-    };
-  }
   const names = (await git.command(["remote"])).toString().trim().split("\n").filter(Boolean);
   if (!names.length) {
+    if (!(await git.command(["rev-list", "--all", "--max-count=1"])).length) {
+      const format = (await git.command(["rev-parse", "--show-object-format"])).toString().trim();
+      return {
+        head: "0".repeat(format === "sha256" ? 64 : 40),
+        branch: "session",
+        base: { kind: "current" } as const,
+      };
+    }
     const { commit } = await git.head();
     return { head: commit, branch: "session", base: { kind: "current" } as const };
   }
   const remote = await chooseRemote({ run: git.run, repository: source }, names, null, "fetch");
-  const advertised = await options.git({
-    cwd: git.cwd,
-    args: ["ls-remote", "--symref", "--", remote, "HEAD"],
-    signal,
-    startedAt: options.now(),
-    timeLimitMs: 30_000,
-    maxStdout: 4096,
-    overflow: "fail",
-  });
-  const branch =
-    advertised.code === 0 &&
-    /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout.toString())?.[1];
-  if (!branch || !isBranchName(branch))
+  const runRemote = async (args: string[], input?: Buffer) => {
+    try {
+      return await options.git({
+        cwd: git.cwd,
+        args,
+        input,
+        signal,
+        startedAt: options.now(),
+        timeLimitMs: 30_000,
+        maxStdout: 4096,
+        overflow: "fail",
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof MethodError && error.code === errorCode.timedOut)
+        throw new MoveProblem(
+          "Getting the default branch took too long. Try again.",
+          "default_branch",
+        );
+      throw error;
+    }
+  };
+  const advertised = await runRemote(["ls-remote", "--symref", "--", remote, "HEAD"]);
+  const output = advertised.stdout.toString();
+  const branch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(output)?.[1];
+  const head = /^([a-f0-9]{40}|[a-f0-9]{64})\tHEAD$/m.exec(output)?.[1];
+  if (advertised.code !== 0 || !branch || !isBranchName(branch) || !head)
     throw new MoveProblem(
       "The default branch is unknown. Check the remote on the other computer and try again.",
       "default_branch",
     );
-  const head = await git.oid([
-    "rev-parse",
-    "--verify",
-    "refs/remotes/" + remote + "/" + branch + "^{commit}",
-  ]);
+  const hasCommit = async () => {
+    const result = await git.run({
+      cwd: git.cwd,
+      args: ["rev-parse", "--verify", head + "^{commit}"],
+      maxStdout: 128,
+      overflow: "fail",
+    });
+    return result.code === 0 && result.stdout.toString().trim() === head;
+  };
+  const fetchFailed = () =>
+    new MoveProblem("Could not fetch the default branch. Try again.", "default_branch");
+  const fetchObjects = async (ids: string[]) => {
+    const fetched = await runRemote(
+      [
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        "--stdin",
+        "--end-of-options",
+        remote,
+      ],
+      Buffer.from(ids.join("\n") + "\n"),
+    );
+    if (fetched.code !== 0) throw fetchFailed();
+  };
+  if (!(await hasCommit())) {
+    await fetchObjects([head]);
+    if (!(await hasCommit())) throw fetchFailed();
+  }
+  let previous = new Set<string>();
+  for (;;) {
+    const objects = await git.command(
+      ["rev-list", "--objects", "--quiet", "--missing=print", "--max-count=1", head],
+      undefined,
+      undefined,
+      true,
+    );
+    const missing = objects.toString().match(/^\?[a-f0-9]+$/gm);
+    if (!missing) break;
+    if (missing.some((id) => previous.has(id))) throw fetchFailed();
+    await fetchObjects(missing.map((id) => id.slice(1)));
+    previous = new Set(missing);
+  }
   return {
     head,
     branch: "session",

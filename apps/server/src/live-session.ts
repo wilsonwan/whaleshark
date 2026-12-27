@@ -165,8 +165,7 @@ export interface Live {
   unconfirmedCommands?: boolean;
   /** Runs until what ended in the background is no longer written down. */
   forgetTimer?: unknown;
-  /** How much of what runs in the background is written down. */
-  keptBackground?: number;
+  keptBackground?: SessionBackground["unfinished"];
   /** When a turn last ended that the agent did not begin by itself. */
   restedAt?: number;
   /** The agent began the turn that ended last by itself. */

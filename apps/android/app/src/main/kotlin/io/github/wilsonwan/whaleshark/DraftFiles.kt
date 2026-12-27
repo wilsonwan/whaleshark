@@ -28,6 +28,8 @@ internal data class SavedFile(
     val pasted: String? = null,
 )
 
+internal data class InterruptedFile(val name: String, val kind: AttachmentKind, val size: Long)
+
 internal data class ReturnedWords(val length: Int, val files: List<String>, val previous: String?)
 
 internal data class SavedText(
@@ -35,6 +37,7 @@ internal data class SavedText(
     val files: List<SavedFile>,
     val excerpts: List<Excerpt> = emptyList(),
     val pending: List<String> = emptyList(),
+    val interrupted: List<InterruptedFile> = emptyList(),
     val uncertainRemoval: Boolean = false,
     val returned: ReturnedWords? = null,
 ) {
@@ -43,7 +46,7 @@ internal data class SavedText(
             files.map {
                 if (queued) UploadChip(it.copy(since = System.currentTimeMillis()))
                 else UploadChip(it)
-            } + pending.map(::UploadChip)
+            } + pending.map(::UploadChip) + interrupted.map(::UploadChip)
         val added =
             returned
                 ?.takeIf { it.length in 0..text.length }
@@ -89,6 +92,7 @@ internal data class SavedDraft(
     val edits: String? = null,
     val excerpts: List<Excerpt> = emptyList(),
     val pending: List<String> = emptyList(),
+    val interrupted: List<InterruptedFile> = emptyList(),
     /** What stood in the box before the edit, or null. */
     val aside: SavedText? = null,
     /** The sent message that this one replaces, or null. */
@@ -103,7 +107,12 @@ internal data class SavedDraft(
 ) {
     /** Whether the box has nothing. */
     val empty
-        get() = text.isEmpty() && files.isEmpty() && excerpts.isEmpty() && pending.isEmpty()
+        get() =
+            text.isEmpty() &&
+                files.isEmpty() &&
+                excerpts.isEmpty() &&
+                pending.isEmpty() &&
+                interrupted.isEmpty()
 }
 
 internal fun draftFileName(key: DraftKey) =
@@ -240,7 +249,7 @@ internal class DraftFiles(folder: () -> File) {
                 for (answer in draft.handledAnswers) addJsonObject { answer.writeTo(this) }
             }
         putReturned(draft.returned)
-        putPending(draft.pending)
+        putPending(draft.pending, draft.interrupted)
         draft.aside?.let { put("aside", it.encode()) }
     }
 
@@ -269,6 +278,7 @@ internal class DraftFiles(folder: () -> File) {
                 row["edits"]?.jsonPrimitive?.contentOrNull,
                 excerpts(row),
                 pending(row),
+                interrupted(row),
                 row["aside"]?.jsonObject?.let(::savedText),
                 row["replaces"]?.jsonPrimitive?.contentOrNull,
                 row["kept"]?.jsonArray.orEmpty().map {
@@ -359,7 +369,7 @@ internal fun SavedText.encode() = buildJsonObject {
     put("excerpts", encodeExcerpts(excerpts))
     put("files", encodeFiles(files))
     putReturned(returned)
-    putPending(pending)
+    putPending(pending, interrupted)
     if (uncertainRemoval) put("uncertainRemoval", true)
 }
 
@@ -380,9 +390,30 @@ private fun returnedWords(row: JsonObject) =
         ReturnedWords(length, ids, words.text("previous"))
     }
 
-private fun JsonObjectBuilder.putPending(pending: List<String>) {
+private fun JsonObjectBuilder.putPending(
+    pending: List<String>,
+    interrupted: List<InterruptedFile>,
+) {
+    if (interrupted.isNotEmpty())
+        putJsonArray("interrupted") {
+            for (file in interrupted) addJsonObject {
+                put("name", hideKeys(file.name))
+                put("kind", file.kind.name)
+                put("size", file.size)
+            }
+        }
     if (pending.isNotEmpty()) put("pending", JsonArray(pending.map { JsonPrimitive(it) }))
 }
+
+private fun interrupted(row: JsonObject) =
+    row["interrupted"]?.jsonArray.orEmpty().map {
+        val file = it.jsonObject
+        InterruptedFile(
+            file.needed("name"),
+            AttachmentKind.valueOf(file.needed("kind")),
+            file.needed("size").toLong(),
+        )
+    }
 
 private fun pending(row: JsonObject) =
     row["pending"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
@@ -393,6 +424,7 @@ internal fun savedText(row: JsonObject) =
         files(row),
         excerpts(row),
         pending(row),
+        interrupted(row),
         row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
         returnedWords(row),
     )

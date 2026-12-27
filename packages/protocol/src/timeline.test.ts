@@ -443,6 +443,13 @@ describe("question limits", () => {
     expect(accepts(requestDetailsSchema, questions(question(), question()))).toBe(true);
   });
 
+  test("a form field starts after a newline within the question", () => {
+    const text = "🐋\nColour";
+    expect(valid({ text, fieldStart: 3 })).toBe(true);
+    expect(valid({ text, fieldStart: 2 })).toBe(false);
+    expect(valid({ text: "🐋\n", fieldStart: 3 })).toBe(false);
+  });
+
   test("a question with no options is written", () => {
     expect(valid({ options: [], written: true })).toBe(true);
     expect(valid({ options: [], written: false })).toBe(false);

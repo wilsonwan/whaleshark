@@ -1130,6 +1130,7 @@ export class Sessions implements ToolSessions {
       "The agent could not stop the subagent",
     );
     if (!adapter.stopSubagent) throw unavailable;
+    const background = live.background.running.find((entry) => entry.item === item);
     const deadline = this.#deadline();
     let cancel!: () => void;
     const closed = new Promise<void>((resolve) => {
@@ -1148,6 +1149,7 @@ export class Sessions implements ToolSessions {
         const text = live.secrets.scrub(result.text).replace(/\p{Cc}/gu, " ");
         throw new MethodError(errorCode.agentUnavailable, cutString(text, maxAgentTextLength));
       }
+      if (background) this.#confirmBackgroundStop(live, background.id);
       return {};
     } finally {
       deadline.cancel();
@@ -1191,24 +1193,24 @@ export class Sessions implements ToolSessions {
   }: ParsedParams<"sessions.stopBackground">): Promise<Result<"sessions.stopBackground">> {
     this.checkComputerMove(session);
     const live = this.#get(session);
-    const key = live.background.runningKey(id);
+    const entry = live.background.runningEntry(id);
     const { adapter } = live;
-    if (key === undefined || !adapter)
-      throw new MethodError(errorCode.invalidParams, "It no longer runs");
-    if (!adapter.stopBackground)
+    if (!entry || !adapter) throw new MethodError(errorCode.invalidParams, "It no longer runs");
+    if (!entry.canStop || !adapter.stopBackground)
       throw new MethodError(errorCode.unsupported, "This agent cannot stop it alone");
     const deadline = this.#deadline();
     try {
-      const result = await Promise.race([deadline.expired, adapter.stopBackground(key)]);
+      const result = await Promise.race([deadline.expired, adapter.stopBackground(entry.key)]);
       if (result === "timed-out")
         throw new MethodError(
           errorCode.timedOut,
           "The agent did not confirm the stop within 10 seconds",
         );
-      if (result.outcome === "failed" && live.background.runningKey(id) !== undefined) {
+      if (result.outcome === "failed" && live.background.runningEntry(id) !== undefined) {
         const text = live.secrets.scrub(result.text).replace(/\p{Cc}/gu, " ");
         throw new MethodError(errorCode.agentUnavailable, cutString(text, maxAgentTextLength));
       }
+      if (result.outcome === "stopped") this.#confirmBackgroundStop(live, id);
       return {};
     } finally {
       deadline.cancel();
@@ -4222,6 +4224,7 @@ export class Sessions implements ToolSessions {
   async moveChoice(
     wanted: ParsedParams<"sessions.expectMove">["wanted"],
     checks: Pick<AgentChecks, "get">,
+    refresh?: "now",
   ) {
     const { agent, model, thinkingLevel } = wanted;
     const adapter = this.adapter(agent);
@@ -4235,7 +4238,13 @@ export class Sessions implements ToolSessions {
     if (model && adapter.capabilities.models) {
       for (const level of new Set([thinkingLevel, null])) {
         try {
-          await models.checkChoice(adapter, model, level);
+          await models.checkChoice(
+            adapter,
+            model,
+            level,
+            false,
+            level === thinkingLevel ? refresh : undefined,
+          );
           return { agent, mode, model, thinkingLevel: level };
         } catch (error) {
           if (!(error instanceof MethodError && error.code === errorCode.modelUnavailable))
@@ -5783,19 +5792,27 @@ export class Sessions implements ToolSessions {
     );
   }
 
+  #confirmBackgroundStop(live: Live, id: string): void {
+    if (this.#closed) return;
+    live.background.confirmStop(id);
+    if (!live.keptBackground) return;
+    live.keptBackground = live.keptBackground.filter((entry) => entry.id !== id);
+    this.#cutOff.save(live.record.id, live.keptBackground);
+  }
+
   /** Writes down what runs, at once when there is more of it, and after a while when it ended. */
   #keepBackground(live: Live, atOnce = false): void {
     if (this.#closed) return;
     this.#clock.clearTimeout(live.forgetTimer);
     live.forgetTimer = undefined;
-    const running = live.background.running.length;
+    const running = live.background.unfinished.length;
     this.#trackBackground(live);
     const save = () => {
       live.forgetTimer = undefined;
-      live.keptBackground = live.background.running.length;
-      this.#cutOff.save(live.record.id, live.background.running);
+      live.keptBackground = live.background.unfinished;
+      this.#cutOff.save(live.record.id, live.keptBackground);
     };
-    const kept = live.keptBackground ?? 0;
+    const kept = live.keptBackground?.length ?? 0;
     if (!running && !kept) return;
     if (atOnce || running >= kept) return save();
     live.forgetTimer = this.#clock.setTimeout(() => this.#guard(save), forgetAfterMs);

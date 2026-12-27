@@ -600,7 +600,7 @@ class SessionCommitTest : ShellFixture() {
     fun automaticCommitLeavesNewlyStagedFilesToTheServer() = runTest {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
-        fake.features = listOf("git-auto-stage")
+        fake.features = listOf("git-auto-stage", "git-commit-checkout")
         openList(fake)
         val files = fake.files
         files.status = files.status(files.changed("a.kt"))
@@ -608,7 +608,26 @@ class SessionCommitTest : ShellFixture() {
         tag("git-message").performTextInput("Save")
         way("commit-only")
         assertTrue(fake.params("git.stage").isEmpty())
-        assertEquals(JsonPrimitive(true), fake.params("git.commit").single()["all"])
+        val commit = fake.params("git.commit").single()
+        assertEquals(JsonPrimitive(true), commit["all"])
+        val checkout = commit.getValue("checkout").jsonObject
+        assertEquals(JsonPrimitive("/work/app"), checkout["root"])
+        assertEquals(JsonPrimitive("main"), checkout["branch"])
+        assertEquals(JsonPrimitive("a".repeat(40)), checkout["head"])
+    }
+
+    @Test
+    fun olderServerRechecksTheBranchBeforeStagingForCommit() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"))
+        openChanges()
+        tag("git-message").performTextInput("Save")
+        files.status = files.status(files.changed("a.kt"), branch = "topic")
+        way("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.commit").isEmpty())
+        tag("git-problem").assertTextEquals("The checkout changed. Refresh and try again.")
     }
 
     @Test
@@ -733,7 +752,10 @@ class SessionCommitTest : ShellFixture() {
 
     @Test
     fun onlyTheChosenFilesAreStaged() = runTest {
-        val fake = openList()
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = fake.features + "git-commit-checkout"
+        openList(fake)
         val files = fake.files
         val renamed =
             JsonObject(
@@ -760,6 +782,8 @@ class SessionCommitTest : ShellFixture() {
         assertTrue(fake.params("git.push").isEmpty())
         assertTrue(fake.params("git.unstage").isEmpty())
         assertEquals(listOf("new.kt", "b.kt"), fake.params("git.stage").single().paths())
+        val checkout = fake.params("git.commit").single().getValue("checkout")
+        assertEquals(checkout, fake.params("git.stage").single()["expected"])
         tag("choose-0").assertIsOff()
         tag("git-next").assertTextEquals("Push")
         press("choose-0")

@@ -28,7 +28,7 @@ test("an unfinished commit does not follow a saved connection to a different ser
   expect(getCommitDraft(id)).toBe("");
 });
 
-test("an interrupted recording stays with its draft across disconnect, but not deletion or server replacement", () => {
+test("an interrupted recording stays with its draft across disconnect, and only its name after server replacement", () => {
   const connected = { ...forge(server), route: 1 };
   const machines = follow(connected);
   const controller = new AbortController();
@@ -44,7 +44,9 @@ test("an interrupted recording stays with its draft across disconnect, but not d
   expect(draftFor("a", anvilId).read().chips).toEqual([]);
   expect(draftFor("b", forgeId).read().chips).toEqual([]);
   machines.set([{ ...reconnect, serverId: other }]);
-  expect(draft().read().chips).toEqual([]);
+  expect(draft().read().chips).toEqual([
+    { state: "failed", file, message: expect.stringContaining("Upload interrupted") },
+  ]);
   draft().update({ chips: [{ state: "failed", file, clip, message: "Interrupted" }] });
   machines.set([]);
   expect(draft().read().chips).toEqual([]);

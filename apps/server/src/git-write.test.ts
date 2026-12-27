@@ -486,6 +486,44 @@ describe("git.commit", () => {
     expect(readFileSync(lock, "utf8")).toBe("busy");
   });
 
+  test("a branch switch after status stops a commit before automatic staging", async () => {
+    write(repo, "a.txt", "first");
+    commitAll(env, repo);
+    const scene = open();
+    write(repo, "a.txt", "new");
+    const { root, branch, head } = (await scene.status()).repository!;
+    git(env, repo, "switch", "-c", "topic");
+    const before = snapshot(repo);
+    const checkout = { root, branch, head };
+    await expect(
+      scene.call("git.commit", { message: "Save", all: true, checkout }),
+    ).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+      message: "The checkout changed. Refresh and try again.",
+    });
+    expect(snapshot(repo)).toEqual(before);
+  });
+
+  test("a staged commit checks the repository and HEAD even on the same branch", async () => {
+    const scene = open();
+    write(repo, "a.txt", "new");
+    await scene.stage({ paths: ["a.txt"] });
+    const { root, branch, head } = (await scene.status()).repository!;
+    const before = snapshot(repo);
+    for (const change of [{ root: join(root, "other") }, { head: "a".repeat(40) }]) {
+      const checkout = { root, branch, head, ...change };
+      await expect(scene.call("git.commit", { message: "Save", checkout })).rejects.toMatchObject({
+        code: errorCode.gitFailed,
+      });
+      expect(snapshot(repo)).toEqual(before);
+    }
+    const saved = await scene.call("git.commit", {
+      message: "Save",
+      checkout: { root, branch, head },
+    });
+    expect(saved.status?.repository?.head).toBe(saved.commit);
+  });
+
   test("automatic commit stages changes only when needed and leaves out new secrets", async () => {
     write(repo, "a.txt", "new");
     write(repo, ".env", "KEY=1");

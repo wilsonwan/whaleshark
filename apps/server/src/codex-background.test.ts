@@ -1,3 +1,4 @@
+import { maxBackgroundEntries } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
 import type { BackgroundWork } from "./adapter.ts";
 import { plainText } from "./clean-text.ts";
@@ -75,6 +76,32 @@ test("only what outlives its turn is listed, the oldest first, with when it bega
     { at: since + 10, how: "done" },
     { at: since + 10, how: "failed" },
   ]);
+});
+
+test("a full list keeps running commands before children and drops ended commands first", async () => {
+  const { background, start, end, last, clock } = setup();
+  start("dev");
+  start("short");
+  await background.turnEnded();
+  end("short");
+  clock.advance(5);
+  const children = Array.from({ length: maxBackgroundEntries }, (_, index): BackgroundWork => ({
+    key: String(index),
+    kind: "subagent",
+    text: "Review",
+    since: clock.now(),
+    canStop: false,
+  }));
+  background.setChildren(children);
+  expect(last()).toHaveLength(maxBackgroundEntries);
+  expect(last()?.[0]).toMatchObject({ key: "background/1", text: "run dev" });
+  expect(
+    last()
+      ?.slice(1)
+      .every((work) => work.kind === "subagent"),
+  ).toBe(true);
+  end("dev");
+  expect(last()).toEqual(children);
 });
 
 test("the first command stays first when it finishes after eight others", async () => {

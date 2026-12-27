@@ -44,7 +44,7 @@ function isListable(path: string): boolean {
 }
 
 class Collector {
-  readonly paths: string[] = [];
+  paths: string[] = [];
   complete = true;
   #read = 0;
   remainingBytes = maxListedBytes;
@@ -141,22 +141,30 @@ async function runListing(
 
 async function gitListing(call: FileCall, cwd: string): Promise<GitListing> {
   const collector = new Collector();
+  const deleted = new Set<string>();
   let previous: string | undefined;
   const tracked = await runListing(
     call,
     cwd,
-    ["ls-files", "-z", "--stage", "--cached"],
+    ["ls-files", "-z", "-t", "--stage", "--cached", "--deleted"],
     collector,
     (record) => {
       const tab = record.indexOf(0x09);
-      if (tab === -1 || record.toString("latin1", 0, record.indexOf(0x20)) === gitlinkMode) return;
+      if (tab === -1 || record.toString("latin1", 2, 8) === gitlinkMode) return;
       const path = decode(record.subarray(tab + 1));
-      if (path === undefined || path === previous || !isListable(path)) return;
+      if (path === undefined || !isListable(path)) return;
+      if (record.toString("latin1", 0, 1) === "R") {
+        deleted.add(path);
+        return;
+      }
+      if (path === previous) return;
       previous = path;
       collector.paths.push(path);
     },
   );
-  if (tracked.kind !== "listed" || !collector.complete) return tracked;
+  if (tracked.kind !== "listed") return tracked;
+  if (deleted.size) collector.paths = collector.paths.filter((path) => !deleted.has(path));
+  if (!collector.complete) return { kind: "listed", listing: collector.listing() };
   return runListing(
     call,
     cwd,
@@ -295,8 +303,19 @@ export class FileListings {
    * The listing of the call's root, made with the call when none is held. A request that shared a
    * listing whose own call timed out makes a new one with its own call.
    */
-  async get(call: FileCall, fellBack: (reason: string) => void): Promise<FileListing> {
+  async get(
+    call: FileCall,
+    refresh: boolean,
+    fellBack: (reason: string) => void,
+  ): Promise<FileListing> {
     const key = call.root.toString("latin1");
+    if (refresh) {
+      const held = this.#held.get(key);
+      if (held) {
+        this.#clock.clearTimeout(held.timer);
+        this.#held.delete(key);
+      }
+    }
     for (;;) {
       const held = this.#held.get(key) ?? this.#start(key, call, fellBack);
       try {

@@ -2137,6 +2137,84 @@ describe("the timeline in the app", () => {
       return { ...result, fetches };
     }
 
+    test.each(["reconnect", "reconnect after scrolling", "retry"])(
+      "a failed search jump waits for the matching message on %s",
+      async (recovery) => {
+        const items = Array.from({ length: 105 }, (_, i) => userDraft(`u${i + 1}`));
+        const source = createAgentSource({ sessions: [session("a")], timelines: { a: items } });
+        renderApp({ source });
+        const region = await open();
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+        const fetchPage = source.fetchTimeline;
+        const fetches = vi.spyOn(source, "fetchTimeline");
+        if (recovery === "retry") fetches.mockImplementationOnce(fetchPage);
+        fetches.mockRejectedValueOnce(new Error("Failed"));
+        act(() => openSessionAt(source, session("a"), 1));
+        if (recovery !== "retry") act(source.disconnect);
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+        expect(fetches.mock.calls).toEqual([
+          ["a", 56],
+          ["a", 6],
+        ]);
+        expect(region.querySelector("[data-target]")).toBeNull();
+
+        if (recovery === "reconnect after scrolling") {
+          fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+          fireEvent.wheel(region, { deltaY: -100 });
+          fireEvent.scroll(region);
+          act(() => source.reconnect());
+          expect(fetches.mock.calls.slice(2)).toEqual([["a", 56]]);
+          const rect = vi.spyOn(Element.prototype, "getBoundingClientRect");
+          onTestFinished(() => rect.mockRestore());
+          rect.mockImplementation(function (this: Element) {
+            return new DOMRect(0, this.getAttribute("data-seq") === "6" ? -5000 : 0, 100, 80);
+          });
+          await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+          expect(fetches.mock.calls.at(-1)).toEqual(["a", 6]);
+        } else if (recovery === "reconnect") act(() => source.reconnect());
+        else fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+        expect(region.querySelector("[data-target]")?.getAttribute("data-seq")).toBe("1");
+      },
+    );
+
+    test("the retry button stays outside the floating navigation when scrolled up", async () => {
+      const { source, fetches } = longSetUp(105);
+      const region = await open();
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+      fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+      vi.spyOn(region, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 5000, 600, 500));
+      region.scrollTop = 4500;
+      fireEvent.wheel(region, { deltaY: -100 });
+      region.scrollTop = 4000;
+      fireEvent.scroll(region);
+      fetches.mockRejectedValueOnce(new Error("Failed"));
+      act(() => openSessionAt(source, session("a"), 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      const jump = screen.getByRole("button", { name: "Jump to latest" });
+      const retry = screen.getByRole("button", { name: "Try again" });
+      const bounds = jump.closest(".absolute")!.closest(".relative")!;
+      expect(bounds.contains(region)).toBe(true);
+      expect(bounds.contains(retry)).toBe(false);
+    });
+
+    test("leaving a conversation cancels a failed search jump", async () => {
+      const { source } = setUp({
+        sessions: [session("a"), session("b")],
+        items: Array.from({ length: 105 }, (_, i) => userDraft(`u${i + 1}`)),
+      });
+      await open();
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+      vi.spyOn(source, "fetchTimeline").mockRejectedValueOnce(new Error("Failed"));
+      act(() => openSessionAt(source, session("a"), 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      await open("b");
+      const region = await open("a");
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay * 2));
+      expect(region.querySelector("[data-target]")).toBeNull();
+    });
+
     test("an older request waits for reconnection before loading its conversation link", async () => {
       const request = approvalRequest();
       const items = [

@@ -535,6 +535,60 @@ describe("viewing and searching", () => {
     expect(files.search.mock.calls[1]).toEqual(["s1", "ONE", { caseSensitive: true, regex: true }]);
   });
 
+  test.each(["Files: Refresh", "refresh from Git", "turn end", "window focus"])(
+    "%s updates matching names and lines with the current search options",
+    async (trigger) => {
+      const data: SampleFolder = { "retry.ts": { text: "retry();" } };
+      const { source, user, files } = await start(data);
+      type("retry");
+      await click(toggle("Match case"));
+      await click(toggle("Regular expression"));
+      await enter();
+      expect(results().textContent).toContain("retry();");
+      expect(names().textContent).toContain("retry.ts");
+
+      if (trigger === "turn end")
+        await act(async () => source.put({ sessions: [session("s1", { state: "working" })] }));
+      if (trigger === "refresh from Git") await showGitTab();
+      delete data["retry.ts"];
+      data["send.ts"] = { text: "RETRY();" };
+      if (trigger === "Files: Refresh" || trigger === "refresh from Git") {
+        await shortcut("k", false);
+        await user.keyboard("Files: Refresh{Enter}");
+      } else if (trigger === "turn end") {
+        await act(async () => source.put({ sessions: [session("s1", { state: "done" })] }));
+      } else await focusWindow();
+
+      expect(screen.queryByRole("list", { name: "Search results" })).toBeNull();
+      expect(screen.getByText("No results")).toBeTruthy();
+      expect(field().value).toBe("retry");
+      expect(files.find).toHaveBeenLastCalledWith("s1", "retry", true);
+      expect(files.search).toHaveBeenLastCalledWith("s1", "retry", {
+        caseSensitive: true,
+        regex: true,
+      });
+    },
+  );
+
+  test("turn end keeps the focused match mounted while results refresh", async () => {
+    const { source, files, user } = await start({ "a.ts": { text: "retry();\n".repeat(100) } });
+    type("retry");
+    await enter();
+    await act(async () => source.put({ sessions: [session("s1", { state: "working" })] }));
+    const rows = within(results()).getAllByRole("button");
+    rows[49].focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(rows[50]);
+    const held = deferred<Awaited<ReturnType<FilesSource["search"]>>>();
+    expect(files.search).toHaveBeenCalledTimes(1);
+    files.search.mockReturnValueOnce(held.promise);
+    await act(async () => source.put({ sessions: [session("s1", { state: "done" })] }));
+    expect(files.search).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(rows[50]);
+    await act(async () => held.resolve(await files.search.mock.results[0].value));
+    expect(document.activeElement).toBe(rows[50]);
+  });
+
   test("one field finds names first, then words, and both can be walked with the arrow keys", async () => {
     const { files, user } = await start({
       "src/retry.ts": { text: "export const limit = 3;" },
@@ -543,7 +597,7 @@ describe("viewing and searching", () => {
     await shortcut("f");
     type("retry");
     await enter();
-    expect(files.find).toHaveBeenCalledWith("s1", "retry");
+    expect(files.find).toHaveBeenCalledWith("s1", "retry", false);
     expect(names().textContent).toBe("retry.tssrc");
     expect(results().textContent).toContain("src/send.ts");
     await user.keyboard("{ArrowDown}");

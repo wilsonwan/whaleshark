@@ -25,6 +25,7 @@ export interface StartedFrom {
 export type DraftFile = Attachment & { restoredBy?: string; note?: string };
 
 export interface SavedDraft extends SavedMessage {
+  returnedOnArchive?: true;
   evictedPastes?: string[];
   kept?: readonly SavedMessage[];
 }
@@ -42,6 +43,7 @@ export interface SavedMessage {
   restored?: NonNullable<SavedMessage["replaces"]> & { previous?: string };
   /** Whether a key in it was masked. */
   hidden?: true;
+  interrupted?: { id: string; name: string; kind: Attachment["kind"]; size: number }[];
   pending?: { id: string; pasted: string }[];
   uncertainRemoval?: true;
   /**
@@ -86,9 +88,11 @@ export function placeStore(prefix: string) {
       if (raw === null) localStorage.removeItem(keyOf(place));
       else localStorage.setItem(keyOf(place), raw);
     },
-    places: (): Place[] => {
+    places: (exclude?: string): Place[] => {
       try {
-        return keys().flatMap((key) => placeIn(prefix, key) ?? []);
+        return keys().flatMap((key) =>
+          exclude && localStorage.getItem(key) === exclude ? [] : (placeIn(prefix, key) ?? []),
+        );
       } catch {
         return [];
       }
@@ -196,7 +200,12 @@ export function parseStored(raw: string): SavedDraft | null {
   const evictedPastes = Array.isArray(ids)
     ? ids.filter((id): id is string => typeof id === "string")
     : undefined;
-  return { ...draft, kept, evictedPastes };
+  return {
+    ...draft,
+    kept,
+    evictedPastes,
+    ...(value?.returnedOnArchive === true && { returnedOnArchive: true }),
+  };
 }
 
 function messageOf(value: Record<string, unknown> | undefined): SavedMessage | null {
@@ -221,7 +230,21 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
       return typeof id === "string" && typeof pasted === "string" && pasted ? [{ id, pasted }] : [];
     },
   );
+  const interrupted = (
+    Array.isArray(value.interrupted) ? (value.interrupted as unknown[]) : []
+  ).flatMap((row) => {
+    const { id, name, kind, size } = record(row) ?? {};
+    if (
+      typeof id !== "string" ||
+      typeof name !== "string" ||
+      typeof size !== "number" ||
+      (kind !== "file" && kind !== "image" && kind !== "audio")
+    )
+      return [];
+    return [{ id, name, kind, size } as const];
+  });
   return {
+    ...(Array.isArray(value.interrupted) && { interrupted }),
     pending,
     at: value.at,
     text: value.text,
@@ -257,7 +280,9 @@ export function readDraft(place: Place) {
   return { raw, saved: raw === null ? null : parse(raw) };
 }
 
-export const savedPlaces = drafts.places;
+const removedUploads = JSON.stringify({ at: 0, text: "", interrupted: [] });
+
+export const savedPlaces = () => drafts.places(removedUploads);
 
 export function onlyPasteCopiesChanged(previous: string | null, saved: SavedDraft) {
   const before = previous && parse(previous);
@@ -417,9 +442,10 @@ export function writeDraft(
   const key = drafts.keyOf(place);
   try {
     if (!draft) {
-      drafts.write(place, null);
+      const raw = before?.interrupted ? removedUploads : null;
+      drafts.write(place, raw);
       checkedLengths.delete(key);
-      return { raw: null, omitted: false };
+      return { raw, omitted: false };
     }
     const previous = localStorage.getItem(key);
     if (mode && mode !== "retry" && previous === mode.after) {
@@ -429,6 +455,7 @@ export function writeDraft(
     const now = Date.now();
     const saved: SavedDraft = {
       ...masked({ ...draft, at: now === before?.at ? now + 1 : now }),
+      interrupted: draft.interrupted ?? (before?.interrupted && []),
       evictedPastes: before?.evictedPastes?.filter(
         (id) =>
           !draft.pending?.some((row) => row.id === id) &&

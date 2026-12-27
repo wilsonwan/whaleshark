@@ -169,9 +169,9 @@ export class Webhooks {
   }
   #status(): WebhookStatus {
     if (!this.#options.isHub()) return { on: false, closed: hubOnly };
-    if (this.#forgotten)
-      return { on: false, closed: "Webhooks stopped because this device left Tailscale." };
     const state = this.#way.state;
+    if (this.#forgotten && state.outside && !state.closed)
+      state.outside.text = "Webhooks stopped because this device left Tailscale.";
     if (state.on && this.#full()) return { ...state, on: false, closed: storageFull().message };
     return state;
   }

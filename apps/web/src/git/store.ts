@@ -404,7 +404,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     await sendPublish(publishChanges(publishFields(repo, form)), form);
   }
 
-  async function mayStageAll(expected?: PublishFields["expected"]): Promise<Outcome<boolean>> {
+  async function mayStageAll(
+    expected?: Pick<GitRepository, "root" | "branch" | "head">,
+  ): Promise<Outcome<boolean>> {
     const latest = await source.status(session);
     if (!latest.ok) return latest;
     if (source.machine() !== machine)
@@ -604,8 +606,10 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       refusedFor = availability.reason;
       return;
     }
-    const branch = current?.branch;
-    const all = current?.counts.staged === 0;
+    if (!current) return;
+    const { root, branch, head } = current;
+    const checkout = { root, branch, head };
+    const all = current.counts.staged === 0;
     let pushing = false;
     const outcome = await write(
       "commit",
@@ -613,7 +617,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       async () => {
         const autoStage = all && source.canAutoStage?.();
         if (all && !autoStage) {
-          const latest = await mayStageAll();
+          const latest = await mayStageAll(checkout);
           if (!latest.ok) return latest;
           if (latest.value) {
             const staged = await source.stage(session, { all: true });
@@ -622,7 +626,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         }
         if (source.machine() !== machine)
           return { ok: false as const, failure: { message: appFailures.connection_lost } };
-        const result = await source.commit(session, message, autoStage);
+        const result = await source.commit(session, message, autoStage, checkout);
         if (!push || !result.ok || source.machine() !== machine) return result;
         const { status } = result.value;
         const repo = status?.repository;

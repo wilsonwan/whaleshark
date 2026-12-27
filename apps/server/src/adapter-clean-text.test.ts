@@ -396,7 +396,24 @@ describe.each<[string, AcpHooks]>([
     ],
     ["request title", maxRequestTitleLength, (text, clean) => asked({ title: text }, "Yes", clean)],
     ["choice label", maxChoiceLabelLength, (text, clean) => asked({ title: "Run" }, text, clean)],
-    ["form heading", maxQuestionHeaderLength, (text, clean) => form(text, {}, clean)],
+    ["form message", maxQuestionTextLength, (text, clean) => form(text, {}, clean)],
+    [
+      "form heading when the field fills the question",
+      maxQuestionHeaderLength,
+      (text, clean) => {
+        const title = "x".repeat(maxQuestionTextLength);
+        const full = form(text, { title }, clean);
+        expect(full?.questions[0]).toMatchObject({
+          text: title,
+          header: clean.cut(text, maxQuestionHeaderLength),
+        });
+        expect(form(text, { title: "Choice" }, clean)?.questions[0]).toMatchObject({
+          text: `${clean.whole(text)}\nChoice`,
+          header: null,
+        });
+        return full;
+      },
+    ],
     [
       "tool input",
       maxOtherStringLength,

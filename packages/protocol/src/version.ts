@@ -86,6 +86,7 @@ export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
 export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
+export const gitCommitCheckoutFeature = "git-commit-checkout";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
@@ -109,6 +110,7 @@ export const changedSettingsFeature = "changed-settings";
 export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
+export const questionFieldStartFeature = "question-field-start";
 export const queueActionsFeature = "queue-actions";
 
 /**
@@ -123,6 +125,7 @@ export const supportedFeatures: readonly string[] = [
   "dictation-engines",
   "checked-word-edits",
   voiceRepliesFeature,
+  questionFieldStartFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",
@@ -153,6 +156,7 @@ export const supportedFeatures: readonly string[] = [
   gitStatusPagesFeature,
   putOnGitHubFeature,
   gitPushExpectedFeature,
+  gitCommitCheckoutFeature,
   gitPushCheckoutFeature,
   "review-requests",
   "pull-chains",
@@ -280,6 +284,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
  * `git-status-pages`: it can read the rest of a long Git status.
  * `git-init`: it can start Git in a working folder.
+ * `git-commit-checkout`: a commit checks the displayed checkout before staging.
  * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
@@ -400,6 +405,7 @@ export const serverFeatures: readonly string[] = [
   "dictation-engines",
   "checked-word-edits",
   voiceRepliesFeature,
+  questionFieldStartFeature,
   "audio-attachments",
   "favorites",
   "read-aloud",
@@ -435,6 +441,7 @@ export const serverFeatures: readonly string[] = [
   gitStatusPagesFeature,
   putOnGitHubFeature,
   gitPushExpectedFeature,
+  gitCommitCheckoutFeature,
   gitPushCheckoutFeature,
   "review-requests",
   "pull-chains",

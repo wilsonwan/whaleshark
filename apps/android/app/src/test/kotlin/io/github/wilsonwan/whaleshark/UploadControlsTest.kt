@@ -13,6 +13,36 @@ class UploadControlsTest : ConversationFixture() {
         SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
 
     @Test
+    fun failedSharedFileBlocksSendingAfterRestart() = runTest {
+        val fake = open(0) { capabilities("files") }
+        val composer = sessions.composer!!
+        val input = composer.input
+        input.edit("Review this report")
+        fake.failNext("attachments.upload", "storage_full", "full")
+        input.add(
+            PickedFile("report.pdf", 1, false, shared = true) { byteArrayOf(1).inputStream() }
+        )
+        settle()
+        assertTrue(input.draft.chips.single().state is ChipState.Failed)
+        val folder = compose.activity.cacheDir
+        val files = DraftFiles { folder }
+        val key = DraftKey("test", "s")
+        val drafts = Drafts(files)
+        drafts[key] = input.draft
+        assertTrue(drafts.saveCurrent(key))
+        composer.draft = Drafts(files).apply { load() }[key]
+        settle()
+        assertEquals("Review this report", input.draft.text)
+        text("report.pdf").assertExists()
+        compose.onNodeWithTag("send").assertIsNotEnabled()
+        assertFalse(input.draft.sendable)
+        compose.onNodeWithTag("retry-attachment-0").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Remove report.pdf").performClick()
+        settle()
+        compose.onNodeWithTag("send").assertIsEnabled()
+    }
+
+    @Test
     fun progressAndFailureBlockSendButLeaveStopAndAnswersAvailable() = runTest {
         val fake =
             open(0) {
