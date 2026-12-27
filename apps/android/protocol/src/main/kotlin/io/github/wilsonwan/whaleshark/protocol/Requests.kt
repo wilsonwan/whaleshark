@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val ANSWER_ATTACHMENTS = "answer-attachments"
+const val QUESTION_LIMITS = "question-limits"
 
 enum class RequestOutcome {
     OPEN,
@@ -66,6 +67,8 @@ data class Question(
     val options: List<QuestionOption>,
     val multiple: Boolean,
     val written: Boolean,
+    val minItems: Long? = null,
+    val maxItems: Long? = null,
 )
 
 data class QuestionAnswer(
@@ -134,6 +137,8 @@ private fun readQuestion(f: Fields): Question {
         options,
         f.boolean("multiple"),
         written,
+        f.optional("minItems", ::readCount),
+        f.optional("maxItems", ::readCount),
     )
 }
 
@@ -257,8 +262,11 @@ sealed interface Answer {
     data class Trust(val trusted: Boolean) : Answer
 }
 
-private fun QuestionAnswer.fits(question: Question): Boolean =
-    (chosen.isNotEmpty() || written != null || attachments.isNotEmpty()) &&
+fun QuestionAnswer.fits(question: Question): Boolean {
+    val count = chosen.size + if (written != null || attachments.isNotEmpty()) 1 else 0
+    return count > 0 &&
+        (question.minItems == null || count >= question.minItems) &&
+        (question.maxItems == null || count <= question.maxItems) &&
         (attachments.isEmpty() || question.written && validAttachments(attachments)) &&
         (written == null ||
             question.written &&
@@ -267,6 +275,7 @@ private fun QuestionAnswer.fits(question: Question): Boolean =
         (question.multiple || chosen.size <= 1) &&
         chosen.distinct().size == chosen.size &&
         chosen.all { label -> question.options.any { it.label == label } }
+}
 
 fun Answer.matches(details: RequestDetails): Boolean =
     when (this) {

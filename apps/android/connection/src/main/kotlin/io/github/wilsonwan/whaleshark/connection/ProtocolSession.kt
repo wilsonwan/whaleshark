@@ -92,6 +92,7 @@ import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.QUESTION_LIMITS
 import io.github.wilsonwan.whaleshark.protocol.QUEUED_FILE_REUSE
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
@@ -225,6 +226,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SESSION_SEARCH,
         SPEECH_RECOMMENDATION,
         ANSWER_ATTACHMENTS,
+        QUESTION_LIMITS,
         SAY_INSTEAD,
         SIDE_CHATS,
         QUICK_REPLIES,

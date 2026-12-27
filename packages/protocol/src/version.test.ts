@@ -98,6 +98,7 @@ describe("compatibility", () => {
       "session-search",
       "dictation-recommend",
       "answer-attachments",
+      "question-limits",
       "say-instead",
       "shared-projects",
       "side-chats",

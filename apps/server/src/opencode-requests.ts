@@ -126,6 +126,7 @@ export function formDetails(
       header: title && title !== text ? title : null,
       options,
       multiple,
+      ...(prompt && { minItems, maxItems }),
       written,
     });
     retained.push({ key: field.key, list, minItems, maxItems, options: values });

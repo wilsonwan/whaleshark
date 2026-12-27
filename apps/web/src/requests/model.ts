@@ -90,6 +90,8 @@ export type Question = {
   fieldStart?: number | undefined;
   header: string | null;
   multiple: boolean;
+  minItems?: number | undefined;
+  maxItems?: number | undefined;
 } & (
   | { options: readonly [QuestionOption, ...QuestionOption[]]; written: boolean }
   | { options: readonly []; written: true }

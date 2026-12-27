@@ -106,6 +106,7 @@ export const heldMessagesFeature = "held-messages";
 export const queueRevisionsFeature = "queue-revisions";
 export const queueEditsFeature = "queue-edits";
 export const answerAttachmentsFeature = "answer-attachments";
+export const questionLimitsFeature = "question-limits";
 export const sayInsteadFeature = "say-instead";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
@@ -189,6 +190,7 @@ export const supportedFeatures: readonly string[] = [
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,
+  questionLimitsFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,
@@ -508,6 +510,7 @@ export const serverFeatures: readonly string[] = [
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,
+  questionLimitsFeature,
   sayInsteadFeature,
   sharedProjectsFeature,
   sideChatsFeature,

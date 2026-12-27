@@ -277,6 +277,8 @@ export const questionSchema = z
     header: boundedText(maxQuestionHeaderLength).nullable(),
     options: z.array(questionOptionSchema).max(maxOptions),
     multiple: z.boolean(),
+    minItems: z.int().nonnegative().optional(),
+    maxItems: z.int().positive().optional(),
     written: z.boolean(),
   })
   .superRefine((question, context) => {
