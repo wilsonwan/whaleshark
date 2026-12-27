@@ -5,7 +5,7 @@ import { beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { agentWith, deferred } from "../test/agents";
 import { createMockDictationSource, resetToolTabs } from "../test/app";
 import { startApp } from "../test/devices";
-import { flush, result, sessionEntity } from "../test/server";
+import { connectedState, flush, result, sessionEntity } from "../test/server";
 import { resetReviews } from "./reviews";
 
 vi.mock("./marked-picture", () => ({
@@ -203,13 +203,11 @@ test("marks are numbered, changed and removed, and stay while the review is clos
   expect(rows()).toEqual(["Another colour1"]);
 });
 
-async function acceptPictures(at: Awaited<ReturnType<typeof start>>, wait?: Promise<void>) {
-  await act(async () => {
-    while (at.fake.waiting().includes("agents.list")) {
-      at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { images: true })] }));
-      await flush();
-    }
-  });
+async function acceptPictures(
+  at: Awaited<ReturnType<typeof start>>,
+  wait?: Promise<void>,
+  connection = 1,
+) {
   at.fake.upload.mockImplementation(async ({ name }) => {
     await wait;
     const attachment = {
@@ -219,9 +217,69 @@ async function acceptPictures(at: Awaited<ReturnType<typeof start>>, wait?: Prom
       mediaType: "image/jpeg",
       size: 3,
     };
-    return result({ attachment });
+    return result({ attachment }, connection);
+  });
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo(
+        "agents.list",
+        result({ agents: [agentWith("fake", { images: true })] }, connection),
+      );
+      await flush();
+    }
   });
 }
+
+async function withoutPictures(at: Awaited<ReturnType<typeof start>>) {
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", result({ agents: [agentWith("fake", { images: false })] }));
+      await flush();
+    }
+  });
+}
+
+test("marked notes wait for the new connection even after a text-only listing", async () => {
+  const at = await start();
+  await withoutPictures(at);
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits");
+  await act(async () => {
+    at.fake.setState(connectedState(2, "0.0.0", ["proofs", "image-read"]));
+    await flush();
+    at.fake.subscribed(2, { epoch: "e", seq: 3, reset: false, entities: [] });
+    await flush();
+  });
+  await at.user.click(review().getByRole("button", { name: "Send my notes" }));
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  await acceptPictures(at, undefined, 2);
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({ attachments: ["note-1"] });
+});
+
+test("marked notes wait for picture support and survive a failed lookup", async () => {
+  const at = await start();
+  await at.open();
+  await at.mark(50, 50);
+  await at.user.type(box(), "Bigger digits");
+  const send = () => at.user.click(review().getByRole("button", { name: "Send my notes" }));
+  await send();
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  await act(async () => {
+    while (at.fake.waiting().includes("agents.list")) {
+      at.fake.replyTo("agents.list", { outcome: "error", code: "failed", message: "Failed." });
+      await flush();
+    }
+  });
+  expect(review().getByRole("alert").textContent).not.toBe("");
+  expect(rows()).toEqual(["Bigger digits1"]);
+  await send();
+  expect(at.requests("sessions.send")).toHaveLength(0);
+  await acceptPictures(at);
+  await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+  expect(at.requests("sessions.send")[0]!.params).toMatchObject({ attachments: ["note-1"] });
+});
 
 async function reopenDuringUpload() {
   const at = await start();
@@ -265,6 +323,7 @@ test("a dictated note stays locked until its words are sent", async () => {
     },
   });
   const at = await start();
+  await withoutPictures(at);
   at.workspace.tools.get("local")!.dictation = dictation;
   await at.open();
   await at.mark(50, 50);

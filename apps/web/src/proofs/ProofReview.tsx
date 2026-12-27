@@ -4,7 +4,7 @@ import { SelectionArea, activeRecording, finishBeforeSend, worktreeBlock } from 
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useCapabilities } from "../new-session";
+import { currentAgent, useCapabilities } from "../new-session";
 import { agentRunning, useConnection, useSource, type Session } from "../sessions";
 import type { ProofItem } from "../timeline";
 import { Button } from "../ui/Button";
@@ -93,8 +93,8 @@ export function ProofReview({
   useFullScreenDialog();
   const source = useSource();
   const connection = useConnection();
-  const { steer, images } = useCapabilities(source, session.agent);
-  const followUp = useFollowUpDelivery(connection, steer);
+  const capabilities = useCapabilities(source, session.agent);
+  const followUp = useFollowUpDelivery(connection, capabilities.steer);
   const review = useMemo(() => reviewOf(session.id, item.proof), [session.id, item.proof]);
   const { notes, chosen, isSending, failure } = useReview(review);
   const [side, setSide] = useState<"before" | "after">("after");
@@ -116,6 +116,14 @@ export function ProofReview({
     let problem: string | null = null;
     review.setSending(true);
     try {
+      const support = hasNotes
+        ? (await currentAgent(source, session.agent))?.capabilities
+        : capabilities;
+      if (!support) {
+        problem = "Couldn’t check whether pictures are supported. Try again.";
+        return;
+      }
+      const { images } = support;
       const delivery = agentRunning(session) ? followUp : "start";
       problem = hasNotes
         ? await sendNotes(

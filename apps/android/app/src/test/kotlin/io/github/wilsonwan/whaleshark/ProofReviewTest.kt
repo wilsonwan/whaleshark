@@ -214,6 +214,48 @@ class ProofReviewTest : ConversationFixture() {
     }
 
     @Test
+    fun notesWaitForPictureSupportAfterReconnect() = runTest {
+        val fake = start(picture)
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        val gate = fake.hold("agents.list")
+        fake.drop()
+        pass(100)
+        fake.connect()
+        pass(100)
+        tag("proof-send").performClick()
+        pass(100)
+        assertTrue(fake.sent().isEmpty())
+        gate.complete(Unit)
+        until { count("proof-review") == 0 }
+        assertEquals(1, fake.sent().single().getValue("attachments").jsonArray.size)
+    }
+
+    @Test
+    fun aFailedPictureCheckKeepsTheNotesForRetry() = runTest {
+        val fake = start(picture)
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        fake.drop()
+        pass(100)
+        val gate = fake.hold("agents.list")
+        fake.failNext("agents.list", "failed", "Try later.")
+        fake.connect()
+        pass(100)
+        tag("proof-send").performClick()
+        pass(100)
+        gate.complete(Unit)
+        pass(100)
+        assertTrue(fake.sent().isEmpty())
+        tag("proof-note-1").assertTextContains("Bigger")
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        assertEquals(1, fake.sent().single().getValue("attachments").jsonArray.size)
+    }
+
+    @Test
     fun anAgentWithoutPicturesGetsTheWordsAlone() = runTest {
         val fake = start(picture, images = false)
         look()
