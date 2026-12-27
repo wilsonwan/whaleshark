@@ -57,7 +57,8 @@ export function ProjectCommands({ project, offline }: { project: Project; offlin
             const index = next.findIndex(
               (row) => row.name === draft.original?.name && row.line === draft.original.line,
             );
-            if (index === -1) next.push(command);
+            if (!draft.original) next.push(command);
+            else if (index === -1) return fail("This command changed or was removed.");
             else next[index] = command;
             if (!folderCommandsSchema.safeParse(next).success)
               return fail("Use a different name and one command line.");
