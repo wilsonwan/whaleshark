@@ -206,7 +206,7 @@ describe("Projects page", () => {
       });
     });
 
-    test("saving an edit keeps the command that replaced the original elsewhere", async () => {
+    test("saving an edit cannot restore a command changed or removed elsewhere", async () => {
       const { source, user, panel, press, save } = await openCommands();
       const change = (name: string, line: string) =>
         act(() =>
@@ -215,18 +215,17 @@ describe("Projects page", () => {
       change("Build", "make");
       await press("Edit Build");
       await user.type(panel.getByLabelText("Command"), " all");
+      act(() => source.put({ projects: [project("a", "Alpha")] }));
+      await press("Save");
+      expect(save).not.toHaveBeenCalled();
+      expect(panel.getByRole("alert").textContent).toBe("This command changed or was removed.");
+      await user.type(panel.getByLabelText("Name"), " all");
       change("Build", "other build");
       await press("Save");
       expect(save).not.toHaveBeenCalled();
       change("Test", "make test");
       await press("Save");
-      expect(save).toHaveBeenCalledWith("a", {
-        expectedCommands: [{ name: "Test", line: "make test" }],
-        commands: [
-          { name: "Test", line: "make test" },
-          { name: "Build", line: "make all" },
-        ],
-      });
+      expect(save).not.toHaveBeenCalled();
     });
 
     test("Commands adds, edits and removes a line in this folder only", async () => {

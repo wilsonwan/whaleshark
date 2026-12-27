@@ -376,6 +376,7 @@ session and are deleted with it. When all of them take more than 2 GiB, the olde
 ## Run a command again
 
 In the folder’s settings, choose **Commands** and save up to 20 names and command lines.
+If someone changes or removes a command while you edit it, close the editor and check the list before trying again.
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
 The palette hides these commands while the terminal list loads or a terminal starts.

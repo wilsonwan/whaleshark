@@ -51,13 +51,13 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                 if (edits[id] === edit) close()
             }
         }
-        val index = commands.indexOf(edit.original).takeIf { it >= 0 } ?: commands.size
-        val old = commands.getOrNull(index)
+        val index = if (edit.original == null) commands.size else commands.indexOf(edit.original)
+        val stale = index < 0
         val name = edit.name
         val line = edit.line
         val others = commands.filterIndexed { i, _ -> i != index }
-        val taken = others.any { it.name == name.trim() }
-        Sheet(if (old == null) "Add command" else "Edit command", ::close) {
+        val taken = !stale && others.any { it.name == name.trim() }
+        Sheet(if (edit.original == null) "Add command" else "Edit command", ::close) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                 Arrangement.spacedBy(12.dp),
@@ -80,9 +80,10 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                     enabled = enabled,
                     singleLine = true,
                 )
-                edit.failure?.let { MessageLine(it) }
+                if (stale) MessageLine("This command changed or was removed.")
+                else edit.failure?.let { MessageLine(it) }
                 Row {
-                    if (old != null)
+                    if (edit.original != null && !stale)
                         TextButton(
                             onClick = { save(others) },
                             enabled = enabled,
@@ -99,6 +100,7 @@ internal fun FolderCommands(one: StartPlace, several: Boolean) {
                         modifier = Modifier.testTag("save-command"),
                         enabled =
                             enabled &&
+                                !stale &&
                                 others.size < MAX_FOLDER_COMMANDS &&
                                 name.isNotBlank() &&
                                 line.isNotBlank() &&
