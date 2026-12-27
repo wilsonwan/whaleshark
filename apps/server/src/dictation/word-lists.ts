@@ -3,6 +3,7 @@ import {
   errorCode,
   followedLists,
   maxHeardAs,
+  sameWordListEntry,
   wordListLimit,
   wordListTermSchema,
   type SavedSetting,
@@ -19,9 +20,19 @@ import type { SessionClock } from "../timeline.ts";
 type Project = string | null;
 type Write = ParsedParams<"dictation.addTerm" | "dictation.updateTerm" | "dictation.addHeardAs">;
 
+function currentTerm(
+  terms: WordListTerm[],
+  { id, original }: ParsedParams<"dictation.removeTerm">,
+) {
+  const current = terms.find((entry) => entry.id === id)!;
+  if (original && !sameWordListEntry(current, original))
+    throw new MethodError(errorCode.conflict, "This word changed. Close it and open it again.");
+  return current;
+}
+
 function nextTerm(terms: WordListTerm[], change: Write) {
   if ("id" in change) {
-    const current = terms.find((entry) => entry.id === change.id)!;
+    const current = currentTerm(terms, change);
     return {
       current,
       term: change.term ?? current.term,
@@ -195,14 +206,14 @@ export class WordLists {
     for (const notify of this.#readers.get(project) ?? []) notify();
   }
 
-  remove(id: string) {
+  remove(id: string, original?: Spelling) {
     const { db } = this.#parts;
     let saved: SavedSetting[] = [];
     const { list, count } = inTransaction(db, () => {
       const list = this.#project(id);
       const terms = this.#terms(list);
+      const { term } = currentTerm(terms, { id, original });
       if (list === null) {
-        const { term } = terms.find((entry) => entry.id === id)!;
         saved = this.#saved.change(followedLists.words, new Map([[partOf(term), null]]));
       } else db.prepare("DELETE FROM word_list_terms WHERE id = ?").run(id);
       return { list, count: terms.length - 1 };
@@ -219,12 +230,7 @@ export class WordLists {
       const project = "id" in change ? this.#project(change.id) : change.project;
       const terms = this.#terms(project);
       const { current, term, heardAs } = nextTerm(terms, change);
-      if (
-        current &&
-        current.term === term &&
-        current.heardAs.length === heardAs.length &&
-        current.heardAs.every((value, i) => heardAs[i] === value)
-      )
+      if (current && sameWordListEntry(current, { term, heardAs }))
         return { project, entry: current };
       const newest = project === null && terms[0] ? terms[0].updated + 1 : 0;
       const updated = Math.max(this.#clock.now(), newest);

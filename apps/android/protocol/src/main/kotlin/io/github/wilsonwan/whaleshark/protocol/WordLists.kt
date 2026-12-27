@@ -105,15 +105,20 @@ fun addTerm(project: String?, term: String, heardAs: List<String>) =
         JsonObject(mapOf("project" to owner(project)) + termFields(term, heardAs)),
     )
 
+private fun wordTarget(id: String, original: WordListTerm?) = buildJsonObject {
+    put("id", entityId(id))
+    if (original != null) put("original", termFields(original.term, original.heardAs))
+}
+
 /** What is null stays as it is. */
-fun updateTerm(id: String, term: String?, heardAs: List<String>?) =
+fun updateTerm(id: String, term: String?, heardAs: List<String>?, original: WordListTerm? = null) =
     SessionCall(
         SessionMethods.dictationUpdateTerm,
-        JsonObject(mapOf("id" to JsonPrimitive(entityId(id))) + termFields(term, heardAs)),
+        JsonObject(wordTarget(id, original) + termFields(term, heardAs)),
     )
 
-fun removeTerm(id: String) =
+fun removeTerm(id: String, original: WordListTerm? = null) =
     SessionCall(
         SessionMethods.dictationRemoveTerm,
-        JsonObject(mapOf("id" to JsonPrimitive(entityId(id)))),
+        wordTarget(id, original),
     )

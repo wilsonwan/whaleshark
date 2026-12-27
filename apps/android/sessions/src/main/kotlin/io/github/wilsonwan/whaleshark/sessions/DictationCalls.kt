@@ -86,8 +86,23 @@ internal constructor(private val client: SessionClient, private val worker: Coro
     suspend fun addTerm(source: Connected, project: String?, term: String, heardAs: List<String>) =
         on(source) { addTermCall(project, term, heardAs) }
 
-    suspend fun updateTerm(source: Connected, id: String, term: String, heardAs: List<String>) =
-        on(source) { updateTermCall(id, term, heardAs) }
+    suspend fun updateTerm(
+        source: Connected,
+        entry: WordListTerm,
+        term: String,
+        heardAs: List<String>,
+    ) =
+        on(source) {
+            updateTermCall(
+                entry.id,
+                term,
+                heardAs,
+                entry.takeIf { "checked-word-edits" in source.features },
+            )
+        }
 
-    suspend fun removeTerm(source: Connected, id: String) = on(source) { removeTermCall(id) }
+    suspend fun removeTerm(source: Connected, entry: WordListTerm) =
+        on(source) {
+            removeTermCall(entry.id, entry.takeIf { "checked-word-edits" in source.features })
+        }
 }

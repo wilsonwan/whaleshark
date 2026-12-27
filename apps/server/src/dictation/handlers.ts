@@ -101,7 +101,7 @@ export function createDictationHandlers(
       "dictation.addTerm": (params) => lists.write(params),
       "dictation.updateTerm": (params) => lists.write(params),
       "dictation.addHeardAs": (params) => lists.write(params),
-      "dictation.removeTerm": ({ id }) => lists.remove(id),
+      "dictation.removeTerm": ({ id, original }) => lists.remove(id, original),
       "dictation.subscribe": (_params, call) => {
         call.subscribe(
           "dictation",

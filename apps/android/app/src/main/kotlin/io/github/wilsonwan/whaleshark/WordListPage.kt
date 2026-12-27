@@ -126,7 +126,7 @@ private class Words(
         change(then, draft) {
             val entry = draft.entry
             if (entry == null) addTerm(connection, project, term, heardAs)
-            else updateTerm(connection, entry.id, term, heardAs)
+            else updateTerm(connection, entry, term, heardAs)
         }
 
     fun delete(draft: Editing, then: () -> Unit) {
@@ -138,7 +138,7 @@ private class Words(
             },
             draft,
         ) {
-            removeTerm(connection, entry.id)
+            removeTerm(connection, entry)
         }
     }
 

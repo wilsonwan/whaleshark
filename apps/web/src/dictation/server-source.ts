@@ -34,7 +34,14 @@ const unavailable = (reason: UnavailableReason): DictationStatus => ({
 export function createDictationServerSource(server: DesktopServer): DictationServerSource {
   let status: DictationStatus = unavailable("not-connected");
   let connection:
-    | { id: number; machine: string; engines: boolean; recommends: boolean; voiceReplies: boolean }
+    | {
+        id: number;
+        machine: string;
+        checkedWords: boolean;
+        engines: boolean;
+        recommends: boolean;
+        voiceReplies: boolean;
+      }
     | undefined;
   let active: { id: string; listener: DictationListener } | undefined;
   type Ending = Extract<DictationEvent, { name: "dictation.ended" }>;
@@ -85,6 +92,7 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
       connection = {
         id: next.connection,
         machine: next.machine,
+        checkedWords: next.features.includes("checked-word-edits"),
         engines: next.features.includes(enginesFeature),
         voiceReplies: next.features.includes(voiceRepliesFeature),
         recommends: next.features.includes(speechRecommendationFeature),
@@ -185,8 +193,10 @@ export function createDictationServerSource(server: DesktopServer): DictationSer
   return {
     wordList: lists.wordList,
     addTerm: (params) => request("dictation.addTerm", params),
-    updateTerm: (params) => request("dictation.updateTerm", params),
-    removeTerm: (params) => request("dictation.removeTerm", params),
+    updateTerm: ({ original, ...params }) =>
+      request("dictation.updateTerm", connection?.checkedWords ? { ...params, original } : params),
+    removeTerm: ({ original, ...params }) =>
+      request("dictation.removeTerm", connection?.checkedWords ? { ...params, original } : params),
     addHeardAs: (params) => request("dictation.addHeardAs", params),
     async begin(listener, { voiceReply, ...params }) {
       const pending: { ended?: Ending } = {};

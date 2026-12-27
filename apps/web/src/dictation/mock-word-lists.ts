@@ -2,6 +2,7 @@ import {
   errorCode,
   entityIdSchema,
   wordListEntrySchema,
+  sameWordListEntry,
   wordListLimit,
   wordListMethods,
   type WordListTerm,
@@ -44,6 +45,8 @@ export function mockWordLists(act: <T>(run: () => Outcome<T>) => Promise<Outcome
         : failed("Invalid folder", errorCode.invalidParams),
     ),
   );
+  const conflict = () =>
+    failed<never>("This word changed. Close it and open it again.", errorCode.conflict);
   const missing = () => failed<never>("The term does not exist", errorCode.notFound);
   const invalid = () => failed<never>("Invalid term or heard spelling", errorCode.invalidParams);
 
@@ -63,12 +66,7 @@ export function mockWordLists(act: <T>(run: () => Outcome<T>) => Promise<Outcome
     const parsed = wordListEntrySchema.safeParse({ term: spelling, heardAs: aliases });
     if (!parsed.success) return invalid();
     const { term, heardAs } = parsed.data;
-    if (
-      current?.term === term &&
-      current.heardAs.length === heardAs.length &&
-      current.heardAs.every((value, i) => value === heardAs[i])
-    )
-      return ok(current);
+    if (current && sameWordListEntry(current, parsed.data)) return ok(current);
     const keys = new Set([term, ...heardAs].map((value) => value.toLowerCase()));
     const rest = terms(project).filter((entry) => entry !== current);
     for (const entry of rest) {
@@ -95,10 +93,11 @@ export function mockWordLists(act: <T>(run: () => Outcome<T>) => Promise<Outcome
           ? save(project, term, heardAs)
           : failed("Invalid folder", errorCode.invalidParams),
       ),
-    updateTerm: ({ id, term, heardAs }) =>
+    updateTerm: ({ id, term, heardAs, original }) =>
       act(() => {
         const found = find(id);
         if (!found) return missing();
+        if (original && !sameWordListEntry(found.current, original)) return conflict();
         if (term === undefined && heardAs === undefined) return invalid();
         return save(
           found.project,
@@ -107,10 +106,11 @@ export function mockWordLists(act: <T>(run: () => Outcome<T>) => Promise<Outcome
           found.current,
         );
       }),
-    removeTerm: ({ id }) =>
+    removeTerm: ({ id, original }) =>
       act(() => {
         const found = find(id);
         if (!found) return missing();
+        if (original && !sameWordListEntry(found.current, original)) return conflict();
         lists.set(
           found.project,
           terms(found.project).filter((entry) => entry !== found.current),
