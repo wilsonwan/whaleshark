@@ -1301,6 +1301,165 @@ test.each(["src/app.ts, Staged", "src/app.ts"])(
   },
 );
 
+test.each(["Against base branch", "Commits"])(
+  "%s loads without status and waits to offer line comments",
+  async (name) => {
+    const { user, git } = start();
+    git.fail({ action: "status", code: "failed", message: "Index changed." });
+    const panel = await showChanges();
+    await chooseRange(user, panel, name);
+    if (name === "Commits") await user.click(await within(panel).findByText("Add a welcome note"));
+    const file = await within(panel).findByRole("region", {
+      name: name === "Commits" ? /welcome.md/ : "src/app.ts",
+    });
+    await within(file).findByText(name === "Commits" ? "Welcome!" : "four");
+    expect(within(file).queryAllByRole("button", { name: /^Comment on/ })).toHaveLength(0);
+  },
+);
+
+test.each(["s1", "parent"])(
+  "recorded comments wait for the worktree folder of %s and follow the file into Git",
+  async (owner) => {
+    const folder = "/home/dev/.whaleshark/worktrees/" + owner;
+    const worktree = session(owner, { worktree: { branch: "ws/topic", state: "ready" } });
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: owner === "s1" ? [worktree] : [worktree, session("s1", { parent: owner })],
+      timelines: {
+        s1: [toolItem(1, { kind: "edit", changes: [change(folder + "/README.md", "same")] })],
+      },
+    });
+    const details = source.worktreeDetails;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(source, "worktreeDetails").mockImplementation(async (id) => {
+      await pending;
+      return details(id);
+    });
+    const git = createMockGitSource({
+      repositories: {
+        s1: repositoryOf({ root: folder, files: [{ path: "README.md", worktree: "same\n" }] }),
+      },
+    });
+    const { user } = renderApp({ source, git });
+    const panel = await showChanges();
+    const file = await within(panel).findByRole("region", { name: folder + "/README.md" });
+    await within(file).findByText("same");
+    expect(within(file).queryByRole("button", { name: "Comment on line 1" })).toBeNull();
+    await act(async () => release());
+    await within(panel).findByRole("region", { name: "README.md" });
+    await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+    await user.keyboard("Check this{Enter}");
+    await chooseRange(user, panel, "Not committed");
+    const changed = await within(panel).findByRole("region", { name: "README.md, New" });
+    await within(changed).findByText("Check this");
+  },
+);
+
+function nestedFiles(git: ReturnType<typeof start>["git"], paths: string[]) {
+  replaceRepository(git, "s1", {
+    root: "/code",
+    folder: "/code/p1",
+    files: paths.map((path) => ({
+      path,
+      head: "old\n",
+      index: "old\n",
+      worktree: "same\n",
+    })),
+  });
+}
+
+test("recorded path aliases share one editor and one saved comment", async () => {
+  const { user } = start([
+    toolItem(5, { kind: "edit", changes: [change("./README.md", "same")] }),
+    toolItem(6, { kind: "edit", changes: [change("README.md", "same")] }),
+  ]);
+  const panel = await showChanges();
+  await waitFor(() => expect(within(panel).getAllByText("same")).toHaveLength(2));
+  const file = within(panel).getByRole("region", { name: /^\.\/README\.md/ });
+  await user.click(within(file).getAllByRole("button", { name: "Comment on line 1" })[0]!);
+  expect(within(panel).getAllByRole("textbox", { name: "Comment" })).toHaveLength(1);
+  await user.keyboard("Check this{Enter}");
+  expect(within(panel).getAllByText("Check this")).toHaveLength(1);
+  expect(within(file).getAllByText("same")).toHaveLength(2);
+});
+
+test("an older Git comment can be sent with its saved path without Git status", async () => {
+  const { user, source, git } = start();
+  const send = vi.spyOn(source, "send");
+  nestedFiles(git, ["p1/README.md"]);
+  git.fail({ action: "status", code: "failed", message: "Index changed." });
+  const comment = {
+    id: 1,
+    path: "p1/README.md",
+    section: "unstaged",
+    side: "new",
+    line: 1,
+    code: "same",
+    at: "0:0:1",
+    text: "Earlier",
+  };
+  localStorage.setItem("whaleshark.comments", JSON.stringify({ s1: [comment] }));
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Against base branch");
+  const file = await within(panel).findByRole("region", { name: "p1/README.md" });
+  await within(file).findByText("same");
+  expect(within(file).queryAllByRole("button", { name: /^Comment on/ })).toHaveLength(0);
+  await user.click(within(panel).getByRole("button", { name: "Send 1 comment" }));
+  expect(send.mock.lastCall?.[1]).toBe("p1/README.md, line 1\n> same\n\nEarlier");
+});
+
+test.each([
+  ["./README.md", "p1/README.md"],
+  ["src/../README.md", "p1/README.md"],
+  ["../README.md", "README.md"],
+])("a relative edit keeps its label and its comment follows %s into Git", async (path, target) => {
+  const { user, git } = start([toolItem(5, { kind: "edit", changes: [change(path, "same")] })]);
+  nestedFiles(git, ["README.md", "p1/README.md"]);
+  const panel = await showChanges();
+  const file = await within(panel).findByRole("region", { name: path });
+  await user.click(await within(file).findByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Check this{Enter}");
+  await chooseRange(user, panel, "Not committed");
+  const changed = await within(panel).findByRole("region", { name: target });
+  await within(changed).findByText("Check this");
+});
+
+test("comments follow the session file across Git views in a nested project", async () => {
+  const { user, git, source } = start([
+    toolItem(5, { kind: "edit", changes: [change("/code/p1/README.md", "same")] }),
+  ]);
+  const send = vi.spyOn(source, "send");
+  nestedFiles(git, ["README.md", "p1/README.md", "p1\\README.md"]);
+  const panel = await showChanges();
+  const file = await within(panel).findByRole("region", { name: "README.md" });
+  await user.click(await within(file).findByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Inside{Enter}");
+  for (const range of ["Not committed", "Against base branch"]) {
+    await chooseRange(user, panel, range);
+    const root = await within(panel).findByRole("region", { name: "README.md" });
+    const nested = await within(panel).findByRole("region", { name: "p1/README.md" });
+    const button = await within(root).findByRole("button", { name: "Comment on line 1" });
+    expect(within(root).queryByText("Inside")).toBeNull();
+    await within(nested).findByText("Inside");
+    const sibling = within(panel).getByRole("region", { name: "p1\\README.md" });
+    await within(sibling).findByRole("button", { name: "Comment on line 1" });
+    expect(within(sibling).queryByText("Inside")).toBeNull();
+    if (range === "Not committed") {
+      await user.click(button);
+      await user.keyboard("Outside{Enter}");
+    } else {
+      within(root).getByText("Outside");
+    }
+  }
+  await user.click(within(panel).getByRole("button", { name: "Send 2 comments" }));
+  expect(send.mock.lastCall?.[1]).toBe(
+    "/code/README.md, line 1\n> same\n\nOutside\n\nREADME.md, line 1\n> same\n\nInside",
+  );
+});
+
 test("a saved comment without a section appears once on shared lines", async () => {
   const { user } = start();
   const comment = {

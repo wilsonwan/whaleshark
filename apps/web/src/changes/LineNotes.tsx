@@ -103,7 +103,7 @@ export function CommentedDiffs({
   split,
 }: {
   /** The file's path from the session's folder, which the comments name. */
-  path: string;
+  path: string | null;
   /** The path that gives the file its language. */
   file: string;
   /** What stands for each change: its lines, or what to show in place of them. */
@@ -119,6 +119,7 @@ export function CommentedDiffs({
   const match = useContext(CurrentMatch);
   const { waiting, open, sections } = useFileComments(comments, path);
   const lines = useMemo(() => {
+    if (path === null) return [];
     const all = changes.map((change) => change.hunks ?? []);
     const other = section === "staged" ? sections?.unstaged : sections?.staged;
     const belongs = (comment: OpenComment) =>

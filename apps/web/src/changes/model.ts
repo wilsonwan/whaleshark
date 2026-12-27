@@ -39,6 +39,7 @@ function lastTurnStart(items: readonly TimelineItem[]) {
 export function recordedChanges(
   items: readonly TimelineItem[],
   range: "session" | "turn",
+  fileKey = (path: string) => path,
 ): RecordedChanges {
   const byPath = new Map<string, FileChange[]>();
   let commandsRan = false;
@@ -52,13 +53,14 @@ export function recordedChanges(
     if (item.tool.kind !== "edit" || item.status !== "done") continue;
     omitted += item.tool.changesOmitted ?? 0;
     for (const change of item.tool.changes) {
-      const list = byPath.get(change.path);
+      const key = fileKey(change.path);
+      const list = byPath.get(key);
       if (list) list.push(change);
-      else byPath.set(change.path, [change]);
+      else byPath.set(key, [change]);
     }
   }
   return {
-    files: [...byPath].map(([path, changes]) => ({ path, changes })),
+    files: [...byPath.values()].map((changes) => ({ path: changes[0]!.path, changes })),
     commandsRan,
     omitted,
   };

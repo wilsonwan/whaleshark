@@ -367,6 +367,9 @@ If you do not like a change, comment on its line:
 3. Press **Send comments**. All of them go to the session in one message, each with its file and line.
    To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
 
+On the desktop and in the browser, comments name files from the session folder. Files outside that
+folder use their full path.
+
 Waiting comments stay on this device when you close the app. On the desktop and in the browser,
 unfinished comments and edits reopen one at a time. Finish or cancel one to see the next.
 Keys are hidden in saved text.
