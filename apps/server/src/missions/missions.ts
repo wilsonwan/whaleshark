@@ -26,6 +26,7 @@ import { MethodError } from "../method-error.ts";
 import { inTransaction, type SessionStore } from "../session-store.ts";
 import { ActionError, SessionLimitError, sender, type SentBy, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
+import { activeWatches, saveWatch } from "../watch-state.ts";
 import { startMode } from "../tools/session-tools.ts";
 import {
   missionAnswer,
@@ -398,6 +399,11 @@ export class Missions {
     return (mode as PermissionMode | undefined) ?? this.#store.get(mission).mode;
   }
 
+  removedPart(session: string): boolean {
+    const member = this.#owner(session);
+    return !!member && member.part !== null && !this.#store.hasPart(member.mission, member.part);
+  }
+
   workerCeiling(session: string): PermissionMode | undefined {
     const member = this.#owner(session);
     if (!member) return undefined;
@@ -654,7 +660,15 @@ export class Missions {
           );
       }
     }
+    const { db, sessions } = this.#options;
+    const ended = dropped.size
+      ? activeWatches(db).filter(({ session }) => {
+          const member = this.#owner(session);
+          return member?.mission === id && member.part !== null && dropped.has(member.part);
+        })
+      : [];
     this.#durable(() => {
+      for (const { link } of ended) saveWatch(db, link);
       for (const key of dropped) this.#store.removePart(id, key);
       let reopen = false;
       for (const [key, part] of parts) {
@@ -668,6 +682,10 @@ export class Missions {
           : mission,
       );
     });
+    for (const { session, link } of ended) {
+      sessions.onPullsSaved?.(session, [], [link]);
+      sessions.publishLinks(session);
+    }
     this.#publish(id);
     return result;
   }

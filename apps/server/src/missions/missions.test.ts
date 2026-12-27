@@ -5,6 +5,8 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { missionLimits, type ParsedParams, type Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { AwayStore } from "../computer-links/away-store.ts";
+import { GitHub } from "../forge-github.ts";
+import { activeWatches, saveWatch } from "../watch-state.ts";
 import { goOnAfterMs } from "../cut-off.ts";
 import { readServerId } from "../machine.ts";
 import { migrations } from "../migrations.ts";
@@ -22,6 +24,7 @@ const methodNames = {
   "notifications.subscribe": 1,
   "hub.follow": 1,
   "projects.remove": 1,
+  "pullRequests.watch": 1,
   "missions.create": 1,
   "settings.update": 1,
   "missions.update": 1,
@@ -1726,16 +1729,50 @@ test("a running child keeps its part in the plan after its parent finishes", asy
   await h.result("mission_part", drop, chief);
 });
 
-test("a message cannot restart a dropped part", async () => {
+test("dropping a part ends its watch and prevents restarting it or sending a message", async () => {
   const h = setup();
   const { chief } = await begin(h);
   const [part] = await addParts(h, chief, "Shop");
   const session = await launchPart(h, chief, part!);
+  savePull(h, session)("open");
+  const { pullRequest: pull } = h.sessions.links.main(session)!;
+  const repository = { forge: "github", owner: "acme", name: "widget" };
+  const params = { session, repository, number: pull.number, on: true };
+  const account = vi.spyOn(GitHub.prototype, "account").mockImplementation(async function (
+    this: GitHub,
+  ) {
+    this.cache.signedInAs("ada");
+    return { state: "signed-in", login: "ada" };
+  });
+  const read = vi.spyOn(GitHub.prototype, "watchState");
+  const restore = vi.spyOn(GitHub.prototype, "restoreRateLimit");
+  onTestFinished(() => {
+    account.mockRestore();
+    read.mockRestore();
+    restore.mockRestore();
+  });
+  read.mockResolvedValue({ pull, comments: [], checks: [], more: false, missing: false });
+  await h.ask("pullRequests.watch", params);
+  expect(h.data(session).pullRequest?.watch?.state).toBe("on");
+  const { link, watch } = activeWatches(h.db)[0]!;
   await h.end(session);
   await h.result("mission_part", { parts: [{ part, state: "dropped" }] }, chief);
+  await h.wake(60_000);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(activeWatches(h.db)).toHaveLength(0);
+  expect(h.data(session).pullRequest?.watch).toBeNull();
+  expect((await h.request("pullRequests.watch", params)).error?.code).toBe("not_allowed");
   expect((await h.request("sessions.send", { session, text: "More" })).error?.code).toBe(
     "not_allowed",
   );
+
+  const reset = h.clock.now() + 60_000;
+  watch.pause = { reason: "rate-limited", until: reset + watch.offset * 1000 };
+  saveWatch(h.db, link, watch);
+  const restarted = setup({ db: h.db });
+  expect(restore).toHaveBeenCalledWith(reset);
+  expect(activeWatches(restarted.db)).toHaveLength(0);
+  expect(restarted.data(session).pullRequest?.watch).toBeNull();
 });
 
 test("sending a queued message cannot restart a busy or dropped part", async () => {

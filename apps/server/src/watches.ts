@@ -28,6 +28,7 @@ type Params = ParsedParams<"pullRequests.watch">;
 interface Options {
   db: DatabaseSync;
   sessions: Sessions;
+  removedPart: (session: string) => boolean;
   clock: SessionClock;
   forges: Forges;
   logs: ForgeLogs;
@@ -159,6 +160,11 @@ export class Watches {
             .provider(link.forge)
             .restoreRateLimit(watch.pause.until - watch.offset * 1000);
       }
+      if (this.#o.removedPart(session)) {
+        saveWatch(db, id);
+        sessions.publishLinks(session);
+        continue;
+      }
       const { last } = watch;
       if (last && (last.turn !== undefined || (last.entry && !queued.get(session, last.entry)))) {
         last.turn = undefined;
@@ -285,6 +291,8 @@ export class Watches {
     }
     if (sessions.isArchived(session))
       throw new MethodError(errorCode.sessionArchived, "The session is archived.");
+    if (this.#o.removedPart(session))
+      throw new MethodError(errorCode.notAllowed, "This part was removed from the plan");
     if (!isOpen(link.pullRequest)) throw closed();
     const active = activeWatches(db);
     const previous = prior && !prior.stopped ? prior : undefined;

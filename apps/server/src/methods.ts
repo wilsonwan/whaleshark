@@ -985,6 +985,7 @@ function serverHandlers(
   const writes = forgeWrites(forges);
   const pullWrites = forgePullWrites(forges, parts.db, pullRequests);
   const watches = new Watches({
+    removedPart: (id) => missions.removedPart(id),
     db: parts.db,
     sessions,
     forges,
