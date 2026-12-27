@@ -158,6 +158,10 @@ export class PiRpc {
     this.#failed = failed;
   }
 
+  sendIfWritable(type: Command, reply: Pending["reply"]) {
+    if (this.#input.writable) return this.send(type, reply);
+  }
+
   request(type: Command, args: Fields = {}, observe?: (record: Fields) => void): Promise<Fields> {
     return new Promise((resolve, reject) => {
       const failed = () => reject(new Error("Pi stopped answering."));
