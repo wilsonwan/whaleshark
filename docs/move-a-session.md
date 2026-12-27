@@ -23,7 +23,9 @@ subagents, queued messages, title and links to issues and pull requests. The age
 thinking level stay the same where possible. Permissions can go down. You can raise them there.
 
 On the desktop, draft text, quotes and pasted text follow you. Files you attached to the draft
-stay in the old draft. Attach them again on the other computer.
+stay in the old draft. Attach them again on the other computer. If you tried to send a message
+while offline and the session moved, look for the unsent text in the new session’s draft.
+The notice stays there until you edit the message or dismiss it.
 
 In a Git project you get a new worktree. It has your commits, staged and unstaged changes and new
 files. The branch keeps its name if it is free. Nothing is pushed. Files Git ignores, such as

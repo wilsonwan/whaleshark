@@ -25,6 +25,7 @@ import {
 } from "../sessions";
 import type { Place } from "./draft-store";
 import {
+  archivedText,
   backAgain,
   draftFor,
   draftSessions,
@@ -46,7 +47,8 @@ import {
 } from "./unsent-store";
 
 export { fullText };
-export const archivedText = "This session was archived, so the message was not sent.";
+export const messageReturnListeners = new Set<(session: string) => void>();
+
 export const removedText = "The session of this message is gone, so the message was not sent.";
 
 /** How long the message stays in view for its item to arrive after the server took it. */
@@ -317,6 +319,8 @@ class Unsent {
 
   #finishReturn(message: UnsentMessage, place: Place) {
     const draft = draftFor(place.session, place.machine);
+    if (place.session !== newSessionKey)
+      for (const returned of messageReturnListeners) returned(place.session);
     if (!draft.savingFailed) return this.remove(message.key, false);
     this.#returning.add(message.key);
     this.#update(message.key, {
@@ -581,6 +585,7 @@ function giveBack({ machine, session }: Place, message: UnsentMessage, failure: 
       message.replaces &&
       !current.replaces && { replaces: message.replaces }),
     failure: failure.message,
+    ...(failure.message === archivedText && { returnedOnArchive: true }),
   });
 }
 

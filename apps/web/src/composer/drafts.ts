@@ -75,6 +75,7 @@ export interface FileInfo {
 
 export const goneAttachmentText =
   "The server no longer has this attachment. The message goes without it.";
+export const archivedText = "This session was archived, so the message was not sent.";
 export const hiddenKeyText = "A key in this message was not kept. Add it again before you send it.";
 
 const keptFullText = "You can keep up to 20 messages in this session.";
@@ -174,6 +175,7 @@ interface DraftState {
   uncertainRemoval?: true;
   taking: "edit" | "send" | null;
   chips: readonly Chip[];
+  returnedOnArchive?: true;
   failure: string | null;
   /** What became of the words in the box, where nothing failed. It goes with the next `failure`. */
   note?: string;
@@ -189,6 +191,7 @@ type SavedPart = Pick<
   | "chips"
   | "replaces"
   | "restored"
+  | "returnedOnArchive"
   | "uncertainRemoval"
 >;
 
@@ -234,7 +237,18 @@ function reopened(saved: SavedDraft | null): SavedPart {
   });
   for (const row of saved?.pending ?? []) chips.push(pendingPaste(row.pasted, row.id));
   const uncertainRemoval = saved?.uncertainRemoval;
-  return { text, excerpts, issue, from, base, replaces, restored, chips, uncertainRemoval };
+  return {
+    text,
+    excerpts,
+    issue,
+    from,
+    base,
+    replaces,
+    restored,
+    chips,
+    uncertainRemoval,
+    returnedOnArchive: saved?.returnedOnArchive,
+  };
 }
 
 export const hasOriginal = (text: string, original: string) =>
@@ -253,8 +267,9 @@ function toSave(state: DraftState, project: string | undefined) {
         }
       : state,
   );
-  if (!state.kept.length) return body && { ...body, project };
-  return { text: "", ...body, project, kept: state.kept };
+  const returnedOnArchive = state.returnedOnArchive;
+  if (!state.kept.length && !returnedOnArchive) return body && { ...body, project };
+  return { text: "", ...body, project, returnedOnArchive, kept: state.kept };
 }
 
 function messageToSave(state: DraftState) {
@@ -618,6 +633,7 @@ export class Draft {
           }),
         insertion: undefined,
         uncertainRemoval: undefined,
+        returnedOnArchive: undefined,
         spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),
       }),
       ...(change.failure !== undefined && { note: undefined }),
@@ -1012,8 +1028,8 @@ export function resetDrafts() {
 }
 
 export function moveDraft(from: Draft, to: Draft, project: string) {
-  const { text, excerpts, chips } = from.read();
-  if (!text && !excerpts.length && !chips.length) return;
+  const { text, excerpts, chips, returnedOnArchive } = from.read();
+  if (!text && !excerpts.length && !chips.length && !returnedOnArchive) return;
   const files = chips.filter((chip) => !chip.paste);
   const pasted = chips.flatMap((chip) => (chip.paste ? [chip.paste.text] : []));
   const current = to.read();
@@ -1027,6 +1043,7 @@ export function moveDraft(from: Draft, to: Draft, project: string) {
       chips: separate
         ? [...current.chips, ...pasted.map((value) => pendingPaste(value))]
         : current.chips,
+      returnedOnArchive: returnedOnArchive ?? current.returnedOnArchive,
       note: files.length
         ? (files.length === 1 ? files[0]!.file.name : files.length + " files") +
           " stayed in the draft on the other computer."
@@ -1037,7 +1054,13 @@ export function moveDraft(from: Draft, to: Draft, project: string) {
   );
   function finish() {
     for (const chip of chips) if (chip.paste && chip.state === "uploading") chip.controller.abort();
-    from.update({ text: "", excerpts: [], chips: files, replaces: undefined });
+    from.update({
+      text: "",
+      excerpts: [],
+      chips: files,
+      replaces: undefined,
+      ...(from.read().failure === archivedText && { failure: null }),
+    });
   }
   if (!to.savingFailed) return finish();
   const source = from.revision;

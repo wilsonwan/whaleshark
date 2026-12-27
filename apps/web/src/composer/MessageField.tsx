@@ -2,7 +2,16 @@ import { usePaste } from "./paste";
 import { submitOnReturn, useReturnStartsLine } from "./return-key";
 import { Button as BaseButton } from "@base-ui/react/button";
 import { matchKey, maxMessageLength, skillsFeature, type GitTarget } from "@whaleshark/protocol";
-import { Archive, Clock, AtSign, BookBookmark, Paperclip, Plus, WandSparkles } from "lucide-react";
+import {
+  Archive,
+  Clock,
+  AtSign,
+  BookBookmark,
+  Paperclip,
+  Plus,
+  WandSparkles,
+  X,
+} from "lucide-react";
 import {
   useCallback,
   useLayoutEffect,
@@ -29,7 +38,7 @@ import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
 import { ongoingSound, useUnheard } from "../dictation";
 import { activeRecording, hearsMicrophone, micBusy } from "./dictate";
-import type { Chip, Draft } from "./drafts";
+import { archivedText, type Chip, type Draft } from "./drafts";
 import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { useSuggestions } from "./Suggestions";
@@ -507,6 +516,16 @@ export function MessageField({
         )}
       </div>
       <div aria-live="polite" className="empty:hidden">
+        {state.returnedOnArchive && failure !== archivedText && (
+          <div className="flex items-center gap-2 px-3 text-small text-error">
+            <p className="flex-1">{archivedText}</p>
+            <IconButton
+              label="Dismiss archive notice"
+              icon={<X />}
+              onClick={() => draft.update({ returnedOnArchive: undefined })}
+            />
+          </div>
+        )}
         {warning ? (
           <p className="px-3 text-small text-error wrap-anywhere">
             <Revealed text={warning} />

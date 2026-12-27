@@ -25,9 +25,11 @@ import {
   queueEntry,
   startApp,
 } from "../test/agents";
+import { idOf } from "../test/hub";
 import { needing, session } from "../test/sessions";
 import { renderApp } from "../test/app";
 import {
+  archivedText,
   changeLeftText,
   draftFor,
   hiddenKeyText,
@@ -40,7 +42,7 @@ import {
 } from "./drafts";
 import { readDraft } from "./draft-store";
 import { editSent } from "./put-back";
-import { archivedText, removedText, resetUnsent } from "./unsent";
+import { removedText, resetUnsent } from "./unsent";
 import { readUnsent, writeUnsent } from "./unsent-store";
 
 beforeEach(useFastClock);
@@ -873,6 +875,85 @@ test("archiving waits for an edit to end before returning messages in order", as
   expect(waiting()).toBeNull();
   expect(source.send).not.toHaveBeenCalled();
 });
+
+test.each([
+  [true, "Still open?", false],
+  [false, "Still open?", false],
+  [true, "", false],
+  [true, "Still open?", true],
+  [true, "", true],
+] as const)(
+  "an offline message returned after a move appears once in the destination (original listed: %s, text: %s, restart: %s)",
+  async (listed, text, restart) => {
+    const source = createAgentSource({ sessions: [session("a")], features: [messageKeysFeature] });
+    const report = deferred<Outcome<void>>();
+    Object.assign(source, { reportUnsent: () => report.promise });
+    const move = { step: "done", computer: idOf(1), name: "Desk", session: "b" } as const;
+    const read = source.getState;
+    const destination = {
+      id: "local",
+      serverId: move.computer,
+      name: move.name,
+      kind: "local" as const,
+      active: true,
+      connection: { source: "sample" as const },
+      settings: null,
+      archivedCount: null,
+    };
+    const machines = restart ? [] : [destination];
+    vi.spyOn(source, "getState").mockImplementation(() => Object.assign(read()!, { machines }));
+    const { user } = renderApp({ source });
+    await openSession();
+    act(() => source.disconnect());
+    const file = {
+      id: "00000000-0000-4000-8000-000000000001",
+      name: "plan.txt",
+      size: 4,
+      kind: "file",
+      mediaType: null,
+    } as const;
+    act(() => sessionDraft(source, "a").update({ chips: uploaded([file]) }));
+    await write(user, text);
+    const original = session("a", { archivedAt: Date.now(), move });
+    act(() => {
+      source.put({ sessions: [original, session("local/b")] });
+      source.reconnect([messageKeysFeature, archiveAfterMergeFeature]);
+    });
+    if (!restart) {
+      await openSession("local/b");
+      expect(field().value).toBe("");
+    }
+    if (!listed) {
+      act(() => source.remove({ sessions: ["a"] }));
+      vi.spyOn(source, "showReference").mockImplementation((id) => {
+        if (id === "a") source.put({ sessions: [original] });
+        return () => {};
+      });
+    }
+    await act(async () => report.resolve(done()));
+    if (restart) {
+      expect(readUnsent({ machine: "local", session: "a" }).messages).toEqual([]);
+      cleanup();
+      resetDrafts();
+      resetUnsent();
+      renderApp({ source });
+      await openSession("local/b");
+      expect(field().value).toBe("");
+      machines.push(destination);
+      act(() => source.put({}));
+    }
+    expect(field().value).toBe(text);
+    act(() => source.put({}));
+    expect(field().value).toBe(text);
+    expect(screen.getByText(archivedText)).toBeTruthy();
+    expect(screen.getByText(/plan.txt stayed in the draft/)).toBeTruthy();
+    expect(sessionDraft(source, "a").read()).toMatchObject({ text: "", chips: [{ file }] });
+    expect(sessionDraft(source, "local/b").read().chips).toEqual([]);
+    expect(readDraft({ machine: "local", session: "a" }).saved?.returnedOnArchive).toBeUndefined();
+    expect(readUnsent({ machine: "local", session: "a" }).messages).toEqual([]);
+    expect(source.send).not.toHaveBeenCalled();
+  },
+);
 
 test("permanent deletion leaves the offline message in New session even with its project", async () => {
   const { user, source } = start();

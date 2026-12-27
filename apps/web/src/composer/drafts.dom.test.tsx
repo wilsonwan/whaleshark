@@ -25,6 +25,7 @@ import {
   uncheckedGrowth,
 } from "./draft-store";
 import {
+  archivedText,
   Draft,
   unsentReporters,
   draftFor,
@@ -1301,6 +1302,65 @@ test("comments alone tell the server the draft has unsent work", () => {
   });
   expect(a().saveExcerpt({ kind: "comments", source: "review", text: "Keep this" })).toBe(true);
   expect(report).toHaveBeenCalledExactlyOnceWith(machine);
+});
+
+test("an archive return leaves the destination error visible even after dismissal", async () => {
+  const { user } = startApp({ sessions: [session("a")] });
+  await openSession();
+  const error = "Empty the field first to edit this message.";
+  const from = draftFor("original", "b");
+  from.update({ text: "Follow up", returnedOnArchive: true, failure: archivedText });
+  act(() => {
+    a().update({ failure: error });
+    moveDraft(from, a(), "p1");
+  });
+  expect(screen.getByText(archivedText)).toBeTruthy();
+  expect(screen.getByText(error)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Dismiss archive notice" }));
+  expect(screen.queryByText(archivedText)).toBeNull();
+  expect(screen.getByText(error)).toBeTruthy();
+  const saved = new Draft({ machine, session: "a" });
+  expect(saved.read().text).toBe("Follow up");
+  expect(saved.read().returnedOnArchive).toBeUndefined();
+});
+
+test.each(["Follow up", ""])(
+  "an archive return with caption '%s' survives restart and reaches another window",
+  async (text) => {
+    const other = new Draft({ machine, session: "a" });
+    const from = draftFor("original", "b");
+    from.update({
+      text,
+      chips: [{ state: "ready", file }],
+      returnedOnArchive: true,
+      failure: archivedText,
+    });
+    moveDraft(from, a(), "p1");
+    reload();
+    const { user } = startApp({ sessions: [session("a")] });
+    await openSession();
+    expect(screen.getByText(archivedText)).toBeTruthy();
+    other.follow();
+    expect(other.read()).toMatchObject({ text, returnedOnArchive: true });
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "!");
+    expect(screen.queryByText(archivedText)).toBeNull();
+    other.follow();
+    expect(other.read().returnedOnArchive).toBeUndefined();
+  },
+);
+
+test("an ordinary draft move leaves each composer's errors in place", () => {
+  const from = draftFor("original", "a");
+  const to = draftFor("destination", "b");
+  const error = "Empty the field first to edit this message.";
+  from.update({ text: "Follow up", failure: error });
+  to.update({ failure: "Finish uploads or remove failed files first." });
+  moveDraft(from, to, "p");
+  expect(to.read()).toMatchObject({
+    text: "Follow up",
+    failure: "Finish uploads or remove failed files first.",
+  });
+  expect(from.read()).toMatchObject({ text: "", failure: error });
 });
 
 test("a move cannot evict its own source when storage is full", () => {
