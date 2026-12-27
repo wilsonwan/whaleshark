@@ -26,6 +26,72 @@ export class AwayStore {
 
   constructor(db: DatabaseSync) {
     this.#db = db;
+    db.exec(`CREATE TABLE IF NOT EXISTS pending_away_starts (
+      id TEXT PRIMARY KEY,
+      computer TEXT NOT NULL,
+      starter TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      is_child INTEGER NOT NULL,
+      created INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS visitor_starts (
+      session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      start_id TEXT NOT NULL
+    ) STRICT;`);
+  }
+
+  rememberStart(
+    id: string,
+    computer: string,
+    starter: string,
+    isChild: boolean,
+    created: number,
+  ): void {
+    this.#db
+      .prepare("INSERT INTO pending_away_starts VALUES (?, ?, ?, ?, ?)")
+      .run(id, computer, starter, Number(isChild), created);
+  }
+
+  pendingStarts(computer: string) {
+    return this.#db
+      .prepare("SELECT id, starter FROM pending_away_starts WHERE computer = ?")
+      .all(computer)
+      .map(({ id, starter }) => ({ session: String(starter), startId: String(id) }));
+  }
+
+  sessionForStart(starter: string, startId: string): string | undefined {
+    const row = this.#db
+      .prepare(`SELECT session FROM visitor_starts JOIN sessions ON sessions.id = visitor_starts.session
+      WHERE started_away = ? AND start_id = ?`)
+      .get(starter, startId);
+    return row && String(row.session);
+  }
+
+  findStart(id: string, computer: string, starter: string) {
+    const row = this.#db
+      .prepare(
+        "SELECT is_child, created FROM pending_away_starts WHERE id = ? AND computer = ? AND starter = ?",
+      )
+      .get(id, computer, starter);
+    return row && { isChild: row.is_child === 1, created: Number(row.created) };
+  }
+
+  forgetStart(id: string): void {
+    this.#db.prepare("DELETE FROM pending_away_starts WHERE id = ?").run(id);
+  }
+
+  forgetStarts(computer: string): void {
+    this.#db.prepare("DELETE FROM pending_away_starts WHERE computer = ?").run(computer);
+  }
+
+  recordVisitorStart(session: string, id: string): void {
+    this.#db.prepare("INSERT INTO visitor_starts VALUES (?, ?)").run(session, id);
+  }
+
+  visitorStart(session: string): string | undefined {
+    const row = this.#db
+      .prepare("SELECT start_id FROM visitor_starts WHERE session = ?")
+      .get(session);
+    return row && String(row.start_id);
   }
 
   add({ id, computer, session, starter, isChild, created, news, run }: AwaySessionRow): void {

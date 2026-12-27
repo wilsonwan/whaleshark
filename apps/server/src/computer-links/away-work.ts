@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   awaySessionId,
   errorCode,
@@ -121,6 +122,7 @@ export class AwayWork implements ToolComputers {
   readonly #known = new Map<string, string>();
   /** What came of sessions before the answer to their start. */
   readonly #early = new Map<string, News>();
+  readonly #releaseChild = new Map<string, () => void>();
   /** The sessions here that asked each computer for something. */
   readonly #askers = new Map<string, Set<string>>();
   readonly #heard = new Map<string, Set<string>>();
@@ -276,8 +278,44 @@ export class AwayWork implements ToolComputers {
     }
     this.#heard.delete(computer);
     for (const row of this.#options.store.working(computer))
-      if (!heard.has(row.session))
+      if (!heard.has(row.session) && !this.#pending(row))
         this.#end(row, "is no longer among the sessions there: it was archived or removed");
+  }
+
+  #pending({ computer, starter, news }: AwaySessionRow) {
+    return news.startId && this.#options.store.findStart(news.startId, computer, starter);
+  }
+
+  async #checkStarts(
+    computer: string,
+    pending: { session: string; startId: string }[],
+  ): Promise<void> {
+    const { linked, store, conversation } = this.#options;
+    const peer = linked().find((one) => one.computer === computer);
+    if (!peer) return;
+    for (const { session, startId } of pending) {
+      if (!conversation().isHere(session)) continue;
+      const answer = await this.#ask(
+        peer,
+        session,
+        "start_status",
+        {},
+        askMs,
+        new AbortController().signal,
+        startId,
+      );
+      if ("error" in answer && answer.error.startsWith("unsupported:")) store.forgetStart(startId);
+      if (
+        !("text" in answer) ||
+        answer.text !== "false" ||
+        !store.findStart(startId, computer, session)
+      )
+        continue;
+      store.forgetStart(startId);
+      for (const row of store.working(computer))
+        if (row.news.startId === startId && row.starter === session)
+          this.#end(row, "is no longer among the sessions there: it was archived or removed");
+    }
   }
 
   async #checkMissing(computer: string, heard: Set<string>): Promise<void> {
@@ -287,7 +325,13 @@ export class AwayWork implements ToolComputers {
     const signal = new AbortController().signal;
     for (const row of store.working(computer)) {
       if (this.#heard.get(computer) !== heard) return;
-      if (!row.isChild || heard.has(row.session) || !conversation().isHere(row.starter)) continue;
+      if (
+        !row.isChild ||
+        this.#pending(row) ||
+        heard.has(row.session) ||
+        !conversation().isHere(row.starter)
+      )
+        continue;
       const answer = await this.#ask(
         peer,
         row.starter,
@@ -324,6 +368,7 @@ export class AwayWork implements ToolComputers {
       this.#breaks.delete(computer);
       const starters = store.working(computer).map(({ starter }) => starter);
       this.#tellModes(computer, [...(this.#askers.get(computer) ?? []), ...starters]);
+      void this.#checkStarts(computer, store.pendingStarts(computer));
       return;
     }
     if (this.#open.delete(computer) && !hasMoved) this.sharing.wentAway(computer);
@@ -390,6 +435,7 @@ export class AwayWork implements ToolComputers {
     this.#breaks.delete(computer);
     this.#heard.delete(computer);
     this.#askers.delete(computer);
+    this.#options.store.forgetStarts(computer);
     for (const row of this.#options.store.working(computer))
       this.#end(
         row,
@@ -524,10 +570,15 @@ export class AwayWork implements ToolComputers {
     input: unknown,
     limitMs: number,
     signal: AbortSignal,
+    startId?: string,
   ): Promise<PeerAnswer> {
     if (!line) return Promise.resolve({ lost: "away" });
     this.#askers.set(computer, (this.#askers.get(computer) ?? new Set()).add(caller));
-    return line.ask({ tool, claim: this.#claim(caller), input }, limitMs, signal);
+    return line.ask(
+      { tool, claim: { ...this.#claim(caller), ...(startId && { startId }) }, input },
+      limitMs,
+      signal,
+    );
   }
 
   #withoutSecrets(caller: string, input: Record<string, unknown>) {
@@ -648,14 +699,21 @@ export class AwayWork implements ToolComputers {
     tool: string,
     signal: AbortSignal,
   ): Promise<ToolOutcome> {
-    const { conversation, clock } = this.#options;
+    const { conversation, clock, store } = this.#options;
     const server = conversation();
     const isChild = tool === "subagent_start";
     const { ask, missing } = await this.#prepare(caller, input);
     if (!isChild) countStart(server, caller);
     const ticket = isChild ? server.reserveChild(caller, signal) : undefined;
+    const startId = randomUUID();
+    if (ticket) this.#releaseChild.set(startId, ticket.release);
     try {
-      const answer = await this.#ask(computer, caller, "start", ask, startMs, signal);
+      store.rememberStart(startId, computer.computer, caller, isChild, clock.now());
+      const answer = await this.#ask(computer, caller, "start", ask, startMs, signal, startId);
+      if ("error" in answer || ("lost" in answer && answer.lost === "away"))
+        store.forgetStart(startId);
+      if ("lost" in answer && answer.lost === "late")
+        void this.#checkStarts(computer.computer, [{ session: caller, startId }]);
       const outcome = this.#outcome(computer, caller, answer);
       if ("error" in outcome) {
         if (!("lost" in answer)) ticket?.failed();
@@ -684,8 +742,8 @@ export class AwayWork implements ToolComputers {
         },
         run: undefined,
       };
-      if (isChild && sent) row.run = this.#show(row, row.news);
-      this.#options.store.add(row);
+      if (!store.get(row.id)) this.#record(row);
+      store.forgetStart(startId);
       const early = this.#early.get(row.id);
       this.#early.delete(row.id);
       if (early) queueMicrotask(() => this.#hear(computer.computer, early));
@@ -701,22 +759,58 @@ export class AwayWork implements ToolComputers {
         }),
       };
     } finally {
+      this.#releaseChild.delete(startId);
       ticket?.release();
     }
   }
 
   // What comes of it.
 
+  #record(row: AwaySessionRow): void {
+    if (row.isChild && isWorking(row.news)) row.run = this.#show(row, row.news);
+    this.#options.store.add(row);
+  }
+
+  #recover(id: string, computer: string, news: News): AwaySessionRow | undefined {
+    const { startId, session, starter } = news;
+    if (!startId) return undefined;
+    const { store } = this.#options;
+    const pending = store.findStart(startId, computer, starter);
+    if (!pending) return undefined;
+    const row: AwaySessionRow = {
+      id,
+      computer,
+      session,
+      starter,
+      ...pending,
+      news: {
+        ...news,
+        state: news.state === "idle" ? "idle" : "working",
+        at: news.state === "idle" ? news.at : 0,
+        request: undefined,
+        report: undefined,
+        error: undefined,
+      },
+      run: undefined,
+    };
+    this.#record(row);
+    this.#releaseChild.get(startId)?.();
+    this.#early.delete(id);
+    return row;
+  }
+
   #hear(computer: string, news: News): void {
     const { store } = this.#options;
     const id = awaySessionId({ role: "for", computer, session: news.session });
-    const row = store.get(id);
+    const row = store.get(id) ?? this.#recover(id, computer, news);
     if (!row) {
       this.#early.delete(id);
       this.#early.set(id, news);
       if (this.#early.size > maxEarly) this.#early.delete(this.#early.keys().next().value!);
       return;
     }
+    if (!isWorking(news) && news.startId && news.startId === row.news.startId && this.#pending(row))
+      store.forgetStart(news.startId);
     const before = row.news;
     const isNew =
       news.state !== before.state ||

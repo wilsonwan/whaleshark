@@ -509,6 +509,127 @@ test("a subagent that ended and was archived while its computer was away counts 
   expect(h.away.running(h.lamp.caller)).toBe(0);
 });
 
+test.each([true, false])(
+  "a lost start reply is recovered once on reconnect (finished offline %s)",
+  async (offline) => {
+    const h = world();
+    h.link.isAnswerLost = true;
+    expect(await h.lamp.call("subagent_start", there)).toEqual(refusal("may or may not"));
+    h.breaks();
+    h.link.isAnswerLost = false;
+    await tick();
+    const { session } = h.visitors.all(lampId)[0]!;
+    if (offline) await h.finish(session);
+    h.comesBack();
+    if (!offline) await h.finish(session);
+    await tick();
+    h.breaks();
+    h.comesBack();
+    await tick();
+    expect(h.told().map(({ text }) => text)).toEqual([expect.stringContaining("All tests pass")]);
+    expect(h.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual([]);
+    expect(h.link.asked.filter(({ tool }) => tool === "start")).toHaveLength(1);
+    expect(h.away.running(h.lamp.caller)).toBe(0);
+  },
+);
+
+test("a working child awaiting its start reply takes only one place", async () => {
+  const h = world();
+  h.lamp.peer.request(1, "settings.update", { subagentsRunning: 2 });
+  await tick();
+  h.link.answer = async (text) => {
+    h.link.answer = undefined;
+    expect(h.away.running(h.lamp.caller)).toBe(1);
+    await h.start();
+    return text;
+  };
+  await h.start();
+  expect(await h.lamp.call("subagent_start", there)).toEqual(refusal("subagentsRunning"));
+});
+
+test.each([true, false])(
+  "an unanswered start reports even if the child was archived offline (early news %s)",
+  async (early) => {
+    const h = world();
+    h.link.deliverEarly = early;
+    h.link.isAnswerLost = true;
+    expect(await h.lamp.call("subagent_start", there)).toEqual(refusal("may or may not"));
+    h.breaks();
+    h.link.isAnswerLost = false;
+    await tick();
+    const { session } = h.visitors.all(lampId)[0]!;
+    await h.finish(session);
+    await h.desk.sessions.archive({ session, archived: true });
+    expect(h.visitors.all(lampId)).toEqual([]);
+    h.comesBack();
+    await tick();
+    h.breaks();
+    h.comesBack();
+    await tick();
+    expect(h.told().map(({ text }) => text)).toEqual([expect.stringContaining("All tests pass")]);
+    expect(h.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual([]);
+    expect(h.away.running(h.lamp.caller)).toBe(0);
+  },
+);
+
+test("a cancelled start is forgotten once the other computer confirms no session was created", async () => {
+  const h = world();
+  const controller = new AbortController();
+  h.link.claim = (claim) => {
+    controller.abort();
+    return claim;
+  };
+  await h.away.take("subagent_start", h.lamp.caller, there, controller.signal);
+  h.link.claim = undefined;
+  await tick();
+  expect(h.visitors.all(lampId)).toEqual([]);
+  expect(h.lamp.db.prepare("SELECT id FROM pending_away_starts").all()).toEqual([]);
+  h.breaks();
+  h.comesBack();
+  await tick();
+  expect(h.link.asked.map(({ tool }) => tool)).toEqual(["start", "start_status"]);
+  expect(h.told()).toEqual([]);
+});
+
+test("a lost start is asked about once when the other computer knows no start identities", async () => {
+  const h = world();
+  h.link.claim = ({ startId: _, ...claim }) => claim;
+  h.link.isAnswerLost = true;
+  expect(await h.lamp.call("subagent_start", there)).toEqual(refusal("may or may not"));
+  h.link.isAnswerLost = false;
+  for (let i = 0; i < 2; i++) {
+    h.breaks();
+    h.comesBack();
+    await tick();
+  }
+  expect(h.link.asked.filter(({ tool }) => tool === "start_status")).toHaveLength(1);
+  expect(h.lamp.db.prepare("SELECT id FROM pending_away_starts").all()).toEqual([]);
+});
+
+test("after a restart only the lost child start reports to the parent", async () => {
+  const h = world();
+  h.link.isAnswerLost = true;
+  expect(await h.lamp.call("session_start", there)).toEqual(refusal("may or may not"));
+  const ordinary = h.visitors.all(lampId)[0]!.session;
+  expect(await h.lamp.call("subagent_start", there)).toEqual(refusal("may or may not"));
+  const child = h.visitors.all(lampId).find(({ session }) => session !== ordinary)!.session;
+  h.breaks();
+  await h.finish(ordinary, "Ordinary result");
+  await h.finish(child, "Child result");
+
+  const back = world({ lamp: { db: h.lamp.db }, desk: { db: h.desk.db } });
+  back.comesBack();
+  await tick();
+  expect(back.told(h.lamp.caller).map(({ text }) => text)).toEqual([
+    expect.stringContaining("Child result"),
+  ]);
+  expect(back.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual([]);
+  expect(back.away.childrenOf(h.lamp.caller)).toMatchObject([{ id: child }]);
+  expect(
+    await back.lamp.result("session_read", { session: ordinary }, h.lamp.caller),
+  ).toMatchObject({ session: { id: ordinary } });
+});
+
 test("a start whose answer is lost says that nobody knows, and a link that ended ends the wait", async () => {
   const h = world();
   h.link.isAnswerLost = true;
