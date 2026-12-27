@@ -317,7 +317,6 @@ test("retained JSON counts keys and values, releases slots and cancels all calls
   expect(await Promise.all(pending)).toEqual(Array(16).fill({ action: "cancel" }));
 });
 
-<<<<<<< ours
 test.each([
   ["integer", Number.MAX_SAFE_INTEGER],
   ["number", Number.MIN_SAFE_INTEGER],
@@ -353,7 +352,8 @@ test.each([
   const reply = last().answers[0]!;
   requests.answer(reply.key, reply.answer);
   expect(await response).toEqual({ action: "accept", content: { id: expected } });
-=======
+});
+
 test("the first visible question includes the whole form message before the field details", () => {
   const message =
     "Both routes reach the station before noon. The river path takes longer but avoids traffic. " +
@@ -381,7 +381,6 @@ test("a form message moves to the header only when the field leaves no usable ro
   const title = "x".repeat(3997);
   expect(first(title)).toMatchObject({ text: `C…\n${title}`, header: null });
   expect(first(title + "x")).toMatchObject({ text: title + "x", header: "Choose" });
->>>>>>> theirs
 });
 
 test("forms map titled arrays, written numbers and original property keys without coercing invalid numbers", () => {
