@@ -165,7 +165,7 @@ import {
   compactingText,
 } from "./session-line-text.ts";
 import { headAfter, headBefore, type Turns } from "./going-back/heads.ts";
-import type { FolderFiles, Plan } from "./going-back/folder-files.ts";
+import type { FolderFiles, Plan, Trees } from "./going-back/folder-files.ts";
 import { PointsError } from "./going-back/file-points.ts";
 import { PointStore, type TurnPoint, type WentBack } from "./going-back/store.ts";
 import {
@@ -3210,9 +3210,8 @@ export class Sessions implements ToolSessions {
       const cut = this.#cutBefore(live, item);
       const now = await plan(cut.later);
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
-      const after = now && (await this.#changeFiles(live, now));
       let removed: string[] = [];
-      live.timeline.commit(() => {
+      await this.#changeFiles(live, now, (after) => {
         const cutResult = this.#cut(
           live,
           {
@@ -3260,9 +3259,8 @@ export class Sessions implements ToolSessions {
       const wentBack = undoable();
       const now = await plan(wentBack);
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
-      if (now) await this.#changeFiles(live, now);
       let removed: string[] = [];
-      live.timeline.commit(() => {
+      await this.#changeFiles(live, now, () => {
         removed = this.#points.comeBack(session, wentBack.at, this);
         live.timeline.jump();
         const { state, title, ...head } = wentBack.session;
@@ -3324,8 +3322,23 @@ export class Sessions implements ToolSessions {
     return this.#filesDone(live, () => plan(files));
   }
 
-  #changeFiles(live: Live, plan: Plan) {
-    return this.#filesDone(live, () => this.#files!.apply(live.record.id, plan));
+  async #changeFiles(live: Live, plan: Plan | undefined, change: (files?: Trees) => void) {
+    if (!plan) return live.timeline.commit(() => change());
+    let escalate: (() => void) | undefined;
+    const commit = (files: Trees) =>
+      Timeline.commitAll(
+        [live.timeline],
+        () => change(files),
+        false,
+        (error) => {
+          escalate = () => this.#escalate(error);
+        },
+      );
+    try {
+      await this.#filesDone(live, () => this.#files!.apply(live.record.id, plan, commit));
+    } finally {
+      escalate?.();
+    }
   }
 
   async #filesDone<T>(live: Live, work: () => Promise<T>): Promise<T> {

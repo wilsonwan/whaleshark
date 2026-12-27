@@ -116,6 +116,83 @@ function seedPrivateIndex(suffix: string) {
 }
 
 describe("bringing files back", () => {
+  test.each([
+    { action: "edit", selective: false },
+    { action: "deletion", selective: false },
+    { action: "edit", selective: true },
+    { action: "deletion", selective: true },
+  ])(
+    "rollback protects a late $action and restores unrelated files (selective: $selective)",
+    async ({ action, selective }) => {
+      const run = gitRunner({ environment: () => Promise.resolve(env), clock: systemSessionClock });
+      const old = "old\n1\n2\n3\n4\n";
+      const mine = old + "mine\n";
+      let recovering = false;
+      const keeper = new FilePoints({
+        clock: systemSessionClock,
+        dataDir: root,
+        git: async (command) => {
+          const { args } = command;
+          if (recovering && (args.includes("apply") || args.includes("-u"))) {
+            recovering = false;
+            if (action === "deletion") rmSync(at("a"));
+            else write(work, "a", mine);
+          }
+          return run(command);
+        },
+      });
+      write(work, "a", old);
+      write(work, "b", "old");
+      write(work, "c", "old");
+      const target = await keeper.take(folder());
+      write(work, "a", old.replace("old", "new"));
+      write(work, "b", "new");
+      write(work, "c", "new");
+      const now = await keeper.take(folder());
+      const rollback = await keeper.restore(
+        folder(),
+        now,
+        await keeper.allowed(folder(), now, target),
+      );
+      if (selective) write(work, "c", "mine");
+      recovering = true;
+      await rollback!();
+      expect(text("a")).toBe(action === "deletion" ? undefined : mine);
+      expect(text("b")).toBe("new");
+      expect(text("c")).toBe(selective ? "mine" : "new");
+    },
+  );
+
+  test("a failed conversation commit keeps edits made after checkout", async () => {
+    const files = new FolderFiles({
+      points,
+      store: new PointStore(memoryDatabase()),
+      clock: systemSessionClock,
+      folder: async () => folder(),
+      log: () => {},
+    });
+    write(work, "a", "old");
+    write(work, "b", "old");
+    write(work, "sub/file", "old");
+    const target = await points.take(folder());
+    write(work, "a", "new");
+    write(work, "b", "new");
+    write(work, "c", "new");
+    rmSync(at("sub"), { recursive: true });
+    write(work, "sub", "new");
+    const now = await points.take(folder());
+    const changes = await points.allowed(folder(), now, target);
+    await expect(
+      files.apply("s", { folder: folder(), now, changes }, () => {
+        rmSync(at("b"));
+        write(work, "c", "mine");
+        write(work, "sub/file", "mine");
+        throw new Error("Could not commit");
+      }),
+    ).rejects.toThrow("Could not commit");
+    expect(["a", "b", "c", "sub/file"].map(text)).toEqual(["new", undefined, "mine", "mine"]);
+  });
+
   test.skipIf(process.getuid?.() === 0)(
     "keeps both edits when Git cannot replace the second file",
     async () => {
