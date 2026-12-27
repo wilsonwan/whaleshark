@@ -314,6 +314,14 @@ export class FilesStore {
     this.#publish();
     this.#resumeSearch();
   };
+  get findingNames() {
+    return this.#findPending !== false;
+  }
+  retryNames = () => {
+    this.#findPending = "fresh";
+    this.#publish();
+    this.#resumeSearch();
+  };
   #resumeSearch = () => {
     const id = ++this.#searchId;
     if (!this.results || this.#refreshPending)
