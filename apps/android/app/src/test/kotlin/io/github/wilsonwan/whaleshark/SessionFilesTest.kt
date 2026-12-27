@@ -235,6 +235,30 @@ class SessionFilesTest {
     }
 
     @Test
+    fun returningFromAMatchResumesOnlyTheUnfinishedFilenameSearch() = runTest {
+        start()
+        fake.foundFiles = fileReply("retry.kt")
+        files.change("retry")
+        delay(401)
+        val gate = fake.hold("files.find")
+        fake.foundFiles = fileReply("send.kt")
+        files.change("send")
+        delay(401)
+        assertEquals(listOf("retry", "send"), queries("find"))
+        assertEquals(listOf("retry.kt"), files.found?.paths)
+        val hit = files.search!!.files.single()
+        files.open(hit.path, hit.lines.single().line)
+        testScheduler.runCurrent()
+        assertNotNull(files.book)
+        assertTrue(files.back())
+        gate.complete(Unit)
+        delay(401)
+        assertEquals(listOf("send.kt"), files.found?.paths)
+        assertEquals(listOf("retry", "send", "send"), queries("find"))
+        assertEquals(listOf("retry", "send"), queries("search"))
+    }
+
+    @Test
     fun wordsAreShownWhenTheNamesFail() = runTest {
         start()
         fake.failNext("files.find", "files_busy", "Busy")
