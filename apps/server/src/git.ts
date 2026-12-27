@@ -15,6 +15,7 @@ import {
 import { excludingData } from "./files-call.ts";
 import {
   changeKind,
+  parseBatch,
   parsePatch,
   parseSummary,
   type DiffSummary,
@@ -222,8 +223,30 @@ export class GitReader {
         params.side === "base"
           ? await this.#base(run, repository, hidden, params.target)
           : undefined;
-      const one = (file: DiffFile) =>
-        this.#diffFile(run, repository.root, folders, params, file, listed?.get(file.path), base);
+      const tracked = files
+        .filter(({ path, oldPath }) => {
+          if (oldPath !== undefined) return false;
+          const listing = listed?.get(path);
+          return listing !== "untracked" && (listing !== "missing" || params.side === "base");
+        })
+        .map(({ path }) => path);
+      const batch =
+        base !== null && tracked.length > 1
+          ? await trackedBatch(git, trackedCommand(params, base), tracked)
+          : undefined;
+      const one = (file: DiffFile) => {
+        const entry = file.oldPath === undefined ? batch?.get(latin1(file.path)) : undefined;
+        if (entry) return trackedResult(file, entry.summary, entry.lines);
+        return this.#diffFile(
+          run,
+          repository.root,
+          folders,
+          params,
+          file,
+          listed?.get(file.path),
+          base,
+        );
+      };
       const first = await one(files[0]!);
       if (params.more === undefined) return first;
       const more: GitDiffMore[] = [];
@@ -266,11 +289,11 @@ export class GitReader {
       folders,
     };
     const git = this.#gitIn(run, root, hidden);
-    const spaces = params.ignoreWhitespace ? ["--ignore-all-space"] : [];
     if (listing === "missing" && params.side !== "base") {
       throw new MethodError(errorCode.notFound, "The working folder holds no such file.");
     }
     if (listing === "untracked") {
+      const spaces = params.ignoreWhitespace ? ["--ignore-all-space"] : [];
       if (base) {
         const { stdout: entries } = await git(
           ["ls-tree", "-z", base.commit, "--", file.path],
@@ -292,13 +315,7 @@ export class GitReader {
     }
     if (base === null)
       throw new MethodError(errorCode.notFound, "The repository names no default branch.");
-    const command = [
-      ...(params.commit ? commitDiff(params.commit) : diffCommand),
-      ...(params.side === "staged" ? ["--cached"] : []),
-      ...(base ? [base.commit] : []),
-      ...spaces,
-    ];
-    return this.#trackedDiff(git, file, params.side === "staged", command);
+    return this.#trackedDiff(git, file, params.side === "staged", trackedCommand(params, base));
   }
 
   async #trackedDiff(
@@ -336,17 +353,7 @@ export class GitReader {
       maxPatchBytes,
       "cut",
     );
-    const change = changeKind(summary.records.map((record) => record.letter));
-    return result(
-      {
-        change,
-        path: file.path,
-        ...(change === "renamed" && file.oldPath !== undefined ? { oldPath: file.oldPath } : {}),
-      },
-      parsePatch(patch.stdout, patch.cut),
-      summary.counts,
-      summary.mode,
-    );
+    return trackedResult(file, summary, parsePatch(patch.stdout, patch.cut));
   }
 
   /**
@@ -744,6 +751,52 @@ type GitRun = (
   maxStdout: number,
   overflow: "cut" | "fail",
 ) => Promise<GitOutput>;
+
+function trackedResult(file: DiffFile, summary: DiffSummary, lines: PatchLines) {
+  const change = changeKind(summary.records.map((record) => record.letter));
+  return result(
+    {
+      change,
+      path: file.path,
+      ...(change === "renamed" && file.oldPath !== undefined ? { oldPath: file.oldPath } : {}),
+    },
+    lines,
+    summary.counts,
+    summary.mode,
+  );
+}
+
+function trackedCommand(params: ParsedParams<"git.diff">, base: Base | undefined) {
+  return [
+    ...(params.commit ? commitDiff(params.commit) : diffCommand),
+    ...(params.side === "staged" ? ["--cached"] : []),
+    ...(base ? [base.commit] : []),
+    ...(params.ignoreWhitespace ? ["--ignore-all-space"] : []),
+  ];
+}
+
+async function trackedBatch(git: GitRun, command: readonly string[], paths: string[]) {
+  const args = [
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    ...command,
+    ...patchOptions,
+    "--no-renames",
+    "--raw",
+    "--numstat",
+    "-z",
+    "-p",
+  ];
+  let output: GitOutput;
+  try {
+    output = await git(excludingData(args, undefined, "", ...paths), maxDiffAnswerBytes, "cut");
+  } catch (error) {
+    if (error instanceof MethodError) return;
+    throw error;
+  }
+  if (output.cut) return;
+  return parseBatch(output.stdout, maxPatchBytes);
+}
 
 async function withBaseIndex<T>(
   run: Run,

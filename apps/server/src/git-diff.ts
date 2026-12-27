@@ -90,7 +90,12 @@ export interface DiffSummary {
 
 /** Reads the output of `git diff --raw --numstat -z`. */
 export function parseSummary(output: Buffer): DiffSummary {
-  const fields = output.toString("latin1").split("\0");
+  return readSummary(output.toString("latin1").split("\0"));
+}
+
+const numstat = /^(\d+|-)\t(\d+|-)\t(.*)$/s;
+
+function readSummary(fields: string[]): DiffSummary {
   const summary: DiffSummary = { records: [], counts: undefined };
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index] as string;
@@ -105,7 +110,7 @@ export function parseSummary(output: Buffer): DiffSummary {
       index += count;
       continue;
     }
-    const match = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(field);
+    const match = numstat.exec(field);
     if (!match) continue;
     summary.counts =
       match[1] === "-" || match[2] === "-"
@@ -122,4 +127,36 @@ export function changeKind(letters: readonly string[]): FileChange["change"] {
   if (letters.includes("A") || letters.includes("C")) return "added";
   if (letters.includes("D")) return "deleted";
   return "modified";
+}
+
+/** Git writes raw records, numstats and patches in the same order. Fall back to single reads if they do not pair up. */
+export function parseBatch(output: Buffer, maxPatchBytes: number) {
+  const boundary = output.indexOf("\0\0");
+  if (boundary < 0) return;
+  const fields = output.toString("latin1", 0, boundary).split("\0");
+  const count = fields.length / 3;
+  if (!Number.isInteger(count)) return;
+  const files = new Map<string, { summary: DiffSummary; lines: PatchLines }>();
+  const header = "diff --git ";
+  let start = boundary + 2;
+  for (let i = 0; i < count; i++) {
+    const raw = fields[2 * i]!;
+    const path = fields[2 * i + 1]!;
+    const stat = fields[2 * count + i]!;
+    if (!/^:[^:]+ [AMD]$/.test(raw) || files.has(path) || numstat.exec(stat)?.[3] !== path) return;
+    const summary = readSummary([raw, path, stat]);
+    if (
+      summary.counts === undefined ||
+      output.toString("latin1", start, start + header.length) !== header
+    )
+      return;
+    const next = output.indexOf("\n" + header, start);
+    const end = next === -1 ? output.length : next + 1;
+    files.set(path, {
+      summary,
+      lines: parsePatch(output.subarray(start, end), end - start > maxPatchBytes),
+    });
+    start = end;
+  }
+  return start === output.length ? files : undefined;
 }
