@@ -126,6 +126,90 @@ test("an edit that did not go out waits in the box and still takes the message's
   );
 });
 
+test("going back to an unchanged edit returns the message and file only once", async () => {
+  const app = await start();
+  await app.user.type(await box(), "and this");
+  await choose(app, 1, "Edit and send again");
+  await choose(app, 1, "Go back to here");
+  const undo = await screen.findByRole("button", { name: "Undo" });
+  expect((await box()).value).toBe("Fix that\nand this");
+  expect(files()).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Stop editing" })).toBeNull();
+  await app.user.click(undo);
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("and this");
+  expect(files()).toHaveLength(1);
+});
+
+test.each(["before", "after"])(
+  "going back twice keeps one copy of a message edited %s the first Go back",
+  async (when) => {
+    const app = await start();
+    await app.user.type(await box(), "and this");
+    if (when === "before") await choose(app, 0, "Edit and send again");
+    await choose(app, 1, "Go back to here");
+    if (when === "after") await choose(app, 0, "Edit and send again");
+    await app.user.type(await box(), "{Shift>}{Enter}{/Shift}more");
+    await choose(app, 0, "Go back to here");
+    expect((await box()).value).toBe("Why does it close?\nand this\nmore");
+    expect(files()).toHaveLength(0);
+    await app.user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(shown("Fixed.")).toBe(true));
+    expect((await box()).value).toBe("and this\nmore");
+    expect(files()).toHaveLength(1);
+  },
+);
+
+test.each(["Undo", "Stop editing"])(
+  "%s removes the untouched message below a changed first line",
+  async (action) => {
+    const app = await start();
+    const edit = () => choose(app, 0, "Edit and send again");
+    if (action === "Stop editing") await edit();
+    await choose(app, 1, "Go back to here");
+    if (action === "Undo") await edit();
+    const field = await box();
+    field.setSelectionRange(0, 0);
+    await app.user.keyboard("Now ");
+    await app.user.click(screen.getByRole("button", { name: action }));
+    expect(field.value).toBe(action === "Undo" ? "Now Why does it close?" : "Now Fix that");
+    expect(sessionDraft(app.source, "a").read().chips).toHaveLength(action === "Undo" ? 0 : 1);
+  },
+);
+
+test("Stop editing keeps a returned message that starts with the same words", async () => {
+  const caption = "Why does it close?\nOnly run tests";
+  const app = await start(undefined, caption);
+  await choose(app, 0, "Edit and send again");
+  await choose(app, 1, "Go back to here");
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect((await box()).value).toBe(caption);
+  expect(files()).toHaveLength(1);
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("");
+  expect(files()).toHaveLength(1);
+});
+
+test("Undo waits until the session is unarchived", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  const undo = () => screen.getByRole<HTMLButtonElement>("button", { name: "Undo" });
+  expect(undo().disabled).toBe(false);
+  await act(async () => {
+    await app.source.archive("a");
+  });
+  expect(undo().disabled).toBe(true);
+  expect(screen.getByText("Unarchive to undo.")).toBeTruthy();
+  await act(async () => {
+    await app.source.unarchive("a");
+  });
+  expect(undo().disabled).toBe(false);
+  await app.user.click(undo());
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("");
+});
+
 test.each([false, true])(
   "Go back reuses an edited attachment and Undo respects its removal (%s)",
   async (remove) => {
@@ -324,6 +408,14 @@ test("asks before losing changes whose author is uncertain", async () => {
 
   const undo = vi.spyOn(app.source, "undoGoBack").mockResolvedValueOnce(ok(lost));
   await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await screen.findByRole("dialog");
+  await act(async () => {
+    await app.source.archive("a");
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => {
+    await app.source.unarchive("a");
+  });
   const again = await screen.findByRole("dialog");
   await app.user.click(within(again).getByRole("button", { name: "Keep all files as they are" }));
   expect(undo).toHaveBeenLastCalledWith("a", { keepFiles: true });

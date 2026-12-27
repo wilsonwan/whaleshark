@@ -411,7 +411,8 @@ internal fun Conversation(
             }
         }
     }
-    val canRetry = session.archivedAt == null && session.state != SessionState.NEEDS_YOU
+    val archived = session.archivedAt != null
+    val canRetry = !archived && session.state != SessionState.NEEDS_YOU
     val mendable = remember(state, canRetry) { if (canRetry) state.mendableEnd() else null }
     val failedEnd = remember(state, canRetry) { if (canRetry) state.failedEnd() else null }
     fun keep(key: String, grown: Float) {
@@ -445,7 +446,7 @@ internal fun Conversation(
     if (visuals != null) visuals.appSlots.Run(visuals.connection()?.connectionNumber)
     val running = works || session.state == SessionState.NEEDS_YOU
     val closing = remember(rows, running) { rows.closingAnswers(running) }
-    val ask = controls?.takeIf { session.archivedAt == null }
+    val ask = controls?.takeIf { !archived }
     val quotes = machine.quoteActions(store.session)
     val goingBack = machine.goingBack(store.session)
     val switched =
@@ -468,7 +469,7 @@ internal fun Conversation(
             },
             switched?.id,
         )
-    goingBack.question?.let { LostFilesDialog(it, goingBack::dismissQuestion) }
+    if (!archived) goingBack.question?.let { LostFilesDialog(it, goingBack::dismissQuestion) }
     val density = LocalDensity.current
     val keyboard = WindowInsets.ime
     val side = LocalSideChat.current?.sheet
@@ -619,7 +620,7 @@ internal fun Conversation(
                             SendingMessage(message, connected) { controls?.sent = null }
                         }
                         if (session.wentBack != null)
-                            WentBackLine(connected && !goingBack.busy, goingBack::undo)
+                            WentBackLine(connected && !goingBack.busy, archived, goingBack::undo)
                         Spacer(Modifier.height(roomBelow))
                     }
                 }

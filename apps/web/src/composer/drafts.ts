@@ -734,22 +734,34 @@ export class Draft {
 
   update(change: Partial<DraftState>, start = Infinity, movedTo?: string) {
     const { restored, replaces } = this.#state;
-    const changed = (words: string) =>
-      change.text !== undefined &&
-      words !== "" &&
-      (start < words.length || !hasOriginal(change.text, words));
+    const follow = <T extends Replaced>(message: T) => {
+      if (change.text === undefined || !message.text || message.changed) return message;
+      const offset = message.offset ?? 0;
+      const next = offset + change.text.length - this.#state.text.length;
+      if (change.replaces || change.restored) return { ...message, offset: next };
+      if (
+        start >= offset + message.text.length &&
+        hasOriginal(change.text.slice(offset), message.text)
+      )
+        return message;
+      if (
+        offset &&
+        (start < offset || start === Infinity) &&
+        (next === 0
+          ? change.text === this.#state.text.slice(offset)
+          : change.text.endsWith(this.#state.text.slice(offset - 1)))
+      )
+        return { ...message, offset: next };
+      return undefined;
+    };
     const hadUnsent = this.hasUnsent;
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
         command: pickedCommand(change.text, this.#state.command),
         ...(!change.text && { issue: undefined, from: undefined, base: undefined }),
-        ...(restored && !change.replaces && changed(restored.text) && { restored: undefined }),
-        ...(replaces &&
-          !replaces.changed &&
-          changed(replaces.text) && {
-            replaces: { ...replaces, changed: true as const },
-          }),
+        ...(restored && { restored: follow(restored) }),
+        ...(replaces && { replaces: follow(replaces) ?? { ...replaces, changed: true as const } }),
         insertion: undefined,
         uncertainRemoval: undefined,
         returnedOnArchive: undefined,
