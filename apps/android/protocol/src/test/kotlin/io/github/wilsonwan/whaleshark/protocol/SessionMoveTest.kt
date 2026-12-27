@@ -21,6 +21,15 @@ class SessionMoveTest {
         val call = ask(MAX_SESSION_MOVE_BYTES)
         assertEquals(JsonNull, call.params.obj("wanted")["model"])
         assertEquals(choice, (call.method.result(offer) as MoveTicket).chosen)
+        val enabled =
+            choice.copy(agent = "claudecode", model = "large", fast = true, ultracode = true)
+        val wanted = ask(1, enabled).params.obj("wanted")
+        assertEquals(JsonPrimitive(true), wanted["fast"])
+        assertEquals(JsonPrimitive(true), wanted["ultracode"])
+        assertEquals(
+            enabled,
+            (call.method.result(offer.with("chosen", wanted)) as MoveTicket).chosen,
+        )
         for (size in listOf(-1L, MAX_SESSION_MOVE_BYTES + 1)) assertThrows(
             IllegalArgumentException::class.java
         ) {

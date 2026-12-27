@@ -1,5 +1,5 @@
 import { hubDevicesFeature } from "./hub-devices.ts";
-import { moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
+import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { webhooksFeature } from "./webhooks.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
@@ -236,6 +236,7 @@ export const supportedFeatures: readonly string[] = [
   privateFilesFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveSettingsFeature,
   missionsFeature,
   missionEditsFeature,
   mcpAppsFeature,
@@ -384,6 +385,7 @@ export const androidAppName = "whaleshark-android";
  * `sessions.copy`, and `sessions.send` takes `replaces`.
  * `guarded-edits`: `sessions.send` checks `replaceThrough` before replacing a message.
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
+ * `session-move-settings`: it can negotiate Fast mode and Ultracode on moves.
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
  * `delete-session-files`: apps can check the size of a private folder and ask to delete its files.
@@ -528,6 +530,7 @@ export const serverFeatures: readonly string[] = [
   suggestNameFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveSettingsFeature,
   deleteSessionFeature,
   privateFilesFeature,
   missionsFeature,

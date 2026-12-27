@@ -1,6 +1,7 @@
 import {
   maxSessionMoveBytes,
   moveHistoryFeature,
+  moveSettingsFeature,
   type Params,
   type Result,
 } from "@whaleshark/protocol";
@@ -263,6 +264,8 @@ export function MoveDialog({
   const over = (info?.bytes ?? 0) > maxSessionMoveBytes;
   const receiver = selected?.target;
   const connection = selected?.machine.connection;
+  const settings = connection && hasFeature(connection, moveSettingsFeature);
+  const fast = session.agent === "codex" ? info?.fast : session.fast;
   const ahead =
     connection?.source === "server" && connection.state.state === "connected"
       ? (connection.state.clockAhead ?? 0)
@@ -275,19 +278,30 @@ export function MoveDialog({
           project: place,
           code,
           bytes: info.bytes,
+          ...(settings && info.children && { children: info.children }),
           wanted: {
             agent: chosen,
             mode: mode && isPermissionMode(mode) ? mode : "ask",
             model: same ? model : null,
             thinkingLevel: same ? thinkingLevel : null,
+            ...(settings && same && fast && { fast: true }),
+            ...(settings && same && session.ultracode && { ultracode: true }),
           },
         }
       : undefined;
   const { reply, refresh } = useInvitation(receiver, computer, params, ahead);
   const invitation = typeof reply === "object" ? reply : undefined;
+  const accepted = new Map(invitation?.children?.map((child) => [child.id, child]));
   function move() {
     if (!params || !computer || !invitation) return;
-    if (Date.now() + ahead >= invitation.expires) return refresh();
+    const current = source.getState()?.sessions.find((row) => row.id === id);
+    if (
+      !current ||
+      current.fast !== session.fast ||
+      current.ultracode !== session.ultracode ||
+      Date.now() + ahead >= invitation.expires
+    )
+      return refresh();
     submit({ computer, folder, agent: params.wanted.agent, code }, () =>
       beginMove(source, session, computer, params, invitation.ticket, selected?.manual),
     );
@@ -382,10 +396,32 @@ export function MoveDialog({
           {params && (
             <div aria-live="polite" className="wrap-anywhere">
               {invitation ? (
-                <p>
-                  {invitation.chosen.model ?? "Default model"} ·{" "}
-                  {invitation.chosen.thinkingLevel ?? "Default thinking"}
-                </p>
+                <>
+                  <p>
+                    {invitation.chosen.model ?? "Default model"} ·{" "}
+                    {invitation.chosen.thinkingLevel ?? "Default thinking"}
+                  </p>
+                  {here &&
+                    !hasFeature(
+                      source.forMachine?.(session.machine)?.getConnection() ?? here.connection,
+                      moveSettingsFeature,
+                    ) && (
+                      <p>
+                        Fast mode and Ultracode may turn off, including in child sessions. This
+                        computer can’t check them.
+                      </p>
+                    )}
+                  {fast && !invitation.chosen.fast && <p>Fast mode will be off.</p>}
+                  {session.ultracode && !invitation.chosen.ultracode && (
+                    <p>Ultracode will be off.</p>
+                  )}
+                  {info?.children?.some((child) => child.fast && !accepted.get(child.id)?.fast) && (
+                    <p>Some child sessions will lose Fast mode.</p>
+                  )}
+                  {info?.children?.some(
+                    (child) => child.ultracode && !accepted.get(child.id)?.ultracode,
+                  ) && <p>Some child sessions will lose Ultracode.</p>}
+                </>
               ) : typeof reply === "string" ? (
                 <>
                   <p role="alert">{reply}</p>

@@ -30,9 +30,9 @@ afterEach(async () => {
 const steps = ["packing", "sending", "unpacking", "finishing", "finished"] as const;
 type Step = (typeof steps)[number];
 
-async function pair() {
+async function pair(agent = "test") {
   let old = setup({ defaultMode: "accept-edits" });
-  let next = setup();
+  let next = setup({ agent });
   const start = () => old.sessions.start({ project: projectId, agent: "test" }).session.id;
   const session = start();
   const state = {
@@ -140,12 +140,12 @@ async function pair() {
       packing,
       project: (id) => id === projectId && state.project,
       guest: () => state.guest,
-      choose: async (wanted, refresh) =>
+      choose: async (wanted, refreshed) =>
         state.agent
           ? local.sessions.moveChoice(
               wanted,
               { get: async () => ({ state: "ready", version: null }) },
-              refresh,
+              refreshed,
             )
           : undefined,
       links: {
@@ -200,7 +200,7 @@ async function pair() {
     computer: lamp,
     code: true,
     bytes: 6,
-    wanted: { agent: "test", mode: "full-access", model: null, thinkingLevel: null },
+    wanted: { agent, mode: "full-access", model: null, thinkingLevel: null },
   };
   const expectMove = (params = offer) => receiver.handlers["sessions.expectMove"](params, call);
   const ask = async (params = offer) => {
@@ -506,8 +506,8 @@ test("an app connecting during recovery can retry a move without reconnecting", 
 test.each(["model", "thinking level"])(
   "a move stops before packing if the confirmed %s disappears",
   async (missing) => {
-    const p = await pair();
-    p.offer.wanted = { ...p.offer.wanted, model: "large", thinkingLevel: "high" };
+    const p = await pair("claudecode");
+    p.offer.wanted = { ...p.offer.wanted, model: "large", thinkingLevel: "high", ultracode: true };
     const ticket = await p.ask();
     expect(p.next.listings).toHaveLength(1);
     p.next.listing.models =
@@ -545,6 +545,20 @@ test("the source ceiling and destination limit both apply even if the app asks f
   await p.begin(await p.ask());
   await expect.poll(() => p.progress()?.step).toBe("done");
   expect(p.state.incoming).toMatchObject({ ceiling: "ask", chosen: { mode: "ask" } });
+});
+
+test("a move stops if Fast mode disappears after confirmation", async () => {
+  const p = await pair("codex");
+  const models = p.next.listing.models;
+  p.next.listing.models = models.map((m) => ({ ...m, fast: true }));
+  const ticket = await p.ask({
+    ...p.offer,
+    wanted: { ...p.offer.wanted, model: "large", fast: true },
+  });
+  p.next.listing.models = models;
+  await p.begin(ticket);
+  await expect.poll(p.progress).toMatchObject({ step: "failed", reason: "ticket" });
+  expect(p.state.incoming).toBeUndefined();
 });
 
 test("a month offline cannot erase a receipt", async () => {
@@ -737,6 +751,90 @@ test("another computer cannot redeem the ticket", async () => {
   expect(p.state.incoming).toBeUndefined();
   await p.begin(ticket);
   await expect.poll(() => p.progress()?.step).toBe("done");
+});
+
+test("an explicit Ultracode model is checked once per move phase without Fast mode", async () => {
+  const agent = "claudecode";
+  const local = setup({ agent, capabilities: { models: true } });
+  const wanted = {
+    agent,
+    mode: "full-access" as const,
+    model: "large",
+    thinkingLevel: null,
+    ultracode: true,
+  };
+  const checks = { get: async () => ({ state: "ready" as const, version: null }) };
+  const models = local.listing.models;
+  expect(await local.sessions.moveChoice(wanted, checks)).toEqual(wanted);
+  for (const available of [false, true, false]) {
+    local.listing.models = available ? models : models.filter((m) => m.id !== wanted.model);
+    const refreshed = new Set<string>();
+    const expected = { ...wanted, model: available ? wanted.model : null };
+    expect(await local.sessions.moveChoice(wanted, checks, refreshed)).toEqual(expected);
+    await local.sessions.moveChoice({ ...wanted, model: "small" }, checks, refreshed);
+  }
+  expect(local.listings).toHaveLength(4);
+  await local.sessions.close();
+  local.db.close();
+});
+
+test("confirmation refreshes the cached speed listing", async () => {
+  const agent = "codex";
+  const local = setup({ agent, capabilities: { models: true } });
+  const wanted = {
+    agent,
+    mode: "full-access" as const,
+    model: "large",
+    thinkingLevel: null,
+    fast: true,
+  };
+  const checks = { get: async () => ({ state: "ready" as const, version: null }) };
+  expect(await local.sessions.moveChoice(wanted, checks)).not.toHaveProperty("fast");
+  local.listing.models = local.listing.models.map((m) => ({ ...m, fast: true }));
+  expect(await local.sessions.moveChoice(wanted, checks)).toEqual(wanted);
+  const refreshed = new Set<string>();
+  await local.sessions.moveChoice({ ...wanted, model: "missing" }, checks, refreshed);
+  await local.sessions.moveChoice(wanted, checks, refreshed);
+  await local.sessions.moveChoice(wanted, checks, refreshed);
+  expect(local.listings).toHaveLength(3);
+  local.listing.models = local.listing.models.map((m) => ({ ...m, fast: false }));
+  expect(await local.sessions.moveChoice(wanted, checks)).toEqual({
+    ...wanted,
+    fast: undefined,
+  });
+  await local.sessions.close();
+  local.db.close();
+});
+
+test("a ticket reports a finished child's unavailable speed", async () => {
+  const p = await pair("codex");
+  const children = [{ ...p.offer.wanted, id: "child", model: "large", fast: true }];
+  expect(await p.expectMove({ ...p.offer, children })).toMatchObject({
+    children: [{ id: "child", fast: false }],
+  });
+});
+
+test("an unavailable speed keeps the model, level and Ultracode", async () => {
+  const agent = "claudecode";
+  const local = setup({ agent, capabilities: { models: true } });
+  const wanted = {
+    agent,
+    mode: "full-access" as const,
+    model: "large",
+    thinkingLevel: "low",
+    ultracode: true,
+  };
+  const checks = { get: async () => ({ state: "ready" as const, version: null }) };
+  expect(await local.sessions.moveChoice({ ...wanted, fast: true }, checks)).toEqual(wanted);
+  expect(
+    await local.sessions.moveChoice({ ...wanted, fast: true, model: "missing" }, checks),
+  ).toEqual({
+    ...wanted,
+    model: null,
+    thinkingLevel: null,
+  });
+  await local.sessions.close();
+  local.db.close();
 });
 
 test("the receiver keeps each offered choice without raising the mode", async () => {

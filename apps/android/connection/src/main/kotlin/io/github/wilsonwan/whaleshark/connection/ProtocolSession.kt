@@ -106,6 +106,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE
 import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_HISTORY
+import io.github.wilsonwan.whaleshark.protocol.SESSION_MOVE_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
@@ -239,6 +240,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DELETE_SESSION,
         SESSION_MOVE,
         SESSION_MOVE_HISTORY,
+        SESSION_MOVE_SETTINGS,
         PRIVATE_FILES,
         AGENT_FIELDS,
         CHANGED_SETTINGS,

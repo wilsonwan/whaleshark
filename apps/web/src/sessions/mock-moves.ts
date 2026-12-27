@@ -186,6 +186,8 @@ export function mockMoves(
               original === current
                 ? {
                     ...moved,
+                    fast: false,
+                    ultracode: false,
                     ...wanted,
                     agentName: to.agents.find((a) => a.id === wanted.agent)!.name,
                     worktree: { branch, state: "ready" },

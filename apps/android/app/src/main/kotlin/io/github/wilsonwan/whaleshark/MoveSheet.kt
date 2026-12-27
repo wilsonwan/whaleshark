@@ -308,15 +308,26 @@ private fun MoveOptions(
         }
     }
     if (agent == null) return
-    val wanted = row.session.wantedForMove(agent.id)
+    val settings = SESSION_MOVE_SETTINGS in connection.features
+    val fast = preview.fast || row.session.fast
+    val wanted = row.session.copy(fast = fast).wantedForMove(agent.id, settings)
     if (wanted == null) {
         Text("Choose a permission mode here before moving.")
         return
     }
-    key(connection, here, row.id, project.id, wanted, code, bytes) {
+    key(connection, here, row.id, project.id, wanted, code, bytes, preview.children) {
         val offer by
             produceState<SessionResult<MoveOffer>?>(null) {
-                val call = SessionMoves.expect(here, row.id, project.id, wanted, code, bytes)
+                val call =
+                    SessionMoves.expect(
+                        here,
+                        row.id,
+                        project.id,
+                        wanted,
+                        code,
+                        bytes,
+                        if (settings) preview.children else emptyList(),
+                    )
                 while (true) {
                     val result = remote.moving.ask(connection, call)
                     value = result
@@ -362,16 +373,33 @@ private fun MoveOptions(
             }
             reply is MoveTicket -> {
                 val actual = reply.chosen
+                val accepted = reply.children.associate { it.id to it.choice }
+                val childFast =
+                    preview.children.any { it.choice.fast && accepted[it.id]?.fast != true }
+                val childUltra =
+                    preview.children.any {
+                        it.choice.ultracode && accepted[it.id]?.ultracode != true
+                    }
                 if (actual.mode > wanted.mode || actual.agent != wanted.agent) {
                     MoveProblem("The agent or permissions changed.", retry)
                 } else {
                     MoveDetails(
                         "On ${machine.name}",
-                        listOf(
+                        listOfNotNull(
                                 agent.displayName,
                                 actual.model ?: "Default model",
                                 actual.thinkingLevel ?: "Default thinking",
                                 actual.mode.wire.modeName(),
+                                if (SESSION_MOVE_SETTINGS !in target.connection.features)
+                                    "Fast mode and Ultracode may turn off, including in child sessions. This computer can’t check them."
+                                else null,
+                                if (fast && !actual.fast) "Fast mode will be off." else null,
+                                if (row.session.ultracode && !actual.ultracode)
+                                    "Ultracode will be off."
+                                else null,
+                                if (childFast) "Some child sessions will lose Fast mode." else null,
+                                if (childUltra) "Some child sessions will lose Ultracode."
+                                else null,
                             )
                             .joinToString("\n"),
                     )

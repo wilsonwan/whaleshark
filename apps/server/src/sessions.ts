@@ -4235,7 +4235,7 @@ export class Sessions implements ToolSessions {
   async moveChoice(
     wanted: ParsedParams<"sessions.expectMove">["wanted"],
     checks: Pick<AgentChecks, "get">,
-    refresh?: "now",
+    refreshed = new Set<string>(),
   ) {
     const { agent, model, thinkingLevel } = wanted;
     const adapter = this.adapter(agent);
@@ -4246,24 +4246,34 @@ export class Sessions implements ToolSessions {
       wanted.mode,
     );
     if (!mode) return;
+    const choice = {
+      agent,
+      mode,
+      ...(agent === "claudecode" && wanted.ultracode && { ultracode: true }),
+    };
     if (model && adapter.capabilities.models) {
       for (const level of new Set([thinkingLevel, null])) {
+        const refresh = !refreshed.has(agent);
         try {
-          await models.checkChoice(
+          const offered = await models.checkChoice(
             adapter,
             model,
             level,
             false,
-            level === thinkingLevel ? refresh : undefined,
+            refresh ? "now" : undefined,
           );
-          return { agent, mode, model, thinkingLevel: level };
+          if (refresh) refreshed.add(agent);
+          const fast =
+            wanted.fast && offered?.fast && (agent === "codex" || agent === "claudecode");
+          return { ...choice, model, thinkingLevel: level, ...(fast && { fast: true }) };
         } catch (error) {
           if (!(error instanceof MethodError && error.code === errorCode.modelUnavailable))
             throw error;
+          if (refresh) refreshed.add(agent);
         }
       }
     }
-    return { agent, mode, model: null, thinkingLevel: null };
+    return { ...choice, model: null, thinkingLevel: null };
   }
 
   claimComputerMove(id: string) {

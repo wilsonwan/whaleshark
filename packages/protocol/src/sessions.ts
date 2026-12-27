@@ -154,6 +154,8 @@ export const modelChoiceSchema = z
   .object({
     model: modelIdSchema.nullable(),
     thinkingLevel: thinkingLevelIdSchema.nullable(),
+    fast: z.boolean().optional(),
+    ultracode: z.boolean().optional(),
   })
   .refine((params) => params.thinkingLevel === null || params.model !== null, {
     path: ["thinkingLevel"],
@@ -162,8 +164,6 @@ export const modelChoiceSchema = z
 
 export const sessionsSetModelParamsSchema = modelChoiceSchema.safeExtend({
   session: entityIdSchema,
-  fast: z.boolean().optional(),
-  ultracode: z.boolean().optional(),
 });
 
 export const sessionsSetModelResultSchema = z.object({});

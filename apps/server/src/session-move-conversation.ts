@@ -236,7 +236,14 @@ export async function conversation(
       ...record,
       parent: record.parent ?? null,
       ...(record.parent &&
-        record.model && { choice: { model: record.model, thinkingLevel: record.thinkingLevel } }),
+        (record.model || record.ultracode) && {
+          choice: {
+            model: record.model,
+            thinkingLevel: record.thinkingLevel,
+            fast: record.fast,
+            ultracode: record.ultracode,
+          },
+        }),
       checkedWorktrees: checkedWorktrees && records.length > 1 && !record.parent ? true : undefined,
       archivedAt: record.archivedAt ?? undefined,
       archiveGroup: record.archiveGroup ?? undefined,

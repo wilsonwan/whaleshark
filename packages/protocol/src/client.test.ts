@@ -198,6 +198,7 @@ describe("client connection", () => {
           "delete-session-files",
           "session-move",
           "session-move-history",
+          "session-move-settings",
           "missions",
           "mission-edits",
           "mcp-apps",

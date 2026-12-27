@@ -11,6 +11,10 @@ import {
 import { modelChoiceSchema, oneSessionSchema } from "./sessions.ts";
 
 const choice = modelChoiceSchema.safeExtend({ agent: agentIdSchema, mode: permissionModeSchema });
+const children = z
+  .array(choice.safeExtend({ id: entityIdSchema }))
+  .max(2000)
+  .optional();
 const ticket = z.string().regex(/^[0-9a-f]{64}$/);
 const route = oneSessionSchema.extend({ computer: serverIdSchema, code: z.boolean() });
 const control = { params: oneSessionSchema, result: z.object({}) };
@@ -27,6 +31,8 @@ export const sessionMoveMethods = {
       z.object({
         state: z.literal("ready"),
         bytes: safeCount(),
+        fast: z.boolean().optional(),
+        children,
         repository: z
           .object({
             commits: safeCount(),
@@ -49,14 +55,25 @@ export const sessionMoveMethods = {
     ]),
   },
   "sessions.expectMove": {
-    params: route.extend({ project: entityIdSchema, wanted: choice, bytes: moveBytesSchema }),
+    params: route.extend({
+      project: entityIdSchema,
+      wanted: choice,
+      children,
+      bytes: moveBytesSchema,
+    }),
     result: z.discriminatedUnion("state", [
       z.object({
         state: z.literal("refused"),
         reason: z.enum(moveDestinationRefusals),
         message: moveMessageSchema,
       }),
-      z.object({ state: z.literal("ready"), ticket, expires: safeCount(), chosen: choice }),
+      z.object({
+        state: z.literal("ready"),
+        ticket,
+        expires: safeCount(),
+        chosen: choice,
+        children,
+      }),
     ]),
   },
   "sessions.startMove": {
