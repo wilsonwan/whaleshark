@@ -102,7 +102,11 @@ internal fun gitMenu(changes: SessionChanges): List<MenuEntry> {
             MenuEntry(
                 "Put on GitHub",
                 LineIcons.arrowUp,
-                enabled = free && repository.head != null && work.refusal(GitStep.PUSH) == null,
+                enabled =
+                    free &&
+                        work.creation == null &&
+                        repository.head != null &&
+                        work.refusal(GitStep.PUSH) == null,
                 tag = "git-github",
                 act = work::openGitHub,
             )
@@ -153,10 +157,10 @@ internal fun GitPanel(
 ) {
     val work = changes.work
     val repository = changes.status?.repository ?: return
-    work.owners?.let {
+    work.creation?.let {
         PanelColumn(room, 12.dp) {
             Problem(machine, work)
-            GitHubForm(work, it, repository.root)
+            GitHubForm(work, it)
         }
         return
     }
@@ -383,24 +387,13 @@ internal fun PullForm(machine: MachineSessions, changes: SessionChanges, detail:
 }
 
 @Composable
-private fun GitHubForm(work: GitWork, owners: List<String>, root: String) {
-    var owner by remember(owners) { mutableStateOf(owners.first()) }
-    var name by
-        remember(root) {
-            mutableStateOf(
-                root
-                    .substringAfterLast('/')
-                    .substringAfterLast('\\')
-                    .replace(Regex("[^a-zA-Z0-9._-]+"), "-")
-                    .take(100)
-            )
-        }
-    var public by remember { mutableStateOf(false) }
+private fun GitHubForm(work: GitWork, form: GitHubDraft) {
+    val name = form.name
     val free = work.running == null
     BackHandler(enabled = free, onBack = work::closeGitHub)
     Caption("Owner")
-    for (login in owners) {
-        ChoiceChip(login, "github-owner-$login", owner == login, free) { owner = login }
+    for (login in form.owners) {
+        ChoiceChip(login, "github-owner-$login", form.owner == login, free) { form.owner = login }
     }
     val valid = name.matches(Regex("[a-zA-Z0-9._-]{1,100}")) && name != "." && name != ".."
     FormText(
@@ -416,10 +409,10 @@ private fun GitHubForm(work: GitWork, owners: List<String>, root: String) {
                 autoCorrectEnabled = false,
             ),
     ) {
-        name = it
+        form.name = it
     }
-    SwitchRow("Public", "github-public", public, enabled = free) { public = it }
-    Caption(if (public) "Everyone can read all files and their history." else "Private")
+    SwitchRow("Public", "github-public", form.public, enabled = free) { form.public = it }
+    Caption(if (form.public) "Everyone can read all files and their history." else "Private")
     Action(
         if (free) "Put on GitHub" else "Pushing…",
         "github-put",
@@ -427,7 +420,7 @@ private fun GitHubForm(work: GitWork, owners: List<String>, root: String) {
         enabled = free && valid,
         look = Look.FILLED,
     ) {
-        work.putFolder(owner, name, !public)
+        work.putFolder(form.owner, name, !form.public)
     }
     Action("Cancel", "github-cancel", enabled = free, onClick = work::closeGitHub)
 }
