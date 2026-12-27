@@ -434,6 +434,7 @@ export function createServerSource(
   let getGeneration = 0;
   let epochAsked: string | undefined;
   let names = new Map<string, Agent>();
+  let removed = new Map<string, string>();
   const signInListeners = new Set<(event: EventData<"forge.signInChanged">) => void>();
   const setupListeners = new Set<(event: SetupEvent) => void>();
   let listing: { on: number | undefined; result: Promise<Outcome<readonly Agent[]>> } | undefined;
@@ -532,7 +533,7 @@ export function createServerSource(
   const sideChats = new Map<string, Set<(chat: EventData<"sideChats.changed">) => void>>();
   const kept = new KeptTimelines();
 
-  const nameOf = (agent: string) => names.get(agent)?.name ?? agent;
+  const nameOf = (agent: string) => names.get(agent)?.name ?? removed.get(agent) ?? agent;
 
   function touch(id: string) {
     used.delete(id);
@@ -768,7 +769,11 @@ export function createServerSource(
   }
 
   function askForUnknownAgents(arrived: readonly Session[]) {
-    if (connection === undefined || arrived.every((session) => names.has(session.agent))) return;
+    if (
+      connection === undefined ||
+      arrived.every((session) => names.has(session.agent) || removed.has(session.agent))
+    )
+      return;
     if (Date.now() - askedForUnknown < unknownAgentRetryMs) return;
     askedForUnknown = Date.now();
     void listAgents();
@@ -966,6 +971,7 @@ export function createServerSource(
     connection = undefined;
     cursor = undefined;
     names = new Map();
+    removed.clear();
     archivedCount = null;
     kept.clear();
     for (const follow of follows.values()) {
@@ -1395,13 +1401,21 @@ export function createServerSource(
     const generation = ++listings;
     const entry = {
       on: connection,
-      result: call("agents.list", {}, ({ agents }) => agents.map(agentOf)).then((outcome) => {
+      result: call("agents.list", {}, (result) => result).then((outcome) => {
         if (listing === entry) listing = undefined;
-        if (outcome.ok && generation > namedBy) {
+        if (!outcome.ok) return outcome;
+        const agents = outcome.value.agents.map(agentOf);
+        if (generation > namedBy) {
           namedBy = generation;
-          nameAgents(outcome.value);
+          removed = new Map(
+            Object.entries(outcome.value.removed ?? {}).map(([id, name]) => [
+              id,
+              name + " (removed)",
+            ]),
+          );
+          nameAgents(agents);
         }
-        return outcome;
+        return ok(agents);
       }),
     };
     listing = entry;

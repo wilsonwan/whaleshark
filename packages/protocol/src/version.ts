@@ -73,6 +73,7 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 export const agentUpdatesFeature = "agent-updates";
+export const acpDetailsFeature = "acp-details";
 export const customAcpFeature = "custom-acp";
 export const cancelUploadFeature = "cancel-upload";
 
@@ -260,6 +261,7 @@ export const supportedFeatures: readonly string[] = [
   computerUseFeature,
   agentUpdatesFeature,
   customAcpFeature,
+  acpDetailsFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
   cliConversationsFeature,
@@ -422,6 +424,7 @@ export const androidAppName = "whaleshark-android";
  */
 export const serverFeatures: readonly string[] = [
   customAcpFeature,
+  acpDetailsFeature,
   agentDesktopsFeature,
   desktopControlFeature,
   desktopPasteFeature,

@@ -483,6 +483,10 @@ export class Secrets {
     }
   }
 
+  checkRemoval(id: string) {
+    this.#folder(id, false);
+  }
+
   remove(id: string) {
     const folder = this.#folder(id, false);
     if (folder) rmSync(folder, { recursive: true });

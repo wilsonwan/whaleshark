@@ -406,15 +406,21 @@ function serverHandlers(
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
   const adapters = [...options.adapters];
   options = { ...options, adapters };
-  const custom = new CustomAcp(parts.dataDir, adapters, parts.log, (agent, modelsChanged) => {
-    checks.forget(agent);
-    if (modelsChanged)
-      sessions.reopenAgents(
-        (record, opened) => record.agent === agent && opened?.canResume === true,
-        "its available models changed",
-      );
-    setups.modelsChanged(agent);
-  });
+  const custom = new CustomAcp(
+    parts.db,
+    parts.dataDir,
+    adapters,
+    parts.log,
+    (agent, modelsChanged) => {
+      checks.forget(agent);
+      if (modelsChanged)
+        sessions.reopenAgents(
+          (record, opened) => record.agent === agent && opened?.canResume === true,
+          "its available models changed",
+        );
+      setups.modelsChanged(agent);
+    },
+  );
   parts.onStop(async () => custom.close());
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
@@ -738,6 +744,7 @@ function serverHandlers(
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
   const sessions: Sessions = new Sessions({
+    removedAgent: (id) => custom.removedName(id),
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
@@ -1816,7 +1823,13 @@ function serverHandlers(
       });
     },
     "agents.list": async () => ({
-      agents: (await checks.list()).map((agent) => custom.describe(agent)),
+      agents: (await checks.list()).map((agent) =>
+        custom.describe(
+          agent,
+          settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
+        ),
+      ),
+      removed: custom.removed(),
     }),
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),

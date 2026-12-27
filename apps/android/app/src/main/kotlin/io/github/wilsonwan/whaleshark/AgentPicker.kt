@@ -72,6 +72,7 @@ internal class AgentChoices(
     val modeMissing: Boolean = false,
     /** Null while the connection keeps none. */
     val preferences: Map<String, AgentPreference>? = null,
+    val removedName: String? = null,
 ) {
     /** The agents a picker lists: those not turned off, and the one in use. */
     val offered
@@ -108,7 +109,8 @@ internal class Running(choices: AgentChoices) {
     val level = choice.level ?: model?.defaultThinkingLevel
     val listed = levels.find { it.id == level }
     val name =
-        model?.name?.oneLine()
+        choices.removedName
+            ?: model?.name?.oneLine()
             ?: choice.model
             ?: AGENT_DEFAULT.takeIf { choices.read is SessionResult.Success }
             ?: choices.agent?.displayName

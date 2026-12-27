@@ -44,7 +44,7 @@ If you delete a theme on your computer, the phone uses **Original** in its place
 
 On your computer, choose **Make your own** beside a theme. Give it a name and pick five colours. The preview shows
 any adjustments needed to keep text readable. Choose **Save theme**. Select a theme you made to
-edit, copy or delete it. Each theme is shared separately, so choosing a theme on one computer
+edit, copy or delete it. To delete it, press **Delete**, then **Delete theme**. Each theme is shared separately, so choosing a theme on one computer
 keeps the ones you made offline on another.
 
 If someone changes or deletes the theme while you edit it, **Save theme** keeps your edits open.

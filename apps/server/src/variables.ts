@@ -236,6 +236,10 @@ export class Variables {
     );
   }
 
+  checkRemoval(owner: string) {
+    if (this.#owners.isOwner(owner)) this.#secrets.checkRemoval(owner);
+  }
+
   /** Deletes every saved value of an owner that is gone. */
   remove(owner: string) {
     if (!this.#owners.isOwner(owner)) return;

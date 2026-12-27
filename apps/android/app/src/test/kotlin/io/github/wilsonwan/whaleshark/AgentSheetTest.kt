@@ -29,6 +29,18 @@ class AgentSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun removedCommandKeepsItsNameInThePicker() = runTest {
+        open(0) {
+            agents = buildJsonObject {
+                putJsonArray("agents") {}
+                putJsonObject("removed") { put("fake", "Orchid") }
+            }
+        }
+        tap("message")
+        tag("model").assert(hasStateDescription("Orchid (removed)"))
+    }
+
+    @Test
     fun starsComeFromTheServerAndAFullListPutsTheStarBack() = runTest {
         val fake =
             open(0) {

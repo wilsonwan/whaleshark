@@ -137,6 +137,12 @@ private fun registry(
     return registry
 }
 
+private val signInAction =
+    Regex(
+        """^(?:sign\s*in|log\s*in|authenticate|connect|continue|use|open|authorize)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
 private fun displayCommand(command: String, args: List<String>) =
     (listOf(command) + args).joinToString(" ", transform = ::display)
 
@@ -152,6 +158,7 @@ private fun Review(
     command: String,
     args: List<String>,
     defaults: Map<String, String>?,
+    variables: List<String>,
     update: Boolean,
     back: () -> Unit,
     confirm: () -> Unit,
@@ -174,6 +181,7 @@ private fun Review(
                     fontFamily = FontFamily.Monospace,
                 )
             }
+            variables.forEach { Text(it, fontFamily = FontFamily.Monospace) }
             defaults?.forEach { (key, value) ->
                 Text("$key=${display(value)}", fontFamily = FontFamily.Monospace)
             }
@@ -192,7 +200,16 @@ internal fun Install(
     close: () -> Unit = back,
 ) {
     val update = entry.update != null
-    Review(entry.name, computer, entry.command, entry.args, entry.defaults, update, back) {
+    Review(
+        entry.name,
+        computer,
+        entry.command,
+        entry.args,
+        entry.defaults,
+        emptyList(),
+        update,
+        back,
+    ) {
         sessions.acp.change(
             connection,
             installAcp(entry),
@@ -325,17 +342,25 @@ internal fun AcpActions(
     val name = agent.displayName.marked()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (changes.target == agent.id) AcpNotice(changes)
-        details.auth.forEachIndexed { index, method ->
-            Action("Sign in with ${method.name}", "acp-sign-$index", enabled = !changes.busy) {
-                changes.change(
-                    connection,
-                    signInAcp(agent.id, method.id),
-                    agent.id,
-                    "Signing in…",
-                    "Signed in to $name.",
-                )
-            }
+        details.program?.let { program ->
+            Text(displayCommand(program.command, program.args), fontFamily = FontFamily.Monospace)
+            program.variables.forEach { Text(it, fontFamily = FontFamily.Monospace) }
         }
+        if (agent.state == AgentState.SIGNED_OUT)
+            details.auth.forEachIndexed { index, method ->
+                val label =
+                    if (signInAction.containsMatchIn(method.name.trim())) method.name
+                    else "Sign in with ${method.name}"
+                Action(label, "acp-sign-$index", enabled = !changes.busy) {
+                    changes.change(
+                        connection,
+                        signInAcp(agent.id, method.id),
+                        agent.id,
+                        "Signing in…",
+                        "Signed in to $name.",
+                    )
+                }
+            }
         Action("Check again", "acp-check", enabled = !changes.busy) {
             changes.check(connection, agent)
             if (registry != null) registry.retry++
@@ -396,6 +421,7 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             command.trim(),
             args,
             null,
+            variables.map { it.name },
             false,
             { reviewing = false },
         ) {

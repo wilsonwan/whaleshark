@@ -427,7 +427,11 @@ internal class AgentList(private val machine: MachineSessions, private val clock
     var cached by mutableStateOf(emptyList<Agent>())
         private set
 
-    fun name(id: String) = cached.find { it.id == id }?.displayName ?: id
+    private var removed by mutableStateOf(emptyMap<String, String>())
+
+    fun removedName(id: String) = removed[id]?.let { "$it (removed)" }
+
+    fun name(id: String) = cached.find { it.id == id }?.displayName ?: removedName(id) ?: id
 
     private var kept by mutableStateOf<List<Agent>?>(null)
     private var openedOn: Connected? = null
@@ -464,7 +468,10 @@ internal class AgentList(private val machine: MachineSessions, private val clock
                 nextExtra.hasPassedNow() &&
                 snapshot.entities.any { (key, entity) ->
                     val row = entity.data as? EntityData.Session
-                    row != null && key !in previous.entities && cached.none { it.id == row.agent }
+                    row != null &&
+                        key !in previous.entities &&
+                        row.agent !in removed &&
+                        cached.none { it.id == row.agent }
                 }
         ) {
             nextExtra = clock.markNow() + 10.seconds
@@ -486,15 +493,20 @@ internal class AgentList(private val machine: MachineSessions, private val clock
             if (machine.connection !== connection || readRevision != revision) return@launch
             val before = result
             if (before is SessionResult.Success) {
-                if (read !is SessionResult.Success || read.value == before.value) return@launch
+                if (
+                    read !is SessionResult.Success ||
+                        read.value == before.value && read.value.removed == removed
+                )
+                    return@launch
                 machine.setups.invalidateReview()
             }
             take(read)
         }
     }
 
-    private fun take(read: SessionResult<List<Agent>>) {
+    private fun take(read: SessionResult<ListedAgents>) {
         if (read is SessionResult.Success) {
+            removed = read.value.removed
             cached = read.value
             machine.newSession.updateAgents(read.value)
         }

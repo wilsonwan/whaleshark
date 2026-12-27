@@ -317,6 +317,10 @@ describe("a change of machine", () => {
     const { fake, source } = await liveSource({ entities: [sessionEntity("s1", 1)] });
     const name = () => source.getState()!.sessions[0]!.agentName;
     expect(name()).toBe("Fake agent");
+    const listing = source.listAgents();
+    fake.replyTo("agents.list", result({ agents: [], removed: { fake: "Pebble" } }));
+    await listing;
+    expect(name()).toBe("Pebble (removed)");
     fake.setState(onForge(2));
     fake.subscribed(2, {
       epoch: "e9",

@@ -219,6 +219,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         COMPUTER_USE,
         AGENT_UPDATES,
         CUSTOM_ACP,
+        "acp-details",
         ARCHIVE_AFTER_MERGE,
         RESET_ID,
         CLI_CONVERSATIONS,

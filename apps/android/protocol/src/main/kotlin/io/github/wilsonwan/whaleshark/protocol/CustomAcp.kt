@@ -6,7 +6,9 @@ const val CUSTOM_ACP = "custom-acp"
 
 data class AcpAuthentication(val id: String, val name: String)
 
-data class AcpDetails(val auth: List<AcpAuthentication>)
+data class AcpProgram(val command: String, val args: List<String>, val variables: List<String>)
+
+data class AcpDetails(val auth: List<AcpAuthentication>, val program: AcpProgram? = null)
 
 data class AcpEntry(
     val key: String,
@@ -31,15 +33,35 @@ private fun field(value: JsonElement, path: String, max: Int = 4096, empty: Bool
         if (!it.clean(max) || !empty && it.isEmpty()) invalid(path, "invalid field")
     }
 
-internal fun readAcp(value: JsonElement, path: String) =
-    AcpDetails(
-        Fields(readObject(value, path), path).list("auth", max = 16) {
+internal fun readAcp(value: JsonElement, path: String): AcpDetails {
+    val fields = Fields(readObject(value, path), path)
+    return AcpDetails(
+        fields.list("auth", max = 16) {
             AcpAuthentication(
                 field(it.required("id"), it.at("id"), 1024),
                 field(it.required("name"), it.at("name"), 128),
             )
-        }
+        },
+        fields.optional("program") { v, at ->
+            val program = Fields(readObject(v, at), at)
+            AcpProgram(
+                field(program.required("command"), program.at("command")),
+                program.arguments(),
+                program.array("variables").map {
+                    val key = readString(it, program.at("variables"))
+                    if (!validEnvName(key)) invalid(at, "invalid variable name")
+                    key
+                },
+            )
+        },
     )
+}
+
+private fun Fields.arguments(): List<String> {
+    val args = array("args")
+    if (args.size > 64) invalid(at("args"), "too many arguments")
+    return args.map { field(it, at("args"), empty = true) }
+}
 
 private fun Fields.id(key: String) =
     optional(key) { v, p ->
@@ -55,8 +77,6 @@ internal fun readAcpResult(f: Fields): AcpResult {
             f.list("entries", max = 512) { row ->
                 fun text(key: String, limit: Int, empty: Boolean = false) =
                     field(row.required(key), row.at(key), limit, empty)
-                val args = row.array("args")
-                if (args.size > 64) invalid(row.at("args"), "too many arguments")
                 AcpEntry(
                     text("key", 96).also {
                         if (!Regex("[a-z0-9][a-z0-9._-]*").matches(it))
@@ -66,7 +86,7 @@ internal fun readAcpResult(f: Fields): AcpResult {
                     text("name", 128),
                     text("description", 512, true),
                     text("command", 4096),
-                    args.map { field(it, row.at("args"), empty = true) },
+                    row.arguments(),
                     row.optional("defaults") { v, p ->
                         readObject(v, p).mapValues { (key, value) ->
                             if (!validEnvName(key)) invalid(p, "invalid variable name")
