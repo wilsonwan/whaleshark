@@ -14,6 +14,7 @@ import type { StoredProject } from "../projects.ts";
 import type { AwayCaller } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import { branchName, sessionTools, type Conversation } from "../tools/session-tools.ts";
+import type { AwayStore } from "./away-store.ts";
 import type { Described } from "./describe.ts";
 import type { ToolCall, ToolEntry, ToolOutcome, ToolSessions } from "../tools/catalogue.ts";
 import { maxAskedAtOnce, claimSchema, maxReportLength, type Claim, type News } from "./wire.ts";
@@ -60,6 +61,7 @@ export const startSchema = z.strictObject({
 });
 
 export interface VisitorsOptions {
+  store: AwayStore;
   clock: SessionClock;
   log: (line: string) => void;
   conversation: () => Conversation;
@@ -86,6 +88,7 @@ export class Visitors {
   readonly #tools: ReadonlyMap<string, ToolEntry>;
   readonly #claims = new Map<string, Claim>();
   readonly #running = new Map<string, number>();
+  readonly #starting = new Map<string, Promise<ToolOutcome>>();
   readonly #starts = new Map<string, number[]>();
 
   constructor(options: VisitorsOptions) {
@@ -136,9 +139,29 @@ export class Visitors {
     signal: AbortSignal,
   ): Promise<ToolOutcome> {
     if (tool === "describe") return { text: JSON.stringify(await this.#options.describe()) };
-    const { visitor, lowered } = this.#remember(computer, claim);
+    const { visitor, lowered, startId } = this.#remember(computer, claim);
+    const key = visitor + ":" + startId;
+    if (tool === "start") {
+      const starting = Promise.resolve(lowered).then(() =>
+        this.#start(computer, visitor, input, signal, startId),
+      );
+      if (!startId) return starting;
+      this.#starting.set(key, starting);
+      try {
+        return await starting;
+      } finally {
+        this.#starting.delete(key);
+      }
+    }
     await lowered;
-    if (tool === "start") return this.#start(computer, visitor, input, signal);
+    if (tool === "start_status" && startId) {
+      await Promise.allSettled([this.#starting.get(key)]);
+      const session = this.#options.store.sessionForStart(visitor, startId);
+      if (!session) return { text: "false" };
+      const news = this.#news(session);
+      if (news) this.#options.send(computer, news);
+      return { text: "true" };
+    }
     const entry = this.#tools.get(tool);
     if (!entry) return { error: "unsupported: That computer does not offer this" };
     const parsed = entry.input.safeParse(input);
@@ -175,7 +198,10 @@ export class Visitors {
   }
 
   /** One without a claim that this server understands gets the lowest mode. */
-  #remember(computer: string, given: unknown): { visitor: string; lowered?: Promise<void> } {
+  #remember(
+    computer: string,
+    given: unknown,
+  ): { visitor: string; lowered?: Promise<void>; startId?: string } {
     const parsed = claimSchema.safeParse(given);
     const claim = parsed.data ?? { session: "unknown", mode: lowestMode, hops: 0, depth: 0 };
     const id = awaySessionId({ role: "from", computer, session: claim.session });
@@ -185,6 +211,7 @@ export class Visitors {
     if (this.#claims.size > maxKnownCallers) this.#claims.delete(this.#claims.keys().next().value!);
     return {
       visitor: id,
+      startId: claim.startId,
       ...(isHigher(before, claim.mode) && { lowered: this.#lowerStarted(id) }),
     };
   }
@@ -215,6 +242,7 @@ export class Visitors {
     visitor: string,
     input: unknown,
     signal: AbortSignal,
+    startId: string | undefined,
   ): Promise<ToolOutcome> {
     const parsed = startSchema.safeParse(input);
     if (!parsed.success)
@@ -236,8 +264,8 @@ export class Visitors {
     const own = this.#conversation(visitor, project, rest.agent);
     const conversation: Conversation = {
       ...own,
-      start: (params) =>
-        own.start({
+      start: async (params) => {
+        const result = await own.start({
           ...params,
           ...(params.worktree &&
             remote &&
@@ -247,7 +275,10 @@ export class Visitors {
                 base: { kind: "remote", remote, branch: base, fetch: true },
               },
             }),
-        }),
+        });
+        if (startId) this.#options.store.recordVisitorStart(result.session.id, startId);
+        return result;
+      },
     };
     const entry = sessionTools.find(({ name }) => name === "session_start")!;
     const given = entry.input.safeParse({
@@ -327,6 +358,7 @@ export class Visitors {
     return {
       session: id,
       starter: starter.session,
+      startId: this.#options.store.visitorStart(id),
       state: data.state,
       title: cutString(clean(data.title), 200),
       agent: data.agent,

@@ -40,8 +40,9 @@ export function twoComputers({
     guests: new Set<string>(),
     lost: [] as News[],
     asked: [] as { tool: string; claim: unknown; input: unknown }[],
-    answer: undefined as ((text: string) => string) | undefined,
+    answer: undefined as ((text: string) => string | Promise<string>) | undefined,
     isAnswerLost: false,
+    deliverEarly: false,
     shares: true,
     lampIs: {} as Partial<Described>,
     deskIs: {} as Partial<Described>,
@@ -73,7 +74,8 @@ export function twoComputers({
         projectWith: async (key) =>
           key === "example.com/api" ? work.projects().find(({ id }) => id === project) : undefined,
         send: (_computer, news) => {
-          if (link.isOpen) away.said(deskId, { is: "news", news: onWire(news) });
+          if (link.isOpen && (!link.isAnswerLost || link.deliverEarly))
+            away.said(deskId, { is: "news", news: onWire(news) });
           else link.lost.push(news);
         },
       });
@@ -101,10 +103,12 @@ export function twoComputers({
     const claim = link.claim ? link.claim(question.claim as Claim) : question.claim;
     const asked = onWire({ ...question, claim });
     link.asked.push(asked);
-    const outcome = await visitors.run(lampId, asked, signal ?? new AbortController().signal);
+    const running = visitors.run(lampId, asked, signal ?? new AbortController().signal);
+    if (signal?.aborted) return { lost: "late" };
+    const outcome = await running;
     if (link.isAnswerLost) return { lost: "broke" };
     if ("error" in outcome) return { error: outcome.error };
-    return { text: link.answer?.(outcome.text) ?? outcome.text };
+    return { text: (await link.answer?.(outcome.text)) ?? outcome.text };
   }
 
   const lamp = setup({

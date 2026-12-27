@@ -31,6 +31,7 @@ const callId = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
 
 /** What a computer says about the session that asks. The other one never gives it more than this. */
 export const claimSchema = z.object({
+  startId: z.uuid().optional(),
   session: z.string().min(1).max(maxAwaySessionLength),
   mode: permissionModeSchema,
   /** Messages between sessions since a person last wrote. */
@@ -44,6 +45,7 @@ const cutText = (max: number) => z.string().transform((text) => cutString(text, 
 
 /** Where a session stands that the other computer started. */
 export const newsSchema = z.object({
+  startId: z.uuid().optional(),
   session: z.string().min(1).max(maxAwaySessionLength),
   /** The session on the other computer that started it. */
   starter: z.string().min(1).max(maxAwaySessionLength),
