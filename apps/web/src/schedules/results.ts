@@ -21,11 +21,12 @@ export interface LastResult {
   tone: "asks" | "working" | "failed" | "quiet";
 }
 
+function lastSessionState(last: Row["data"]["lastRun"], latest?: Session) {
+  if (last?.outcome === "started" && latest && latest.created >= last.at) return latest.state;
+}
+
 export function failed(last: Row["data"]["lastRun"], latest?: Session) {
-  return (
-    last?.outcome === "failed" ||
-    (last?.outcome === "started" && latest?.state === "error" && latest.created >= last.at)
-  );
+  return last?.outcome === "failed" || lastSessionState(last, latest) === "error";
 }
 
 /** What came of the last run, in a few words. `run` says how its session stands. */
@@ -40,7 +41,9 @@ export function lastResult(
   if (outcome === "starting") return { text: "Starting", tone: "working" };
   if (run === "working") return { text: "Working", tone: "working" };
   if (failed(last, latest)) return { text: "Last run failed", tone: "failed" };
-  const word = outcome === "started" || outcome === "sent" ? "Done" : outcomes[outcome][0];
+  let word = outcomes[outcome][0];
+  if (lastSessionState(last, latest) === "stopped") word = states.stopped[1];
+  else if (outcome === "started" || outcome === "sent") word = "Done";
   return {
     text: `${word} ${agoText(at, now)}`,
     tone: outcome === "missed" ? "failed" : "quiet",
