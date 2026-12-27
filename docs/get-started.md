@@ -24,7 +24,8 @@ computer**; [Linux on Windows](#linux-on-windows) says what that does. Then pres
 server** and confirm. It is downloaded, and starts each time you open the app. If you have more than
 one Linux system, choose one under **Linux system**.
 
-- If setup stopped before the server started, press **Repair** and confirm.
+- If the server has stopped, press **Repair** and confirm. If the app has a newer server,
+  it installs that version.
 - If the app says that systemd is off, press **Turn it on**. This restarts that Linux system, so save
   your work in it first. Windows does not restart.
 - When you close the app, agents that are working finish first. Then the server stops. Automations do
