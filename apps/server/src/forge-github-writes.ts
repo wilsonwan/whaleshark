@@ -222,6 +222,7 @@ export abstract class GitHubWrites extends GitHubReads {
 
   async addComment(repo: ForgeRepository, n: number, body: string, request: ForgeWriteRequest) {
     const item = await this.#item(repo, n, request, !request.writeGuard);
+    if (request.pullRequestOnly && !item.pull_request) changedDestination();
     const input = { subjectId: commentSubject(item), body: withFooter(body) };
     return this.runner.api(
       request,

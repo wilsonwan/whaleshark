@@ -82,6 +82,7 @@ internal val announcedFeatures =
         "new-folder",
         "review-requests",
         "pull-chains",
+        "forge-check-run",
         "forge-since-look",
         "forge-comment-kind",
         "forge-start-remote",

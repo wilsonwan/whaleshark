@@ -11,7 +11,7 @@ export function forgePullWrites(
   db: DatabaseSync,
   pullRequests: Pick<PullRequests, "changed">,
 ) {
-  const resolve = writeResolver(forges);
+  const resolve = writeResolver(forges, "pullRequest");
   const links = linkedSessions(db);
   async function refresh(sessions: string[], key: LinkKey) {
     for (let i = 0; i < sessions.length && !forges.stopped; i += 4) {

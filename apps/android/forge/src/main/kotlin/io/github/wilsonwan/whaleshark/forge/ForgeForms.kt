@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+internal fun Connected?.checkPullRequest(pull: PullDetail?) =
+    pull?.summary?.number?.takeIf { "forge-check-run" in this?.features.orEmpty() }
+
 enum class ForgeOperation(
     val label: String,
     val question: Boolean = false,
@@ -265,7 +268,11 @@ data class ForgeForm(
                         child(n, related.toInt(), action == ForgeOperation.REMOVE)
                     ForgeOperation.ALL,
                     ForgeOperation.FAILED ->
-                        rerun(checkNotNull(place.item), action == ForgeOperation.FAILED)
+                        rerun(
+                            checkNotNull(place.item),
+                            action == ForgeOperation.FAILED,
+                            confirmation?.connection.checkPullRequest(confirmation?.pull),
+                        )
                     ForgeOperation.APPROVE_RUN ->
                         approveRun(checkNotNull(place.item), checkNotNull(commit))
                     ForgeOperation.CANCEL ->

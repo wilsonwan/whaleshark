@@ -321,13 +321,17 @@ fun forgeFileDiff(
         },
     )
 
-fun forgeRun(target: FileTarget, run: String, refresh: Boolean? = null) =
+fun forgeRun(target: FileTarget, run: String, refresh: Boolean? = null, pullRequest: Int? = null) =
     SessionCall(
         Forge.run,
         buildJsonObject {
             target(target)
             require(forgeReadId(run))
             put("run", run)
+            if (pullRequest != null) {
+                require(pullRequest > 0)
+                put("pullRequest", pullRequest)
+            }
             refresh(refresh)
         },
     )

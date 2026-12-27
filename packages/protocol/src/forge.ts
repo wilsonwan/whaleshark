@@ -527,7 +527,10 @@ export const forgeMethods = {
   ),
   "forge.addSubIssue": write(subIssue, counts),
   "forge.removeSubIssue": write(subIssue, counts),
-  "forge.rerunRun": write(changeRun.extend({ failedOnly: z.boolean() }), accepted),
+  "forge.rerunRun": write(
+    changeRun.extend({ failedOnly: z.boolean(), pullRequest: number.optional() }),
+    accepted,
+  ),
   "forge.approveRun": write(
     changeRun.extend({ headCommit: pullRequestSchema.shape.headCommit }),
     accepted,
@@ -541,7 +544,12 @@ export const forgeMethods = {
     result: page.extend({ items: z.array(forgeRunSummarySchema).max(50) }),
   },
   "forge.run": {
-    params: z.object({ target, run: forgeRunIdSchema.regex(/^[1-9][0-9]*$/), refresh }),
+    params: z.object({
+      target,
+      run: forgeRunIdSchema.regex(/^[1-9][0-9]*$/),
+      pullRequest: number.optional(),
+      refresh,
+    }),
     result: z.object({ repository, run }),
   },
   "forge.issues": {

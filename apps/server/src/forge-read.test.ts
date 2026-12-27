@@ -145,16 +145,48 @@ function fixture() {
   };
 }
 
-test("browsing follows the tracked parent while publishing still targets the fork", async () => {
-  const { db, env, read, forges } = fixture();
+test("pull request actions follow the parent while publishing targets the fork", async () => {
+  const { db, env, read, forge, forges } = fixture();
+  const write = forgePullWrites(forges, db, { changed: vi.fn() });
+  const review = vi.spyOn(forge, "review");
+  const line = vi.spyOn(forge, "addLineComment");
+  const comment = vi.spyOn(forge, "addComment");
+  const choices = vi.spyOn(forge, "listChoices");
   try {
     git(env, folder, "remote", "add", "upstream", "parent");
     git(env, folder, "config", "branch.main.remote", "upstream");
     git(env, folder, "config", "remote.pushDefault", "origin");
     expect((await read["forge.pullRequests"]({ target })).repository.name).toBe("parent");
-    expect((await read["forge.pullRequest"]({ target, number: 42 })).repository.name).toBe(
-      "parent",
-    );
+    const { repository, pullRequest } = await read["forge.pullRequest"]({ target, number: 42 });
+    expect(repository.name).toBe("parent");
+    const item = { target, repository, login: "river", number: pullRequest.number };
+    const commit = pullRequest.headCommit;
+    await write["forge.review"]({ ...item, commit, event: "approve", body: "", comments: [] });
+    await write["forge.lineComment"]({
+      ...item,
+      commit,
+      path: "a",
+      line: 2,
+      side: "new",
+      body: "Hi",
+    });
+    await forgeWrites(forges)["forge.addComment"]({ ...item, body: "Thanks" });
+    await read["forge.choices"]({ target, reviewers: true });
+    for (const call of [review, line, comment, choices]) {
+      expect(call).toHaveBeenCalledOnce();
+      expect(call.mock.calls[0]![0]).toEqual({ host: "test", owner: "bay", name: "parent" });
+    }
+    const issue = await read["forge.issue"]({ target, number: 41 });
+    await expect(
+      write["forge.reply"]({ ...item, repository: issue.repository, thread: "t", body: "Hi" }),
+    ).rejects.toMatchObject({ code: "forge_conflict" });
+    await forgeWrites(forges)["forge.addComment"]({
+      ...item,
+      repository: issue.repository,
+      number: 41,
+      body: "Hi",
+    });
+    expect(comment.mock.calls[1]![0].name).toBe("local");
     expect((await forges.forTarget(target, forges.request())).remote).toBe("origin");
   } finally {
     db.close();
