@@ -577,7 +577,8 @@ On the desktop:
    click your keyboard types on the device, until you click somewhere else. Escape goes back.
 3. Above the screen are **Back**, **Home** and **Turn the device**. Press the last again to turn it
    back. The camera adds a picture of the screen to your message.
-4. Press the name above the screen to see the list again.
+4. Press the name above the screen to see the list again. If the device you chose disconnects,
+   the list comes back. Its screen returns when it reconnects unless you choose another device.
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
