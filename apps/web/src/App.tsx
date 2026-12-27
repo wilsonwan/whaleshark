@@ -51,7 +51,13 @@ import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
 import { abandonStart } from "./new-session/start";
 import { ComputerReady } from "./computer-ready";
-import { BringingFollower, CloneFollower, UnusedProjectSettings, useFolderDrop } from "./projects";
+import {
+  CliDialog,
+  BringingFollower,
+  CloneFollower,
+  UnusedProjectSettings,
+  useFolderDrop,
+} from "./projects";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
@@ -336,6 +342,7 @@ function AppContent({
                                 <CleanupOverlay />
                               </SourceProvider>
                               <AddProjectDialog />
+                              <CliDialog />
                               <ComputerReady onFirst={finishGettingStarted} />
                               <OfferedPrompt />
                               <CloneFollower />

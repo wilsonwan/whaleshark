@@ -761,7 +761,7 @@ export function browsers(
       const tab = tabKey(target);
       if (!row && [...live.values()].some((other) => tabKey(other.target) === tab)) return;
       previews.delete(tab);
-      if (row?.preview) end(row, "empty");
+      if (row) end(row, "empty");
       ended.delete(id);
       return;
     }

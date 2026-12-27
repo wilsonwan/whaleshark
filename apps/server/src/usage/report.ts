@@ -249,15 +249,17 @@ export async function usageReport(
     }
   }
   if (native?.rows.length) {
-    const owned = new Set(
+    const owned = new Map(
       db
         .prepare(
-          `SELECT DISTINCT s.agent,s.agent_reference FROM sessions s JOIN usage u ON s.id=u.session_id AND s.agent=u.agent WHERE s.agent_reference IS NOT NULL
-          UNION SELECT agent,agent_reference FROM removed_sessions WHERE agent_reference IS NOT NULL
-          UNION SELECT agent,agent_reference FROM side_chat_copies`,
+          `SELECT agent,agent_reference,coalesce(cli_usage.created,0) AS created FROM (
+          SELECT s.agent,s.agent_reference FROM sessions s JOIN usage u ON s.id=u.session_id AND s.agent=u.agent WHERE s.agent_reference IS NOT NULL
+          UNION ALL SELECT s.agent,s.agent_reference FROM sessions s JOIN cli_usage USING(agent,agent_reference)
+          UNION ALL SELECT agent,agent_reference FROM removed_sessions WHERE agent_reference IS NOT NULL
+          UNION ALL SELECT agent,agent_reference FROM side_chat_copies) refs LEFT JOIN cli_usage USING(agent,agent_reference) GROUP BY agent,agent_reference`,
         )
         .all()
-        .map((r) => r.agent + ":" + r.agent_reference),
+        .map((r) => [r.agent + ":" + r.agent_reference, Number(r.created)] as const),
     );
     const projects = new Map(
       db
@@ -277,10 +279,16 @@ export async function usageReport(
     bucket = 0;
     turnsAtTime.clear();
     let seq = 0n;
+    const shutdowns = new Map<string, number>();
+    for (const row of native.rows)
+      if (row.agent === "copilot" && row.at < (owned.get("copilot:" + row.session) ?? Infinity))
+        shutdowns.set(row.session + ":" + row.model, row.at);
     for (const row of native.rows) {
+      if (row.agent === "copilot" && shutdowns.get(row.session + ":" + row.model) !== row.at)
+        continue;
       if (row.at < since || row.at >= until || (agent && agent !== row.agent)) continue;
       const reference = row.agent + ":" + row.session;
-      if (owned.has(reference)) continue;
+      if (row.at >= (owned.get(reference) ?? Infinity)) continue;
       const session = external(reference),
         known = projects.get(row.cwd);
       const projectId = known ?? external("project:" + row.cwd);

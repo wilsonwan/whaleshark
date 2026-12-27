@@ -254,7 +254,9 @@ export class AgentDevices {
   open(call: ActingCall, target: OpenTarget): Promise<Device> {
     return this.#use(call, "open", async (device) => {
       call.check();
-      await this.#options.devices.platform.open(device.id, target);
+      const { platform, opens } = this.#options.devices;
+      await platform.open(device.id, target);
+      opens.forget(device.id, target.app);
       return device;
     });
   }

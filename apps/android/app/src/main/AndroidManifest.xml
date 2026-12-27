@@ -58,6 +58,7 @@
         </provider>
         <activity
             android:name=".MainActivity"
+            android:configChanges="uiMode"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
@@ -106,6 +107,7 @@
         </receiver>
         <activity
             android:name=".WidgetSettingsActivity"
+            android:configChanges="uiMode"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity="">

@@ -18,6 +18,7 @@ import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { initial, posted, prepare, rebase, type Form } from "./draft";
+import { invalidateForgeAnswers } from "./all-reads";
 import { Fields } from "./Fields";
 import { useFocusBack } from "./focus-back";
 import { registerWrites, repositoryKey } from "./navigation";
@@ -259,14 +260,13 @@ export function Writes({
       const submitted = action.edit;
       const failure = result.ok ? undefined : classifyFailure(result.failure);
       const partial = failure?.commented && submitted?.form === "setIssueState";
+      const confirmed = result.ok || failure?.confirmed;
       const conflict = failure?.conflict;
       const blocked = failure?.blocked;
-      if (
-        here() &&
-        (result.ok || failure?.confirmed || failure?.uncertain || conflict || partial)
-      ) {
+      if (here() && (confirmed || failure?.uncertain || conflict || partial)) {
         for (const cancel of reads ?? []) cancel();
       }
+      if (confirmed || partial) invalidateForgeAnswers(repo, view);
       if (submitted?.form === "revertPullRequest" && result.ok && "number" in result.value) {
         const sameDraft = unchanged();
         if (sameDraft) entry.drafts.delete(submitted.form);
@@ -297,7 +297,6 @@ export function Writes({
           "pull" in submitted &&
           submission(latest) === submission(submitted)
         );
-      const confirmed = result.ok || failure?.confirmed;
       if (confirmed && submitted && same) {
         entry.drafts.delete(submitted.form);
         if (here() && selected.current === submitted.form) setForm(undefined);

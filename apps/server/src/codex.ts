@@ -1,3 +1,4 @@
+import { codexCli } from "./cli-servers.ts";
 import { CodexRequests, threadIdPattern } from "./codex-requests.ts";
 import { codexSkills } from "./skills/folders.ts";
 import {
@@ -184,6 +185,10 @@ export function codexAdapter(options: CodexOptions): AgentAdapter {
     skills: codexSkills,
     ...codexAccount(options.locate, clock),
     ...codexWriter(options.locate, clock),
+    async cli(check, reference) {
+      const program = options.locate(check.env);
+      return program ? codexCli(program, check, clock, reference) : [];
+    },
     async listModels(check) {
       const program = options.locate(check.env);
       if (!program) throw new Error(notInstalledText);

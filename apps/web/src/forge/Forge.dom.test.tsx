@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within, waitFor } from "@testing-library/react";
-import { beforeEach, afterEach, expect, test, vi, describe } from "vite-plus/test";
+import { beforeEach, afterEach, onTestFinished, expect, test, vi, describe } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory, goBack, showView } from "../history/history";
 import { getMemory } from "../new-session/memory";
@@ -78,6 +78,28 @@ describe("lists, search and items", () => {
     renderApp({ source });
     return { source, forge, send, retain };
   }
+  test("a folder drops an issue when its close finishes after returning to Mine", async () => {
+    rememberShow("issues", "mine");
+    const { forge } = setup();
+    const pending = deferred<void>();
+    const close = forge.setIssueState;
+    vi.spyOn(forge, "setIssueState").mockImplementationOnce(async (params) => {
+      await pending.promise;
+      return close(params);
+    });
+    await command("issues");
+    await click(row(2));
+    await click(actionButton(forgeColumn(), "Close"));
+    await click(actionButton(forgeColumn(), "Close issue"));
+    await click(within(screen.getByRole("dialog")).getByText("Confirm"));
+    await act(async () => {
+      goBack();
+    });
+    expect(row(2)).toBeTruthy();
+    await act(async () => pending.resolve());
+    expect(row(2)).toBeNull();
+  });
+
   test("the shell, scoped commands, overlays, summary, session link and history focus", async () => {
     const { forge, retain } = setup();
     const list = vi.spyOn(forge, "pullRequests");
@@ -109,7 +131,7 @@ describe("lists, search and items", () => {
     expect(list).toHaveBeenCalledWith(expect.objectContaining({ refresh: true }));
     await click(row(100));
     expect(document.activeElement?.textContent).toContain("Update the sidebar 100");
-    expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100 });
+    expect(detail).toHaveBeenCalledExactlyOnceWith({ number: 100, refresh: true });
     expect(commandById("forge.external").available()).toBe(true);
     expect(commandById("forge.start").available()).toBe(true);
     await click(button(/Session s/));
@@ -970,6 +992,11 @@ describe("All folders", () => {
   });
   const region = () => screen.getByRole("region", { name: "Forge" });
   const settle = () => act(async () => {});
+  const click = async (element: Element) => {
+    await act(async () => {
+      fireEvent.click(element);
+    });
+  };
   const allView = {
     kind: "forge",
     project: "",
@@ -1216,6 +1243,84 @@ describe("All folders", () => {
   const headings = () =>
     [...forgeColumn("list").querySelectorAll("h3")].map((heading) => heading.textContent);
 
+  test.each([
+    ["mine", "issues", 2, "immediate return"],
+    ["mine", "pullRequests", 100, "immediate return"],
+    ["mine", "issues", 2, "Load more during reload"],
+    ["needs-review", "pullRequests", 100, "sidebar refresh"],
+    ["needs-review", "pullRequests", 100, "pending sidebar read"],
+    ["mine", "issues", 2, "pending close"],
+    ["mine", "issues", 2, "pending search"],
+  ] as const)(
+    "%s drops closed %s #%i on return to All folders with %s",
+    async (show, tab, number, timing) => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(700);
+      rememberShow(tab, show);
+      const { forge } = setup(["changed", "untouched"]);
+      const other = vi.spyOn(forge("untouched"), tab);
+      await act(async () => showView({ ...allView, tab }));
+      await settle();
+      const rows = () => forgeColumn("list").querySelectorAll(`[data-row="${number}"]`);
+      expect(rows()).toHaveLength(2);
+      if (tab === "pullRequests") await click(actionButton(region(), "Load more"));
+      await click(rows()[0]!);
+      await click(actionButton(forgeColumn(), "Close"));
+      if (tab === "issues") await click(actionButton(forgeColumn(), "Close issue"));
+      const changed = forge("changed");
+      const pending = deferred<void>();
+      const refreshSidebar = async () => {
+        const reads = vi.spyOn(changed, "pullRequests");
+        vi.spyOn(Date, "now").mockReturnValue(Date.now() + reviewCountEveryMs);
+        await act(async () => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        expect(reads).toHaveBeenCalledOnce();
+      };
+      const closing = timing === "pending close" || timing === "pending search";
+      if (timing === "pending sidebar read") {
+        const pulls = changed.pullRequests;
+        vi.spyOn(changed, "pullRequests").mockImplementationOnce(async (params) => {
+          const old = await pulls(params);
+          await pending.promise;
+          return old;
+        });
+        await refreshSidebar();
+      } else if (closing) {
+        const close = changed.setIssueState;
+        vi.spyOn(changed, "setIssueState").mockImplementationOnce(async (params) => {
+          await pending.promise;
+          return close(params);
+        });
+      } else if (timing === "Load more during reload") {
+        const issues = changed.issues;
+        vi.spyOn(changed, "issues").mockImplementationOnce(async (params) => {
+          await pending.promise;
+          return issues(params);
+        });
+      }
+      await click(within(screen.getByRole("dialog")).getByText("Confirm"));
+      if (!closing) expect(actionButton(forgeColumn(), "Reopen")).toBeTruthy();
+      if (timing === "sidebar refresh") await refreshSidebar();
+      other.mockClear();
+      await click(actionButton(region(), "Show list"));
+      if (timing === "pending search")
+        fireEvent.change(within(region()).getByLabelText("Search"), {
+          target: { value: "navigation 2" },
+        });
+      if (timing === "Load more during reload")
+        expect(within(region()).queryByRole("button", { name: "Load more" })).toBeNull();
+      await act(async () => pending.resolve());
+      await settle();
+      if (timing === "Load more during reload")
+        expect(actionButton(region(), "Load more")).toBeTruthy();
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0]!.textContent).toContain("untouched");
+      if (timing === "pending search")
+        expect(forgeColumn("list").querySelector('[data-card="untouched/3"]')).toBeNull();
+      else expect(other).not.toHaveBeenCalled();
+    },
+  );
+
   test("reopening Mine checks the login beyond the server account cache", async () => {
     rememberShow("pullRequests", "mine");
     let login = "ada";
@@ -1397,6 +1502,219 @@ describe("All folders", () => {
     const chosen = () =>
       region().querySelector<HTMLElement>("[data-row][aria-current]")?.dataset.row;
 
+    test.each(["the hidden preview", "another row"])(
+      "opening %s after refresh bypasses cached details once",
+      async (target) => {
+        const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+        const measures = new Map<Element, () => void>();
+        if (target === "the hidden preview") {
+          vi.stubGlobal(
+            "ResizeObserver",
+            class {
+              private measure: () => void;
+              constructor(measure: () => void) {
+                this.measure = measure;
+              }
+              observe(element: Element) {
+                measures.set(element, this.measure);
+              }
+              unobserve() {}
+              disconnect() {}
+            },
+          );
+          onTestFinished(() => {
+            vi.unstubAllGlobals();
+          });
+        }
+        showEverythingInForge();
+        const { forge } = setup(["cached"]);
+        const read = vi.spyOn(forge("cached"), "pullRequest");
+        await act(async () => showView(allView));
+        await settle();
+        const first = chosen();
+        expect(title()).toContain("Update the sidebar " + first);
+        const number = target === "the hidden preview" ? Number(first) : 101;
+        if (target === "the hidden preview") {
+          width.mockReturnValue(700);
+          act(() => measures.get(beside()!.parentElement!)!());
+          expect(beside()).toBeNull();
+        }
+        await act(async () => fireEvent.click(actionButton(forgeColumn("list"), "Refresh")));
+        await settle();
+        read.mockClear();
+        await act(async () => fireEvent.click(region().querySelector(`[data-row="${number}"]`)!));
+        expect(read).toHaveBeenCalledExactlyOnceWith({ number, refresh: true });
+      },
+    );
+
+    test.each([
+      { scope: "one folder", pending: false, open: false },
+      { scope: "all folders", pending: false, open: false },
+      { scope: "one folder", pending: true, open: false },
+      { scope: "one folder", pending: true, open: true },
+      { scope: "all folders", pending: false, open: true },
+    ])(
+      "refresh updates the row and preview in $scope (pending: $pending, open: $open)",
+      async ({ scope, pending, open }) => {
+        vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+        showEverythingInForge();
+        const { forge } = setup(["refresh"]);
+        const source = forge("refresh");
+        const initial = deferred<Outcome<Reply<"pullRequest">>>();
+        const pull = source.pullRequest;
+        const read = vi.spyOn(source, "pullRequest");
+        if (pending) read.mockReturnValueOnce(initial.promise);
+        const view =
+          scope === "all folders"
+            ? allView
+            : { ...allView, project: "refresh", machine: "local", all: undefined };
+        await act(async () => showView(view));
+        await settle();
+        const number = Number(chosen());
+        expect(read).toHaveBeenCalledExactlyOnceWith({ number });
+        if (!pending) expect(title()).toContain("Update the sidebar " + number);
+        const detail = await pull({ number });
+        const passed = await pull({ number: 102 });
+        if (!detail.ok || !passed.ok) throw new Error();
+        const change = { title: "Make the sidebar wider", checks: passed.value.pullRequest.checks };
+        const list = source.pullRequests;
+        vi.spyOn(source, "pullRequests").mockImplementation(async (params) => {
+          const page = await list(params);
+          if (page.ok)
+            for (const row of page.value.items)
+              if (row.number === number) Object.assign(row, change);
+          return page;
+        });
+        const next = deferred<Outcome<Reply<"pullRequest">>>();
+        read.mockReturnValue(next.promise);
+        await act(async () => fireEvent.click(actionButton(forgeColumn("list"), "Refresh")));
+        await settle();
+        const row = () =>
+          region().querySelector(`[data-row="${number}"]`)?.getAttribute("aria-label");
+        expect(row()).toContain(change.title);
+        expect(row()).toContain("checks passed");
+        if (open) {
+          await act(async () => fireEvent.click(region().querySelector(`[data-row="${number}"]`)!));
+          await settle();
+        }
+        const shown = () => (open ? forgeColumn("detail") : beside()!);
+        if (pending) {
+          expect(read).toHaveBeenCalledTimes(1);
+          await act(async () => initial.resolve(detail));
+          expect(shown().querySelector("h2")?.textContent).toBe("Loading…");
+          expect(row()).toContain("checks passed");
+        }
+        expect(read).toHaveBeenCalledWith({ number, refresh: true });
+        Object.assign(detail.value.pullRequest, change);
+        await act(async () => next.resolve(detail));
+        expect(shown().querySelector("h2")?.textContent).toContain(change.title);
+        expect(shown().textContent).toContain("1 check passed");
+      },
+    );
+
+    test("a close keeps the other folder's pending third page", async () => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+      rememberShow("issues", "mine");
+      const { forge } = setup(["first", "second"]);
+      const second = forge("second");
+      const issues = second.issues;
+      const pending = deferred<void>();
+      second.issues = async (params) => {
+        if (params.cursor === "4") await pending.promise;
+        return issues({ ...params, limit: 2 });
+      };
+      await act(async () => showView({ ...allView, tab: "issues" }));
+      const list = () => forgeColumn("list");
+      await click(actionButton(list(), "Load more"));
+      await click(list().querySelector('[data-card="first/2"]')!);
+      await click(actionButton(forgeColumn(), "Close"));
+      await click(actionButton(forgeColumn(), "Close issue"));
+      const closing = deferred<void>();
+      const first = forge("first");
+      const close = first.setIssueState;
+      first.setIssueState = async (params) => {
+        await closing.promise;
+        return close(params);
+      };
+      await click(within(screen.getByRole("dialog")).getByText("Confirm"));
+      await click(actionButton(list(), "Load more"));
+      await act(async () => closing.resolve());
+      await act(async () => pending.resolve());
+      expect(list().querySelectorAll('[data-card^="second/"]')).toHaveLength(6);
+    });
+
+    test("Everything refreshes review requests on both computers sharing a repository", async () => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+      rememberShow("pullRequests", "everything");
+      const { alpha, beta } = twoComputers();
+      const old = createMockForgeSource("alpha");
+      beta.pullRequests = (params) => (params.refresh ? alpha : old).pullRequests(params);
+      await act(async () => showView(allView));
+      await settle();
+      await click(forgeColumn("list").querySelector('[data-row="100"]')!);
+      await click(actionButton(forgeColumn(), "Close"));
+      await click(within(screen.getByRole("dialog")).getByText("Confirm"));
+      await click(forgeColumn("list").querySelector('[data-row="101"]')!);
+      await settle();
+      expect(
+        forgeColumn("list").querySelector('[data-row="100"]')?.getAttribute("aria-label"),
+      ).toContain("closed");
+    });
+
+    test("Load more pages the other repository after a close", async () => {
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+      rememberShow("issues", "mine");
+      const { forge } = setup(["short", "tall"]);
+      const short = forge("short");
+      const issues = short.issues;
+      short.issues = (params) =>
+        issues({ ...params, filter: { ...params.filter, query: "navigation 2" } });
+      const tall = vi.spyOn(forge("tall"), "issues");
+      await act(async () => showView({ ...allView, tab: "issues" }));
+      await settle();
+      await click(forgeColumn("list").querySelector('[data-card="short/2"]')!);
+      await click(actionButton(forgeColumn(), "Close"));
+      await click(actionButton(forgeColumn(), "Close issue"));
+      await click(within(screen.getByRole("dialog")).getByText("Confirm"));
+      expect(forgeColumn("list").querySelector('[data-card="short/2"]')).toBeNull();
+      await click(actionButton(forgeColumn("list"), "Load more"));
+      expect(tall.mock.lastCall?.[0].cursor).toBe("30");
+    });
+
+    test.each(["Load more", "Search"])(
+      "%s keeps a closed pull request out of Needs your review when another opens",
+      async (action) => {
+        vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
+        rememberShow("pullRequests", "everything");
+        setup(["review"]);
+        await act(async () => showView(allView));
+        await settle();
+        const firstIn = (group: string) =>
+          within(forgeColumn("list")).getByText(group).closest("li")!.nextElementSibling!;
+        expect(firstIn("Needs your review").textContent).toContain("Update the sidebar 100");
+        await click(forgeColumn("list").querySelector('[data-row="100"]')!);
+        await click(actionButton(forgeColumn(), "Close"));
+        await click(within(screen.getByRole("dialog")).getByText("Confirm"));
+        expect(actionButton(forgeColumn(), "Reopen")).toBeTruthy();
+        if (action === "Load more") await click(actionButton(forgeColumn("list"), "Load more"));
+        else {
+          const search = within(forgeColumn("list")).getByLabelText("Search");
+          fireEvent.change(search, { target: { value: "101" } });
+          await act(async () => {
+            fireEvent.keyDown(search, { key: "Enter" });
+          });
+          await act(async () => {
+            fireEvent.keyDown(search, { key: "Escape" });
+          });
+        }
+        await click(forgeColumn("list").querySelector('[data-row="101"]')!);
+        await settle();
+        expect(chosen()).toBe("101");
+        expect(firstIn("Needs your review").textContent).not.toContain("Update the sidebar 100");
+        expect(firstIn("Merged and closed").textContent).toContain("Update the sidebar 100");
+      },
+    );
+
     test("the first item stands beside the list, reads only its own page and is not seen until it is used", async () => {
       vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1400);
       vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -1518,6 +1836,18 @@ describe("All folders", () => {
     expect(within(region()).getByRole("combobox", { name: "Folder" }).textContent).toContain(
       "All folders",
     );
+  });
+
+  test("Forge stays on All folders when one computer reaches its GitHub rate limit", async () => {
+    const { beta } = twoComputers();
+    const message = "GitHub's rate limit for this sign-in is used up until 14:30. Try again then.";
+    vi.spyOn(beta, "pullRequests").mockResolvedValue(failed(message, "forge_rate_limited"));
+    await act(async () => openForge());
+    await settle();
+    expect(within(region()).getByRole("combobox", { name: "Folder" }).textContent).toContain(
+      "All folders",
+    );
+    expect(within(region()).getByRole("alert").textContent).toContain(message);
   });
 
   test("projects of the same name on two connections are told apart by connection", async () => {

@@ -13,6 +13,9 @@ const [version = "0.0.0", loginStatus = "0"] = process.argv.slice(
 );
 const programArguments = separator === -1 ? [] : process.argv.slice(separator + 1);
 
+if (programArguments[0] === "login" && process.env.CODEX_HOME?.endsWith("signed-out"))
+  process.exit(1);
+
 if (programArguments.includes('history.persistence="none"')) {
   const { playWriter } = await import("./codex-stand-in-writer.ts");
   await playWriter(programArguments);
@@ -728,7 +731,33 @@ function request(id: unknown, method: string, params: Fields): void {
   )
     void account(id, method, params);
   else if (method === "thread/unsubscribe") void respond(id, { status: "unsubscribed" });
-  else if (method === "model/list") listModels(id, params);
+  else if (method === "thread/list" || method === "thread/read" || method === "thread/turns/list") {
+    const thread = JSON.parse(readFileSync(join(stateFolder, "cli"), "utf8")) as Fields;
+    if (method === "thread/list" && process.env.UNRELATED_SETTING)
+      return void fail(id, invalidRequest, "Unexpected project listing");
+    if (method === "thread/list")
+      return void respond(id, {
+        data: [thread, threadObject("other", 0, false)],
+        nextCursor: null,
+      });
+    if (params.threadId !== thread.id) return void fail(id, invalidRequest, "Unknown thread");
+    if (method === "thread/turns/list" && params.cursor === "older")
+      return void respond(id, {
+        data: [{ id: "t0", items: [{ type: "agentMessage", id: "a0", text: "First reply" }] }],
+        nextCursor: null,
+      });
+    if (method === "thread/turns/list" && thread.oversized && Number(params.limit) > 3)
+      return void respond(id, {
+        data: [{ output: "x".repeat(16 * 1024 * 1024) }],
+        nextCursor: null,
+      });
+    void respond(
+      id,
+      method === "thread/read"
+        ? { thread }
+        : { data: thread.turns, nextCursor: thread.oversized ? "older" : null },
+    );
+  } else if (method === "model/list") listModels(id, params);
   else if (method === "config/read") {
     if ((params.cwd ?? process.cwd()) !== process.cwd() || params.includeLayers !== true)
       return void fail(id, invalidRequest, "Wrong folder");

@@ -34,7 +34,7 @@ import {
   type StartedFrom,
 } from "./draft-store";
 import { tooLong } from "./length";
-import { joinExcerpts, type Excerpt } from "./excerpts";
+import { joinExcerpts, sameExcerpt, type Excerpt } from "./excerpts";
 import { readUnsent, unsentPlaces, writeUnsent } from "./unsent-store";
 
 export const sideChatPrefix = "side-chat:";
@@ -157,7 +157,7 @@ export interface Insertion {
 export type Replaced = NonNullable<SavedDraft["replaces"]>;
 
 interface DraftState {
-  question?: Pick<DraftState, "text" | "excerpts">;
+  question?: Pick<DraftState, "text" | "excerpts"> & { key?: string };
   kept: readonly SavedMessage[];
   excerpts: readonly Excerpt[];
   issue?: { project: string; number: number };
@@ -183,6 +183,7 @@ interface DraftState {
 
 type SavedPart = Pick<
   DraftState,
+  | "question"
   | "text"
   | "excerpts"
   | "issue"
@@ -255,9 +256,16 @@ function reopened(saved: SavedDraft | null): SavedPart {
     });
   }
   const uncertainRemoval = saved?.uncertainRemoval;
+  const pending = saved?.question;
+  const question = pending && {
+    key: pending.key,
+    text: text.slice(0, pending.length),
+    excerpts: excerpts.slice(0, pending.count),
+  };
   return {
-    text,
-    excerpts,
+    question,
+    text: pending?.length ? text.slice(pending.length + 1) : text,
+    excerpts: excerpts.slice(pending?.count ?? 0),
     issue,
     from,
     base,
@@ -281,13 +289,25 @@ function toSave(state: DraftState, project: string | undefined) {
       ? {
           ...state,
           text: joined(question.text, state.text),
-          excerpts: joinExcerpts(question.excerpts, state.excerpts),
+          excerpts: [...question.excerpts, ...state.excerpts],
         }
       : state,
   );
-  const returnedOnArchive = state.returnedOnArchive;
-  if (!state.kept.length && !returnedOnArchive) return body && { ...body, project };
-  return { text: "", ...body, project, returnedOnArchive, kept: state.kept };
+  const { returnedOnArchive } = state;
+  const pending = question?.key && {
+    key: question.key,
+    length: hideKeys(question.text).length,
+    count: question.excerpts.length,
+  };
+  if (!body && !state.kept.length && !returnedOnArchive) return null;
+  return {
+    text: "",
+    ...body,
+    project,
+    ...(pending && { question: pending }),
+    ...(returnedOnArchive && { returnedOnArchive }),
+    ...(state.kept.length && { kept: state.kept }),
+  };
 }
 
 function messageToSave(state: DraftState) {
@@ -454,6 +474,27 @@ export class Draft {
     this.#save();
   }
 
+  async checkQuestion(source: SessionSource, session: string) {
+    const key = this.#state.question?.key;
+    if (!key) return;
+    const result = await source.sideChatReceived(session, key);
+    if (result.ok && key === this.#state.question?.key) this.finishQuestion(result.value);
+  }
+
+  finishQuestion(accepted: boolean) {
+    const key = this.#state.question?.key;
+    if (key) this.follow();
+    const { question, text, excerpts } = this.#state;
+    if (!question || question.key !== key) return;
+    this.update({
+      question: undefined,
+      ...(!accepted && {
+        text: joined(question.text, text),
+        excerpts: joinExcerpts(question.excerpts, excerpts),
+      }),
+    });
+  }
+
   saveExcerpt(excerpt: Excerpt) {
     const hadUnsent = this.hasUnsent;
     const before = this.#state;
@@ -547,18 +588,39 @@ export class Draft {
   #join(saved: SavedDraft | null) {
     const known = this.#discardRemovedUploads(saved);
     this.#state = { ...this.#state, kept: saved?.kept ?? [] };
-    if (!saved) return;
-    const theirs = reopened({
-      ...saved,
-      interrupted: saved.interrupted?.filter((row) => !known?.some(({ id }) => id === row.id)),
-    });
     const mine = this.#state;
-    const text = bothTexts(mine.text, theirs.text);
+    if (!saved && !mine.question?.key) return;
+    const theirs = reopened(
+      saved && {
+        ...saved,
+        interrupted: saved.interrupted?.filter((row) => !known?.some(({ id }) => id === row.id)),
+      },
+    );
+    const previous =
+      (mine.question || theirs.question) && this.#stored ? parseStored(this.#stored) : null;
+    const previousKey = previous?.question?.key;
+    const [writing, sending] = mine.question && !theirs.question ? [theirs, mine] : [mine, theirs];
+    let { text: words, excerpts } = writing;
+    if (!writing.question && !previousKey && previous && sending.question) {
+      const sent = sending.question;
+      if (previous.text === sent.text && words.startsWith(sent.text))
+        words = words.slice(sent.text.length);
+      excerpts = excerpts.filter(
+        (row) =>
+          !previous.excerpts?.some((old) => sameExcerpt(old, row)) ||
+          !sent.excerpts.some((item) => sameExcerpt(item, row)),
+      );
+    }
+    const text = bothTexts(words, sending.text);
+    let question = mine.question ?? theirs.question;
+    if (previousKey && question?.key === previousKey && mine.question?.key !== theirs.question?.key)
+      question = mine.question?.key === previousKey ? theirs.question : mine.question;
     this.#state = {
       ...mine,
+      question,
       text,
       spans: editSpans(mine.spans, mine.text, text),
-      excerpts: joinExcerpts(mine.excerpts, theirs.excerpts),
+      excerpts: joinExcerpts(excerpts, sending.excerpts),
       issue: mine.issue ?? theirs.issue,
       from: mine.from ?? theirs.from,
       base: mine.base ?? theirs.base,
@@ -1043,7 +1105,8 @@ export function unsentMessageCount(machine: string) {
   let count = 0;
   for (const session of sessions) {
     const draft = open?.get(session) ?? new Draft({ machine, session });
-    count += Number(draft.occupied) + draft.read().kept.length;
+    const { question, kept } = draft.read();
+    count += Number(draft.occupied) + Number(!!question) + kept.length;
   }
   for (const place of unsentPlaces())
     if (place.machine === machine) count += readUnsent(place).messages.length;

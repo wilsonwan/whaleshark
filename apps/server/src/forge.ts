@@ -142,6 +142,7 @@ export type UnlinkedPull = Omit<ForgePullRequestSummary, "sessions">;
 export type UnlinkedPullFull = Omit<ForgePullRequest, "sessions">;
 
 export interface ForgeWriteRequest extends ForgeRequest {
+  pullRequestOnly?: boolean;
   login: string;
 }
 
@@ -454,6 +455,13 @@ export class UnsupportedRemote extends MethodError {
   }
 }
 
+export function unavailableRemote(error: unknown) {
+  return (
+    error instanceof UnsupportedRemote ||
+    (error instanceof MethodError && error.code === errorCode.noRemote)
+  );
+}
+
 export class Forges {
   #options: Options;
   #stop = new AbortController();
@@ -562,15 +570,19 @@ export class Forges {
     const { run, repository } = location;
     const branch = "branch" in target ? target.branch : await this.branch(location);
     const names = await remoteNames(run, repository.root, location);
-    if (browse && branch && names.length > 1) {
-      const tracked = await configValue(location, `branch.${branch}.remote`);
-      if (tracked && names.includes(tracked)) {
-        const remote = await chooseRemote(location, names, branch, "fetch");
-        return { ...(await this.forRemote(location, remote, "fetch")), remote };
+    const tracked =
+      browse && branch ? await configValue(location, `branch.${branch}.remote`) : undefined;
+    const canFetch = tracked && names.includes(tracked);
+    if (!canFetch || names.length === 1) {
+      try {
+        const remote = await chooseRemote({ run, repository }, names, branch, "push");
+        return { ...(await this.forRemote(location, remote)), remote };
+      } catch (error) {
+        if (!canFetch || !unavailableRemote(error)) throw error;
       }
     }
-    const remote = await chooseRemote({ run, repository }, names, branch, "push");
-    return { ...(await this.forRemote(location, remote)), remote };
+    const remote = await chooseRemote(location, names, branch, "fetch");
+    return { ...(await this.forRemote(location, remote, "fetch")), remote };
   }
 
   async forRemote(

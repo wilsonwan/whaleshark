@@ -43,10 +43,13 @@ export function agentEnvironment(
   inherited: AgentEnvironment,
   agent: string,
   variables: AgentVariablesReader | undefined,
+  project?: AgentVariableValues,
 ): AgentRunEnvironment {
   const values = variables?.(agent);
-  if (!values) return withSecrets(inherited, []);
-  return withSecrets({ ...inherited, ...values.env }, values.secrets);
+  return withSecrets({ ...inherited, ...values?.env, ...project?.env }, [
+    ...(values?.secrets ?? []),
+    ...(project?.secrets ?? []),
+  ]);
 }
 
 function withSecrets(env: AgentEnvironment, secrets: readonly string[]): AgentRunEnvironment {
@@ -204,10 +207,11 @@ export class Variables {
   }
 
   /** Throws `MissingSecretError` when a listed secret has no readable value. */
-  values(owner: string): AgentVariableValues {
+  values(owner: string, names?: readonly string[]): AgentVariableValues {
     const env: Record<string, string> = {};
     const secrets: string[] = [];
     for (const row of this.#owners.rows(owner)) {
+      if (names && !names.includes(row.name)) continue;
       if ("value" in row) {
         env[row.name] = row.value;
         continue;

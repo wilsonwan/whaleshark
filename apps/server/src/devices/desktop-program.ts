@@ -17,6 +17,7 @@ type DesktopMessage =
   | DesktopInput
   | DeviceInput
   | ({ type: "shown" } & ScreenSize)
+  | { type: "paste"; text: string }
   | "confirm"
   | "renew"
   | "stop"
@@ -169,7 +170,9 @@ async function watch(port: MessagePort, { path, quality, encoder: program }: Des
       sharpened = 0;
       changed = true;
       advance();
-    } else control.act(input, current);
+    } else if (input.type === "paste")
+      control.act({ ...input, done: (sent) => port.postMessage(sent) }, current);
+    else control.act(input, current);
   });
   advance();
   try {

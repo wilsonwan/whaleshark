@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
+import androidx.compose.runtime.*
 import androidx.compose.ui.unit.Density
 import io.github.wilsonwan.whaleshark.computers.JoinResult
 import io.github.wilsonwan.whaleshark.computers.OtherComputers
@@ -45,7 +46,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -65,6 +68,9 @@ open class WhalesharkApp : Application() {
     internal lateinit var hub: HubOwner
     internal val quietLine by lazy { machines.quietLine(listOf(Hub.FEATURE)) }
     internal lateinit var shared: SharedSettings
+    internal var coloursReady by mutableStateOf(false)
+        private set
+
     internal lateinit var phone: PhoneSettings
     internal lateinit var reading: ReadingSettings
     internal lateinit var voice: VoiceSettings
@@ -324,6 +330,8 @@ open class WhalesharkApp : Application() {
         }
         scope.launch {
             phone.load()
+            coloursReady = true
+            snapshotFlow { phone.colours }.onEach { widgets.draw() }.launchIn(scope)
             reading.load()
             voice.load()
             readAloudSettings.load()

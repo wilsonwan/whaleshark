@@ -28,6 +28,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
     /** Sends as soon as the computer can be reached, also while the app is not on screen. */
     fun follow() {
         machine.scope.launch {
+            var checked: Connected? = null
             var reported: Pair<Connected, List<String>>? = null
             combine(
                     machine.link.state,
@@ -42,6 +43,16 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                 }
                 .collect {
                     val connection = machine.connection
+                    if (connection !== checked) {
+                        checked = connection
+                        if (connection != null && SIDE_CHAT_KEYS in connection.features) {
+                            for (session in machine.drafts.waitingSessions(machine.machineId)) {
+                                val key = place(SIDE_CHAT_PREFIX + session)
+                                if (machine.drafts.questionId(key) != null)
+                                    machine.sideChat(session).recover(connection)
+                            }
+                        }
+                    }
                     if (connection != null && ARCHIVE_AFTER_MERGE in connection.features) {
                         val sessions = machine.drafts.waitingSessions(machine.machineId)
                         val current = connection to sessions

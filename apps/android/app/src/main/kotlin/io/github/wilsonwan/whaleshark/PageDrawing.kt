@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.content.Context
+import androidx.compose.ui.graphics.toArgb
 import io.github.wilsonwan.whaleshark.connection.CannotDrawException
 import io.github.wilsonwan.whaleshark.connection.VisualDrawing
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -48,13 +49,17 @@ internal class PageDrawing(
                 val page = read()
                 if (page.page.id != wanted.page || page.page.removed || !supported())
                     throw CannotDrawException()
+                val dark = wanted.dark ?: context.resources.configuration.isNightModeActive
+                val background = visualColours(context).getValue("--bg")
+                val start = visualStart(context)
                 visuals.draw(
                     VisualOrder(
-                        withContext(worker) { page.html.encodeToByteArray() },
+                        withContext(worker) { (start + page.html).encodeToByteArray() },
                         wanted.width,
                         wanted.pictureHeight,
-                        wanted.dark ?: context.resources.configuration.isNightModeActive,
+                        dark,
                         textZoom(),
+                        (if (dark) background.dark else background.light).toArgb(),
                     )
                 )
             }

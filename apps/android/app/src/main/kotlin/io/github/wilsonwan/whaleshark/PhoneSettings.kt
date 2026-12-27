@@ -12,6 +12,8 @@ import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.saved.KeptFilter
 import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.saved.SharedSettings
+import io.github.wilsonwan.whaleshark.theme.ColourThemes
+import io.github.wilsonwan.whaleshark.theme.readTheme
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,22 @@ internal class PhoneSettings(
             items
     }
 
+    private fun themes() =
+        ColourThemes(
+            shared[Settings.lightTheme],
+            shared[Settings.darkTheme],
+            shared.colourThemes
+                .mapNotNull { (id, value) -> readTheme(value)?.let { id to it } }
+                .toMap(),
+        )
+
+    var colours by mutableStateOf(themes())
+        private set
+
+    fun chooseColour(dark: Boolean, id: String) {
+        shared[if (dark) Settings.darkTheme else Settings.lightTheme] = id
+    }
+
     var theme by mutableStateOf(Theme.SYSTEM)
         private set
 
@@ -72,6 +90,9 @@ internal class PhoneSettings(
     init {
         shared.onChange { name ->
             when (name) {
+                Settings.lightTheme.name ->
+                    colours = colours.copy(light = shared[Settings.lightTheme])
+                Settings.darkTheme.name -> colours = colours.copy(dark = shared[Settings.darkTheme])
                 Settings.issueFilters.name -> issueFilters = shared[Settings.issueFilters]
                 Settings.pullRequestFilters.name ->
                     pullRequestFilters = shared[Settings.pullRequestFilters]
@@ -79,6 +100,7 @@ internal class PhoneSettings(
                 Settings.askArchive.name -> askArchive = shared[Settings.askArchive]
                 Settings.waitForEnd.name -> waitForEnd = shared[Settings.waitForEnd]
                 Settings.fetchFirst.name -> fetchBeforeWorktree = shared[Settings.fetchFirst]
+                else -> if (name.startsWith("colourTheme/")) colours = themes()
             }
         }
     }
@@ -90,7 +112,7 @@ internal class PhoneSettings(
         if (loaded) keepColours()
     }
 
-    /** The system keeps the choice and recreates the screen in the chosen colours. */
+    /** Android keeps the choice for the next launch. */
     private fun keepColours() = modes?.setApplicationNightMode(theme.night)
 
     suspend fun load() {
@@ -141,3 +163,6 @@ internal class PhoneSettings(
 }
 
 internal val LocalPhoneSettings = staticCompositionLocalOf { PhoneSettings() }
+
+internal fun Context.colourThemes() =
+    (applicationContext as? WhalesharkApp)?.phone?.colours ?: ColourThemes()

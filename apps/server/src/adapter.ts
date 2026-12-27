@@ -12,6 +12,7 @@ import type {
   OfferedMode,
   PermissionMode,
 } from "@whaleshark/protocol";
+import type { CliConversation } from "./cli-conversations.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import type { AgentSkills } from "./skills/folders.ts";
 import type { OwnMcpServers } from "./mcp/configuration.ts";
@@ -35,9 +36,15 @@ export interface AgentInstall {
 /** What an adapter says itself. Whether its agent has side chats follows from the adapter. */
 export type AdapterCapabilities = Omit<AgentCapabilities, "sideChat">;
 
+export interface CliOptions extends CheckOptions {
+  project?: { folder: string; trusted: boolean; ask: boolean };
+}
+
 export interface AgentAdapter {
   readonly dynamicModels?: boolean;
   readonly sessionModelDefaults?: boolean;
+  /** Lists resumable conversations. With a reference, reads its recent history too. */
+  cli?(options: CliOptions, reference?: string): Promise<CliConversation[]>;
   readonly setup?: {
     install?: AgentInstall;
     signIn?: {
@@ -219,6 +226,7 @@ export interface AdapterOpenOptions {
   /** Whether to ask the agent for the prompt it predicts the user sends next, if it can predict one. */
   promptSuggestions?: boolean;
   ultracode?: boolean;
+  imported?: boolean;
   usageSoFar?: UsageSoFar;
   latestLimits?: () => Limits | null | undefined;
   sessionId: string;

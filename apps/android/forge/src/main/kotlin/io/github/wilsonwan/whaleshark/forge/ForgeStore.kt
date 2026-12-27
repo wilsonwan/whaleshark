@@ -1150,7 +1150,7 @@ class ForgeStore(
 
     fun choices(refresh: Boolean = false, more: Boolean = false) {
         if (view.tab == ForgeTab.RUNS || view.login == null || Part.CHOICES in view.busy) return
-        val reviewers = view.form?.action == ForgeOperation.ASK
+        val reviewers = view.tab == ForgeTab.PULLS
         val previous = if (more && reviewers) view.choices else null
         if (more && previous?.next == null) return
         if (refresh || view.choices == null || reviewers)
@@ -1682,8 +1682,14 @@ class ForgeStore(
             return
         }
         selected = selected.copy(runId = id)
-        read(Part.RUN, forgeRun(target, id, true.takeIf { refresh }), { run(id, refresh) }) { result
-            ->
+        val call =
+            forgeRun(
+                target,
+                id,
+                true.takeIf { refresh },
+                connection.checkPullRequest(selected.pull),
+            )
+        read(Part.RUN, call, { run(id, refresh) }) { result ->
             if (repository(result.repository) ?: return@read) {
                 page()
                 return@read

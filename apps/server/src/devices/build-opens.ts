@@ -32,6 +32,7 @@ export interface BuildOpensOptions {
 
 interface Opening {
   device: string;
+  app: string;
   /** The id of the device before it started. */
   before: string;
   build: DeviceBuild & { seq: number };
@@ -91,6 +92,7 @@ export class BuildOpens {
       const device = choose(await list, build.session, wanted);
       opening = {
         device: device.id,
+        app: build.app,
         before: device.offId ?? device.id,
         build: { id: build.id, state: "starting", seq: ++this.#seq },
         end: new AbortController(),
@@ -107,10 +109,9 @@ export class BuildOpens {
     }
   }
 
-  /** An agent installed something there, so what it shows is another app now. */
-  forget(device: string): void {
+  forget(device: string, exceptApp?: string): void {
     const opening = this.#openings.get(device);
-    if (opening?.build.state === "open") this.#remove(opening);
+    if (opening?.build.state === "open" && opening.app !== exceptApp) this.#remove(opening);
   }
 
   /** Forgets those on devices that are not there any more. */
@@ -133,13 +134,14 @@ export class BuildOpens {
   ): Promise<void> {
     const { platform, uses } = this.#options;
     const { signal } = opening.end;
+    let release: (() => void) | undefined;
     try {
       const device = await started;
       this.#place(opening, device);
       signal.throwIfAborted();
       await this.#ready(opening);
       signal.throwIfAborted();
-      uses.touched(device);
+      release = uses.holdForBuild(device);
       this.#tell(opening, { id: build.id, state: "installing" });
       const handle = await open(build.file).catch((error: unknown) => {
         if (isSystemError(error) && error.code === "ENOENT")
@@ -155,6 +157,7 @@ export class BuildOpens {
       }
       signal.throwIfAborted();
       await platform.open(device, { app: build.app, isFresh: true });
+      signal.throwIfAborted();
       uses.touched(device);
       this.#tell(opening, { id: build.id, state: "open" });
     } catch (error) {
@@ -169,6 +172,7 @@ export class BuildOpens {
         problem: problem.slice(0, maxBuildProblemLength),
       });
     } finally {
+      release?.();
       stop();
     }
   }

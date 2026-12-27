@@ -1,0 +1,55 @@
+import { fileURLToPath } from "node:url";
+import { readBounded } from "./android-bounded-read.ts";
+import { cssLimit } from "./android-tokens-convert.ts";
+import { registerHooks } from "node:module";
+
+const stylesheet = new URL("../apps/web/src/theme/tokens.css?raw", import.meta.url);
+registerHooks({
+  load(url, context, next) {
+    if (url !== stylesheet.href) return next(url, context);
+    const css = readBounded(fileURLToPath(stylesheet), cssLimit).toString();
+    return {
+      format: "module",
+      shortCircuit: true,
+      source: `export default ${JSON.stringify(css)}`,
+    };
+  },
+});
+const { presets, derive, fields } = await import("../apps/web/src/theme/colours.ts");
+
+export function kotlinPresets() {
+  const themes = Object.values(presets)
+    .flat()
+    .map((theme) => {
+      const rgb = fields.map((field) => "0x" + theme[field].slice(1));
+      return `    ColourTheme("${theme.name}", ${theme.scheme === "dark"}, ${rgb.join(", ")}),`;
+    });
+  return ["internal val presets = listOf(", ...themes, ")", ""].join("\n");
+}
+
+export function themeExamples() {
+  return Object.values(presets).flatMap((builtIns) => {
+    const original = builtIns[0]!;
+    const custom = [
+      {
+        ...original,
+        background: "#777777",
+        surface: "#808080",
+        text: "#888888",
+        accent: "#777777",
+      },
+      {
+        ...original,
+        background: "#00FF00",
+        surface: "#2000FF",
+        text: "#FFFF00",
+        accent: "#00FFFF",
+      },
+    ];
+    return [...builtIns, ...custom].map((theme) => ({
+      theme,
+      builtIn: builtIns.includes(theme),
+      tokens: theme === original ? {} : derive(theme).tokens,
+    }));
+  });
+}

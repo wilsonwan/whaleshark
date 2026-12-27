@@ -2,6 +2,7 @@ import { expect, test, vi } from "vite-plus/test";
 import type { SessionSource } from "../sessions";
 import { needing, session } from "../test/sessions";
 import { agentItem, compactionItem, turnEndItem, userItem } from "../test/timeline";
+import { clickNote, createConversation } from "./conversation";
 import { follow } from "./VoiceConversation";
 
 async function followLateAnswer(next: ReturnType<typeof session>) {
@@ -160,3 +161,79 @@ test.each([
   stop();
   expect(turnEnded).toHaveBeenCalledExactlyOnceWith({ answer: null, outcome: "done" });
 });
+
+test.for(["recovers", "closes", "stays unavailable"] as const)(
+  "a question that fails to load and %s",
+  async (result, { onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    let state = needing("a", "question");
+    let changed = () => {};
+    const failure = { ok: false, failure: { message: "Try again." } };
+    const requestDetails = vi
+      .fn()
+      .mockResolvedValueOnce(failure)
+      .mockResolvedValue(
+        result !== "recovers"
+          ? failure
+          : {
+              ok: true,
+              value: {
+                id: "a-r",
+                kind: "question",
+                questions: [{ text: "Which part?", written: true, multiple: false, options: [] }],
+              },
+            },
+      );
+    const source = {
+      getState: () => ({ sessions: [state] }),
+      subscribe: (listener: () => void) => {
+        changed = listener;
+        return () => {};
+      },
+      requestDetails,
+    } as unknown as SessionSource;
+    const said: string[] = [];
+    const conversation = createConversation({
+      running: true,
+      settings: () => ({ pauseMs: 800, read: "full" }),
+      ears: { open: async () => () => {} },
+      transcriber: { begin: vi.fn() },
+      session: { send: vi.fn(), answer: vi.fn() },
+      timer: { after: vi.fn() },
+      mouth: {
+        async say(units) {
+          said.push(...units.map((unit) => unit.text));
+          return "done";
+        },
+        stop() {},
+        pause() {},
+        resume() {},
+      },
+    });
+    const stop = follow(conversation, source, "a");
+    onTestFinished(stop);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(requestDetails).toHaveBeenCalledTimes(1);
+    if (result === "closes") {
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requestDetails).toHaveBeenCalledTimes(2);
+      state = session("a", { state: "working" });
+    }
+    changed();
+    await vi.advanceTimersByTimeAsync(5000);
+    if (result === "closes") {
+      expect(requestDetails).toHaveBeenCalledTimes(2);
+      expect(said).toEqual([]);
+    } else if (result === "recovers") {
+      expect(said).toEqual(["Which part? Say your answer."]);
+      expect(requestDetails).toHaveBeenCalledTimes(2);
+    } else {
+      expect(said).toEqual(["Answer on screen."]);
+      expect(conversation.state().note).toBe(clickNote);
+      state = session("a", { state: "working" });
+      changed();
+      expect(conversation.state().note).toBeNull();
+    }
+  },
+);

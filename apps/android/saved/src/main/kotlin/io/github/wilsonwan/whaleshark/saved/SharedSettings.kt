@@ -82,6 +82,12 @@ class SharedSettings(
         return serverStamp.matchAt(stamp.by, 0)?.value?.removePrefix("server-").orEmpty()
     }
 
+    val colourThemes: Map<String, JsonElement>
+        get() =
+            kept.names
+                .filter { it.startsWith("colourTheme/") }
+                .associate { it.substringAfter('/') to checkNotNull(kept[it]).value }
+
     val prompts = SavedPrompts(kept)
 
     val computers = ComputerList(kept) { switch.value }

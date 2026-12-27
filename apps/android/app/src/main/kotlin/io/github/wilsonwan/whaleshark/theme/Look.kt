@@ -62,6 +62,25 @@ internal fun lookColors(dark: Boolean): LookColors {
     )
 }
 
+internal fun WhalesharkColors.look(dark: Boolean): LookColors {
+    val colors = this
+    return with(ColorTokens) {
+        LookColors(
+            page = colors[bgWindow],
+            sheet = colors[bgSheet],
+            sheetLine = if (dark) colors[borderSubtle] else Color.Transparent,
+            button = colors[bgFillStrong],
+            quiet = colors[bgWindowHover],
+            group = colors[bgFill],
+            track = if (dark) colors[barTrack] else null,
+            raised = colors[bgFloat],
+            box = colors[bgFill],
+            boxLine = colors[borderSubtle],
+            stage = colors[bgWindowChosen],
+        )
+    }
+}
+
 internal fun ColorScheme.with(look: LookColors) =
     copy(
         surfaceDim = look.page,

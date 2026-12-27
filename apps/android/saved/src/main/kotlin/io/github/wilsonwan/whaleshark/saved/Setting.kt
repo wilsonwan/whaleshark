@@ -109,6 +109,21 @@ object Settings {
 
     val issueFilters = keptFilters("forge.issueFilters", ForgeTab.ISSUES)
     val pullRequestFilters = keptFilters("forge.pullRequestFilters", ForgeTab.PULLS)
+
+    private fun colour(scheme: String) =
+        Setting(
+            "theme.$scheme",
+            "Original",
+            { json ->
+                (json as? JsonPrimitive)
+                    ?.takeIf { it.isString && it.content.length in 1..MAX_TEXT_LENGTH }
+                    ?.let { Known(it.content) }
+            },
+            ::JsonPrimitive,
+        )
+
+    val lightTheme = colour("light")
+    val darkTheme = colour("dark")
     val theme = word("theme", "system", "system", "light", "dark")
     val askArchive = yesNo("ask.archive", true)
     val waitForEnd = yesNo("sessions.waitForEnd", false)
@@ -225,6 +240,8 @@ object Settings {
     internal val all =
         (listOf(
                 theme,
+                lightTheme,
+                darkTheme,
                 askArchive,
                 waitForEnd,
                 issueFilters,
@@ -317,8 +334,6 @@ object SettingNames {
             setOf(
                 "font",
                 "codeFont",
-                "theme.light",
-                "theme.dark",
                 "sidebar.grouping",
                 "sidebar.sort",
                 "sidebar.foldAfter",

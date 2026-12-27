@@ -7,7 +7,6 @@ import {
   type Stats,
   mkdirSync,
   readdirSync,
-  readFileSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -26,6 +25,7 @@ import { isSystemError, osReason } from "../exit.ts";
 import { preparePrivateFolder, syncFile } from "../backup.ts";
 import { isScreenshotId, type Screenshots } from "../devices/screenshots.ts";
 import type { GivenSecrets } from "../given-secrets.ts";
+import { readProofPicture, type ImagePage, type ImageStart } from "../images.ts";
 import { MethodError } from "../method-error.ts";
 import type { Recordings, TakenRecording } from "../recordings/recordings.ts";
 import type { SessionStore } from "../session-store.ts";
@@ -211,13 +211,20 @@ export class Proofs {
   }
 
   /** Undefined when the session has no such picture. */
-  picture(session: string, item: string, picture: ProofPicture): Buffer | undefined {
+  async picture(
+    session: string,
+    item: string,
+    picture: ProofPicture,
+    after?: ImageStart,
+  ): Promise<ImagePage | undefined> {
     const proof = { id: item, session };
     if (this.#itemOf(proof)?.content.state !== "ready") return undefined;
+    const file = await open(join(this.#folderOf(proof), picture)).catch(() => undefined);
+    if (!file) return undefined;
     try {
-      return readFileSync(join(this.#folderOf(proof), picture));
-    } catch {
-      return undefined;
+      return await readProofPicture(file, after);
+    } finally {
+      await file.close();
     }
   }
 

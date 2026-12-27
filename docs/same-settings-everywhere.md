@@ -35,10 +35,14 @@ message box says where it goes now.
 
 ## Choose colours
 
-On the web or desktop, open **Settings → General → Look**. Pick a light theme and a dark theme.
-**System** switches between them with your computer. The two choices are shared separately.
+On your phone, open **Settings → Appearance**. On the web or desktop, open **Settings → General → Look**.
+Pick a light theme and a dark theme. **System** switches between them with your device. The two
+choices are shared separately, even if you make them offline.
 
-Choose **Make your own** beside a theme. Give it a name and pick five colours. The preview shows
+On your phone, swipe across the previews to see more themes, including ones you made on a computer.
+If you delete a theme on your computer, the phone uses **Original** in its place.
+
+On your computer, choose **Make your own** beside a theme. Give it a name and pick five colours. The preview shows
 any adjustments needed to keep text readable. Choose **Save theme**. Select a theme you made to
 edit, copy or delete it. Each theme is shared separately, so choosing a theme on one computer
 keeps the ones you made offline on another.
@@ -56,6 +60,9 @@ colours are used. Older apps still follow the light or dark setting.
 - Notifications.
 - Which computers a folder is still to be added to.
 - Which computers it is connected to, and which of the others it hides.
+
+If the desktop or web app can’t save your settings on this device, it warns you and keeps trying.
+Leave the window open until the warning disappears. If storage is full, free up some space.
 
 Passwords, keys and tokens are never copied from one computer to another.
 

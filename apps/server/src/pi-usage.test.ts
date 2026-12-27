@@ -534,3 +534,51 @@ test("a copy whose inherited totals are unknown takes no prompt", () => {
   expect(f.commands).toHaveLength(2);
   expect(f.closed()).toBe(1);
 });
+
+test.each([0.5, undefined])(
+  "import without saved totals counts only new work with starting cost %s",
+  (cost) => {
+    const f = fixture("ref", false, { imported: true });
+    f.pi.start("next");
+    f.reply(0, { sessionId: "ref", model: initial, thinkingLevel: "medium" });
+    expect(f.commands[1]?.type).toBe("get_session_stats");
+    f.reply(1, { tokens, cost });
+    expect(f.commands[2]?.type).toBe("prompt");
+    f.reply(2, { disposition: "started" });
+    f.reply(3);
+    f.send({ type: "turn_end" });
+    f.reply(4, { tokens: { ...tokens, input: 13 }, cost: 0.500002 });
+    f.settle();
+    expect(f.events.filter((event) => event.type === "usage" && !event.totalsOnly)).toMatchObject([
+      { input: 3, cost: cost === undefined ? null : 2 },
+    ]);
+  },
+);
+
+test("an import with only context usage saves the first token totals without charging them", () => {
+  const f = fixture("ref", false, { imported: true });
+  f.pi.start("next");
+  f.reply(0, { sessionId: "ref", model: initial, thinkingLevel: "medium" });
+  f.reply(1, { contextUsage: { tokens: 10 } });
+  expect(f.commands[2]?.type).toBe("prompt");
+  f.reply(2, { disposition: "started" });
+  f.reply(3);
+  f.send({ type: "turn_end" });
+  f.reply(4, { tokens, cost: 0.5 });
+  f.settle();
+  expect(f.events.filter((event) => event.type === "usage")).toMatchObject([
+    { totalsOnly: true, totals: { models: [tokens] } },
+  ]);
+});
+
+test("an ordinary resume without saved totals counts the full first reading", () => {
+  const f = fixture("ref");
+  f.running();
+  expect(f.commands[1]?.type).toBe("prompt");
+  f.send({ type: "turn_end" });
+  f.reply(3, { tokens, cost: 0.5 });
+  f.settle();
+  expect(f.events.filter((e) => e.type === "usage" && !e.totalsOnly)).toMatchObject([
+    { ...tokens, cost: 500000 },
+  ]);
+});

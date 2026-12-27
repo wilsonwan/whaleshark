@@ -14,6 +14,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClientConnectionTest {
+    @Test
+    fun acpSecretsStayOutOfErrorsAndText() = runTest {
+        val server = FakeServer()
+        server.accept()
+        val request = addAcp("Orchid", "orchid", emptyList(), mapOf("TOKEN" to "privateValue"))
+        assertTrue("privateValue" !in Request(0, request.method.name, request.params).toString())
+        val call =
+            async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { server.connection.call(request.method.name, request.params) }
+            }
+        server.send(
+            """{"type":"reply","id":0,"error":{"code":"privateValue","message":"privateValue"}}"""
+        )
+        val failure =
+            (call.await().exceptionOrNull() as CallException).failure as CallFailure.Server
+        assertTrue("privateValue" !in failure.error.message)
+        assertTrue("privateValue" !in failure.error.code)
+    }
+
     private fun ended(server: FakeServer) =
         (server.connection.state.value as ConnectionState.Ended).end
 

@@ -1,3 +1,4 @@
+import { piCli } from "./cli-files.ts";
 import { nodeForPi } from "./agent-setup/pi-node.ts";
 import { piSkills } from "./skills/folders.ts";
 import { piProviders } from "./agent-setup/pi-providers.ts";
@@ -91,6 +92,7 @@ export function piAdapter(
       if (checked.state !== "ready") throw new Error(checked.message);
       return piBranchName(checked.program, options, clock);
     },
+    cli: piCli,
     async listModels(input) {
       const options = { ...input, env: piEnvironment(input.env) };
       const program = locate(options.env);

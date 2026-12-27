@@ -34,6 +34,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.Device
 import io.github.wilsonwan.whaleshark.protocol.DeviceConnection
@@ -221,14 +222,19 @@ private fun DevicePage(
     val use = device?.use
     val held = takes && sessions.devices.taken == id
     val newest by rememberUpdatedState(connection)
+    val canPaste = connection != null && DESKTOP_PASTE in connection.features
     val typing =
-        remember(shown, desktop, held) {
-            DeviceTyping(if (desktop) HeldKeys() else null, shown::act)
+        remember(shown, desktop, held, canPaste) {
+            DeviceTyping(
+                if (desktop) HeldKeys() else null,
+                paste = if (canPaste) shown::paste else null,
+                transmit = shown::act,
+            )
         }
     val hold =
         if (!takes) null
         else
-            remember(shown, held, desktop || use != null) {
+            remember(typing, desktop || use != null) {
                 DeviceHold(
                     held,
                     hasAgent = desktop || use != null,

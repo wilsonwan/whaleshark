@@ -35,6 +35,7 @@ const usageLimits = new Set<unknown>([
 
 export interface MappingSink {
   mcpApp?: NonNullable<AdapterOpenOptions["tools"]>["mcpApp"];
+  historyChildren?: ReadonlySet<unknown>;
   clean: TextCleaner;
   report(event: AdapterEvent): void;
   requests?: CodexRequests;
@@ -211,7 +212,7 @@ export class CodexMapping {
 
   constructor(
     sink: MappingSink,
-    open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference" | "copyOf">,
+    open?: Pick<AdapterOpenOptions, "usageSoFar" | "reference" | "copyOf" | "imported">,
   ) {
     this.#usage = new CodexUsage(sink, open);
     this.subagents = new CodexSubagents(sink);
@@ -506,7 +507,10 @@ export class CodexMapping {
         item,
         phase === "completed",
         this.#heldCall(key, phase, this.#fit(read.content)),
-        !!open,
+        !!open ||
+          (!!this.#sink.historyChildren &&
+            Array.isArray(item.receiverThreadIds) &&
+            !item.receiverThreadIds.some((id) => this.#sink.historyChildren!.has(id))),
       )
     )
       return;

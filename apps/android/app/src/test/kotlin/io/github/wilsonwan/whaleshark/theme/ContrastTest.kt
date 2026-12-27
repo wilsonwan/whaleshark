@@ -4,6 +4,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import io.github.wilsonwan.whaleshark.ShellFixture
+import io.github.wilsonwan.whaleshark.TerminalLook
+import io.github.wilsonwan.whaleshark.terminalLook
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +14,20 @@ class ContrastTest : ShellFixture() {
     private fun contrast(one: Color, other: Color): Float {
         val (dark, light) = listOf(one.luminance(), other.luminance()).sorted()
         return (light + 0.05f) / (dark + 0.05f)
+    }
+
+    @Test
+    fun ansiBlackRemainsReadableOnAMidGreyLightTheme() {
+        val grey = presets.first { !it.dark }.copy(background = 0xaaaaaa, text = 0)
+        val themes = ColourThemes(light = "grey", own = mapOf("grey" to grey))
+        lateinit var look: TerminalLook
+        compose.activityRule.scenario.onActivity {
+            it.setContent { WhalesharkTheme(false, themes) { look = terminalLook() } }
+        }
+        compose.waitForIdle()
+        assertEquals(Color(0xffaaaaaa), look.ground)
+        assertEquals(Color.Black, look.palette.first())
+        assertTrue(contrast(look.palette.first(), look.ground) >= 4.5f)
     }
 
     @Test

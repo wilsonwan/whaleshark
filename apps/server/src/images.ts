@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { FileHandle } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import {
   errorCode,
@@ -147,6 +148,15 @@ async function svgPage(
   };
 }
 
+function imageVersion(
+  stat: Pick<OpenFileStat, "dev" | "ino" | "size" | "mtimeNs">,
+  after: ImageStart | undefined,
+): string {
+  const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
+  if (after !== undefined && after.version !== version) throw changed();
+  return version;
+}
+
 /** Reads one page of the image at `path`, a path inside the call's folder. An SVG is one only with `drawings`. */
 export function readImageFile(
   call: FileCall,
@@ -155,8 +165,7 @@ export function readImageFile(
   drawings = false,
 ): Promise<ImagePage> {
   return withFile(call, path, async (file, stat) => {
-    const version = `${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeNs}`;
-    if (after !== undefined && after.version !== version) throw changed();
+    const version = imageVersion(stat, after);
     const head = await readBytes(call, file, 0, signatureLength);
     if (drawings && kindOf(head).kind !== "image") return svgPage(call, file, stat, version, after);
     const mediaType = imageType(head);
@@ -168,6 +177,20 @@ export function readImageFile(
     if (bytes.length !== end - offset) throw changed();
     return { mediaType, version, size, bytes, next: end === size ? null : end };
   });
+}
+
+export async function readProofPicture(file: FileHandle, after?: ImageStart): Promise<ImagePage> {
+  const stat = await file.stat({ bigint: true });
+  const version = imageVersion(stat, after);
+  if (stat.size > maxReadImageBytes) throw tooLarge();
+  const size = Number(stat.size);
+  const offset = after?.offset ?? 0;
+  const end = pageEnd(offset, size);
+  const bytes = Buffer.alloc(end - offset);
+  if ((await file.read(bytes, 0, bytes.length, offset)).bytesRead !== bytes.length) throw changed();
+  const head = offset === 0 ? bytes : Buffer.alloc(signatureLength);
+  if (offset !== 0) await file.read(head, 0, signatureLength, 0);
+  return { mediaType: imageType(head), version, size, bytes, next: end === size ? null : end };
 }
 
 function pageOf(image: Buffer, after: ImageStart | undefined): ImagePage {
@@ -224,7 +247,7 @@ export class Images {
       case "change":
         return this.#change(source, after);
       case "proof":
-        return Promise.resolve(pageOf(this.#proof(source), after));
+        return this.#proof(source, after);
     }
   }
 
@@ -264,8 +287,11 @@ export class Images {
     return { mediaType: sent.mediaType, version: attachment, size, bytes, next };
   }
 
-  #proof({ session, item, picture }: Source<"proof">): Buffer {
-    const found = this.#options.proofs.picture(session, item, picture);
+  async #proof(
+    { session, item, picture }: Source<"proof">,
+    after?: ImageStart,
+  ): Promise<ImagePage> {
+    const found = await this.#options.proofs.picture(session, item, picture, after);
     if (!found) throw notInSession();
     return found;
   }

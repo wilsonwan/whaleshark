@@ -77,7 +77,10 @@ export function checkCheckout(
     changedDestination();
 }
 
-function matchesRepository({ forge, repo }: Resolved, repository: ForgeDestination["repository"]) {
+export function matchesRepository(
+  { forge, repo }: Resolved,
+  repository: ForgeDestination["repository"],
+) {
   return forge.id === repository.forge && sameRepository(repo, repository);
 }
 
@@ -355,7 +358,10 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       });
     },
     "forge.run": async (params: ParsedParams<"forge.run"> & Reader) => {
-      const { forge, repo, repository, read } = await resolve(params);
+      const { forge, repo, repository, read } = await resolve(
+        params,
+        params.pullRequest ? "pullRequest" : undefined,
+      );
       const run = await read(["forge.run", params.run], (request) =>
         forge.readRun(repo, params.run, request),
       );
@@ -459,7 +465,10 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       return {};
     },
     "forge.choices": async (params: ParsedParams<"forge.choices">) => {
-      const { forge, repo, read, binding } = await resolve(params);
+      const { forge, repo, read, binding } = await resolve(
+        params,
+        params.reviewers ? "pullRequest" : undefined,
+      );
       if (!params.reviewers)
         return read(["forge.choices"], (request) => forge.listChoices(repo, request));
       const key = binding("forge.choices");

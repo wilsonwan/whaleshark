@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -26,12 +27,14 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AcpEntry
 import io.github.wilsonwan.whaleshark.protocol.AddedModel
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
+import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
 import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
@@ -131,6 +134,15 @@ internal fun AgentPage(
         }
         return
     }
+    val listState = rememberLazyListState()
+    var updating by remember(agent.id) { mutableStateOf<Pair<Connected, AcpEntry>?>(null) }
+    updating?.let { (source, entry) ->
+        val target = computers.find { it.connection === source }
+        if (target != null) {
+            Install(entry, target.sessions, source, target.name, back = { updating = null })
+            return
+        }
+    }
     val several = copies.isNotEmpty()
     BackHandler(onBack = back)
     val lists = sessions.models
@@ -172,10 +184,15 @@ internal fun AgentPage(
                             copies.forEach { checkAgain(it.sessions, it.agent, it.connection) }
                         else checkAgain(sessions, agent, connection)
                     }
-                    .takeUnless { !several && offersCheck }
+                    .takeUnless {
+                        !several && offersCheck ||
+                            computer == null &&
+                                agent.acp != null &&
+                                CUSTOM_ACP in connection.features
+                    }
             ),
     ) {
-        LazyColumn(Modifier.weight(1f).testTag("agent-page-list")) {
+        LazyColumn(Modifier.weight(1f).testTag("agent-page-list"), state = listState) {
             if (!several && computer == null)
                 item {
                     Column(
@@ -188,6 +205,9 @@ internal fun AgentPage(
                         }
                         AgentNote(sessions.setups, agent)
                         OtherAgentActions(sessions.setups, agent, connection)
+                        AcpActions(agent, sessions, connection, sessions.name.marked()) {
+                            updating = connection to it
+                        }
                     }
                 }
             if (kept)
@@ -293,7 +313,7 @@ internal fun AgentPage(
                             Modifier.padding(20.dp),
                         )
                     else
-                        ComputerAgent(copy) {
+                        ComputerAgent(copy, { updating = copy.connection to it }) {
                             ownState.removeState(c.machine.entry.id)
                             editing = c.machine.entry.id
                         }
@@ -362,7 +382,7 @@ private fun QuickReplySetting(
 }
 
 @Composable
-private fun ComputerAgent(copy: AgentCopy, edit: () -> Unit) {
+private fun ComputerAgent(copy: AgentCopy, update: (AcpEntry) -> Unit, edit: () -> Unit) {
     val sessions = copy.sessions
     val name = copy.name
     val agent = copy.agent
@@ -376,6 +396,7 @@ private fun ComputerAgent(copy: AgentCopy, edit: () -> Unit) {
                 OtherAgentActions(sessions.setups, agent, copy.connection, name)
             }
             AgentNote(sessions.setups, agent, name)
+            AcpActions(agent, sessions, copy.connection, name, update)
             sessions.agentPreferences.failure?.let { MessageLine("$name · $it") }
             sessions.serverSettings.failure?.let { MessageLine("$name · $it") }
             sessions.stars.on(copy.connection)?.failure?.let { MessageLine("$name · $it") }

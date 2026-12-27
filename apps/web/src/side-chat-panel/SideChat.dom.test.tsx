@@ -5,7 +5,7 @@ import { markWords } from "../test/selection";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { useSideChat } from "./use-side-chat";
-import { SourceProvider, failed, noCapabilities, ok } from "../sessions";
+import { SourceProvider, appFailures, failed, noCapabilities, ok } from "../sessions";
 import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
 import {
   createMockSource,
@@ -225,7 +225,8 @@ test("a concurrent replacement opens the winning chat without Undo", async () =>
   await source.askSideChat(first.value.id, "Why?");
   await source.stopSideChat(first.value.id);
   const stop = source.subscribeTimeline(first.value.id, { item: () => {}, reload: () => {} });
-  const { result } = renderHook(() => useSideChat("a"), {
+  const draft = new Draft();
+  const { result } = renderHook(() => useSideChat("a", draft), {
     wrapper: ({ children }) => <SourceProvider source={source}>{children}</SourceProvider>,
   });
   await waitFor(() => expect(result.current.chat?.id).toBe(first.value.id));
@@ -590,3 +591,77 @@ test("a question stays in the box if storage will not take it", async () => {
     writes.mockRestore();
   }
 });
+
+test.each([true, false])(
+  "reconnecting restores only undelivered questions (delivered: %s)",
+  async (delivered) => {
+    const source = createAgentSource({
+      sessions: [session("a")],
+      timelines: { a: [reply] },
+      features: ["side-chat-keys"],
+    });
+    const { user } = renderApp({ source });
+    await act(async () => showView({ kind: "session", id: "a" }));
+    await shortcut();
+    const field = await box();
+    const send = source.askSideChat;
+    const ask = vi.spyOn(source, "askSideChat").mockImplementationOnce(async (...args) => {
+      if (delivered) await send(...args);
+      source.disconnect();
+      return failed(appFailures.connection_lost);
+    });
+    await user.type(field, "Why?{Enter}");
+    await user.type(field, "Next?");
+    const place = savedPlaces().find((row) => row.session === "side-chat:a")!;
+    expect(new Draft(place).read()).toMatchObject({
+      text: "Next?",
+      question: { text: "Why?", key: ask.mock.calls[0]![3] },
+    });
+    await act(async () => source.reconnect());
+    if (!delivered) {
+      expect(field.value).toBe("Why?\nNext?");
+      return;
+    }
+    await within(await panel()).findByText(sideReply);
+    expect(field.value).toBe("Next?");
+    await user.type(field, "{Enter}");
+    expect(ask.mock.calls.map((call) => call[1])).toEqual(["Why?", "Next?"]);
+    expect(await within(await panel()).findByText("Next?")).toBeTruthy();
+  },
+);
+
+test.each([true, false])(
+  "confirmation releases the next question in another window (synced: %s)",
+  async (synced) => {
+    const source = createAgentSource({
+      sessions: [session("a")],
+      timelines: { a: [reply] },
+      features: ["side-chat-keys"],
+    });
+    const { user } = renderApp({ source });
+    await act(async () => showView({ kind: "session", id: "a" }));
+    await shortcut();
+    const field = await box();
+    const pending = deferred<void>();
+    const ask = vi.spyOn(source, "askSideChat").mockImplementationOnce(async () => {
+      await pending.promise;
+      return ok(undefined);
+    });
+    await user.type(field, "Why?{Enter}");
+    const place = savedPlaces().find((row) => row.session === "side-chat:a")!;
+    const other = new Draft(place);
+    other.update({ text: "Next?" });
+    if (synced) await act(async () => draftFor(place.session, place.machine).follow());
+    await act(async () => pending.resolve());
+    expect(field.value).toBe("Next?");
+    if (synced) other.follow();
+    else other.update({ text: "Next? More" });
+    expect(other.read().question).toBeUndefined();
+    await act(async () => draftFor(place.session, place.machine).follow());
+    await user.type(field, "{Enter}");
+    expect(ask.mock.calls.map((call) => call[1])).toEqual([
+      "Why?",
+      synced ? "Next?" : "Next? More",
+    ]);
+  },
+);

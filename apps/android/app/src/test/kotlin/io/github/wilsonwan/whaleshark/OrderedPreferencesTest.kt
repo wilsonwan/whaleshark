@@ -35,6 +35,31 @@ class OrderedPreferencesTest {
     private val storage = NewestFirst()
 
     @Test
+    fun theFirstPaletteUsesTheSavedIdAndDefinition() = runTest {
+        val saved = app.getSharedPreferences("saved-settings", 0)
+        saved
+            .edit()
+            .putString("setting.theme.light", """{"value":"bay"}""")
+            .putString("setting.theme.dark", """{"value":"Ember"}""")
+            .putString(
+                "setting.colourTheme/bay",
+                """{"value":{"name":"Gull Bay","scheme":"light","background":"#eefafa","surface":"#ffffff","text":"#123456","accent":"#236369","border":"#dddddd"}}""",
+            )
+            .commit()
+        val phone = PhoneSettings(null, app)
+        phone.load()
+        assertEquals("Gull Bay", phone.colours.chosen(false).name)
+        assertEquals("Ember", phone.colours.chosen(true).name)
+        assertFalse(phone.colours[false].original)
+        assertFalse("bay" in phone.colours.choices(true))
+        saved.edit().putString("setting.colourTheme/bay", """{"value":null}""").commit()
+        val again = PhoneSettings(null, app)
+        again.load()
+        assertEquals("bay", again.colours.light)
+        assertTrue(again.colours[false].original)
+    }
+
+    @Test
     fun theLastPhoneSettingsAreKept() = runTest {
         val phone = PhoneSettings(backgroundScope, app, storage)
         phone.choose(Theme.LIGHT)

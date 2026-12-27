@@ -47,6 +47,33 @@ class KeptDraftsTest {
             .also { testScheduler.runCurrent() }
 
     @Test
+    fun anAcceptedSideQuestionLeavesNoWaitingSessionAfterRestart() = runBlocking {
+        val drafts = load()
+        val side = DraftKey("office", SIDE_CHAT_PREFIX + "s")
+        drafts.beginQuestion(side, Draft("Why?"), java.util.UUID.randomUUID().toString())
+        assertTrue(drafts.saveCurrent(side))
+        val reopened = load()
+        assertEquals(listOf("s"), reopened.waitingSessions("office"))
+        reopened.finishQuestion(side, accepted = true)
+        assertTrue(reopened.waitingSessions("office").isEmpty())
+    }
+
+    @Test
+    fun aPendingSideQuestionStaysSeparateAfterRestart() = runBlocking {
+        val drafts = load()
+        val side = DraftKey("office", SIDE_CHAT_PREFIX + "s")
+        val id = java.util.UUID.randomUUID().toString()
+        drafts.beginQuestion(side, Draft("Why?"), id)
+        drafts[side] = Draft("Next?")
+        assertTrue(drafts.saveCurrent(side))
+        val reopened = load()
+        assertEquals(id, reopened.questionId(side))
+        assertEquals("Next?", reopened[side].text)
+        reopened.finishQuestion(side, accepted = false)
+        assertEquals("Why?\nNext?", reopened[side].text)
+    }
+
+    @Test
     fun switchingOfflineCannotReviveASavedIssueOnReconnect() = runTest {
         val drafts = load()
         val home = DraftKey("home", null)

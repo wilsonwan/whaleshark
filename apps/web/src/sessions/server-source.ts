@@ -43,6 +43,7 @@ import {
   queueActionRevisionsFeature,
   changedVariablesFeature,
   replaceSideChatFeature,
+  sideChatKeysFeature,
   replaceVariableFeature,
   conversationSearchFeature,
   projectRemovalCountFeature,
@@ -1500,7 +1501,8 @@ export function createServerSource(
     const outcome = await ask(method, params, timeoutMs === undefined ? undefined : { timeoutMs });
     return outcome.outcome === "result"
       ? ok(value(outcome.result))
-      : (method === "sessions.switchAgent" ||
+      : (method === "sessions.continueCli" ||
+            method === "sessions.switchAgent" ||
             method === "sessions.suggestName" ||
             method === "usage.report" ||
             method === "usage.limits" ||
@@ -2219,18 +2221,27 @@ export function createServerSource(
       call("sessions.undoGoBack", { session, ...files }, ({ lost }) => lost),
     copySession: (session, item) =>
       call("sessions.copy", { session, item }, (made) => made.session),
-    openSideChat: (session, replace) =>
+    openSideChat: (session, replace, check) =>
       replace && !announces(replaceSideChatFeature)
         ? Promise.resolve(failed("Update the server to replace a side chat."))
         : call(
             "sideChats.open",
-            replace ? { session, fresh: true, replace } : { session },
+            replace
+              ? { session, fresh: true, replace }
+              : { session, ...(check && announces(sideChatKeysFeature) && { check }) },
             ({ chat }) => chat,
           ),
-    askSideChat: (chat, text, quotes) =>
+    sideChatReceived: (session, key) =>
+      call("sideChats.received", { session, key }, ({ accepted }) => accepted),
+    askSideChat: (chat, text, quotes, key) =>
       call(
         "sideChats.send",
-        { chat, text, ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }) },
+        {
+          chat,
+          text,
+          ...(key && announces(sideChatKeysFeature) && { key }),
+          ...(quotes && hasFeature(status, quotePlacesFeature) && { quotes }),
+        },
         done,
       ),
     stopSideChat: (chat) => call("sideChats.stop", { chat }, done),
@@ -2450,6 +2461,9 @@ export function createServerSource(
     listRepositories: (params) =>
       call("forge.repositories", { forge: "github", ...params }, (result) => result, 60_000),
     projectRepositories: () => call("projects.repositories", {}, ({ projects }) => projects),
+    listCli: () => call("sessions.cli", {}, (r) => r, 40000),
+    continueCli: (id, confirmed) =>
+      call("sessions.continueCli", { id, confirmed }, (r) => r.session, 40000),
     projectPlaces: () => call("projects.places", {}, (result) => result),
     readRepository: ({ owner, name }) =>
       call(

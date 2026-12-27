@@ -74,10 +74,10 @@ function nonzero(values: Figures | Totals) {
 }
 
 export class ClaudeCodeUsage {
-  #previous: UsageSoFar;
+  #previous: UsageSoFar | null;
 
-  constructor(previous?: UsageSoFar) {
-    this.#previous = previous ?? { cost: "0", models: [] };
+  constructor(previous: UsageSoFar | null = { cost: "0", models: [] }) {
+    this.#previous = previous;
   }
 
   result(
@@ -91,7 +91,7 @@ export class ClaudeCodeUsage {
     if (!total.success || !models || typeof models !== "object" || Array.isArray(models))
       return sink.drop("invalid Claude Code usage");
     const current: UsageSoFar = { cost: total.data, models: [] };
-    const previous = new Map(this.#previous.models.map((row) => [row.key, row]));
+    const previous = new Map(this.#previous?.models.map((row) => [row.key, row]));
     const parts: Part[] = [];
     let empty = current.cost === "0";
     for (const [model, row] of Object.entries(models)) {
@@ -110,14 +110,14 @@ export class ClaudeCodeUsage {
       const key = hash("sha256", model);
       current.models.push({ key, ...value });
       if (nonzero(value)) empty = false;
-      const delta = difference(value, previous.get(key));
+      const delta = difference(value, this.#previous ? previous.get(key) : value);
       if ((value.reasoning ?? 0) > value.output || (delta.reasoning ?? 0) > delta.output)
         return sink.drop("invalid Claude Code thinking count");
       if (nonzero(delta)) parts.push({ model, ...delta });
     }
     if (empty) return;
     const now = units(current.cost);
-    const before = units(this.#previous.cost);
+    const before = this.#previous ? units(this.#previous.cost) : now;
     const cost = now < before ? micros(now) : micros(now) - micros(before);
     const totalsOnly = !parts.length && !cost;
     if (!parts.length)

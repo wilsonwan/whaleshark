@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
+import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
 import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.ClientConnection
@@ -24,6 +25,7 @@ import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_VIDEO
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
@@ -111,6 +113,7 @@ import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
+import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SKILLS
 import io.github.wilsonwan.whaleshark.protocol.SPEECH_RECOMMENDATION
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
@@ -210,6 +213,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         START_ANEW,
         COMPUTER_USE,
         AGENT_UPDATES,
+        CUSTOM_ACP,
         ARCHIVE_AFTER_MERGE,
         RESET_ID,
         Guests.FEATURE,
@@ -225,6 +229,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SIDE_CHATS,
         QUICK_REPLIES,
         REPLACE_SIDE_CHAT,
+        SIDE_CHAT_KEYS,
         FILE_NAMES,
         FILE_VIEWS,
         MEDIA,
@@ -253,6 +258,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         NEW_FOLDER,
         "review-requests",
         "pull-chains",
+        "forge-check-run",
         "forge-since-look",
         "forge-comment-kind",
         "forge-start-remote",
@@ -286,6 +292,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DEVICE_INPUT,
         DEVICE_USE,
         AGENT_DESKTOPS,
+        DESKTOP_PASTE,
         DESKTOP_VIDEO,
         BUILDS,
         BUILD_FILES,

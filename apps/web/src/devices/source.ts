@@ -27,7 +27,9 @@ export interface ShownScreen {
   reply: Promise<Outcome<unknown>>;
   answer(answer: DeviceAnswer): void;
   act(input: DeviceInput | DesktopInput): void;
-  control(action: "take" | "copy"): Promise<Outcome<{ text?: string | undefined }>>;
+  control(
+    action: "take" | "copy" | { paste: string },
+  ): Promise<Outcome<{ text?: string | undefined }>>;
   close(): void;
 }
 
@@ -148,7 +150,13 @@ export function createDeviceServerSource(server: DesktopServer): DeviceSource {
         return {
           reply: call("devices.attach", { device, transfer, quality }),
           answer: (answer) => server.sendData?.(transfer, encodeDeviceAnswer(answer), connection),
-          control: (action) => call("devices.control", { transfer, action }),
+          control: (action) =>
+            call(
+              "devices.control",
+              typeof action === "string"
+                ? { transfer, action }
+                : { transfer, action: "paste", text: action.paste },
+            ),
           act: (input) =>
             server.sendData?.(
               transfer,

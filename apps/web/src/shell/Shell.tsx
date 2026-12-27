@@ -102,7 +102,7 @@ import { GettingStarted } from "../start";
 import { HelpDialogs, HelpMenu } from "../help/HelpMenu";
 import { Bots } from "./Bots";
 import { SessionView } from "./SessionView";
-import { JoinedNotice, MetNotice, useSavedSetting } from "../saved-settings";
+import { JoinedNotice, MetNotice, UnsavedNotice, useSavedSetting } from "../saved-settings";
 import { SortFilterButton } from "../sidebar-filter";
 import { SidebarNavigation } from "./SidebarNavigation";
 import { ToolsPane } from "./ToolsPane";
@@ -782,6 +782,7 @@ export function Shell({
           </SourceProvider>
         )}
         <AwayBar className="sheet mb-2 bg-sheet" drags={desktop} />
+        <UnsavedNotice />
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"

@@ -41,6 +41,7 @@ const [
   import("node:path"),
 ]);
 
+const listedSession = join(process.env.XDG_DATA_HOME ?? homedir(), "listed-session");
 const sessionsFolder = join(process.env.HOME ?? homedir(), ".acp-stand-in");
 const safeId = (id: string) => /^stand-in-session-[1-9]\d*$/u.test(id);
 
@@ -680,14 +681,42 @@ async function replay(sessionId: string): Promise<void> {
     ])
       await notify(sessionId, update);
   for (let turn = 1; turn <= turns; turn++) {
-    const chunk = (kind: string, text: string) =>
+    const chunk = (kind: string, text: string, messageId?: string) =>
       write({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId, update: { sessionUpdate: kind, content: { type: "text", text } } },
+        params: {
+          sessionId,
+          update: { sessionUpdate: kind, messageId, content: { type: "text", text } },
+        },
       });
-    await chunk("user_message_chunk", `Earlier message ${turn}`);
-    await chunk("agent_message_chunk", `Earlier reply ${turn}`);
+    if (existsSync(listedSession)) {
+      await chunk("user_message_chunk", "Earlier ", "user" + turn);
+      await chunk(
+        "user_message_chunk",
+        `message ${turn}` + "x".repeat(40000) + " end",
+        "user" + turn,
+      );
+      const toolCallId = "edit" + turn;
+      await notify(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        kind: "edit",
+        title: "Edit",
+        status: "in_progress",
+      });
+      await chunk("agent_message_chunk", "Earlier ");
+      await chunk("agent_message_chunk", `reply ${turn}`);
+      await notify(sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        content: [{ type: "diff", path: "chart.txt", oldText: "low", newText: "high" }],
+      });
+    } else {
+      await chunk("user_message_chunk", `Earlier message ${turn}`);
+      await chunk("agent_message_chunk", `Earlier reply ${turn}`);
+    }
   }
 }
 
@@ -948,7 +977,10 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           agy && capabilities.has("resume") && capabilities.has("close")
             ? { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {}, fork: {} }
             : {
-                ...(listing === "retained" || listing === "private" || listing === "cursor"
+                ...(existsSync(listedSession) ||
+                listing === "retained" ||
+                listing === "private" ||
+                listing === "cursor"
                   ? { list: {} }
                   : {}),
                 ...(!agy && capabilities.has("delete") && startScript !== "no-delete"
@@ -981,6 +1013,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
       agentInfo: { name: "stand-in", version },
     });
   } else if (method === "session/list") {
+    const file = listedSession;
+    if (existsSync(file))
+      return respond(id, { sessions: [JSON.parse(readFileSync(file, "utf8"))] });
     if (capabilities.has("added-session")) {
       const marker = join(homedir(), "listed");
       if (!params?.cursor)
@@ -1131,7 +1166,10 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         ...trustPermission(sessionId, process.cwd()),
         _meta: { requestId: id },
       });
-    if (method === "session/load") await replay(sessionId);
+    if (method === "session/load") {
+      if (existsSync(listedSession)) writeFileSync(join(homedir(), "loaded-session"), sessionId);
+      await replay(sessionId);
+    }
     if (grok) return opened(id, sessionId, params, false);
     await respond(id, modeState());
   } else if (method === "session/set_model" && process.env.STAND_IN_FIRST_MODEL === "legacy") {

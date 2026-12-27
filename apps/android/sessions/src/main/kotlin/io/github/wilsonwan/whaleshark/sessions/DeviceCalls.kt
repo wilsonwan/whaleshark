@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.listDevices
 import io.github.wilsonwan.whaleshark.protocol.listMoreVersions
 import io.github.wilsonwan.whaleshark.protocol.offerDeviceTools
 import io.github.wilsonwan.whaleshark.protocol.pairPhone
+import io.github.wilsonwan.whaleshark.protocol.pasteDesktop
 import io.github.wilsonwan.whaleshark.protocol.setEmulatorsAtOnce
 import io.github.wilsonwan.whaleshark.protocol.startDesktop
 import io.github.wilsonwan.whaleshark.protocol.startEmulator
@@ -43,6 +44,9 @@ internal constructor(
     /** The screen comes over [MachineLink.terminalOutput], in data frames of [transfer]. */
     suspend fun attach(source: Connected, id: String, transfer: Long, quality: DeviceQuality) =
         on(source, attachDevice(id, transfer, quality))
+
+    suspend fun paste(source: Connected, transfer: Long, text: String) =
+        client.call(pasteDesktop(transfer, text), writeOn = source)
 
     /** Lets the agent go on that waits because the person used the device. */
     suspend fun giveBack(source: Connected, id: String) = on(source, giveDeviceBack(id))

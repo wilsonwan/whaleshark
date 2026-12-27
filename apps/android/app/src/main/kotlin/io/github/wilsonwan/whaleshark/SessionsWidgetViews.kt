@@ -1,6 +1,5 @@
 package io.github.wilsonwan.whaleshark
 
-import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import io.github.wilsonwan.whaleshark.protocol.SessionState
@@ -17,24 +16,28 @@ private val WidgetSession.dot
             else -> ColorTokens.textMuted
         }
 
-internal fun WidgetSession.row(context: Context) =
-    RemoteViews(context.packageName, R.layout.widget_session).apply {
-        val name = noticeText(title)
-        val detail = if (away) "Not up to date" else noticeText(line ?: status, MOST_DETAIL)
-        tint(R.id.widget_dot, "setBackgroundTintList", dot)
-        setTextViewText(R.id.widget_name, name)
-        color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
-        setTextViewText(R.id.widget_detail, detail)
-        color(
-            R.id.widget_detail,
-            "setTextColor",
-            if (needsYou) ColorTokens.statusApprBadgeFg else ColorTokens.textMuted,
-        )
-        setContentDescription(
-            R.id.widget_row,
-            listOfNotNull(name, status.takeUnless { away }, detail).distinct().joinToString(", "),
-        )
-        setOnClickFillInIntent(R.id.widget_row, target.into(Intent()))
+internal fun WidgetSession.row(drawing: WidgetDrawing) =
+    with(drawing) {
+        RemoteViews(context.packageName, R.layout.widget_session).apply {
+            val name = noticeText(title)
+            val detail = if (away) "Not up to date" else noticeText(line ?: status, MOST_DETAIL)
+            tint(R.id.widget_dot, "setBackgroundTintList", dot)
+            setTextViewText(R.id.widget_name, name)
+            color(R.id.widget_name, "setTextColor", ColorTokens.textPrimary)
+            setTextViewText(R.id.widget_detail, detail)
+            color(
+                R.id.widget_detail,
+                "setTextColor",
+                if (needsYou) ColorTokens.statusApprBadgeFg else ColorTokens.textMuted,
+            )
+            setContentDescription(
+                R.id.widget_row,
+                listOfNotNull(name, status.takeUnless { away }, detail)
+                    .distinct()
+                    .joinToString(", "),
+            )
+            setOnClickFillInIntent(R.id.widget_row, target.into(Intent()))
+        }
     }
 
 /** The sessions widget [id]: how many need the person, the two ways to start, and the rows. */
@@ -87,7 +90,7 @@ internal fun WidgetDrawing.sessions(
     val rows = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
     for ((index, session) in shown.rows.withIndex()) rows.addItem(
         index.toLong(),
-        session.row(context),
+        session.row(this),
     )
     views.setRemoteAdapter(R.id.widget_list, rows.build())
     return views

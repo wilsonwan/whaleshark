@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.text.format.DateFormat
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.time.ZoneId
 import kotlinx.coroutines.test.*
@@ -426,6 +427,39 @@ class SessionChangesTest : ShellFixture() {
         settle()
         tag("comment-field").performTextInput(" better")
         tag("comment-field").assert(hasText("Name it better"))
+    }
+
+    @Test
+    fun retryingCommentsAfterALostReplyDoesNotQueueAnotherCopy() = runTest {
+        val fake = oneFile()
+        fake.features += MESSAGE_KEYS
+        fake.setQueue("s1", emptyList())
+        fake.restart()
+        repeat(3) { settle() }
+        openFiles()
+        write("Line 2, added: return a;", "Name it")
+        write("Line 1, removed: return 0;", "Why?")
+        val reply = fake.hold("sessions.send")
+        tap("comments-send")
+        repeat(3) { settle() }
+        fake.drop()
+        repeat(3) { settle() }
+        reply.complete(Unit)
+        fake.connect()
+        repeat(3) { settle() }
+        tap("comment-1")
+        settle()
+        tap("comment-remove")
+        settle()
+        tap("comment-undo")
+        repeat(3) { settle() }
+        tap("comments-send")
+        repeat(3) { settle() }
+        val sends = fake.params("sessions.send")
+        assertEquals(2, sends.size)
+        assertEquals(sends.first().getValue("text"), sends.last().getValue("text"))
+        assertTrue(fake.waiting("s1").isEmpty())
+        awaitTag("conversation")
     }
 
     @Test

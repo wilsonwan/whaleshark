@@ -720,8 +720,14 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
     question. Replacement succeeds only if `replace` matches the current chat's id. Use the
     chat's id in place of the session's in `fetchTimeline` and `subscribeTimeline`.
   */
-  openSideChat: (session: string, replace?: string) => Promise<Outcome<SideChat>>;
-  askSideChat: (chat: string, text: string, quotes?: QuoteLink[]) => Promise<Outcome<void>>;
+  openSideChat: (session: string, replace?: string, check?: string) => Promise<Outcome<SideChat>>;
+  sideChatReceived: (session: string, key: string) => Promise<Outcome<boolean>>;
+  askSideChat: (
+    chat: string,
+    text: string,
+    quotes?: QuoteLink[],
+    key?: string,
+  ) => Promise<Outcome<void>>;
   stopSideChat: (chat: string) => Promise<Outcome<void>>;
   deleteSideChat: (chat: string) => Promise<Outcome<void>>;
   /** Brings a deleted one back, in the place of a newer one of its session. */
@@ -778,6 +784,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<Result<"forge.repositories">>>;
   /** The projects that are clones of a repository on GitHub. */
   projectRepositories: (...args: T) => Promise<Outcome<readonly ProjectRepository[]>>;
+  listCli: (...args: T) => Promise<Outcome<Result<"sessions.cli">>>;
+  continueCli: (...args: [...T, id: string, confirmed?: boolean]) => Promise<Outcome<string>>;
   /** The folders of the computer where projects may come from. */
   projectPlaces: (...args: T) => Promise<Outcome<Result<"projects.places">>>;
   /** One repository as GitHub shows it to the computer's account, also one of somebody else. */

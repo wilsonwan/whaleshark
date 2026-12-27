@@ -1,5 +1,6 @@
 export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
+export { commandSource } from "./current";
 export { agentRunning } from "./running";
 export { checkClone, type Clone, type CloneInput, unknownClone } from "./clones";
 export {
@@ -98,8 +99,8 @@ export {
   type Outcome,
 } from "./project-actions";
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
-export { connected, hasFeature, ready } from "./ready";
-export { newKey } from "./message-key";
+export { connected, connectedForCleanup, hasFeature, ready } from "./ready";
+export { newKey, ReviewReply } from "./message-key";
 export { sessionOn, connectionTo, type Reached } from "./across";
 export { ownerOf, ownSessions } from "./owner";
 export { openRuns, runOf, runState, type RunState } from "./runs";

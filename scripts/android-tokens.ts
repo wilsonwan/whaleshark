@@ -1,3 +1,4 @@
+import { kotlinPresets } from "./android-colours.ts";
 import { fileURLToPath } from "node:url";
 import { writeTokens } from "./android-tokens-convert.ts";
 
@@ -7,6 +8,7 @@ try {
   const skipped = writeTokens(
     fileURLToPath(new URL("../apps/web/src/theme/tokens.css", import.meta.url)),
     outPath,
+    kotlinPresets(),
   );
   console.log(`Skipped, as they are not a colour pair: ${skipped.join(", ")}`);
 } catch (error) {

@@ -7,6 +7,7 @@ describe("compatibility", () => {
       "custom-acp",
       "agent-desktops",
       "desktop-control",
+      "desktop-paste",
       "desktop-video",
       "dictation",
       "portForwardStreams",
@@ -43,6 +44,7 @@ describe("compatibility", () => {
       "forge-confirmation",
       "forge-issue-version",
       "github-revert",
+      "forge-check-run",
       "forge-since-look",
       "saved-settings",
       "kept-filters",
@@ -101,6 +103,7 @@ describe("compatibility", () => {
       "side-chats",
       "quick-replies",
       "replace-side-chat",
+      "side-chat-keys",
       "terminal-read",
       "devices",
       "device-input",
@@ -147,6 +150,7 @@ describe("compatibility", () => {
       "agent-updates",
       "archive-after-merge",
       "reset-id",
+      "cli-conversations",
     ]);
   });
 

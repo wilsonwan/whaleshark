@@ -28,6 +28,7 @@ import { jsonBytes, maxContentBytes } from "./item-size.ts";
 import { acpPlan } from "./plan.ts";
 
 export interface AcpMappingSink {
+  replayingHistory?: boolean;
   clean: TextCleaner;
   report(event: AdapterEvent): void;
   /** The reason holds none of the agent's text. */
@@ -502,7 +503,7 @@ export class AcpMapping {
         !ended &&
         tool.kind === "other" &&
         detailedKinds.has(stored.call.kind);
-      if (!waiting) this.#showTool(id, stored, tool, room);
+      if (!waiting || this.#sink.replayingHistory) this.#showTool(id, stored, tool, room);
     }
     this.#kept = others + stored.size;
     if (ended) {

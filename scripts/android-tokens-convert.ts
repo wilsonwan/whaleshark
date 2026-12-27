@@ -91,9 +91,9 @@ function lowerCamel(cssName: string): string {
 }
 
 /** Writes the Kotlin file, creating its folder, and returns the names of the tokens it skipped. */
-export function writeTokens(cssPath: string, outPath: string): string[] {
+export function writeTokens(cssPath: string, outPath: string, presets = ""): string[] {
   const { kotlin, skipped } = convertTokens(readBounded(cssPath, cssLimit).toString());
   mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, kotlin);
+  writeFileSync(outPath, kotlin + presets);
   return skipped;
 }

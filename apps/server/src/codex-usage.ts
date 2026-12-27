@@ -82,28 +82,28 @@ function add(row: Counts, delta: Counts) {
 export class CodexUsage {
   #sink: Pick<AdapterOpenOptions, "drop" | "report">;
   #previous: Counts | undefined;
-  #copied: boolean;
+  #useLast: boolean;
   #changed = false;
   #unmeasured: string | null | undefined;
   #rows = new Map<string | null, Counts>();
 
   constructor(
     sink: Pick<AdapterOpenOptions, "drop" | "report">,
-    open?: Pick<AdapterOpenOptions, "reference" | "usageSoFar" | "copyOf">,
+    open?: Pick<AdapterOpenOptions, "reference" | "usageSoFar" | "copyOf" | "imported">,
   ) {
     this.#sink = sink;
-    this.#copied = open?.reference === undefined && open?.copyOf !== undefined;
+    this.#useLast = open?.reference === undefined ? !!open?.copyOf : !!open.imported;
     if (open?.reference !== undefined) this.#previous = baseline(open.usageSoFar);
-    else if (!this.#copied) this.#previous = zero;
+    else if (!open?.copyOf) this.#previous = zero;
   }
 
-  /** A copied thread's totals begin with those of its source: only `last` tells its first call apart. */
+  /** Without saved totals, only `last` separates the first call from earlier work. */
   record(value: unknown, model: string | null, last?: unknown) {
     model = modelIdSchema.safeParse(model).data ?? null;
     if (this.#unmeasured !== undefined && this.#unmeasured !== model) model = null;
     const next = codexCounts(value);
     if (!next) return this.#invalid(model, value !== undefined);
-    const first = this.#copied && !this.#previous ? codexCounts(last) : undefined;
+    const first = this.#useLast && !this.#previous ? codexCounts(last) : undefined;
     const prev = first ? difference(next, first) : this.#previous;
     if (prev) {
       const delta = difference(next, prev);

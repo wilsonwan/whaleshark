@@ -611,11 +611,13 @@ class PicturesTest : ShellFixture() {
                 imageRead(page = bytes.size / 3 + 1)
                 images["a"] = bytes
             }
-        val both = List(2) { async { store.read(picture("a")) } }
+        val both = List(2) { async { store.read(picture("a").copy(name = "Name $it")) } }
         for (read in both) assertArrayEquals(bytes, (read.await() as PictureRead.Ready).file.data)
         assertEquals(3, fake.asked().size)
         store.read(picture("a"))
         assertEquals(3, fake.asked().size)
+        store.read(picture("a").copy(stamp = store.stamp()))
+        assertEquals(6, fake.asked().size)
     }
 
     @Test

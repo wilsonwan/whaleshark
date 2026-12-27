@@ -175,6 +175,9 @@ brings the folder to a computer that does not have it yet.
 4. If Whaleshark asks **Trust this folder?**, press **Trust** only if you know where the folder
    comes from. A trusted folder may run its own agent settings and tools, and tell agents what to do.
 
+Already started in a terminal? On **New session**, choose the computer and press
+[**Continue from the command line**](working-in-a-session.md#continue-from-the-command-line).
+
 To use another agent or change what it may do, press the name of the agent and model.
 
 Next: [Working in a session](working-in-a-session.md).

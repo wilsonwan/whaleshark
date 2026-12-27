@@ -31,7 +31,7 @@ const desktop: Device = {
   session: "s1",
   state: "ready",
 };
-const features = ["devices", "agent-desktops", "desktop-control"];
+const features = ["devices", "agent-desktops", "desktop-control", "desktop-paste"];
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 beforeEach(() => {
   localStorage.clear();
@@ -224,11 +224,25 @@ test("only plain unhandled F8 leaves the desktop keyboard", async () => {
 
 test("clipboard text crosses only on request, hiding detaches and showing returns to watch", async () => {
   const at = await watching();
-  await at.take();
-  await navigator.clipboard.writeText("مرحبا");
+  const field = await at.take();
+  const text = "one\ttwo\nthree";
+  await navigator.clipboard.writeText(text);
   await at.user.click(button("Paste text on desktop"));
+  await waitFor(() => expect(at.fake.waiting()).toContain("devices.control"));
+  expect(at.requests("devices.control")[0]?.params).toEqual({
+    transfer: at.transfer,
+    action: "paste",
+    text,
+  });
+  expect(screen.queryByText("Pasted on the desktop")).toBeNull();
+  expect(document.activeElement === field).toBe(true);
+  await at.user.keyboard("{Enter}");
+  expect(at.sent()).toEqual(
+    [true, false].map((down) => ({ type: "keysym", keysym: 0xff0d, down })),
+  );
+  expect(at.requests("devices.control")).toHaveLength(1);
+  await at.answer({});
   await screen.findByText("Pasted on the desktop");
-  expect(at.sent()).toEqual([{ type: "text", text: "مرحبا" }]);
   await at.user.click(button("Copy text from desktop clipboard"));
   expect(at.requests("devices.control")[0]?.params).toEqual({
     transfer: at.transfer,
@@ -439,10 +453,11 @@ test("a refused takeover stays in watch and a clipboard failure leaves control a
   });
   screen.getByText("Another window controls this desktop.");
   expect(screen.queryByRole("textbox", { name: /F8/ })).toBeNull();
-  await at.take();
+  const field = await at.take();
   vi.spyOn(navigator.clipboard, "readText").mockRejectedValue(new Error());
   await at.user.click(button("Paste text on desktop"));
   await screen.findByText(/Check clipboard permissions/);
+  expect(document.activeElement === field).toBe(true);
   expect(at.sent()).toEqual([]);
   await at.user.click(button("Give back"));
 });
@@ -501,4 +516,166 @@ test("a repeated key whose modifier changed releases the old symbol first", asyn
   expect(at.sent()).toEqual(
     [65, 97].flatMap((keysym) => [true, false].map((down) => ({ type: "keysym", keysym, down }))),
   );
+});
+
+test("a paste into the desktop keyboard reports a refused paste", async () => {
+  const at = await watching();
+  await at.take();
+  await at.user.paste("plain");
+  expect(at.sent()).toEqual([]);
+  await waitFor(() => expect(at.fake.waiting()).toContain("devices.control"));
+  expect(at.requests("devices.control")[0]?.params).toEqual({
+    transfer: at.transfer,
+    action: "paste",
+    text: "plain",
+  });
+  await act(async () => {
+    at.fake.replyTo("devices.control", {
+      outcome: "error",
+      code: "failed",
+      message: "Could not paste on the desktop.",
+    });
+    await flush();
+  });
+  screen.getByText("Could not paste on the desktop.");
+});
+
+test("an older server never gets a multiline paste as keystrokes", async () => {
+  const at = await watching(["devices", "agent-desktops", "desktop-control"]);
+  await at.take();
+  await navigator.clipboard.writeText("one\ntwo");
+  await at.user.click(button("Paste text on desktop"));
+  expect(at.sent()).toEqual([]);
+  await screen.findByText("Update the server to paste on the desktop.");
+});
+
+test.each([
+  ["Control", "ctrlKey", 0xffe3],
+  ["Meta", "metaKey", 0xffeb],
+] as const)(
+  "the browser handles %s+V after the desktop releases the modifier",
+  async (key, flag, keysym) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(key === "Meta" ? "MacIntel" : "Linux");
+    const at = await watching();
+    const field = await at.take();
+    fireEvent.keyDown(field, { key, [flag]: true });
+    expect(fireEvent.keyDown(field, { key: "v", code: "KeyV", [flag]: true })).toBe(true);
+    expect(at.sent()).toEqual([true, false].map((down) => ({ type: "keysym", keysym, down })));
+    await at.user.paste("local");
+    fireEvent.keyUp(field, { key: "v", code: "KeyV" });
+    fireEvent.keyUp(field, { key });
+    expect(at.sent()).toHaveLength(2);
+    expect(at.requests("devices.control").map((r) => r.params)).toEqual([
+      { transfer: at.transfer, action: "paste", text: "local" },
+    ]);
+    await at.answer({});
+  },
+);
+
+test("Control held through paste applies to the next shortcut", async () => {
+  const at = await watching();
+  const field = await at.take();
+  const ctrl = { key: "Control", code: "ControlRight", location: 2 };
+  fireEvent.keyDown(field, { ...ctrl, ctrlKey: true });
+  fireEvent.keyDown(field, { key: "v", code: "KeyV", ctrlKey: true });
+  await at.user.paste("local");
+  fireEvent.keyUp(field, { key: "v", code: "KeyV", ctrlKey: true });
+  fireEvent.keyDown(field, { key: "z", code: "KeyZ", ctrlKey: true });
+  fireEvent.keyUp(field, { key: "z", code: "KeyZ", ctrlKey: true });
+  fireEvent.keyUp(field, ctrl);
+  expect(at.sent()).toEqual([
+    { type: "keysym", keysym: 0xffe4, down: true },
+    { type: "keysym", keysym: 0xffe4, down: false },
+    { type: "keysym", keysym: 0xffe4, down: true },
+    { type: "keysym", keysym: 122, down: true },
+    { type: "keysym", keysym: 122, down: false },
+    { type: "keysym", keysym: 0xffe4, down: false },
+  ]);
+  await at.answer({});
+});
+
+test("a non-Latin paste shortcut reaches the browser", async () => {
+  const at = await watching();
+  const field = await at.take();
+  expect(fireEvent.keyDown(field, { key: "м", code: "KeyV", ctrlKey: true })).toBe(true);
+  expect(at.sent()).toEqual([]);
+});
+
+test("Enter during a pending clipboard read follows the paste request", async () => {
+  const at = await watching();
+  await at.take();
+  const read = deferred<string>();
+  const clipboard = vi.spyOn(navigator.clipboard, "readText").mockReturnValue(read.promise);
+  await at.user.click(button("Paste text on desktop"));
+  await at.user.keyboard("{Enter}");
+  expect(clipboard).toHaveBeenCalledOnce();
+  expect(at.sent()).toEqual([]);
+  const beforeInput: unknown[] = [];
+  at.fake.sendData.mockImplementationOnce(() => {
+    beforeInput.push(...at.requests("devices.control").map((request) => request.params));
+  });
+  await act(async () => read.resolve("local"));
+  expect(beforeInput).toEqual([{ transfer: at.transfer, action: "paste", text: "local" }]);
+  expect(at.sent()).toEqual(
+    [true, false].map((down) => ({ type: "keysym", keysym: 0xff0d, down })),
+  );
+  await at.answer({});
+});
+
+test.each(["pointer", "scroll"])("Control applies to %s after paste", async (type) => {
+  const at = await watching();
+  const field = await at.take();
+  fireEvent.keyDown(field, { key: "Control", ctrlKey: true });
+  fireEvent.keyDown(field, { key: "v", code: "KeyV", ctrlKey: true });
+  await at.user.paste("local");
+  fireEvent.keyUp(field, { key: "v", code: "KeyV", ctrlKey: true });
+  at.fake.sendData.mockClear();
+  at.canvas.getBoundingClientRect = () => new DOMRect(0, 0, 640, 400);
+  if (type === "pointer")
+    fireEvent.pointerDown(at.canvas, { buttons: 1, pointerId: 1, ctrlKey: true });
+  else fireEvent.wheel(at.canvas, { deltaY: 100, ctrlKey: true });
+  fireEvent.keyUp(field, { key: "Control" });
+  expect(at.sent()).toMatchObject([
+    { type: "keysym", keysym: 0xffe3, down: true },
+    { type },
+    { type: "keysym", keysym: 0xffe3, down: false },
+  ]);
+  await at.answer({});
+});
+
+test("Ctrl+V remains a remote shortcut on Mac", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const at = await watching();
+  const field = await at.take();
+  fireEvent.keyDown(field, { key: "Control", ctrlKey: true });
+  expect(fireEvent.keyDown(field, { key: "v", code: "KeyV", ctrlKey: true })).toBe(false);
+  fireEvent.keyUp(field, { key: "v", code: "KeyV", ctrlKey: true });
+  fireEvent.keyUp(field, { key: "Control" });
+  expect(at.sent()).toEqual([
+    { type: "keysym", keysym: 0xffe3, down: true },
+    { type: "keysym", keysym: 118, down: true },
+    { type: "keysym", keysym: 118, down: false },
+    { type: "keysym", keysym: 0xffe3, down: false },
+  ]);
+});
+
+test("a second paste focuses the desktop before the first read finishes", async () => {
+  const at = await watching();
+  const field = await at.take();
+  const read = deferred<string>();
+  const clipboard = vi
+    .spyOn(navigator.clipboard, "readText")
+    .mockResolvedValue("second")
+    .mockReturnValueOnce(read.promise);
+  await at.user.click(button("Paste text on desktop"));
+  await at.user.click(button("Paste text on desktop"));
+  expect(document.activeElement === field).toBe(true);
+  await at.user.keyboard("{Enter}");
+  await act(async () => read.resolve("first"));
+  expect(clipboard).toHaveBeenCalledTimes(2);
+  expect(at.sent()).toEqual(
+    [true, false].map((down) => ({ type: "keysym", keysym: 0xff0d, down })),
+  );
+  await at.answer({});
+  await at.answer({});
 });

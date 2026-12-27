@@ -34,6 +34,8 @@ export async function openCopy(
   const granted = tools.grant(id);
   const same = session.agent === agent;
   try {
+    const copyOf = reference === undefined ? conversationOf(session) : undefined;
+    const usageSoFar = reference ? record.usageSoFar : options.usage.soFar(session.id);
     const opened = await adapter.open({
       sessionId: id,
       openingSignal,
@@ -44,8 +46,9 @@ export async function openCopy(
       ...(same && session.fast && { fast: true }),
       trusted,
       reference,
-      ...(reference === undefined && { copyOf: conversationOf(session) }),
-      usageSoFar: reference ? record.usageSoFar : options.usage.soFar(session.id),
+      ...(copyOf && { copyOf }),
+      usageSoFar,
+      imported: !!copyOf && !usageSoFar && options.usage.imported(session.agent, copyOf.reference),
       onlyTools: true,
       tools:
         tools === options.emptyTools

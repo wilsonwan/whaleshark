@@ -1,3 +1,7 @@
+import { messageKeysFeature } from "@whaleshark/protocol";
+import type { Delivery, SessionSource } from "./data";
+import { hasFeature } from "./ready";
+
 /** Browsers offer `randomUUID` only on a page from HTTPS or this computer. */
 export function newKey(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -6,4 +10,36 @@ export function newKey(): string {
   bytes[8] = (bytes[8]! & 0x3f) | 0x80;
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+}
+
+export class ReviewReply {
+  #pending?: { content: string; key: string };
+
+  async send(
+    source: SessionSource,
+    session: string,
+    text: string,
+    delivery: Delivery,
+    pictures?: string[],
+    content = text,
+  ) {
+    const connection = source.getConnection();
+    if (connection.source !== "server" || !hasFeature(connection, messageKeysFeature)) {
+      this.#pending = undefined;
+      return pictures
+        ? source.send(session, text, delivery, pictures)
+        : source.send(session, text, delivery);
+    }
+    if (this.#pending?.content !== content) this.#pending = { content, key: newKey() };
+    const outcome = await source.send(
+      session,
+      text,
+      delivery,
+      pictures,
+      undefined,
+      this.#pending.key,
+    );
+    if (outcome.ok) this.#pending = undefined;
+    return outcome;
+  }
 }

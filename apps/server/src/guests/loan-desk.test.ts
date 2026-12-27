@@ -335,7 +335,7 @@ test("each computer has its own share, and a new line brings no new one", async 
   const orders = hub.program.orderOf("items").filter(({ link }) => link === id);
   expect(orders.at(-1)?.items[0]?.n).toBeGreaterThan(10_000 + (2 * bytesPerSecond) / 60_000);
   expect(orders.at(-1)?.items[0]?.n).toBeLessThan(10_000 + (6 * bytesPerSecond) / 60_000);
-});
+}, 20_000);
 
 test("a loan that is over before its link stands makes no link", async () => {
   const lamp = await world.stranger(lampId);

@@ -698,6 +698,7 @@ class SessionExamplesTest {
                 else setupInput(p.str("run"), p.str("text"), "raw" in p)
             "agents.setupStop" -> setupStop(p.str("run"))
             "agents.setupRuns" -> setupRuns()
+            "agents.acp" -> acpRegistry()
             "agents.setupProviders" ->
                 if (p.str("action") == "list") setupProviders(p.str("agent")) else null
             "sessions.commands" -> listCommands(session())
@@ -718,6 +719,9 @@ class SessionExamplesTest {
                     p.num("transfer"),
                     DeviceQuality.valueOf(p.str("quality").uppercase()),
                 )
+            "devices.control" ->
+                if (p.str("action") == "paste") pasteDesktop(p.num("transfer"), p.str("text"))
+                else null
             "devices.detach" -> detachDevice(p.num("transfer"))
             "devices.giveBack" -> giveDeviceBack(p.str("device"))
             "devices.openBuild" -> openBuild(p.str("build"), p["device"]?.jsonPrimitive?.content)
@@ -889,6 +893,7 @@ class SessionExamplesTest {
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
             "sessions.markUnread" -> markUnread(session())
             "sideChats.open" -> SideChats.open(session(), p["replace"]?.jsonPrimitive?.content)
+            "sideChats.received" -> SideChats.received(session(), p.str("key"))
             "sideChats.send" -> SideChats.send(p.str("chat"), p.str("text"))
             "sideChats.stop" -> SideChats.stop(p.str("chat"))
             "sideChats.delete" -> SideChats.delete(p.str("chat"))
@@ -1214,6 +1219,7 @@ class SessionExamplesTest {
                 "agents.list",
                 "agents.setupStart",
                 "agents.setupRuns",
+                "agents.acp",
                 "agents.setupProviders",
                 "agents.setupInput",
                 "agents.setupStop",
@@ -1277,6 +1283,7 @@ class SessionExamplesTest {
                 "sessions.stopSubagent",
                 "sessions.stopBackground",
                 "sideChats.open",
+                "sideChats.received",
                 "sideChats.send",
                 "sideChats.stop",
                 "sideChats.delete",
@@ -1333,6 +1340,7 @@ class SessionExamplesTest {
                 "devices.list",
                 "devices.unwatch",
                 "devices.attach",
+                "devices.control",
                 "devices.detach",
                 "devices.giveBack",
                 "devices.openBuild",
@@ -1366,6 +1374,7 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is AcpResult -> compareFields(raw, result)
                     is PrivateFiles -> compareFields(raw["folder"], result)
                     is DeleteResult ->
                         assertEquals(raw["keptPath"]?.jsonPrimitive?.content, result.keptPath)
@@ -1388,7 +1397,8 @@ class SessionExamplesTest {
                     is Boolean ->
                         assertEquals(
                             raw[
-                                if (method == SessionMethods.projectMissing) "missing"
+                                if (name == "sideChats.received") "accepted"
+                                else if (method == SessionMethods.projectMissing) "missing"
                                 else "holds"],
                             JsonPrimitive(result),
                         )

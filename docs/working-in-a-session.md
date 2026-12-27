@@ -7,6 +7,19 @@ When the work moves on, choose **Suggest a new name** beside **Rename** in the s
 The usual writer names the session from the latest messages in one small request, and **Undo**
 puts the old name back.
 
+## Continue from the command line
+
+In the web or desktop app, choose the computer on **New session**, then press **Continue from the
+command line**. You can also find it in the command palette. Search by title, tool or folder, or
+show only conversations in the selected folder.
+
+Choose a conversation to open it in its original folder. Whaleshark adds the folder if needed.
+If the conversation is still open in a terminal, close it there first so both windows do not write
+to it.
+
+For a long conversation, a line tells you where earlier messages were left out. Your next message
+continues the original conversation. To open it again, look in **Sessions**.
+
 ## Ask
 
 Press **New session**, choose a folder, write what you want, and press **Send**. Say what the result
@@ -62,6 +75,8 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
 - Press **Voice conversation**, at the end of an empty message box, to talk and hear the answers. In a
   new session, the first thing you say starts it. In **Settings**, then **Read aloud**, choose what
   reads: a model on a computer, a cloud service, or this device's voice.
+- If a question fails to load, Whaleshark tries again. If it still cannot load the question,
+  you hear “Answer on screen.”
 - If the connection drops while you send a spoken message, the conversation ends. When you
   reconnect, Whaleshark checks or retries the message. If the server refuses it, your words
   go back in the message box.
@@ -132,6 +147,8 @@ words, hold them and press **Side chat**.
 
 - It can read the files and changes in the folder of the session, and change nothing. It leaves files
   that look like keys alone.
+- If the connection drops as you send, the app checks whether the question arrived when it reconnects.
+  If it did not arrive, it goes back in the box ahead of anything you typed since.
 - It stays when you close it. **New side chat** and **Delete side chat** are in its menu.
 - It uses the model of the session, and its cost counts in **Usage**. In a long conversation, the first
   answer of Codex and Pi costs more. The side chat says so before you ask.
@@ -284,6 +301,8 @@ If you do not like a change, comment on its line:
    To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
 
 Comments that wait stay on that device, also after you close the app. Any key in them is hidden there.
+If the connection drops while you send, retry in the same review. With a server that supports
+retries, the agent gets unchanged comments once.
 The desktop remembers whether long lines wrap.
 
 ## Find a file, or words in one
@@ -388,6 +407,9 @@ You can also ask for one. The desktop app and the phone app both show the cards.
    it can take pictures. After reconnecting, Whaleshark waits to check this. If the check fails, your
    notes stay open. Press **Send my notes** to try again. If nothing should change, press **Take it**.
 
+If the connection drops while you send, try again in the same review. With a server that supports
+retries, the agent gets your reply once. Changing your notes sends a new message.
+
 A video shows the screen of an Android device, or the page in the browser that you share, while the
 agent uses it, for at most 3 minutes. What the
 agent says about it is below the picture. The button at the end of the line of time reads it aloud with
@@ -490,6 +512,11 @@ which move less smoothly and use more data.
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
 When you use the mouse, touch the screen or type, the agent waits. Give control back to let it
 continue right away, or leave the controls alone for 30 seconds.
+
+After **Take over**, press **Paste text on desktop** or use Ctrl+V (Cmd+V on Mac) with the
+desktop keyboard focused. On the phone, paste from your keyboard.
+Tabs and line breaks travel with the text. The program you paste into decides how to handle them.
+If the desktop cannot paste, you see a message.
 
 Closing the view lets programs keep running. After 30 minutes without anyone watching or using
 the desktop, it closes. Stopping it, archiving or deleting the session, or stopping the server

@@ -7,6 +7,7 @@ import {
   errorCode,
   maxConnectionDeviceViews,
   maxDevices,
+  type ParsedParams,
   type Device,
   type DeviceEnding,
   type DeviceInput,
@@ -370,15 +371,27 @@ export class Devices {
     return [...this.#views].find((view) => view.device === device && view.desktop?.controls);
   }
 
-  control(transfers: Transfers, transfer: number, action: "take" | "copy") {
+  async control(
+    transfers: Transfers,
+    params: ParsedParams<"devices.control">,
+    requiresControl: boolean,
+  ) {
+    const { transfer, action } = params;
     const view = [...this.#views].find(
       (v) => v.client?.transfers === transfers && v.client.transfer === transfer,
     );
     if (!view?.desktop)
       throw new MethodError(errorCode.notFound, "This desktop is no longer shown.");
-    if (action === "copy") {
-      if (!view.desktop.controls) throw new MethodError(errorCode.failed, "Take over first.");
-      return { text: view.desktop.clipboard };
+    if (action !== "take") {
+      if (!view.desktop.controls && requiresControl)
+        throw new MethodError(errorCode.failed, "Take over first.");
+      if (!view.desktop.controls && this.#controller(view.device))
+        throw new MethodError(errorCode.failed, "Another window controls this desktop.");
+      if (params.action !== "paste") return { text: view.desktop.clipboard };
+      this.uses.touched(view.device);
+      if (!(await view.desktop.paste(params.text)))
+        throw new MethodError(errorCode.failed, "Could not paste on the desktop.");
+      return {};
     }
     if (!view.desktop.controls && this.#controller(view.device))
       throw new MethodError(errorCode.conflict, "Another window controls this desktop.");

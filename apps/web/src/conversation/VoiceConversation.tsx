@@ -258,6 +258,14 @@ export function follow(
   let closed = false;
   let turns = 0;
   let before: number | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const readRequest = async (open: string, retries: number) => {
+    const outcome = await source.requestDetails(id, open);
+    if (closed || request !== open) return;
+    if (outcome.ok) conversation.requestOpened(outcome.value);
+    else if (retries > 0) retry = setTimeout(() => void readRequest(open, retries - 1), 1000);
+    else conversation.requestOpened({ id: open, kind: "unavailable" });
+  };
   const check = () => {
     const session = find();
     if (!session || session.archivedAt !== null) return conversation.end("The session is gone.");
@@ -279,17 +287,16 @@ export function follow(
     running = now;
     const open = session.state === "needs-you" ? session.request.id : null;
     if (open === request) return;
+    clearTimeout(retry);
     if (request) conversation.requestClosed(request);
     request = open;
-    if (open)
-      void source.requestDetails(id, open).then((outcome) => {
-        if (!closed && request === open && outcome.ok) conversation.requestOpened(outcome.value);
-      });
+    if (open) void readRequest(open, 2);
   };
   const stop = source.subscribe(check);
   check();
   return () => {
     closed = true;
+    clearTimeout(retry);
     stop();
   };
 }

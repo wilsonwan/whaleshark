@@ -2186,6 +2186,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     listFolder: (params) => Promise.resolve(folders.list(params)),
     findGitFolders: (place) => Promise.resolve(folders.repositories(Date.now(), place)),
     ...mockRepositories(options.repositories, () => clones.getClones().clones),
+    listCli: async () => ok({ missing: false, conversations: [] }),
+    continueCli: async () => failed("This conversation is no longer available."),
     projectPlaces: () =>
       Promise.resolve(
         folders.places(Date.now(), state.settings?.projectsFolder ?? newProjectsFolder),

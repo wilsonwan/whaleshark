@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, maxImagePageBytes } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
 import { GivenSecrets } from "../given-secrets.ts";
 import { PointStore } from "../going-back/store.ts";
@@ -118,12 +118,36 @@ test("a proof is a card with its advice, and its pictures stay as they were show
     },
   ]);
   h.files.set("a.png", picture(7));
-  expect(h.proofs.picture(h.session, id, "before")).toEqual(picture());
-  expect(h.proofs.picture(h.session, id, "after")).toEqual(picture(50));
-  expect(h.proofs.picture(h.session, id, "picture")).toBeUndefined();
+  expect((await h.proofs.picture(h.session, id, "before"))?.bytes).toEqual(picture());
+  expect((await h.proofs.picture(h.session, id, "after"))?.bytes).toEqual(picture(50));
+  expect(await h.proofs.picture(h.session, id, "picture")).toBeUndefined();
   const folder = join(h.folder, h.session, id);
   expect(statSync(folder).mode & 0o777).toBe(0o700);
   expect(statSync(join(folder, "before")).mode & 0o777).toBe(0o600);
+});
+
+test("a proof reads one page at a time and keeps its version across pages", async () => {
+  const h = await open();
+  const bytes = picture(maxImagePageBytes);
+  bytes.fill(42, maxImagePageBytes);
+  h.files.set("large.png", bytes);
+  const id = await h.shown({ picture: "large.png" });
+  const first = await h.proofs.picture(h.session, id, "picture");
+  expect(first?.bytes.length).toBe(maxImagePageBytes);
+  expect(first?.bytes.buffer.byteLength).toBe(maxImagePageBytes);
+  expect(first?.next).toBe(maxImagePageBytes);
+  const after = { version: first!.version, offset: maxImagePageBytes };
+  const last = await h.proofs.picture(h.session, id, "picture", after);
+  expect(last).toEqual({
+    version: first!.version,
+    mediaType: "image/png",
+    size: bytes.length,
+    bytes: bytes.subarray(maxImagePageBytes),
+    next: null,
+  });
+  await expect(
+    h.proofs.picture(h.session, id, "picture", { ...after, version: "other" }),
+  ).rejects.toMatchObject({ code: errorCode.changed });
 });
 
 test("a recording becomes the video of a proof, which is read in parts", async () => {
@@ -144,7 +168,7 @@ test("a recording becomes the video of a proof, which is read in parts", async (
   expect(await read(8, 4)).toBe("89");
   await expect(read(10, 1)).rejects.toMatchObject({ code: errorCode.invalidParams });
   await expect(read(0, 4, await h.started())).rejects.toMatchObject({ code: errorCode.notFound });
-  expect(h.proofs.picture(h.session, card!.id, "picture")).toEqual(picture());
+  expect((await h.proofs.picture(h.session, card!.id, "picture"))?.bytes).toEqual(picture());
   expect(statSync(join(h.folder, h.session, card!.id, "video")).mode & 0o777).toBe(0o600);
   expect(h.recordings.take(h.session, id)).toBeUndefined();
 });
@@ -185,8 +209,8 @@ test("a proof shows exactly one thing, and nothing stays of one that fails", asy
 test("no other session has the pictures, and an item id is no path", async () => {
   const h = await open();
   const id = await h.shown({ picture: "a.png" });
-  expect(h.proofs.picture(await h.started(), id, "picture")).toBeUndefined();
-  expect(h.proofs.picture(h.session, `../${h.session}/${id}`, "picture")).toBeUndefined();
+  expect(await h.proofs.picture(await h.started(), id, "picture")).toBeUndefined();
+  expect(await h.proofs.picture(h.session, `../${h.session}/${id}`, "picture")).toBeUndefined();
 });
 
 test("the oldest proofs go when there is no room, and one that is too large is refused", async () => {
@@ -200,7 +224,7 @@ test("the oldest proofs go when there is no room, and one that is too large is r
     [second, "ready"],
     [third, "ready"],
   ]);
-  expect(h.proofs.picture(h.session, first, "picture")).toBeUndefined();
+  expect(await h.proofs.picture(h.session, first, "picture")).toBeUndefined();
   h.files.set("big.png", picture(length * 2));
   expect(await h.show({ ...about, picture: "big.png" })).toEqual({
     error: "storage_full: There is no room for this proof.",
@@ -230,7 +254,7 @@ test("undo marks a proof gone when another session needed the space", async () =
   const points = new PointStore(h.db);
   const card = h.cards()[0]!;
   points.leave(h.session, card.seq);
-  expect(h.proofs.picture(h.session, first, "picture")).toBeUndefined();
+  expect(await h.proofs.picture(h.session, first, "picture")).toBeUndefined();
   await h.shown({ picture: "a.png" }, await h.started());
   points.comeBack(h.session, card.seq, h.sessions);
   expect(h.cards()).toMatchObject([{ id: first, state: "gone" }]);
@@ -271,11 +295,11 @@ test.skipIf(process.getuid?.() === 0)(
       expect(h.failed).toEqual([]);
       expect(existsSync(left)).toBe(false);
       expect(h.logs).toContainEqual(expect.stringMatching(/proofs.*EACCES/));
-      expect(h.proofs.picture(h.session, other, "picture")).toEqual(picture(300));
+      expect((await h.proofs.picture(h.session, other, "picture"))?.bytes).toEqual(picture(300));
     } finally {
       chmodSync(folder, 0o700);
     }
-    expect(h.proofs.picture(h.session, id, "picture")).toEqual(picture());
+    expect((await h.proofs.picture(h.session, id, "picture"))?.bytes).toEqual(picture());
     h.clock.advance(hour);
     expect(h.cards().map(({ state }) => state)).toEqual(["gone", "gone"]);
   },
@@ -305,8 +329,8 @@ test("an older copy keeps the picture its parent discarded", async () => {
   points.forgetLeft(parent);
   h.proofs.start();
   onTestFinished(() => h.proofs.stop());
-  expect(h.proofs.picture(session, photo, "picture")).toEqual(picture());
-  expect(h.proofs.picture(parent, photo, "picture")).toBeUndefined();
+  expect((await h.proofs.picture(session, photo, "picture"))?.bytes).toEqual(picture());
+  expect(await h.proofs.picture(parent, photo, "picture")).toBeUndefined();
 });
 
 test("a copy without links cannot exceed the proof allowance", async () => {
@@ -315,7 +339,7 @@ test("a copy without links cannot exceed the proof allowance", async () => {
   refuseLink();
   expect(() => finishAndCopy(h)).toThrow(expect.objectContaining({ code: errorCode.storageFull }));
   expect(h.kept()).toEqual([photo]);
-  expect(h.proofs.picture(h.session, photo, "picture")).toEqual(picture());
+  expect((await h.proofs.picture(h.session, photo, "picture"))?.bytes).toEqual(picture());
 });
 
 test("making room keeps an archived copy of a picture still in use", async () => {
@@ -327,9 +351,9 @@ test("making room keeps an archived copy of a picture still in use", async () =>
   const older = await h.shown({ picture: "a.png" }, other);
   utimesSync(join(h.folder, other, older, "picture"), 1, 1);
   await h.shown({ picture: "a.png" }, other);
-  expect(h.proofs.picture(other, older, "picture")).toBeUndefined();
-  expect(h.proofs.picture(h.session, photo, "picture")).toEqual(picture());
-  expect(h.proofs.picture(copy, photo, "picture")).toEqual(picture());
+  expect(await h.proofs.picture(other, older, "picture")).toBeUndefined();
+  expect((await h.proofs.picture(h.session, photo, "picture"))?.bytes).toEqual(picture());
+  expect((await h.proofs.picture(copy, photo, "picture"))?.bytes).toEqual(picture());
 });
 
 test.each([
@@ -351,7 +375,7 @@ test.each([
   const points = new PointStore(h.db);
   const at = h.cards(session)[0]!.seq;
   if (!when.startsWith("older"))
-    expect(h.proofs.picture(session, photo, "picture")).toEqual(picture());
+    expect((await h.proofs.picture(session, photo, "picture"))?.bytes).toEqual(picture());
   if (when.startsWith("older")) {
     rmSync(join(h.folder, session), { recursive: true, force: true });
     if (when === "older while back") points.leave(session, at);
@@ -364,16 +388,16 @@ test.each([
   }
   h.proofs.start();
   onTestFinished(() => h.proofs.stop());
-  expect(h.proofs.picture(h.session, photo, "picture")).toEqual(picture());
+  expect((await h.proofs.picture(h.session, photo, "picture"))?.bytes).toEqual(picture());
   if (!when.endsWith("while back"))
-    expect(h.proofs.picture(session, photo, "picture")).toEqual(picture());
+    expect((await h.proofs.picture(session, photo, "picture"))?.bytes).toEqual(picture());
   h.proofs.removeSessions([h.session]);
   if (!when.endsWith("while back")) points.leave(session, at);
   points.comeBack(session, at, h.sessions);
-  expect(h.proofs.picture(session, photo, "picture")).toEqual(picture());
-  expect(h.proofs.picture(session, pair, "before")).toEqual(picture());
-  expect(h.proofs.picture(session, pair, "after")).toEqual(picture(50));
-  expect(h.proofs.picture(session, film, "picture")).toEqual(picture());
+  expect((await h.proofs.picture(session, photo, "picture"))?.bytes).toEqual(picture());
+  expect((await h.proofs.picture(session, pair, "before"))?.bytes).toEqual(picture());
+  expect((await h.proofs.picture(session, pair, "after"))?.bytes).toEqual(picture(50));
+  expect((await h.proofs.picture(session, film, "picture"))?.bytes).toEqual(picture());
   expect(Buffer.from(await h.proofs.readVideo(session, film, 0, 4))).toEqual(video);
 });
 

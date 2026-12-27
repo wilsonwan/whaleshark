@@ -169,6 +169,7 @@ describe("the modules only tests use", () => {
     { fileName: "host-main.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "desktop-program.js", type: "chunk", isEntry: true, moduleIds: [] },
     { fileName: "search-program.js", type: "chunk", isEntry: true, moduleIds: [] },
+    { fileName: "claude-cli-program.js", type: "chunk", isEntry: true, moduleIds: [] },
   ];
 
   test("the build fails when an output holds one", () => {

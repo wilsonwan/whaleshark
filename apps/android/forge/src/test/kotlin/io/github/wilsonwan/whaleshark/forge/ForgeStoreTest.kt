@@ -978,6 +978,32 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun rerunningACheckKeepsThePullRequestOnTheReadAndWrite() = runTest {
+        with(Fixture(this)) {
+            fake.features += "forge-check-run"
+            val run = script.example("run")
+            script.enqueue(
+                "run",
+                run.patch {
+                    put(
+                        "run",
+                        getRun(run).patch {
+                            put("canRerun", true)
+                            put("result", "failed")
+                        },
+                    )
+                },
+            )
+            open(ForgeTab.PULLS, "42")
+            store.foreground { true }
+            store.check(view.selection.pull!!.checks.single(), CheckFollow.RERUN)
+            flush()
+            assertEquals(JsonPrimitive(42), calls("run").first()["pullRequest"])
+            assertEquals(JsonPrimitive(42), calls("rerunRun").single()["pullRequest"])
+        }
+    }
+
+    @Test
     fun checkUsesExactPairAndKeepsMissingJob() = runTest {
         with(Fixture(this)) {
             open(ForgeTab.PULLS, "42")
@@ -3502,6 +3528,17 @@ class ForgeStoreTest {
                 assertNull(view.form)
                 return@with
             }
+            assertEquals(JsonPrimitive(true), calls("choices").last()["reviewers"])
+            store.cancelForm()
+            detail(false)
+            val refresh = fake.hold("forge.choices")
+            store.refresh()
+            flush()
+            store.begin(ForgeOperation.ASK, view)
+            flush()
+            refresh.complete(Unit)
+            flush()
+            assertEquals(2, calls("choices").size)
             assertEquals(JsonPrimitive(true), calls("choices").last()["reviewers"])
             val form = view.form!!
             store.update(form, form.copy(reviewers = listOf("sky", "example/web")))

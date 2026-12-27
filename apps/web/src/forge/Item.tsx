@@ -1,4 +1,4 @@
-import { rememberIssue, ok, agoText, useSourceState } from "../sessions";
+import { rememberIssue, ok, agoText, useSourceState, type Outcome } from "../sessions";
 import { Writes } from "./Writes";
 import { confirmSeen, isConfirmedSeen, rememberSeen } from "./seen";
 import { createdNotices } from "./work";
@@ -23,7 +23,7 @@ import { useListBeside } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
 import { reuseAnswersMs } from "./all-reads";
 import { registerActions, repositoryKey, sameItem, showListOf, type ForgeView } from "./navigation";
-import { ForgeContext, useForge, useRead } from "./reads";
+import { ForgeContext, ForgeListContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
 import { IconButton } from "../ui/IconButton";
 import { ArrowLeft, Plus } from "lucide-react";
@@ -50,7 +50,26 @@ interface Read {
   repository: string;
 }
 
+let pendingPreview:
+  | {
+      view: ForgeView;
+      request: Promise<Outcome<Read["source"]>>;
+      refresh: boolean;
+    }
+  | undefined;
 let previewed: (Read & { view: ForgeView; at: number }) | undefined;
+
+export function refreshDetails(items: readonly ForgeView[]) {
+  previewed = undefined;
+  if (pendingPreview) pendingPreview.refresh = true;
+  const remaining = [...items];
+  return (item: ForgeView) => {
+    const index = remaining.findIndex((each) => sameItem(each, item));
+    if (index < 0) return false;
+    remaining.splice(index, 1);
+    return true;
+  };
+}
 
 /** What was read of an item while it stood beside the list, for its page once it is opened. */
 function takePreviewed(view: ForgeView) {
@@ -86,10 +105,12 @@ export function Item({
       return { source, row, repository, revision: 1, verify: verifyItem(forge, source) };
     },
   );
-  const readAt = useRef(0);
+  const savePreview = useEffectEvent((read: Read) => {
+    previewed = { ...read, view, at: Date.now() };
+  });
   useEffect(() => {
-    if (access.preview && detail) previewed = { ...detail, view, at: readAt.current };
-  }, [access.preview, detail, view]);
+    if (access.preview && detail) savePreview(detail);
+  }, [access.preview, detail]);
   const expectedRepository = useRef(view.repository);
   const [job, selectJob] = useState(view.job);
   const [mismatch, setMismatch] = useState(false);
@@ -152,15 +173,31 @@ export function Item({
   }, [detail, remember]);
   function read(refresh = false) {
     if (load.pending()) return;
-    const options = refresh ? { refresh: true } : {};
     const pull = view.tab === "pullRequests";
+    function request(force: boolean) {
+      const options = force ? { refresh: true } : {};
+      return view.tab === "runs"
+        ? forge.run({ run: view.item!, ...options })
+        : pull
+          ? forge.pullRequest({ number, ...options })
+          : forge.issue({ number, ...options });
+    }
     load.read<Reply<"issue" | "pullRequest" | "run">>(
-      () =>
-        view.tab === "runs"
-          ? forge.run({ run: view.item!, ...options })
-          : pull
-            ? forge.pullRequest({ number, ...options })
-            : forge.issue({ number, ...options }),
+      async (_, active) => {
+        const pending =
+          !scoped && !access.preview && pendingPreview && sameItem(pendingPreview.view, view)
+            ? pendingPreview
+            : { view, request: request(refresh), refresh: false };
+        if (access.preview) pendingPreview = pending;
+        let result = await pending.request;
+        while (pending.refresh && active()) {
+          pending.refresh = false;
+          pending.request = request(true);
+          result = await pending.request;
+        }
+        if (pendingPreview === pending) pendingPreview = undefined;
+        return result;
+      },
       (result) => {
         const next =
           "run" in result ? result.run : "issue" in result ? result.issue : result.pullRequest;
@@ -183,7 +220,6 @@ export function Item({
           return;
         }
         expectedRepository.current = repository;
-        readAt.current = Date.now();
         setMismatch(false);
         setDetail({
           source: result,
@@ -216,12 +252,15 @@ export function Item({
   const url = githubAddress(row?.url);
   const startable = row && !("jobs" in row);
   const issue = row && "stateReason" in row;
+  const list = useContext(ForgeListContext);
+  const previewRefresh = access.preview ? list?.takeRefresh : undefined;
   const loadItem = useEffectEvent(() => {
-    if (!detail) read();
+    const refresh = !scoped && list?.takeRefresh?.(view);
+    if (refresh || !detail) read(refresh);
   });
   useLayoutEffect(() => {
     loadItem();
-  }, []);
+  }, [previewRefresh]);
   useLayoutEffect(() =>
     scoped
       ? undefined

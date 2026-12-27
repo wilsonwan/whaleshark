@@ -3035,6 +3035,8 @@ const agentsModels = {
   ],
 };
 
+const cliList = { params: [{}], result: [{ missing: false, conversations: [] }] };
+const cliTake = { params: [{ id: sessionId }], result: [{ session: sessionId }] };
 const sessionsStart = {
   params: [
     { project: apiId, agent: "fake" },
@@ -3351,6 +3353,10 @@ const sideChatExamples = {
       { session: sessionId, fresh: true as const, replace: sideChat.id },
     ],
     result: sideChats.map((chat) => ({ chat })),
+  },
+  "sideChats.received": {
+    params: [{ session: sessionId, key: "80bc97bd-fa23-4e55-a004-42237331e603" }],
+    result: [{ accepted: true }, { accepted: false }],
   },
   "sideChats.send": {
     params: [{ chat: sideChat.id, text: "Which file holds the limits?" }],
@@ -6182,6 +6188,7 @@ const deviceExamples = {
     params: [
       { transfer: 1, action: "take" },
       { transfer: 1, action: "copy" },
+      { transfer: 1, action: "paste", text: "one\ttwo\nthree" },
     ],
     result: [{}, { text: "Hello" }],
   },
@@ -7238,6 +7245,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("agents.setupStop", 6920, setupStop.params),
     ...requests("agents.setupRuns", 6930, setupRuns.params),
     ...requests("agents.list", 250, agentsList.params),
+    ...requests("sessions.cli", 19800, cliList.params),
+    ...requests("sessions.continueCli", 19801, cliTake.params),
     ...requests("sessions.start", 260, sessionsStart.params),
     ...requests("sessions.send", 270, sessionsSend.params),
     ...requests("sessions.stop", 280, sessionsStop.params),
@@ -7267,6 +7276,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.get", 1070, sessionsGet.params),
     ...requests("sessions.search", 8300, sessionsSearch.params),
     ...requests("sideChats.open", 8400, sideChatExamples["sideChats.open"].params),
+    ...requests("sideChats.received", 8405, sideChatExamples["sideChats.received"].params),
     ...requests("sideChats.send", 8410, sideChatExamples["sideChats.send"].params),
     ...requests("sideChats.stop", 8420, ofSideChat),
     ...requests("sideChats.delete", 8430, ofSideChat),
@@ -7463,6 +7473,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(6920, setupStop.result),
     ...replies(6930, setupRuns.result),
     ...replies(250, agentsList.result),
+    ...replies(19800, cliList.result),
+    ...replies(19801, cliTake.result),
     ...replies(260, sessionsStart.result),
     ...replies(270, sessionsSend.result),
     ...replies(280, sessionsStop.result),
@@ -8575,6 +8587,8 @@ export const methodExamples: Record<
   "agents.setupRuns": setupRuns,
   "agents.list": agentsList,
   "agents.models": agentsModels,
+  "sessions.cli": cliList,
+  "sessions.continueCli": cliTake,
   "sessions.start": sessionsStart,
   "sessions.send": sessionsSend,
   "sessions.stop": sessionsStop,

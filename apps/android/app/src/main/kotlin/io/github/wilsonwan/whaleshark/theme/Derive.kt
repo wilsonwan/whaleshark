@@ -1,0 +1,136 @@
+package io.github.wilsonwan.whaleshark.theme
+
+import androidx.compose.ui.graphics.Color
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+private val linear =
+    DoubleArray(256) {
+        val c = it / 255.0
+        if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    }
+
+private fun Int.level() =
+    0.2126 * linear[this shr 16] +
+        0.7152 * linear[(this shr 8) and 255] +
+        0.0722 * linear[this and 255]
+
+private fun Int.mix(to: Int, amount: Double): Int {
+    fun channel(shift: Int): Int {
+        val start = (this shr shift) and 255
+        val end = (to shr shift) and 255
+        return (start + (end - start) * amount).roundToInt() shl shift
+    }
+    return channel(16) or channel(8) or channel(0)
+}
+
+private inline fun Int.adjust(to: Int, passes: (Int) -> Boolean): Int {
+    if (passes(this)) return this
+    var low = 0.0
+    var high = 1.0
+    repeat(16) {
+        val mid = (low + high) / 2
+        if (passes(mix(to, mid))) high = mid else low = mid
+    }
+    return mix(to, high)
+}
+
+private fun Int.readable(to: Int, ground: Double, minimum: Double = 4.5) =
+    adjust(to) {
+        if (to == 0) (ground + 0.05) / (it.level() + 0.05) >= minimum
+        else (it.level() + 0.05) / (ground + 0.05) >= minimum
+    }
+
+private val foreground =
+    Regex(
+        "--(github-|ultracode-|syn-|status-(working|done|error|appr-badge-fg)|highlight-icon|diff-.*-fg)"
+    )
+private val chart = Regex("--(chart-|time-|usage-)")
+
+internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
+    with(ColorTokens) {
+        val dark = theme.dark
+        if (presets.first { it.dark == dark } === theme) return emptyMap()
+        val ink = if (dark) RGB_BITS else 0
+        val paper = if (dark) 0 else RGB_BITS
+        fun worst(values: List<Int>) =
+            if (dark) values.maxOf { it.level() } else values.minOf { it.level() }
+        fun combine(a: Double, b: Double) = if (dark) maxOf(a, b) else minOf(a, b)
+        val faintest =
+            worst(
+                listOf(statusApprBadgeFg, statusWorking, statusDone, statusError).map {
+                    ink.mix(it.rgb(dark), 0.25)
+                }
+            )
+        fun ground(value: Int) = value.readable(paper, faintest)
+        fun hover(value: Int) = ground(value.mix(ink, 0.07))
+        fun reserve(value: Int) = value.readable(paper, faintest, 4.5 * 1.2)
+        fun fill(value: Int) = ground(value.mix(ink, 0.045))
+        fun strong(value: Int) = ground(value.mix(ink, 0.09))
+        fun controlLimit(surface: Int, text: Int, sidebar: Int): Double {
+            val normal = fill(surface)
+            val controls =
+                if (dark)
+                    listOf(normal, strong(surface), normal.mix(text, 0.08), sidebar.mix(text, 0.08))
+                else listOf(normal, strong(surface), surface)
+            return worst(controls.map { it.mix(text, if (dark) 0.12 else 0.07) })
+        }
+        fun controlsReadable(surface: Int, text: Int, sidebar: Int): Boolean {
+            val level = controlLimit(surface, text, sidebar)
+            return if (dark) (text.level() + 0.05) / (level + 0.05) >= 4.5
+            else (level + 0.05) / (text.level() + 0.05) >= 4.5
+        }
+        val surface = reserve(theme.surface).adjust(paper) { controlsReadable(it, ink, paper) }
+        val background =
+            reserve(theme.background).adjust(paper) { controlsReadable(surface, ink, hover(it)) }
+        val sidebar = hover(background)
+        val fills =
+            mapOf(
+                bgWindow to background,
+                bgSheet to surface,
+                bgFloat to surface,
+                bgWindowHover to sidebar,
+                bgWindowChosen to ground(sidebar.readable(ink, sidebar.level(), 1.08)),
+                bgFill to fill(surface),
+                bgFillStrong to strong(surface),
+            )
+        val limit =
+            worst(
+                fills.values +
+                    listOf(diffAddBg, diffDelBg, diffHunkBg, statusApprBadgeBg).map { it.rgb(dark) }
+            )
+        val primary =
+            theme.text.readable(
+                ink,
+                combine(limit, worst(listOf(diffAddWord.rgb(dark), diffDelWord.rgb(dark)))),
+            )
+        val text = primary.adjust(ink) { controlsReadable(surface, it, sidebar) }
+        val link = theme.accent.readable(ink, limit)
+        fun tint(amount: Double) = surface.mix(link, amount).readable(paper, limit, 1.0)
+        val textLimit = combine(limit, controlLimit(surface, text, sidebar))
+        fun secondary(amount: Double) = text.mix(surface, amount).readable(ink, textLimit)
+        val muted = secondary(0.32)
+        val colors = fills.toMutableMap()
+        colors[accentSoft] = tint(0.1)
+        colors[userMsgBg] = tint(0.15)
+        colors[barTrack] = strong(surface)
+        colors[borderSubtle] = theme.border
+        colors[borderStrong] = theme.border.mix(ink, 0.15).readable(paper, muted.level(), 3.0)
+        colors[textPrimary] = text
+        colors[textMuted] = muted
+        colors[textSubtle] = secondary(0.44)
+        colors[accent] = link
+        colors[accentFg] = paper
+        colors[accentHover] = link.mix(ink, 0.16)
+        colors[accentBorder] = surface.mix(link, 0.36)
+        for (token in entries) {
+            val minimum =
+                when {
+                    foreground.matchesAt(token.cssName, 0) -> 4.5
+                    chart.matchesAt(token.cssName, 0) -> 3.0
+                    else -> continue
+                }
+            colors[token] = token.rgb(dark).readable(ink, limit, minimum)
+        }
+        colors.mapValues { it.value.color() }
+    }

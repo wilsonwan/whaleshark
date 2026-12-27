@@ -190,14 +190,15 @@ export function routed(
       }),
     stopBackground: (id, ...args) => entity(id, (s, key) => s.stopBackground(key, ...args)),
     listPorts: (id) => entity(id, (s, key) => s.listPorts(key)),
-    openSideChat: (id, replace) =>
+    openSideChat: (id, replace, check) =>
       entity(id, async (s, key, { translate }) => {
         const target = replace && splitId(replace);
         if (replace && (!target || translate.key(target.id) !== replace))
           return failed(missingMachine);
-        const chat = await s.openSideChat(key, target ? target.id : undefined);
+        const chat = await s.openSideChat(key, target ? target.id : undefined, check);
         return chat.ok ? ok(translate.sideChat(chat.value)) : chat;
       }),
+    sideChatReceived: (id, question) => entity(id, (s, key) => s.sideChatReceived(key, question)),
     askSideChat: (id, ...args) => entity(id, (s, key) => s.askSideChat(key, ...args)),
     stopSideChat: (id) => entity(id, (s, key) => s.stopSideChat(key)),
     deleteSideChat: (id) => entity(id, (s, key) => s.deleteSideChat(key)),
@@ -444,6 +445,12 @@ export function routed(
     followSharedSettings: (machine, names) =>
       call(machine, (source) => source.followSharedSettings(names)),
     setAgentSecret: (machine, ...args) => call(machine, (source) => source.setAgentSecret(...args)),
+    listCli: (machine) => call(machine, (s) => s.listCli()),
+    continueCli: (machine, id, confirmed) =>
+      call(machine, async (s, { translate }) => {
+        const result = await s.continueCli(id, confirmed);
+        return result.ok ? ok(translate.key(result.value)) : result;
+      }),
     projectPlaces: (machine) => call(machine, (source) => source.projectPlaces()),
     readRepository: (machine, repository) =>
       call(machine, (source) => source.readRepository(repository)),
@@ -529,6 +536,8 @@ export function bind(source: Explicit, machine: string): SessionSource {
     findGitFolders: (place) => source.findGitFolders(machine, place),
     listRepositories: (params) => source.listRepositories(machine, params),
     projectRepositories: () => source.projectRepositories(machine),
+    listCli: () => source.listCli(machine),
+    continueCli: (id, confirmed) => source.continueCli(machine, id, confirmed),
     projectPlaces: () => source.projectPlaces(machine),
     readRepository: (repository) => source.readRepository(machine, repository),
     addProject: (path) => source.addProject(machine, path),

@@ -4,7 +4,9 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.Delivery
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.WorktreeState
+import java.util.UUID
 
 /** How a message from outside the message box goes to the agent now. */
 internal sealed interface MessageWay {
@@ -33,5 +35,24 @@ internal fun MachineSessions.messageWay(session: String, what: String): MessageW
             )
         action == null -> MessageWay.Closed("The agent is busy. Send the $what when it is done.")
         else -> MessageWay.Open(connection, agent, action.delivery)
+    }
+}
+
+internal class ReviewReply<T> {
+    private var pending: Pair<T, String>? = null
+
+    fun key(connection: Connected, content: T): String? {
+        if (MESSAGE_KEYS !in connection.features) {
+            clear()
+            return null
+        }
+        pending?.let { (previous, key) -> if (previous == content) return key }
+        val key = UUID.randomUUID().toString()
+        pending = content to key
+        return key
+    }
+
+    fun clear() {
+        pending = null
     }
 }

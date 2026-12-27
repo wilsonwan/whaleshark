@@ -172,6 +172,7 @@ test("a card says what it is, and one press takes the work", async () => {
   expect(rows()).toEqual([]);
   await at.user.click(review().getByRole("button", { name: "Take it" }));
   const [sent] = at.requests("sessions.send");
+  expect(sent!.params).not.toHaveProperty("key");
   expect(sent!.params).toMatchObject({
     text: "I looked at “Pairing a phone” and take it as it is.",
   });
@@ -179,6 +180,41 @@ test("a card says what it is, and one press takes the work", async () => {
     at.fake.replyTo("sessions.send", result({ outcome: "started" }));
     await flush();
   });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test.each(["Take it", "Send my notes"])("%s delivers once across a lost reply", async (name) => {
+  const features = ["proofs", "image-read", "message-keys"];
+  const at = await start(item, features);
+  await at.open();
+  if (name === "Send my notes") {
+    await at.mark(50, 50);
+    await at.user.type(box(), "Bigger digits");
+  }
+  const delivered = new Set<string>();
+  async function send(connection: number) {
+    await at.user.click(review().getByRole("button", { name }));
+    await acceptPictures(at, undefined, connection);
+    await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
+    const { key } = at.requests("sessions.send")[0]!.params as { key?: string };
+    delivered.add(key ?? String(delivered.size));
+  }
+  await send(1);
+  await act(async () => {
+    at.fake.replyTo("sessions.send", { outcome: "failure", reason: "connection_lost" });
+    await flush();
+    at.fake.setState(connectedState(2, undefined, features));
+    await flush();
+    at.fake.subscribed(2, { epoch: "e", seq: 3, reset: false, entities: [] });
+    await flush();
+  });
+  await send(2);
+  await act(async () => {
+    at.fake.replyTo("sessions.send", result({}, 2));
+    await flush();
+  });
+  expect(delivered.size).toBe(1);
+  if (name === "Send my notes") expect(at.fake.upload).toHaveBeenCalledTimes(2);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
@@ -366,7 +402,7 @@ test("reopening during upload keeps the notes locked until delivery", async () =
 });
 
 test("all notes go out as one message, each with its picture, and stay when that fails", async () => {
-  const at = await start(comparison);
+  const at = await start(comparison, ["proofs", "image-read", "message-keys"]);
   await acceptPictures(at);
   await at.open();
   await at.mark(50, 50);
@@ -382,9 +418,9 @@ test("all notes go out as one message, each with its picture, and stay when that
   const send = async () => {
     await at.user.click(review().getByRole("button", { name: "Send my notes" }));
     await waitFor(() => expect(at.requests("sessions.send")).toHaveLength(1));
-    return at.requests("sessions.send")[0]!.params as { text: string };
+    return at.requests("sessions.send")[0]!.params as { text: string; key: string };
   };
-  const { text } = await send();
+  const { text, key } = await send();
   expect(at.requests("sessions.send")[0]!.params).toMatchObject({
     attachments: ["note-1", "note-2"],
   });
@@ -401,7 +437,11 @@ test("all notes go out as one message, each with its picture, and stay when that
   });
   expect((await review().findByRole("alert")).textContent).not.toBe("");
   expect(rows()).toHaveLength(2);
-  await send();
+  await at.user.click(review().getByRole("button", { name: "Note 2" }));
+  await at.user.type(box(), " before{Enter}");
+  const changed = await send();
+  expect(changed.key).toBeTruthy();
+  expect(changed.key).not.toBe(key);
   await act(async () => {
     at.fake.replyTo("sessions.send", result({ outcome: "started" }));
     await flush();

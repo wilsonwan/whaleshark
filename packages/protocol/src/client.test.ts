@@ -107,6 +107,7 @@ describe("client connection", () => {
           "forge-confirmation",
           "forge-issue-version",
           "github-revert",
+          "forge-check-run",
           "forge-since-look",
           "saved-settings",
           "kept-filters",
@@ -150,6 +151,7 @@ describe("client connection", () => {
           "side-chats",
           "quick-replies",
           "replace-side-chat",
+          "side-chat-keys",
           "queue-edits",
           "queue-revisions",
           "queue-action-revisions",
@@ -158,6 +160,7 @@ describe("client connection", () => {
           "queue-actions",
           "agent-desktops",
           "desktop-control",
+          "desktop-paste",
           "desktop-video",
           "devices",
           "device-input",
@@ -210,6 +213,7 @@ describe("client connection", () => {
           "custom-acp",
           "archive-after-merge",
           "reset-id",
+          "cli-conversations",
           ...(preview
             ? [
                 "portForwardStreams",

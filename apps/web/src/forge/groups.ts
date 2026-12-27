@@ -51,6 +51,7 @@ const found = (project: Project, page: Page): Found[] =>
 /** One reading of a list. With `refresh` nothing read before is used again. */
 export interface Round {
   refresh: boolean;
+  changed?: ReadonlySet<string>;
 }
 export const firstRound: Round = { refresh: false };
 
@@ -82,7 +83,7 @@ export function usePeople(
           tab === "pullRequests"
             ? readProjectPage(source, p, waitingForMe, {
                 wanted: () => alive,
-                refresh: round.refresh,
+                refresh: round.refresh || round.changed?.has(p.id),
               })
             : undefined,
           loginOn(source, p, round.refresh),
@@ -163,7 +164,7 @@ export function useAround(
     const read = (project: Project, filter: ListFilter) =>
       readProjectPage(source, project, filter, {
         wanted: () => alive,
-        refresh: round.refresh,
+        refresh: round.refresh || round.changed?.has(project.id),
       });
     void Promise.all(
       latest.current.map(async ({ project, total, more }) => {
@@ -201,7 +202,7 @@ export function useAround(
 /** The rows with one replaced by what its page read. Whether it is unread stays with the list. */
 export function withRead<T extends Row>(rows: readonly T[], { row }: ReadItem): T[] {
   return rows.map((old) =>
-    rowId(old) === rowId(row)
+    rowId(old) === rowId(row) && row.updatedAt >= old.updatedAt
       ? ({ ...row, ...("unread" in old && { unread: old.unread }) } as unknown as T)
       : old,
   );

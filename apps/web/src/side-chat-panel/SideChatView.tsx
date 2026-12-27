@@ -23,7 +23,7 @@ import {
   type Excerpt,
   useSendKey,
 } from "../composer";
-import { useSource, type Session } from "../sessions";
+import { newKey, useSource, type Session } from "../sessions";
 import { SideConversation } from "../timeline";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
@@ -42,10 +42,10 @@ const Quiet = ({ children }: { children: ReactNode }) => (
 export function SideChatView({ session }: { session: Session }) {
   const source = useSource();
   const sendKey = useSendKey();
-  const side = useSideChat(session.id);
-  const { chat, failure, replaced, online } = side;
   const { id, project } = session;
   const draft = useMemo(() => sideChatDraft(source, { id, project }), [source, id, project]);
+  const side = useSideChat(session.id, draft);
+  const { chat, failure, replaced, online } = side;
   const { text, excerpts, question } = useSyncExternalStore(draft.subscribe, draft.read);
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -76,16 +76,18 @@ export function SideChatView({ session }: { session: Session }) {
     if (Array.from(message).length > maxMessageLength)
       return side.refuse("This is too long for one message. Make it shorter.");
     if (draft.read().question) return;
-    draft.update({ text: "", excerpts: [], question: { text, excerpts } });
-    if (draft.savingFailed) side.refuse("Could not save the question on this device.");
-    else if (await side.ask(message, quoteLinks(excerpts)))
-      return draft.update({ question: undefined });
-    const since = draft.read();
-    draft.update({
-      question: undefined,
-      text: [text, since.text].filter(Boolean).join("\n"),
-      excerpts: joinExcerpts(excerpts, since.excerpts),
-    });
+    const key = side.keyed ? newKey() : undefined;
+    const pending = { text, excerpts, key };
+    draft.update({ text: "", excerpts: [], question: pending });
+    if (draft.savingFailed) {
+      side.refuse("Could not save the question on this device.");
+      draft.finishQuestion(false);
+      return;
+    }
+    const accepted = await side.ask(message, quoteLinks(excerpts), key);
+    const current = draft.read().question;
+    if (accepted !== undefined && (key ? current?.key === key : current === pending))
+      draft.finishQuestion(accepted);
   }
   const send = () => {
     if (!canSend) return;

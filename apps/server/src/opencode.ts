@@ -1,3 +1,5 @@
+import { realpath } from "node:fs/promises";
+import { openCodeCli } from "./cli-servers.ts";
 import { readOpenCodeLimits } from "./opencode-limits.ts";
 import { openCodeSkills } from "./skills/folders.ts";
 import { randomUUID } from "node:crypto";
@@ -150,6 +152,10 @@ export function openCodeAdapter({
     onlyTools: true,
     async readLimits(options) {
       return readOpenCodeLimits(locate(options.env), options);
+    },
+    async cli(check, reference) {
+      const program = locate(check.env);
+      return program ? openCodeCli(program, check, clock, reference) : [];
     },
     async listModels(options) {
       const program = locate(options.env);
@@ -634,7 +640,14 @@ export class OpenCodeSession {
       this.#open.drop("unexpected OpenCode reply for the session");
       throw new OpenCodeError("Whaleshark could not read OpenCode's session.");
     }
-    if (source !== undefined && (!fields(data.location) || data.location.directory !== folder))
+    const directory = fields(data.location) ? data.location.directory : undefined;
+    if (
+      source !== undefined &&
+      directory !== folder &&
+      (typeof directory !== "string" ||
+        !isAbsolute(directory) ||
+        (await realpath(directory).catch(() => undefined)) !== (await realpath(folder)))
+    )
       throw new OpenCodeError("OpenCode could not find the session in this folder.", 404);
     this.#id = data.id;
     if (reference === undefined) {

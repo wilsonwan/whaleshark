@@ -185,6 +185,17 @@ test("a question in a side chat links only to answers in that chat", async () =>
   expect(agent.last().turns.at(-1)?.endsWith(text)).toBe(true);
 });
 
+test("a copy without saved usage inherits the imported reference baseline", async () => {
+  const { agent, db, session, open } = setup();
+  const id = await session();
+  db.prepare("INSERT INTO cli_usage VALUES (?,?,?)").run(agent.adapter.id, "conversation-1", 1);
+  await open(id);
+  expect(agent.last().options).toMatchObject({
+    copyOf: { reference: "conversation-1" },
+    imported: true,
+  });
+});
+
 test("a side chat is a copy held to the reading tools, and the session never sees it", async () => {
   const { agent, ask, open, send, items, session, grants } = setup();
   const id = await session();
@@ -1084,4 +1095,65 @@ test("supporting quick replies alone leaves an ordinary steer unchanged", async 
   await tick();
   expect(work.steers[0]?.text).toBe("Keep this exact");
   expect(agent.last()).toBe(work);
+});
+
+test("a retry during and after the answer records one side question", async () => {
+  const { session, agent, ask, open, items } = setup();
+  const id = await session();
+  const { id: chat } = await open(id);
+  const key = crypto.randomUUID();
+  const question = { chat, text: "Why?", key };
+  await ask("sideChats.send", question);
+  await tick();
+  await ask("sideChats.send", question);
+  agent.report(says("Because."));
+  agent.report(done);
+  await tick();
+  await ask("sideChats.send", question);
+  expect(await ask("sideChats.open", { session: id, check: key })).toMatchObject({
+    chat: { accepted: true },
+  });
+  expect(await ask("sideChats.open", { session: id, check: crypto.randomUUID() })).toMatchObject({
+    chat: { accepted: false },
+  });
+  await ask("sideChats.send", { ...question, key: crypto.randomUUID() });
+  expect((await items(chat)).filter((item) => item.kind === "user")).toHaveLength(2);
+});
+
+test("a replaced side chat acknowledges only a question it already received", async () => {
+  const { session, agent, ask, open, items } = setup();
+  const id = await session();
+  const { id: chat } = await open(id);
+  const question = { chat, text: "Why?", key: crypto.randomUUID() };
+  await ask("sideChats.send", question);
+  await tick();
+  agent.report(done);
+  const replacement = await open(id, chat);
+  await expect(ask("sideChats.send", question)).resolves.toEqual({});
+  await expect(
+    ask("sideChats.send", { ...question, key: crypto.randomUUID() }),
+  ).rejects.toMatchObject({
+    code: "not_found",
+  });
+  expect((await items(chat)).filter((item) => item.kind === "user")).toHaveLength(1);
+  expect(await items(replacement.id)).toEqual([]);
+});
+
+test("checking a receipt leaves a deleted chat closed", async () => {
+  const { session, agent, ask, open, db } = setup();
+  const id = await session();
+  const { id: chat } = await open(id);
+  const key = crypto.randomUUID();
+  await ask("sideChats.send", { chat, key, text: "Why?" });
+  await tick();
+  agent.report(done);
+  await ask("sideChats.delete", { chat });
+  const before = agent.opened.length;
+  expect(await ask("sideChats.received", { session: id, key })).toEqual({ accepted: true });
+  expect(await ask("sideChats.received", { session: id, key: crypto.randomUUID() })).toEqual({
+    accepted: false,
+  });
+  await tick();
+  expect(agent.opened).toHaveLength(before);
+  expect(db.prepare("SELECT id FROM side_chats WHERE deleted_at IS NULL").get()).toBeUndefined();
 });

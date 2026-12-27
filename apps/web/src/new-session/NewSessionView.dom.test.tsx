@@ -1,8 +1,8 @@
 import type { Desktop } from "../desktop";
 import { hoverForTooltip } from "../test/tooltip";
 import { writeSavedSetting } from "../saved-settings";
-import { maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
-import { openAddProject, openSettings } from "../shell/overlays";
+import { errorCode, maxMessageLength, messageKeysFeature } from "@whaleshark/protocol";
+import { openAddProject, openCli, openSettings } from "../shell";
 import { act, renderHook, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -1152,3 +1152,113 @@ describe("choosing a worktree", () => {
     });
   });
 });
+
+test.each([true, false])(
+  "find a command line conversation and confirm before sharing it, existing folder: %s",
+  async (existing) => {
+    const { user, source } = start(
+      existing ? {} : { projects: [project("p1", "alpha", "/code/elsewhere")] },
+    );
+    const row = {
+      id: "c1",
+      agent: "codex",
+      name: "Codex",
+      folder: "/code/p1",
+      title: "Tide chart",
+      active: true,
+      updated: Date.now() - 120000,
+    };
+    vi.spyOn(source, "listCli").mockResolvedValue(
+      ok({
+        missing: true,
+        home: "/code",
+        conversations: [row, { ...row, id: "c2", active: false, title: "Map", folder: "/code/p2" }],
+      }),
+    );
+    const take = vi.spyOn(source, "continueCli").mockImplementation(async () => {
+      source.put({ sessions: [session("taken")] });
+      return ok("taken");
+    });
+    await user.click(await screen.findByText("Continue from the command line"));
+    const dialog = within(await screen.findByRole("dialog"));
+    await dialog.findByText("Map");
+    expect(dialog.getByText("~/p1")).toBeTruthy();
+    expect(dialog.getAllByText("2m")).toHaveLength(2);
+    await user.click(dialog.getByRole("checkbox"));
+    expect(dialog.queryByText("Map")).toBeNull();
+    await user.type(dialog.getByRole("searchbox"), "lake");
+    expect(dialog.queryByText("Tide chart")).toBeNull();
+    await user.clear(dialog.getByRole("searchbox"));
+    await user.click(dialog.getByRole("checkbox"));
+    take.mockResolvedValueOnce(failed("Recently active", errorCode.conflict));
+    await user.click(dialog.getByText("Map"));
+    await user.click(await dialog.findByText("Back"));
+    take.mockResolvedValueOnce(failed("This folder is gone.", errorCode.notFound));
+    await user.click(dialog.getByText("Map"));
+    await dialog.findByText("This folder is gone.");
+    expect(dialog.queryByText("Map")).toBeNull();
+    take.mockClear();
+    take.mockResolvedValueOnce(failed("Trust this folder.", errorCode.trustRequired));
+    const add = vi.spyOn(source, "addProject").mockResolvedValue(ok(project("p1")));
+    const trust = vi.spyOn(source, "setProjectTrust");
+    await user.click(dialog.getByText("Tide chart"));
+    expect(take).not.toHaveBeenCalled();
+    await user.click(dialog.getByText("Continue anyway"));
+    await user.click(await screen.findByRole("button", { name: "Trust" }));
+    if (existing) expect(add).not.toHaveBeenCalled();
+    else expect(add).toHaveBeenCalledWith("/code/p1");
+    expect(trust).toHaveBeenCalledWith("p1", "trusted");
+    expect(take).toHaveBeenCalledTimes(2);
+    expect(take).toHaveBeenCalledWith("c1", true);
+    await waitFor(() =>
+      expect(currentView(getHistory())).toMatchObject({ kind: "session", id: "taken" }),
+    );
+  },
+);
+
+test.each([true, false])(
+  "command line trust uses the connected computer, folder added: %s",
+  async (added) => {
+    const root = createMockSource({ projects: [], sessions: [] });
+    vi.spyOn(root, "getConnection").mockReturnValue({
+      source: "server",
+      live: false,
+      machine: "Desk",
+      tooOld: false,
+      state: { state: "not-running", socket: "", machine: "Desk", connectedBefore: true },
+    });
+    const remote = createMockSource({ projects: [], sessions: [] });
+    vi.spyOn(remote, "listCli").mockResolvedValue(
+      ok({
+        missing: false,
+        conversations: [
+          {
+            id: "c",
+            agent: "copilot",
+            name: "Copilot",
+            folder: "/code/p1",
+            title: "Tides",
+            active: true,
+            updated: 0,
+          },
+        ],
+      }),
+    );
+    vi.spyOn(remote, "continueCli").mockResolvedValue(
+      failed("Trust this folder.", errorCode.trustRequired),
+    );
+    vi.spyOn(remote, "addProject").mockResolvedValue(
+      added ? ok(project("p1")) : failed("Cannot add this folder."),
+    );
+    const { user } = renderApp({ source: root });
+    act(() => openCli(remote));
+    await user.click(await screen.findByText("Tides"));
+    await user.click(await screen.findByText("Continue anyway"));
+    if (!added) {
+      expect(await screen.findByText("Cannot add this folder.")).toBeTruthy();
+      return;
+    }
+    for (const name of ["Trust", "Don't trust"])
+      expect((await screen.findByRole("button", { name })).hasAttribute("disabled")).toBe(false);
+  },
+);

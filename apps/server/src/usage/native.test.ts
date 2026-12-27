@@ -12,6 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { expect, test, vi } from "vite-plus/test";
 import { usageReportResultSchema } from "@whaleshark/protocol";
+import { deleteSessionRecords } from "../project-records.ts";
 import { PointStore } from "../going-back/store.ts";
 import { SessionStore } from "../session-store.ts";
 import { memoryDatabase } from "../test-connection.ts";
@@ -143,7 +144,20 @@ test("machine history deduplicates requests and managed sessions, refreshes chan
     expect((await usageReport(history, query)).totals).toMatchObject({ input: 17, cacheRead: 0 });
     db.exec(`INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq,agent_reference) VALUES ('t','p','claudecode','Test','done',1,1,1,'outside');
  INSERT INTO usage(session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write) VALUES ('t','p','claudecode',1,${at},'m',7,2,0,0)`);
+    db.prepare("UPDATE sessions SET created=? WHERE id='t'").run(at + 1);
+    expect((await usageReport(history, query)).totals.input).toBe(10);
+    db.exec("SAVEPOINT retained");
+    history.takeOver("claudecode", "outside", at + 1);
+    store.setReference("t", undefined);
+    expect((await usageReport(history, query)).totals.input).toBe(24);
+    db.exec("ROLLBACK TO retained");
+    history.takeOver("claudecode", "outside", at + 1);
+    deleteSessionRecords(db, "t");
+    expect((await usageReport(history, query)).totals.input).toBe(24);
+    db.exec("ROLLBACK TO retained; RELEASE retained");
+    db.prepare("UPDATE sessions SET created=? WHERE id='t'").run(at);
     const managed = await usageReport(history, query);
+    expect(managed.totals.input).toBe(10);
     store.setReference("t", undefined);
     expect((await usageReport(history, query)).totals).toEqual(managed.totals);
   } finally {
@@ -247,3 +261,57 @@ test("a snapshot finds new Claude sessions after the clock is corrected backward
     clear();
   }
 });
+
+test.each([false, true])(
+  "Copilot keeps the last shutdown per model before takeover, reimported: %s",
+  async (again) => {
+    const { native, file, clear } = fixture();
+    const db = memoryDatabase();
+    try {
+      const history = new UsageHistory(db, new TestClock(), () => {
+        throw new Error("unexpected failure");
+      });
+      history.native = native;
+      const summary = (n: number) =>
+        line({
+          timestamp: new Date(at + n).toISOString(),
+          type: "session.shutdown",
+          data: {
+            modelMetrics: {
+              m: { usage: { inputTokens: n } },
+              other: { usage: { inputTokens: n * 10 } },
+            },
+          },
+        });
+      writeFileSync(
+        file(".copilot/session-state/s/events.jsonl"),
+        summary(1) + summary(2) + summary(4),
+      );
+      await native.refresh();
+      const query = { since: at, until: at + 10, by: "model", offset: 0, scope: "all" } as const;
+      expect((await usageReport(history, query)).totals.input).toBe(44);
+      db.exec("INSERT INTO projects(id,name,path) VALUES ('p','Example','/example')");
+      const take = (created: number) => {
+        history.takeOver("copilot", "s", created);
+        db.prepare(
+          "INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq,agent_reference) VALUES ('s','p','copilot','Test','done',?,?,1,'s')",
+        ).run(created, created);
+      };
+      if (again) {
+        take(at + 2);
+        deleteSessionRecords(db, "s");
+      }
+      take(at + 3);
+      expect((await usageReport(history, query)).totals.input).toBe(22);
+      db.exec(
+        `INSERT INTO usage(session_id,project_id,agent,turn_seq,at,model,input,output,cache_read,cache_write) VALUES ('s','p','copilot',1,${at + 5},'m',3,2,0,0)`,
+      );
+      expect((await usageReport(history, query)).totals.input).toBe(25);
+      deleteSessionRecords(db, "s");
+      expect((await usageReport(history, query)).totals.input).toBe(25);
+    } finally {
+      db.close();
+      clear();
+    }
+  },
+);

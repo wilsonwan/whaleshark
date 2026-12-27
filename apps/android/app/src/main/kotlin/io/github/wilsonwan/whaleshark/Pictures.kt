@@ -34,6 +34,11 @@ import kotlinx.coroutines.withContext
  */
 internal data class Picture(val source: ImageSource, val name: String, val stamp: String = "")
 
+private data class PictureKey(val source: ImageSource, val stamp: String)
+
+private val Picture.key
+    get() = PictureKey(source, stamp)
+
 internal class PictureFile(val data: ByteArray, val type: String)
 
 internal sealed interface PictureRead {
@@ -82,19 +87,19 @@ internal class PictureStore(
     }
 
     private val files =
-        object : LruCache<Picture, PictureFile>(FILE_BYTES) {
-            override fun sizeOf(key: Picture, value: PictureFile) = value.data.size
+        object : LruCache<PictureKey, PictureFile>(FILE_BYTES) {
+            override fun sizeOf(key: PictureKey, value: PictureFile) = value.data.size
         }
     private val drawings =
         object :
-            LruCache<Pair<Picture, PictureRoom>, Drawing.Shown>(
+            LruCache<Pair<PictureKey, PictureRoom>, Drawing.Shown>(
                 minOf(MAX_DRAWN_BYTES, Runtime.getRuntime().maxMemory() / 8).toInt()
             ) {
-            override fun sizeOf(key: Pair<Picture, PictureRoom>, value: Drawing.Shown) =
+            override fun sizeOf(key: Pair<PictureKey, PictureRoom>, value: Drawing.Shown) =
                 value.image.width * value.image.height * 4
         }
-    private val sizes = LruCache<Picture, IntSize>(MAX_KNOWN_SIZES)
-    private val loads = mutableMapOf<Picture, Load>()
+    private val sizes = LruCache<PictureKey, IntSize>(MAX_KNOWN_SIZES)
+    private val loads = mutableMapOf<PictureKey, Load>()
     private val gate = Semaphore(LOADED_AT_ONCE)
     private val decoding = Mutex()
     private var stamps = 0
@@ -115,9 +120,9 @@ internal class PictureStore(
     }
 
     /** The size in the picture's file, when it was drawn before. */
-    fun size(picture: Picture): IntSize? = sizes[picture]
+    fun size(picture: Picture): IntSize? = sizes[picture.key]
 
-    fun drawn(picture: Picture, room: PictureRoom): Drawing.Shown? = drawings[picture to room]
+    fun drawn(picture: Picture, room: PictureRoom): Drawing.Shown? = drawings[picture.key to room]
 
     suspend fun draw(picture: Picture, room: PictureRoom): Drawing {
         drawn(picture, room)?.let {
@@ -132,9 +137,9 @@ internal class PictureStore(
             (if (file.type == SVG_TYPE) machine.drawSvg(file.data, room)
             else decoding.withLock { withContext(machine.worker) { decode(file.data, room) } })
                 ?: return Drawing.Missing(NOT_A_PICTURE)
-        sizes.put(picture, decoded.size)
+        sizes.put(picture.key, decoded.size)
         val shown = Drawing.Shown(decoded.bitmap.asImageBitmap(), decoded.size)
-        if (room != fullRoom) drawings.put(picture to room, shown)
+        if (room != fullRoom) drawings.put(picture.key to room, shown)
         return shown
     }
 
@@ -142,20 +147,21 @@ internal class PictureStore(
      * The picture's file. All who ask at the same time share one call, which ends with the last.
      */
     suspend fun read(picture: Picture): PictureRead {
-        files[picture]?.let {
+        val key = picture.key
+        files[key]?.let {
             return PictureRead.Ready(it)
         }
         val load =
-            loads.getOrPut(picture) {
-                Load(machine.scope.async { gate.withPermit { fetch(picture) } })
+            loads.getOrPut(key) {
+                Load(machine.scope.async { gate.withPermit { fetch(key) } })
             }
         load.waiting++
         try {
             return load.file.await()
         } finally {
             load.waiting--
-            if (load.waiting == 0 && loads[picture] === load) {
-                loads.remove(picture)
+            if (load.waiting == 0 && loads[key] === load) {
+                loads.remove(key)
                 load.file.cancel()
             }
         }
@@ -179,17 +185,16 @@ internal class PictureStore(
         }
     }
 
-    private suspend fun fetch(picture: Picture): PictureRead {
+    private suspend fun fetch(key: PictureKey): PictureRead {
         val connection = machine.connection ?: return PictureRead.Failed("Not connected.")
-        val first = pages(connection, picture.source)
+        val first = pages(connection, key.source)
         val result =
-            if ((first as? SessionResult.Failure)?.code == "changed")
-                pages(connection, picture.source)
+            if ((first as? SessionResult.Failure)?.code == "changed") pages(connection, key.source)
             else first
         return when (result) {
             is SessionResult.Failure -> PictureRead.Failed(result.displayMessage())
             is SessionResult.Success -> {
-                files.put(picture, result.value)
+                files.put(key, result.value)
                 PictureRead.Ready(result.value)
             }
         }

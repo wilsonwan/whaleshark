@@ -33,6 +33,7 @@ import { deviceInputFeature } from "./device-input.ts";
 import { deviceToolsFeature } from "./device-tools.ts";
 import {
   desktopControlFeature,
+  desktopPasteFeature,
   desktopVideoFeature,
   agentDesktopsFeature,
   deviceMakeFeature,
@@ -73,7 +74,9 @@ export const agentUpdatesFeature = "agent-updates";
 export const customAcpFeature = "custom-acp";
 export const cancelUploadFeature = "cancel-upload";
 
+export const forgeCheckRunFeature = "forge-check-run";
 export const forgeSinceLookFeature = "forge-since-look";
+export const cliConversationsFeature = "cli-conversations";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeCommentKindFeature = "forge-comment-kind";
@@ -111,6 +114,7 @@ export const messageKeysFeature = "message-keys";
 export const changedVariablesFeature = "changed-variables";
 export const changedSettingsFeature = "changed-settings";
 export const changedQuickRepliesFeature = "changed-quick-replies";
+export const sideChatKeysFeature = "side-chat-keys";
 export const replaceSideChatFeature = "replace-side-chat";
 export const replaceVariableFeature = "replace-variable";
 export const voiceRepliesFeature = "voice-replies";
@@ -146,6 +150,7 @@ export const supportedFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
   keptFiltersFeature,
@@ -189,6 +194,7 @@ export const supportedFeatures: readonly string[] = [
   sideChatsFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
+  sideChatKeysFeature,
   queueEditsFeature,
   queueRevisionsFeature,
   queueActionRevisionsFeature,
@@ -197,6 +203,7 @@ export const supportedFeatures: readonly string[] = [
   queueActionsFeature,
   agentDesktopsFeature,
   desktopControlFeature,
+  desktopPasteFeature,
   desktopVideoFeature,
   devicesFeature,
   deviceInputFeature,
@@ -249,6 +256,7 @@ export const supportedFeatures: readonly string[] = [
   customAcpFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
+  cliConversationsFeature,
 ];
 
 /**
@@ -280,6 +288,7 @@ export const androidAppName = "whaleshark-android";
  * `portForwardStreams` also in use, a client may open streams to the SSH server for phones, and
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
+ * `forge-check-run`: run reads and reruns can follow the repository of a pull request.
  * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
  * `forge-comment-kind`: comment reads can select the issue or pull request repository.
  * `forge-start-remote`: a pull request start can ask for the fetch remote of its repository.
@@ -352,11 +361,13 @@ export const androidAppName = "whaleshark-android";
  * alongside a steer. The server sends quickReplies.changed alongside a subscribed timeline.
  * `side-chats`: it keeps a chat beside a session, with the `sideChats.*` methods, for agents whose
  * capabilities have `sideChat`.
+ * `side-chat-keys`: it takes a side question once and checks its key when reopening.
  * `replace-side-chat`: it checks the current chat id before replacing a side chat.
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
  * `agent-desktops`: a Linux server includes session desktops for clients that also announce it.
  * `desktop-control`: it holds a desktop for a viewer and shares its text clipboard.
+ * `desktop-paste`: it pastes desktop text through the clipboard and acknowledges paste requests.
  * `desktop-video`: it sends a desktop as H.264 to a client that also announces it.
  * `device-input`: it takes touches, keys and text for a device that it shows.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
@@ -406,6 +417,7 @@ export const serverFeatures: readonly string[] = [
   customAcpFeature,
   agentDesktopsFeature,
   desktopControlFeature,
+  desktopPasteFeature,
   desktopVideoFeature,
   "dictation",
   "portForwardStreams",
@@ -442,6 +454,7 @@ export const serverFeatures: readonly string[] = [
   forgeConfirmationFeature,
   forgeIssueVersionFeature,
   forgeRevertFeature,
+  forgeCheckRunFeature,
   forgeSinceLookFeature,
   savedSettingsFeature,
   keptFiltersFeature,
@@ -500,6 +513,7 @@ export const serverFeatures: readonly string[] = [
   sideChatsFeature,
   quickRepliesFeature,
   replaceSideChatFeature,
+  sideChatKeysFeature,
   terminalReadFeature,
   devicesFeature,
   deviceInputFeature,
@@ -546,6 +560,7 @@ export const serverFeatures: readonly string[] = [
   agentUpdatesFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
+  cliConversationsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

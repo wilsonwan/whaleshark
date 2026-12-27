@@ -67,6 +67,46 @@ private class AgentReplies(private val fake: FakeMachine, var list: JsonObject) 
 
 class NewSessionTest {
     @Test
+    fun customAgentStartsWithTheChosenModelLevelAndMode() = runTest {
+        val id = "acp123"
+        val agent =
+            agentEntry(id, modes = listOf("auto", "ask")).changed {
+                putJsonObject("capabilities") { put("models", true) }
+                putJsonObject("acp") {
+                    putJsonArray("auth") {
+                        addJsonObject {
+                            put("id", "device")
+                            put("name", "Device code")
+                        }
+                    }
+                }
+            }
+        val fake = FakeMachine(backgroundScope, agents = catalogue(agent))
+        fake.models[id] = fullList
+        fake.connect()
+        val machine = owner(fake)
+        val form = machine.newSession
+        form.chooseModelOf(id, "b")
+        testScheduler.runCurrent()
+        form.chooseModel(
+            machine.connection!!,
+            id,
+            machine.choices().choice,
+            ModelChoice("b", "high"),
+        )
+        val chosen = machine.choices().agent!!
+        assertEquals(AcpDetails(listOf(AcpAuthentication("device", "Device code"))), chosen.acp)
+        form.chooseMode(chosen, PermissionMode.ASK)
+        assertTrue(machine.tap())
+        testScheduler.runCurrent()
+        val start = fake.params("sessions.start").single()
+        assertEquals(JsonPrimitive(id), start["agent"])
+        assertEquals(JsonPrimitive("b"), start["model"])
+        assertEquals(JsonPrimitive("high"), start["thinkingLevel"])
+        assertEquals(JsonPrimitive("ask"), start["mode"])
+    }
+
+    @Test
     fun returningToTheSameModelRestoresEffortButAnotherModelStartsFresh() = runTest {
         val fake =
             FakeMachine(

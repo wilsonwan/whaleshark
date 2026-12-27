@@ -107,6 +107,7 @@ const own: Record<string, LucideIcon> = {
   "webhooks.open": Webhook,
   "schedules.open": CalendarClock,
   "bots.open": Bot,
+  "session.cli": SquareTerminal,
   "session.new": Plus,
   "session.nextRequest": BellDot,
   "session.sendNext": SendHorizontal,

@@ -46,7 +46,8 @@ class WidgetSettingsActivity : ComponentActivity() {
         app.widgets.draw()
         app.widgets.wanted()
         setContent {
-            WhalesharkTheme {
+            if (!app.coloursReady) return@setContent
+            WhalesharkTheme(colours = app.phone.colours) {
                 CompositionLocalProvider(LocalPhoneSettings provides app.phone) {
                     Surface(color = MaterialTheme.colorScheme.background) {
                         Box(

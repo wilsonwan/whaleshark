@@ -36,13 +36,13 @@ export interface Excerpt {
 export const isExcerptKind = (kind: unknown): kind is ExcerptKind =>
   typeof kind === "string" && Object.hasOwn(kinds, kind);
 
-const same = (one: Excerpt, other: Excerpt) =>
+export const sameExcerpt = (one: Excerpt, other: Excerpt) =>
   one.kind === other.kind && one.source === other.source && one.text === other.text;
 
 /** Both lists, with each excerpt once. */
 export const joinExcerpts = (first: readonly Excerpt[], second: readonly Excerpt[]) => [
   ...first,
-  ...second.filter((excerpt) => !first.some((other) => same(other, excerpt))),
+  ...second.filter((excerpt) => !first.some((other) => sameExcerpt(other, excerpt))),
 ];
 
 export function fencedText(source: string, text: string) {
