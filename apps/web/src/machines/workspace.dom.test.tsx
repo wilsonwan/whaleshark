@@ -296,7 +296,9 @@ test("Return keeps a draft on two lines when a remote connection drops and comes
 test.each([false, true])(
   "Enter follows the shared choice on the remote session (offline: %s)",
   async (offline) => {
-    const { user, a, b, machines, local, remote } = await desktopApp([savedSettingsFeature]);
+    const { user, a, b, machines, local, remote, workspace } = await desktopApp([
+      savedSettingsFeature,
+    ]);
     act(() => b.changed(1, "e", 1, 2, [sessionEntity(raw, 2, { state: "working" })]));
     await user.click(row(key)!);
     await act(async () => {
@@ -323,6 +325,7 @@ test.each([false, true])(
         machines.set([local, { ...remote, state: lost }]);
       });
       await screen.findByText("Waiting for connection");
+      await machinesConnected(workspace.source, 1);
     }
     fireEvent.keyDown(field, { key: "Enter" });
     if (offline) {
@@ -367,6 +370,7 @@ test("an offline message lost before the timeline catches up stays uncertain", a
     machines.set([local, { ...remote, state: lost }]);
   });
   await screen.findByText("Waiting for connection");
+  await machinesConnected(workspace.source, 1);
   const field = screen.getByPlaceholderText(/^Message /);
   fireEvent.change(field, { target: { value: "Continue" } });
   fireEvent.keyDown(field, { key: "Enter" });
