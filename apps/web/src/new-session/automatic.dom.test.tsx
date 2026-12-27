@@ -96,6 +96,7 @@ async function start(
   const answers = (next: typeof choose) => {
     choose = next;
   };
+  workspace.tools.get(lamp.connection)!.dictation = dictation;
   return { user, kiln, lamp, connection, send, answers };
 }
 
@@ -186,7 +187,7 @@ test("waiting for a computer blocks dictation and cancels the start if the draft
   expect(draft.read().text).toBe(text);
 });
 
-async function queuedConversation() {
+async function queuedConversation(fromLamp = false) {
   vi.stubGlobal("speechSynthesis", {
     getVoices: () => [{ voiceURI: "v1", name: "Voice", lang: "en", localService: true }],
     addEventListener() {},
@@ -211,6 +212,7 @@ async function queuedConversation() {
       microphone: { start: open, inputs: async () => [], watchInputs: () => () => {} },
     }),
   );
+  if (fromLamp) act(() => chooseTarget(h.lamp.connection));
   const choice = deferred<Choice>();
   const answers: Choice[] = [{ state: "waiting", place: 1 }];
   h.answers(() => answers.shift() ?? choice.promise);
@@ -296,6 +298,21 @@ test.each(["Mute", "Pause"])(
     expect(open).toHaveBeenCalledTimes(3);
   },
 );
+
+test("losing the original computer keeps speech while another computer chooses", async () => {
+  const { h } = await queuedConversation(true);
+  expect(h.kiln.of("computerLinks.choose").length).toBeGreaterThan(0);
+  await act(async () => h.lamp.disconnect());
+  expect(screen.queryByText(/All computers are full/)).toBeNull();
+  expect(draftFor(newSessionKey, h.lamp.connection).read().text).toBe("Fix the build");
+});
+
+test("disconnecting during automatic selection keeps the spoken request", async () => {
+  const { h } = await queuedConversation();
+  await act(async () => h.kiln.disconnect());
+  expect(screen.queryByText(/All computers are full/)).toBeNull();
+  expect(draftFor(newSessionKey, h.kiln.connection).read().text).toBe("Fix the build");
+});
 
 test("a voice conversation stops listening while Automatic waits and resumes when stopped", async () => {
   const { h, open, stop, choice, answers, speak, talk } = await queuedConversation();

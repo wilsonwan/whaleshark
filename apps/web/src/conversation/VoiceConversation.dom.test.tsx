@@ -1,3 +1,7 @@
+import { messageKeysFeature } from "@whaleshark/protocol";
+import { appFailures, failed, newKey } from "../sessions";
+import { draftFor, machineOf, newSessionKey, readUnsent, writeUnsent } from "../composer";
+import { createAgentSource, deferred, done } from "../test/agents";
 import type { Desktop } from "../desktop";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -87,11 +91,19 @@ async function setup({
   desktop = {},
   model = "ready",
   fields = {},
-}: { desktop?: Desktop; model?: "ready" | "absent"; fields?: Parameters<typeof session>[1] } = {}) {
-  const source = createMockSource(
-    { projects: [project("p1")], sessions: [session("a", fields)] },
-    { agent: answeringAgent },
-  );
+  server,
+}: {
+  server?: ReturnType<typeof createAgentSource>;
+  desktop?: Desktop;
+  model?: "ready" | "absent";
+  fields?: Parameters<typeof session>[1];
+} = {}) {
+  const source =
+    server ??
+    createMockSource(
+      { projects: [project("p1")], sessions: [session("a", fields)] },
+      { agent: answeringAgent },
+    );
   const ticks = new Set<() => void>();
   let chunk: (samples: Int16Array) => void = () => {};
   const stop = vi.fn(async () => {});
@@ -99,9 +111,10 @@ async function setup({
     chunk = emit;
     return stop;
   });
+  const pieces = ["Run the tests"];
   const initial = sampleDictation();
   const dictation = createMockDictationSource({
-    pieces: ["Run the tests"],
+    pieces,
     initial:
       model === "ready"
         ? initial
@@ -126,7 +139,7 @@ async function setup({
     act(async () => {
       for (const piece of chunks(samples)) chunk(piece);
     });
-  return { source, send, start, stop, user, tick, speak };
+  return { source, send, start, stop, user, tick, speak, pieces };
 }
 
 const panel = () => screen.getByRole("region", { name: "Voice conversation" });
@@ -250,6 +263,94 @@ test("spoken follow-ups switch from waiting to sending at once during the same t
   act(() => writeSavedSetting("sessions.waitForEnd", false));
   await say();
   await waitFor(() => expect(send).toHaveBeenNthCalledWith(3, "a", "Run the tests", "steer"));
+});
+
+test.each(["before", "after"])(
+  "a disconnect %s acceptance delivers spoken words once",
+  async (when) => {
+    const server = createAgentSource({ sessions: [session("a")], features: [messageKeysFeature] });
+    const { user, speak, tick } = await setup({ server });
+    server.send.mockImplementation(async (id, text, _delivery, _files, _again, key) => {
+      const first = server.send.mock.calls.length === 1;
+      if ((!first || when === "after") && key) {
+        server.write(id, { id: key, kind: "user", text, time: Date.now() });
+      }
+      if (!first) return done();
+      server.disconnect();
+      return failed(appFailures.connection_lost);
+    });
+    await user.click(talk());
+    await waitFor(() => expect(phase()).toBe("listening"));
+    await speak(joined(hush(600), voice(1200), hush(1200)));
+    await tick();
+    await waitFor(() => expect(server.send).toHaveBeenCalledOnce());
+    await act(async () => server.reconnect());
+    await waitFor(() => expect(server.send).toHaveBeenCalledTimes(2));
+    const keys = server.send.mock.calls.map((call) => call[5]);
+    expect(keys).toEqual([expect.any(String), keys[0]]);
+    const page = await server.fetchTimeline("a");
+    expect(
+      page.items.filter((item) => item.kind === "user" && item.text === "Run the tests"),
+    ).toHaveLength(1);
+  },
+);
+
+test.each(["here", "elsewhere", "after an edit elsewhere"])(
+  "removing an uncertain spoken message %s lets the next one go out",
+  async (where) => {
+    const server = createAgentSource({ sessions: [session("a")], features: [] });
+    const { user, speak, tick, pieces } = await setup({ server });
+    server.send.mockResolvedValueOnce(failed(appFailures.timeout));
+    await user.click(talk());
+    await waitFor(() => expect(phase()).toBe("listening"));
+    await speak(joined(hush(600), voice(1200), hush(1200)));
+    await tick();
+    await screen.findByRole("button", { name: "Send again" }, { timeout: 5000 });
+    if (where === "here") await user.click(screen.getByRole("button", { name: "Remove" }));
+    else {
+      const machine = machineOf(server.getConnection());
+      const place = { machine, session: "a" };
+      const key = "whaleshark.unsent." + JSON.stringify([machine, "a"]);
+      const sync = () =>
+        act(async () => {
+          window.dispatchEvent(new StorageEvent("storage", { key }));
+        });
+      if (where === "after an edit elsewhere") {
+        const message = readUnsent(place).messages[0]!;
+        writeUnsent(place, [
+          { ...message, key: newKey(), originalKey: message.key, text: "Edited" },
+        ]);
+        await sync();
+        expect(phase()).toBe("working");
+      }
+      writeUnsent(place, []);
+      await sync();
+    }
+    pieces[0] = "Only this";
+    await speak(joined(hush(600), voice(1200), hush(1200)));
+    await tick();
+    expect(server.send.mock.calls.map((call) => call[1])).toEqual(["Run the tests", "Only this"]);
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("");
+  },
+);
+
+test("a rejected spoken message returns to the message box", async () => {
+  const { user, send, speak, tick, pieces } = await setup();
+  await user.type(screen.getByLabelText("Message"), " ");
+  send.mockResolvedValueOnce(failed("Message refused."));
+  await user.click(talk());
+  await waitFor(() => expect(phase()).toBe("listening"));
+  await speak(joined(hush(600), voice(1200), hush(1200)));
+  await tick();
+  expect(await within(panel()).findByText("Message refused.")).toBeTruthy();
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Run the tests");
+  pieces[0] = "Then fix them";
+  await speak(joined(hush(600), voice(1200), hush(1200)));
+  await tick();
+  expect(send).toHaveBeenCalledOnce();
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
+    "Run the tests\nThen fix them",
+  );
 });
 
 test("a conversation sends what is said, takes the timeline to its end, reads the answer and ends on Escape; the panel takes the focus, mute and pause work, the dictation shortcut opens no second microphone, and End returns to the message box", async () => {
@@ -442,7 +543,9 @@ describe("on the New session page", () => {
       microphone: { start, inputs: async () => [], watchInputs: () => () => {} },
     });
     act(() => showView({ kind: "new" }));
-    const starting = vi.spyOn(workspace.source.forMachine!("local"), "startSession");
+    const local = workspace.source.forMachine!("local");
+    const create = local.startSession.bind(local);
+    const starting = vi.spyOn(local, "startSession");
     const send = vi.spyOn(workspace.source.forMachine!("local"), "send");
     const speak = (samples = joined(hush(600), voice(1200), hush(1200))) =>
       act(async () => {
@@ -458,8 +561,111 @@ describe("on the New session page", () => {
     };
     await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
     await waitFor(() => expect(phase()).toBe("listening"));
-    return { user, start, stop, starting, say, speak, tick, pieces, send };
+    return { user, start, stop, starting, say, speak, tick, pieces, send, create };
   }
+
+  test("a spoken worktree request can skip a failed fetch until the draft changes", async () => {
+    const { user, starting, say } = await setupNew();
+    await user.type(screen.getByLabelText("Message"), " ");
+    await user.click(screen.getByRole("combobox", { name: "Folder or worktree" }));
+    await user.click(await screen.findByRole("option", { name: "In a new worktree" }));
+    starting.mockResolvedValueOnce({
+      outcome: "not-started",
+      failure: { message: "Fetch failed", code: "fetch_failed" },
+    });
+    await say();
+    expect(starting.mock.calls[0]?.[0].worktree?.base).toMatchObject({
+      kind: "remote",
+      fetch: true,
+    });
+    expect(await screen.findByText("Start without fetching")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("Fix the build");
+    await user.type(screen.getByRole("textbox", { name: "Message" }), " again");
+    expect(screen.queryByText("Start without fetching")).toBeNull();
+  });
+
+  test.each([
+    ["Send", true],
+    ["Send", false],
+    ["Start without fetching", true],
+    ["Start without fetching", false],
+  ] as const)(
+    "speech follows a manual start retry with %s, success %s",
+    async (button, success) => {
+      const { user, starting, say, tick, pieces, send, create } = await setupNew();
+      if (button === "Start without fetching") {
+        await user.click(screen.getByRole("combobox", { name: "Folder or worktree" }));
+        await user.click(await screen.findByRole("option", { name: "In a new worktree" }));
+      }
+      const retry = deferred<void>();
+      const refused = {
+        outcome: "not-started",
+        failure: { code: "fetch_failed", message: "Try again." },
+      } as const;
+      starting.mockResolvedValueOnce(refused).mockImplementationOnce(async (request) => {
+        await retry.promise;
+        return success ? create(request) : refused;
+      });
+      await say();
+      await user.click(await screen.findByRole("button", { name: button }));
+      await waitFor(() => expect(starting).toHaveBeenCalledTimes(2));
+      pieces[0] = "Then test it";
+      await say();
+      await act(async () => retry.resolve());
+      if (success) await waitFor(() => expect(currentView(getHistory()).kind).toBe("session"));
+      await tick();
+      const draft = draftFor(newSessionKey, "local");
+      if (success) {
+        expect(draft.read().text).toBe("");
+        expect(send.mock.calls.map((call) => call[1])).toEqual(["Then test it"]);
+      } else {
+        expect(draft.read().text).toBe("Fix the build\nThen test it");
+        expect(send).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  test.each(["speaking", "writing", "finished", "refused"])(
+    "a manual retry keeps follow-up speech when %s",
+    async (stage) => {
+      const { user, starting, say, speak, tick, pieces, send, create } = await setupNew();
+      const retry = deferred<void>();
+      starting
+        .mockResolvedValueOnce({
+          outcome: "not-started",
+          failure: { code: "server_error", message: "Try again." },
+        })
+        .mockImplementationOnce(async (request) => {
+          await retry.promise;
+          const created = await create(request);
+          if (stage === "refused" && created.outcome !== "not-started")
+            return {
+              outcome: "not-sent",
+              session: created.session,
+              failure: { message: "Declined" },
+            };
+          return created;
+        });
+      await say();
+      pieces[0] = "Then test it";
+      if (stage === "speaking") await speak(joined(hush(600), voice(800)));
+      else if (stage !== "refused") await speak();
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(starting).toHaveBeenCalledTimes(2));
+      if (stage === "finished") await tick();
+      if (stage === "refused") await say();
+      await act(async () => retry.resolve());
+      await waitFor(() => expect(currentView(getHistory()).kind).toBe("session"));
+      if (stage === "speaking") await speak(joined(voice(800), hush(1200)));
+      await tick();
+      if (stage === "refused") {
+        expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe(
+          "Fix the build\nThen test it",
+        );
+        expect(send).not.toHaveBeenCalled();
+      } else expect(send.mock.calls.map((call) => call[1])).toEqual(["Then test it"]);
+    },
+  );
 
   test("the first thing said starts the session, and the conversation goes on there", async () => {
     const { start, starting, say } = await setupNew();
@@ -506,7 +712,7 @@ describe("on the New session page", () => {
   });
 
   test("a session that does not start is said, and the conversation listens on", async () => {
-    const { starting, say } = await setupNew();
+    const { starting, say, pieces } = await setupNew();
     starting.mockResolvedValueOnce({
       outcome: "not-started",
       failure: { code: "server_error", message: "The agent is not there." },
@@ -515,6 +721,12 @@ describe("on the New session page", () => {
     expect(await within(panel()).findByText("The agent is not there.")).toBeTruthy();
     expect(phase()).toBe("listening");
     expect(currentView(getHistory()).kind).toBe("new");
+    const field = screen.getByLabelText<HTMLTextAreaElement>("Message");
+    expect(field.value).toBe("Fix the build");
+    pieces[0] = "Then test it";
+    await say();
+    expect(field.value).toBe("Fix the build\nThen test it");
+    expect(starting).toHaveBeenCalledOnce();
   });
 
   test("leaving the page ends it without starting anything", async () => {

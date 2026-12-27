@@ -60,6 +60,7 @@ export interface ConversationState {
 }
 
 interface BufferedSpeech {
+  text?: string;
   pieces: Int16Array[];
   complete: boolean;
 }
@@ -181,8 +182,10 @@ export function createConversation(options: ConversationOptions) {
   }
 
   function drop(keepComplete = false) {
-    finishing?.cancel();
-    finishing = undefined;
+    if (!keepComplete || !waiting) {
+      finishing?.cancel();
+      finishing = undefined;
+    }
     if (!keepComplete) buffered.length = 0;
     else if (!buffered.at(-1)?.complete) buffered.pop();
     current?.cancel();
@@ -272,8 +275,10 @@ export function createConversation(options: ConversationOptions) {
   }
 
   function nextSpeech() {
+    if (current || finishing) return;
     const next = buffered.shift();
     if (!next) return;
+    if (next.text) return void send(next.text);
     begin(next.pieces, state.note);
     if (next.complete) void spoken();
   }
@@ -283,6 +288,7 @@ export function createConversation(options: ConversationOptions) {
     if (!transcription) return;
     current = undefined;
     finishing = transcription;
+    if (waiting) shut(true);
     set({ phase: "writing" });
     let text: string;
     try {
@@ -300,6 +306,10 @@ export function createConversation(options: ConversationOptions) {
     }
     if (finishing !== transcription || state.ended) return;
     finishing = undefined;
+    if (options.newSession && sending) {
+      if (text) buffered.unshift({ text, pieces: [], complete: true });
+      return;
+    }
     if (!text) {
       if (buffered.length) return nextSpeech();
       set({ phase: restingPhase() });
@@ -310,9 +320,12 @@ export function createConversation(options: ConversationOptions) {
     return send(text);
   }
 
-  async function send(text: string) {
+  function send(text: string) {
+    return trackSend(options.session.send(text));
+  }
+
+  async function trackSend(sent: Promise<string | null>) {
     set({ phase: "working" });
-    const sent = options.session.send(text);
     sending = sent;
     const failure = await sent;
     if (sending !== sent || state.ended || (options.newSession && !failure)) return;
@@ -399,7 +412,8 @@ export function createConversation(options: ConversationOptions) {
   void listen();
 
   return {
-    hasPendingSpeech: () => buffered.length > 0,
+    trackSend,
+    hasPendingSpeech: () => !!current || !!finishing || buffered.length > 0,
     continueIn(next: ConversationOptions) {
       options = next;
       running = next.running;
@@ -489,8 +503,8 @@ export function createConversation(options: ConversationOptions) {
     setWaiting(value: boolean) {
       if (waiting === value || state.ended) return;
       waiting = value;
-      if (waiting) shut(true);
-      else void listen();
+      if (!waiting) void listen();
+      else if (!current) shut(true);
     },
     mute() {
       if (state.muted || state.ended) return;

@@ -1,5 +1,6 @@
 export {
   beforeSession,
+  followManualStart,
   continueIn,
   NewConversationPanel,
   ConversationPanel,

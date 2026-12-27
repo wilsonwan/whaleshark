@@ -45,6 +45,7 @@ import { dismissPrediction, predictionOf, usePredictionDismissals } from "./pred
 import {
   backAgain,
   draftFor,
+  keepWords,
   sentBefore,
   isCurrentDraft,
   machineOf,
@@ -231,6 +232,7 @@ export function Composer({
     }: Pick<UnsentMessage, "text" | "delivery" | "excerpts" | "files" | "replaces" | "again">,
     originalSpans?: readonly Span[],
     next = false,
+    spoken?: (failure: string | null) => void,
   ) => {
     const at = Date.now();
     const recordings = draft.read().chips.filter((chip) => chip.clip);
@@ -250,6 +252,8 @@ export function Composer({
         ...(again?.length && { again }),
       },
       (outcome, { text, files, originalKey }) => {
+        if (!outcome) return spoken?.("Message removed.");
+        spoken?.(outcome.ok ? null : outcome.failure.message);
         const spans = originalKey ? undefined : originalSpans;
         const draft = draftFor(id, machine);
         if (outcome.ok) {
@@ -293,12 +297,17 @@ export function Composer({
             if (field.current) openAfterSend(session);
           }
         : undefined,
-      !originalSpans,
+      !originalSpans && !spoken,
     );
     if (!saved) {
+      const failure = "The message could not be saved for sending. Free some space and try again.";
+      if (spoken) {
+        spoken(keepSpoken(text, failure));
+        return;
+      }
       draft.update({
         ...(!originalSpans && { text, chips: backAgain(uploaded(files), again), taking: null }),
-        failure: "The message could not be saved for sending. Free some space and try again.",
+        failure,
       });
       return;
     }
@@ -315,6 +324,25 @@ export function Composer({
     }
     onSent();
     void unsent.send(source);
+  };
+
+  const keepSpoken = (text: string, failure: string) => {
+    keepWords(draft, text, { failure });
+    return failure;
+  };
+
+  const sendSpoken = async (text: string) => {
+    const current = draft.read().text;
+    if (messageText(current)) return keepSpoken(text, "Check the message box before sending.");
+    if (current) draft.update({ text: "" });
+    const now = source.getState()?.sessions.find((item) => item.id === id);
+    if (!now) return keepSpoken(text, "The session is gone.");
+    if (now.worktree && now.worktree.state !== "ready")
+      return keepSpoken(text, worktreeBlock(now) ?? "The worktree is not ready yet.");
+    const delivery = agentRunning(now) ? followUp : "start";
+    return new Promise<string | null>((resolve) => {
+      deliver({ text, delivery, excerpts: [], files: [] }, undefined, false, resolve);
+    });
   };
 
   const send = (delivery: Delivery, next: boolean) => {
@@ -411,7 +439,7 @@ export function Composer({
     !(
       sendable ||
       excerpts.length ||
-      held.length ||
+      unsent.waiting ||
       offline ||
       blocked ||
       archived ||
@@ -520,8 +548,7 @@ export function Composer({
       {conversing && (
         <ConversationPanel
           session={session}
-          capabilities={capabilities}
-          onSent={onSent}
+          send={sendSpoken}
           onClosed={() => field.current?.focus()}
         />
       )}

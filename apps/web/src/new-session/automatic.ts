@@ -78,21 +78,27 @@ export function useAutomatic(
     const stopped = new Promise<void>((resolve) => (mine = resolve));
     search.current = mine;
     setSeeking(true);
+    const computer = seats.get(asked!)!;
+    const disconnected = "The connection ended before a computer was chosen.";
     const wanted = {
       ticket: newKey(),
-      project: splitId(seats.get(asked!)!.project)!.id,
+      project: splitId(computer.project)!.id,
       agent: request.agent,
       among: [...seats.keys()],
     };
     for (;;) {
       const answer = await Promise.race([linked!.choose(asked!, wanted), stopped]);
-      if (search.current !== mine) return undefined;
+      if (search.current !== mine)
+        return ready(source.getConnection()) &&
+          ready(forMachine!(computer.machine.id).getConnection())
+          ? undefined
+          : disconnected;
       if (answer?.state === "waiting") {
         setPlace(answer.place);
         continue;
       }
       stop();
-      if (!answer) return "The connection ended before a computer was chosen.";
+      if (!answer) return disconnected;
       if (answer.state === "none") return answer.message;
       const seat = seats.get(answer.computer);
       if (!seat) return "The chosen computer is not connected.";

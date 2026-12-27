@@ -38,6 +38,7 @@ import {
   readyFiles,
   usableChips,
   draftFor,
+  keepWords,
   isCurrentDraft,
   useDraft,
   type Chip,
@@ -59,6 +60,7 @@ import {
 } from "../composer";
 import {
   beforeSession,
+  followManualStart,
   NewConversationPanel,
   useConversationSession,
   useStartConversation,
@@ -293,9 +295,10 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   );
   const [retry, setRetry] = useState<{
     seat: Seat;
-    retryInputs: typeof retryInputs;
+    retryInputs: readonly unknown[];
   } | null>(null);
-  if (retry && retryInputs !== retry.retryInputs) setRetry(null);
+  if (retry && retryInputs.some((value, index) => value !== retry.retryInputs[index]))
+    setRetry(null);
   const automatic = useAutomatic(source, state, project, retryInputs);
   const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
   const isSeeking = !!automatic?.isSeeking;
@@ -366,6 +369,8 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       inputs.read() !== revision
     )
       return notReadyText;
+    const spoken = conversing && !sendable;
+    if (spoken) inputs.update({ text, failure: null });
     if (typeof seat === "string") {
       inputs.update({ failure: seat });
       return seat;
@@ -389,7 +394,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
             },
           },
-          retryInputs,
+          retryInputs: spoken ? retryInputs.with(0, withExcerpts(excerpts, text)) : retryInputs,
         });
       } else if (code === "branch_exists" || code === "invalid_branch") field.current?.focus();
       else reload();
@@ -401,7 +406,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const startDue = useRef(() => {});
   useEffect(() => {
     startDue.current = () => {
-      if (startable && sendable) void start(message);
+      if (startable && sendable) followManualStart(start(message));
       else inputs.update({ failure: `${notReadyText} Press Send again.` });
     };
   });
@@ -427,7 +432,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               waiting={isSeeking}
               agent={agent}
               project={project}
-              start={(said) => start(said)}
+              start={async (said) => {
+                if (!sendable) return start(said);
+                keepWords(inputs, said, { failure: null });
+                return "Check the message box before sending.";
+              }}
               onClosed={() => field.current?.focus()}
             />
           )}
@@ -563,7 +572,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             {retry && (
               <Button
                 disabled={!startable || speaking}
-                onClick={() => void start(message, retry.seat)}
+                onClick={() => followManualStart(start(message, retry.seat))}
               >
                 Start without fetching
               </Button>
