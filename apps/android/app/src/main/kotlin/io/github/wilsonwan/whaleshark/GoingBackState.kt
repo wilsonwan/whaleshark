@@ -121,7 +121,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
 
     /** The messages that are listed once [item] left, or null when it stays. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun listedWithout(item: String): Set<String>? =
+    private suspend fun listedWithout(item: String): List<String>? =
         combine(machine.link.state, machine.link.directory.activity) { state, activity ->
                 (state as? Connected)?.takeIf { activity.current }
             }
@@ -144,26 +144,26 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
             .first()
             .getOrNull()
 
-    private suspend fun listedWithout(connection: Connected, item: String): Set<String>? {
+    private suspend fun listedWithout(connection: Connected, item: String): List<String>? {
         val points = machine.actions.goingBack.points(connection, session)
         if (points !is SessionResult.Success) return null
         val row = machine.link.directory.snapshot.value.session(session)?.data
         val wentBack = (row as? EntityData.Session)?.wentBack != null
-        val listed = points.value.mapTo(HashSet()) { it.item }
+        val listed = points.value.map { it.item }
         return listed.takeIf { item !in it && (wentBack || it.isNotEmpty()) }
     }
 
     /** Whether the answer to a newer step is awaited, which may decide what the box holds. */
     private fun newerStep() = busy || machine.drafts.outbox[key].any { it.replaces != null }
 
-    private fun takeLater(item: String, failure: SessionResult.Failure, take: () -> Unit) {
+    private fun takeLater(item: String, failure: SessionResult.Failure, take: (String?) -> Unit) {
         val box = machine.composer?.takeIf { it.id == session }
         stopWaiting()
         unanswered =
             machine.scope.launch {
-                listedWithout(item) ?: return@launch
+                val listed = listedWithout(item) ?: return@launch
                 snapshotFlow { machine.drafts.protected(key) || newerStep() }.first { !it }
-                take()
+                take(listed.lastOrNull())
                 if (box?.failure == failure.displayMessage()) box.failure = null
             }
     }
@@ -172,9 +172,9 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
     fun goBack(item: String, message: ItemContent.User, messageIds: Set<String>) {
         val row = machine.link.directory.snapshot.value.session(session)?.data
         val alreadyBack = (row as? EntityData.Session)?.wentBack != null
-        val previous = messageIds.takeWhile { it != item }.lastOrNull()
+        var previous = messageIds.takeWhile { it != item }.lastOrNull()
         val removed = messageIds.dropWhile { it != item }
-        fun take() {
+        fun take(previous: String?) {
             val earlier = machine.drafts.returnedMessage(key)
             if (alreadyBack && earlier != null && earlier.previous == messageIds.lastOrNull())
                 machine.drafts.takeBack(key)
@@ -185,9 +185,18 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         change(
             undoes = false,
             null,
-            { on, answer -> machine.actions.goingBack.goBack(on, session, item, answer) },
+            { on, answer ->
+                val result = machine.actions.goingBack.goBack(on, session, item, answer)
+                if (
+                    result is SessionResult.Success &&
+                        result.value.lost == null &&
+                        messageIds.firstOrNull() == item
+                )
+                    previous = load(on)?.keys?.lastOrNull()
+                result
+            },
             { takeLater(item, it, ::take) },
-            ::take,
+            { take(previous) },
         )
     }
 
