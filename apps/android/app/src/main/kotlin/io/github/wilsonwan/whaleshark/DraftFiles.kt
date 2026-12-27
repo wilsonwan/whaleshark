@@ -99,6 +99,7 @@ internal data class SavedDraft(
     val replaces: String? = null,
     val kept: List<KeptMessage> = emptyList(),
     val revision: Long? = null,
+    val unchangedEdit: Boolean = false,
     val uncertainRemoval: Boolean = false,
     val returned: ReturnedWords? = null,
     val handledAnswers: List<AnswerKey> = emptyList(),
@@ -226,6 +227,7 @@ internal class DraftFiles(folder: () -> File) {
         put("edits", draft.edits)
         draft.revision?.let { put("revision", it) }
         put("replaces", draft.replaces)
+        if (draft.unchangedEdit) put("unchangedEdit", true)
         draft.origin?.let { origin ->
             put("project", origin.project)
             origin.from?.let {
@@ -290,6 +292,7 @@ internal class DraftFiles(folder: () -> File) {
                     )
                 },
                 row["revision"]?.jsonPrimitive?.content?.toLong(),
+                unchangedEdit = row["unchangedEdit"]?.jsonPrimitive?.booleanOrNull == true,
                 uncertainRemoval = row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
                 returned = returnedWords(row),
                 movedFrom = row.text("movedFrom"),

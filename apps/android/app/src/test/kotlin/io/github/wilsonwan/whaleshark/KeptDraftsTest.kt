@@ -557,6 +557,39 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun onlyChangesToADepartedQueuedMessageReturnAfterRestart() = runTest {
+        for (changed in listOf(true, false)) {
+            val drafts = Drafts(DraftFiles { phone.root })
+            drafts[inSession] = Draft("earlier")
+            val box = ComposerState(owner(FakeMachine(backgroundScope), drafts), "s", null)
+            box.edit("one", Draft("queued", attachments = listOf(file("a"))))
+            if (changed) box.input.edit("mine")
+            assertTrue(drafts.saveCurrent(inSession))
+
+            val reopened = ComposerState(owner(FakeMachine(backgroundScope), load()), "s", null)
+            reopened.followQueue(emptyList())
+            assertNull(reopened.editing)
+            assertEquals(if (changed) "mine\n\nearlier" else "earlier", reopened.draft.text)
+            assertEquals(
+                if (changed) listOf(file("a")) else emptyList(),
+                reopened.draft.attachments,
+            )
+        }
+    }
+
+    @Test
+    fun switchingSentMessagesAfterRestartLeavesAnUnchangedMessageBehind() = runTest {
+        val drafts = load()
+        drafts[inSession] = Draft("earlier")
+        val original = Draft("sent")
+        assertTrue(drafts.beginEdit(inSession, "one", original, sent = true, original = original))
+        assertTrue(drafts.saveCurrent(inSession))
+        val reopened = load()
+        reopened.finishReplacement(inSession)
+        assertEquals("earlier", reopened[inSession].text)
+    }
+
+    @Test
     fun aChangeToAQueuedMessageIsStillOneAfterTheAppWasClosed() {
         val drafts = load()
         val changed = Draft("changed", attachments = listOf(file("a")))
