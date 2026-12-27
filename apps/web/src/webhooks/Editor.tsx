@@ -50,9 +50,9 @@ export function Editor({
   const [folder, choose] = useState(original ? whole(source, original.project) : projects[0]?.id);
   const { bases, failure, reload } = useBases(folder ?? null, "new-session");
   const [limit, setLimit] = useState(String(original?.perHour ?? defaultWebhookRuns));
-  const savedEvents = original?.filter?.events ?? [];
-  const [names, events] = useState<string>();
-  const separateLines = sender === "other" || savedEvents.some((name) => name.includes(","));
+  const [eventNames, setEventNames] = useState(original?.filter?.events ?? []);
+  const [eventText, setEventText] = useState<string>();
+  const separateLines = sender === "other" || eventNames.some((name) => name.includes(","));
   const [conditions, change] = useState(original?.filter?.conditions ?? []);
   const from = useStartingAgent("webhooks");
   const [selected, select] = useState<MissionAgent | undefined>(original);
@@ -62,6 +62,13 @@ export function Editor({
   const [mode, permit] = useState<PermissionMode | undefined>(original?.mode);
   const permission = mode ?? modes[0]?.value;
   const [error, report] = useState<string>();
+  function currentEvents() {
+    if (eventText === undefined) return eventNames;
+    return eventText
+      .split(separateLines ? /\r?\n/ : ",")
+      .map((e) => e.trim())
+      .filter(Boolean);
+  }
   function submit() {
     const project = folder && source.forMachine ? splitId(folder)?.id : folder;
     if (!name.trim() || Array.from(name).length > maxWebhookName)
@@ -77,13 +84,7 @@ export function Editor({
     const perHour = Number(limit);
     if (!Number.isInteger(perHour) || perHour < 1 || perHour > maxWebhookRuns)
       return report("Choose 1 to 60 runs an hour.");
-    const list =
-      names === undefined
-        ? savedEvents
-        : names
-            .split(separateLines ? /\r?\n/ : ",")
-            .map((e) => e.trim())
-            .filter(Boolean);
+    const list = currentEvents();
     if (list.length > maxWebhookEvents || list.some((e) => Array.from(e).length > 256))
       return report("Use up to 10 event names of up to 256 characters each.");
     if (conditions.some((c) => !validWebhookPath(c.path)))
@@ -187,7 +188,11 @@ export function Editor({
               { value: "github", label: "GitHub" },
               { value: "other", label: "Other" },
             ]}
-            onValueChange={send}
+            onValueChange={(next) => {
+              setEventNames(currentEvents());
+              setEventText(undefined);
+              send(next);
+            }}
           />
         </Line>
         <Line label="Runs an hour">
@@ -210,15 +215,15 @@ export function Editor({
               aria-label="Events"
               className={fieldLook + " w-full px-3 py-2"}
               placeholder="All events"
-              value={names ?? savedEvents.join("\n")}
-              onChange={(e) => events(e.target.value)}
+              value={eventText ?? eventNames.join("\n")}
+              onChange={(e) => setEventText(e.target.value)}
             />
           ) : (
             <Input
               aria-label="Events"
               placeholder="All events"
-              value={names ?? savedEvents.join(", ")}
-              onChange={(e) => events(e.target.value)}
+              value={eventText ?? eventNames.join(", ")}
+              onChange={(e) => setEventText(e.target.value)}
             />
           )}
         </Line>
