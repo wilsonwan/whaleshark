@@ -21,6 +21,7 @@ import { useForge, useRead, type ReadItem } from "./reads";
 import { Empty, ListFrame, readingText } from "./ListParts";
 import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
 import {
+  distinctRows,
   firstRound,
   groupRows,
   isAsked,
@@ -106,7 +107,7 @@ export function List({
   const repository = page && repositoryKey(page.repository);
   const own: Found[] =
     page && project ? page.items.map((row) => ({ row, project, repository: repository! })) : [];
-  const rows = whole ? withAround(own, people, around, fields.sort, read) : own;
+  const rows = whole ? withAround(own, people, around, fields.sort, read) : distinctRows(own);
   const itemView = (row: Row): ForgeView => ({ ...view, item: rowId(row), repository });
   /** With `quiet` the rows stay until as many pages as that are read again. */
   function fetchPage(
@@ -130,11 +131,7 @@ export function List({
             ? forge.issues({ ...params, filter: filter.value })
             : forge.pullRequests({ ...params, filter: filter.value }),
       (value) => {
-        if (
-          previous &&
-          (previous.repository.owner !== value.repository.owner ||
-            previous.repository.name !== value.repository.name)
-        ) {
+        if (previous && repositoryKey(previous.repository) !== repositoryKey(value.repository)) {
           restore.current = undefined;
           fetchPage(values);
           return;
@@ -254,7 +251,7 @@ export function List({
       change={change}
       search={tab === "runs" ? undefined : search}
       submitSearch={() => fetchPage(fields)}
-      filters={<Filters fields={fields} change={change} />}
+      filters={<Filters unreadable={page?.unreadable ?? 0} fields={fields} change={change} />}
       refresh={{ run: refresh, disabled: !valid }}
       create={tab === "issues" && <span ref={setCreate} className="contents" />}
     >
@@ -305,7 +302,6 @@ export function List({
       {page && (
         <>
           {!rows.length && <Empty tab={tab} fields={fields} change={change} />}
-          {page.unreadable > 0 && <p className="px-2.5">{page.unreadable} unreadable</p>}
           {page.capped && (
             <p className="px-2.5">
               Only the first 1,000 results are available. Narrow the search to see others.

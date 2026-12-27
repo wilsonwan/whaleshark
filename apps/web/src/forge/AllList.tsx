@@ -8,6 +8,7 @@ import { EmptyForge } from "./EmptyForge";
 import { Empty, ListFrame, readingText } from "./ListParts";
 import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
 import {
+  distinctRows,
   firstRound,
   groupRows,
   inOrder,
@@ -164,7 +165,7 @@ export function AllList({
         return {
           state: "read",
           account,
-          page,
+          page: { ...page, unreadable: (earlier?.page.unreadable ?? 0) + page.unreadable },
           pending,
           pages: (earlier?.pages ?? 0) + 1,
           rows: [...(earlier?.rows ?? []), ...(page.items as Row[])],
@@ -245,6 +246,8 @@ export function AllList({
   let checking = false;
   let more = false;
   let total = 0;
+  let unreadable = 0;
+  const successful: Project[] = [];
   for (const p of projects) {
     const result = results[p.id];
     if (!result || result.state === "reading") {
@@ -261,15 +264,17 @@ export function AllList({
       } else failures.push({ project: p, failure: result.failure });
       continue;
     }
+    successful.push(p);
+    unreadable += result.page.unreadable;
     const repository = repositoryKey(result.page.repository);
-    if (seen.has(repository)) continue;
-    seen.set(repository, p);
+    for (const row of result.rows) own.push({ row, project: p, repository });
     if (result.pending) reading++;
     if (result.pending === "checking") checking = true;
     if (result.page.next && !result.pending) more = true;
+    if (seen.has(repository)) continue;
+    seen.set(repository, p);
     total += result.page.total;
     lists.push({ project: p, total: result.page.total, more: !!result.page.next });
-    for (const row of result.rows) own.push({ row, project: p, repository });
   }
 
   const settled = reading === 0 && Object.keys(results).length > 0;
@@ -277,7 +282,7 @@ export function AllList({
   const around = useAround(source, lists, tab, fields.sort, { wanted: whole, round });
   const rows = whole
     ? withAround(own, people, around, fields.sort, read)
-    : own.sort(inOrder(fields.sort));
+    : distinctRows(own).sort(inOrder(fields.sort));
   const groups = groupRows(
     rows.map(({ row, project, repository }) => {
       const item: ForgeView = {
@@ -307,7 +312,7 @@ export function AllList({
       (show !== "everything" || people.known),
   );
   const keyOf = (item?: ForgeView) => item?.item && item.project + "/" + item.item;
-  const only = seen.size === 1 ? [...seen.values()][0] : undefined;
+  const only = successful.length === 1 ? successful[0] : undefined;
   useLayoutEffect(() => {
     if (view.all === "default" && !open && settled && only && !failures.length && !accounts.size)
       replaceView(listView(only, tab));
@@ -320,7 +325,15 @@ export function AllList({
       fields={fields}
       change={change}
       search={tab === "runs" ? undefined : search}
-      filters={<SharedFilters projects={projects} tab={tab} fields={fields} change={change} />}
+      filters={
+        <SharedFilters
+          unreadable={unreadable}
+          projects={projects}
+          tab={tab}
+          fields={fields}
+          change={change}
+        />
+      }
       refresh={{ run: refresh, disabled: !valid }}
     >
       {[...accounts].map(([machine, failure]) => (

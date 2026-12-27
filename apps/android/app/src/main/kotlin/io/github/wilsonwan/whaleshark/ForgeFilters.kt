@@ -83,10 +83,33 @@ internal fun FilterField(
 }
 
 @Composable
+private fun ScopeOptions(
+    title: String,
+    values: Map<String, String>,
+    selected: Set<String>,
+    change: (Set<String>) -> Unit,
+) {
+    ForgeHeading(title)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("All", "filter-$title-all", selected = selected.isEmpty()) { change(emptySet()) }
+        for ((id, name) in values) Chip(
+            name.forgePlain().oneLine(),
+            "filter-$title-$id",
+            selected = id in selected,
+        ) {
+            change(if (id in selected) selected - id else selected + id)
+        }
+    }
+}
+
+@Composable
 internal fun ForgeFilters(
     draft: ForgeSheet.Filters,
     choices: ForgeChoices?,
     close: () -> Unit,
+    computers: Map<String, String> = emptyMap(),
+    repositories: Map<String, String> = emptyMap(),
+    omissions: List<String> = emptyList(),
     query: String? = null,
     restore: ((ForgeFilter) -> Unit)? = null,
     apply: (ForgeFilter) -> Unit,
@@ -102,7 +125,7 @@ internal fun ForgeFilters(
     val more = choices?.assignable?.more == true
     val pulls = tab == ForgeTab.PULLS
     val dismiss = {
-        if (filter == draft.initial) close()
+        if (filter == draft.initial && draft.selection == draft.initialScope) close()
         else if (valid) {
             apply(filter)
             close()
@@ -116,6 +139,13 @@ internal fun ForgeFilters(
                 .testTag("filter-fields"),
             Arrangement.spacedBy(8.dp),
         ) {
+            ScopeOptions("Computers", computers, draft.selection.computers) {
+                draft.selection = draft.selection.copy(computers = it)
+            }
+            ScopeOptions("Repositories", repositories, draft.selection.repositories) {
+                draft.selection = draft.selection.copy(repositories = it)
+            }
+            for (message in omissions) ForgeQuiet(message)
             if (tab == ForgeTab.RUNS) {
                 FilterField("Branch", { filter.branch }) { filter = filter.copy(branch = it) }
                 FilterField("PR number", { number }) {
@@ -235,6 +265,7 @@ internal fun ForgeFilters(
             Arrangement.SpaceBetween,
         ) {
             Action("Clear filters", "clear-filters") {
+                draft.selection = ForgeScope()
                 filter = ForgeFilter()
                 number = ""
                 labelSlots = emptyList()

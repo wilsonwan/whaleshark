@@ -76,7 +76,9 @@ export function MoreEnded({
 /** Several runs are of one commit, so their workflow and branch tell them apart. */
 function secondLine(row: Row, project: string) {
   const run = "workflow" in row ? [row.workflow, row.branch] : [];
-  return ["#" + row.number, project, ...run].filter(Boolean).join(" · ");
+  return ["#" + row.number, "author" in row && row.author?.login, project, ...run]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 interface ForgeRowProps {
@@ -131,8 +133,13 @@ const ForgeRow = memo(function ForgeRow({
     >
       <RowIcon row={row} asked={asked} className="mt-0.5" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex h-5 items-center gap-1.5">
-          <span className={cx("min-w-0 flex-1 truncate text-ui", unread && "font-semibold")}>
+        <span className="flex min-h-5 items-center gap-1.5">
+          <span
+            className={cx(
+              "line-clamp-2 min-w-0 flex-1 text-ui wrap-anywhere",
+              unread && "font-semibold",
+            )}
+          >
             <Revealed controls text={row.title} />
           </span>
           {unread && (
@@ -142,8 +149,8 @@ const ForgeRow = memo(function ForgeRow({
             {sinceText(time, Date.now())}
           </span>
         </span>
-        <span className="flex h-4.5 items-center gap-2 text-small text-muted">
-          <span className="min-w-0 flex-1 truncate">
+        <span className="flex min-h-4.5 items-center gap-2 text-small text-muted">
+          <span className="min-w-0 flex-1 wrap-anywhere">
             <Revealed controls text={secondLine(row, project.name)} />
           </span>
           {"status" in row && row.result === "needs-action" && (

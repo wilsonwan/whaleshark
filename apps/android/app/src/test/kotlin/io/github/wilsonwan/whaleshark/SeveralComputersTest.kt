@@ -113,17 +113,46 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
-    fun forgeSearchPutsAPinOnTheSecondComputerFirst() = runTest {
-        computers("laptop" to listOf(atlas), "office" to listOf(notes)) {
+    fun forgeOffersBothComputersAndOneChoiceForTheSharedRepository() = runTest {
+        val machines = computers("laptop" to listOf(atlas), "office" to listOf(notes))
+        press("place-FORGE")
+        press("forge-filters")
+        compose.onAllNodesWithTag("filter-Repositories-acme/widget").assertCountEquals(1)
+        press("filter-Computers-laptop")
+        press("filter-Computers-office")
+        tag("filter-Computers-laptop").assertIsSelected()
+        tag("filter-Computers-office").assertIsSelected()
+        press("filter-Computers-laptop")
+        press("apply-filters")
+        press("forge-ISSUES")
+        assertTrue(machines.getValue("laptop").params("forge.issues").isEmpty())
+        assertEquals(1, machines.getValue("office").params("forge.issues").size)
+        press("forge-filters")
+        tag("filter-Computers-laptop").assertIsNotSelected()
+        tag("filter-Computers-office").assertIsSelected()
+    }
+
+    @Test
+    fun forgeFiltersPutThePinnedRepositoryOnTheSecondComputerFirst() = runTest {
+        val other = "https://github.com/acme/notes.git"
+        val pinned =
+            FakeMachine.project("n", "notes", "/notes", sharedKey = "folder:notes", address = other)
+        computers("laptop" to listOf(atlas), "office" to listOf(pinned)) {
             features = features + FOLDER_PINS
+            sends("forge.pullRequests") { ReplyError("forge_failed", "Try again.") }
         }
         press("place-FORGE")
-        press("forge-search-open")
-        fun left(id: String) = tag("forge-project-$id").fetchSemanticsNode().positionInRoot.x
-        assertTrue(left("a") < left("n"))
+        press("forge-filters")
+        fun place(name: String) =
+            tag("filter-Repositories-acme/$name").fetchSemanticsNode().positionInRoot.run {
+                y * 10_000 + x
+            }
+        assertTrue(place("atlas") < place("notes"))
+        press("cancel-filters")
         compose.runOnIdle { app.reading.setPins(listOf("shared:folder:notes")) }
         settle()
-        assertTrue(left("n") < left("a"))
+        press("forge-filters")
+        assertTrue(place("notes") < place("atlas"))
     }
 
     @Test

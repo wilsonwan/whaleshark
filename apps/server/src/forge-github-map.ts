@@ -269,8 +269,7 @@ export function checkCounts(data: Node): UnlinkedPull["checks"] {
   const counts = { passed: 0, failed: 0, pending: 0, skipped: 0 };
   let held = 0;
   const last = nodes(data.commits, 1)[0];
-  if (!last) invalid();
-  const rollup = record(last.commit).statusCheckRollup;
+  const rollup = last ? record(last.commit).statusCheckRollup : null;
   if (rollup !== null) {
     const contexts = record(record(rollup).contexts);
     for (const group of [contexts.checkRunCountsByState, contexts.statusContextCountsByState]) {

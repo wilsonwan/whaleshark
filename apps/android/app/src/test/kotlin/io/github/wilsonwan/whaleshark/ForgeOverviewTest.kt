@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.ForgePull
 import io.github.wilsonwan.whaleshark.protocol.ForgeRelated
 import io.github.wilsonwan.whaleshark.protocol.ForgeRepository
 import io.github.wilsonwan.whaleshark.protocol.ForgeReview
+import io.github.wilsonwan.whaleshark.protocol.ForgeRow
 import io.github.wilsonwan.whaleshark.protocol.ForgeRun
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.ForgeThread
@@ -141,11 +142,11 @@ class ForgeOverviewTest {
         val asked = read(setOf("1"))
         assertEquals("Needs your review", ForgeOverview.group(pull(1), asked))
         assertEquals("Yours", ForgeOverview.group(pull(1, author = "me"), asked))
-        assertEquals("Other open", ForgeOverview.group(pull(2, state = "draft"), asked))
+        assertEquals("Other", ForgeOverview.group(pull(2, state = "draft"), asked))
         assertEquals("Other", ForgeOverview.group(pull(3, state = "merged"), asked))
         assertEquals("Assigned to you", ForgeOverview.group(issue(4, "me", listOf("me")), read()))
         assertEquals("Yours", ForgeOverview.group(issue(5, "me"), read()))
-        assertEquals("Other open", ForgeOverview.group(issue(6, "you"), read()))
+        assertEquals("Other", ForgeOverview.group(issue(6, "you"), read()))
         assertEquals(
             "Waits for your yes",
             ForgeOverview.group(run("completed", "needs-action"), read()),
@@ -359,6 +360,61 @@ class ForgeOverviewTest {
             listOf("kept" to "2", "kept" to "1"),
             offline.map { it.first to it.second.key },
         )
+    }
+
+    @Test
+    fun repositoriesGroupBeforePriorityAndSharedRowsKeepTheStrongestMark() {
+        fun read(name: String?, vararg rows: ForgeRow) =
+            ForgeRead(
+                name?.let { ForgeRepository("github", "Org", it) },
+                rows.toList(),
+                setOf("1"),
+                "me",
+                0,
+                null,
+            )
+        val reads =
+            listOf(
+                "b" to read("Beta", pull(1)),
+                "a" to read("Alpha", pull(4), pull(2, "ME"), pull(4)),
+                "c" to read("ALPHA", pull(1), pull(2)),
+                "d" to
+                    read(null, pull(4).copy(url = "https://github.com/org/alpha/pull/4?tab=files")),
+            )
+        val rows = ForgeOverview.merge(reads, ForgeTab.PULLS, null) { it == "c" }
+        assertEquals(
+            listOf("c" to "1", "c" to "2", "a" to "4", "b" to "1"),
+            rows.map { it.first to it.second.key },
+        )
+        assertEquals(
+            listOf("Needs your review", "Yours", "Other", "Needs your review"),
+            rows.map { it.third },
+        )
+        val issue = issue(2, "other").copy(url = "https://github.com/ORG/Alpha/issues/2")
+        val run = run("queued", null).copy(url = "https://github.com/Org/Alpha/actions/runs/1")
+        for ((tab, row) in listOf(ForgeTab.RUNS to run, ForgeTab.ISSUES to issue)) {
+            val copies = listOf("a" to read(null, row), "b" to read("alpha", row))
+            assertEquals(1, ForgeOverview.merge(copies, tab, null) { true }.size)
+        }
+        val current =
+            listOf("a" to read("alpha", run("completed", "passed")), "b" to read("alpha", run))
+        assertEquals(
+            listOf("a" to "Earlier"),
+            ForgeOverview.merge(current, ForgeTab.RUNS, null) { true }.map { it.first to it.third },
+        )
+    }
+
+    @Test
+    fun scopeIntersectsComputersAndRepositoriesAcrossAddressSpellings() {
+        val scope = ForgeScope(setOf("a", "b"), setOf("org/repo", "team/other"))
+        val repo = forgeRepository("git@github.com:Org/Repo.git")
+        assertEquals("org/repo", repo?.key)
+        assertTrue(scope.includes("b", repo))
+        assertTrue(scope.includes("a", forgeRepository("https://github.com/team/Other/")))
+        assertTrue(!scope.includes("c", repo))
+        assertTrue(!scope.includes("b", forgeRepository("org/other")))
+        assertTrue(!scope.includes("a", null))
+        assertTrue(ForgeScope().includes("a", null))
     }
 
     @Test

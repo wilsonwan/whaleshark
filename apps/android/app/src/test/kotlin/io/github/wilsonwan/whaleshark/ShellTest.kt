@@ -312,24 +312,14 @@ abstract class ShellFixture(
 
     internal fun dismissSheet(title: String? = null) = compose.dismissSheet(title)
 
-    internal fun openForgeProject(id: String) {
+    internal fun openForgeList() {
         tap("place-FORGE")
         awaitTag("forge-search-open")
-        chooseForgeProject(id)
         compose.waitForIdle()
     }
 
-    /** Narrows the forge list to the project [id], or to none of them with `all`. */
-    internal fun chooseForgeProject(id: String) {
-        tap("forge-search-open")
-        tag("forge-project-$id").performScrollTo().performClick()
-        tap("forge-search-close")
-    }
-
     internal fun openForgeFilters() {
-        if (compose.onAllNodesWithTag("forge-search-open").fetchSemanticsNodes().isNotEmpty())
-            tap("forge-search-open")
-        tag("forge-filters").performScrollTo().performClick()
+        tap("forge-filters")
     }
 
     /** Lets the fake connection and the screen answer each other twice over. */

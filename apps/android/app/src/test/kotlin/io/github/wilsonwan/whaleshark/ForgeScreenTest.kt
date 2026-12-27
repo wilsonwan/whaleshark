@@ -32,14 +32,15 @@ class ForgeScreenTest : ShellFixture() {
         revert: Boolean = false,
         sinceLook: Boolean = false,
         keep: Boolean = false,
+        multiple: Boolean = false,
     ): FakeMachine {
         val fake =
             FakeMachine(
                 backgroundScope,
-                listOf(
-                    FakeMachine.project(),
+                listOfNotNull(
+                    FakeMachine.project().takeIf { multiple },
                     FakeMachine.project("a/b", "Other"),
-                    FakeMachine.session("s").sessionData {
+                    FakeMachine.session("s", "a/b").sessionData {
                         put("archivedAt", 1)
                         put("state", "done")
                     },
@@ -53,7 +54,7 @@ class ForgeScreenTest : ShellFixture() {
         supply(fake)
         openSavedMachine()
         flush()
-        openForgeProject("a/b")
+        openForgeList()
         flush()
         awaitTag("forge-rows")
         return fake
@@ -397,7 +398,7 @@ class ForgeScreenTest : ShellFixture() {
         tag("forge-search").assertTextContains("morning")
         tap("forge-search-close")
         flush()
-        tag("forge-filtered").assertDoesNotExist()
+        tag("forge-filters").assertContentDescriptionEquals("Filters")
     }
 
     @Test
@@ -526,57 +527,53 @@ class ForgeScreenTest : ShellFixture() {
         loaded("forge-title")
         tap("back")
         tag("forge-row-1001").assertIsFocused()
-        tag("forge-chosen").assertContentDescriptionEquals("Remove filter: Other")
+        tag("forge-filters").assertContentDescriptionEquals("Filters")
         systemBack()
         tag("home").assertExists()
     }
 
     @Test
-    fun theProjectIsAChipOnEveryTab() = runTest {
-        val fake = browser()
+    fun aScopeSurvivesRestartAndLeavesTheOldFolderPreferenceReadable() = runTest {
+        val prefs = app.getSharedPreferences("scope-test", 0)
+        prefs.edit().putString("chosen", "m\np").apply()
+        val overview = ForgeOverview(backgroundScope, prefs)
+        assertEquals(ForgeScope(), overview.selection)
+        val selection = ForgeScope(setOf("m", "n"), setOf("o/a", "o/b"))
+        overview.choose(selection)
+        assertEquals(selection, ForgeOverview(backgroundScope, prefs).selection)
+        assertEquals("m\np", prefs.getString("chosen", null))
+    }
+
+    @Test
+    fun theScopeIsSharedAndTheFilterButtonWorksOnEveryTab() = runTest {
+        browser()
         for (tab in listOf("PULLS", "ISSUES", "RUNS")) {
             tap("forge-$tab")
             flush()
-            tag("forge-chosen").assertContentDescriptionEquals("Remove filter: Other")
+            openForgeFilters()
+            if (tab == "PULLS") {
+                tag("filter-Computers-all").assertIsSelected()
+                tag("filter-Repositories-all").assertIsSelected()
+                tap("filter-Computers-m")
+                tap("filter-Repositories-acme/widget")
+            }
+            tag("filter-Computers-m").assertIsSelected()
+            tag("filter-Repositories-acme/widget").assertIsSelected()
+            tap("apply-filters")
+            tag("forge-filters").assertContentDescriptionEquals("Filters on")
             tap("forge-search-open")
-            tag("forge-project-a/b").assertIsSelected()
-            tag("forge-project-all").assertIsNotSelected()
+            tag("forge-project-a/b").assertDoesNotExist()
+            tag("forge-filters").assertIsSelected()
             tap("forge-search-close")
         }
-        tap("forge-PULLS")
-        flush()
-        val before = fake.params("forge.pullRequests").size
-        tap("forge-search-open")
-        tag("forge-filters").assertIsNotSelected()
-        tap("forge-project-p")
-        tag("forge-project-p").assertIsSelected()
         openForgeFilters()
-        tap("author-me")
-        tap("apply-filters")
-        flush()
-        tag("forge-filters").assertIsSelected()
-        assertControls()
-        val calls = fake.params("forge.pullRequests").drop(before)
-        for (call in calls) assertEquals(
-            "p",
-            call.getValue("target").jsonObject["project"]?.jsonPrimitive?.content,
-        )
-        assertEquals(
-            JsonPrimitive("@me"),
-            calls.last().getValue("filter").jsonObject["author"],
-        )
-        tap("forge-search-close")
-        tag("forge-chosen").assertContentDescriptionEquals("Remove filter: Demo")
-        tap("forge-filtered")
+        tap("clear-filters")
+        tap("cancel-filters")
+        tag("forge-filters").assertContentDescriptionEquals("Filters on")
+        openForgeFilters()
         tap("clear-filters")
         tap("apply-filters")
-        flush()
-        tag("forge-filtered").assertDoesNotExist()
-        tap("forge-chosen")
-        flush()
-        tag("forge-chosen").assertDoesNotExist()
-        tap("forge-search-open")
-        tag("forge-project-all").assertIsSelected()
+        tag("forge-filters").assertContentDescriptionEquals("Filters")
     }
 
     @Test
@@ -601,8 +598,18 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
-    fun suggestionsFollowTheChosenProject() = runTest {
-        val fake = browser()
+    fun suggestionsFollowTheChosenRepository() = runTest {
+        val fake = browser(multiple = true)
+        val page = fake.forge.example("pullRequests")
+        val second = page.changed {
+            put(
+                "repository",
+                page.getValue("repository").jsonObject.changed { put("name", "demo") },
+            )
+        }
+        fake.forge.enqueue("pullRequests", second, page)
+        op("forge-refresh")
+        flush()
         fun labelled(name: String): JsonObject {
             val choices = fake.forge.example("choices")
             val labels = choices.getValue("labels").jsonObject
@@ -615,19 +622,19 @@ class ForgeScreenTest : ShellFixture() {
         val before = fake.params("forge.choices").size
         fake.forge.enqueue("choices", labelled("of-other"), labelled("of-demo"))
         openForgeFilters()
+        tap("filter-Repositories-acme/widget")
         flush()
         tag("suggest-Label 1-0").performScrollTo().assertContentDescriptionEquals("of-other")
         val held = fake.hold("forge.choices")
         tap("cancel-filters")
-        tap("forge-project-p")
         openForgeFilters()
+        tap("filter-Repositories-acme/demo")
         flush()
         tag("suggest-Label 1-0").assertDoesNotExist()
         held.complete(Unit)
         flush()
         tag("suggest-Label 1-0").performScrollTo().assertContentDescriptionEquals("of-demo")
         tap("cancel-filters")
-        tap("forge-project-all")
         openForgeFilters()
         flush()
         tag("suggest-Label 1-0").assertDoesNotExist()
@@ -637,6 +644,13 @@ class ForgeScreenTest : ShellFixture() {
                 it.getValue("target").jsonObject["project"]?.jsonPrimitive?.content
             },
         )
+        tap("filter-Repositories-acme/demo")
+        tap("filter-Repositories-acme/widget")
+        tag("filter-Repositories-acme/demo").assertIsSelected()
+        tag("filter-Repositories-acme/widget").assertIsSelected()
+        tap("apply-filters")
+        flush()
+        compose.onAllNodesWithTag("forge-row-42").assertCountEquals(2)
     }
 
     @Test
@@ -733,15 +747,13 @@ class ForgeScreenTest : ShellFixture() {
         fake.failNext("forge.issues", "no_remote", "This repository has no remote.")
         op("forge-refresh")
         flush()
-        compose.onNodeWithText("There is nothing on GitHub for this folder yet.").assertExists()
+        tag("forge-add").assertExists()
         compose.onNodeWithText("no remote", substring = true).assertDoesNotExist()
         tag("retry-a/b").assertDoesNotExist()
         op("forge-refresh")
         flush()
         tag("forge-row-41").assertExists()
-        compose
-            .onNodeWithText("There is nothing on GitHub for this folder yet.")
-            .assertDoesNotExist()
+        tag("forge-add").assertDoesNotExist()
     }
 
     @Test
@@ -845,7 +857,10 @@ class ForgeScreenTest : ShellFixture() {
         )
         tap("apply-filters")
         flush()
-        compose.onNodeWithText("2 unreadable").assertExists()
+        compose.onNodeWithText("2 unreadable", substring = true).assertDoesNotExist()
+        openForgeFilters()
+        compose.onNodeWithText("Other: 2 unreadable").assertExists()
+        tap("cancel-filters")
         tap("forge-more")
         flush()
         val calls = fake.params("forge.runs")
@@ -906,7 +921,11 @@ class ForgeScreenTest : ShellFixture() {
         )
         openForgeFilters()
         flush()
-        tag("suggest-Label 1-0").performScrollTo().performClick()
+        tag("field-Milestone").performScrollTo()
+        tag("suggest-Label 1-0")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
         tag("field-Label 1").assertTextContains(revealHidden(label).text)
         tap("apply-filters")
         flush()
@@ -1593,9 +1612,8 @@ class ForgeScreenTest : ShellFixture() {
 
     @Test
     fun allProjectsOffersMoreForEachProjectThatHasMore() = runTest {
-        val fake = browser()
+        val fake = browser(multiple = true)
         val page = fake.forge.example("pullRequests")
-        chooseForgeProject("all")
         flush()
         repeat(4) { fake.forge.enqueue("pullRequests", page.changed { put("next", "later") }) }
         op("forge-refresh")
@@ -1611,6 +1629,8 @@ class ForgeScreenTest : ShellFixture() {
         val calls = fake.params("forge.pullRequests")
         assertEquals(before + 1, calls.size)
         assertEquals(JsonPrimitive("later"), calls.last()["cursor"])
+        compose.onAllNodesWithTag("forge-row-42").assertCountEquals(1)
+        compose.onAllNodesWithText("acme/widget").assertCountEquals(1)
     }
 
     @Test
@@ -1629,7 +1649,7 @@ class ForgeScreenTest : ShellFixture() {
     }
 
     @Test
-    fun filteredListShowsChangesRequestedWithoutTheSeparateReviewerLookup() = runTest {
+    fun filteredListShowsChangesRequestedWithAndWithoutReviewerResults() = runTest {
         val fake = browser()
         val page =
             fake.forge.example("pullRequests").changed {
@@ -1642,13 +1662,56 @@ class ForgeScreenTest : ShellFixture() {
                 }
             }
         fake.forge.enqueue("pullRequests", page, page)
+        fake.forge.enqueue("requested-from-me", page, buildJsonObject {})
         openForgeFilters()
         tag("filter-Review-changes-requested").performScrollTo().performClick()
         tap("apply-filters")
         flush()
+        tag("forge-row-42").assert(hasContentDescription("Changes asked", substring = true))
+        tag("forge-row-42").assertContentDescriptionContains("Needs your review", substring = true)
         op("forge-refresh")
         flush()
         tag("forge-row-42").assert(hasContentDescription("Changes asked", substring = true))
+    }
+
+    @Test
+    fun reviewPriorityFollowsItsOwnCursorAndWorksUnderRequired() = runTest {
+        val fake = browser()
+        val page = fake.forge.example("pullRequests")
+        val row = page.getValue("items").jsonArray.first().jsonObject
+        fun rows(numbers: IntRange, cursor: String?) = page.changed {
+            put("items", JsonArray(numbers.map { n -> row.changed { put("number", n) } }))
+            put("total", 51)
+            put("next", cursor)
+        }
+        fake.forge.enqueue("pullRequests", rows(1..50, "main"), rows(51..51, null))
+        fake.forge.enqueue("requested-from-me", rows(1..50, "reviews"), rows(51..51, null))
+        op("forge-refresh")
+        flush()
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-more"))
+        tap("forge-more")
+        flush()
+        assertEquals(JsonPrimitive("reviews"), fake.params("forge.pullRequests").last()["cursor"])
+        tag("forge-rows").performScrollToNode(hasTestTag("forge-row-51"))
+        tag("forge-row-51").assertContentDescriptionContains("Needs your review", substring = true)
+        fake.forge.enqueue("pullRequests", rows(51..51, null))
+        fake.forge.enqueue("requested-from-me", rows(1..50, "reviews"), rows(51..51, null))
+        openForgeFilters()
+        tag("filter-Review-required").performScrollTo().performClick()
+        tap("apply-filters")
+        flush()
+        tag("forge-row-51").assertContentDescriptionContains("Needs your review", substring = true)
+        assertEquals(JsonPrimitive("reviews"), fake.params("forge.pullRequests").last()["cursor"])
+    }
+
+    @Test
+    fun sharedRepositoryOffersSuggestionsFromOneFolder() = runTest {
+        val fake = browser(multiple = true)
+        openForgeFilters()
+        tap("filter-Repositories-acme/widget")
+        flush()
+        tag("suggest-Label 1-0").assertExists()
+        assertEquals(1, fake.params("forge.choices").size)
     }
 
     @Test
@@ -1677,7 +1740,7 @@ class ForgeScreenTest : ShellFixture() {
         tap("apply-filters")
         flush()
         loaded("forge-row-71")
-        compose.onNodeWithText("Needs your review").assertExists()
+        tag("forge-row-71").assertContentDescriptionContains("Needs your review", substring = true)
         tag("forge-rows").performScrollToNode(hasTestTag("forge-more"))
         tap("forge-more")
         flush()
@@ -3041,13 +3104,13 @@ class ForgeScreenTest : ShellFixture() {
     fun pullToRefreshReadsTheSignedInNameAgain() = runTest {
         val fake = browser()
         loaded("forge-row-42")
-        compose.onNodeWithText("Yours").assertDoesNotExist()
+        tag("forge-row-42").assert(!hasContentDescription("Yours", substring = true))
         val account = fake.forge.example("account").changed { put("login", "river") }
         repeat(3) { fake.forge.enqueue("account", account) }
         op("forge-refresh")
         flush()
         loaded("forge-row-42")
-        compose.onNodeWithText("Yours").assertExists()
+        tag("forge-row-42").assertContentDescriptionContains("Yours", substring = true)
     }
 
     @Test
