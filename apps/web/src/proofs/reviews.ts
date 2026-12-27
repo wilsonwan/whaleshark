@@ -1,3 +1,4 @@
+import { ReviewReply } from "../sessions";
 import { maxMessageAttachments } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { activeRecording, Draft } from "../composer";
@@ -20,6 +21,7 @@ const textOf = (note: Note) => note.words.read().text.trim();
 
 /** The notes on one proof that wait to be sent. */
 export class Review {
+  readonly reply = new ReviewReply();
   #notes: readonly Note[] = [];
   #chosen: Note | undefined;
   #sending = false;
@@ -83,8 +85,8 @@ export class Review {
   }
 
   /** Those that say something, as they go out. */
-  written(): (Mark & ProofNote)[] {
-    return this.#notes.flatMap(({ words: _words, id: _id, ...mark }, index) => {
+  written() {
+    return this.#notes.flatMap(({ words: _words, ...mark }, index) => {
       const text = textOf(this.#notes[index]!);
       return text ? [{ ...mark, text }] : [];
     });

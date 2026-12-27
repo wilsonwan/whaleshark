@@ -109,7 +109,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
     setFailure(null);
     setSending(true);
     const delivery = agentRunning(session) ? followUp : "start";
-    const outcome = await source.send(session.id, text, delivery);
+    const outcome = await comments.reply.send(source, session.id, text, delivery);
     setSending(false);
     if (outcome.ok) comments.sent(written);
     else setFailure(outcome.failure.message);

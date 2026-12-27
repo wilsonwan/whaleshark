@@ -131,8 +131,8 @@ export function ProofReview({
             { session: session.id, title, review },
             { delivery, takesPictures: images },
           )
-        : await source
-            .send(session.id, takenMessage(title), delivery)
+        : await review.reply
+            .send(source, session.id, takenMessage(title), delivery)
             .then((outcome) => (outcome.ok ? null : outcome.failure.message));
       if (problem !== null) return;
       review.clear();

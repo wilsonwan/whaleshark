@@ -288,6 +288,8 @@ If you do not like a change, comment on its line:
    To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
 
 Comments that wait stay on that device, also after you close the app. Any key in them is hidden there.
+If the connection drops while you send, retry in the same review. With a server that supports
+retries, the agent gets unchanged comments once.
 The desktop remembers whether long lines wrap.
 
 ## Find a file, or words in one
@@ -391,6 +393,9 @@ You can also ask for one. The desktop app and the phone app both show the cards.
 3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
    it can take pictures. After reconnecting, Whaleshark waits to check this. If the check fails, your
    notes stay open. Press **Send my notes** to try again. If nothing should change, press **Take it**.
+
+If the connection drops while you send, try again in the same review. With a server that supports
+retries, the agent gets your reply once. Changing your notes sends a new message.
 
 A video shows the screen of an Android device, or the page in the browser that you share, while the
 agent uses it, for at most 3 minutes. What the
