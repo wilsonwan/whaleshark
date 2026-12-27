@@ -50,6 +50,14 @@ import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.cardCorner
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
+internal fun rowActionNames(names: List<String>): List<String> {
+    val spoken = names.map { revealHidden(it).text }
+    val counts = spoken.groupingBy { it }.eachCount()
+    return spoken.mapIndexed { index, name ->
+        if (counts.getValue(name) > 1) "$name, row ${index + 1}" else name
+    }
+}
+
 internal val sheetMargin = 14.dp
 internal val rowPadding = 18.dp
 private val rowHeight = 64.dp

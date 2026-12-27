@@ -4,7 +4,7 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -83,7 +83,7 @@ internal fun PromptSheet(text: String, close: () -> Unit, pick: (String) -> Unit
 @Composable
 private fun ColumnScope.PromptList(
     prompts: SavedPrompts,
-    pending: MutableMap<SavedPrompt, Long>,
+    pending: MutableMap<SavedPrompt, PromptKeeper.Removal>,
     text: String,
     edit: (EditedPrompt) -> Unit,
     pick: (SavedPrompt) -> Unit,
@@ -92,6 +92,7 @@ private fun ColumnScope.PromptList(
     val removed = pending.keys
     val time = undoTime()
     val rows = prompts.inOrder(all.filter { one -> removed.none { it.id == one.id } } + removed)
+    val actions = rowActionNames(rows.map { it.name })
     LazyColumn(
         Modifier.weight(1f, fill = false)
             .padding(start = sheetMargin, top = 8.dp, end = sheetMargin, bottom = 16.dp)
@@ -99,15 +100,22 @@ private fun ColumnScope.PromptList(
             .testTag("prompts"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        items(rows, { it.id }) { prompt ->
-            if (prompt in removed)
-                RemovedRow(Modifier.animateItem().rowFill(), prompt.id) {
+        itemsIndexed(rows, { _, prompt -> prompt.id }) { index, prompt ->
+            val name = actions[index]
+            val removal = pending[prompt]
+            if (removal != null)
+                RemovedRow(
+                    Modifier.animateItem().rowFill(),
+                    prompt.id,
+                    removal.name,
+                ) {
                     pending.remove(prompt)
                     prompts.restore(prompt)
                 }
             else
-                PromptRow(Modifier.animateItem(), prompt, edit, { pick(prompt) }) {
-                    pending[prompt] = SystemClock.elapsedRealtime() + time
+                PromptRow(Modifier.animateItem(), prompt, name, edit, { pick(prompt) }) {
+                    pending[prompt] =
+                        PromptKeeper.Removal(name, SystemClock.elapsedRealtime() + time)
                     prompts.remove(prompt.id)
                 }
         }
@@ -127,6 +135,7 @@ private fun ColumnScope.PromptList(
 private fun PromptRow(
     modifier: Modifier,
     prompt: SavedPrompt,
+    name: String,
     edit: (EditedPrompt) -> Unit,
     pick: () -> Unit,
     remove: () -> Unit,
@@ -142,7 +151,6 @@ private fun PromptRow(
         detailLines = 1,
         trailing = {
             Row(Modifier.offset(x = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                val name = revealHidden(prompt.name).text
                 IconAction(
                     LineIcons.pencil,
                     "Change $name",
@@ -210,7 +218,9 @@ private fun ColumnScope.PromptFields(
 
 /** Makes a prompt of a message that stands in the conversation. */
 internal class PromptKeeper {
-    val removed = mutableStateMapOf<SavedPrompt, Long>()
+    class Removal(val name: String, val deadline: Long)
+
+    val removed = mutableStateMapOf<SavedPrompt, Removal>()
 
     /** The form among the saved prompts. */
     var edited by mutableStateOf<EditedPrompt?>(null)
@@ -222,10 +232,10 @@ internal class PromptKeeper {
 
     @Composable
     fun Show() {
-        for ((prompt, deadline) in removed) {
+        for ((prompt, removal) in removed) {
             key(prompt) {
-                LaunchedEffect(deadline) {
-                    delay(deadline - SystemClock.elapsedRealtime())
+                LaunchedEffect(removal) {
+                    delay(removal.deadline - SystemClock.elapsedRealtime())
                     removed.remove(prompt)
                 }
             }

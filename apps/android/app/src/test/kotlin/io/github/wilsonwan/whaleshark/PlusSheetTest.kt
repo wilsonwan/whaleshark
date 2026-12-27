@@ -47,6 +47,89 @@ class PlusSheetTest : ConversationFixture() {
     private val box
         get() = tag("message").fetchSemanticsNode().config[SemanticsProperties.EditableText].text
 
+    private fun TestScope.removeBothAndRestoreSecond(first: String, second: String) {
+        tap("remove-$first")
+        tap("remove-$second")
+        tag("undo-$first").assertContentDescriptionEquals("Undo removal of Review, row 1")
+        compose.onNodeWithContentDescription("Undo removal of Review, row 2").performClick()
+        settle()
+        tag("remove-$second").assertContentDescriptionEquals("Remove Review, row 2")
+        tag("undo-$first").performClick()
+        settle()
+        tag("remove-$first").assertContentDescriptionEquals("Remove Review, row 1")
+    }
+
+    @Test
+    fun pendingPromptNamesSurviveEarlierExpiry() = runTest {
+        for (id in listOf("a", "b", "c")) prompts.save("Review", "Check $id", id)
+        open(1)
+        settle()
+        tap("attach")
+        tap("add-prompt")
+        tap("remove-a")
+        compose.mainClock.advanceTimeBy(1000)
+        tap("remove-b")
+        compose.mainClock.advanceTimeBy(1000)
+        tap("remove-c")
+        compose.mainClock.advanceTimeBy(4200)
+        settle()
+        tag("undo-a").assertDoesNotExist()
+        tag("undo-b").assertContentDescriptionEquals("Undo removal of Review, row 2")
+        compose.onNodeWithContentDescription("Undo removal of Review, row 3").performClick()
+        settle()
+        assertEquals("c", prompts.all.value.single().id)
+    }
+
+    @Test
+    fun pendingKeptNamesSurviveEarlierExpiry() = runTest {
+        open(1)
+        settle()
+        for (body in listOf("notes", "changes")) {
+            tag("message").performTextReplacement("Review\n$body")
+            tap("attach")
+            tap("keep-message")
+        }
+        tap("attach")
+        tap("kept-messages")
+        val (first, second) = checkNotNull(sessions.composer).input.kept
+        tap("remove-${first.at}")
+        advanceTimeBy(1000)
+        tap("remove-${second.at}")
+        advanceTimeBy(5200)
+        settle()
+        tag("undo-${first.at}").assertDoesNotExist()
+        tag("undo-${second.at}").assertContentDescriptionEquals("Undo removal of Review, row 2")
+    }
+
+    @Test
+    fun duplicateFirstLinesKeepDistinctActions() = runTest {
+        open(1)
+        settle()
+        for (body in listOf("Review\nnotes", "Review \nchanges")) {
+            tag("message").performTextReplacement(body)
+            tap("attach")
+            tap("keep-message")
+        }
+        tap("attach")
+        tap("kept-messages")
+        val input = checkNotNull(sessions.composer).input
+        val (first, second) = input.kept
+        removeBothAndRestoreSecond(first.at.toString(), second.at.toString())
+        assertEquals(listOf(first, second), input.kept)
+    }
+
+    @Test
+    fun duplicatePromptNamesKeepDistinctActions() = runTest {
+        prompts.save("Review", "Check notes", "a")
+        prompts.save("Review", "Check changes", "b")
+        open(1)
+        settle()
+        tap("attach")
+        tap("add-prompt")
+        removeBothAndRestoreSecond("a", "b")
+        assertEquals(listOf("a", "b"), prompts.all.value.map { it.id })
+    }
+
     @Test
     fun keepAndSwapFromTheBoxWithAFreshUndoPeriodForEachRemoval() = runTest {
         val machine = open(1)
@@ -72,7 +155,7 @@ class PlusSheetTest : ConversationFixture() {
         compose.activityRule.scenario.recreate()
         showConversation(machine)
         settle()
-        tag("undo-$at").assertExists()
+        tag("undo-$at").assertContentDescriptionEquals("Undo removal of First")
         advanceTimeBy(3500)
         compose.mainClock.advanceTimeBy(3500)
         tap("undo-$at")
@@ -204,7 +287,7 @@ class PlusSheetTest : ConversationFixture() {
         compose.activityRule.scenario.recreate()
         showConversation(machine)
         settle()
-        tag("undo-review").assertExists()
+        tag("undo-review").assertContentDescriptionEquals("Undo removal of Review")
         compose.mainClock.advanceTimeBy(3000)
         settle()
         tag("undo-review").assertDoesNotExist()

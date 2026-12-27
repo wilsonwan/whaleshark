@@ -36,6 +36,19 @@ class WaitingMessagesTest : ConversationFixture() {
     }
 
     @Test
+    fun pendingQueueNamesSurviveDisconnection() = runTest {
+        val fake = openRunning(queued("a", "again"), queued("b", "again"))
+        tag("remove-b").performClick()
+        settle()
+        tag("remove-a").performClick()
+        settle()
+        fake.drop()
+        settle()
+        tag("undo-b").assertContentDescriptionEquals("Undo removal of message 2, again")
+        tag("undo-a").assertContentDescriptionEquals("Undo removal of message 1, again")
+    }
+
+    @Test
     fun anOldServersWaitingMessagesDisappearAfterAMove() = runTest {
         val fake = openRunning(queued("a", "later"))
         tag("stop").performClick()
@@ -103,6 +116,32 @@ class WaitingMessagesTest : ConversationFixture() {
         await(hasAnyAncestor(hasTestTag("item-a")) and hasText("Quick reply unavailable"))
         compose.onNode(under and hasText("Quick reply · All clear")).assertExists()
         assertEquals(2, fake.params("sessions.sendQueued").size)
+    }
+
+    @Test
+    fun namedActionsRestoreTheRightMessages() = runTest {
+        val fake = openRunning(queued("a", "first"), queued("b", "second"))
+        fun action(name: String) = compose.onNodeWithContentDescription(name).assertHasClickAction()
+        action("Send now, message 1, first")
+        action("Send now, message 2, second")
+        action("Remove message 1, first").performClick()
+        settle()
+        action("Remove message 2, second").performClick()
+        settle()
+        assertTrue(fake.order().isEmpty())
+        action("Undo removal of message 2, second").performClick()
+        settle()
+        assertEquals(listOf("b"), fake.order())
+        action("Undo removal of message 1, first").performClick()
+        settle()
+        assertEquals(listOf("a", "b"), fake.order())
+    }
+
+    @Test
+    fun namedActionsDistinguishIdenticalMessages() = runTest {
+        openRunning(queued("a", "again"), queued("b", "again"))
+        tag("remove-a").assertContentDescriptionEquals("Remove message 1, again")
+        tag("remove-b").assertContentDescriptionEquals("Remove message 2, again")
     }
 
     private val three = arrayOf(queued("a", "first"), queued("b", "second"), queued("c", "third"))
