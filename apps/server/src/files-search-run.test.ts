@@ -81,6 +81,37 @@ function repository(h: Harness): void {
   h.write("a.txt", "needle\n");
 }
 
+test("search stops Git at the first eligible line beyond 2,000", async () => {
+  const h = harness({
+    environment: (base, root) => {
+      const bin = join(root, "bin");
+      writeGitWrapper(
+        bin,
+        base,
+        `case "$*" in *" grep "*)
+          "$real" "$@"
+          sleep 2
+          touch '${bin}/remainder'
+          head -c 1048576 /dev/zero
+          exit 0;;
+        esac`,
+      );
+      return { ...base, PATH: pathWith(base, bin) };
+    },
+  });
+  initRepository(h.baseEnv, h.project);
+  for (let i = 0; i < 20; i++) h.write(`file-${i}`, "needle\n".repeat(101));
+  h.write("last", "needle\n");
+  const found = await h.search("needle");
+  expect(existsSync(join(h.root, "bin", "remainder"))).toBe(false);
+  expect(found.complete).toBe(false);
+  expect(found.files).toHaveLength(20);
+  for (const file of found.files) {
+    expect(file.lines).toHaveLength(100);
+    expect(file.more).toBe(1);
+  }
+});
+
 describe("the time limit of a search", () => {
   test("a Git that never ends gives timed_out with the search's message, and leaves no process", async ({
     signal,

@@ -87,12 +87,12 @@ export function RequestLine({ item }: { item: RequestItem }) {
   const { open, trigger, panel } = useDisclosure();
   const agent = useSessionAgent()?.name ?? "The agent";
   const joined = joinedWith(item);
-  const opensQuestion =
-    item.details.kind === "question" &&
-    (item.outcome === "answered" || item.outcome === "dismissed");
+  const opensQuestion = item.details.kind === "question" && item.outcome !== "open";
   const opens = opensQuestion || joined.length > 0;
   const handler = useOrigin(
-    opensQuestion && "answeredBy" in item ? item.answeredBy?.session : undefined,
+    opensQuestion && item.outcome !== "cancelled" && "answeredBy" in item
+      ? item.answeredBy?.session
+      : undefined,
   );
   if (item.outcome === "open")
     return <RequestButton id={item.request} title={requestTitle(item.details, agent)} />;

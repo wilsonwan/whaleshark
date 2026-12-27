@@ -302,7 +302,7 @@ export const deviceEvents = {
 };
 
 /** The kinds of data frames on a device's transfer. A receiver skips any other kind. */
-const kind = { size: 1, picture: 2, more: 3, confirm: 1, renew: 2 } as const;
+const kind = { size: 1, picture: 2, more: 3, confirm: 1, renew: 2, shown: 10 } as const;
 const isFull = 1;
 const isImage = 2;
 const pictureHeader = 10;
@@ -323,18 +323,33 @@ export interface DevicePicture extends DevicePictureHead {
   bytes: Uint8Array;
 }
 
+export interface DevicePictureSize {
+  width: number;
+  height: number;
+  /** The size of the screen itself, when its pictures are smaller. */
+  screen?: { width: number; height: number };
+}
+
 export type DeviceFrame =
-  | { type: "size"; width: number; height: number }
+  | ({ type: "size" } & DevicePictureSize)
   | { type: "picture"; head: DevicePictureHead; size: number; bytes: Uint8Array }
   | { type: "more"; bytes: Uint8Array };
 
 /** The size of the pictures that follow, in pixels. */
-export function encodeDeviceSize(width: number, height: number): Uint8Array {
-  const bytes = new Uint8Array(5);
+export function encodeDeviceSize(
+  width: number,
+  height: number,
+  screen?: DevicePictureSize["screen"],
+): Uint8Array {
+  const bytes = new Uint8Array(screen ? 9 : 5);
   const view = new DataView(bytes.buffer);
   bytes[0] = kind.size;
   view.setUint16(1, width);
   view.setUint16(3, height);
+  if (screen) {
+    view.setUint16(5, screen.width);
+    view.setUint16(7, screen.height);
+  }
   return bytes;
 }
 
@@ -367,7 +382,10 @@ export function decodeDeviceFrame(data: Uint8Array): DeviceFrame | undefined {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   if (data[0] === kind.size && data.length >= 5) {
     const [width, height] = [view.getUint16(1), view.getUint16(3)];
-    return width && height ? { type: "size", width, height } : undefined;
+    if (!width || !height) return;
+    const screen = data.length >= 9 && { width: view.getUint16(5), height: view.getUint16(7) };
+    const isWhole = screen && screen.width && screen.height;
+    return { type: "size", width, height, ...(isWhole && { screen }) };
   }
   if (data[0] === kind.more && data.length > 1) return { type: "more", bytes: data.subarray(1) };
   if (data[0] !== kind.picture || data.length <= pictureHeader) return;
@@ -384,10 +402,22 @@ export function decodeDeviceFrame(data: Uint8Array): DeviceFrame | undefined {
 }
 
 /** What a client sends on the transfer. `received` counts every byte of data, modulo 2^32. */
-export type DeviceAnswer = { type: "confirm"; received: number } | { type: "renew" };
+export type DeviceAnswer =
+  | { type: "confirm"; received: number }
+  | { type: "renew" }
+  /** How large the client shows the whole screen, in pixels of its display. */
+  | { type: "shown"; width: number; height: number };
 
 export function encodeDeviceAnswer(answer: DeviceAnswer): Uint8Array {
   if (answer.type === "renew") return Uint8Array.of(kind.renew);
+  if (answer.type === "shown") {
+    const bytes = new Uint8Array(5);
+    const view = new DataView(bytes.buffer);
+    bytes[0] = kind.shown;
+    view.setUint16(1, Math.min(0xffff, Math.ceil(answer.width)));
+    view.setUint16(3, Math.min(0xffff, Math.ceil(answer.height)));
+    return bytes;
+  }
   const bytes = new Uint8Array(5);
   bytes[0] = kind.confirm;
   new DataView(bytes.buffer).setUint32(1, answer.received >>> 0);
@@ -396,8 +426,13 @@ export function encodeDeviceAnswer(answer: DeviceAnswer): Uint8Array {
 
 export function decodeDeviceAnswer(data: Uint8Array): DeviceAnswer | undefined {
   if (data[0] === kind.renew) return { type: "renew" };
-  if (data[0] !== kind.confirm || data.length < 5) return;
+  if (data.length < 5) return;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data[0] === kind.shown) {
+    const [width, height] = [view.getUint16(1), view.getUint16(3)];
+    return width && height ? { type: "shown", width, height } : undefined;
+  }
+  if (data[0] !== kind.confirm) return;
   return { type: "confirm", received: view.getUint32(1) };
 }
 
@@ -408,10 +443,13 @@ export function decodeDeviceAnswer(data: Uint8Array): DeviceAnswer | undefined {
 export class DevicePictures {
   #picture: { head: DevicePictureHead; bytes: Uint8Array; filled: number } | undefined;
 
-  receive(data: Uint8Array): DevicePicture | { width: number; height: number } | undefined {
+  receive(data: Uint8Array): DevicePicture | DevicePictureSize | undefined {
     const frame = decodeDeviceFrame(data);
     if (!frame) return;
-    if (frame.type === "size") return { width: frame.width, height: frame.height };
+    if (frame.type === "size") {
+      const { type: _, ...size } = frame;
+      return size;
+    }
     if (frame.type === "picture") {
       if (this.#picture) throw new Error("A picture began inside another");
       this.#picture = { head: frame.head, bytes: new Uint8Array(frame.size), filled: 0 };

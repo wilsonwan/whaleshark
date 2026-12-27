@@ -320,6 +320,34 @@ test("a concurrent edit refuses the stale save and leaves the form open", async 
   expect((await store.list()).webhooks[0]?.name).toBe("Other name");
 });
 
+test.each([
+  { sender: "Other", input: "issues, push", events: ["issues", "push"] },
+  { sender: "GitHub", input: "issues\npush", events: ["issues", "push"] },
+  { sender: "GitHub", input: "build,failed\ndeploy", events: ["build,failed", "deploy"] },
+])(
+  "switching to $sender preserves the event names in $input",
+  async ({ sender, input, events }) => {
+    const { user, store } = await start();
+    await user.click(button("New webhook"));
+    field("Name", "Triage");
+    field("Prompt", "Check");
+    async function chooseSender(label: string) {
+      await user.click(screen.getByRole("combobox", { name: "Sender" }));
+      await user.click(await screen.findByRole("option", { name: label }));
+    }
+    if (sender === "GitHub") await chooseSender("Other");
+    field("Events", input);
+    await chooseSender(sender);
+    const separator = sender === "GitHub" && !input.includes(",") ? ", " : "\n";
+    expect(screen.getByLabelText("Events")).toHaveProperty("value", events.join(separator));
+    await user.click(button("Save"));
+    expect((await store.list()).webhooks.at(-1)).toMatchObject({
+      sender: sender.toLowerCase(),
+      filter: { events },
+    });
+  },
+);
+
 test("renaming an Other webhook preserves commas in an event name", async () => {
   const { user, store } = await start();
   const hook = (await store.list()).webhooks[1]!;

@@ -10,6 +10,7 @@ export const tooManyRequestsText = `The agent asked for more than ${maxOpenReque
 export const unshownRequestText = "The agent asked something the server could not show";
 
 export interface AnswerLimits {
+  numeric?: boolean;
   minItems?: number;
   maxItems?: number;
 }
@@ -151,6 +152,11 @@ function questionsClosing(
   return { outcome: "answered", answers };
 }
 
+export function unsafeInteger(text: string): boolean {
+  const value = Number(text);
+  return Number.isInteger(value) && !Number.isSafeInteger(value);
+}
+
 function questionProblem(question: QuestionForm, given: QuestionAnswer): string | undefined {
   if (given.chosen.some((label) => !question.labels.has(label))) {
     return "chooses a label that is not one of its options";
@@ -163,6 +169,8 @@ function questionProblem(question: QuestionForm, given: QuestionAnswer): string 
   if (!question.written && written) {
     return "is written, where the question takes no written answer";
   }
+  if (question.numeric && given.written !== null && unsafeInteger(given.written))
+    return "is too large to send exactly";
   const values = given.chosen.length + Number(written);
   if (!values) return "is empty";
   if (question.minItems !== undefined && values < question.minItems)

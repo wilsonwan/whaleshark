@@ -231,6 +231,22 @@ test("the rules and the memory can be read and changed", async () => {
   expect(mission.rules).toBe("Ask before everything.");
 });
 
+test("an archived project opens with read-only rules and memory", async () => {
+  const source = friendsSource();
+  await source.missions!.call("missions.archive", { id: missionId, archived: true });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(button("1 archived project"));
+  await user.click(button(/First release for friends/));
+  await user.click(await screen.findByRole("tab", { name: "Rules" }));
+  expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
+  expect(button("Change Rules").hasAttribute("disabled")).toBe(true);
+  expect(button("Change Memory").hasAttribute("disabled")).toBe(true);
+  await user.click(button("signing"));
+  expect(await screen.findByText("The test certificate lasts until March.")).toBeTruthy();
+  expect(button("Change signing").hasAttribute("disabled")).toBe(true);
+});
+
 test("a project is archived without a question, and comes back", async () => {
   const { user } = await open();
   await user.click(await screen.findByRole("button", { name: "Project menu" }));

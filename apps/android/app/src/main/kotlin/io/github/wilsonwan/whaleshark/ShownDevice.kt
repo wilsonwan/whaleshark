@@ -5,6 +5,7 @@ import android.view.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntSize
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DeviceAnswers
 import io.github.wilsonwan.whaleshark.protocol.DeviceChange
@@ -30,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +97,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
             if (costly) maxOf(best, DeviceQuality.LOW) else best
         }
     private val troubles = ArrayDeque<TimeMark>()
+    private val place = MutableStateFlow<IntSize?>(null)
 
     private var followers = 0
     private var followed: Connected? = null
@@ -110,6 +113,11 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
 
     fun act(frame: ByteArray) {
         input?.invoke(frame)
+    }
+
+    /** Tells how large the whole screen is shown, in pixels of the phone. */
+    fun showAt(size: IntSize) {
+        place.value = size
     }
 
     fun show(surface: Surface, turned: Boolean) {
@@ -224,6 +232,12 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                     is Success -> {
                         input = { machine.link.sendData(connection, transfer, it) }
                         launch {
+                            place.filterNotNull().collect {
+                                val answer = DeviceAnswers.shown(it.width, it.height)
+                                machine.link.sendData(connection, transfer, answer)
+                            }
+                        }
+                        launch {
                             quality.first { it != wanted }
                             end.complete(End.QUALITY)
                         }
@@ -260,7 +274,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     private fun draw(image: DeviceImage) {
         when (image) {
             is DeviceImage.Size -> {
-                size = image
+                size = image.screen ?: image
                 player.resize(image)
             }
             is DeviceImage.Picture ->

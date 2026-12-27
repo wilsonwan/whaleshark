@@ -1479,7 +1479,8 @@ export class Sessions implements ToolSessions {
     this.#claimSwitch(live, "model");
     const { model, thinkingLevel } = params;
     try {
-      await this.#options.models.checkChoice(adapter, model, thinkingLevel, fast);
+      const offered = await this.#options.models.checkChoice(adapter, model, thinkingLevel, fast);
+      const storedFast = adapter.id === "codex" && !offered?.fast ? false : fast;
       activeSender(params);
       await this.#switch(
         live,
@@ -1490,7 +1491,8 @@ export class Sessions implements ToolSessions {
             : `${model ?? "default"} at ${thinkingLevel ?? "default"}`,
           target: source ? "another model" : modelTarget(model, thinkingLevel),
           run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast),
-          store: () => this.#storeModel(live, model, thinkingLevel, !!source, ultracode, fast),
+          store: () =>
+            this.#storeModel(live, model, thinkingLevel, !!source, ultracode, storedFast),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -5658,11 +5660,6 @@ export class Sessions implements ToolSessions {
     const why = "a fresh conversation follows its full one";
     const closing = this.#closeAgent(live, why);
     this.#changeReference(live, undefined, why);
-    if (live.unwrittenContext) this.#clock.clearTimeout(live.unwrittenContext.timer);
-    live.unwrittenContext = undefined;
-    inTransaction(this.#options.db, () => this.#store.setContext(id, null));
-    live.record = { ...live.record, context: null };
-    this.#put(live);
     await closing;
     return true;
   }
@@ -5680,7 +5677,9 @@ export class Sessions implements ToolSessions {
       if (reference === undefined) {
         const gone = old ?? copyOf?.reference;
         if (gone !== undefined) this.#points.forgetReference(id, gone);
-        if (copyOf) this.#points.setHead({ ...live.record, copyOf: undefined }, false);
+        if (copyOf)
+          this.#points.setHead({ ...live.record, copyOf: undefined, context: null }, false);
+        else this.#store.setContext(id, null);
       }
     });
     if (copyOf) for (const resume of live.turn?.copyWaiters ?? []) resume();
@@ -5691,8 +5690,12 @@ export class Sessions implements ToolSessions {
       reference,
       copyOf: undefined,
       ...(taken && { wentBack: undefined }),
+      ...(reference === undefined && { context: null }),
     };
     if (reference === undefined) {
+      if (live.unwrittenContext) this.#clock.clearTimeout(live.unwrittenContext.timer);
+      live.unwrittenContext = undefined;
+      if (!live.turn) this.#put(live);
       this.#options.log(`Cleared the agent's reference for session ${live.record.id}: ${why}`);
     }
   }

@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import {
   maxEmulatorVersions,
   maxToolsTerms,
+  sameEmulatorSettings,
   type DeviceSetup,
   type DeviceToolsOffer,
   type EmulatorSettings,
@@ -115,7 +116,14 @@ export class AndroidSetup implements PlatformSetup {
   readonly #downloads: string;
   readonly #unpacking: string;
   #catalogue: { read: Promise<AndroidCatalogue>; until: number } | undefined;
-  #run: { state: DeviceSetup; end: AbortController; ended: Promise<void> } | undefined;
+  #run:
+    | {
+        state: DeviceSetup;
+        emulator: EmulatorSettings | undefined;
+        end: AbortController;
+        ended: Promise<void>;
+      }
+    | undefined;
   #failed: { version?: string; problem: string } | undefined;
   #changed: () => void = () => {};
   readonly #closing = new AbortController();
@@ -171,17 +179,21 @@ export class AndroidSetup implements PlatformSetup {
     return this.#run !== undefined;
   }
 
+  #alreadyInstalling(emulator?: EmulatorSettings): boolean {
+    const run = this.#run;
+    if (!run) return false;
+    if (emulator ? sameEmulatorSettings(run.emulator, emulator) : !run.emulator) return true;
+    throw new DeviceRefused("Something else is being installed. Try it again after that.");
+  }
+
   async install(offer: string, emulator?: EmulatorSettings): Promise<void> {
+    if (this.#alreadyInstalling(emulator)) return;
     const version = emulator?.version;
-    if (this.#run) {
-      if (this.#run.state.version === version) return;
-      throw new DeviceRefused("Something else is being installed. Try it again after that.");
-    }
     const { parts, tools } = await this.#wanted(version);
     if (nameOf(tools) !== offer)
       throw new DeviceRefused("Google offers something else now. Look at it once more.");
     await this.#checkDisk(tools.packages, kindOf(parts) === "emulators");
-    if (this.#run) return;
+    if (this.#alreadyInstalling(emulator)) return;
     this.#failed = undefined;
     const end = new AbortController();
     const total = sizeOf(tools.packages);
@@ -190,7 +202,7 @@ export class AndroidSetup implements PlatformSetup {
       ...(version && { version }),
       progress: { received: 0, total },
     };
-    const run = { state, end, ended: Promise.resolve() };
+    const run = { state, emulator, end, ended: Promise.resolve() };
     this.#run = run;
     run.ended = this.#install(tools.packages, emulator, end.signal);
     this.#changed();

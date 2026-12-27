@@ -1,11 +1,14 @@
 import type { ListedComputer } from "@whaleshark/protocol";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import * as addresses from "../phones/addresses.ts";
 import type { ReachedAt } from "../phones/outside.ts";
 import { fakeSsh, hostKey } from "../phones/test-phones.ts";
 import type { Ssh } from "../phones/ssh.ts";
 import { TestClock } from "../test-sessions.ts";
 import { temporaryFolder } from "../test-support.ts";
+import * as wsl from "../wsl.ts";
 import { ComputerDescription, type DescriptionOptions } from "./description.ts";
+import { otherComputers } from "./index.ts";
 import { OutsideAddresses } from "./outside-store.ts";
 
 const id = "1f0e8c52-7a3b-4d69-9c1e-0b2a4d6f8e10";
@@ -95,6 +98,34 @@ test("it looks again only when something may have changed", async () => {
   clock.advance(61 * 60_000);
   await look(description);
   expect(looks).toBe(3);
+});
+
+test("address replies pick up a move before the next network check and wait for one in progress", async () => {
+  let address = "192.168.1.20";
+  const inWsl = vi.spyOn(wsl, "runsInWsl").mockReturnValue(false);
+  onTestFinished(() => inWsl.mockRestore());
+  const own = vi.spyOn(addresses, "ownNetwork").mockImplementation(() => address);
+  onTestFinished(() => own.mockRestore());
+  const ssh = fakeSsh({
+    reachable: async (port) => [{ address, port, keys: [hostKey], tailnet: false }],
+  });
+  const others = otherComputers({
+    id,
+    clock,
+    dataDir: folder,
+    shown: () => shown,
+    account: { ssh, user: "sam" },
+    log: () => {},
+  });
+  onTestFinished(() => others.stop());
+  others.onChanged(() => {});
+  expect(await others.addresses()).toEqual(kiln.addresses);
+  clock.advance(4_999);
+  address = "10.0.0.20";
+  expect(await others.addresses()).toEqual([{ address, port: 22 }]);
+  address = "10.0.0.21";
+  clock.advance(1);
+  expect(await others.addresses()).toEqual([{ address, port: 22 }]);
 });
 
 test("whoever listens hears soon where the computer is after its network changed", async () => {

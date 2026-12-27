@@ -439,19 +439,22 @@ test.skipIf(process.platform !== "linux").each(["still", "low", "high"])(
   },
 );
 
-/** Shows a desktop of 32 × 18 to a client that takes video. `paint` fills it with one grey. */
-async function film() {
+/** Shows a desktop to a client that takes video. `paint` fills it with one grey. */
+async function film(size = small) {
   const { service, socket, connect } = setup();
   const device = await service.start("one");
   const client = connect(true, false, true);
-  const paint = await paintsFor(socket, () =>
-    client.call("devices.attach", { device, transfer: 1, quality: "high" }),
+  const { paint, peer } = await paintsFor(
+    socket,
+    () => client.call("devices.attach", { device, transfer: 1, quality: "high" }),
+    size,
   );
   const pictures = new DevicePictures();
   const answer = (value: Parameters<typeof encodeDeviceAnswer>[0]) =>
     client.send(encodeDeviceAnswer(value));
   let read = 0;
   let received = 0;
+  const sizes: unknown[] = [];
   const next = async () => {
     for (;;) {
       await vi.waitFor(() => expect(client.data.length).toBeGreaterThan(read));
@@ -460,13 +463,16 @@ async function film() {
       const whole = pictures.receive(bytes);
       answer({ type: "confirm", received });
       if (whole && "bytes" in whole) return whole;
+      if (whole) sizes.push(whole);
     }
   };
-  return { paint, next, answer };
+  return { paint, peer, next, answer, sizes, client };
 }
 
-/** A screen of 32 × 18 for whoever `watch` lets connect. The result fills it with one grey. */
-async function paintsFor(socket: string, watch: () => unknown) {
+const small = { width: 32, height: 18 };
+
+/** A screen for whoever `watch` lets connect. `paint` fills it with one grey. */
+async function paintsFor(socket: string, watch: () => unknown, { width, height } = small) {
   const server = createServer();
   onTestFinished(() => {
     server.close();
@@ -479,12 +485,35 @@ async function paintsFor(socket: string, watch: () => unknown) {
   onTestFinished(() => {
     peer.destroy();
   });
-  await handshake(peer, [0, 32, 0, 18]);
-  return async (grey: number) => {
+  const size = [width >> 8, width & 255, height >> 8, height & 255];
+  await handshake(peer, size);
+  const paint = async (grey: number, takesMs = 0) => {
     await readExactly(peer, 10);
-    peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, 0, 32, 0, 18, 0, 0, 0, 0));
-    peer.write(Buffer.alloc(32 * 18 * 4, grey));
+    await delay(takesMs);
+    peer.write(Buffer.of(0, 0, 0, 1, 0, 0, 0, 0, ...size, 0, 0, 0, 0));
+    peer.write(Buffer.alloc(width * height * 4, grey));
   };
+  return { paint, peer };
+}
+
+/** Shows the same desktop over a line that always has room. */
+async function directFilm() {
+  const { socket } = setup();
+  const line = new PictureLine({ write: () => {}, renew: () => {} });
+  vi.spyOn(line, "hasRoom", "get").mockReturnValue(true);
+  const picture = vi.spyOn(line, "picture");
+  let view: DesktopView | undefined;
+  const { paint } = await paintsFor(socket, () => {
+    const work = { path: socket, quality: "high", encoder: findEncoder() } as const;
+    view = new DesktopView(
+      work,
+      line,
+      () => {},
+      () => {},
+    );
+  });
+  onTestFinished(() => view!.stop());
+  return { paint, picture, view: view! };
 }
 
 const withoutEncoder = findEncoder() ? "" : " (missing ffmpeg)";
@@ -505,28 +534,57 @@ test.skipIf(process.platform !== "linux" || !!withoutEncoder)(
 );
 
 test.skipIf(process.platform !== "linux" || !!withoutEncoder)(
+  "a video is as large as it is shown, and clicks count on the whole desktop" + withoutEncoder,
+  async () => {
+    const screen = { width: 1920, height: 1080 };
+    const { paint, peer, next, answer, sizes, client } = await film(screen);
+    await paint(40);
+    expect(await next()).toMatchObject({ isFull: true });
+    expect(sizes).toEqual([screen]);
+    const showAt = async (width: number, height: number) => {
+      answer({ type: "shown", width, height });
+      await vi.waitFor(async () => expect((await next()).isFull).toBe(true));
+    };
+    await showAt(1000, 562);
+    await showAt(300, 169);
+    await showAt(1500, 844);
+    expect(sizes).toEqual([
+      screen,
+      { width: 1280, height: 720, screen },
+      { width: 960, height: 540, screen },
+      screen,
+    ]);
+    answer({ type: "shown", width: 1000, height: 562 });
+    await vi.waitFor(async () => expect((await next()).isFull).toBe(true));
+    await readExactly(peer, 10);
+    client.send(encodeDesktopInput({ type: "pointer", buttons: 1, x: 1, y: 1 }));
+    expect(await readExactly(peer, 6)).toEqual(Buffer.of(5, 1, 7, 127, 4, 55));
+  },
+);
+
+test.skipIf(process.platform !== "linux" || !!withoutEncoder)(
+  "the time a desktop takes to give a picture does not slow its video down" + withoutEncoder,
+  async () => {
+    const { paint } = await directFilm();
+    await paint(0);
+    const count = 30;
+    const start = performance.now();
+    for (let i = 1; i <= count; i++) await paint(i * 8, 25);
+    const each = (performance.now() - start) / count;
+    expect(each).toBeGreaterThan(30);
+    expect(each).toBeLessThan(50);
+  },
+);
+
+test.skipIf(process.platform !== "linux" || !!withoutEncoder)(
   "a video goes on when its line turns out slow, and starts over only once" + withoutEncoder,
   async () => {
-    const { socket } = setup();
-    const line = new PictureLine({ write: () => {}, renew: () => {} });
-    vi.spyOn(line, "hasRoom", "get").mockReturnValue(true);
-    const picture = vi.spyOn(line, "picture");
-    let view: DesktopView | undefined;
-    const paint = await paintsFor(socket, () => {
-      const work = { path: socket, quality: "high", encoder: findEncoder() } as const;
-      view = new DesktopView(
-        work,
-        line,
-        () => {},
-        () => {},
-      );
-    });
-    onTestFinished(() => view!.stop());
+    const { paint, picture, view } = await directFilm();
     const fulls = () => picture.mock.calls.filter(([{ isFull }]) => isFull).length;
     await paint(40);
     await vi.waitFor(() => expect(fulls()).toBe(1));
     // One of these comes while a picture is being made.
-    const lower = setInterval(() => view!.lower(), 1);
+    const lower = setInterval(() => view.lower(), 1);
     onTestFinished(() => clearInterval(lower));
     await paint(90);
     await vi.waitFor(() => expect(fulls()).toBe(2));

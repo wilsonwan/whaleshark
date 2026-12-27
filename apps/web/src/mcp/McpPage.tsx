@@ -21,7 +21,7 @@ import { credentialLabel, credentials, signInProblem } from "./Credentials";
 import { definition } from "./definition";
 import { Offers } from "./Offers";
 import { HubServers, MovedLine, RanForOthers, SharedFromHere } from "./OnHub";
-import { useHubPlace, useServersBefore, type HubAdd, type LocalAdd } from "./place";
+import { useHubPlace, useMcpHistory, type HubAdd, type LocalAdd } from "./place";
 import { Review, Text } from "./Review";
 import { stale, uncertain, unsupported, type Action, type Target } from "./source";
 import { ToHub } from "./ToHub";
@@ -322,7 +322,7 @@ function Servers({
   }, []);
   const { servers, switches } = target.directory;
   const place = useHubPlace(id, name);
-  const before = useServersBefore(id);
+  const history = useMcpHistory(id);
   const [expanded, expand] = useState(false);
   const [toHub, sendToHub] = useState<McpServer>();
   const canUseHub = place !== undefined && place.problem === undefined;
@@ -436,6 +436,7 @@ function Servers({
   }
   function server(row: McpServer) {
     const { id } = row;
+    const move = history?.moved.find((one) => one.server === id);
     return (
       <ServerRow
         key={id}
@@ -448,7 +449,7 @@ function Servers({
         moved={
           place && (
             <>
-              {local && canUseHub && !place.here?.moved.some((one) => one.server === id) && (
+              {local && canUseHub && !move && (
                 <div className="pl-9.5">
                   <Button aria-label={`Move ${row.name} to the hub`} onClick={() => sendToHub(row)}>
                     Move to the hub
@@ -463,6 +464,7 @@ function Servers({
           <>
             <Offers
               server={row}
+              moved={move?.done === true}
               projects={projects}
               agents={agents}
               switches={switches}
@@ -541,14 +543,14 @@ function Servers({
           )}
         </p>
       )}
-      {before && (!place?.isHub || local) && (
+      {history && (!place?.isHub || local) && (
         <RanForOthers
-          names={before.servers.flatMap(
+          names={history.before.flatMap(
             (one) => servers.find((server) => server.id === one)?.name ?? [],
           )}
           computer={inSentence(name)}
           isHub={!!place?.isHub}
-          dismiss={before.dismiss}
+          dismiss={history.dismiss}
         />
       )}
       {(!local || visible.length > 0) && (

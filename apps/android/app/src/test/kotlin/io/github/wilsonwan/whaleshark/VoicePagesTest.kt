@@ -83,7 +83,7 @@ class VoicePagesTest : ShellFixture() {
     private suspend fun TestScope.open(page: String, state: JsonObject? = null) {
         shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
-        fake.features = listOf("dictation", "dictation-engines")
+        fake.features = listOf("dictation", "dictation-engines", "checked-word-edits")
         if (state != null) fake.dictation.state = JsonObject(fake.dictation.state + state)
         fake.answers("dictation.wordList") { params ->
             JsonObject(params + mapOf("terms" to JsonArray(terms), "limit" to JsonPrimitive(500)))
@@ -372,6 +372,7 @@ class VoicePagesTest : ShellFixture() {
         val sent = fake.params("dictation.updateTerm").single()
         assertEquals("t", sent.string("id"))
         assertEquals("Beluga", sent.string("term"))
+        assertEquals(JsonObject(terms.first() - "id" - "updated"), sent["original"])
         assertEquals(
             listOf("blue ga", "bell uga"),
             sent["heardAs"]!!.jsonArray.map { it.jsonPrimitive.content },
@@ -399,7 +400,9 @@ class VoicePagesTest : ShellFixture() {
         open("word-list")
         press("word-t")
         press("delete-word")
-        assertEquals("t", fake.params("dictation.removeTerm").single().string("id"))
+        val sent = fake.params("dictation.removeTerm").single()
+        assertEquals("t", sent.string("id"))
+        assertEquals(JsonObject(terms.first() - "id" - "updated"), sent["original"])
         listed(term("u", "Beluga"))
         tag("word-t").assertDoesNotExist()
         tap("undo-word")

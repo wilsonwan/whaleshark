@@ -149,7 +149,7 @@ export function setup(
     fail: (error) => failed.push(error),
     processes: new MemoryProcesses(),
     idleCloseMs,
-    models: { checkChoice: async () => {} },
+    models: { checkChoice: async () => undefined },
     attachments: testAttachments(db, clock, options.dataDir ? { dataDir: options.dataDir } : {}),
     pages: options.pages ?? testPages,
     clock,

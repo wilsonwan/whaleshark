@@ -10,6 +10,7 @@ import { OwnWindowBody } from "../ui/own-window-body";
 import { usePageVisible } from "../ui/usePageVisible";
 import { listenToDesktop } from "./desktop-input";
 import { pieces } from "./input";
+import { followSize } from "./shown-size";
 import { showScreen } from "./screen";
 import type { DevicePort, ShownScreen } from "./source";
 
@@ -34,7 +35,7 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
   const toggle = useRef<HTMLButtonElement>(null);
   const canTake = hasFeature(useConnection(), desktopControlFeature);
   const { id, name } = device;
-  const [size, setSize] = useState({ width: 1280, height: 800 });
+  const [size, setSize] = useState({ width: 1920, height: 1080 });
   const [density, setDensity] = useState(1);
   const [native, setNative] = useState(false);
   const [live, setLive] = useState<ShownScreen>();
@@ -60,8 +61,12 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
         );
       },
     });
+    const following = followSize(own, canvas.current!, (width, height) =>
+      shown.showAt(width, height),
+    );
     return () => {
       own.removeEventListener("resize", measure);
+      following();
       shown.close();
     };
   }, [port, id, own]);

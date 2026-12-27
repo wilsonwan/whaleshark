@@ -145,7 +145,8 @@ export interface GitCommand {
   timeLimitMs: number;
   /** Filters each chunk before the output limit applies. */
   filterStdout?: (chunk: Buffer) => Buffer | Promise<Buffer>;
-  onStdout?: (chunk: Buffer) => void;
+  /** Consumes output instead of buffering it. Return "cut" to stop Git. With "drop" all bytes are delivered. */
+  onStdout?: (chunk: Buffer) => "cut" | void;
   /** The most bytes of standard output kept. */
   maxStdout: number;
   /**
@@ -488,18 +489,16 @@ function runGit(
     const keep = (chunk: Buffer) => {
       if (ending !== undefined) return;
       if (!chunk.length) return;
-      command.onStdout?.(chunk);
       const room = command.maxStdout - kept;
-      if (chunk.length <= room) {
-        chunks.push(chunk);
-        kept += chunk.length;
-        return;
-      }
-      if (room > 0) {
-        chunks.push(chunk.subarray(0, room));
-        kept += room;
-      }
-      if (command.overflow === "drop") return;
+      const part = chunk.length <= room ? chunk : chunk.subarray(0, room);
+      if (command.onStdout) {
+        if (command.onStdout(command.overflow === "drop" ? chunk : part) === "cut") {
+          end("cut");
+          return;
+        }
+      } else if (part.length) chunks.push(part);
+      kept += part.length;
+      if (chunk.length <= room || command.overflow === "drop") return;
       end(command.overflow === "cut" ? "cut" : "overflow");
     };
     const read = async () => {

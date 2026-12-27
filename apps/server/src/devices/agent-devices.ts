@@ -183,7 +183,7 @@ export class AgentDevices {
   picture(call: AgentCall): Promise<{ device: Device; size: ScreenSize; jpeg: Buffer }> {
     return this.#look(call, "look", async (device) => {
       const photo = await this.#options.devices.platform.photo(device.id);
-      const { jpeg } = agentPicture(photo);
+      const { jpeg } = agentPicture(photo, 1024);
       return { device, size: { width: photo.width, height: photo.height }, jpeg };
     });
   }

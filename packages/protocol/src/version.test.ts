@@ -18,6 +18,7 @@ describe("compatibility", () => {
       "project-icons",
       "favicons",
       "dictation-engines",
+      "checked-word-edits",
       "voice-replies",
       "audio-attachments",
       "favorites",

@@ -63,7 +63,7 @@ function setup() {
     processes: new MemoryProcesses(),
     idleCloseMs,
     maxQueued,
-    models: { checkChoice: async () => {} },
+    models: { checkChoice: async () => undefined },
     clock,
     attachments: testAttachments(db, clock),
     pages: testPages,

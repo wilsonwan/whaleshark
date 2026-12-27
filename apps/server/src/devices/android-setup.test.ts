@@ -211,6 +211,34 @@ describe("installing the Android tools", () => {
     expect(at.has("sdk/emulator/emulator")).toBe(true);
   });
 
+  test("only the same emulator can retry while Android downloads", async () => {
+    const at = await setup([]);
+    const path = "/android/repository/sys-img/google_apis/older.zip";
+    at.google.route(path, (request, response) =>
+      serveContent(archives.system, request, response, { holdAfter: 50 }),
+    );
+    const phone = { size: "phone", version: "15" } as const;
+    const { offer } = await at.tools.offer("15");
+    await at.tools.install(offer, phone);
+    await until(() => at.google.requests.some((request) => request.path === path), "the download");
+    await at.tools.install(offer, { ...phone });
+    await expect(at.tools.install(offer, { ...phone, size: "tablet" })).rejects.toThrow(
+      "Something else is being installed",
+    );
+    await expect(at.tools.install(offer, { ...phone, memory: 4 })).rejects.toThrow(
+      "Something else is being installed",
+    );
+  });
+
+  test("an installation that starts during the disk check also blocks another emulator", async () => {
+    const at = await setup([]);
+    const { offer } = await at.tools.offer("15");
+    const first = at.tools.install(offer, { size: "phone", version: "15" });
+    const second = at.tools.install(offer, { size: "tablet", version: "15" });
+    await first;
+    await expect(second).rejects.toThrow("Something else is being installed");
+  });
+
   test("another version of Android is installed for one emulator", async () => {
     const at = await setup([]);
     expect(at.now()).toBeUndefined();

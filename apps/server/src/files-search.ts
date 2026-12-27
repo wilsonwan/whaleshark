@@ -14,9 +14,9 @@ import {
   type SearchLine,
 } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
-import { notAFolder, pathRefusal, type FileCall } from "./files-call.ts";
+import { gitRecords, notAFolder, pathRefusal, type FileCall } from "./files-call.ts";
 import type { OpenFolder } from "./files-system.ts";
-import type { GitOutput } from "./git-run.ts";
+import type { GitCommand, GitOutput } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
 
 /** How long a search has, from the arrival of its request. */
@@ -76,15 +76,22 @@ async function grepFolder(
   signal: AbortSignal,
 ): Promise<FilesSearchResult> {
   const gitPrefix = await workTreePrefix(call, cwd, signal);
+  const search = searchOutput({
+    gitPrefix: gitPrefix ?? Buffer.alloc(0),
+    folder,
+    query: params.query,
+    regex: params.regex === true,
+    caseSensitive: params.caseSensitive === true,
+  });
   const output = await runGit(
     call,
     cwd,
     call.excludingData(grepArguments(params, gitPrefix !== undefined), folder.toString()),
     maxSearchOutputBytes,
-    "cut",
     signal,
+    search.write,
   );
-  if (output.code === 1) return { files: [], complete: true, skipped: 0 };
+  if (!output.cut && output.code === 1) return { files: [], complete: true, skipped: 0 };
   if (output.code !== 0 && !output.cut) {
     if (
       params.regex === true &&
@@ -95,14 +102,7 @@ async function grepFolder(
     }
     throw gitFailed();
   }
-  const found = parseSearchOutput(output.stdout, {
-    gitPrefix: gitPrefix ?? Buffer.alloc(0),
-    folder,
-    query: params.query,
-    regex: params.regex === true,
-    caseSensitive: params.caseSensitive === true,
-  });
-  return { files: found.files, complete: found.complete && !output.cut, skipped: found.skipped };
+  return { ...search.result, complete: !output.cut };
 }
 
 function lastFatalLine(stderr: string): string | undefined {
@@ -114,13 +114,14 @@ async function runGit(
   cwd: string,
   args: readonly string[],
   maxStdout: number,
-  overflow: "cut" | "fail",
   signal: AbortSignal,
+  onStdout?: GitCommand["onStdout"],
 ): Promise<GitOutput> {
   try {
     return await call.git(cwd, args, maxStdout, {
       timeLimitMs: searchTimeLimitMs,
-      overflow,
+      overflow: "cut",
+      onStdout,
       signal,
     });
   } catch (error) {
@@ -141,7 +142,6 @@ async function workTreePrefix(
     cwd,
     ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
     maxScopeOutputBytes,
-    "cut",
     signal,
   );
   if (output.cut) throw gitFailed();
@@ -197,44 +197,38 @@ type Place =
  * text for each matching line, with the records of a file together. An incomplete last record is
  * dropped.
  */
-export function parseSearchOutput(output: Buffer, options: SearchOutputOptions): FilesSearchResult {
+export function searchOutput(options: SearchOutputOptions) {
   const files: SearchFile[] = [];
+  const result = { files, skipped: 0 };
   const measure = lengthMeasure(options);
-  let skipped = 0;
   let lines = 0;
   let bytes = 2;
   let previous: Buffer | undefined;
   let place: Place = { kind: "left-out" };
-  for (let at = 0; at < output.length;) {
-    const pathEnd = output.indexOf(0, at);
-    const numberEnd = pathEnd === -1 ? -1 : output.indexOf(0, pathEnd + 1);
-    const columnEnd = numberEnd === -1 ? -1 : output.indexOf(0, numberEnd + 1);
-    const textEnd = columnEnd === -1 ? -1 : output.indexOf(0x0a, columnEnd + 1);
-    if (textEnd === -1) break;
-    const rawPath = output.subarray(at, pathEnd);
-    at = textEnd + 1;
+  const write = gitRecords([0, 0, 0, 0x0a], (fields) => {
+    const rawPath = fields[0]!;
     if (previous === undefined || !rawPath.equals(previous)) {
       previous = rawPath;
       place = placeOf(rawPath, options);
     }
-    if (place.kind === "left-out") continue;
+    if (place.kind === "left-out") return;
     if (place.kind === "skipped") {
-      skipped++;
-      continue;
+      result.skipped++;
+      return;
     }
     if (place.entry !== undefined && place.entry.lines.length === maxSearchLinesPerFile) {
       place.entry.more++;
-      continue;
+      return;
     }
-    const number = Number(output.toString("latin1", pathEnd + 1, numberEnd));
-    if (!Number.isSafeInteger(number) || number < 1) continue;
-    const text = output.subarray(columnEnd + 1, textEnd);
+    const number = Number(fields[1]!.toString("latin1"));
+    if (!Number.isSafeInteger(number) || number < 1) return;
+    const text = fields[3]!;
     const decoded = decode(text);
     if (decoded === undefined) {
-      skipped++;
-      continue;
+      result.skipped++;
+      return;
     }
-    const column = Number(output.toString("latin1", numberEnd + 1, columnEnd));
+    const column = Number(fields[2]!.toString("latin1"));
     const line = lineOf(
       number,
       decoded,
@@ -243,12 +237,12 @@ export function parseSearchOutput(output: Buffer, options: SearchOutputOptions):
     );
     const lineSize = Buffer.byteLength(JSON.stringify(line));
     const starts = place.entry === undefined;
-    if (starts && files.length === maxSearchFiles) return { files, skipped, complete: false };
+    if (starts && files.length === maxSearchFiles) return "cut";
     const size = starts
       ? sizeWithLargestMore(place.path) + lineSize + (files.length === 0 ? 0 : 1)
       : lineSize + 1;
     if (lines === maxSearchLines || bytes + size > maxSearchBytes) {
-      return { files, skipped, complete: false };
+      return "cut";
     }
     bytes += size;
     lines++;
@@ -257,8 +251,8 @@ export function parseSearchOutput(output: Buffer, options: SearchOutputOptions):
       files.push(place.entry);
     }
     place.entry.lines.push(line);
-  }
-  return { files, skipped, complete: true };
+  });
+  return { write, result };
 }
 
 function sizeWithLargestMore(path: string): number {

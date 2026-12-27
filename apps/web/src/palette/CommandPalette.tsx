@@ -1,5 +1,11 @@
 import { useDeliveryChoice, useMergeArchive } from "../settings";
-import { useFolderCommands, startTerminal, canCreate, terminalFocus } from "../terminals";
+import {
+  useFolderCommands,
+  startTerminal,
+  canCreate,
+  useCanCreate,
+  terminalFocus,
+} from "../terminals";
 import { useOrderedFolders } from "../folder-pins";
 import { useSavedSetting } from "../saved-settings";
 import { downloadAction } from "../update/current";
@@ -326,7 +332,8 @@ export function CommandPalette() {
     stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
   const known = commands.filter((command) => palette && command.available());
-  const saved: Command[] = useFolderCommands().map(({ id, command }) => ({
+  const folderCommands = useFolderCommands();
+  const saved: Command[] = (useCanCreate() ? folderCommands : []).map(({ id, command }) => ({
     id,
     title: command.name,
     words: ["Terminal", command.line],

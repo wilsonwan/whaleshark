@@ -514,17 +514,20 @@ export class Hub {
       return {};
     },
     "hub.take": async (params) => {
-      const { state } = this.#keeper.takeFrom(params);
-      if (state === "taken" && params.devices && this.#devices) {
-        const computer = this.#keeper.computerOf(params.member);
+      const result = this.#keeper.takeFrom(params);
+      if (result.state === "gone") return result;
+      let computer;
+      if (params.devices && this.#devices) {
+        computer = this.#keeper.computerOf(params.member);
         if (!computer) return { state: "gone" };
         const devices = await this.#devices.report(params.member, computer, params.devices);
-        if (!devices || this.#keeper.computerOf(params.member) !== computer)
-          return { state: "gone" };
-        return { state, devices };
+        if (!devices) return { state: "gone" };
+        result.devices = devices;
       }
-      const addresses = state === "taken" ? await this.#addresses?.() : undefined;
-      return { state, ...(addresses?.length && { addresses }) };
+      const addresses = await this.#addresses?.();
+      if (computer && this.#keeper.computerOf(params.member) !== computer) return { state: "gone" };
+      if (addresses?.length) result.addresses = addresses;
+      return result;
     },
     "hub.follow": ({ after }, call) => {
       const { epoch } = this.#keeper;

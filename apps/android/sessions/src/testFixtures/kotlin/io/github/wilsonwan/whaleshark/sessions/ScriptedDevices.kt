@@ -222,6 +222,19 @@ class ScriptedDevices(private val machine: FakeMachine) {
         )
     }
 
+    /** The pictures of a [transfer] are smaller than the screen that they show. */
+    suspend fun size(transfer: Long, width: Int, height: Int, screen: Pair<Int, Int>) =
+        machine.deliver(
+            transfer,
+            ByteBuffer.allocate(9)
+                .put(1)
+                .putShort(width.toShort())
+                .putShort(height.toShort())
+                .putShort(screen.first.toShort())
+                .putShort(screen.second.toShort())
+                .array(),
+        )
+
     suspend fun size(transfer: Long, width: Int, height: Int) =
         machine.deliver(
             transfer,

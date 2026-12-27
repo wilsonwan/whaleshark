@@ -115,7 +115,7 @@ test("a branch name is asked for like a title", async () => {
   expect(calls()).toHaveLength(1);
 });
 
-test.each(["no-default", "late-dialog", "bad-text", "aborted", "error", "late-level"])(
+test.each(["no-default", "late-dialog", "bad-text", "aborted", "error", "length", "late-level"])(
   "title fails on %s",
   async (scenario) => {
     await expect(write(scenario)).rejects.toThrow();

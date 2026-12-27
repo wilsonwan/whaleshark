@@ -1,4 +1,11 @@
-import { createContext, useContext, useMemo, useLayoutEffect, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useMemo,
+  useLayoutEffect,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import type { FolderCommand } from "@whaleshark/protocol";
 import { machineOf } from "../composer/drafts";
 import { composerOf } from "../composer/focus";
@@ -61,10 +68,16 @@ export function TerminalProvider({
 export const useTerminals = () => useContext(Context)!;
 export const viewKey = (machine: string, id: string) => JSON.stringify([machine, id]);
 export function canCreate() {
+  const state = current?.shown?.state;
+  if (state?.starting || state?.listing) return false;
   const opened = openedSession();
   if (!opened || opened.session.archivedAt !== null) return false;
   const status = opened.source.getConnection();
   return status.source === "sample" || (status.live && status.state.state === "connected");
+}
+const noSubscription = () => () => {};
+export function useCanCreate() {
+  return useSyncExternalStore(current?.shown?.subscribe ?? noSubscription, canCreate);
 }
 export const canClose = () => !!current?.shown?.state.selected && !!current.shown.state.port;
 export const canSwitch = () => (current?.shown?.state.records.length ?? 0) > 1;

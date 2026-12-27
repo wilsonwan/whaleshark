@@ -240,6 +240,21 @@ test("a successful retry with an unfamiliar block clears the earlier error", () 
   expect(events.at(-1)).toEqual({ type: "turn-ended", outcome: "done" });
 });
 
+test("Pi fails a turn that settles at the output limit", () => {
+  const { running, send, events, settle } = fixture();
+  running();
+  send({
+    type: "message_end",
+    message: { role: "assistant", stopReason: "length", content: [] },
+  });
+  settle();
+  expect(events.at(-1)).toEqual({
+    type: "turn-ended",
+    outcome: "failed",
+    error: "Pi reached the model's output limit.",
+  });
+});
+
 test("only the last assistant error or final retry failure survives, and abort wins", () => {
   const { running, send, events, settle, pi, reply } = fixture();
   running();
@@ -250,6 +265,7 @@ test("only the last assistant error or final retry failure survives, and abort w
     });
   assistant("error");
   send({ type: "agent_end", willRetry: true });
+  assistant("length");
   assistant("stop");
   settle();
   expect(events.at(-1)).toMatchObject({ outcome: "done" });

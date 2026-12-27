@@ -13,6 +13,7 @@ import io.github.wilsonwan.whaleshark.protocol.AccessOpening
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.HubMember
 import io.github.wilsonwan.whaleshark.protocol.Phones
+import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -156,32 +157,63 @@ internal class DeviceSwitches(val owner: HubOwner) {
         val answer = CompletableDeferred<List<String>?>()
     }
 
+    private class Choice(affected: List<Hub.Affected>, val keep: List<String>) {
+        val reviewed = affected.map { it.key }.toSet()
+    }
+
+    private suspend fun review(id: String, affected: List<Hub.Affected>): List<String>? {
+        if (affected.isEmpty()) return emptyList()
+        val question = Preview(owner.nameOf(id) ?: id, affected, owner.ownKey())
+        preview = question
+        val answer = question.answer.await()
+        preview = null
+        return answer
+    }
+
     suspend fun change(hub: String?, ids: List<String>, on: Boolean, then: suspend () -> Unit) {
         if (busy) return
         busy = true
         problem = null
         try {
             val picture = owner.computers.picture.value
-            if (hub != null && (!on || hub in picture.withDevices))
-                for (id in ids) {
-                    val connection = picture.withDevices[id] ?: continue
-                    if (picture.states[id]?.hub != hub) continue
-                    var keep: List<String>? = null
-                    while (true) {
-                        val call = Hub.switchDevices(hub, on, keep)
-                        val result = owner.computers.deviceCall(id, connection, call)
-                        if (result is SessionResult.Failure) {
+            if (hub != null && (!on || hub in picture.withDevices)) {
+                val targets = ids.filter {
+                    it in picture.withDevices && picture.states[it]?.hub == hub
+                }
+                suspend fun <T> call(id: String, request: SessionCall<T>): T? {
+                    val connection = picture.withDevices.getValue(id)
+                    return when (val result = owner.computers.deviceCall(id, connection, request)) {
+                        is SessionResult.Success -> result.value
+                        is SessionResult.Failure -> {
                             problem = result.message
-                            return
+                            null
                         }
-                        val reply = (result as SessionResult.Success).value
-                        if (reply.done) break
-                        val choice = Preview(owner.nameOf(id) ?: id, reply.affected, owner.ownKey())
-                        preview = choice
-                        keep = choice.answer.await() ?: return
-                        preview = null
                     }
                 }
+
+                val choices = mutableMapOf<String, Choice>()
+                if (!on && targets.size > 1)
+                    for (id in targets) {
+                        val affected = call(id, Hub.devices())?.affected ?: return
+                        choices[id] = Choice(affected, review(id, affected) ?: return)
+                    }
+                for (id in targets) {
+                    val choice = choices[id]
+                    var keep: List<String>? = null
+                    while (true) {
+                        val reply = call(id, Hub.switchDevices(hub, on, keep)) ?: return
+                        if (reply.done) break
+                        if (choice == null) {
+                            keep = review(id, reply.affected) ?: return
+                        } else if (
+                            keep != null || reply.affected.any { it.key !in choice.reviewed }
+                        ) {
+                            problem = "The devices changed. Try again."
+                            return
+                        } else keep = choice.keep
+                    }
+                }
+            }
             then()
         } finally {
             preview = null

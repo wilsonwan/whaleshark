@@ -572,7 +572,7 @@ test("showing another native view hides the focused one and restores UI focus", 
 
 const latePage = { text: "later", next: null, truncated: false };
 
-test("Windows loads the session forward and tears it down when the machine withdraws permission", async () => {
+function forwardedBrowser() {
   const scope = { ...target, machine: "aaaaaaaaaaaa" };
   const directory = {
     watching: true,
@@ -599,12 +599,14 @@ test("Windows loads the session forward and tears it down when the machine withd
       },
     },
   };
-  const server = Object.assign(new EventEmitter(), {
-    listening: true,
-    listen: vi.fn(),
-    address: () => ({ address: "127.0.0.1", port: 5050 }),
-    close: vi.fn(),
-  });
+  const makeServer = (port: number) =>
+    Object.assign(new EventEmitter(), {
+      listening: true,
+      listen: vi.fn(),
+      address: () => ({ address: "127.0.0.1", port }),
+      close: vi.fn(),
+    });
+  let server: ReturnType<typeof makeServer>;
   const win = fakeWindow();
   const forwards = new Forwards({
     registry: registry as unknown as MachineRegistry,
@@ -620,13 +622,58 @@ test("Windows loads the session forward and tears it down when the machine withd
     manager.close();
     forwards.close();
   });
-  const id = await manager.request({ ...scope, action: "create", remote: 80, connection: 1 });
-  server.emit("listening");
-  const snapshot = await forwards.request({ ...scope, action: "list" });
-  if (!snapshot || typeof snapshot === "number") throw Error("Expected an open forward");
-  const generation = snapshot.rows[0]!.generation;
-  await manager.request({ ...scope, action: "open", id, generation });
+  async function open(remote: number, local: number) {
+    server = makeServer(local);
+    const id = await manager.request({ ...scope, action: "create", remote, connection: 1 });
+    server.emit("listening");
+    const snapshot = await forwards.request({ ...scope, action: "list" });
+    if (!snapshot || typeof snapshot === "number") throw Error("Expected an open forward");
+    const generation = snapshot.rows.find((row) => row.id === id)!.generation;
+    await manager.request({ ...scope, action: "open", id, generation });
+    await tick();
+    return server;
+  }
+  return { scope, manager, win, directory, shared, changed, open };
+}
+
+test("a blocked redirect on a new forward keeps the requested port for Reload", async () => {
+  const { open, win } = forwardedBrowser();
+  await open(3000, 5050);
+  contents[0]!.finish();
+  await open(5173, 6060);
+  contents[1]!.emit("will-redirect", {
+    isMainFrame: true,
+    url: "http://127.0.0.1:9999/",
+    preventDefault: vi.fn(),
+  });
+  expect(win.webContents.send.mock.calls.at(-1)![1]).toMatchObject({
+    state: "blocked",
+    address: "",
+    attempted: "5173",
+  });
+});
+
+test("a failed second forward keeps its own port for retry before any page commits", async () => {
+  const { scope, manager, open, win } = forwardedBrowser();
+  await open(3000, 5050);
+  contents[0]!.finish();
+  await open(5173, 6060);
+  const loading = win.webContents.send.mock.calls.at(-1)![1];
+  const wc = contents[1]!;
+  expect(wc.url).toBe("http://127.0.0.1:6060/");
+  wc.emit("did-fail-load", {}, -102, "private", wc.url, true);
   await tick();
+  const failed = win.webContents.send.mock.calls.at(-1)![1];
+  expect(loading).toMatchObject({ state: "loading", address: "", attempted: "5173" });
+  expect(failed).toMatchObject({ state: "failed", address: "", attempted: "5173" });
+  await manager.request({ ...scope, action: "load", text: failed.attempted, connection: 1 });
+  await tick();
+  expect(contents[2]!.url).toBe(wc.url);
+});
+
+test("Windows loads the session forward and tears it down when the machine withdraws permission", async () => {
+  const { scope, manager, win, directory, shared, changed, open } = forwardedBrowser();
+  const server = await open(80, 5050);
   const wc = contents[0]!;
   expect(wc.loadURL).toHaveBeenCalledWith(origin + "/");
   wc.finish();

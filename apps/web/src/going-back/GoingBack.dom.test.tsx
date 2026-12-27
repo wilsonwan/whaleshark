@@ -1,8 +1,8 @@
 import { resetDrafts, sessionDraft } from "../composer";
-import { undoGoBack } from "./store";
+import { goBack, undoGoBack } from "./store";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { failed, ok } from "../sessions";
+import { appFailures, failed, ok } from "../sessions";
 import { agentWith, allCapabilities } from "../test/agents";
 import { createMockSource, renderApp, showView, type MockSource } from "../test/app";
 import { project, session, T0 } from "../test/sessions";
@@ -156,6 +156,143 @@ test("going back puts the words into the box, and undo takes them out again", as
   await waitFor(() => expect(shown("Fixed.")).toBe(true));
   expect((await box()).value).toBe("");
   expect(screen.queryByText("Went back")).toBeNull();
+});
+
+test("a lost Go back reply returns the message above later typing when the session catches up", async () => {
+  const app = await start();
+  const field = await box();
+  const goBack = app.source.goBack;
+  vi.spyOn(app.source, "goBack").mockResolvedValueOnce(failed(appFailures.connection_lost));
+  await choose(app, 1, "Go back to here");
+  await screen.findByText(appFailures.connection_lost);
+  await app.user.type(field, "Also check this");
+  const refresh = vi.spyOn(app.source, "sessionPoints");
+  await act(async () => {
+    await goBack("a", "two");
+  });
+  await screen.findByText("Went back");
+  await waitFor(() => expect(field.value).toBe("Fix that\nAlso check this"));
+  expect(files()).toHaveLength(1);
+  expect(screen.queryByText(appFailures.connection_lost)).toBeNull();
+  expect(refresh).toHaveBeenCalledTimes(1);
+
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(field.value).toBe("Also check this"));
+});
+
+function loseUndoReply(source: MockSource) {
+  const undo = source.undoGoBack;
+  vi.spyOn(source, "undoGoBack").mockImplementationOnce(async (id) => {
+    await undo(id);
+    return failed(appFailures.connection_lost);
+  });
+}
+
+test("a lost Undo reply clears the error after the returned words were replaced", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  const field = await box();
+  await app.user.clear(field);
+  await app.user.type(field, "My own words");
+  loseUndoReply(app.source);
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  await waitFor(() => expect(screen.queryByText(appFailures.connection_lost)).toBeNull());
+  expect(field.value).toBe("My own words");
+});
+
+test.each([
+  { target: 5, lost: false },
+  { target: 11, lost: false },
+  { target: 11, lost: true },
+])(
+  "a lost Undo reply after going back to message $target of 60 (Go back reply lost: $lost)",
+  async ({ target, lost }) => {
+    const messages = Array.from({ length: 60 }, (_, i) =>
+      said(String(i + 1), `Message ${i + 1}`, i + 1 === target ? [sheet] : undefined),
+    );
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [session("a")],
+      timelines: { a: messages },
+    });
+    const points = source.sessionPoints;
+    vi.spyOn(source, "sessionPoints").mockImplementation(async (id) => {
+      const result = await points(id);
+      return result.ok ? ok(result.value.slice(-50)) : result;
+    });
+    if (lost) {
+      const back = source.goBack;
+      vi.spyOn(source, "goBack").mockImplementationOnce(async (id, item) => {
+        await back(id, item);
+        return failed(appFailures.connection_lost);
+      });
+    }
+    const ids = messages.map((message) => message.id);
+    if (target === 5) {
+      await goBack(source, "a", messages[19]!, ids.slice(-50));
+      await goBack(source, "a", messages[4]!, ids.slice(0, 19));
+    } else {
+      await goBack(source, "a", messages[10]!, ids.slice(-50));
+    }
+    const { user } = renderApp({ source });
+    await act(async () => showView({ kind: "session", id: "a" }));
+    const field = await box();
+    await waitFor(() => expect(field.value).toBe(`Message ${target}`));
+    expect(sessionDraft(source, "a").read().restored?.previous).toBe(String(target - 1));
+    loseUndoReply(source);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(field.value).toBe(""));
+    expect(sessionDraft(source, "a").read().chips).toHaveLength(0);
+    expect(screen.queryByText(appFailures.connection_lost)).toBeNull();
+  },
+);
+
+test("a lost Undo reply when the latest page has no user message", async () => {
+  const message = said("one", "Check this", [sheet]);
+  const replies = Array.from({ length: 51 }, (_, i) => answer(`answer-${i}`, `Step ${i}`));
+  const source = createMockSource({
+    projects: [project("p1")],
+    sessions: [session("a")],
+    timelines: { a: [message, ...replies] },
+  });
+  await goBack(source, "a", message, [message.id]);
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  const field = await box();
+  expect(field.value).toBe("Check this");
+  loseUndoReply(source);
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  await screen.findByText("Step 50");
+  await waitFor(() => expect(field.value).toBe(""));
+  expect(sessionDraft(source, "a").read().chips).toHaveLength(0);
+  expect(screen.queryByText(appFailures.connection_lost)).toBeNull();
+});
+
+test("a lost Undo reply removes only the returned words and file", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  const field = await box();
+  await app.user.type(field, "{Shift>}{Enter}{/Shift}Also check this");
+  loseUndoReply(app.source);
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(field.value).toBe("Also check this"));
+  expect(shown("Fixed.")).toBe(true);
+  expect(files()).toHaveLength(1);
+  expect(screen.queryByText(appFailures.connection_lost)).toBeNull();
+});
+
+test("a lost reply after going back to the first message still returns its words", async () => {
+  const app = await start();
+  const goBack = app.source.goBack;
+  vi.spyOn(app.source, "goBack").mockImplementationOnce(async (id, item) => {
+    await goBack(id, item);
+    return failed(appFailures.connection_lost);
+  });
+  await choose(app, 0, "Go back to here");
+  await screen.findByText("No messages yet");
+  const field = await box();
+  await waitFor(() => expect(field.value).toBe("Why does it close?"));
 });
 
 test("going back to the first message can be undone, until a new message is sent", async () => {

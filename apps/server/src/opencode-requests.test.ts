@@ -52,11 +52,36 @@ test("list limits apply to selected values and written text together", () => {
   const options = [option, { label: "B", value: "b" }];
   const selection = form({ ...multi, options, minItems: 2, maxItems: 2 });
   if (!selection) throw new Error("Missing questions");
-  expect(selection.details).toMatchObject({ questions: [{ multiple: true }] });
+  expect(selection.details).toMatchObject({
+    questions: [
+      { multiple: true, text: "Choose exactly 2. A written answer counts as one. other" },
+    ],
+  });
   expect(formAnswer(selection.fields, [{ chosen: ["A"], written: null }])).toBeUndefined();
   expect(formAnswer(selection.fields, [{ chosen: ["A", "B"], written: "extra" }])).toBeUndefined();
   expect(formAnswer(selection.fields, [{ chosen: ["A"], written: "extra" }])).toEqual({
     other: ["a", "extra"],
+  });
+});
+
+test.each([
+  [{ minItems: 2 }, "Choose at least 2. "],
+  [{ maxItems: 2 }, "Choose at most 2. "],
+  [{ minItems: 2, maxItems: 3 }, "Choose 2 to 3. "],
+] as const)("show selection limits %j only on the question they apply to", (limits, prompt) => {
+  const options = ["A", "B", "C", "D"].map((label) => ({ label, value: label }));
+  const choice = { ...multi, options, custom: false };
+  const selection = form(
+    { ...choice, key: "days", title: "Which days?", ...limits },
+    { ...choice, key: "times", title: "Which times?", minItems: 1 },
+    { ...choice, key: "place", title: "Which place?", maxItems: 1 },
+  );
+  expect(selection?.details).toMatchObject({
+    questions: [
+      { text: prompt + "Which days?", header: null },
+      { text: "Which times?", header: null },
+      { text: "Which place?", header: null },
+    ],
   });
 });
 

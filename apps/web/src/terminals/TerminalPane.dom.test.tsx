@@ -8,6 +8,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { openSession } from "../test/git";
+import { deferred } from "../test/agents";
 import { renderApp, setWindowSize } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockTerminalSource } from "./mock-source";
@@ -110,6 +111,41 @@ test("the terminal menu and palette open the same command without an extra shell
   await ready(command.name);
   expect(await port.list()).toMatchObject({
     value: { terminals: [{ command }, { name: "Terminal 1" }] },
+  });
+});
+test.each(["list", "create"])("terminal commands wait for the %s reply", async (operation) => {
+  const command = { name: "Build site", line: "make site" };
+  const source = createMockSource({
+    projects: [{ ...project("p1"), commands: [command] }],
+    sessions: [session("s1")],
+  });
+  const port = createMockTerminalSource(source)("local", 0, "s1");
+  const reply = deferred<void>();
+  const { user } = renderApp({
+    source,
+    terminals: () => ({
+      ...port,
+      list: async () => {
+        if (operation === "list") await reply.promise;
+        return port.list();
+      },
+      create: async (size, saved) => {
+        if (operation === "create") await reply.promise;
+        return port.create(size, saved);
+      },
+    }),
+  });
+  await openSession("s1");
+  await user.click(toggle());
+  await user.keyboard("{Control>}k{/Control}");
+  const palette = within(await screen.findByRole("dialog", { name: "Command palette" }));
+  expect(palette.queryByRole("option", { name: /Build site/ })).toBeNull();
+  expect(runCommand(commandById("terminal.new"))).toBe(false);
+  await act(async () => reply.resolve());
+  await user.click(await palette.findByRole("option", { name: /Build site/ }));
+  await ready(command.name);
+  expect(await port.list()).toMatchObject({
+    value: { terminals: [{ name: "Terminal 1" }, { command }] },
   });
 });
 test("using a command in one folder leaves another folder's palette in its own order", async () => {

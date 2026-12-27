@@ -8,6 +8,7 @@ import {
   agentPids,
   connect,
   dataDir,
+  entityData,
   home,
   known,
   start,
@@ -16,6 +17,7 @@ import {
   timeline,
   turn,
   useSessionServers,
+  waitForSession,
   waitUntilGone,
 } from "./test-session-server.ts";
 import type { ProtocolClient } from "./test-support.ts";
@@ -91,14 +93,22 @@ describe("the next send resumes Claude Code's conversation", () => {
   });
 });
 
-describe("a conversation Claude Code cannot find", () => {
+describe.each(["original", "pending copy"])("Claude Code cannot find the %s", (kind) => {
   test("fails the turn with the plain text, clears the reference, and the next send starts a new conversation", async () => {
     const first = await start();
     let client = await connect();
-    const session = await claude(client);
-    expect(await turn(client, session, "exit")).toBe("done");
+    const source = await claude(client);
+    expect(await turn(client, source, "models")).toBe("done");
+    let session = source;
+    if (kind === "pending copy") {
+      const item = known(await timeline(client, source)).find((entry) => entry.kind === "user")!.id;
+      session = (await client.client.call("sessions.copy", { session: source, item })).session;
+      expect(await turn(client, session, "commands")).toBe("done");
+      expect(storedReference(session)).toBeNull();
+    }
+    await waitForSession(client, session, (data) => data.context !== null, "the context");
     await stop(first);
-    const reference = storedReference(session) as string;
+    const reference = storedReference(source) as string;
     rmSync(join(home, ".claude-stand-in", reference));
 
     const server = await start();
@@ -112,12 +122,14 @@ describe("a conversation Claude Code cannot find", () => {
     expect(server.stderr()).toContain(
       `Cleared the agent's reference for session ${session}: the agent could not find its conversation`,
     );
+    expect((await entityData(client, "session", session)).context).toBeNull();
     expect(server.stderr()).not.toContain(reference);
     await stop(server);
     expect(storedReference(session)).toBeNull();
 
     await start();
     client = await connect();
+    expect((await entityData(client, "session", session)).context).toBeNull();
     expect(await recalled(client, session)).toBe("Asked to resume none");
     expect(storedReference(session)).not.toBe(reference);
   });

@@ -165,7 +165,9 @@ It goes away when you write or leave the session.
   that the agent wants to read, or edit, at the same time are one approval with a tick for each.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
-  there are several. If the agent takes attachments, you can add a picture or file to each written
+  there are several. If OpenCode asks for a certain number of choices, the question says how many.
+  A written answer counts as one choice.
+  If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
   **Dismiss** lets the agent go on without one.
 - **Secret:** the agent needs a password or key. Press **Provide** or **Decline**.
@@ -199,6 +201,9 @@ connected computers, or the first unread answer if no request waits. You stay he
 waits, the send fails or the message waits for a connection.
 
 Some agents cannot be corrected while they work. The button then says **Send when done**.
+
+If Pi reaches the model's output limit, you can still read the partial reply. Queued messages
+wait until a turn finishes successfully.
 
 Messages that wait are rows above the message box.
 
@@ -373,6 +378,7 @@ session and are deleted with it. When all of them take more than 2 GiB, the olde
 In the folder’s settings, choose **Commands** and save up to 20 names and command lines.
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
+The palette hides these commands while the terminal list loads or a terminal starts.
 
 ## Open a link in the terminal
 
@@ -432,7 +438,7 @@ settings of the computer turns this off.
 ## A Linux desktop for a session
 
 A Linux computer can give a session its own screen in memory. It works without a monitor and without
-anyone signed in at the computer. The screen starts at 1280 × 800 and takes the session's name.
+anyone signed in at the computer. The screen starts at 1920 × 1080 and takes the session's name.
 Watching and taking over need an app that supports Linux desktops.
 
 If programs are missing, the server lists them and, on systems it recognises, gives you one command
@@ -440,7 +446,8 @@ to run on that computer. It never installs them or asks for your password. On Ub
 `sudo apt install tigervnc-standalone-server openbox dbus-daemon ffmpeg`. Ask for the device list
 again after installation.
 
-You see the desktop as video, and it stays sharp enough to read small text. The server makes the
+You see the desktop as video of up to 1080p and 30 pictures a second, and it stays sharp enough to
+read small text. In a small space the video is smaller too, which saves data. The server makes the
 video with `ffmpeg`. Without that program, or with an older app, you see separate pictures instead,
 which move less smoothly and use more data.
 
@@ -523,7 +530,8 @@ emulators gets only the small program that reaches phones.
 For an emulator with another version of Android, press **New emulator** and open the list beside
 **Android**, which in the phone app is a page of its own. It also shows the versions that Google has and
 how much each is to download. Choose one and press **Accept and install**. The emulator is in the list
-once the download is done.
+once the download is done. To make another emulator with the same version, wait for the installation
+to finish. You can then choose that version without downloading it again.
 
 When an agent needs a device and the tools are missing, it asks you in the conversation. The size and
 Google's terms stand there too. Only you can accept them, also in a session where the agent may do
@@ -617,7 +625,8 @@ part of its branch name or the title or number of a linked pull request or issue
 name or number, like `142` or `#142`, comes first.
 
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
-order and `timeout` anywhere in the message.
+order and `timeout` anywhere in the message. If a match takes you to a question that ended without
+an answer, click the highlighted line to read the question.
 
 To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a
 shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and

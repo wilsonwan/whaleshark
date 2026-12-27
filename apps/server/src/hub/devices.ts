@@ -35,7 +35,10 @@ function refuse(message: string): never {
 
 export class HubDevices {
   readonly #options: Options;
-  readonly #warned = new WeakMap<Call["transfers"], string>();
+  readonly #previews = new WeakMap<
+    Call["transfers"],
+    { hub: string; caller: string | undefined; keys: Set<string> }
+  >();
   readonly #waiting = new Map<string, () => void>();
   #chosen: string | null = null;
   #enabled: string | null = null;
@@ -256,16 +259,20 @@ export class HubDevices {
         refuse("Join this hub on this computer first.");
       if (this.#enabled !== hub) this.#set(hub, true);
     } else {
+      const preview = this.#previews.get(call.transfers);
+      if (keep && preview?.hub === hub && lines.some(({ key }) => !preview.keys.has(key)))
+        refuse("The devices changed. Try again.");
       const caller = lines.find((line) => line.id === call.phone);
       const dropsCaller = caller && !keep?.includes(caller.key);
-      if (
-        affected.length &&
-        (!keep || (dropsCaller && this.#warned.get(call.transfers) !== caller.id))
-      ) {
-        if (caller) this.#warned.set(call.transfers, caller.id);
+      if (affected.length && (!keep || (dropsCaller && preview?.caller !== caller.id))) {
+        this.#previews.set(call.transfers, {
+          hub,
+          caller: caller?.id,
+          keys: new Set(lines.map(({ key }) => key)),
+        });
         return { affected, done: false };
       }
-      this.#warned.delete(call.transfers);
+      this.#previews.delete(call.transfers);
       if (this.#enabled === hub) this.#set(hub, false);
       await this.#clean(hub, keep);
     }

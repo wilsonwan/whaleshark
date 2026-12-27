@@ -179,6 +179,17 @@ function conflict(left: string, right: string): void {
   commitAll(env, repo, "main");
 }
 
+function countDiffs(folder: string) {
+  let diffs = 0;
+  const scene = open(folder, {
+    wrap: (run) => (command) => {
+      if (command.args.includes("diff")) diffs++;
+      return run(command);
+    },
+  });
+  return { scene, diffCount: () => diffs };
+}
+
 function remoteWithClone(): { remote: string; work: string } {
   const remote = join(root, "remote.git");
   git(env, root, "init", "-q", "--bare", remote);
@@ -839,6 +850,62 @@ describe("diff of a file", () => {
     for (const side of ["staged", "unstaged"] as const) {
       expect((await failure(scene.diff("src", side))).code).toBe(errorCode.notFound);
       expect(await scene.diff("src/a.txt", side)).toMatchObject({ added: 1, removed: 0 });
+    }
+  });
+
+  test("searching 500 tracked changes reads Git diffs by batch and finds the last file", async () => {
+    const paths = Array.from({ length: 500 }, (_, i) => `file-${i}.txt`);
+    for (const path of paths) write(repo, path, "before\n");
+    commitAll(env, repo);
+    for (const path of paths) write(repo, path, path === paths.at(-1) ? "needle\n" : "after\n");
+    const { scene, diffCount } = countDiffs(repo);
+    const ordinary = await scene.diff(paths[0]!, "unstaged");
+    const match = await scene.diff(paths.at(-1)!, "unstaged");
+    expect(match.diff.hunks?.[0]?.lines).toContainEqual(added("needle"));
+    const before = diffCount();
+    for (let at = 0; at < paths.length; at += 16) {
+      const batch = paths.slice(at, at + 16);
+      const { more, ...first } = await scene.reader.diff({
+        target: { project: scene.project },
+        path: batch[0]!,
+        side: "unstaged",
+        more: batch.slice(1).map((path) => ({ path })),
+      });
+      expect([first, ...(more ?? [])]).toEqual(
+        batch.map((path) =>
+          path === paths.at(-1) ? match : { ...ordinary, diff: { ...ordinary.diff, path } },
+        ),
+      );
+    }
+    expect(diffCount() - before).toBe(Math.ceil(paths.length / 16));
+  });
+
+  test("a batch keeps patches, counts and limits with their paths in request order", async () => {
+    const paths = ["z ü.txt", "heavy", "binary", "spaces", "a"];
+    for (const path of paths) write(repo, path, "before\n");
+    commitAll(env, repo);
+    write(repo, "z ü.txt", "diff --git a/a b/a\nlast\n");
+    write(repo, "heavy", ("x".repeat(150) + "\n").repeat(7000));
+    write(repo, "binary", "a\0b");
+    write(repo, "spaces", "  before\n");
+    write(repo, "a", "first\n");
+    const {
+      scene: { reader, project },
+      diffCount,
+    } = countDiffs(repo);
+    for (const side of ["unstaged", "staged"] as const) {
+      if (side === "staged") git(env, repo, "add", ".");
+      const params = { target: { project }, side, ignoreWhitespace: side === "staged" };
+      const alone = [];
+      for (const path of paths) alone.push(await reader.diff({ ...params, path }));
+      const before = diffCount();
+      const { more, ...first } = await reader.diff({
+        ...params,
+        path: paths[0]!,
+        more: paths.slice(1).map((path) => ({ path })),
+      });
+      expect([first, ...(more ?? [])]).toEqual(alone);
+      if (side === "unstaged") expect(diffCount() - before).toBe(1);
     }
   });
 
@@ -1805,6 +1872,42 @@ describe("changes against the base branch", () => {
       more: false,
     });
     expect((await failure(harness.diff("a.txt", "base" as Side))).code).toBe(errorCode.notFound);
+  });
+
+  test("a base comparison reads 500 committed deletions by batch", async () => {
+    const { work } = remoteWithClone();
+    const paths = Array.from({ length: 500 }, (_, i) => `file-${i}.txt`).sort();
+    for (const path of paths) write(work, path, path + "\n");
+    commitAll(env, work);
+    git(env, work, "push", "origin", "main");
+    git(env, work, "switch", "-c", "remove-files");
+    git(env, work, "rm", ...paths);
+    commitAll(env, work);
+    const {
+      scene: { reader, project },
+      diffCount,
+    } = countDiffs(work);
+    const target = { project };
+    const { files } = await reader.baseFiles({ target });
+    expect(files).toEqual(paths.map((path) => ({ path, change: "deleted" })));
+    const before = diffCount();
+    for (let at = 0; at < paths.length; at += 16) {
+      const batch = paths.slice(at, at + 16);
+      const { more, ...first } = await reader.diff({
+        target,
+        side: "base",
+        path: batch[0]!,
+        more: batch.slice(1).map((path) => ({ path })),
+      });
+      expect([first, ...(more ?? [])]).toMatchObject(
+        batch.map((path) => ({
+          diff: { path, change: "deleted", hunks: [{ lines: [removed(path)] }] },
+          added: 0,
+          removed: 1,
+        })),
+      );
+    }
+    expect(diffCount() - before).toBe(Math.ceil(paths.length / 16));
   });
 
   test("a base batch resolves the merge base once for sixteen files", async () => {

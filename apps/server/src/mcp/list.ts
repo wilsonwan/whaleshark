@@ -81,8 +81,14 @@ export class McpList {
   }
 
   enabled(project: string, agent: string) {
+    const moved = new Set(
+      this.#db
+        .prepare("SELECT server FROM hub_mcp_moved WHERE done = 1")
+        .all()
+        .map((row) => String(row.server)),
+    );
     return Array.from(this.#servers.values()).flatMap((server) =>
-      enabledFor(server, this.#switches, project, agent)
+      !moved.has(server.id) && enabledFor(server, this.#switches, project, agent)
         ? [{ id: server.id, name: server.name, transport: server.transport }]
         : [],
     );
