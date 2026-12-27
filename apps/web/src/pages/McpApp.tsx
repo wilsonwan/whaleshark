@@ -8,7 +8,14 @@ import {
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { sessionDraft } from "../composer";
 import { connectionId, useConnection, useSource } from "../sessions";
-import { useShowsDark } from "../theme";
+import {
+  getAppearance,
+  showsDark,
+  subscribeAppearance,
+  subscribeSystem,
+  systemDark,
+} from "../theme";
+import { appStyles } from "./style";
 import { cx } from "../ui/classes";
 import { Button } from "../ui/Button";
 import { useVisuals } from "./context";
@@ -49,13 +56,6 @@ export function McpApp({ app, name }: { app: string; name: string }) {
   const [width, setWidth] = useState<number>();
   const [height, setHeight] = useState(240);
   const [full, setFull] = useState(false);
-  const dark = useShowsDark();
-  const context = useEffectEvent(() => ({
-    theme: dark ? "dark" : "light",
-    displayMode: full ? "fullscreen" : "inline",
-    containerDimensions: { maxHeight: full ? window.innerHeight : 640 },
-  }));
-  const ready = useRef(false);
   const connected = connectionId(useConnection());
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -95,8 +95,9 @@ export function McpApp({ app, name }: { app: string; name: string }) {
   }, [app, session, source, visible, connected]);
 
   useLayoutEffect(() => {
+    const container = room.current;
     const target = frame.current?.contentWindow;
-    if (!page?.html || !session || !target || !source.mcpApp) return;
+    if (!container || !page?.html || !session || !target || !source.mcpApp) return;
     const request = source.mcpApp;
     const csp = {
       resourceDomains: origins(page.csp?.resourceDomains),
@@ -136,6 +137,46 @@ export function McpApp({ app, name }: { app: string; name: string }) {
     const send = (fields: object) => target.postMessage({ jsonrpc: "2.0", ...fields }, "*");
     const notify = (method: string, params: unknown) =>
       send({ method: "ui/notifications/" + method, params });
+    const fullscreen = () => document.fullscreenElement === container;
+    const mode = () => (fullscreen() ? "fullscreen" : "inline");
+    let displayed = mode();
+    setFull(displayed === "fullscreen");
+    const display = () => ({
+      displayMode: displayed,
+      containerDimensions: { maxHeight: displayed === "fullscreen" ? window.innerHeight : 640 },
+    });
+    const fullscreenChanged = () => {
+      if (displayed === mode()) return;
+      displayed = mode();
+      setFull(fullscreen());
+      if (phase === "ready") notify("host-context-changed", display());
+    };
+    let current: ReturnType<typeof appStyles> | undefined;
+    const appearance = () => {
+      const theme = showsDark(getAppearance().mode, systemDark()) ? "dark" : "light";
+      current = appStyles(theme);
+      return { theme, styles: { variables: current.variables } };
+    };
+    const sendFonts = () => {
+      const style = current;
+      if (!style) return;
+      void style.fonts.then((fonts) => {
+        if (live && current === style && fonts)
+          notify("host-context-changed", {
+            styles: { variables: style.variables, css: { fonts } },
+          });
+      });
+    };
+    const changed = () => {
+      if (phase === "waiting") current = undefined;
+      if (phase !== "ready") return;
+      notify("host-context-changed", appearance());
+      sendFonts();
+    };
+    const stopAppearance = subscribeAppearance(changed);
+    const stopSystem = subscribeSystem(changed);
+    document.addEventListener("fullscreenchange", fullscreenChanged);
+    let initialMode = displayed;
     const receive = async (event: MessageEvent<unknown>) => {
       if (event.source !== target || event.origin !== "null") return;
       const message = appMessage.safeParse(event.data).data;
@@ -151,6 +192,7 @@ export function McpApp({ app, name }: { app: string; name: string }) {
         return notify("sandbox-resource-ready", { html });
       }
       if (method === "ui/initialize" && phase === "starting") {
+        initialMode = displayed;
         phase = "waiting";
         return send({
           id: message.id,
@@ -158,18 +200,24 @@ export function McpApp({ app, name }: { app: string; name: string }) {
             protocolVersion: params.protocolVersion,
             hostInfo: { name: "Whaleshark", version: "1" },
             hostCapabilities: { openLinks: {}, serverTools: {}, sandbox: { permissions: {}, csp } },
-            hostContext: context(),
+            hostContext: {
+              ...appearance(),
+              availableDisplayModes: ["inline", "fullscreen"],
+              ...display(),
+            },
           },
         });
       }
       if (method === "ui/notifications/initialized" && phase === "waiting") {
         window.clearTimeout(startup);
-        ready.current = true;
         phase = "ready";
+        if (initialMode !== displayed) notify("host-context-changed", display());
+        if (current) sendFonts();
+        else changed();
         notify("tool-input", { arguments: page.input });
         return notify("tool-result", page.result);
       }
-      if (ready.current && method === "ui/notifications/size-changed") {
+      if (phase === "ready" && method === "ui/notifications/size-changed") {
         Object.assign(size, params);
         resize();
         return;
@@ -177,7 +225,7 @@ export function McpApp({ app, name }: { app: string; name: string }) {
       if (!("id" in message)) return;
       const id = message.id;
       const refuse = () => send({ id, error: { code: -32601, message: "Not allowed." } });
-      if (!ready.current || pending.has(id) || pending.size >= 16) return refuse();
+      if (phase !== "ready" || pending.has(id) || pending.size >= 16) return refuse();
       pending.add(id);
       const done = (result?: object) => {
         pending.delete(id);
@@ -185,6 +233,21 @@ export function McpApp({ app, name }: { app: string; name: string }) {
         if (result) send({ id, result });
         else refuse();
       };
+      if (method === "ui/request-display-mode") {
+        try {
+          if (params.mode === "inline" && fullscreen()) await document.exitFullscreen();
+          else if (
+            params.mode === "fullscreen" &&
+            !document.fullscreenElement &&
+            document.activeElement === frame.current &&
+            navigator.userActivation?.isActive
+          )
+            await container.requestFullscreen();
+        } catch {
+          return done({ mode: mode() });
+        }
+        return done({ mode: mode() });
+      }
       if (method === "tools/call") {
         const call: Call = {
           name: params.name,
@@ -244,22 +307,12 @@ export function McpApp({ app, name }: { app: string; name: string }) {
       live = false;
       window.clearTimeout(startup);
       window.removeEventListener("message", listener);
-      if (ready.current) send({ id: "close", method: "ui/resource-teardown", params: {} });
-      ready.current = false;
+      stopAppearance();
+      stopSystem();
+      document.removeEventListener("fullscreenchange", fullscreenChanged);
+      if (phase === "ready") send({ id: "close", method: "ui/resource-teardown", params: {} });
     };
   }, [app, page, source, session]);
-  useEffect(() => {
-    if (ready.current)
-      frame.current?.contentWindow?.postMessage(
-        { jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: context() },
-        "*",
-      );
-  }, [dark, full]);
-  useEffect(() => {
-    const changed = () => setFull(document.fullscreenElement === room.current);
-    document.addEventListener("fullscreenchange", changed);
-    return () => document.removeEventListener("fullscreenchange", changed);
-  }, []);
 
   if (page?.gone) return <QuietLine>This app can no longer be shown.</QuietLine>;
   if (!page?.html && (page || (visible && connected === null)))
