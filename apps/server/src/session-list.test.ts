@@ -340,6 +340,24 @@ describe("read marks", () => {
 });
 
 describe("pins", () => {
+  test("only the last removed pin can be restored", () => {
+    const { sessions, start, data, clock } = setup();
+    const session = start();
+    sessions.pin({ session, pinned: true });
+    const restore = clock.now();
+    clock.advance(minute);
+    sessions.pin({ session, pinned: false });
+    sessions.pin({ session, pinned: true, restore });
+    expect(data(session).pinnedAt).toBe(restore);
+    sessions.pin({ session, pinned: false });
+    sessions.pin({ session, pinned: true });
+    sessions.pin({ session, pinned: false });
+    expect(refusalOf(() => sessions.pin({ session, pinned: true, restore })).code).toBe(
+      "session_busy",
+    );
+    expect(data(session).pinnedAt).toBeNull();
+  });
+
   test("pinning sets the time once, and unpinning clears it; a change of nothing makes none", () => {
     const { sessions, start, data, clock, changes } = setup();
     const id = start();

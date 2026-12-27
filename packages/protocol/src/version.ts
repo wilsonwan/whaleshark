@@ -58,6 +58,7 @@ import {
   keepRunsFeature,
   startAnewFeature,
   checkedSessionActionsFeature,
+  restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
@@ -243,6 +244,7 @@ export const supportedFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   checkedSessionActionsFeature,
+  restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
   deleteSessionFeature,
@@ -551,6 +553,7 @@ export const serverFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   checkedSessionActionsFeature,
+  restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
   sessionMoveFeature,

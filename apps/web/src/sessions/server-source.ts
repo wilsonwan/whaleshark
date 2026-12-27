@@ -36,6 +36,7 @@ import type {
 } from "@whaleshark/protocol";
 import {
   checkedSessionActionsFeature,
+  restorePinFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   changedQuickRepliesFeature,
@@ -1938,7 +1939,16 @@ export function createServerSource(
     },
     keep: (session, kept) => call("sessions.keep", { session, kept }, done),
     reportUnsent: (device, sessions) => call("sessions.unsent", { device, sessions }, done),
-    pin: (session) => call("sessions.pin", { session, pinned: true }, done),
+    pin: (session, restore) =>
+      call(
+        "sessions.pin",
+        {
+          session,
+          pinned: true,
+          ...(restore !== undefined && announces(restorePinFeature) && { restore }),
+        },
+        done,
+      ),
     unpin: (session) => call("sessions.pin", { session, pinned: false }, done),
     canWriteTitles: (id) => {
       const agent = names.get(id);

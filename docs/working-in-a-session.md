@@ -751,8 +751,9 @@ To change a shortcut on this computer, open **Settings**, then **Keyboard shortc
 shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and
 **Reset** or **Reset all** brings back the usual keys.
 
-The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
-without a timer. Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
+**Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
+Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a

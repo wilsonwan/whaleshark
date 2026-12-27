@@ -826,8 +826,8 @@ class SessionActions(
         suspend fun suggest(session: String, title: String) =
             client.call(suggestName(session, title), writeOn = connection)
 
-        suspend fun pin(session: String, pinned: Boolean) =
-            client.call(pinSession(session, pinned), writeOn = connection)
+        suspend fun pin(session: String, pinned: Boolean, restore: Long? = null) =
+            client.call(pinSession(session, pinned, restore), writeOn = connection)
 
         suspend fun keep(session: String, kept: Boolean) =
             client.call(keepSession(session, kept), writeOn = connection)

@@ -564,7 +564,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Puts a session of an automation among the person's sessions, or takes it out again. */
   keep: (id: string, kept: boolean) => Promise<Outcome<void>>;
   reportUnsent?: (device: string, sessions: string[]) => Promise<Outcome<void>>;
-  pin: (id: string) => Promise<Outcome<void>>;
+  pin: (id: string, restore?: number) => Promise<Outcome<void>>;
   unpin: (id: string) => Promise<Outcome<void>>;
   canWriteTitles?: (agent: string) => boolean;
   suggestName: (id: string, title: string) => Promise<Outcome<string>>;

@@ -222,7 +222,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.stopSubagent`   | `session` and `item`, the timeline item id.                                                       | An empty object. See [Subagents](#subagents).                                                                                     |
 | `sessions.stop`           | `session`: a session's id.                                                                        | An empty object.                                                                                                                  |
 | `sessions.rename`         | `session`: a session's id. `title`: at most 1,000 characters before trimming.                     | An empty object. See [Titles](#titles).                                                                                           |
-| `sessions.pin`            | `session`: a session's id. `pinned`: a boolean.                                                   | An empty object. See [Pins](#pins).                                                                                               |
+| `sessions.pin`            | `session`: a session's id. `pinned`: a boolean. Optional `restore`: the removed pin time.         | An empty object. See [Pins](#pins).                                                                                               |
 | `sessions.keep`           | `session`: a session's id. `kept`: a boolean.                                                     | An empty object. See [Sessions of automations](#sessions-of-automations).                                                         |
 | `sessions.snooze`         | `session`: a session's id. `until`: a time, or `null`.                                            | An empty object. See [Snoozes](#snoozes).                                                                                         |
 | `sessions.goOn`           | `session`: a session's id. `on`: a boolean.                                                       | An empty object. See [Snoozes](#snoozes).                                                                                         |
@@ -998,6 +998,7 @@ Each session has one read mark, on the server, which every client sees: `unread`
 ### Pins
 
 - `sessions.pin` with `pinned` `true` sets `pinnedAt` to now; on a pinned session it keeps the earlier time. With `pinned` `false` it clears `pinnedAt`.
+- With `restore-pin`, Undo sends `pinned` `true` and `restore` equal to the previous `pinnedAt`. The server restores only the last pin removed from that session. A new pin or server restart invalidates the saved time. A mismatch fails with `session_busy`.
 - Pinning an archived session fails with `session_archived`. Unpinning one succeeds and changes nothing.
 
 ### Sessions of automations

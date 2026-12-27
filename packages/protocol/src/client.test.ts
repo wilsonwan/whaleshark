@@ -198,6 +198,7 @@ describe("client connection", () => {
           "quote-places",
           "keep-runs",
           "checked-session-actions",
+          "restore-pin",
           "manual-wake",
           "suggest-name",
           "delete-session",
