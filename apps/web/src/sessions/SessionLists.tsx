@@ -303,9 +303,10 @@ const undone: Record<UndoableAction, string> = {
 
 const undoable = (action: string): action is UndoableAction => action in undone;
 
-function undoText(action: UndoableAction, count: number, left: number) {
-  const what = undone[action];
-  const done = count === 1 ? `Session ${what}` : `${countSessions(count)} ${what}`;
+function resultText(action: SelectionAction, count: number, left: number, failed = 0) {
+  const what = action === "mark as read" ? "marked as read" : undone[action];
+  const sessions = count === 1 && !failed ? "Session" : countSessions(count);
+  const done = `${sessions} ${what}${failed ? `, ${failed} failed` : ""}`;
   return left ? `${done}, ${left} left as ${left === 1 ? "it was" : "they were"}` : done;
 }
 
@@ -589,7 +590,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     archivedRows.at(-1)?.id,
   );
 
-  const { notice, busy, run, dismiss } = useSessionActions().rows;
+  const { notice, busy, run, beginBatch, dismiss } = useSessionActions().rows;
   const sectionNow = useCallback((id: string): Section | null => {
     const session = latest.current.sessions.get(id);
     return session ? sectionOf(session, latest.current.now) : null;
@@ -718,13 +719,14 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     targets: readonly MenuState[];
     action: UndoableAction | "suggest";
     suggested?: string;
+    noticeKey?: number;
     until?: number;
     /** How many of the chosen sessions the action left alone. */
     left: number;
   }>();
   const sameSnooze = (target: MenuState, until?: number) =>
     currentRoute(target) && liveRow(target)?.snoozedUntil === until;
-  if (undo?.action === "snooze" && !undo.targets.every((target) => sameSnooze(target, undo.until)))
+  if (undo?.action === "snooze" && !undo.targets.some((target) => sameSnooze(target, undo.until)))
     setUndo(undefined);
   useEffect(() => {
     if (!undo) return;
@@ -740,6 +742,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       snoozed: rows.filter((row) => row.archivedAt === null && row.snoozedUntil !== null),
     };
   }
+  function undoTarget(target: MenuState, action: SelectionAction) {
+    if (action !== "pin") return target;
+    return { ...target, session: liveRow(target) ?? target.session };
+  }
   function perform(target: MenuState, action: UndoableAction, until = 0) {
     if (!currentRoute(target)) return;
     const { source: owner, session, id } = target;
@@ -751,23 +757,24 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         pin: () => owner.pin(id),
         unpin: () => owner.unpin(id),
       }[action]();
-      if (result.ok) setUndo({ targets: [saved], action, until, left: 0 });
+      if (result.ok) setUndo({ targets: [undoTarget(saved, action)], action, until, left: 0 });
       return result;
     });
   }
   async function undoLast({ targets, action, suggested, until }: NonNullable<typeof undo>) {
     setUndo(undefined);
+    const batch = beginBatch();
     for (const target of action === "unpin" ? targets.toReversed() : targets) {
       if (!currentRoute(target)) continue;
       const { source: owner, session, id } = target;
       if (action === "suggest")
-        await run(session, "rename", () => owner.rename(id, session.title, suggested));
+        await batch.run(session, "rename", () => owner.rename(id, session.title, suggested));
       else if (action === "archive") {
         const archivedAt = liveRow(target)?.archivedAt;
         if (archivedAt == null) continue;
         const restoring =
           target.snoozed?.filter((row) => liveRow(target, row.id)?.archivedAt === archivedAt) ?? [];
-        const restored = await run(session, "unarchive", () => owner.unarchive(id));
+        const restored = await batch.run(session, "unarchive", () => owner.unarchive(id));
         if (!restored) continue;
         for (const row of restoring) {
           const deadline = row.snoozedUntil;
@@ -778,13 +785,22 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
             liveRow(target, row.id)?.snoozedUntil !== null
           )
             continue;
-          await run(row, "snooze", () => owner.snooze(row.id, deadline, null));
+          await batch.run(row, "snooze", () => owner.snooze(row.id, deadline, null));
         }
       } else if (action === "snooze") {
-        if (sameSnooze(target, until)) await run(session, "wake", () => owner.wake(id, until));
-      } else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
-      else await run(session, "pin", () => owner.pin(id, session.pinnedAt ?? undefined));
+        if (sameSnooze(target, until))
+          await batch.run(session, "wake", () => owner.wake(id, until));
+      } else {
+        const live = liveRow(target);
+        if (!live || live.archivedAt !== null) continue;
+        if (action === "pin") {
+          if (session.pinnedAt !== null && live.pinnedAt === session.pinnedAt)
+            await batch.run(session, "unpin", () => owner.unpin(id));
+        } else if (live.pinnedAt === null)
+          await batch.run(session, "pin", () => owner.pin(id, session.pinnedAt ?? undefined));
+      }
     }
+    batch.finish();
   }
 
   const [selection, setSelection] = useState<ReadonlySet<string>>(noSelection);
@@ -830,25 +846,41 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   ) {
     setActing(true);
     leaveSelection();
+    const batch = beginBatch();
     const done: MenuState[] = [];
     for (const target of targets) {
-      if (!currentRoute(target)) continue;
-      const { source: owner, session, id } = target;
-      await run(session, action, async () => {
-        const saved = action === "archive" ? withSnoozes(target) : target;
-        const result = await {
+      const { source: owner, id } = target;
+      const live = families(actionState(owner, target.connection)?.sessions);
+      const session = live.directory.get(id);
+      if (
+        !currentRoute(target) ||
+        !session ||
+        !applicable(action, [session], live, Date.now()).length
+      ) {
+        left++;
+        continue;
+      }
+      const current = { ...target, session };
+      const saved = action === "archive" ? withSnoozes(current) : current;
+      const ok = await batch.run(
+        session,
+        action,
+        {
           pin: () => owner.pin(id),
           unpin: () => owner.unpin(id),
           "mark as read": () => owner.markRead(id),
           snooze: () => owner.snooze(id, until),
           archive: () => owner.archive(id),
-        }[action]();
-        if (result.ok) done.push(saved);
-        return result;
-      });
+        }[action],
+      );
+      if (ok) done.push(undoTarget(saved, action));
     }
     setActing(false);
-    if (done.length && undoable(action)) setUndo({ targets: done, action, until, left });
+    const failed = batch.failures.length;
+    const showSummary = failed > 0 || !done.length || !undoable(action);
+    batch.finish(showSummary ? resultText(action, done.length, left, failed) : undefined);
+    if (done.length && undoable(action))
+      setUndo({ targets: done, action, until, left, noticeKey: failed ? batch.key : undefined });
   }
   const actOnSelection = (action: SelectionAction, until = 0) => {
     const targets = offered[action].map((session) =>
@@ -1278,21 +1310,27 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           onClear={leaveSelection}
         />
       )}
-      {undo?.targets.some(currentRoute) && (
-        <div
-          role="status"
-          className="mx-2 flex items-center justify-between rounded-row bg-fill px-2 py-1 text-small"
-        >
-          <span className="min-w-0">
-            {undo.action === "suggest"
-              ? "Session renamed"
-              : undoText(undo.action, undo.targets.length, undo.left)}
-          </span>
-          <Button onClick={() => void undoLast(undo)}>Undo</Button>
-        </div>
-      )}
+      {undo &&
+        (!undo.noticeKey || undo.noticeKey !== notice?.key) &&
+        undo.targets.some(currentRoute) && (
+          <div
+            role="status"
+            className="mx-2 flex items-center justify-between rounded-row bg-fill px-2 py-1 text-small"
+          >
+            <span className="min-w-0">
+              {undo.action === "suggest"
+                ? "Session renamed"
+                : resultText(undo.action, undo.targets.length, undo.left)}
+            </span>
+            <Button onClick={() => void undoLast(undo)}>Undo</Button>
+          </div>
+        )}
       {makeFolder.dialog}
-      <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
+      <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice}>
+        {undo?.noticeKey && undo.noticeKey === notice?.key && undo.targets.some(currentRoute) && (
+          <Button onClick={() => void undoLast(undo)}>Undo</Button>
+        )}
+      </ActionNotice>
       {deleting && (
         <DeleteSession
           target={deleting}
@@ -1342,7 +1380,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
                   setArchive(null);
                   const targets = confirming.map(({ target }) => target);
                   if (archive.targets.length > 1 || selection.has(targets[0]!.id))
-                    void actOnAll("archive", targets, archive.left, 0);
+                    void actOnAll(
+                      "archive",
+                      targets,
+                      archive.left + archive.targets.length - targets.length,
+                      0,
+                    );
                   else perform(targets[0]!, "archive");
                 }}
               >

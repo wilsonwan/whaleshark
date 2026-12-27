@@ -1,5 +1,5 @@
 import { CircleAlert, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { cut } from "../ui/cut";
 import { IconButton } from "../ui/IconButton";
 import type { RowAction } from "./data";
@@ -13,9 +13,15 @@ export const noticeTime = 15_000;
 const titleLimit = 60;
 const messageLimit = 300;
 
-export interface ActionFailure {
+interface Notice {
+  summary?: string;
+  failures: ActionFailure[];
   /** Which action, in the order they were asked. */
   key: number;
+}
+
+interface ActionFailure {
+  id: string;
   action: RowAction;
   title: string;
   message: string;
@@ -31,19 +37,26 @@ function noticeText(failure: ActionFailure) {
   replaces nor clears it.
 */
 export function useRowActions() {
-  const [notice, setNotice] = useState<ActionFailure | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const asked = useRef(0);
 
-  const run = useCallback(
-    async (session: Session, action: RowAction, call: () => Promise<Outcome<void>>) => {
-      const key = ++asked.current;
+  const beginBatch = useCallback(() => {
+    const key = ++asked.current;
+    const failures: ActionFailure[] = [];
+    async function run(session: Session, action: RowAction, call: () => Promise<Outcome<void>>) {
       const { id } = session;
-      const title = session.title || newSessionTitle;
       setBusy((current) => new Set(current).add(id));
-      let outcome: Outcome<void>;
       try {
-        outcome = await call();
+        const outcome = await call();
+        if (!outcome.ok)
+          failures.push({
+            id,
+            action,
+            title: session.title || newSessionTitle,
+            message: outcome.failure.message,
+          });
+        return outcome.ok;
       } finally {
         setBusy((current) => {
           const next = new Set(current);
@@ -51,29 +64,36 @@ export function useRowActions() {
           return next;
         });
       }
-      if (outcome.ok) {
-        setNotice((current) => (current && current.key < key ? null : current));
-      } else {
-        const { message } = outcome.failure;
-        setNotice((current) =>
-          current && current.key > key ? current : { key, action, title, message },
-        );
-      }
-      return outcome.ok;
+    }
+    function finish(summary?: string) {
+      const next = failures.length || summary ? { key, failures, summary } : null;
+      setNotice((current) => (current && current.key > key ? current : next));
+    }
+    return { key, run, failures, finish };
+  }, []);
+
+  const run = useCallback(
+    async (session: Session, action: RowAction, call: () => Promise<Outcome<void>>) => {
+      const batch = beginBatch();
+      const ok = await batch.run(session, action, call);
+      batch.finish();
+      return ok;
     },
-    [],
+    [beginBatch],
   );
 
   const dismiss = useCallback(() => setNotice(null), []);
-  return { notice, busy, run, dismiss };
+  return { notice, busy, run, beginBatch, dismiss };
 }
 
 function NoticeBody({
-  failure,
+  notice,
+  children,
   onTimeout,
   onDismiss,
 }: {
-  failure: ActionFailure;
+  notice: Notice;
+  children?: ReactNode;
   onTimeout: () => void;
   onDismiss: () => void;
 }) {
@@ -83,7 +103,7 @@ function NoticeBody({
     if (pointer || focus) return;
     const timer = setTimeout(onTimeout, noticeTime);
     return () => clearTimeout(timer);
-  }, [failure, pointer, focus, onTimeout]);
+  }, [notice, pointer, focus, onTimeout]);
   return (
     <div
       data-notice=""
@@ -95,22 +115,32 @@ function NoticeBody({
       }}
       className="mx-2 mb-2 flex shrink-0 items-start gap-2 rounded-card bg-fill py-1 pr-1 pl-2.5"
     >
-      <CircleAlert aria-hidden className="mt-1.5 size-4 shrink-0 stroke-[1.75] text-error" />
+      {notice.failures.length > 0 && (
+        <CircleAlert aria-hidden className="mt-1.5 size-4 shrink-0 stroke-[1.75] text-error" />
+      )}
       <div className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">
-        {failure.action !== "suggest a new name for" && (
-          <p className="text-primary">
-            Could not {failure.action} "<bdi>{cut(failure.title, titleLimit)}</bdi>"
-          </p>
-        )}
-        <p
-          className={
-            failure.action === "suggest a new name for"
-              ? "truncate text-small text-error"
-              : "text-small text-muted"
-          }
-        >
-          {cut(failure.message, messageLimit)}
-        </p>
+        {notice.summary && <p>{notice.summary}</p>}
+        <div className="max-h-40 overflow-y-auto">
+          {notice.failures.map((failure) => (
+            <div key={failure.id}>
+              {failure.action !== "suggest a new name for" && (
+                <p className="text-primary">
+                  Could not {failure.action} "<bdi>{cut(failure.title, titleLimit)}</bdi>"
+                </p>
+              )}
+              <p
+                className={
+                  failure.action === "suggest a new name for"
+                    ? "truncate text-small text-error"
+                    : "text-small text-muted"
+                }
+              >
+                {cut(failure.message, messageLimit)}
+              </p>
+            </div>
+          ))}
+        </div>
+        {children}
       </div>
       <IconButton label="Dismiss" icon={<X />} onClick={onDismiss} />
     </div>
@@ -118,11 +148,13 @@ function NoticeBody({
 }
 
 export function ActionNotice({
+  children,
   notice,
   onTimeout,
   onDismiss,
 }: {
-  notice: ActionFailure | null;
+  notice: Notice | null;
+  children?: ReactNode;
   onTimeout: () => void;
   onDismiss: () => void;
 }) {
@@ -131,11 +163,18 @@ export function ActionNotice({
       <div aria-live="polite" className="sr-only">
         {notice ? (
           <p key={notice.key}>
-            {noticeText(notice)}. {cut(notice.message, messageLimit)}
+            {notice.summary && `${notice.summary}. `}
+            {notice.failures
+              .map((failure) => `${noticeText(failure)}. ${cut(failure.message, messageLimit)}`)
+              .join(" ")}
           </p>
         ) : null}
       </div>
-      {notice ? <NoticeBody failure={notice} onTimeout={onTimeout} onDismiss={onDismiss} /> : null}
+      {notice ? (
+        <NoticeBody notice={notice} onTimeout={onTimeout} onDismiss={onDismiss}>
+          {children}
+        </NoticeBody>
+      ) : null}
     </>
   );
 }
