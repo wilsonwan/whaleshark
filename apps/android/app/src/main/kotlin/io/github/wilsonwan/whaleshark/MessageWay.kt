@@ -38,15 +38,17 @@ internal fun MachineSessions.messageWay(session: String, what: String): MessageW
     }
 }
 
-internal class ReviewReply<T> {
-    private var pending: Pair<T, String>? = null
+internal class ReviewReply<T>(private var pending: Pair<T, String>? = null) {
+    fun pendingKey(content: T) = pending?.takeIf { it.first == content }?.second
 
     fun key(connection: Connected, content: T): String? {
         if (MESSAGE_KEYS !in connection.features) {
             clear()
             return null
         }
-        pending?.let { (previous, key) -> if (previous == content) return key }
+        pendingKey(content)?.let {
+            return it
+        }
         val key = UUID.randomUUID().toString()
         pending = content to key
         return key
