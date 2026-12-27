@@ -3,6 +3,7 @@ import { plainText } from "./clean-text.ts";
 import { transcript } from "./cli-conversations.ts";
 import { randomUUID } from "node:crypto";
 import {
+  appendFileSync,
   rmSync,
   symlinkSync,
   existsSync,
@@ -81,6 +82,15 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
       "\n",
   );
   writeFileSync(join(dir, randomUUID() + ".jsonl"), "broken\n");
+  const usage = (id: string, input: number) =>
+    JSON.stringify({
+      type: "assistant",
+      sessionId,
+      cwd: folder,
+      timestamp: new Date().toISOString(),
+      message: { id, model: "m", usage: { input_tokens: input, output_tokens: input } },
+    }) + "\n";
+  appendFileSync(path, usage("terminal", 7));
   await start();
   const client = await connect();
   await client.client.call("settings.update", {
@@ -117,6 +127,18 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
   expect(known(await timeline(client, session)).at(-1)).toMatchObject({
     text: "Asked to resume " + sessionId,
   });
+  expect(await turn(client, session, "usage-10")).toBe("done");
+  appendFileSync(path, usage("continued", 10));
+  const report = (scope: "all" | "whaleshark") =>
+    client.client.call("usage.report", {
+      scope,
+      by: "model",
+      project,
+      since: Date.now() - 60000,
+      until: Date.now() + 60000,
+    });
+  expect((await report("all")).totals.input).toBe(17);
+  expect((await report("whaleshark")).totals.input).toBe(10);
 });
 
 test.each(["Chart a route", ""])(

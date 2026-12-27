@@ -218,6 +218,7 @@ if (resumed !== undefined && !existsSync(join(recordFolder, resumed))) {
 interface TranscriptEntry {
   uuid: string;
   told?: string;
+  usage?: { total_cost_usd: number; model_usage: unknown };
 }
 
 const transcript: TranscriptEntry[] = [];
@@ -270,6 +271,12 @@ async function write(message: unknown): Promise<void> {
   const { type, uuid, parent_tool_use_id: parent } = message as Record<string, unknown>;
   if ((type === "assistant" || type === "user") && typeof uuid === "string" && parent == null)
     transcript.push({ uuid });
+  const last = transcript.at(-1);
+  if (type === "result" && last) {
+    const { total_cost_usd, modelUsage } = message as Record<string, unknown>;
+    if (typeof total_cost_usd === "number" && total_cost_usd > 0)
+      last.usage = { total_cost_usd, model_usage: modelUsage };
+  }
   await writeLine(JSON.stringify(message));
 }
 
@@ -835,6 +842,13 @@ function control(requestId: unknown, request: Record<string, unknown>): void {
       effective: { ...generalSettings, modelSettings: savedEfforts },
     });
   } else if (request.subtype === "get_usage") {
+    if (resumed && request.skip_behaviors === true && !running)
+      return answer(requestId, {
+        session: transcript.findLast((entry) => entry.usage)?.usage ?? {
+          total_cost_usd: 0,
+          model_usage: {},
+        },
+      });
     if (!isolated || namesConversation || server || request.skip_behaviors !== true || running)
       return fail(requestId, "Unexpected usage options");
     if (flags.includes("hold-usage") || flags.includes("ignore-usage-term")) {
