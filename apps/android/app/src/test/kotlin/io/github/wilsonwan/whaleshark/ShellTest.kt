@@ -1216,6 +1216,18 @@ class ShellTest : ShellFixture() {
 
     @Test @Config(qualifiers = "w840dp-h900dp") fun expanded() = layout(true)
 
+    @Test
+    fun backFromSessionsLeavesTheActivity() = runTest {
+        openList()
+        tap("session-s1")
+        tag("conversation").assertIsDisplayed()
+        systemBack()
+        tag("sessions").assertIsDisplayed()
+        val activity = compose.activity
+        systemBack()
+        assertTrue(activity.isFinishing)
+    }
+
     private fun narrowSession() = runTest {
         val fake = openList(2000)
         tag("toggle-session-list").assertDoesNotExist()

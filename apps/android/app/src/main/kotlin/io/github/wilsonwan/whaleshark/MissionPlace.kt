@@ -62,6 +62,7 @@ internal class MissionActions(
     val draft: MissionDraft,
     val refresh: Refresh?,
     val back: () -> Unit,
+    val create: () -> Unit,
     /** Opens the chat with the coordinator of a project on a connection. */
     val open: (connection: String, id: String) -> Unit,
     val openSession: (connection: String, id: String) -> Unit,
@@ -92,9 +93,8 @@ internal fun MissionsPlace(
                     place.close()
                     actions.open(row.source.id, row.id)
                 },
-            ) {
-                place.makes = true
-            }
+                actions.create,
+            )
         },
         side ?: open?.let { { MissionRoute(it, true, place, sources, actions) } },
     ) {
