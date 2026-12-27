@@ -546,8 +546,11 @@ which move less smoothly and use more data.
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
 Press **Take over** to control it. If another window has control, you can still watch. Press
 **Give back** in that window, then try again on your phone.
+If someone is holding a key, a mouse button or a finger down in another window, try again
+after they let go.
 
-The agent waits until you press **Give back** or the desktop stream ends. After you reconnect,
+The agent waits until you press **Give back** or the desktop stream ends. It must look again
+before it can click, drag, scroll, type or press keys. After you reconnect,
 you may need to take over again. On older servers, the agent can also continue
 after 30 seconds without input.
 
@@ -710,7 +713,8 @@ reads the screen and the log, and looks at pictures of it. In the modes **Ask fo
 An agent uses your own phone only when it names it, so say so when you want that.
 
 The line under the device says what the agent does there. You always come first: when you touch the
-device, the agent waits. Press **Give back** to let it go on. It also goes on by itself 30 seconds
+device, the agent waits. Once everyone has lifted their fingers, press **Give back** to let it
+go on. It also goes on by itself 30 seconds
 after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees

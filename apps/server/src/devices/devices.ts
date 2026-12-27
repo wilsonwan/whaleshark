@@ -107,10 +107,7 @@ export class Devices {
     this.uses = new DeviceUses({
       clock: options.clock,
       isWorking: options.isWorking,
-      isHeld: (device) =>
-        [...this.#views].some(
-          (view) => view.device === device && (view.fingers.areDown || view.desktop?.held),
-        ),
+      isHeld: (device) => this.#isHeld(device),
       changed: () => this.#tell(),
     });
     if (options.desktops)
@@ -367,6 +364,13 @@ export class Devices {
     return view;
   }
 
+  #isHeld(device: string, except?: View) {
+    return [...this.#views].some(
+      (view) =>
+        view !== except && view.device === device && (view.fingers.areDown || view.desktop?.held),
+    );
+  }
+
   #controller(device: string) {
     return [...this.#views].find((view) => view.device === device && view.desktop?.controls);
   }
@@ -393,7 +397,10 @@ export class Devices {
         throw new MethodError(errorCode.failed, "Could not paste on the desktop.");
       return {};
     }
-    if (!view.desktop.controls && this.#controller(view.device))
+    if (
+      (!view.desktop.controls && this.#controller(view.device)) ||
+      this.#isHeld(view.device, view)
+    )
       throw new MethodError(errorCode.conflict, "Another window controls this desktop.");
     const session = this.desktops?.rows().find((row) => row.id === view.device)?.session;
     if (!session) throw new MethodError(errorCode.notFound, "That desktop has stopped.");
@@ -406,6 +413,8 @@ export class Devices {
     const owner = this.#controller(device);
     if (owner?.desktop) {
       if (owner.client?.transfers !== transfers) return;
+      if (owner.desktop.held) this.uses.releasedInput(device);
+      owner.fingers.lift();
       owner.desktop.giveBack();
     }
     this.uses.giveBack(device);
@@ -480,6 +489,7 @@ export class Devices {
 
   #leave(view: View): void {
     if (view.desktop) {
+      if (view.desktop.held) this.uses.releasedInput(view.device);
       if (view.desktop.controls) this.uses.giveBack(view.device);
       const closed = view.desktop.stop();
       this.#closing.add(closed);
