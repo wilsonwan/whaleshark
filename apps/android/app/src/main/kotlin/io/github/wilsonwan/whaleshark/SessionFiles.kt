@@ -170,6 +170,7 @@ internal class SessionFiles(
     private val requests = machine.fileRequests
     private var destination: Destination? = null
     private var submitted = false
+    private var namesPending = false
     private val readCall = SerialCall()
     @Volatile private var revision = 0L
     private var checkPending = false
@@ -234,6 +235,8 @@ internal class SessionFiles(
         if (!searching) {
             if (listing == null) browse(path)
         } else if (search == null) submit(typing = !submitted)
+        else if (namesPending)
+            request({ connection, token -> names(connection, token, query) as? Success }) {}
     }
 
     fun back(): Boolean {
@@ -406,11 +409,12 @@ internal class SessionFiles(
         submitted = !typing
         val points = input.codePointCount(0, input.length)
         val asksWords = !typing || points >= 2
-        if (points > ProtocolLimits.MAX_FIND_QUERY_LENGTH) found = null
+        namesPending = points <= ProtocolLimits.MAX_FIND_QUERY_LENGTH
+        if (!namesPending) found = null
         request({ connection, token ->
             coroutineScope {
                 val names = async {
-                    if (points > ProtocolLimits.MAX_FIND_QUERY_LENGTH) null
+                    if (!namesPending) null
                     else {
                         if (typing) delay(NAMES_WAIT)
                         names(connection, token, input)
@@ -446,7 +450,10 @@ internal class SessionFiles(
                     }
             }
             .also {
-                if (it != null && current(token, connection)) found = (it as? Success)?.value
+                if (it != null && current(token, connection)) {
+                    namesPending = false
+                    found = (it as? Success)?.value
+                }
             }
 
     /** Reads again what is shown. */
