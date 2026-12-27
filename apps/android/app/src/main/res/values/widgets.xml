@@ -8,6 +8,7 @@
     <string name="widget_nothing_running">Nothing running</string>
     <string name="widget_unavailable">Unavailable</string>
     <string name="widget_no_limits">No limits reported</string>
+    <string name="widget_no_computers">No computers selected</string>
     <string name="widget_no_sessions">No sessions here</string>
     <string name="widget_new">Start a session</string>
     <string name="widget_talk">Start a session by voice</string>

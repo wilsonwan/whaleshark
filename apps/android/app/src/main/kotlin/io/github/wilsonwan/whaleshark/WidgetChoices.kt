@@ -29,10 +29,17 @@ internal fun <T> Set<T>.with(item: T, wanted: Boolean) = if (wanted) this + item
 internal class SessionsShown(val asking: List<WidgetSession>, val rows: List<WidgetSession>)
 
 /** What a widget with this choice shows of [sessions]. The one that asked first leads. */
-internal fun WidgetChoice.shown(sessions: List<WidgetSession>, now: Long): SessionsShown {
+internal fun WidgetChoice.shown(
+    sessions: List<WidgetSession>,
+    now: Long,
+    includeAway: Boolean = false,
+): SessionsShown {
     val mine = sessions.filter { it.target.machine !in withoutComputers }
     val newest = mine.sortedByDescending { it.at }
-    val asking = mine.filter { it.needsYou }.sortedBy { it.at }
+    val asking =
+        mine
+            .filter { it.state == SessionState.NEEDS_YOU && (includeAway || !it.away) }
+            .sortedBy { it.at }
     val chosen =
         WidgetRows.entries
             .filter { it in rows }

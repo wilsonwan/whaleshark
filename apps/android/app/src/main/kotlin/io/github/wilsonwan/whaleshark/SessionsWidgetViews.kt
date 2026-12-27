@@ -46,16 +46,34 @@ internal fun WidgetDrawing.sessions(
     known: Known<WidgetSession>,
     choice: WidgetChoice,
 ): RemoteViews {
-    val shown = choice.shown(known.items, now)
+    val selected = known.computers - choice.withoutComputers
+    val snapshot =
+        when {
+            known.computers.isEmpty() -> known
+            selected.isEmpty() -> Known<WidgetSession>()
+            known.live && selected.values.any { it.live } -> known
+            else ->
+                Known(
+                    known.items
+                        .filter { it.target.machine in selected }
+                        .map { it.copy(away = false) },
+                    selected.values.map { it.at }.filter { it > 0 }.minOrNull() ?: 0L,
+                )
+        }
+    val shown = choice.shown(snapshot.items, now)
     val asking = shown.asking.size
     val views =
         frame(
             R.layout.widget_sessions,
             if (asking == 0) context.getString(R.string.app_name)
             else if (asking == 1) "1 needs you" else "$asking need you",
-            known,
-            if (WidgetRows.RUNNING in choice.rows) R.string.widget_nothing_running
+            snapshot,
+            if (!snapshot.live && selected.isNotEmpty()) null
+            else if (WidgetRows.RUNNING in choice.rows) R.string.widget_nothing_running
             else R.string.widget_no_sessions,
+            waiting =
+                if (known.computers.isNotEmpty() && selected.isEmpty()) R.string.widget_no_computers
+                else R.string.widget_waiting,
         )
     if (asking > 0) views.color(R.id.widget_title, "setTextColor", ColorTokens.statusApprBadgeFg)
     val open = Intent().setClassName(context, TAP)
