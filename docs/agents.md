@@ -97,6 +97,11 @@ Open an agent in **Settings**, then **Agents** to choose which models you can pi
 ones you do not use, or press **Hide all** for a whole provider. A star puts a model in the
 favorites.
 
+You can add up to 20 models by ID. If the list already has 100 models, each new ID replaces a
+model near the end of the list. The default and models you added stay on the list. If the
+catalogue also lists an ID you added, **Remove** frees up a slot. The model may still appear
+under its catalogue name.
+
 The page says whether a model that the agent adds later starts switched on or off. After **Hide all**
 for every provider, or with more than 100 hidden models, new ones start switched off. Press **Show
 all** for every provider to have them switched on again.
