@@ -787,6 +787,17 @@ async function working(enabled = true, adapter: Partial<AgentAdapter> = {}, data
   return { ...context, id, work, steer, replies };
 }
 
+test("a quick reply keeps skill mentions in progress outside the question", async () => {
+  const { agent, work, steer, clock } = await working();
+  work.options.report(says("I cannot use /review here."));
+  clock.advance(1000);
+  await steer("How is it going?");
+  const copy = agent.last();
+  const prompt = copy.turns[0]!;
+  expect(prompt).toContain("I cannot use /review here.");
+  expect(prompt.slice(copy.messageStarts[0])).toBe("How is it going?");
+});
+
 test("a quick reply follows the steer, streams beside it, accounts for usage and survives reopening without entering the transcript", async () => {
   const { id, agent, work, steer, replies, items, db, clock, ask } = await working();
   work.options.report({ type: "plan", steps: [{ text: "Run checks", state: "doing" }] });

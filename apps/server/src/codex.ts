@@ -270,6 +270,7 @@ type Choice = Pick<AdapterOpenOptions, "model" | "thinkingLevel">;
 const backgroundStopMs = 3000;
 
 interface Turn {
+  context?: string;
   steers?: CodexSteers;
   model?: CodexModel;
   starting?: Promise<void>;
@@ -466,14 +467,16 @@ class CodexSession implements AdapterSession {
     this.#suggestions?.stop();
   }
 
-  startTurn(text: string, attachments: readonly AdapterAttachment[]): void {
+  startTurn(text: string, attachments: readonly AdapterAttachment[], messageStart = 0): void {
     const turn: Turn = {
+      context: text.slice(0, messageStart),
       id: undefined,
       interrupt: "none",
     };
     turn.steers = new CodexSteers({
       validateSkills: (text) => this.#validateSkills(text),
-      input: (message) => codexInput(message.text, message.attachments, this.#paths, turn.model),
+      input: ({ text, attachments, context }) =>
+        codexInput(text, attachments, this.#paths, turn.model, context),
       send: (expectedTurnId, clientUserMessageId, input) =>
         this.#request("turn/steer", {
           threadId: this.#thread,
@@ -493,11 +496,21 @@ class CodexSession implements AdapterSession {
         else this.#open.log("Codex could not take a steered message");
       },
     });
-    this.#start(turn, text, attachments);
+    this.#start(turn, text.slice(messageStart), attachments);
   }
 
-  steer(key: string, text: string, attachments: readonly AdapterAttachment[]): void {
-    this.#turn?.steers?.add(key, text, attachments);
+  steer(
+    key: string,
+    text: string,
+    attachments: readonly AdapterAttachment[],
+    messageStart = 0,
+  ): void {
+    this.#turn?.steers?.add(
+      key,
+      text.slice(messageStart),
+      attachments,
+      text.slice(0, messageStart),
+    );
   }
 
   compact(): void {
@@ -770,7 +783,7 @@ class CodexSession implements AdapterSession {
       let input: Fields[];
       try {
         await this.#validateSkills(text);
-        input = await codexInput(text, attachments, this.#paths, turn.model);
+        input = await codexInput(text, attachments, this.#paths, turn.model, turn.context);
       } catch (error) {
         if (error instanceof UnavailableSkillError && this.#turn === turn) {
           this.#mapping.turnRefused(error.message);
