@@ -487,7 +487,8 @@ async function openWindow() {
     stopReporting();
   });
   checkWhenBack(registry, window, powerMonitor);
-  installWindowControls(ipcMain, window, () => {
+  const cancelClose = () => background?.cancelQuit();
+  installWindowControls(ipcMain, window, cancelClose, () => {
     if (smoke) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {
       app.exit(restartDevExitCode);
@@ -561,24 +562,21 @@ async function openWindow() {
       void background.start();
     }
   }
-  app.on(
-    "before-quit",
-    installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
-      open: (address) => shell.openExternal(address),
-      confirm: async (issuer, tokenEndpoint, signal) => {
-        const { response } = await dialog.showMessageBox(window, {
-          type: "question",
-          message: "Send the saved MCP client secret to this provider?",
-          detail: `Issuer\n${plainText(issuer)}\n\nToken endpoint\n${plainText(tokenEndpoint)}`,
-          buttons: ["Cancel", "Continue"],
-          defaultId: 0,
-          cancelId: 0,
-          signal,
-        });
-        return response === 1;
-      },
-    }),
-  );
+  installMcpSignInBridge(ipcMain, window, registry.machines, registry.server, {
+    open: (address) => shell.openExternal(address),
+    confirm: async (issuer, tokenEndpoint, signal) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        message: "Send the saved MCP client secret to this provider?",
+        detail: `Issuer\n${plainText(issuer)}\n\nToken endpoint\n${plainText(tokenEndpoint)}`,
+        buttons: ["Cancel", "Continue"],
+        defaultId: 0,
+        cancelId: 0,
+        signal,
+      });
+      return response === 1;
+    },
+  });
   installSetupBridge(ipcMain, window, setup, serverUpdates);
   if (platform.name === "windows")
     installMicrophoneBridge(

@@ -166,6 +166,7 @@ contextBridge.exposeInMainWorld("whaleshark", {
     minimise: () => ipcRenderer.send(windowChannels.minimise),
     toggleMaximise: () => ipcRenderer.send(windowChannels.toggleMaximise),
     close: () => ipcRenderer.send(windowChannels.close),
+    cancelClose: () => ipcRenderer.send(windowChannels.cancelClose),
     isMaximised: async () => (await ipcRenderer.invoke(windowChannels.isMaximised)) === true,
     onMaximisedChange: (listener: (maximised: boolean) => void) => {
       if (!isListener(listener)) return () => {};

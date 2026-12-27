@@ -252,7 +252,9 @@ const recordingAtRisk = () =>
   entries.some((entry) => !entry.dictation && !entry.over) || hasUnsavedRecording();
 
 /** A second close can skip waiting for words. Discarding unsaved audio requires confirmation. */
-export function useFinishBeforeClosing(window: { close(): void } | undefined) {
+export function useFinishBeforeClosing(
+  window: { close(): void; cancelClose?(): void } | undefined,
+) {
   useEffect(() => {
     let waiting = false;
     let closing = false;
@@ -270,8 +272,10 @@ export function useFinishBeforeClosing(window: { close(): void } | undefined) {
       const limit = new Promise<void>((resolve) => setTimeout(resolve, closingLimitMs));
       void Promise.race([finished, limit]).then(() => {
         waiting = false;
-        if (recordingAtRisk() && !globalThis.confirm("The recording is not saved. Close anyway?"))
+        if (recordingAtRisk() && !globalThis.confirm("The recording is not saved. Close anyway?")) {
+          window.cancelClose?.();
           return;
+        }
         closing = true;
         setTimeout(() => window.close());
       });
