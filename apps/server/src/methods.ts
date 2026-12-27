@@ -426,6 +426,7 @@ function serverHandlers(
   const saved = new SavedSettings(parts.db, () => sessionClock.now());
   const settings = new Settings({
     saved,
+    titleKeySet: () => titleApi.state().keySet,
     removeTitleKey: () => titleApi.removeKey(),
     adapters: options.adapters,
     containsToken: (text) => parts.tools.containsToken(text),
@@ -1729,8 +1730,16 @@ function serverHandlers(
     ...(phones.connected ? { phoneConnected: phones.connected } : {}),
     ...dictation.handlers,
     "titleApi.state": () => titleApi.state(),
-    "titleApi.setKey": (params) => titleApi.setKey(params),
-    "titleApi.removeKey": () => titleApi.removeKey(),
+    "titleApi.setKey": (params) => {
+      titleApi.setKey(params);
+      settings.publish();
+      return {};
+    },
+    "titleApi.removeKey": () => {
+      titleApi.removeKey();
+      settings.publish();
+      return {};
+    },
     "titleApi.check": (params) => titleApi.check(params),
     ...readAloud.handlers,
     "server.activity": async () => ({

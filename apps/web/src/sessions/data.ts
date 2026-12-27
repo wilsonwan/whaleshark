@@ -73,6 +73,7 @@ export interface MachineSettings {
   newSessionAgent?: NewSessionAgent | null;
   titleWriter?: TitleWriter | null;
   titleApi?: TitleApi | null;
+  titleKeySet?: boolean;
   worktreeFolder?: string | null;
   projectsFolder?: string | null;
   branchPrefix?: string;
