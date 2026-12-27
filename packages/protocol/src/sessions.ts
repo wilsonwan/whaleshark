@@ -546,10 +546,14 @@ export const sessionsArchiveParamsSchema = z.object({
 
 export const sessionsArchiveResultSchema = z.object({});
 
+export const checkedReadsFeature = "checked-reads";
+
 export const sessionsMarkReadParamsSchema = z.object({
   session: entityIdSchema,
-  /** The timeline `seq` the client has shown. Without it, the session is read whatever made it unread. */
+  /** The timeline `seq` the client has shown. A manual mark survives this read. */
   seq: safeCount().optional(),
+  /** Only clear the unread revision the person chose. Requires checked-reads. */
+  expected: z.int().optional(),
 });
 
 export const sessionsMarkReadResultSchema = z.object({});

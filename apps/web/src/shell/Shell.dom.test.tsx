@@ -567,6 +567,29 @@ describe("read marks", () => {
       expect(markRead).toHaveBeenCalledExactlyOnceWith("a");
     });
 
+    test("a reply behind Tools preserves a manual mark on an older server", async () => {
+      const { user, source, markRead } = start([
+        session("a", { title: "First", state: "working", lastActivity: 1 }),
+      ]);
+      await act(async () => {
+        await source.markUnread("a");
+      });
+      await user.click(button("Tools pane"));
+      await user.click(button("Make wide"));
+      await user.click(row("First"));
+      expect(markRead).not.toHaveBeenCalled();
+      act(() =>
+        source.put({
+          sessions: [
+            session("a", { title: "First", state: "done", unread: true, lastActivity: 2 }),
+          ],
+        }),
+      );
+      await user.click(button("Show the conversation"));
+      expect(markRead).not.toHaveBeenCalled();
+      expect(unread("First")).toBe(true);
+    });
+
     test("an opening read cannot clear a later manual unread mark", async () => {
       const { user, markRead } = start([session("a", { title: "First", unread: true })]);
       await user.click(button("Tools pane"));

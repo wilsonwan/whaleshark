@@ -14,7 +14,7 @@ import {
   type SettingsCommit,
 } from "./settings.ts";
 import { isDeepStrictEqual } from "node:util";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
   errorCode,
@@ -2404,6 +2404,8 @@ export class Sessions implements ToolSessions {
     const live = this.#get(params.session);
     const { unread } = live.record;
     if (unread === null) return {};
+    if (params.expected !== undefined && params.expected !== unread.seq)
+      throw new MethodError(errorCode.sessionBusy, "The unread mark has changed.");
     if (params.seq !== undefined && (unread.by === "user" || unread.seq > params.seq)) return {};
     this.#change(live, { unread: null });
     return {};
@@ -2411,7 +2413,7 @@ export class Sessions implements ToolSessions {
 
   markUnread(params: ParsedParams<"sessions.markUnread">): Result<"sessions.markUnread"> {
     const live = this.#get(params.session);
-    if (live.record.unread?.by !== "user") this.#change(live, { unread: { by: "user" } });
+    if (live.record.unread?.by !== "user") this.#change(live, { unread: manualMark() });
     return {};
   }
 
@@ -8010,8 +8012,12 @@ function oneLine(text: string, max: number) {
   return cutString(text.replace(/[\p{Cc}\u2028\u2029]/gu, " "), max);
 }
 
+function manualMark(): Unread {
+  return { by: "user", seq: -randomInt(1, 2 ** 48) };
+}
+
 function afterActivity(unread: Unread, seq: number): Unread {
-  return unread?.by === "user" ? unread : { by: "activity", seq };
+  return unread?.by === "user" ? manualMark() : { by: "activity", seq };
 }
 
 function queryWords(query: string): string[] {

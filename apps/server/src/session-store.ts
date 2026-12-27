@@ -143,9 +143,9 @@ export interface StoredWorktree {
 
 /**
  * Why a session is unread: activity, with the session's `seq` once the change committed, or the
- * user's own mark. Null when it is read.
+ * user's own mark with a negative revision (zero for older marks). Null when it is read.
  */
-export type Unread = { by: "activity"; seq: number } | { by: "user" } | null;
+export type Unread = { by: "activity" | "user"; seq: number } | null;
 
 export interface ArchivedRow {
   record: SessionRecord & { archivedAt: number };
@@ -311,8 +311,7 @@ function storedPlan(value: unknown): { plan?: readonly PlanStep[] } {
 }
 
 function storedUnread(by: unknown, seq: unknown): Unread {
-  if (by === "user") return { by: "user" };
-  if (by === "activity") return { by: "activity", seq: Number(seq) };
+  if (by === "user" || by === "activity") return { by, seq: Number(seq) };
   return null;
 }
 
@@ -792,7 +791,7 @@ export class SessionStore {
       session.title,
       session.titleByUser ? 1 : 0,
       unread?.by ?? null,
-      unread?.by === "activity" ? unread.seq : null,
+      unread?.seq ?? null,
       session.pinnedAt,
       session.snoozedUntil,
       session.archivedAt,

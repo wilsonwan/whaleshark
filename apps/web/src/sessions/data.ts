@@ -586,8 +586,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   privateFiles: (id: string) => Promise<Outcome<Result<"sessions.privateFiles">>>;
   deleteSession: (id: string, deleteFiles?: true) => Promise<Outcome<Result<"sessions.delete">>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
-  /** Marks the session read, whatever made it unread. */
-  markRead: (id: string) => Promise<Outcome<void>>;
+  /** With an expected revision, clears only that mark on servers with checked-reads. */
+  markRead: (id: string, expected?: number) => Promise<Outcome<void>>;
   markUnread: (id: string) => Promise<Outcome<void>>;
   /**
     Marks the session read as far as this window has shown its timeline. Succeeds and does
