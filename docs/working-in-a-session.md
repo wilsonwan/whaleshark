@@ -271,6 +271,8 @@ Messages that wait are rows above the message box.
 - Press a row to change its text. It keeps its place.
 - **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
 - The cross removes it. The row then says **Removed** and offers **Undo** for a few seconds.
+  If you remove a message while offline, later messages in that session wait until you press
+  **Undo** or the offer ends.
 - To change the order, drag the handle of a row on the desktop, or hold a row on the phone and move it.
 
 You cannot change or send a report or a question of a subagent that waits there, only move or remove it.
