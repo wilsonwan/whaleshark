@@ -10,7 +10,7 @@ import { listAgents, useModelList } from "../new-session";
 import { hasFeature, useSource, type Agent, type SessionSource } from "../sessions";
 import { useEditingComputer, type SettingsTarget } from "../settings";
 import { Button } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
+import { ConfirmRemoval, Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { leaveAgent } from "./open";
@@ -52,7 +52,7 @@ export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
 }
 
 type Add = Extract<AcpChange, { action: "add" | "install" }>;
-function display({ command, args }: Add) {
+function display({ command, args }: Pick<Add, "command" | "args">) {
   return [command, ...args]
     .map((arg) => (/^[\w./@:=+-]+$/u.test(arg) ? arg : JSON.stringify(arg)))
     .join(" ");
@@ -122,18 +122,27 @@ function Registry({
   const entries = list?.entries?.filter((entry) =>
     (entry.name + " " + entry.description).toLowerCase().includes(search.trim().toLowerCase()),
   );
-  const updating =
-    choice?.action === "install" &&
-    list?.entries?.some((entry) => entry.key === choice.key && entry.update);
+  const entry =
+    choice?.action === "install"
+      ? list?.entries?.find((item) => item.key === choice.key)
+      : undefined;
+  const updating = entry?.update;
   if (choice)
     return (
       <>
         <p>
-          {updating ? "Update" : "Add"} this agent? It runs as you on {computer}.
+          {updating ? "Update" : "Add"} {choice.action === "add" ? choice.name : entry?.name}? It
+          runs as you on {computer}.
         </p>
         <code className="rounded-row bg-control p-3 whitespace-pre-wrap wrap-anywhere">
           {display(choice)}
         </code>
+        {choice.action === "add" &&
+          Object.keys(choice.env).map((key) => (
+            <code key={key} className="wrap-anywhere">
+              {key}
+            </code>
+          ))}
         {choice.action === "install" &&
           Object.entries(choice.defaults ?? {}).map(([name, value]) => (
             <code className="wrap-anywhere" key={name}>
@@ -266,14 +275,37 @@ export function CustomActions({ agent }: { agent: Agent }) {
   return (
     <div className="flex flex-wrap gap-2">
       {list.inspection?.failure && <p role="alert">{list.inspection?.failure}</p>}
-      {agent.acp.auth.map((method) => (
-        <Button key={method.id} disabled={busy} onClick={() => void change(method.id)}>
-          Sign in with {method.name}
-        </Button>
-      ))}
-      <Button variant="quiet" disabled={busy} onClick={() => void change()}>
-        Remove
-      </Button>
+      {agent.acp.program && (
+        <div className="flex w-full flex-col gap-1 wrap-anywhere">
+          <code className="whitespace-pre-wrap">{display(agent.acp.program)}</code>
+          {agent.acp.program.variables.map((name) => (
+            <code key={name}>{name}</code>
+          ))}
+        </div>
+      )}
+      {agent.state === "signed-out" &&
+        agent.acp.auth.map((method) => (
+          <Button key={method.id} disabled={busy} onClick={() => void change(method.id)}>
+            {/^(?:sign\s*in|log\s*in|authenticate|connect|continue|use|open|authorize)\b/iu.test(
+              method.name.trim(),
+            )
+              ? method.name
+              : "Sign in with " + method.name}
+          </Button>
+        ))}
+      <ConfirmRemoval
+        key={agent.id}
+        trigger={
+          <Button variant="quiet" disabled={busy}>
+            Remove
+          </Button>
+        }
+        title={`Remove ${agent.name}?`}
+        action="Remove agent"
+        onConfirm={() => void change()}
+      >
+        <p>Your conversations will stay.</p>
+      </ConfirmRemoval>
       {error && <p role="alert">{error}</p>}
     </div>
   );

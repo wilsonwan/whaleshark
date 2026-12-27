@@ -20,7 +20,7 @@ class CustomAcpTest : ShellFixture() {
 
     private val installed =
         json(
-            """{"agents":[{"id":"acp123","name":"Orchid","state":"signed-out","version":"1.2","message":null,"acp":{"auth":[{"id":"browser","name":"Browser"},{"id":"device","name":"Device code"}]}}]}"""
+            """{"agents":[{"id":"acp123","name":"Orchid","state":"signed-out","version":"1.2","message":null,"acp":{"program":{"command":"orchid","args":["--run"],"variables":["MODE"]},"auth":[{"id":"browser","name":"Browser"},{"id":"device","name":"Login with Orchid"}]}}]}"""
         )
 
     private suspend fun TestScope.open(): FakeMachine {
@@ -97,13 +97,18 @@ class CustomAcpTest : ShellFixture() {
             fake.agents =
                 catalogue(
                     agentEntry("acp123", state).changed {
-                        putJsonObject("acp") { putJsonArray("auth") {} }
+                        putJsonObject("acp") {
+                            putJsonArray("auth") {
+                                add(json("""{"id":"login","name":"Browser"}"""))
+                            }
+                        }
                     }
                 )
             tap("agents-refresh")
             flush()
             tap("agent-acp123")
             flush()
+            if (state == "ready") tag("acp-sign-0").assertDoesNotExist()
             tag("acp-check").assertExists()
             val checks = fake.params("agents.models").size
             assertTrue(fake.params(method).isEmpty())
@@ -149,6 +154,8 @@ class CustomAcpTest : ShellFixture() {
         )
         tap("agent-acp123")
         flush()
+        compose.onNodeWithText("orchid --run").assertExists()
+        compose.onNodeWithText("MODE").assertExists()
         tag("acp-sign-0").assertTextEquals("Sign in with Browser")
         tap("acp-check")
         flush()
@@ -158,6 +165,7 @@ class CustomAcpTest : ShellFixture() {
         )
         fun lastSignIn() = fake.params(method).last { it["action"] == JsonPrimitive("signIn") }
         fake.failNext(method, "invalid_params", "Sign-in failed.")
+        tag("acp-sign-1").assertTextEquals("Login with Orchid")
         tap("acp-sign-1")
         flush()
         assertEquals(
@@ -241,6 +249,7 @@ class CustomAcpTest : ShellFixture() {
         }
         assertTrue(compose.activity.window.attributes.flags and FLAG_SECURE != 0)
         tag("acp-review").performScrollTo().performClick()
+        compose.onNodeWithText("TOKEN").assertExists()
         compose.onNodeWithText("abcd=123", substring = true).assertDoesNotExist()
         compose.onNodeWithText("""orchid --file "two words"""").assertExists()
         assertEquals(1, fake.params(method).size)

@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   renameSync,
+  chmodSync,
+  rmdirSync,
   mkdirSync,
   existsSync,
   readFileSync,
@@ -52,6 +54,7 @@ test("a local command asks permission, loads after restart and leaves readable h
   expect(JSON.stringify(listed)).not.toContain("invented-value");
   expect(listed.agents.find((agent) => agent.id === id)).toMatchObject({
     name: "Pebble",
+    acp: { program: { command, args, variables: ["SERVICE_TOKEN"] } },
     permissionModes: [{ mode: "accept-edits" }, { mode: "auto" }],
     capabilities: { steer: false, models: false },
   });
@@ -76,12 +79,21 @@ test("a local command asks permission, loads after restart and leaves readable h
   await peer.client.call("sessions.stop", { session });
   await waitForState(peer, session, "stopped", stopping);
   await stop(server);
-  await begin();
+  const restarted = await begin();
   peer = await connect();
   expect(await turn(peer, session, "history")).toBe("done");
   await peer.client.call("agents.acp", { action: "remove", id: id! });
   expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(2));
-  expect((await peer.client.call("agents.list", {})).agents.some((a) => a.id === id)).toBe(false);
+  const after = await peer.client.call("agents.list", {});
+  expect(after.agents.some((a) => a.id === id)).toBe(false);
+  expect(after.removed).toEqual({ [id!]: "Pebble" });
+  await stop(restarted);
+  await begin();
+  peer = await connect();
+  expect(await peer.client.call("agents.list", {})).toMatchObject({ removed: { [id!]: "Pebble" } });
+  await expect(peer.client.call("sessions.send", { session, text: "hello" })).rejects.toThrow(
+    "Pebble was removed.",
+  );
 }, 60000);
 
 test("a missing command is named", async () => {
@@ -115,6 +127,68 @@ async function added(load: boolean, env: Record<string, string> = {}) {
   });
   return { server, peer, agent: id! };
 }
+test("a failed removal leaves the command installed without a removed name", async () => {
+  const { peer, agent } = await added(true);
+  await startSession(peer, agent, undefined, "auto");
+  const blocked = join(dataDir, "custom-acp.json.new");
+  mkdirSync(blocked);
+  await expect(peer.client.call("agents.acp", { action: "remove", id: agent })).rejects.toThrow();
+  const listed = await peer.client.call("agents.list", {});
+  expect(listed.agents.find((item) => item.id === agent)?.name).toBe("Pebble");
+  expect(listed.removed?.[agent]).toBeUndefined();
+  rmdirSync(blocked);
+  await peer.client.call("agents.acp", { action: "remove", id: agent });
+  expect((await peer.client.call("agents.list", {})).removed?.[agent]).toBe("Pebble");
+}, 60000);
+
+test("a non-private secret folder blocks removal before the command changes", async () => {
+  const { server, peer, agent } = await added(true, { SERVICE_TOKEN: "invented-value" });
+  await startSession(peer, agent, undefined, "auto");
+  const secrets = join(dataDir, "agents", "secrets", agent);
+  chmodSync(secrets, 0o755);
+  await expect(peer.client.call("agents.acp", { action: "remove", id: agent })).rejects.toThrow(
+    /private/,
+  );
+  chmodSync(secrets, 0o700);
+  await stop(server);
+  await begin();
+  const next = await connect();
+  const listed = await next.client.call("agents.list", {});
+  expect(listed.agents.find((item) => item.id === agent)?.name).toBe("Pebble");
+  expect(listed.removed?.[agent]).toBeUndefined();
+  await next.client.call("agents.acp", { action: "remove", id: agent });
+  expect(existsSync(secrets)).toBe(false);
+}, 60000);
+
+test("a cleanup failure after removal can be retried by the next preference change", async () => {
+  const { peer, agent } = await added(true, { SERVICE_TOKEN: "invented-value" });
+  const secrets = join(dataDir, "agents", "secrets", agent);
+  const blocked = join(secrets, "blocked");
+  mkdirSync(blocked);
+  writeFileSync(join(blocked, "file"), "");
+  chmodSync(blocked, 0o000);
+  try {
+    await peer.client.call("agents.acp", { action: "remove", id: agent });
+  } finally {
+    if (existsSync(blocked)) chmodSync(blocked, 0o700);
+  }
+  await peer.client.call("settings.update", { agentPreferences: { copilot: { off: true } } });
+  expect(existsSync(secrets)).toBe(false);
+}, 60000);
+
+test("switching away from a removed command preserves its name after restart", async () => {
+  const { server, peer, agent } = await added(true);
+  const session = await startSession(peer, agent, undefined, "auto");
+  await peer.client.call("agents.acp", { action: "remove", id: agent });
+  await peer.client.call("sessions.switchAgent", { session, agent: "copilot" });
+  await stop(server);
+  await begin();
+  const next = await connect();
+  const from = { id: agent, name: "Pebble (removed)" };
+  expect(await timeline(next, session)).toMatchObject([{ kind: "agent-switch", from }]);
+  expect((await entityData(next, "session", session)).earlierAgents).toEqual([from]);
+}, 60000);
+
 test("a program without permission controls decides when to ask", async () => {
   await begin();
   const peer = await connect();

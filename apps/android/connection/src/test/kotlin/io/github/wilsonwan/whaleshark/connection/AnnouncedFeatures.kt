@@ -38,6 +38,7 @@ internal val announcedFeatures =
         "computer-use",
         "agent-updates",
         "custom-acp",
+        "acp-details",
         "archive-after-merge",
         "reset-id",
         "cli-conversations",

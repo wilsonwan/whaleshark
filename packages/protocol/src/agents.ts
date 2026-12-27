@@ -1,4 +1,5 @@
-import { acpAuthentication } from "./custom-acp.ts";
+import { envNameSchema } from "./mcp.ts";
+import { acpAuthentication, acpCommand } from "./custom-acp.ts";
 import { agentText } from "./agent-identity.ts";
 import { z } from "zod";
 import {
@@ -101,7 +102,15 @@ export const agentSetupSchema = z.object({
 });
 
 export const agentSchema = z.object({
-  acp: z.object({ auth: z.array(acpAuthentication).max(16) }).optional(),
+  acp: z
+    .object({
+      auth: z.array(acpAuthentication).max(16),
+      program: acpCommand
+        .omit({ name: true })
+        .extend({ variables: z.array(envNameSchema) })
+        .optional(),
+    })
+    .optional(),
   id: agentIdSchema,
   name: agentText,
   state: agentStateSchema,
@@ -134,6 +143,7 @@ export const agentsListParamsSchema = z.object({});
 export const agentsListResultSchema = z.object({
   /** One entry per agent the server offers, in the server's order. */
   agents: z.array(agentSchema).max(maxAgents),
+  removed: z.record(agentIdSchema, acpCommand.shape.name).optional(),
 });
 
 export const agentsModelsParamsSchema = z.object({

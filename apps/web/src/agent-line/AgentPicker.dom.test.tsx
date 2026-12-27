@@ -26,7 +26,7 @@ import {
   pickerName,
 } from "../test/composer-picker";
 import { needing, session, T0 } from "../test/sessions";
-import { listAgents } from "../new-session";
+import { listAgents, listModels } from "../new-session";
 import { contextLevel, contextPercent, ringShare } from "./context";
 
 const listed = () => waitFor(() => expect(pickerName()).toContain("Large model"));
@@ -46,6 +46,30 @@ const large = (extra: Partial<Model> = {}): Model => ({
 });
 
 describe("the model and thinking pickers of a session", () => {
+  test("a removed command shows its name or keeps the saved model on older servers", async () => {
+    const { source } = startApp({
+      sessions: [
+        session("a", { agent: "acp123", model: "old" }),
+        session("b", { agent: "acp456", model: "large" }),
+      ],
+      agents: [
+        { ...agentWith("acp123", {}), name: "Pebble (removed)" },
+        agentWith("acp456", allCapabilities),
+      ],
+      models: { acp456: sampleModels },
+    });
+    await openSession("b");
+    await listed();
+    source.listModels.mockResolvedValue(failed("Unavailable"));
+    await act(async () => listModels(source, "acp456", "now"));
+    source.listAgents.mockResolvedValue(ok([]));
+    await act(async () => listAgents(source, true, true));
+    expect(pickerName()).toContain("large");
+    await openSession();
+    expect(screen.getByPlaceholderText("Message Pebble (removed)")).toBeTruthy();
+    expect(pickerName()).toContain("Pebble (removed)");
+  });
+
   test("are absent for an agent that offers no models, which is not asked for any, and so is the context meter when it offers no context figure", async () => {
     const { user, source } = startApp({
       sessions: [

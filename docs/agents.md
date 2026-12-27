@@ -14,13 +14,14 @@ or its full path. Put each argument on a separate line, without quotes.
 On a phone, press **Add variable** for each secret and enter its name and value separately.
 On a computer, enter secret variables as `NAME=value`, one per line.
 
-Check the command and any variables supplied by the registry before you press **Add**.
+Check the name, command and variables before you press **Add**.
+For secrets, you see only the variable names.
 The program runs with your access to that computer.
 On a phone you can leave the page and return to **Agents** to see the result. If the
 connection drops, check the list before trying again.
 
-Open the entry to sign in. On a phone, you can also press **Check again**, update the
-program or remove it here. Once it is ready, you can choose it for a new session.
+Open the entry to see the command and variable names or to sign in if needed.
+On a phone, you can also press **Check again** or update the program here. Once it is ready, you can choose it for a new session.
 
 If the program has no recognised permission modes, **Auto** means it decides when to ask.
 When a program asks to edit files and sends the changes, you can review them on your
@@ -33,7 +34,8 @@ Stop any running turns before removing a program.
 
 The registry lists versions that run with `npx` or `uvx`. If the computer is offline, you can
 browse the last saved list. Open **Add agent** again to see newer versions and check the command
-before you press **Update**. Automatic updates skip these entries. **Remove** leaves your conversations readable.
+before you press **Update**. Automatic updates skip these entries. Press **Remove** and confirm to remove the program from the list.
+You can still read its conversations. They show its name with **(removed)**.
 
 ## Install and sign in
 

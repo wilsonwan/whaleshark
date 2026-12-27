@@ -42,7 +42,7 @@ function options(list: AgentList, session: Session, known: Agent | null) {
         }))
       : [];
   if (!items.some((item) => item.value === session.agent)) {
-    const name = list.status === "loading" ? (known?.name ?? session.agentName) : session.agent;
+    const name = known?.name ?? session.agentName;
     items.push({ value: session.agent, label: cut(name, nameLimit), disabled: true });
   }
   const groups = new Map<string, SelectItem<string>[]>();
@@ -208,6 +208,13 @@ export function AgentPicker({ session }: { session: Session }) {
         register={registerAgentPicker}
         list={list}
         agent={known ?? undefined}
+        label={
+          known
+            ? undefined
+            : session.agentName !== session.agent
+              ? session.agentName
+              : (session.model ?? session.agent)
+        }
         models={models.list}
         model={chosenModel(session.agent, session.model)}
         level={session.thinkingLevel}

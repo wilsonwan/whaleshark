@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { copyFileSync, constants } from "node:fs";
 import { checkAdapterModes } from "./agent-modes.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -28,10 +29,12 @@ import { acpAdapter, initializeParams, validateInitialize } from "./acp.ts";
 import type { AgentAdapter, CheckOptions } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
+import { bestEffort } from "./best-effort.ts";
 import { compareVersions, parseVersion } from "./agent-versions.ts";
 import { maxJsonFileBytes, readJsonFile, writeJsonFile } from "./dictation/json-file.ts";
 import { copilotUsage } from "./copilot-usage.ts";
 import { MethodError } from "./method-error.ts";
+import { inTransaction } from "./session-store.ts";
 import { systemSessionClock } from "./timeline.ts";
 import { agentEnvironment, type Variables } from "./variables.ts";
 
@@ -246,6 +249,7 @@ function newer(version: string, old: Definition) {
   return !!old.version && compareVersions(parseVersion(version)!, parseVersion(old.version)!) > 0;
 }
 export class CustomAcp {
+  #db: DatabaseSync;
   #dir: string;
   #file: string;
   #rows: Definition[] = [];
@@ -255,12 +259,20 @@ export class CustomAcp {
   #stop = new AbortController();
   #inspected: (id: string, modelsChanged: boolean) => void;
   constructor(
+    db: DatabaseSync,
     dir: string,
     adapters: AgentAdapter[],
     log: (line: string) => void,
     inspected: (id: string, modelsChanged: boolean) => void,
   ) {
     this.#inspected = inspected;
+    this.#db = db;
+    db.exec(
+      `CREATE TABLE IF NOT EXISTS removed_acp (
+        session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        id TEXT NOT NULL, name TEXT NOT NULL
+      ) STRICT`,
+    );
     this.#dir = dir;
     this.#file = join(dir, "custom-acp.json");
     this.#adapters = adapters;
@@ -318,9 +330,24 @@ export class CustomAcp {
   has(id: string) {
     return this.#rows.some((row) => row.id === id);
   }
-  describe(agent: Agent) {
+  removedName(id: string) {
+    const row = this.#db.prepare("SELECT name FROM removed_acp WHERE id = ?").get(id);
+    return row && String(row.name);
+  }
+  removed() {
+    const rows = this.#db.prepare("SELECT DISTINCT id, name FROM removed_acp").all();
+    return rows.length
+      ? Object.fromEntries(rows.map(({ id, name }) => [String(id), String(name)]))
+      : undefined;
+  }
+  describe(agent: Agent, env: string[]) {
     const row = this.#rows.find((entry) => entry.id === agent.id);
-    return row ? { ...agent, acp: { auth: row.auth } } : agent;
+    if (!row) return agent;
+    const variables = [...new Set([...Object.keys(row.defaults ?? {}), ...env])];
+    return {
+      ...agent,
+      acp: { auth: row.auth, program: { command: row.command, args: row.args, variables } },
+    };
   }
   async change(
     change: AcpChange,
@@ -387,8 +414,17 @@ export class CustomAcp {
             refuse(`Could not sign in with ${row.command}.`);
           next = adapter(row, this.#saveInspection);
           rows.push(row);
+          this.#save(rows);
+        } else {
+          variables.checkRemoval(id);
+          inTransaction(this.#db, () => {
+            this.#db
+              .prepare(`INSERT OR REPLACE INTO removed_acp (session, id, name)
+                SELECT id, agent, ? FROM sessions WHERE agent = ?`)
+              .run(old!.name, id);
+            this.#save(rows);
+          });
         }
-        this.#save(rows);
       } catch (error) {
         for (const name of saved) variables.setSecret(id, name, null);
         throw error;
@@ -400,7 +436,7 @@ export class CustomAcp {
           1,
         );
       if (next) this.#adapters.push(next);
-      else variables.remove(id);
+      else bestEffort(() => variables.remove(id));
       changed(id);
       return { id };
     } finally {

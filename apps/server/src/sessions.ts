@@ -367,6 +367,7 @@ export interface SessionsOptions {
   rawLog: RawLogWriter;
   /** The environment an agent's process starts with. It never rejects. */
   environment: () => Promise<AgentEnvironment>;
+  removedAgent?: (agent: string) => string | undefined;
   /** The environment variables set for an agent in its preferences. It may throw to refuse a start. */
   variables?: (agent: string) => AgentVariableValues;
   /**
@@ -4101,6 +4102,8 @@ export class Sessions implements ToolSessions {
   adapter(agent: string): AgentAdapter {
     const adapter = this.#findAdapter(agent);
     if (!adapter) {
+      const removed = this.#options.removedAgent?.(agent);
+      if (removed) throw new MethodError(errorCode.unknownAgent, `${removed} was removed.`);
       throw new MethodError(
         errorCode.unknownAgent,
         `This server has no agent with the id ${quote(agent, 64)}`,
@@ -4674,9 +4677,14 @@ export class Sessions implements ToolSessions {
       if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
       this.#switchAgentMode(live, adapter);
       const seq = live.timeline.seq;
+      const previousName = this.#findAdapter(old)?.name;
+      const removedName = previousName ? undefined : this.#options.removedAgent?.(old);
       const from = {
         id: old,
-        name: cutString(this.#findAdapter(old)?.name ?? old, maxAgentTextLength),
+        name: cutString(
+          previousName ?? (removedName ? `${removedName} (removed)` : old),
+          maxAgentTextLength,
+        ),
       };
       const to = { id: agent, name: cutString(adapter.name, maxAgentTextLength) };
       let record;

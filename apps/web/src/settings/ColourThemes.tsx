@@ -14,6 +14,7 @@ import {
   useAppearance,
 } from "../theme";
 import { Button } from "../ui/Button";
+import { ConfirmRemoval } from "../ui/Dialog";
 import { giveFile } from "../ui/give-file";
 import { Input } from "../ui/Input";
 import { SettingsRow } from "./SettingsGroup";
@@ -136,17 +137,21 @@ export function ColourThemes() {
                   Export
                 </Button>
                 {custom && (
-                  <Button
-                    size="small"
-                    variant="quiet"
-                    onClick={() => {
+                  <ConfirmRemoval
+                    key={selected}
+                    trigger={
+                      <Button size="small" variant="quiet">
+                        Delete
+                      </Button>
+                    }
+                    title={`Delete ${active.name}?`}
+                    action="Delete theme"
+                    onConfirm={() => {
                       if (editing?.id === selected) setDraft(undefined);
                       saveCustomTheme(selected, null);
                       save[scheme]("Original");
                     }}
-                  >
-                    Delete
-                  </Button>
+                  />
                 )}
               </div>
             )}

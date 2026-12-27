@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -22,12 +23,15 @@ class AgentListTest {
                 StandardTestDispatcher(testScheduler),
                 clock = testScheduler.timeSource,
             )
+        one.agents =
+            JsonObject(one.agents + ("removed" to buildJsonObject { put("acp123", "Orchid") }))
         one.connect()
         two.connect()
         val first = watch(one)
         watch(two)
         testScheduler.runCurrent()
         assertEquals("Fake agent", first.agents.name("fake"))
+        assertEquals("Orchid (removed)", first.agents.name("acp123"))
         assertEquals("other", first.agents.name("other"))
         suspend fun FakeMachine.arrive(id: String, expected: Int, agent: String = "other") {
             change(FakeMachine.session(id, agent = agent))
