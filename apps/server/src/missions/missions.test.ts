@@ -296,33 +296,94 @@ test("a whole project: split, start, report, decide, wake, and the goal is reach
   expect(h.failed).toEqual([]);
 });
 
-test.each([{ goal: "Ten orders" }, { endless: true }])(
+test.each([
+  { goal: "Ten orders", restart: false },
+  { goal: "Ten orders", restart: false, whileStopping: true },
+  { goal: "Ten orders", restart: true },
+  { endless: true, restart: false },
+])(
   "reopening a finished project with %o wakes the coordinator once",
-  async (changes) => {
+  async ({ restart, whileStopping, ...changes }) => {
     const h = setup();
     const { id, chief } = await begin(h);
     const [part] = await addParts(h, chief, "One");
     await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
     await h.result("mission_reached", { how: "One order", next: ["Pictures"] }, chief);
+    h.report(chief, { type: "reference", reference: "chief" });
     await h.end(chief);
+    const stop = async (server: Harness, stopping = server.sessions.stop({ session: chief })) => {
+      server.report(chief, { type: "turn-ended", outcome: "interrupted" });
+      await stopping;
+      expect(server.data(chief).state).toBe("stopped");
+    };
+    await h.ask("sessions.send", { session: chief, text: "What did you check?" });
+    if (restart)
+      await h.ask("sessions.send", { session: chief, text: "Show the orders", delivery: "queue" });
+    if (!whileStopping) await stop(h);
+    if (restart) expect(h.data(chief).queue?.count).toBe(1);
     const renamed = await h.ask("missions.update", { id, title: "Shop" });
     expect(renamed.mission).toMatchObject({
       state: "reached",
       reached: { how: "One order", next: ["Pictures"] },
     });
     await h.wake();
-    expect(h.agentOf(chief).turns).toHaveLength(1);
+    expect(h.agentOf(chief).turns).toHaveLength(2);
+    const stopping = whileStopping ? h.sessions.stop({ session: chief }) : undefined;
     const changed = await h.ask("missions.update", { id, ...changes });
+    if (stopping) {
+      h.clock.advance(100);
+      await stop(h, stopping);
+    }
     expect(changed.mission).toMatchObject({ state: "working", reached: null });
-    await h.wake();
-    expect(h.agentOf(chief).turns).toHaveLength(2);
-    if (changes.goal) expect(h.agentOf(chief).turns.at(-1)).toContain(changes.goal);
-    expect(h.chat(chief).at(-1)?.news?.reported).toBe(0);
-    await h.end(chief);
-    await h.wake();
-    expect(h.agentOf(chief).turns).toHaveLength(2);
+    const after = restart ? setup({ db: h.db }) : h;
+    await after.wake(longestQuietMs);
+    expect(after.data(chief).state).toBe("working");
+    const turns = after.agentOf(chief).turns;
+    expect(turns).toHaveLength(restart ? 1 : 3);
+    if (changes.goal) expect(turns.at(-1)).toContain(changes.goal);
+    expect(after.chat(chief).at(-1)?.news?.reported).toBe(0);
+    if (restart) {
+      expect(after.sessions.queue({ session: chief }).entries).toMatchObject([
+        { text: "Show the orders" },
+      ]);
+      await stop(after);
+    } else await after.end(chief);
+    await after.wake();
+    expect(after.agentOf(chief).turns).toHaveLength(restart ? 1 : 3);
   },
 );
+
+test("stopping a held coordinator cancels a pending reopening", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+  await h.result("mission_reached", { how: "One order" }, chief);
+  h.sessions.setHold(chief, { reason: "Review", until: h.clock.now() + 60_000 });
+  await h.end(chief);
+  expect(h.data(chief).state).toBe("working");
+  await h.ask("missions.update", { id, goal: "Ten orders" });
+  await h.sessions.stop({ session: chief });
+  await h.wake();
+  expect(h.data(chief).state).toBe("stopped");
+});
+
+test("a reopening notice from an older server cannot undo Stop on startup", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const stopping = h.sessions.stop({ session: chief });
+  h.report(chief, { type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  new MissionStore(h.db).addNews(id, {
+    kind: "told",
+    session: null,
+    text: "The person reopened the project.",
+    at: h.clock.now(),
+  });
+  const after = setup({ db: h.db });
+  await after.wake();
+  expect(after.data(chief).state).toBe("stopped");
+});
 
 test("the coordinator follows the current end setting when reopening news arrives", async () => {
   const h = setup();

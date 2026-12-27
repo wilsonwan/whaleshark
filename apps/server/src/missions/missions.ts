@@ -311,6 +311,11 @@ export class Missions {
     this.#arm(mission);
   }
 
+  cancelReopening(session: string): void {
+    const member = this.#members.get(session);
+    if (member?.part === null) this.#store.cancelReopening(member.mission);
+  }
+
   finishNews(session: string, done: boolean): void {
     const member = this.#members.get(session);
     if (member?.part === null) this.#store.finishNews(session, member.mission, done);
@@ -949,9 +954,10 @@ export class Missions {
     if (!coordinator) return this.#folders(mission).length ? Math.max(quietMs, again) : undefined;
     const data = this.#data(coordinator.session);
     if (!data || data.archivedAt != null || runs(data.state)) return undefined;
-    if (data.state === "stopped") return undefined;
     const news = this.#store.news(mission.id);
-    if (data.queue?.count && (data.state !== "error" || !news.length)) return undefined;
+    if (data.state === "stopped") {
+      if (!news.some(({ kind }) => kind === "reopened")) return undefined;
+    } else if (data.queue?.count && (data.state !== "error" || !news.length)) return undefined;
     if (!news.length) return this.#isFull(data) ? Math.max(quietMs, again) : undefined;
     const quiet = Math.min(news.at(-1)!.at + quietMs, news[0]!.at + longestQuietMs) - now;
     if (data.state !== "error") return Math.max(quiet, again);
@@ -1169,7 +1175,7 @@ export class Missions {
       this.#store.save(next);
       if (current.state === "reached" && next.state === "working")
         this.#store.addNews(id, {
-          kind: "told",
+          kind: "reopened",
           session: null,
           text: "The person reopened the project.",
           at: this.#options.clock.now(),
