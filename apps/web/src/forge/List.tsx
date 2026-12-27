@@ -12,7 +12,7 @@ import { Button } from "../ui/Button";
 import { ItemSlots } from "./ItemFrame";
 import { Writes } from "./Writes";
 
-import { readRuns } from "./all-reads";
+import { readRuns, useForgeChanges } from "./all-reads";
 import { Filters, filterFor } from "./Filters";
 import {
   anchors,
@@ -180,6 +180,12 @@ export function List({
     setRound({ refresh: true });
     fetchPage(fields, undefined, { refresh: true });
   }
+  useForgeChanges((changed, repo, origin) => {
+    if (origin === view) return setRound({ refresh: true });
+    if (!changed.has(view.project) && repo !== repository) return;
+    load.cancel();
+    refresh();
+  });
   const readAgain = useEffectEvent(() => {
     if (!page || load.pending()) return;
     setRound({ refresh: false });

@@ -1,7 +1,8 @@
+import { useEffectEvent, useLayoutEffect } from "react";
 import { createQueue, type Queue } from "../git";
 import { type SessionSource, type Project, failed, type Outcome } from "../sessions";
 import type { filterFor } from "./Filters";
-import { repositoryKey } from "./navigation";
+import { repositoryKey, type ForgeView } from "./navigation";
 import type { ForgeSource, Reply, Request } from "./source";
 
 export async function readRuns(forge: ForgeSource, params: Request<"runs">) {
@@ -37,6 +38,7 @@ const answers = new Map<
   {
     source: SessionSource;
     page?: Page;
+    project: string;
     login: Promise<string | null>;
     at: number;
     outcome: Promise<Outcome<Page>>;
@@ -75,11 +77,37 @@ export function loginOn(source: SessionSource, project: Project, refresh: boolea
 const limited = new Map<string, number>();
 const queues = new Map<string, Queue>();
 
+type Listener = (projects: ReadonlySet<string>, repository: string, origin: ForgeView) => void;
+const listeners = new Set<Listener>();
+
+export function useForgeChanges(reload: Listener) {
+  const changed = useEffectEvent(reload);
+  useLayoutEffect(() => {
+    listeners.add(changed);
+    return () => {
+      listeners.delete(changed);
+    };
+  }, []);
+}
+
 export function forgetForgeAnswers() {
   answers.clear();
   queues.clear();
   logins.clear();
   limited.clear();
+}
+
+export function invalidateForgeAnswers(repository: string, origin: ForgeView) {
+  const projects = new Set([origin.project]);
+  for (const answer of answers.values())
+    if (answer.page && repositoryKey(answer.page.repository) === repository)
+      projects.add(answer.project);
+  for (const [key, answer] of answers)
+    if (projects.has(answer.project)) {
+      answer.wanted.clear();
+      answers.delete(key);
+    }
+  for (const listener of listeners) listener(projects, repository, origin);
 }
 
 function inTurn<T>(machine: string, work: () => Promise<T>) {
@@ -123,7 +151,7 @@ export async function readProjectPage(
     const preview = filter.tab === "runs" && kept.source === source && kept.page;
     if (preview) previous?.(preview);
     const current = await login;
-    if (current && current === (await kept.login)) {
+    if (current && current === (await kept.login) && answers.get(key) === kept) {
       kept.wanted.add(wanted);
       return kept.outcome;
     }
@@ -143,16 +171,24 @@ export async function readProjectPage(
         : filter.tab === "issues"
           ? await forge.issues({ ...params, filter: filter.value })
           : await forge.pullRequests({ ...params, filter: filter.value });
+    if (!sharers.size) return failed("Not read.", "cancelled");
     if (!result.ok && result.failure.code === "forge_rate_limited")
       limited.set(project.machine, Date.now() + limitPauseMs);
     return result;
   });
-  answers.set(key, { source, login, at: Date.now(), outcome, wanted: sharers });
+  answers.set(key, {
+    source,
+    project: project.id,
+    login,
+    at: Date.now(),
+    outcome,
+    wanted: sharers,
+  });
   void outcome.then((reply) => {
     const entry = answers.get(key);
     if (entry?.outcome === outcome) {
       entry.at = Date.now();
-      if (reply.ok && filter.tab === "runs") entry.page = reply.value;
+      if (reply.ok) entry.page = reply.value;
     }
   });
   return outcome;
