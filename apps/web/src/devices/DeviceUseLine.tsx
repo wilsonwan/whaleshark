@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { DeviceAct, DeviceUse } from "@whaleshark/protocol";
+import type { Device, DeviceAct, DeviceUse } from "@whaleshark/protocol";
 import { Dot, TitleText, type Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { useDeviceUser } from "./use";
@@ -32,11 +32,11 @@ function calmSentence({ person }: DeviceUse): string {
 
 /** The line under a device that says what the agent does there, or that it waits for the person. */
 export function DeviceUseLine({
-  use,
+  device: { use, build },
   session,
   giveBack,
 }: {
-  use: DeviceUse | undefined;
+  device: Device;
   session: Session;
   giveBack: () => void;
 }) {
@@ -75,7 +75,7 @@ export function DeviceUseLine({
           </span>
         </p>
       )}
-      {use?.person && (
+      {use?.person && build?.state !== "installing" && (
         <Button
           variant="primary"
           size="small"

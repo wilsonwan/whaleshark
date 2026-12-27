@@ -91,7 +91,7 @@ export function DevicePane({
       )}
       {!desktop && hasFeature(connection, deviceUseFeature) && (
         <DeviceUseLine
-          use={device.use}
+          device={device}
           session={session}
           giveBack={() => port.giveBack(device.id)}
         />

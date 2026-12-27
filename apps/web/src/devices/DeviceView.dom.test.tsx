@@ -305,6 +305,22 @@ test("under the device stands what the agent does, and the person can give the d
   expect(screen.queryByText("uses the device")).toBeNull();
 });
 
+test("Give back is hidden during installation and returns when the build opens", async () => {
+  const at = await startApp(["devices", "device-input", "device-use", "builds"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  await at.attached();
+  const use = { session: "s1", person: {} };
+  const show = (state: "installing" | "open") =>
+    at.changed({ tools: "ready", devices: [{ ...pixel, use, build: { id: "build-1", state } }] });
+  await show("installing");
+  screen.getByText("The agent waits while you use it");
+  expect(screen.queryByRole("button", { name: "Give back" })).toBeNull();
+  await show("open");
+  await at.user.click(screen.getByRole("button", { name: "Give back" }));
+  expect(at.requests("devices.giveBack")[0]?.params).toEqual({ device: pixel.id });
+});
+
 test("a server that does not say who uses a device has no line for it", async () => {
   const at = await startApp(["devices", "device-input"]);
   await openDeviceTab(at.user);
