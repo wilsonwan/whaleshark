@@ -422,6 +422,26 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun archivedQuestionsWaitForTheProjectToComeBack() = runTest {
+        val fake = open { shop(archivedAt = now, blocks = true) }
+        go("place-MISSIONS", "projects-archived", "project-${id("shop")}", "project-overview")
+        val choice = "ask-choice-${id("name")}-0"
+        val good = "ask-good-${id("look")}"
+        val send = "ask-send-${id("name")}"
+        scrollTo(choice).assertIsNotEnabled()
+        scrollTo(good).assertIsNotEnabled()
+        scrollTo("ask-words-${id("name")}").performTextInput("Reef")
+        tag(send).assertIsNotEnabled()
+        scrollTo("project-bring-back").performClick()
+        settle()
+        scrollTo(choice).assertIsEnabled()
+        scrollTo(good).assertIsEnabled()
+        scrollTo(send).performClick()
+        settle()
+        assertEquals(JsonPrimitive("Reef"), fake.params("missions.answer").single()["text"])
+    }
+
+    @Test
     fun anArchivedProjectStandsBelowTheOthers() = runTest {
         open { shop(archivedAt = now) }
         tag("place-MISSIONS").assertContentDescriptionEquals("Projects")
