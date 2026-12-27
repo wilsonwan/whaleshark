@@ -839,7 +839,19 @@ export class SessionStore {
   }
 
   delayQueue(id: string) {
-    this.db.prepare("INSERT OR IGNORE INTO delayed_queues VALUES (?)").run(id);
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO delayed_queues SELECT session_id FROM queue_entries WHERE session_id=? AND kind='follow-up' LIMIT 1",
+      )
+      .run(id);
+  }
+
+  #clearEmptyDelay(id: string) {
+    this.db
+      .prepare(
+        "DELETE FROM delayed_queues WHERE session_id=? AND NOT EXISTS (SELECT 1 FROM queue_entries WHERE session_id=? AND kind='follow-up')",
+      )
+      .run(id, id);
   }
 
   clearDelay(id: string) {
@@ -1102,12 +1114,14 @@ export class SessionStore {
     this.db
       .prepare("UPDATE queue_entries SET kind = 'held' WHERE session_id = ? AND id = ?")
       .run(sessionId, id);
+    this.#clearEmptyDelay(sessionId);
     this.#bumpQueue.run(sessionId);
   }
 
   /** Removes an entry from a session's queue, and grows its queue version. */
   removeEntry(sessionId: string, id: string) {
     this.#deleteEntry.run(sessionId, id);
+    this.#clearEmptyDelay(sessionId);
     this.db.prepare("DELETE FROM settings WHERE name = ?").run(queueRevisionKey(sessionId, id));
     this.#bumpQueue.run(sessionId);
     return this.#takeQueueLinks(sessionId, id);

@@ -1934,6 +1934,11 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.notFound, "The removed message can no longer be put back");
     this.#refuseArchivedQueue(live);
     this.#checkRoom(live);
+    const drain =
+      live.turn === undefined &&
+      live.record.state === "done" &&
+      !this.#stopping.has(live.record.id) &&
+      (live.record.worktree !== null || !this.#claims.get(live.record.id)?.move);
     const { entry } = removed;
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
@@ -1948,12 +1953,13 @@ export class Sessions implements ToolSessions {
       this.#store.restoreEntry(live.record.id, entry, removed.order);
       if (removed.quotes) this.#store.saveQueueLinks(live.record.id, entry.id, removed.quotes);
       attachments.queue(ids(kept), live.record.id, entry.id, now);
+      if (drain) this.#store.delayQueue(live.record.id);
     });
     this.#removed.get(params.session)?.delete(entry.id);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Put the queued message ${entry.id} back in session ${live.record.id}`);
-    if (live.turn === undefined && live.record.state === "done") this.#drain(live);
+    if (drain) this.#drain(live);
     return {};
   }
 
@@ -2242,7 +2248,11 @@ export class Sessions implements ToolSessions {
       if (!archived)
         for (const live of affected) restored(this.#options.db, live.record.id, this.#clock.now());
       inArchiveTransaction?.();
-      if (archived) for (const live of affected) clearWatches(this.#options.db, live.record.id);
+      if (archived)
+        for (const live of affected) {
+          this.#store.clearDelay(live.record.id);
+          clearWatches(this.#options.db, live.record.id);
+        }
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
       if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
     };
@@ -3752,16 +3762,7 @@ export class Sessions implements ToolSessions {
 
   /** Lets the sessions go on whose turn, or what ran in the background, the restart cut off. */
   goOnAfterRestart(): void {
-    for (const id of this.#store.delayedQueues()) {
-      const live = this.#sessions.get(id);
-      if (
-        live &&
-        live.record.state === "done" &&
-        live.record.archivedAt === null &&
-        !this.#goesOn(live.record)
-      )
-        this.#drain(live);
-    }
+    for (const id of this.#store.delayedQueues()) this.resumeQueue(id);
     const ids = this.#cutOff.sessions.filter((id) => this.#goesOn(this.#sessions.get(id)?.record));
     if (!ids.length) return;
     for (const id of ids) {
@@ -6090,6 +6091,14 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
       if (context !== undefined) this.#store.setContext(live.record.id, context.figure);
       returned = this.#store.steersToFront(live.record.id);
+      if (
+        outcome.kind === "done" &&
+        live.queue.length &&
+        !turn.move &&
+        !this.#stopping.has(next.id) &&
+        this.#cutOff.instead(next.id) === undefined
+      )
+        this.#store.delayQueue(next.id);
     });
     if (context !== undefined) {
       this.#clock.clearTimeout(context.timer);
@@ -6552,6 +6561,18 @@ export class Sessions implements ToolSessions {
     return this.#find(id)?.restsAfterOwnTurn ?? false;
   }
 
+  resumeQueue(id: string): void {
+    const live = this.#sessions.get(id);
+    if (
+      !this.#closed &&
+      live &&
+      live.record.state === "done" &&
+      live.record.archivedAt === null &&
+      !this.#goesOn(live.record)
+    )
+      this.#drain(live);
+  }
+
   #drain(live: Live): void {
     const owner = this.#owner(live.record.id);
     if (owner.record.worktree === null) return this.#drainNow(live);
@@ -6594,7 +6615,6 @@ export class Sessions implements ToolSessions {
     const deferred = (error: unknown) => {
       if (!(error instanceof MethodError)) throw error;
       if (error.code === errorCode.storageFull && !this.#closed && !this.#waitingDrains.has(live)) {
-        this.#store.delayQueue(live.record.id);
         const version = live.stopVersion;
         const timer = this.#clock.setTimeout(
           () =>
@@ -6642,6 +6662,8 @@ export class Sessions implements ToolSessions {
       this.#notice(
         live,
         "A queued message could not be sent because an attachment is missing or unreadable. Edit the message to remove or replace the file.",
+        undefined,
+        () => this.#store.clearDelay(live.record.id),
       );
       return;
     }

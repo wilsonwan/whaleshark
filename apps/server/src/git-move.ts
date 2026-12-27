@@ -68,6 +68,7 @@ type Saved = Awaited<ReturnType<typeof save>> &
     source: Located;
     plan: PlannedWorktree;
     ref: string;
+    afterTurn?: boolean;
     refRejected?: boolean;
     branchStamp?: string;
     pending?: "file" | "index" | "rollback";
@@ -630,6 +631,8 @@ export class SessionMoves {
             outcome = safeError(error).code;
           } finally {
             if (move.phase === "done" || move.phase === "failed") releases.get(move.id)?.();
+            if (row.phase === "applied" && move.phase === "done" && saved.afterTurn)
+              sessions.resumeQueue(move.session);
             this.#log(row.id, row.session, "Recovery " + outcome, start, move);
           }
         }
@@ -677,7 +680,12 @@ export class SessionMoves {
     );
   }
 
-  async move(id: string, params: Params, barrier: Promise<unknown>): Promise<ResultOfMove> {
+  async move(
+    id: string,
+    params: Params,
+    barrier: Promise<unknown>,
+    origin: "manual" | "after-turn",
+  ): Promise<ResultOfMove> {
     const { session, branch, hint } = params;
     const { sessions, clock, dataDir, db } = this.#options;
     const start = clock.now();
@@ -715,6 +723,7 @@ export class SessionMoves {
               const ref = "refs/whaleshark/moves/" + id;
               const saved: Saved = {
                 ...snapshot,
+                ...(origin === "after-turn" && { afterTurn: true }),
                 repositoryId: identity,
                 source,
                 project: owner.project,
@@ -865,7 +874,10 @@ export class SessionMoves {
     const { db } = this.#options;
     inTransaction(db, () => {
       if (phase === "applied" || phase === "done") requireDurableWrite(db);
-      if (phase === "done") this.#store.attachWorktree(record.session, record.id);
+      if (phase === "done") {
+        this.#store.attachWorktree(record.session, record.id);
+        if (record.saved.afterTurn) this.#store.delayQueue(record.session);
+      }
       if (phase === "failed") this.#store.deleteWorktree(record.id);
       db.prepare("UPDATE worktree_moves SET phase=? WHERE id=?").run(phase, record.id);
     });

@@ -91,6 +91,7 @@ export class SessionWorktrees {
 
   async move(
     params: ParsedParams<"sessions.moveToWorktree">,
+    origin: "manual" | "after-turn" = "manual",
   ): Promise<Result<"sessions.moveToWorktree">> {
     const { moves } = this.#options;
     if (!moves) throw new Error("Moves are unavailable");
@@ -101,7 +102,7 @@ export class SessionWorktrees {
     }
     this.#starting.add(id);
     try {
-      return await moves.move(id, params, this.#rolledBack);
+      return await moves.move(id, params, this.#rolledBack, origin);
     } finally {
       this.#starting.delete(id);
     }

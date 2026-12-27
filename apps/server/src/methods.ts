@@ -738,7 +738,7 @@ function serverHandlers(
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
-      run: (params) => sessionWorktrees.move(params),
+      run: (params) => sessionWorktrees.move(params, "after-turn"),
     },
     limits,
     limitSettings: () => settings.values,
