@@ -9,9 +9,10 @@ puts the old name back.
 
 ## Continue from the command line
 
-In the web or desktop app, choose the computer on **New session**, then press **Continue from the
-command line**. You can also find it in the command palette. Search by title, tool or folder, or
-show only conversations in the selected folder.
+On **New session**, choose the computer where you started the conversation. On your phone, tap
+**Continue from the command line** below the message box. On the web and desktop, you can also
+use the command palette. Search by title, tool or folder, or show only conversations in the
+selected folder.
 
 When you reopen the list, it shows the last results while it checks for changes. If the connection
 drops, the list refreshes when you reconnect and keeps your place. A note below the list names

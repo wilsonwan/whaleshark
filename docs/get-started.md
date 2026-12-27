@@ -177,6 +177,7 @@ brings the folder to a computer that does not have it yet.
 
 Already started in a terminal? On **New session**, choose the computer and press
 [**Continue from the command line**](working-in-a-session.md#continue-from-the-command-line).
+On your phone, it’s below the message box.
 
 To use another agent or change what it may do, press the name of the agent and model.
 

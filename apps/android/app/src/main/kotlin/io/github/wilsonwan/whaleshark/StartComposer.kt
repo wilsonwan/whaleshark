@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
+import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
@@ -50,6 +51,7 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal class StartActions(
+    val continueCli: (String?) -> Unit,
     /** Moves to another connection, and to the project with that id there. */
     val move: (Machine, project: String?) -> Unit,
     val addProject: () -> Unit,
@@ -321,6 +323,14 @@ internal fun StartComposer(
                         }
                     )
             }
+        }
+        if (options && !held && CLI_CONVERSATIONS in connection?.features.orEmpty()) {
+            val folder =
+                choices.project
+                    ?.id
+                    ?.takeUnless { it == NO_FOLDER }
+                    ?.let { directory.project(it)?.path }
+            QuietAction(CLI_TITLE, "continue-cli") { actions.continueCli(folder) }
         }
     }
 }
