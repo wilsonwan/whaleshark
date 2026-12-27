@@ -36,16 +36,21 @@ internal fun DirectorySnapshot.runState(id: String): RunState? {
     return (subagents(id).map { it.session } + own).mapNotNull { it.runState() }.minOrNull()
 }
 
+internal fun DirectorySnapshot.openRuns(
+    automation: String? = null,
+    excluding: String? = null,
+): Map<String, RunState> = buildMap {
+    for (entity in entities.values) {
+        val state = (entity.data as? EntityData.Session)?.runState() ?: continue
+        val run = runOf(entity.id) ?: continue
+        val matches = if (automation == null) !run.kept else run.automation == automation
+        if (!matches || run.session == excluding) continue
+        put(run.session, minOf(get(run.session) ?: state, state))
+    }
+}
+
 /** The same for all runs of the [automation], or of every one for those not [RunOf.kept]. */
 internal fun DirectorySnapshot.runsState(
     automation: String? = null,
     excluding: String? = null,
-): RunState? =
-    entities.values
-        .mapNotNull { entity ->
-            val state = (entity.data as? EntityData.Session)?.runState() ?: return@mapNotNull null
-            val run = runOf(entity.id) ?: return@mapNotNull null
-            if (run.session == excluding) return@mapNotNull null
-            state.takeIf { if (automation == null) !run.kept else run.automation == automation }
-        }
-        .minOrNull()
+): RunState? = openRuns(automation, excluding).values.minOrNull()

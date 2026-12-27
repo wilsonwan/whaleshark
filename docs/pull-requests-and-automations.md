@@ -143,8 +143,9 @@ user, without asking, from the moment the automation is on. Read a script before
 What a script starts is stopped when the script ends.
 
 **Run now** tries it at once. The sessions of the runs stand under **Runs** on the page of the
-automation, and not among your own sessions. Press a run to open its session. A mark at
-**Automations** shows when a run works or needs you. To have one among your sessions, choose **Keep
+automation, and not among your own sessions. Press a run to open its session. The history keeps the last
+200 runs. A session that still works or needs you stays under **Runs** even after it leaves the history.
+A mark at **Automations** shows when a run works or needs you. To have one among your sessions, choose **Keep
 in the list** in its menu. An automation that continues a session writes into that session, which
 stays in the list. When you delete an automation, its sessions move to the list.
 
