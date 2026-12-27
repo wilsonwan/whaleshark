@@ -168,7 +168,12 @@ export function observe(w: Watch, read: Reading, ended: boolean) {
     }
   }
   updateHead(w, head);
-  const failures = checks.filter((c) => failedCheck(c) && !w.failed.includes(c.id));
+  const failing = checks.filter(failedCheck);
+  if (!read.missing && !read.incompleteChecks) {
+    const ids = new Set(failing.map((c) => c.id));
+    w.events = w.events.filter((e) => e.kind !== "failure" || ids.has(e.id));
+  }
+  const failures = failing.filter((c) => !w.failed.includes(c.id));
   if (w.overflow || w.failed.length + failures.length > 1000) return "overflow";
   for (const { id, at, name, run, job } of failures) {
     w.failed.push(id);

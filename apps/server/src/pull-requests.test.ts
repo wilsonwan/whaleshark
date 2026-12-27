@@ -239,6 +239,103 @@ test("the 21st concurrent watch is refused until a paused watch is turned off", 
   await watch(false);
   expect((await watch(true, ids[20])).watch?.state).toBe("paused");
 });
+test("a review during the first pause wakes the session once across two successful reads", async () => {
+  const { watch, gh, clock, db, session, items, responses } = await linked();
+  clock.advance(400);
+  gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
+  const paused = (await watch()).watch!;
+  expect(paused.state).toBe("paused");
+  clock.advance(400);
+  const review = {
+    id: "review",
+    author: note.author,
+    state: "CHANGES_REQUESTED",
+    submittedAt: new Date(clock.now()).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    comments: connection(),
+  };
+  const store = new SessionStore(db);
+  for (const title of ["recovered", "again"]) {
+    gh.answer(none, {
+      ...responses,
+      Watch: state([], { title, comments: connection([note]), reviews: connection([review]) }),
+      WatchBodies: answer({
+        nodes: [{ id: review.id, __typename: "PullRequestReview", body: "Fix the typo" }],
+      }),
+    });
+    if (title === "recovered") clock.advance(paused.until! - clock.now());
+    else {
+      await vi.waitFor(() => expect(watchIn(db, session)?.wakes).toBe(1));
+      clock.advance((watchIn(db, session)!.offset || 60) * 1000);
+    }
+    await vi.waitFor(() => expect(store.links.main(session)?.pullRequest.title).toBe(title), {
+      timeout: 10000,
+    });
+  }
+  expect(watchIn(db, session)).toMatchObject({ wakes: 1, events: [] });
+  expect((await items()).filter((i) => i.kind === "user")).toMatchObject([
+    { automatic: "watch", text: expect.stringContaining("Fix the typo") },
+  ]);
+});
+test("repeating a watch before its first successful read keeps the original start time", async () => {
+  const { watch, gh, clock, responses, watches, session } = await linked();
+  gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
+  const paused = (await watch()).watch!;
+  expect(paused.state).toBe("paused");
+  clock.advance(2000);
+  const { repository, number, version } = watches.target(session);
+  const retry = await watches.change({ session, repository, number, on: true }, "allowed", version);
+  expect(retry.watch).toMatchObject({ state: "paused", since: paused.since });
+});
+test("switching accounts during the first pause skips the new account's history", async () => {
+  const { watch, gh, clock, responses, db, session } = await linked();
+  gh.answer(none, { ...responses, Watch: { status: 503, json: { message: "busy" } } });
+  const paused = (await watch()).watch!;
+  expect(paused.state).toBe("paused");
+  expect(watchIn(db, session)?.account).toBe("ada");
+  const createdAt = new Date(clock.now() + 1000).toISOString();
+  gh.answer(none, {
+    ...responses,
+    user: { json: { login: "bob" } },
+    Watch: state([], { comments: connection([{ ...note, createdAt }]) }),
+    WatchBodies: answer({
+      nodes: [{ id: note.id, __typename: "IssueComment", body: "Earlier comment" }],
+    }),
+  });
+  clock.advance(paused.until! - clock.now());
+  await vi.waitFor(() => expect(watchIn(db, session)?.account).toBe("bob"), { timeout: 10000 });
+  expect(watchIn(db, session)).toMatchObject({ wakes: 0, events: [], cursor: { ids: [note.id] } });
+  expect(gh.api().some((c) => c.input.includes("query WatchBodies"))).toBe(false);
+});
+test("a check that passes during the cooldown does not wake the session again", async () => {
+  const { watch, gh, clock, db, session, items, responses, agent } = await linked();
+  gh.answer(none, { ...responses, Watch: state([failedStatus]) });
+  await watch();
+  await vi.waitFor(() => expect(agent.opened[0]?.turns).toHaveLength(1));
+  agent.report({ type: "turn-ended", outcome: "done" });
+  gh.answer(none, { ...responses, Watch: state([failedRun]) });
+  clock.advance((watchIn(db, session)!.offset || 60) * 1000);
+  await vi.waitFor(() => expect(watchIn(db, session)?.events).toHaveLength(1), { timeout: 10000 });
+  const store = new SessionStore(db);
+  for (const title of ["passed", "still passing"]) {
+    gh.answer(none, {
+      ...responses,
+      Watch: state(
+        [{ ...failedRun, id: "rerun", conclusion: "SUCCESS" }],
+        { title },
+        {
+          checkRunCountsByState: [{ state: "SUCCESS", count: 1 }],
+        },
+      ),
+    });
+    if (title === "still passing") clock.jump(300000);
+    clock.advance(60000);
+    await vi.waitFor(() => expect(store.links.main(session)?.pullRequest.title).toBe(title), {
+      timeout: 10000,
+    });
+  }
+  expect(watchIn(db, session)).toMatchObject({ wakes: 1, events: [] });
+  expect((await items()).filter((i) => i.kind === "user")).toHaveLength(1);
+});
 test("a signed-out pause is kept until the retry, then an immediate merged result stops it", async () => {
   const { watch, gh, clock, db, session, items, responses } = await linked();
   gh.answer(none, { ...responses, user: { code: 4 } });
@@ -912,7 +1009,9 @@ test.each([false, true])(
     const next = again ? restart(h).agent : agent;
     gh.answer(none, {
       ...responses,
-      Watch: state([failedStatus], { comments: connection([note]) }),
+      Watch: state([failedStatus], {
+        comments: connection([{ ...note, createdAt: new Date(clock.now() + 1000).toISOString() }]),
+      }),
       WatchBodies: answer({
         nodes: [{ id: note.id, __typename: "IssueComment", body: "another comment" }],
       }),

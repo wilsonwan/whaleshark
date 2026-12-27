@@ -35,7 +35,11 @@ in the menu of that page.
 You can also ask the agent to do it.
 
 The same place shows the checks and the reviews. Turn on **Watch pull request** to wake the agent when a check
-fails or someone comments. It stops after five times in a row that did not fix the problem.
+fails or someone comments. If GitHub is unavailable at first, the watch picks up new comments and reviews
+from when you turned it on. If you switch GitHub accounts, the watch skips comments and reviews already
+there when it first reads the pull request with the new account.
+If a failed check passes before the next wake, the watch skips that failure.
+It stops after five times in a row that did not fix the problem.
 
 ## Forge
 
