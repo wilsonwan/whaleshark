@@ -323,7 +323,6 @@ describe("the model and thinking pickers of the New session view", () => {
     });
     await waitFor(() => expect(pickerName()).toBe("Agent and model, one Large model"));
     const send = async () => {
-      await closePicker(app.user);
       await app.user.type(screen.getByRole("textbox", { name: "Message" }), "Go{Enter}");
       return starts.mock.lastCall![0];
     };
@@ -331,7 +330,7 @@ describe("the model and thinking pickers of the New session view", () => {
   }
 
   async function setHigh(user: ReturnType<typeof startApp>["user"]) {
-    await openPicker(user);
+    await closePicker(user);
     effortButton()!.focus();
     await user.keyboard("{End}");
     expect(effort()).toBe("High");
