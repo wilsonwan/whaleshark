@@ -326,7 +326,8 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     /** Whether the person marked the file as seen and it did not change since. */
     private fun mark(path: String) = selected?.let { "${it.id}\n$path" } ?: path
 
-    fun seen(path: String) = mark(path) in machine.seen.on(machine.machineId, session)
+    fun seen(path: String) =
+        path !in failures && mark(path) in machine.seen.on(machine.machineId, session)
 
     fun see(path: String, seen: Boolean) {
         val stamp = files[path]?.stamp ?: return
@@ -437,7 +438,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         filesTask?.cancel()
         val paths = entries.readablePaths()
         files.keys.retainAll(paths)
-        failures.clear()
+        failures.keys.retainAll(paths)
         current.clear()
         reads++
         work.accept(read.repository)
@@ -487,6 +488,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             if (file != null) {
                 forgetChanged(entry.path, file.stamp)
                 files[entry.path] = file
+                failures.remove(entry.path)
             }
             if (failed != null) failures[entry.path] = failed
             current[entry.path] = Unit
@@ -494,8 +496,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     }
 
     fun readAgain(entry: GitEntry) {
-        failures.remove(entry.path)
-        current.remove(entry.path)
+        if (current.remove(entry.path) == null) return
         machine.scope.launch { read(entry) }
     }
 

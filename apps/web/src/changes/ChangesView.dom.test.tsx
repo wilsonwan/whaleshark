@@ -715,14 +715,14 @@ describe.each(["Not committed", "Against base branch"])("%s", (name) => {
       timelines: { s1: [userItem(1)] },
     });
     const git = createMockGitSource({ repositories: { s1: repositoryOf(folder(first)) } });
-    const { user } = renderApp({ source, git });
+    const { user, unmount } = renderApp({ source, git });
     const panel = await showChanges();
     await chooseRange(user, panel, name);
     const lines = () => within(panel).getByRole("region", { name: "src/app.ts" }).textContent;
     await waitFor(() => expect(lines()).toContain("first edit"));
     const edit = (worktree: string, more?: string[]) =>
       replaceRepository(git, "s1", folder(worktree, more));
-    return { source, git, panel, lines, edit };
+    return { source, git, panel, lines, edit, user, unmount };
   }
 
   test("shows what the agent changed again and added once its turn ends, and the lines before until they are read", async () => {
@@ -744,14 +744,94 @@ describe.each(["Not committed", "Against base branch"])("%s", (name) => {
     expect(messagesAsked()).toBe(askedBefore);
   });
 
+  test("a failed refresh hides Seen and offers a retry for a folded file", async () => {
+    const { git, panel, lines, edit, user } = await startIn("one\nfirst edit\n");
+    const file = within(within(panel).getByRole("region", { name: "src/app.ts" }));
+    const seen = () => file.getByRole("button", { name: "Seen" });
+    const check = () => within(panel).queryByRole("img", { name: "Seen" });
+    await user.click(seen());
+    expect(check()).toBeTruthy();
+    async function retry() {
+      git.fail({ action: "diff", code: "failed", message: "Git is busy.", once: true });
+      act(() => void window.dispatchEvent(new Event("focus")));
+      const button = await file.findByRole("button", { name: "Try again" });
+      expect(file.queryByRole("button", { name: "Seen" })).toBeNull();
+      expect(check()).toBeNull();
+      git.setHold(["diff"]);
+      await user.click(button);
+      await waitFor(() => expect(git.pending()).toHaveLength(1));
+      expect(button.hasAttribute("disabled")).toBe(true);
+      expect(file.getByText("Git is busy.")).toBeTruthy();
+      await act(async () => {
+        git.setHold(false);
+        for (const call of git.pending()) call.release();
+      });
+      await file.findByRole("button", { name: "Seen" });
+    }
+    await retry();
+    expect(seen().getAttribute("aria-pressed")).toBe("true");
+    expect(check()).toBeTruthy();
+    edit("one\nsecond edit\n");
+    await retry();
+    expect(seen().getAttribute("aria-pressed")).toBe("false");
+    expect(check()).toBeNull();
+    expect(lines()).toContain("second edit");
+  });
+
+  test.each(["switching ranges", "reloading", "switching after an edit"])(
+    "%s keeps a file unverified until the next read",
+    async (action) => {
+      const first = await startIn("one\nfirst edit\n");
+      const { git, user, source, unmount } = first;
+      let panel = first.panel;
+      const check = () => within(panel).queryByRole("img", { name: "Seen" });
+      await user.click(within(panel).getByRole("button", { name: "Seen" }));
+      expect(check()).toBeTruthy();
+      const changed = action === "switching after an edit";
+      if (!changed) {
+        git.fail({ action: "diff", code: "failed", message: "Git is busy.", once: true });
+        act(() => void window.dispatchEvent(new Event("focus")));
+        await within(panel).findByRole("button", { name: "Try again" });
+      }
+      git.setHold(["diff"]);
+      if (action === "reloading") {
+        unmount();
+        resetSeenFiles();
+        renderApp({ source, git });
+        panel = await showChanges();
+      } else {
+        await chooseRange(user, panel, "This session");
+        if (changed) first.edit("one\nsecond edit\n");
+      }
+      await chooseRange(user, panel, name);
+      await waitFor(() => expect(git.pending()).not.toEqual([]));
+      expect(check()).toBeNull();
+      expect(within(panel).getByRole("button", { name: /app.ts/, expanded: true })).toBeTruthy();
+      await act(async () => {
+        git.setHold(false);
+        for (const call of git.pending()) call.release();
+      });
+      if (changed) {
+        await waitFor(() => expect(first.lines()).toContain("second edit"));
+        expect(check()).toBeNull();
+      } else await waitFor(() => expect(check()).toBeTruthy());
+    },
+  );
+
   test("keeps the lines when the connection drops while they are read again, and shows the new ones once it is back", async () => {
-    const { git, lines, edit } = await startIn("one\nfirst edit\n");
+    const { git, lines, edit, panel, user } = await startIn("one\nfirst edit\n");
     edit("one\nsecond edit\n");
     git.setHold(["diff"]);
     act(() => void window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(git.pending()).not.toEqual([]));
     await act(async () => git.setConnected(false));
     expect(lines()).toContain("first edit");
+    await user.click(within(panel).getByRole("button", { name: "Collapse all" }));
+    expect(within(panel).getByRole("button", { name: "Try again" })).toBeTruthy();
+    await user.click(within(panel).getByRole("button", { name: "Expand all" }));
+    await user.type(openFind(panel), "first edit");
+    await within(panel).findByText("1 of 1");
+    expect(within(panel).queryByText(/Not searched/)).toBeNull();
     git.setHold(false);
     await act(async () => git.setConnected(true));
     await waitFor(() => expect(lines()).toContain("second edit"));

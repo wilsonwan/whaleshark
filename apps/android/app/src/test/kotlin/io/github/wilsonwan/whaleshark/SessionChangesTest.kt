@@ -537,6 +537,38 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aQueuedCommentStaysVisibleWhenTheDiffFails() = runTest {
+        val fake = oneFile()
+        openFiles()
+        write("Line 2, added: return a;", "Name it.")
+        fun recover(start: () -> Unit) {
+            fake.failNext("git.diff", "failed", "Git is busy.")
+            menu("git-refresh")
+            awaitNode(hasTestTag("change-retry"))
+            compose.onNode(line("Line 2, added: return a;")).assertExists()
+            tag("change-0")
+                .assert(hasContentDescription("cart.ts, Changed, in src, 2 added, 1 removed"))
+            tag("seen-0").assertDoesNotExist()
+            tag("comments-send").assertTextEquals("Send 1 comment")
+            tag("comment-1")
+                .assertTextContains("Name it.")
+                .assertTextContains("src/cart.ts, line 2")
+            val reads = fake.params("git.diff").size
+            val reply = fake.hold("git.diff")
+            start()
+            repeat(3) { settle() }
+            assertEquals(reads + 1, fake.params("git.diff").size)
+            tag("comment-1").assertTextContains("Name it.")
+            reply.complete(Unit)
+            awaitNode(hasTestTag("seen-0"))
+            tag("change-retry").assertDoesNotExist()
+            tag("comment-1").assertTextContains("Name it.")
+        }
+        recover { tap("change-retry") }
+        recover { menu("git-refresh") }
+    }
+
+    @Test
     fun aCommentStaysWhenItsLineOrItsFileIsGone() = runTest {
         val fake = oneFile()
         val files = fake.files
@@ -605,6 +637,30 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aFailedRefreshOffersRetryForASeenFile() = runTest {
+        val fake = oneFile()
+        val files = fake.files
+        openFiles()
+        awaitNode(hasTestTag("seen-0")).performClick()
+        settle()
+        tag("seen-0").assertIsOn()
+
+        files.status = files.status(files.changed("src/cart.ts"), branch = "topic")
+        fun retry(): SemanticsNodeInteraction {
+            fake.failNext("git.diff", "failed", "Git is busy.")
+            menu("git-refresh")
+            awaitNode(hasTestTag("change-retry"))
+            tag("seen-0").assertDoesNotExist()
+            tap("change-retry")
+            return awaitNode(hasTestTag("seen-0"))
+        }
+        retry().assertIsOn()
+        files.diffs["unstaged:src/cart.ts"] = files.diff("src/cart.ts", listOf("const a = 2;"))
+        retry().assertIsOff()
+        awaitNode(line("Line 1, added: const a = 2;"))
+    }
+
+    @Test
     fun aSeenFileCanBeOpenedAndTakenBack() = runTest {
         oneFile()
         openFiles()
@@ -648,7 +704,9 @@ class SessionChangesTest : ShellFixture() {
         fake.failNext("git.diff", "failed", "Git is busy.")
         openFiles()
         awaitNode(hasText("Git is busy."))
+        tap("change-0")
         tap("change-retry")
+        tap("change-0")
         awaitFile(0, "cart.ts, Changed, in src, 2 added, 1 removed")
         compose.onNodeWithText("Git is busy.").assertDoesNotExist()
     }
