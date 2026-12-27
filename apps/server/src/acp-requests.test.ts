@@ -317,6 +317,7 @@ test("retained JSON counts keys and values, releases slots and cancels all calls
   expect(await Promise.all(pending)).toEqual(Array(16).fill({ action: "cancel" }));
 });
 
+<<<<<<< ours
 test.each([
   ["integer", Number.MAX_SAFE_INTEGER],
   ["number", Number.MIN_SAFE_INTEGER],
@@ -352,6 +353,35 @@ test.each([
   const reply = last().answers[0]!;
   requests.answer(reply.key, reply.answer);
   expect(await response).toEqual({ action: "accept", content: { id: expected } });
+=======
+test("the first visible question includes the whole form message before the field details", () => {
+  const message =
+    "Both routes reach the station before noon. The river path takes longer but avoids traffic. " +
+    "The hill path is shorter but has steep steps. Which route should we use for the group with the heavy luggage?";
+  const result = formOf(
+    {
+      ...form({
+        choice: { type: "string", description: "Pick one route.", enum: ["River", "Hill"] },
+        notes: { type: "string" },
+      }),
+      message,
+    },
+    plainText,
+  );
+  expect(message).toHaveLength(200);
+  expect(result?.details.questions).toMatchObject([
+    { text: `${message}\nchoice\nPick one route.`, fieldStart: message.length + 1, header: null },
+    { text: "notes", header: null },
+  ]);
+});
+
+test("a form message moves to the header only when the field leaves no usable room", () => {
+  const first = (title: string) =>
+    formOf(form({ choice: { type: "string", title } }), plainText)?.details.questions[0];
+  const title = "x".repeat(3997);
+  expect(first(title)).toMatchObject({ text: `C…\n${title}`, header: null });
+  expect(first(title + "x")).toMatchObject({ text: title + "x", header: "Choose" });
+>>>>>>> theirs
 });
 
 test("forms map titled arrays, written numbers and original property keys without coercing invalid numbers", () => {
@@ -372,11 +402,11 @@ test("forms map titled arrays, written numbers and original property keys withou
         ok: { type: "boolean" },
         single: { type: "string", enum: ["one"] },
       }),
-      message: "m".repeat(101),
+      message: "m".repeat(4000),
     },
     plainText,
   )!;
-  expect(result.details.questions[0]?.header).toHaveLength(100);
+  expect(result.details.questions[0]?.text).toBe(`${"m".repeat(3989)}…\n__proto__`);
   expect(
     formResponse(result.fields, [
       { chosen: ["Blue", "Red"], written: null },
@@ -665,11 +695,11 @@ test("ordinary multiline questions can ask about the token budget", () => {
   const text = "What is the token budget?\r\nGive a number.";
   expect(
     formOf(form({ q: { type: "integer", title: text } }), plainText)?.details.questions[0]?.text,
-  ).toBe(text);
+  ).toBe(`Choose\n${text}`);
   expect(
     formOf(form({ q: { type: "string", title: "Line one\nLine two" } }), plainText)?.details
       .questions[0]?.text,
-  ).toBe("Line one\nLine two");
+  ).toBe("Choose\nLine one\nLine two");
 });
 
 test("the adapter rejects an overlong written answer even before serialising it", () => {

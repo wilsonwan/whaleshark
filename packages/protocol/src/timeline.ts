@@ -271,12 +271,22 @@ export const questionOptionSchema = z.object({
 export const questionSchema = z
   .object({
     text: boundedText(maxQuestionTextLength),
+    /** UTF-16 offset of the field after a form message. */
+    fieldStart: z.int().positive().optional(),
     header: boundedText(maxQuestionHeaderLength).nullable(),
     options: z.array(questionOptionSchema).max(maxOptions),
     multiple: z.boolean(),
     written: z.boolean(),
   })
   .superRefine((question, context) => {
+    const { fieldStart, text } = question;
+    if (fieldStart !== undefined && (fieldStart >= text.length || text[fieldStart - 1] !== "\n")) {
+      context.addIssue({
+        code: "custom",
+        path: ["fieldStart"],
+        message: "expected a field after a newline",
+      });
+    }
     const labels = question.options.map((option) => option.label);
     if (new Set(labels).size !== labels.length) {
       context.addIssue({ code: "custom", path: ["options"], message: "expected unique labels" });

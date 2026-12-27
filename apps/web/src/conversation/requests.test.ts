@@ -145,6 +145,19 @@ describe("spoken requests", () => {
     expect(spokenRequest(oneQuestion([many])).answer).toBeNull();
   });
 
+  test("a long form message leaves a short field answerable by voice", () => {
+    const [first] = questionRequest().questions;
+    const message = "m".repeat(200);
+    const field = { ...first, header: null, text: `${message}\nWhich part first?`, written: false };
+    const spoken = spokenRequest(oneQuestion([{ ...field, fieldStart: message.length + 1 }]));
+    expect(spoken.text).toBe("Which part first? Say Loop or Ports.");
+    expect(heardAnswer(spoken.answer!, "Ports")).toEqual({
+      kind: "question",
+      answers: [{ chosen: ["Ports"], written: null }],
+    });
+    expect(spokenRequest(oneQuestion([field])).answer).toBeNull();
+  });
+
   test("readsOnly", () => {
     expect(readsOnly("ls -la")).toBe(true);
     expect(readsOnly("git log --oneline")).toBe(true);
