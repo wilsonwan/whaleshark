@@ -96,7 +96,7 @@ function error(draft: Draft, message: string, code?: SetupCode) {
 /** Sound to dictate from instead of the microphone, and what to do once it became text. */
 export interface Replay {
   microphone: Microphone;
-  transcribed: () => void;
+  transcribed: (words: { text: string; insertion: Insertion; spans: readonly Span[] }) => void;
 }
 
 /** Where dictated text goes, at its selection. */
@@ -195,7 +195,7 @@ export function dictate(
   }
 
   function prepend(text: string, spans: readonly Span[]) {
-    if (draft.read().text !== expected || !pieces.size) return;
+    if (replay || draft.read().text !== expected || !pieces.size) return;
     const prefix = insertion.original ? text + "\n" : text;
     if (!insertion.original) separator = "\n";
     const shift = prefix.length;
@@ -218,9 +218,21 @@ export function dictate(
     if (detached.has(number)) return;
     const previous = pieces.get(number);
     if (revised ? !previous || previous.revised : previous) return;
-    const current = draft.read();
-    if (current.text !== expected) {
+    if (!replay && draft.read().text !== expected) {
       if (revised) return;
+      for (const piece of pieces.keys()) detached.add(piece);
+      pieces.clear();
+    }
+    nextPiece = Math.max(nextPiece, number + 1);
+    pieces.set(number, { text: textPiece.replace(/\p{Cc}/gu, " "), revised });
+    if (replay) return;
+    draft.update(transcript());
+    update({ written: true, ...(!revised && { preview: undefined }) });
+  };
+
+  function transcript() {
+    const current = draft.read();
+    if (replay || current.text !== expected) {
       const at = current.text.length;
       insertion = {
         original: current.text,
@@ -231,11 +243,7 @@ export function dictate(
         scroll: insertion.scroll,
       };
       separator = "";
-      for (const piece of pieces.keys()) detached.add(piece);
-      pieces.clear();
     }
-    nextPiece = Math.max(nextPiece, number + 1);
-    pieces.set(number, { text: textPiece.replace(/\p{Cc}/gu, " "), revised });
     let before = insertion.original.slice(0, insertion.start) + separator;
     const after = insertion.original.slice(insertion.end);
     const space = after && !/^[\s\p{P}]/u.test(after) ? " " : "";
@@ -259,9 +267,8 @@ export function dictate(
       if (paste?.into === current.text && (state === "uploading" || state === "failed"))
         followReplacement(paste, expected, insertion.start, current.text.length - after.length);
     }
-    draft.update({ text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) });
-    update({ written: true, ...(!revised && { preview: undefined }) });
-  };
+    return { text: expected, insertion, spans: [...moved, ...inserted].slice(-spanLimit) };
+  }
 
   const projectId = project && (sessions.forMachine ? splitId(project)!.id : project);
   const ongoing = startInBox({
@@ -286,8 +293,10 @@ export function dictate(
       });
     },
     notice: (text) => update({ model: local, notice: text && dictationMessage(text) }),
-    preview: (committed, tentative) =>
-      update({ preview: committed || tentative ? { committed, tentative } : undefined }),
+    preview: (committed, tentative) => {
+      if (!replay)
+        update({ preview: committed || tentative ? { committed, tentative } : undefined });
+    },
     text: write,
     transcribing: () => update({ kind: "transcribing" }),
     missing: (message) => {
@@ -338,7 +347,7 @@ export function dictate(
         const problem = reason === "finished" ? (unsent ?? cleanUp) : cleanUp;
         if (problem) error(draft, problem);
         else draft.update({ dictation: undefined });
-        if (reason === "finished") replay?.transcribed();
+        if (reason === "finished") replay?.transcribed(transcript());
         if (reason === "finished" && !unsent) send?.run();
       }
       ongoing.end();

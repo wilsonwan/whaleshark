@@ -1708,6 +1708,37 @@ describe("sending a recording as it is", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  test("retrying an interrupted conversion adds each piece only once", async () => {
+    writeSavedSetting("dictation.sendRecordings", true);
+    const { source, dictation, tick, record } = await setupRecording("sample-ear");
+    await record();
+    await act(async () => {
+      await source.setModel("a", null, null);
+      dictation.update({ model: "parakeet-unified-en" });
+    });
+    change("Note");
+    await click("Turn into text");
+    await tick();
+    await tick();
+    await tick();
+    expect(draftFor("a", "local").read().text).toBe("Note");
+    act(() =>
+      dictation.emit({
+        name: "dictation.ended",
+        data: { dictation: "sample-1", reason: "failed", message: "Connection lost" },
+      }),
+    );
+    expect(chip()).toBeTruthy();
+    expect(field().value).toBe("Note");
+    await click("Turn into text");
+    await tick();
+    await tick();
+    await waitFor(() => writing());
+    await tick();
+    expect(field().value).toBe("Note Hello world");
+    expect(screen.queryByRole("group", { name: /^Recording\.wav/ })).toBeNull();
+  });
+
   test("an empty transcription keeps the recording and explains why", async () => {
     writeSavedSetting("dictation.sendRecordings", true);
     const { source, tick, record } = await setupRecording("sample-ear", []);
