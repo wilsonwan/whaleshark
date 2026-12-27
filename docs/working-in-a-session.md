@@ -292,6 +292,9 @@ field. To look inside files for a single character on the phone, press **Search*
 On the web and desktop, while **Files** is open, results update when a turn ends or you return to
 the window. Choose **Files: Refresh** to update them at any time.
 
+If Files cannot search file names, press **Try again** to search the names again. Matching lines
+stay on screen.
+
 For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
 your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
 table, with the first row kept in sight.

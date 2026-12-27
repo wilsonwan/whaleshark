@@ -80,13 +80,21 @@ function Status({ store }: { store: FilesStore }) {
   if (!results) return "Searching…";
   const { value } = results;
   const lines = summary(value);
-  const noNames = found?.ok !== true || !found.value.paths.length;
+  const nameFailure = found?.ok === false && found.failure.code !== errorCode.unknownMethod;
+  const noNames = !found?.ok || !found.value.paths.length;
   return (
     <>
-      {lines || (noNames ? "No results" : null)}
-      {found?.ok === false && found.failure.code !== errorCode.unknownMethod ? (
-        <p>File names could not be searched. {plainText(found.failure.message)}</p>
-      ) : null}
+      {lines}
+      {store.findingNames ? (
+        <p>Searching file names…</p>
+      ) : nameFailure ? (
+        <p>
+          File names could not be searched. {plainText(found.failure.message)}{" "}
+          <Button onClick={store.retryNames}>Try again</Button>
+        </p>
+      ) : (
+        !lines && noNames && "No results"
+      )}
       {!value.complete ? <p>Not every match is shown. Narrow the search.</p> : null}
       {value.skipped ? (
         <p>

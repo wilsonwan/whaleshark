@@ -510,6 +510,26 @@ class FilesScreenTest : ShellFixture() {
     }
 
     @Test
+    fun failedNameSearchCanBeRetriedWithoutSearchingTextAgain() = runTest {
+        val fake = openList()
+        enter()
+        fake.failNext("files.find", "files_busy", "Busy")
+        fake.files.search = { emptyFileSearch() }
+        tag("file-query").performTextReplacement("settings.json")
+        tag("file-query").performImeAction()
+        settle()
+        compose.onNodeWithText("No results").assertDoesNotExist()
+        compose.onNodeWithText("Could not search file names.").assertExists()
+        fake.foundFiles = fileReply("settings.json")
+        tap("names-retry")
+        delay(150)
+        settle()
+        tag("found-0").assertExists()
+        tag("names-retry").assertDoesNotExist()
+        assertEquals(1, fake.params("files.search").size)
+    }
+
+    @Test
     fun rotationKeepsSubmittedSingleCharactersAndSearchFailures() = runTest {
         val fake = openList()
         enter()

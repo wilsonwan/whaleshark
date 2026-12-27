@@ -654,6 +654,17 @@ describe("viewing and searching", () => {
     type("part-1");
     await enter();
     expect(screen.getByText("File names could not be searched. Busy")).toBeTruthy();
+    expect(screen.queryByText("No results")).toBeNull();
+    const retry = deferred<Awaited<ReturnType<FilesSource["find"]>>>();
+    files.find.mockReturnValueOnce(retry.promise);
+    await click(toggle("Try again"));
+    expect(files.find).toHaveBeenLastCalledWith("s1", "part-1", true);
+    expect(screen.queryByText("No results")).toBeNull();
+    expect(screen.getByText("Searching file names…")).toBeTruthy();
+    await act(async () => retry.resolve(ok({ paths: ["part-1.txt"], complete: true })));
+    expect(names().textContent).toContain("part-1.txt");
+    expect(screen.queryByText(/could not be searched/)).toBeNull();
+    expect(files.search).toHaveBeenCalledTimes(3);
   });
 
   test("rejects malformed queries, marks invalid expressions, and permits listing and reading after errors", async () => {
