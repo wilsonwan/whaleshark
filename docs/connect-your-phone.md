@@ -105,6 +105,8 @@ newer server. **Update all**, above the computers, does every one at once.
 - A server from before this was possible still waits until its agents are done.
 - You can close the app. The computer finishes the update alone. Only where it says **Keep the app
   open** must it stay open.
+- If your phone sees another device updating a server that is too old, it reconnects when the update
+  installs the version that came with your phone app.
 - If the new server does not start, the computer goes back to the one it had.
 
 To **Roll back** to an earlier server, cancel any waiting update first. The apps wait for a

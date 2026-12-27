@@ -78,7 +78,7 @@ internal constructor(
     private val idle = IdleChecks(machine)
     private val lock = Any()
     private var reading: Reading? = null
-    private var handedAttempt: VerifiedAttach? = null
+    private var updateAttempt: VerifiedAttach? = null
     private var plan: Plan? = null
     private var reusable: Stage? = null
     private var active: Run? = null
@@ -517,9 +517,11 @@ internal constructor(
                 if (reading?.facts?.current?.text != facts.current?.text) plan = null
                 if (reusable?.let { it.cpu != facts.cpu || !target.sameTarget(it.target) } == true)
                     reusable = null
-                val attempt = handedAttempt
-                if (attempt != null && facts.update == null) {
-                    handedAttempt = null
+                val attempt = updateAttempt
+                if (facts.update != null) {
+                    updateAttempt = machine.currentAttach?.takeIf { it.state.tooOld() }
+                } else if (attempt != null) {
+                    updateAttempt = null
                     if (
                         facts.result?.outcome == UpdateResult.Outcome.DONE &&
                             carried?.compareTo(facts.result.version) == 0 &&
@@ -650,7 +652,7 @@ internal constructor(
                     val cpu = facts.cpu ?: refuse(CHANGED)
                     val answer = handOver(cpu, person, now, there?.id, check).value()
                     if (answer == UpdateAnswer.NOT_TAKEN) return@open Outcome.NotTaken
-                    if (answer == UpdateAnswer.DONE && state.tooOld()) handedAttempt = attempt
+                    if (answer == UpdateAnswer.DONE && state.tooOld()) updateAttempt = attempt
                     facts = inspect()
                     if (answer == UpdateAnswer.DONE) return@open Outcome.HandedOver
                 }

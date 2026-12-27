@@ -653,6 +653,20 @@ class ServerUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun reconnectsAfterAnotherDeviceUpdatesAnIncompatibleServer() = loopback {
+        computer(major = 0)
+        scripts.told("$OTHER person install 1.2.3")
+        open()
+        stage<UpdateStage.Updating>()
+        computer("1.2.3")
+        scripts.told(result = "done 1.2.3 ")
+        setup.setupState.first { it is SetupState.Ready && it.facts.update == null }
+        machine.state.first { it is MachineState.Connected }
+        stage<UpdateStage.None>()
+        assertTrue(handed().isEmpty())
+    }
+
+    @Test
     fun returningAfterAnIncompatibleServerUpdatesReconnects() = loopback {
         computer(major = 0)
         open()
