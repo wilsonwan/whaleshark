@@ -41,7 +41,11 @@ internal class PictureZoom {
     var room = Size.Zero
 
     /** The picture where it fits into the [room] whole. */
-    var fitted = Size.Zero
+    var fitted by mutableStateOf(Size.Zero)
+
+    /** The size of the picture as it is shown now, with the parts outside the [room]. */
+    val shown
+        get() = fitted * scale
 
     /** Makes the picture [by] times as large. What is under [at] stays there and moves by [pan]. */
     fun change(at: Offset, pan: Offset, by: Float) {

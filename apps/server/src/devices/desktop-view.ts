@@ -1,11 +1,16 @@
 import { Worker } from "node:worker_threads";
-import type { DesktopInput, DeviceInput, DevicePicture } from "@whaleshark/protocol";
+import type {
+  DesktopInput,
+  DeviceInput,
+  DevicePicture,
+  DevicePictureSize,
+} from "@whaleshark/protocol";
 import { programBeside } from "../paths.ts";
 import type { DesktopWork } from "./desktop-program.ts";
 import type { PictureLine } from "./picture-line.ts";
 import type { ScreenSize } from "./scrcpy-stream.ts";
 
-type SentPicture = ScreenSize & Pick<DevicePicture, "isFull" | "isImage" | "bytes">;
+type SentPicture = DevicePictureSize & Pick<DevicePicture, "isFull" | "isImage" | "bytes">;
 
 export class DesktopView {
   readonly #worker: Worker;
@@ -36,9 +41,9 @@ export class DesktopView {
         this.clipboard = message.clipboard;
         return;
       }
-      const { width, height, isFull, isImage, bytes } = message;
+      const { width, height, screen, isFull, isImage, bytes } = message;
       if (this.#stopped) return;
-      line.size({ width, height });
+      line.size({ width, height, ...(screen && { screen }) });
       line.picture({ isFull, isImage, time: performance.now() >>> 0, bytes });
       this.#sent = { isImage };
       this.confirm();
@@ -74,6 +79,11 @@ export class DesktopView {
     this.#keys.clear();
     this.#buttons = 0;
     this.#worker.postMessage("release");
+  }
+
+  /** The client shows the whole desktop at this size, in pixels of its display. */
+  shown({ width, height }: ScreenSize) {
+    this.#worker.postMessage({ type: "shown", width, height });
   }
 
   lower() {

@@ -340,6 +340,7 @@ export class Devices {
         view.desktop?.confirm();
       }
       if (answer?.type === "renew") line.restart();
+      if (answer?.type === "shown") view.desktop?.shown(answer);
       const input = answer ? undefined : decodeDeviceInput(data);
       if (view.desktop) {
         if (answer || (!view.desktop.controls && this.#controller(device))) return;

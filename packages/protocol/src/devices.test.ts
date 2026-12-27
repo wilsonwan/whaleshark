@@ -54,3 +54,19 @@ test("a confirmation counts modulo 2^32", () => {
   expect(decodeDeviceAnswer(Uint8Array.of(1, 2))).toBeUndefined();
   expect(decodeDeviceAnswer(Uint8Array.of(9))).toBeUndefined();
 });
+
+test("a size also tells the size of a screen whose pictures are smaller", () => {
+  const size = { width: 1280, height: 720 };
+  const screen = { width: 1920, height: 1080 };
+  const read = (bytes: Uint8Array) => new DevicePictures().receive(bytes);
+  expect(read(encodeDeviceSize(1280, 720))).toEqual(size);
+  expect(read(encodeDeviceSize(1280, 720, screen))).toEqual({ ...size, screen });
+  expect(read(encodeDeviceSize(1280, 720, screen).subarray(0, 7))).toEqual(size);
+});
+
+test("the size on the display is told in whole pixels, and never as nothing", () => {
+  const read = (width: number, height: number) =>
+    decodeDeviceAnswer(encodeDeviceAnswer({ type: "shown", width, height }));
+  expect(read(1279.4, 70_000)).toEqual({ type: "shown", width: 1280, height: 65_535 });
+  expect(read(0, 720)).toBeUndefined();
+});

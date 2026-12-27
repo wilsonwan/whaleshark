@@ -6,6 +6,7 @@ import { compile } from "tailwindcss";
 import { createRequire } from "node:module";
 import {
   decodeDesktopInput,
+  decodeDeviceAnswer,
   decodeDeviceInput,
   encodeDevicePicture,
   encodeDeviceSize,
@@ -178,6 +179,33 @@ test("watch ignores input, takeover captures buttons, hover, wheel, shortcuts an
   expect(at.requests("devices.giveBack")[0]?.params).toEqual({ device: desktop.id });
   fireEvent.pointerMove(at.canvas, point);
   expect(at.sent()).toHaveLength(5);
+});
+
+test("the server learns the size on the display, also on a new stream, and a smaller video keeps the size at 100%", async () => {
+  const box = vi
+    .spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, 640, 360));
+  const at = await startApp(features);
+  await waitFor(() => expect(at.fake.waiting()).toContain("devices.list"));
+  await at.list({ tools: "ready", devices: [desktop] });
+  await at.user.click(button(/^Linux desktop/));
+  const shown = () =>
+    at.fake.sendData.mock.calls
+      .map(([, bytes]) => decodeDeviceAnswer(bytes))
+      .filter((answer) => answer?.type === "shown");
+  expect(shown()).toEqual([]);
+  const { transfer } = await at.attached();
+  const size = { type: "shown", width: 640, height: 360 };
+  expect(shown()).toEqual([size]);
+  await at.frames(transfer, encodeDeviceSize(960, 540, { width: 1920, height: 1080 }));
+  const canvas = screen.getByRole("img", { name: "Screen of Title s1" });
+  await at.user.click(button("Show desktop at 100%"));
+  expect(canvas.style.width).toBe("1920px");
+  // A part without its picture, so the app starts again.
+  await at.frames(transfer, Uint8Array.of(3, 1));
+  await at.attached();
+  await waitFor(() => expect(shown()).toEqual([size, size]));
+  box.mockRestore();
 });
 
 test("only plain unhandled F8 leaves the desktop keyboard", async () => {

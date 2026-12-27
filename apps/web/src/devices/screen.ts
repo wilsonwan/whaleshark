@@ -1,4 +1,9 @@
-import { DevicePictures, type DeviceEnding, type DeviceInput } from "@whaleshark/protocol";
+import {
+  DevicePictures,
+  type DeviceAnswer,
+  type DeviceEnding,
+  type DeviceInput,
+} from "@whaleshark/protocol";
 import { canDecode, ScreenDecoder } from "./decoder";
 import type { DevicePort, ScreenMessage, ShownScreen } from "./source";
 
@@ -6,7 +11,7 @@ import type { DevicePort, ScreenMessage, ShownScreen } from "./source";
 const maxBreaks = 3;
 
 export interface ScreenView {
-  /** The size of the pictures that follow, in pixels. */
+  /** The size of the screen in the pictures that follow, in its own pixels. */
   size(width: number, height: number): void;
   drawn(isVideo: boolean, screen: ShownScreen): void;
   restarting?(): void;
@@ -15,6 +20,8 @@ export interface ScreenView {
 
 export interface OpenScreen {
   act(input: DeviceInput): void;
+  /** Tells how large the whole screen is shown, in pixels of the display. */
+  showAt(width: number, height: number): void;
   close(): void;
 }
 
@@ -30,6 +37,8 @@ export function showScreen(
   let isClosed = false;
   let breaks = 0;
   let attempt = 0;
+  let isAttached = false;
+  let place: Extract<DeviceAnswer, { type: "shown" }> | undefined;
 
   const draw = (image: CanvasImageSource, width: number, height: number, isVideo: boolean) => {
     if (canvas.width !== width) canvas.width = width;
@@ -84,7 +93,8 @@ export function showScreen(
       if ("width" in whole) {
         drawn = ++imageNumber;
         decoder.restart();
-        return view.size(whole.width, whole.height);
+        const { width, height } = whole.screen ?? whole;
+        return view.size(width, height);
       }
       if (!whole.isImage) return decoder.decode(whole);
       const number = ++imageNumber;
@@ -98,8 +108,12 @@ export function showScreen(
     };
     const quality = canDecode() && breaks < maxBreaks ? "high" : "still";
     shown = port.show(device, quality, receive);
+    isAttached = false;
     void shown.reply.then((outcome) => {
-      if (isCurrent() && !outcome.ok) view.ended("refused", outcome.failure.message);
+      if (!isCurrent()) return;
+      if (!outcome.ok) return view.ended("refused", outcome.failure.message);
+      isAttached = true;
+      if (place) shown?.answer(place);
     });
     closeDecoder = () => decoder.close();
   };
@@ -107,6 +121,10 @@ export function showScreen(
   start();
   return {
     act: (input) => shown?.act(input),
+    showAt(width, height) {
+      place = { type: "shown", width, height };
+      if (isAttached) shown?.answer(place);
+    },
     close() {
       isClosed = true;
       shown?.close();

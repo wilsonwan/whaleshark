@@ -22,9 +22,14 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntSize
 import io.github.wilsonwan.whaleshark.protocol.DeviceInputs
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+
+/** A pinch or a turn of the phone passes through many sizes. */
+private const val SETTLE_TIME = 300L
 
 @Composable
 internal fun DesktopScreen(
@@ -97,6 +102,13 @@ internal fun DesktopScreen(
             return@Column
         }
         val zoom = remember(size) { PictureZoom() }
+        LaunchedEffect(shown, zoom) {
+            snapshotFlow { zoom.shown.roundToIntSize() }
+                .collectLatest {
+                    delay(SETTLE_TIME)
+                    if (it != IntSize.Zero) shown.showAt(it)
+                }
+        }
         var bar by remember(held, landscape) { mutableStateOf(true) }
         val timeout =
             LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(

@@ -247,6 +247,16 @@ class DevicesTest {
         assertArrayEquals(byteArrayOf(1, 0, 1, 0, 2), DeviceAnswers.confirm(65538))
         assertArrayEquals(byteArrayOf(1, 0, 0, 0, 5), DeviceAnswers.confirm((1L shl 32) + 5))
         assertArrayEquals(byteArrayOf(2), DeviceAnswers.renew())
+        assertArrayEquals(byteArrayOf(10, 4, 56, 2, 96), DeviceAnswers.shown(1080, 608))
+        assertArrayEquals(byteArrayOf(10, -1, -1, 0, 1), DeviceAnswers.shown(70_000, 1))
+    }
+
+    @Test
+    fun aSizeAlsoTellsTheSizeOfAScreenWhosePicturesAreSmaller() {
+        val frame = byteArrayOf(1, 5, 0, 2, -48, 7, -128, 4, 56)
+        val screen = DeviceImage.Size(1920, 1080)
+        assertEquals(DeviceImage.Size(1280, 720, screen), DeviceImages().receive(frame))
+        assertEquals(DeviceImage.Size(1280, 720), DeviceImages().receive(frame.copyOf(7)))
     }
 
     @Test
