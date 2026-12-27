@@ -575,6 +575,9 @@ choose. The list has the versions whose system images are on that computer. The
 button beside such an emulator opens its settings, where you can also delete it. Another version of
 Android begins empty: the apps and data on it are deleted.
 
+Saving changes to a running emulator restarts it. If the settings are saved but the emulator
+cannot start, the settings show why. Press **Start again** to retry without saving again.
+
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.
 

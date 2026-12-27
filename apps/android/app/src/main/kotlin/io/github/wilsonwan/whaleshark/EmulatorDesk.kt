@@ -43,8 +43,12 @@ internal class EmulatorForm(
     var isBusy by mutableStateOf(false)
     var problem by mutableStateOf<String?>(null)
 
+    var restart: EmulatorSettings? = null
+    val saved
+        get() = restart != null && !runs && device?.settings == restart
+
     val runs
-        get() = device?.let { it.state != DeviceState.OFF } == true
+        get() = device?.let { it.state != DeviceState.OFF || it.isStopping } == true
 
     /** The version to install first, or null where the computer has it. */
     val lacking
@@ -105,10 +109,16 @@ internal class EmulatorDesk(val machine: MachineSessions, private val book: Devi
         finish(form) { connection ->
             val device = form.device
             if (device != null) {
-                val restart = form.runs
-                calls.change(connection, device.id, form.settings, form.old).also { result ->
-                    if (result is Success && restart) book.awaited[form.session] = result.value
-                }
+                val result =
+                    if (form.saved) calls.start(connection, device.id)
+                    else {
+                        form.restart = form.settings.takeIf { form.runs }
+                        calls.change(connection, device.id, form.settings, form.old)
+                    }
+                if (result is Failure && !form.saved) form.restart = null
+                if (result is Success && form.restart != null)
+                    book.awaited[form.session] = result.value
+                result
             } else
                 calls.create(connection, form.settings).also { result ->
                     if (result is Success) start(form.session, result.value)
@@ -133,7 +143,10 @@ internal class EmulatorDesk(val machine: MachineSessions, private val book: Devi
         val open = form ?: return
         val previous = open.device ?: return
         val current = list.devices.singleOrNull { it.emulatorId == previous.emulatorId }
-        if (current == null || current.settings != open.old) close() else open.device = current
+        if (current == null) return close()
+        val wasSaved = open.saved
+        open.device = current
+        if (!open.saved && (wasSaved || current.settings != open.old)) close()
     }
 
     private fun work(id: String, act: suspend (Connected) -> SessionResult<*>) {
