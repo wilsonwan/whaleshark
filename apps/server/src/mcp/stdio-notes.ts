@@ -17,6 +17,7 @@ if (process.argv.includes("stuck")) {
 }
 let pendingAsk: string | number | undefined;
 let ready = false;
+const uri = "ui://notes/view";
 let initializing: { id: unknown; version: unknown } | undefined;
 for await (const line of createInterface({ input: process.stdin })) {
   const message = JSON.parse(line) as {
@@ -54,7 +55,13 @@ for await (const line of createInterface({ input: process.stdin })) {
   else if (!ready) process.exit(2);
   else if (method === "tools/list") {
     const description = process.env.DESCRIPTION ?? tool.description;
-    send({ id, result: { tools: [{ ...tool, description }] } });
+    const meta = process.env.APP ? { _meta: { ui: { resourceUri: uri } } } : {};
+    send({ id, result: { tools: [{ ...tool, description, ...meta }] } });
+  } else if (method === "resources/read") {
+    send({
+      id,
+      result: { contents: [{ uri, text: "<p>Note</p>", mimeType: "text/html;profile=mcp-app" }] },
+    });
   } else if (method === "tools/call")
     send({ id, result: { content: [{ type: "text", text: "one note" }], received: message } });
   else if (method === "inspect")
