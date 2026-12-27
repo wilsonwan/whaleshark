@@ -69,6 +69,7 @@ export interface Switch {
 }
 
 export interface Turn {
+  queuedMessage?: { text: string; files: string[]; quotes?: QuoteLink[] };
   quickMessages?: Set<string>;
   browserActions?: AbortController;
   move?: () => Promise<Result<"sessions.moveToWorktree">>;

@@ -5153,6 +5153,7 @@ export class Sessions implements ToolSessions {
           .step("open_agent", () =>
             adapter.open({
               sessionId: id,
+              knownSkills: this.#commands.knownSkills(id),
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
               onModelFallback:
                 adapter.usesInheritedModel &&
@@ -5342,6 +5343,7 @@ export class Sessions implements ToolSessions {
         return;
       }
       case "turn-accepted":
+        if (turn) turn.queuedMessage = undefined;
         if (turn?.messageSeq !== undefined)
           this.#cutOff.saveRecovery(live.record.id, { seq: turn.messageSeq, accepted: true });
         return;
@@ -5370,7 +5372,11 @@ export class Sessions implements ToolSessions {
             this.adapter(live.record.agent).capabilities.limitStop
               ? event.limit
               : undefined;
-          return this.#settle(live, { kind: "failed", error, limit });
+          return this.#settle(
+            live,
+            { kind: "failed", error, limit },
+            event.unavailableSkill ? turn.queuedMessage : undefined,
+          );
         }
         return this.#settle(live, {
           kind: event.outcome === "interrupted" ? "interrupted" : "done",
@@ -5405,6 +5411,16 @@ export class Sessions implements ToolSessions {
           this.#store.setSteerPending(live.record.id, event.key, event.pending);
           entry.kind = event.pending ? "pending" : "steer";
         }
+        return;
+      }
+      case "message-refused": {
+        const entry = turn && live.queue.find((queued) => queued.id === event.key);
+        if (entry?.kind === "steer" || entry?.kind === "pending")
+          this.#holdMessage(
+            live,
+            entry,
+            cutString(live.secrets.scrub(event.text), maxNoticeLength),
+          );
         return;
       }
       case "message-taken":
@@ -6133,7 +6149,7 @@ export class Sessions implements ToolSessions {
     };
   }
 
-  #settle(live: Live, outcome: TurnOutcome): void {
+  #settle(live: Live, outcome: TurnOutcome, retry?: Turn["queuedMessage"]): void {
     const turn = live.turn;
     if (turn === undefined) return;
     if (outcome.kind !== "done") this.#options.forgetBrief?.(live.record.id);
@@ -6254,6 +6270,12 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
       if (context !== undefined) this.#store.setContext(live.record.id, context.figure);
       returned = this.#store.steersToFront(live.record.id);
+      if (retry) {
+        const id = randomUUID();
+        this.#store.appendEntry(next.id, { id, kind: "held", text: retry.text, at: now });
+        if (retry.quotes) this.#store.saveQueueLinks(next.id, id, retry.quotes);
+        this.#options.attachments.queue(retry.files, next.id, id, now);
+      }
       if (
         outcome.kind === "done" &&
         live.queue.length &&
@@ -6284,7 +6306,7 @@ export class Sessions implements ToolSessions {
     this.#options.attachments.release(turn);
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     live.record = next;
-    if (returned.length > 0) this.#changeQueue(live);
+    if (returned.length > 0 || retry) this.#changeQueue(live);
     this.#endDrops(live);
     this.#put(live);
     if (limit && !this.#closed) {
@@ -6495,6 +6517,7 @@ export class Sessions implements ToolSessions {
     let run: Turn["run"];
     let removed: string[] = [];
     let cutOff: Turn["cutOff"];
+    let queuedMessage: Turn["queuedMessage"];
     let messageSeq: number | undefined;
     const timelines = parent ? [live.timeline, parent.timeline] : [live.timeline];
     const save = () => {
@@ -6519,6 +6542,14 @@ export class Sessions implements ToolSessions {
         run = parent.timeline.startChild(next.id, this.#childItem(live, parent, next.title), now);
       const queuedLinks =
         entry !== undefined ? this.#store.removeEntry(live.record.id, entry) : undefined;
+      if (
+        entry &&
+        adapter.id === "codex" &&
+        input.kind === "message" &&
+        !input.origin &&
+        !input.automatic
+      )
+        queuedMessage = { text: input.text, files: ids(input.attachments), quotes: queuedLinks };
       let recoveryPrefix: CutMessage | undefined;
       const replacing = input.kind === "message" && input.replacingDenial === true;
       const left = this.#leftOff(next.id, replacing);
@@ -6646,6 +6677,7 @@ export class Sessions implements ToolSessions {
       run,
       firstSeq,
       messageSeq,
+      queuedMessage,
       preparing: input.kind !== "own",
       compact: input.kind === "compact",
       own: input.kind === "own",
@@ -6870,23 +6902,24 @@ export class Sessions implements ToolSessions {
     } catch (error) {
       if (!(error instanceof MethodError)) throw error;
     }
+    this.#holdMessage(
+      live,
+      entry,
+      "A queued message was held because the sender’s original and current permissions could not both be confirmed for this session.",
+    );
+    return false;
+  }
+
+  #holdMessage(live: Live, entry: QueuedEntry, text: string): void {
     const next = { ...live.record };
     live.timeline.commit(() => {
       this.#store.holdEntry(live.record.id, entry.id);
-      live.timeline.addNow(
-        randomUUID(),
-        {
-          kind: "notice",
-          text: "A queued message was held because the sender’s original and current permissions could not both be confirmed for this session.",
-        },
-        this.#clock.now(),
-      );
+      live.timeline.addNow(randomUUID(), { kind: "notice", text }, this.#clock.now());
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
     this.#changeQueue(live, next);
     this.#put(live);
-    return false;
   }
 
   #handSteer(
@@ -7023,7 +7056,7 @@ export class Sessions implements ToolSessions {
   }
 
   #checkRoom(live: Live): void {
-    if (live.queue.length >= maxSessionQueue) {
+    if (live.queue.length + (live.turn?.queuedMessage ? 1 : 0) >= maxSessionQueue) {
       throw new ActionError(
         errorCode.queueFull,
         `The session's queue already holds ${maxSessionQueue} messages, its most, so it cannot take another`,

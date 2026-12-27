@@ -523,9 +523,12 @@ internal class MessageInput(
             else async { machine.actions.commands(connection, session) }
         val listed = skills?.await()
         val reported = commands?.await()
+        val inventory = (reported as? SessionResult.Success)?.value
+        val codex = target.agent == "codex" && inventory?.known == true
+        val names = inventory?.commands.orEmpty()
         KnownNames(
-            (listed as? SessionResult.Success)?.value.orEmpty(),
-            (reported as? SessionResult.Success)?.value?.commands.orEmpty(),
+            if (codex) emptyList() else (listed as? SessionResult.Success)?.value.orEmpty(),
+            if (codex) names.sortedBy { it.name } else names,
             listOf(listed, reported).firstNotNullOfOrNull {
                 (it as? SessionResult.Failure)?.message
             },

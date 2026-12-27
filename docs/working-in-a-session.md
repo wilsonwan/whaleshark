@@ -68,6 +68,9 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   works at the start of any word. It lists the skills, your saved prompts and the commands of the
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
+  Until Codex reports its enabled skills, the list shows installed skills. If a skill you pick
+  is unavailable, the message stops with an error. If you used **Send now**, the message stays
+  in the queue until you decide what to do with it.
   On the web and desktop, Enter does nothing while the list says “Loading…”. Press Enter when a
   choice appears to select it, or Escape to close the list.
   When you pick a command, it goes first. Any quotes follow it, above the rest of your message.

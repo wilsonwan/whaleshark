@@ -108,6 +108,15 @@ describe("the lists kept per session", () => {
     expect(store.get("a").commands).toHaveLength(1);
   });
 
+  test("skill names survive a refresh but not a cleared session", () => {
+    const store = new SessionCommands(neverOpen);
+    store.report("a", [{ ...command("review"), skill: true }, command("other")], ignore, same);
+    store.report("a", [], ignore, same);
+    expect(store.knownSkills("a")).toEqual(new Set(["review"]));
+    store.clearWhere((id) => id === "a");
+    expect(store.knownSkills("a")).toBeUndefined();
+  });
+
   describe("at most 200 sessions", () => {
     const sessionIds = (count: number) => Array.from({ length: count }, (_, index) => `s-${index}`);
 

@@ -10,12 +10,13 @@ interface Message {
 }
 
 interface Steering {
+  validateSkills(text: string): Promise<void>;
   input(message: Message): Promise<Fields[]>;
   send(turn: string, clientUserMessageId: string, input: Fields[]): Promise<unknown>;
   taken(key: string): void;
   end(result: ReportedTurnEnd): void;
   failed(): void;
-  log(): void;
+  refused(key: string, error: unknown): void;
 }
 
 export class CodexSteers {
@@ -58,12 +59,11 @@ export class CodexSteers {
 
   end(result: ReportedTurnEnd): void {
     this.#ending = result;
-    this.#waiting = [];
     this.#next();
   }
 
   #next(): void {
-    if (this.#ending && (this.#stopped || !this.#writing)) {
+    if (this.#ending && (this.#stopped || (!this.#writing && !this.#waiting.length))) {
       const end = this.#ending;
       this.#ending = undefined;
       if (!this.#stopped && this.#sent.size > 0) this.#sink.failed();
@@ -71,7 +71,7 @@ export class CodexSteers {
       return;
     }
     const message = this.#waiting[0];
-    if (this.#writing || this.#stopped || !message || !this.#turn) return;
+    if (this.#writing || this.#stopped || !message || (!this.#turn && !this.#ending)) return;
     this.#writing = true;
     void this.#write(message, this.#turn).finally(() => {
       this.#writing = false;
@@ -79,23 +79,25 @@ export class CodexSteers {
     });
   }
 
-  async #write(message: Message, turn: string): Promise<void> {
-    let input: Fields[];
+  async #write(message: Message, turn: string | undefined): Promise<void> {
+    let input: Fields[] | undefined;
     try {
-      input = await this.#sink.input(message);
-    } catch {
+      await this.#sink.validateSkills(message.text);
+      if (!this.#ending && !this.#stopped) input = await this.#sink.input(message);
+    } catch (error) {
       this.#waiting.shift();
-      this.#sink.log();
+      if (!this.#stopped) this.#sink.refused(message.key, error);
       return;
     }
-    if (this.#waiting.shift() !== message) return;
+    if (this.#waiting.shift() !== message || this.#ending || !turn || !input) return;
     const id = randomUUID();
     this.#sent.set(id, message.key);
     try {
       const answer = await this.#sink.send(turn, id, input);
       if (!isFields(answer) || answer.turnId !== turn) this.#fail();
     } catch (error) {
-      if (error instanceof CodexAnswerError && this.#sent.delete(id)) this.#sink.log();
+      if (error instanceof CodexAnswerError && this.#sent.delete(id))
+        this.#sink.refused(message.key, error);
       else this.#fail();
     }
   }

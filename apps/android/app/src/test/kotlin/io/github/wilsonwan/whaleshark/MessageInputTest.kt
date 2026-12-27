@@ -56,17 +56,19 @@ class MessageInputTest {
         projects: Boolean = true,
         skills: Boolean = false,
         quotes: Boolean = false,
+        agent: String = "fake",
     ) {
         val entities =
             if (projects)
                 listOf(
                     FakeMachine.project(),
                     projectEntry("b", "Other"),
-                    FakeMachine.session("s"),
+                    FakeMachine.session("s", agent = agent),
                     FakeMachine.session("other"),
                 )
             else emptyList()
         fake = FakeMachine(backgroundScope, entities)
+        if (agent != "fake") fake.agents = catalogue(capable(agent, "commands"))
         if (commands) fake.capabilities("commands")
         if (skills) fake.features = listOf(SKILLS)
         if (quotes) fake.features = listOf(QUOTE_PLACES)
@@ -89,6 +91,32 @@ class MessageInputTest {
 
     private fun edit(text: String, selection: TextRange = TextRange(text.length)) =
         field.change(TextFieldValue(text, selection))
+
+    @Test
+    fun codexUsesDiskSkillsOnlyUntilItReportsItsList() = runTest {
+        open(skills = true, agent = "codex")
+        fake.skills = skillReply("review")
+        fake.commands = buildJsonObject {
+            put("known", false)
+            putJsonArray("commands") {}
+        }
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals("/review", shown.rows.single().label)
+        edit("")
+        fake.commands = commandReply()
+        edit("/")
+        testScheduler.runCurrent()
+        assertTrue(shown.rows.isEmpty())
+        edit("")
+        fake.commands = buildJsonObject {
+            put("known", true)
+            put("commands", skillReply("example", "changed").getValue("skills"))
+        }
+        edit("/")
+        testScheduler.runCurrent()
+        assertEquals(listOf("/changed", "/example"), shown.rows.map { it.label })
+    }
 
     @Test
     fun aCaretInsideASurrogatePairCannotSearchOrSplitTheDraft() = runTest {
