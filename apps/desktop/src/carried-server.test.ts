@@ -69,6 +69,21 @@ test("concurrent installs share a clean child and one successful setup", async (
   await install();
   expect(success).toHaveBeenCalledTimes(2);
 });
+test("a successful install reports failed lingering alongside the menu notice", async () => {
+  const { install } = setup(`
+    console.log("Starts with this computer: no");
+    console.error("Warning: the server could not be set to keep running (Access denied). " +
+      "The server will start only at your first login and stop at your last logout. " +
+      "A person with administrator rights can fix this with: sudo loginctl enable-linger tester");
+    console.log("Removed old folders: 1");
+  `);
+  expect(await install()).toEqual({
+    ok: true,
+    message:
+      "The server starts at your first login and stops at your last logout. " +
+      "Ask an administrator to run sudo loginctl enable-linger tester\nMenu unchanged",
+  });
+});
 test.each([
   [8, "This computer already runs a newer server."],
   [4, "Server installation failed (exit code 4).\n" + "a\n".repeat(19) + "end?"],

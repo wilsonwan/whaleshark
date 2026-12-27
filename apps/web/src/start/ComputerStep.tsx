@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { ConnectionNotice, LinuxLifetime } from "../connection";
+import { ConnectionNotice, LinuxLifetime, SetupMessage } from "../connection";
 import { Button } from "../ui/Button";
 
 export type ServerStanding = "running" | "checking" | "stopped";
@@ -30,11 +30,12 @@ export function ComputerStep({
   if (standing === "checking") return <p className="text-muted">Checking…</p>;
   if (standing === "running")
     return (
-      <div role="status" className="flex flex-col gap-3">
-        <p className="flex items-center gap-2">
+      <div className="flex flex-col gap-3">
+        <p role="status" className="flex items-center gap-2">
           <Check aria-hidden className="size-4 text-done" />
           {client ? "Connected" : "Whaleshark is running on this computer"}
         </p>
+        {!client && <SetupMessage />}
         {!client && <LinuxLifetime />}
       </div>
     );
