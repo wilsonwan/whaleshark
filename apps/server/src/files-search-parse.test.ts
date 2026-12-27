@@ -1,6 +1,6 @@
 import { maxSearchBytes, maxSearchFiles, maxSearchLines } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import { parseSearchOutput, type SearchOutputOptions } from "./files-search.ts";
+import { searchOutput, type SearchOutputOptions } from "./files-search.ts";
 
 const options = (fields: Partial<SearchOutputOptions> = {}): SearchOutputOptions => ({
   gitPrefix: Buffer.alloc(0),
@@ -26,10 +26,23 @@ function record(
   ]);
 }
 
+function parseSearchOutput(output: Buffer, settings: SearchOutputOptions) {
+  const search = searchOutput(settings);
+  const complete = search.write(output) !== "cut";
+  return { ...search.result, complete };
+}
+
 const parse = (records: Buffer[], fields: Partial<SearchOutputOptions> = {}) =>
   parseSearchOutput(Buffer.concat(records), options(fields));
 
 describe("the records of Git's output", () => {
+  test("a record can split at every byte, including inside a character or a path with a newline", () => {
+    const data = record("a\n🦈", 12, 5, "🦈needle");
+    const search = searchOutput(options());
+    for (const byte of data) search.write(Buffer.of(byte));
+    expect(search.result.files).toEqual(parse([data]).files);
+  });
+
   test("a path loses the folder's prefix and gains the folder's own path", () => {
     const found = parse([record("pkg/src/a.ts", 3, 3, "x needle")], {
       gitPrefix: Buffer.from("pkg/"),

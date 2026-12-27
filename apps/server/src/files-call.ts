@@ -2,7 +2,7 @@ import { relative } from "node:path";
 import { errorCode } from "@whaleshark/protocol";
 import { isSystemError } from "./exit.ts";
 import { isInside } from "./folders.ts";
-import type { GitOutput, RunGit } from "./git-run.ts";
+import type { GitCommand, GitOutput, RunGit } from "./git-run.ts";
 import type { FilesSystem } from "./files-system.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -134,7 +134,12 @@ export class FileCall {
     cwd: string,
     args: readonly string[],
     maxStdout: number,
-    options: { timeLimitMs?: number; overflow?: "cut" | "fail"; signal?: AbortSignal } = {},
+    options: {
+      timeLimitMs?: number;
+      overflow?: "cut" | "fail";
+      signal?: AbortSignal;
+      onStdout?: GitCommand["onStdout"];
+    } = {},
   ): Promise<GitOutput> {
     if (this.#abandon.abandoned) return Promise.reject(new Abandoned("The call timed out"));
     return this.#runGit({
@@ -145,6 +150,7 @@ export class FileCall {
       maxStdout,
       overflow: options.overflow ?? "fail",
       signal: options.signal,
+      onStdout: options.onStdout,
     });
   }
 
@@ -218,4 +224,30 @@ export class FileCall {
     if (this.relative(real) === undefined) throw outsideFolder();
     return real;
   }
+}
+
+/** Reads only complete records, with one delimiter per field. */
+export function gitRecords(
+  delimiters: readonly number[],
+  visit: (fields: Buffer[]) => "cut" | void,
+) {
+  const fields: Buffer[] = [];
+  const parts: Buffer[] = [];
+  return (chunk: Buffer): "cut" | void => {
+    for (let at = 0; at < chunk.length;) {
+      const end = chunk.indexOf(delimiters[fields.length]!, at);
+      if (end === -1) {
+        parts.push(chunk.subarray(at));
+        return;
+      }
+      const last = chunk.subarray(at, end);
+      fields.push(parts.length ? Buffer.concat([...parts, last]) : last);
+      parts.length = 0;
+      at = end + 1;
+      if (fields.length === delimiters.length) {
+        if (visit(fields) === "cut") return "cut";
+        fields.length = 0;
+      }
+    }
+  };
 }

@@ -1,5 +1,5 @@
 import { errorCode, isGitPath, maxPathLength } from "@whaleshark/protocol";
-import { Abandoned, pathRefusal, type FileCall } from "./files-call.ts";
+import { Abandoned, gitRecords, pathRefusal, type FileCall } from "./files-call.ts";
 import type { EntryKind, OpenFolder } from "./files-system.ts";
 import type { GitOutput } from "./git-run.ts";
 import { MethodError } from "./method-error.ts";
@@ -47,7 +47,7 @@ class Collector {
   readonly paths: string[] = [];
   complete = true;
   #read = 0;
-  #bytes = 0;
+  remainingBytes = maxListedBytes;
 
   countPath(): boolean {
     if (this.#read === maxListedPaths) {
@@ -59,11 +59,11 @@ class Collector {
   }
 
   reserveBytes(bytes: number): boolean {
-    if (this.#bytes + bytes > maxListedBytes) {
+    if (bytes > this.remainingBytes) {
       this.complete = false;
       return false;
     }
-    this.#bytes += bytes;
+    this.remainingBytes -= bytes;
     return true;
   }
 
@@ -104,17 +104,26 @@ type GitListing =
   | { kind: "outside" }
   | { kind: "failed"; reason: string };
 
-type GitRun = { kind: "ran"; output: GitOutput } | Exclude<GitListing, { kind: "listed" }>;
-
 async function runListing(
   call: FileCall,
   cwd: string,
   args: readonly string[],
-  maxStdout: number,
-): Promise<GitRun> {
+  collector: Collector,
+  each: (record: Buffer) => void,
+): Promise<GitListing> {
   let output: GitOutput;
+  const write = gitRecords([0], (fields) => {
+    if (!collector.countPath()) return "cut";
+    each(fields[0]!);
+  });
   try {
-    output = await call.git(cwd, call.excludingData(args), maxStdout, { overflow: "cut" });
+    output = await call.git(cwd, call.excludingData(args), collector.remainingBytes, {
+      overflow: "cut",
+      onStdout(chunk) {
+        collector.reserveBytes(chunk.length);
+        return write(chunk);
+      },
+    });
   } catch (error) {
     if (
       error instanceof MethodError &&
@@ -124,56 +133,40 @@ async function runListing(
     }
     throw error;
   }
-  if (output.code === 0 || output.cut) return { kind: "ran", output };
+  if (output.cut) collector.complete = false;
+  if (output.code === 0 || output.cut) return { kind: "listed", listing: collector.listing() };
   if (outsideWorkTree.test(output.stderr)) return { kind: "outside" };
   return { kind: "failed", reason: errorCode.gitFailed };
 }
 
 async function gitListing(call: FileCall, cwd: string): Promise<GitListing> {
   const collector = new Collector();
+  let previous: string | undefined;
   const tracked = await runListing(
     call,
     cwd,
     ["ls-files", "-z", "--stage", "--cached"],
-    maxListedBytes,
+    collector,
+    (record) => {
+      const tab = record.indexOf(0x09);
+      if (tab === -1 || record.toString("latin1", 0, record.indexOf(0x20)) === gitlinkMode) return;
+      const path = decode(record.subarray(tab + 1));
+      if (path === undefined || path === previous || !isListable(path)) return;
+      previous = path;
+      collector.paths.push(path);
+    },
   );
-  if (tracked.kind !== "ran") return tracked;
-  let previous: string | undefined;
-  forEachWholeRecord(tracked.output.stdout, collector, (record) => {
-    const tab = record.indexOf(0x09);
-    if (tab === -1 || record.toString("latin1", 0, record.indexOf(0x20)) === gitlinkMode) return;
-    const path = decode(record.subarray(tab + 1));
-    if (path === undefined || path === previous || !isListable(path)) return;
-    previous = path;
-    collector.paths.push(path);
-  });
-  if (tracked.output.cut) collector.complete = false;
-  if (!collector.complete) return { kind: "listed", listing: collector.listing() };
-  const room = maxListedBytes - tracked.output.stdout.length;
-  const untracked = await runListing(
+  if (tracked.kind !== "listed" || !collector.complete) return tracked;
+  return runListing(
     call,
     cwd,
     ["ls-files", "-z", "--others", "--exclude-standard"],
-    room,
+    collector,
+    (record) => {
+      const path = decode(record);
+      if (path !== undefined && isListable(path)) collector.paths.push(path);
+    },
   );
-  if (untracked.kind !== "ran") return untracked;
-  forEachWholeRecord(untracked.output.stdout, collector, (record) => {
-    const path = decode(record);
-    if (path !== undefined && isListable(path)) collector.paths.push(path);
-  });
-  if (untracked.output.cut) collector.complete = false;
-  return { kind: "listed", listing: collector.listing() };
-}
-
-function forEachWholeRecord(
-  output: Buffer,
-  collector: Collector,
-  each: (record: Buffer) => void,
-): void {
-  for (let at = 0, end = output.indexOf(0); end !== -1; at = end + 1, end = output.indexOf(0, at)) {
-    if (!collector.countPath()) return;
-    each(output.subarray(at, end));
-  }
 }
 
 async function walkListing(call: FileCall, root: OpenFolder): Promise<FileListing> {
