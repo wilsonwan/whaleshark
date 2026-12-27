@@ -374,6 +374,21 @@ describe("the send and stop buttons", () => {
       await waitFor(() => expect(document.activeElement).toBe(field()));
     });
 
+    test("the composer and palette leave out Stop while disconnected", async () => {
+      const { user, source } = startApp({
+        sessions: [session("a", { state: "working" })],
+        agents: [withSteer],
+      });
+      await openSession();
+      act(() => source.disconnect());
+      expect(button("Stop")).toBeNull();
+      await user.type(field(), "Later");
+      expect(button("Stop")).toBeNull();
+      expect(await paletteTitles(user)).not.toContain("Stop the agent");
+      await act(async () => source.reconnect());
+      expect(button("Stop")).not.toBeNull();
+    });
+
     test("the palette offers Stop the agent only while it works or needs you", async () => {
       const { user, source } = start();
       await openSession("a");

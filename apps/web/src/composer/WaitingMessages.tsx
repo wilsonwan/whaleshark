@@ -93,7 +93,7 @@ export function WaitingMessages({
   const connected = ready(connection);
   const canEdit = hasFeature(connection, queueEditsFeature);
   const canAct = hasFeature(connection, queueActionsFeature);
-  const { entries, failure, expect, reread } = queue;
+  const { failure, expect, reread } = queue;
   const running = agentRunning(session);
   const quick = useSourceState()?.settings?.quickReplies;
   const enabled =
@@ -111,7 +111,7 @@ export function WaitingMessages({
   const saving = useRef<{ recover: boolean } | null>(null);
   const waits = ({ kind }: QueueEntry) => kind === "follow-up";
   const removed = new Set(removals.map(({ entry }) => entry.id));
-  const here = entries.filter(({ id }) => !removed.has(id));
+  const here = queue.visible.filter(({ id }) => !removed.has(id));
 
   const run = async (entry: QueueEntry, work: () => Promise<Outcome<void>>) => {
     setBusy((all) => new Set(all).add(entry.id));
@@ -144,7 +144,7 @@ export function WaitingMessages({
     setEditing(undefined);
   };
   useLeaving(leaveEdit);
-  const current = entries.find((entry) => entry.id === editing?.entry.id && waits(entry));
+  const current = queue.visible.find((entry) => entry.id === editing?.entry.id && waits(entry));
   const editedIsGone = editing && !current;
   useEffect(() => {
     if (editedIsGone) loseMessage();

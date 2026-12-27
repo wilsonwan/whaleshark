@@ -407,6 +407,22 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         return true
     }
 
+    fun retireArrivals(session: String) {
+        val place = place(session)
+        val arriving = outbox.arriving(place)
+        if (arriving.isEmpty()) return
+        val owner = machine.composer?.takeIf { it.id == session }
+        val connection = machine.connection
+        val queue =
+            if (owner != null && connection != null) machine.queue.entries(owner, connection)
+            else null
+        val items = machine.timeline.value?.takeIf { it.session == session }?.snapshot?.value?.items
+        for (message in arriving) if (
+            queue.orEmpty().any(message::isIn) || items.orEmpty().any(message::isIn)
+        )
+            outbox.arrived(place, message)
+    }
+
     private suspend fun took(place: DraftKey, message: UnsentMessage) {
         waited -= message.key
         if (message.replaces != null) machine.goingBack(checkNotNull(place.session)).stopWaiting()
@@ -414,6 +430,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
         if (message.delivery != Delivery.STEER) {
             val taken = message.copy(state = UnsentState.TAKEN)
             outbox.arrives(place, taken)
+            retireArrivals(checkNotNull(place.session))
             machine.scope.launch {
                 delay(ARRIVAL)
                 outbox.arrived(place, taken)

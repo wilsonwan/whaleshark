@@ -472,6 +472,7 @@ const definitions: readonly Command[] = [
       const opened = openedSession();
       return (
         opened !== null &&
+        ready(opened.source.getConnection()) &&
         (agentRunning(opened.session) ||
           runningBelow(families(opened.source.getState()?.sessions), opened.session.id).length > 0)
       );

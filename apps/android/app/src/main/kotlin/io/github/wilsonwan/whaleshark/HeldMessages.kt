@@ -65,13 +65,20 @@ internal class HeldState(private val owner: ComposerState) {
     val changes
         get() = outbox.has(place, owner.editing)
 
+    val sendingQueued
+        get() = outbox[place].any { it.state == UnsentState.TRIED && it.delivery == Delivery.QUEUE }
+
     /** The rows above the box, with each removed one in its place while it can return. */
-    fun rows(queue: List<QueueEntry>): List<UnsentMessage> {
+    fun rows(
+        queue: List<QueueEntry>,
+        items: List<TimelineItem> = emptyList(),
+    ): List<UnsentMessage> {
         val here =
             (outbox.arriving(place) + outbox[place]).filter { message ->
                 message.returnToNew == null &&
                     (message.state.waits || message.delivery == Delivery.QUEUE) &&
-                    queue.none(message::isIn)
+                    queue.none(message::isIn) &&
+                    (message.state != UnsentState.TRIED || items.none(message::isIn))
             }
         if (removals.isEmpty()) return here
         return (here + removals.map { it.message }).sortedBy { it.at }
@@ -161,7 +168,11 @@ internal fun WaitingForConnection() {
 @Composable
 internal fun HeldMessages(controls: ComposerState, queue: List<QueueEntry>, room: Dp) {
     val held = controls.held
-    val rows = held.rows(queue)
+    val store =
+        if (held.sendingQueued)
+            controls.machine.timeline.collectAsState().value?.takeIf { it.session == controls.id }
+        else null
+    val rows = held.rows(queue, store?.snapshot?.collectAsState()?.value?.items.orEmpty())
     if (rows.isEmpty()) return
     val time = undoTime()
     Surface(

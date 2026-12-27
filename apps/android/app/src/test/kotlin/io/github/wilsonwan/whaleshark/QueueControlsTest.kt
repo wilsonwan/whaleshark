@@ -44,6 +44,23 @@ class QueueControlsTest : ConversationFixture() {
     }
 
     @Test
+    fun holdingSendOfflineDoesNotOfferStop() = runTest {
+        val fake = workingSession(PhoneSettings())
+        fake.drop()
+        settle()
+        message.performTextReplacement("later")
+        val actions =
+            send
+                .assertIsEnabled()
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsActions.CustomActions)
+        assertFalse(actions.orEmpty().any { it.label == "Stop the agent" })
+        send.performTouchInput { longClick() }
+        text("Stop the agent").assertDoesNotExist()
+    }
+
+    @Test
     fun returnFollowsSendWhileWorkingAndShiftReturnStartsANewLine() = runTest {
         val phone = PhoneSettings()
         val fake = workingSession(phone)
@@ -195,6 +212,33 @@ class QueueControlsTest : ConversationFixture() {
             fake.params("sessions.send"),
         )
         assertTrue(fake.params("sessions.stop").isEmpty())
+    }
+
+    @Test
+    fun aDeliveredRowLeavesTheQueueBeforeTheRefreshReturns() = runTest {
+        val second = queued("two", "Later")
+        val fake = open(0) { setQueue("s", listOf(queued("one", "First"), second)) }
+        await(hasTestTag("edit-one"))
+        val refresh = fake.hold("sessions.queue")
+        fake.setQueue("s", listOf(second))
+        settle()
+        fake.publish(
+            "s",
+            buildJsonObject {
+                put("id", "one")
+                put("seq", 1)
+                put("rev", 1)
+                put("time", 1)
+                put("kind", "user")
+                put("text", "First")
+            },
+        )
+        await(hasContentDescription("You: First"))
+        tag("edit-two").assertExists()
+        tag("edit-one").assertDoesNotExist()
+        refresh.complete(Unit)
+        settle()
+        tag("edit-two").assertExists()
     }
 
     @Test

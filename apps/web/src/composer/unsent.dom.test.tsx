@@ -1209,6 +1209,46 @@ test("corrections written while the computer was away reach a turn that ended me
   ]);
 });
 
+test("a delivered row leaves the queue while its refresh is pending", async () => {
+  const { source } = start([session("a", { state: "working" })]);
+  const second = queueEntry("two", "follow-up", "Later");
+  source.setQueue("a", [queueEntry("one", "follow-up", "First"), second]);
+  await openSession();
+  const queue = await screen.findByRole("list", { name: "Queued messages" });
+  expect(queue.textContent).toContain("First");
+  const refresh = deferred<Awaited<ReturnType<typeof source.queue>>>();
+  source.queue.mockReturnValueOnce(refresh.promise);
+  act(() => source.setQueue("a", [second]));
+  act(() => void source.write("a", { id: "one", kind: "user", text: "First", time: Date.now() }));
+  await screen.findByRole("article", { name: "You" });
+  expect(queue.textContent).not.toContain("First");
+  expect(queue.textContent).toContain("Later");
+  await act(async () => refresh.resolve({ ok: true, value: [second] }));
+});
+
+test("an older server can deliver while the queue refresh and send reply are pending", async () => {
+  const { user, source } = start([session("a", { state: "working" })], []);
+  await openSession();
+  const refresh = deferred<Awaited<ReturnType<typeof source.queue>>>();
+  source.queue.mockReturnValueOnce(refresh.promise);
+  const entry = queueEntry("one", "follow-up", "First");
+  act(() => source.setQueue("a", [entry]));
+  const reply = deferred<Outcome<void>>();
+  source.send.mockReturnValueOnce(reply.promise);
+  await user.type(field(), "Later{Alt>}{Enter}{/Alt}");
+  expect(rows()).toHaveLength(1);
+  act(
+    () => void source.write("a", { id: "server", kind: "user", text: "Later", time: Date.now() }),
+  );
+  await screen.findByRole("article", { name: "You" });
+  expect(waiting()).toBeNull();
+  await act(async () => refresh.resolve({ ok: true, value: [entry] }));
+  await act(async () => reply.resolve(noAnswer));
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  expect(rows()[0]?.textContent).toContain("May not have arrived");
+  expect(source.send).toHaveBeenCalledTimes(1);
+});
+
 test("a queued message stands once, on this device or on the server", async () => {
   const { user, source } = start([session("a", { state: "working" })]);
   await openSession();
@@ -1221,7 +1261,33 @@ test("a queued message stands once, on this device or on the server", async () =
   await screen.findByRole("list", { name: "Queued messages" });
   await waitFor(() => expect(waiting()).toBeNull());
   await act(async () => reply.resolve(done()));
+  act(() => {
+    source.setQueue("a", []);
+    void source.write("a", { id: key, kind: "user", text: "Later", time: Date.now() });
+  });
+  await waitFor(() => expect(screen.queryByRole("list", { name: "Queued messages" })).toBeNull());
+  expect(waiting()).toBeNull();
 });
+
+test.each([true, false])(
+  "a queued message reaches the conversation without a queue update (reply held: %s)",
+  async (holdReply) => {
+    const { user, source } = start([session("a", { state: "working" })]);
+    await openSession();
+    const reply = deferred<Outcome<void>>();
+    source.send.mockReturnValueOnce(reply.promise);
+    if (!holdReply) reply.resolve(done());
+    await user.type(field(), "Later{Alt>}{Enter}{/Alt}");
+    const key = source.send.mock.calls[0]![5]!;
+    expect(rows()).toHaveLength(1);
+    act(() => void source.write("a", { id: key, kind: "user", text: "Later", time: Date.now() }));
+    await screen.findByRole("article", { name: "You" });
+    expect(waiting()).toBeNull();
+    if (holdReply) await act(async () => reply.resolve(done()));
+    expect(waiting()).toBeNull();
+    expect(source.send).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("a message longer than the server takes stays in the box, with plain words", async () => {
   const { user, source } = start();
