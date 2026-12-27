@@ -52,9 +52,14 @@ test("list limits apply to selected values and written text together", () => {
   const options = [option, { label: "B", value: "b" }];
   const selection = form({ ...multi, options, minItems: 2, maxItems: 2 });
   if (!selection) throw new Error("Missing questions");
-  expect(selection.details).toMatchObject({
+  expect(requestDetailsSchema.parse(selection.details)).toMatchObject({
     questions: [
-      { multiple: true, text: "Choose exactly 2. A written answer counts as one. other" },
+      {
+        multiple: true,
+        minItems: 2,
+        maxItems: 2,
+        text: "Choose exactly 2. A written answer counts as one. other",
+      },
     ],
   });
   expect(formAnswer(selection.fields, [{ chosen: ["A"], written: null }])).toBeUndefined();
@@ -78,7 +83,7 @@ test.each([
   );
   expect(selection?.details).toMatchObject({
     questions: [
-      { text: prompt + "Which days?", header: null },
+      { text: prompt + "Which days?", header: null, ...limits },
       { text: "Which times?", header: null },
       { text: "Which place?", header: null },
     ],

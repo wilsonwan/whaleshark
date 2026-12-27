@@ -198,7 +198,7 @@ It goes away when you write or leave the session.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
   there are several. If OpenCode asks for a certain number of choices, the question says how many.
-  A written answer counts as one choice.
+  You can send once you have the right number. A written answer counts as one choice.
   If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
   **Dismiss** lets the agent go on without one.

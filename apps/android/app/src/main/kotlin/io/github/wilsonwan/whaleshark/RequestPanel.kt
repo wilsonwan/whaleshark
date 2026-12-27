@@ -387,14 +387,16 @@ private fun Ask.short(): Pair<String, String> =
             is RequestDetails.Trust -> "Trust this folder?" to asked.brief()
             is RequestDetails.Questions -> {
                 val count = asked.questions.size
-                val answered = request?.responses.orEmpty().count { it.given }
+                val answered =
+                    asked.questions.indices.count { index ->
+                        val response = request?.responses?.getOrNull(index) ?: return@count false
+                        !request.waitingForFiles(index) &&
+                            response.answer().fits(asked.questions[index])
+                    }
                 (if (count == 1) "A question" else "$count questions") to
                     (if (answered == 0) asked.brief() else "$answered of $count answered")
             }
         }
-
-private val Response.given
-    get() = selected.isNotEmpty() || written.text.isNotBlank()
 
 private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawBehind {
     val range = scroll.maxValue
@@ -744,7 +746,8 @@ private fun QuestionGroup(
             inlineContent = marks,
             style = requestTitle,
         )
-        if (question.multiple) Explained("Choose one or more")
+        if (question.multiple && question.minItems == null && question.maxItems == null)
+            Explained("Choose one or more")
         for ((i, option) in question.options.withIndex()) {
             val selected = option.label in response.selected
             val label = remember(option) { revealHidden(option.label) }

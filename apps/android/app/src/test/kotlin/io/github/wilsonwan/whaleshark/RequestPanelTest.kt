@@ -375,6 +375,78 @@ class RequestPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun foldedQuestionsExcludePendingAndFailedUploads() = runTest {
+        val machine =
+            open(0) {
+                drop()
+                features += ANSWER_ATTACHMENTS
+                connect()
+                capabilities("images", "files")
+            }
+        val questions = details(44).getValue("questions").jsonArray
+        val limited =
+            questions[1].jsonObject.changed {
+                put("text", "Choose exactly 2. Which checks?")
+                put("minItems", 2)
+                put("maxItems", 2)
+            }
+        machine.showRequest(
+            1,
+            details(44).changed { put("questions", JsonArray(listOf(questions[0], limited))) },
+        )
+        settle()
+        tag("option-0-0").performClick()
+        tag("option-1-0").performClick()
+        tag("option-1-1").performClick()
+        send.assertIsEnabled()
+        val gate = machine.hold("attachments.upload")
+        machine.failNext("attachments.upload", "internal", "full")
+        val file = PickedFile("notes.txt", 1, false) { byteArrayOf(42).inputStream() }
+        val request = sessions.composer!!.request!!
+        request.attach(1, listOf(file), emptyList())
+        settle()
+        send.assertIsNotEnabled()
+        compose.collapseRequest()
+        val line = tag("request-line")
+        try {
+            line.assertContentDescriptionEquals("2 questions 1 of 2 answered")
+        } finally {
+            gate.complete(Unit)
+        }
+        settle()
+        assertTrue(request.responses[1].written.chips.single().state is ChipState.Failed)
+        line.assertContentDescriptionEquals("2 questions 1 of 2 answered")
+    }
+
+    @Test
+    fun exactlyTwoChoicesIncludeAWrittenAnswer() = runTest {
+        val machine = open(0)
+        val prompt = "Choose exactly 2. A written answer counts as one. Which checks?"
+        val question =
+            details(44).getValue("questions").jsonArray[1].jsonObject.changed {
+                put("text", prompt)
+                put("written", true)
+                put("minItems", 2)
+                put("maxItems", 2)
+            }
+        machine.showRequest(
+            1,
+            details(44).changed { put("questions", JsonArray(listOf(question))) },
+        )
+        settle()
+        panelText(prompt).assertExists()
+        tag("option-0-0").performClick()
+        send.assertIsNotEnabled()
+        tag("written-0").performTextReplacement("extra")
+        send.assertIsEnabled()
+        tag("option-0-1").performClick()
+        send.assertIsNotEnabled()
+        tag("written-0").performTextReplacement("")
+        send.assertIsEnabled()
+        panelText("Choose one or more").assertDoesNotExist()
+    }
+
+    @Test
     fun maximumGroupsScrollAndAllowIncompleteDismissal() = runTest {
         val machine = open(0)
         machine.showRequest(

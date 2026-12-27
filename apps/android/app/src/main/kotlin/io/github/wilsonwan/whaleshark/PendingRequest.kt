@@ -90,9 +90,10 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     var addingTo by mutableStateOf<Int?>(null)
     val picking = mutableStateSetOf<Int>()
     val waitingForFiles
-        get() =
-            picking.isNotEmpty() ||
-                responses.any { response -> response.written.chips.any { it.ready == null } }
+        get() = responses.indices.any { waitingForFiles(it) }
+
+    fun waitingForFiles(index: Int) =
+        index in picking || responses[index].written.chips.any { it.ready == null }
 
     var announced = false
     var collapsed by mutableStateOf(false)

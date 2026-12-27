@@ -49,6 +49,7 @@ internal val announcedFeatures =
         "session-search",
         "dictation-recommend",
         "answer-attachments",
+        "question-limits",
         "say-instead",
         "side-chats",
         "quick-replies",
