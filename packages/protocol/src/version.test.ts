@@ -72,6 +72,7 @@ describe("compatibility", () => {
       "github-run-approval",
       "hub",
       "hub-mcp",
+      "hub-mcp-moves",
       "hub-devices",
       "computer-links",
       "hub-reach",

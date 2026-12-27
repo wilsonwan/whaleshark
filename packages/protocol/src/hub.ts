@@ -35,6 +35,7 @@ import { phonePublicKeySchema } from "./phones.ts";
 export const hubFeature = "hub";
 /** A server that announces it can use the MCP servers of its hub, and offer its own as the hub. */
 export const hubMcpFeature = "hub-mcp";
+export const hubMcpMovesFeature = "hub-mcp-moves";
 /** A server that announces it can be reached through its hub, and as the hub leads devices to others. */
 export const hubReachFeature = "hub-reach";
 
@@ -176,6 +177,10 @@ const mcpHereSchema = z.object({
   moved: z
     .array(z.object({ server: mcpIdSchema, to: mcpIdSchema, done: z.boolean() }))
     .max(maxMcpServers),
+  /** Originals still off after their replacements left the hub list. */
+  suppressed: z.array(mcpIdSchema).max(maxMcpServers).optional(),
+  /** Pending moves cancelled by edits on this computer. */
+  review: z.array(mcpIdSchema).max(maxMcpServers).optional(),
 });
 
 const reachSchema = z.object({
@@ -306,7 +311,11 @@ export const hubMethods = {
    * switches its own one off once the one on the hub gave it its tools. Null takes this back.
    */
   "hub.mcpMove": {
-    params: z.object({ server: mcpIdSchema, to: mcpIdSchema.nullable() }),
+    params: z.object({
+      server: mcpIdSchema,
+      to: mcpIdSchema.nullable(),
+      ifUnchanged: mcpDefinitionSchema.optional(),
+    }),
     result: z.object({}),
   },
   /** Makes a server the hub's own again. */

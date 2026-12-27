@@ -661,6 +661,47 @@ test("a server that moved to the hub is switched off here once the one there wor
   expect(list.enabled("other", "fake")).toHaveLength(1);
 });
 
+test.each(["arguments", "name"])(
+  "editing the %s while the hub copy needs a key cancels the move",
+  async (field) => {
+    const id = own("tickets");
+    list.setSwitch({ server: id, scope: "project", id: "shop", on: true });
+    greet = (ssh) => ssh.open({ ...tickets, status: "needs-secret" });
+    here.move({ server: id, to: "t1" });
+    await expect.poll(() => here.state?.servers[0]?.status).toBe("needs-secret");
+    list.follow(() => changes++);
+    const before = changes;
+    if (field === "name") list.update({ id, name: "hubspot" });
+    else
+      list.update({
+        id,
+        transport: { kind: "command", command: "/bin/true", args: ["new"], env: {}, secretEnv: [] },
+      });
+    expect(changes).toBe(before + 1);
+    started[0]!.say({ is: "servers", servers: [tickets] });
+    await expect.poll(() => here.state?.servers).toEqual([tickets]);
+    expect(list.get(id)?.enabled).toBe(true);
+    expect(here.state?.review).toEqual([id]);
+    expect(list.enabled("shop", "fake")).toHaveLength(1);
+    expect(here.state?.moved).toEqual([]);
+  },
+);
+
+test("an edit before move registration tells every device to review the hub copy", () => {
+  const id = own("tickets");
+  const original = { name: "tickets", enabled: true, transport: list.transport(id)! };
+  list.update({ id, name: "issues" });
+  expect(here.state?.review).toBeUndefined();
+  const before = changes;
+  expect(() => here.move({ server: id, to: "t1", ifUnchanged: original })).toThrow(
+    "This server changed",
+  );
+  expect(here.state?.review).toEqual([id]);
+  expect(changes).toBe(before + 1);
+  expect(here.state?.moved).toEqual([]);
+  expect(list.get(id)?.enabled).toBe(true);
+});
+
 test("turning the hub copy off and on keeps the original off", async () => {
   const id = own("tickets");
   list.setSwitch({ server: id, scope: "project", id: "shop", on: true });
@@ -672,6 +713,7 @@ test("turning the hub copy off and on keeps the original off", async () => {
   ssh.say({ is: "servers", servers: [] });
   await expect.poll(() => here.state?.servers).toEqual([]);
   expect(here.state?.moved).toEqual([]);
+  expect(here.state?.suppressed).toEqual([id]);
   const off = names(await session("shop", "fake", "off"));
   ssh.say({ is: "servers", servers: [tickets] });
   await expect.poll(() => here.state?.servers).toEqual([tickets]);

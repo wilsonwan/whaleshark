@@ -16,7 +16,7 @@ import { changeNoticesFeature } from "./notifications.ts";
 import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
-import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
+import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "./hub.ts";
 import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import { missionEditsFeature, missionsFeature } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
@@ -187,6 +187,7 @@ export const supportedFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubMcpMovesFeature,
   hubDevicesFeature,
   computerLinksFeature,
   recordFeature,
@@ -335,6 +336,7 @@ export const androidAppName = "whaleshark-android";
  * `projects.repositories`, and `projects.clone` chooses the folder. `hub`: it can
  * collect the notices of the person's other computers, or hand its own over, with the `hub.*` methods.
  * `hub-devices`: the hub can approve and remove devices for computers that allow it.
+ * `hub-mcp-moves`: it checks the original definition on a move and reports cancelled and suppressed servers.
  * `hub-mcp`: it runs MCP servers for the others as the hub, and uses the ones of its hub.
  * `hub-reach`: it takes `hub.reach`, and with `portForwardStreams` also in use, a client of the hub
  * may open streams to the SSH servers of the computers that joined.
@@ -504,6 +506,7 @@ export const serverFeatures: readonly string[] = [
   "github-run-approval",
   hubFeature,
   hubMcpFeature,
+  hubMcpMovesFeature,
   hubDevicesFeature,
   computerLinksFeature,
   hubReachFeature,

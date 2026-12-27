@@ -430,6 +430,12 @@ function Servers({
   function server(row: McpServer) {
     const { id } = row;
     const move = history?.moved.find((one) => one.server === id);
+    const suppressed = history?.suppressed.includes(id) === true;
+    const notice = history?.review.includes(id)
+      ? "This server changed. The move stopped. Review the copy on the hub."
+      : suppressed
+        ? "Off here, even for folders set to On."
+        : undefined;
     return (
       <ServerRow
         key={id}
@@ -440,24 +446,25 @@ function Servers({
         open={open}
         isShared={!!place?.isHub && !!place.hub.shared?.some((one) => one.server === id)}
         moved={
-          place && (
-            <>
-              {local && canUseHub && !move && (
-                <div className="pl-9.5">
-                  <Button aria-label={`Move ${row.name} to the hub`} onClick={() => sendToHub(row)}>
-                    Move to the hub
-                  </Button>
-                </div>
-              )}
+          <>
+            {notice && <p className="pb-2 pl-9.5 text-small">{notice}</p>}
+            {local && canUseHub && !move && (
+              <div className="pl-9.5">
+                <Button aria-label={`Move ${row.name} to the hub`} onClick={() => sendToHub(row)}>
+                  Move to the hub
+                </Button>
+              </div>
+            )}
+            {place && (
               <MovedLine place={place} server={row} remove={() => open({ kind: "remove", row })} />
-            </>
-          )
+            )}
+          </>
         }
         offers={
           <>
             <Offers
               server={row}
-              moved={move?.done === true}
+              moved={move?.done === true || suppressed}
               projects={projects}
               agents={agents}
               switches={switches}

@@ -16,6 +16,7 @@ import {
 import type { Directory } from "../directory.ts";
 import { MethodError } from "../method-error.ts";
 import type { ServerParts } from "../methods.ts";
+import { inTransaction } from "../session-store.ts";
 import { pruneHourly } from "../stored-files.ts";
 import { systemSessionClock, type SessionClock } from "../timeline.ts";
 import { OAuth } from "./oauth.ts";
@@ -61,6 +62,8 @@ export class McpList {
   readonly #followers = new Set<(credential?: string) => void>();
   /** Throws for a name that a server of this id cannot have. */
   checkRename?: (id: string, name: string) => void;
+
+  moveCancelled?: (id: string) => void;
 
   /** `follower` hears of every change, with the id of the server whose key or sign-in changed. */
   follow(follower: (credential?: string) => void) {
@@ -242,21 +245,37 @@ export class McpList {
     return this.#listed(server);
   }
 
-  update({ ifUnchanged, ...params }: ParsedParams<"mcp.update">) {
-    const old = this.#get(params.id);
+  checkDefinition(id: string, ifUnchanged?: Partial<McpDefinition>) {
+    const old = this.#get(id);
     for (const key of ["name", "enabled", "transport"] as const) {
       if (ifUnchanged?.[key] !== undefined && !isDeepStrictEqual(old[key], ifUnchanged[key]))
         throw new MethodError(errorCode.changed, "This server changed elsewhere. Open it again.");
     }
+    return old;
+  }
+
+  update({ ifUnchanged, ...params }: ParsedParams<"mcp.update">) {
+    const old = this.checkDefinition(params.id, ifUnchanged);
     const server = { ...old, ...params, updatedAt: Date.now() };
     const { id, name, enabled, transport, updatedAt } = server;
     this.#checkName(name, id);
     checkSize(server);
     if (params.transport) this.#secrets.checkChange(id, old.transport, transport);
-    this.#db
-      .prepare("UPDATE mcp_servers SET name=?,enabled=?,transport=?,updated_at=? WHERE id=?")
-      .run(name, Number(enabled), JSON.stringify(transport), updatedAt, id);
+    const cancelled = inTransaction(this.#db, () => {
+      this.#db
+        .prepare("UPDATE mcp_servers SET name=?,enabled=?,transport=?,updated_at=? WHERE id=?")
+        .run(name, Number(enabled), JSON.stringify(transport), updatedAt, id);
+      if (
+        name === old.name &&
+        enabled === old.enabled &&
+        isDeepStrictEqual(transport, old.transport)
+      )
+        return false;
+      return this.#db.prepare("DELETE FROM hub_mcp_moved WHERE server = ? AND done = 0").run(id)
+        .changes;
+    });
     this.#servers.set(id, server);
+    if (cancelled) this.moveCancelled?.(id);
     if (sameClient(old.transport, transport)) this.oauth.cancelAttempt(id);
     else this.oauth.changed(id);
     if (params.transport) this.#secrets.pruneServer(id, transport, { previous: old.transport });
