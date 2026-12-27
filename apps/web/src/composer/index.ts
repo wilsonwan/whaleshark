@@ -41,6 +41,7 @@ export {
   fullText,
   keepTried,
   resetUnsent,
+  messageReturnListeners,
   sendUnsent,
   type Shown,
   useUnsent,

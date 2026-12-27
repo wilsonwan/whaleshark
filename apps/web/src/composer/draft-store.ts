@@ -25,6 +25,7 @@ export interface StartedFrom {
 export type DraftFile = Attachment & { restoredBy?: string; note?: string };
 
 export interface SavedDraft extends SavedMessage {
+  returnedOnArchive?: true;
   evictedPastes?: string[];
   kept?: readonly SavedMessage[];
 }
@@ -196,7 +197,12 @@ export function parseStored(raw: string): SavedDraft | null {
   const evictedPastes = Array.isArray(ids)
     ? ids.filter((id): id is string => typeof id === "string")
     : undefined;
-  return { ...draft, kept, evictedPastes };
+  return {
+    ...draft,
+    kept,
+    evictedPastes,
+    ...(value?.returnedOnArchive === true && { returnedOnArchive: true }),
+  };
 }
 
 function messageOf(value: Record<string, unknown> | undefined): SavedMessage | null {

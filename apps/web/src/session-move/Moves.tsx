@@ -2,7 +2,13 @@ import { sessionMoveFeature } from "@whaleshark/protocol";
 import { IconButton } from "../ui/IconButton";
 import { MonitorUp, X } from "lucide-react";
 import { createContext, useContext, useEffect, useState, useRef, type ReactNode } from "react";
-import { draftFor, moveDraft, newSessionKey, savedPlaces } from "../composer";
+import {
+  draftFor,
+  moveDraft,
+  newSessionKey,
+  messageReturnListeners,
+  savedPlaces,
+} from "../composer";
 import { currentView, getHistory } from "../history";
 import {
   useSource,
@@ -65,8 +71,8 @@ function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
       completed.set(row.id, key);
       if (waiting) waiting.row = row;
       else {
-        const { text, excerpts, chips } = draftFor(row.id, row.machine).read();
-        if (text || excerpts.length || chips.some((chip) => chip.paste))
+        const { text, excerpts, chips, returnedOnArchive } = draftFor(row.id, row.machine).read();
+        if (text || excerpts.length || returnedOnArchive || chips.some((chip) => chip.paste))
           pending.set(row.id, { row, follow: false });
       }
     }
@@ -99,10 +105,18 @@ function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
           lookup(session);
     }
   };
+  function returned(session: string) {
+    completed.delete(session);
+    const state = source.getState();
+    if (state && !state.sessions.some((row) => row.id === session)) lookup(session);
+    else watch();
+  }
+  messageReturnListeners.add(returned);
   const stop = source.subscribe(watch);
   watch();
   return () => {
     stop();
+    messageReturnListeners.delete(returned);
     for (const release of references.values()) release();
   };
 }
