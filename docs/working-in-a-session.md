@@ -343,8 +343,8 @@ If you do not like a change, comment on its line:
 
 Waiting comments stay on this device when you close the app. On the desktop and in the browser,
 you can also pick up an unfinished comment or edit where you left off. Keys are hidden in saved text.
-If the connection drops while you send, retry in the same review. With a server that supports
-retries, the agent gets unchanged comments once.
+If the connection drops while you send, you can retry even after reopening the app on that device.
+With a server that supports retries, unchanged comments arrive only once.
 The desktop remembers whether long lines wrap.
 
 ## Find a file, or words in one

@@ -76,7 +76,7 @@ internal class ReviewComments(
     before: WrittenComment?,
 ) {
     private val kept = machine.comments
-    private val replyKey = ReviewReply<String>()
+    private val replyKey by lazy { ReviewReply(kept.pending(machine.machineId, session)) }
 
     val waiting
         get() = kept.on(machine.machineId, session)
@@ -84,7 +84,9 @@ internal class ReviewComments(
     val unsaved
         get() = kept.unsaved(machine.machineId, session)
 
-    fun retrySave() = kept.keep(machine.machineId, session, waiting)
+    fun retrySave() {
+        persist(waiting)
+    }
 
     var open by
         mutableStateOf(
@@ -94,6 +96,8 @@ internal class ReviewComments(
             }
         )
         private set
+
+    private var removedIndex = 0
 
     /** What was removed last and can still come back. */
     var removed by mutableStateOf<LineComment?>(null)
@@ -147,12 +151,15 @@ internal class ReviewComments(
 
     fun remove(comment: LineComment) {
         open = null
+        replyKey.clear()
+        removedIndex = waiting.indexOfFirst { it.id == comment.id }
         keep(waiting.filter { it.id != comment.id })
         removed = comment
     }
 
     fun undo() {
-        removed?.let { keep(waiting + it) }
+        val comment = removed ?: return
+        keep(waiting.toMutableList().apply { add(removedIndex.coerceIn(0, size), comment) })
     }
 
     fun forgetRemoved() {
@@ -162,8 +169,16 @@ internal class ReviewComments(
     private fun keep(comments: List<LineComment>) {
         removed = null
         failure = null
-        kept.keep(machine.machineId, session, comments)
+        persist(comments)
     }
+
+    private fun persist(comments: List<LineComment>) =
+        kept.keep(
+            machine.machineId,
+            session,
+            comments,
+            replyKey.pendingKey(commentsMessage(comments)),
+        )
 
     /**
      * Puts all that wait into the message box, for a person who wants to write more around them.
@@ -208,13 +223,13 @@ internal class ReviewComments(
         machine.scope.launch {
             val result =
                 try {
+                    val key = replyKey.key(way.connection, text)
+                    if (key != null) {
+                        kept.keep(machine.machineId, session, comments, key)?.join()
+                        if (unsaved) return@launch
+                    }
                     machine.actions.write(way.connection) {
-                        send(
-                            session,
-                            text,
-                            way.delivery,
-                            key = replyKey.key(way.connection, text),
-                        )
+                        send(session, text, way.delivery, key = key)
                     }
                 } finally {
                     sending = false

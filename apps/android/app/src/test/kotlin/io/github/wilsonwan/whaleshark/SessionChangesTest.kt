@@ -6,6 +6,7 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.time.ZoneId
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -453,14 +454,47 @@ class SessionChangesTest : ShellFixture() {
 
     @Test
     fun retryingCommentsAfterALostReplyDoesNotQueueAnotherCopy() = runTest {
+        sendAfterLostReply(queued = 0) {}
+    }
+
+    @Test
+    fun replacingACommentAfterReopeningSendsANewMessage() = runTest {
+        sendAfterLostReply(queued = 1) {
+            val last = waiting.last()
+            remove(last)
+            start(last.path, last.place)
+            open!!.text = last.text
+        }
+    }
+
+    @Test
+    fun undoAfterReopeningRestoresTheOrderWithoutTheOldKey() = runTest {
+        sendAfterLostReply(queued = 1) {
+            remove(waiting.first())
+            undo()
+        }
+    }
+
+    private suspend fun TestScope.sendAfterLostReply(
+        queued: Int,
+        change: ReviewComments.() -> Unit,
+    ) {
+        val worker = StandardTestDispatcher(testScheduler)
+        val phone = CommentStorage(app)
+        commentStore = KeptComments(backgroundScope, phone, worker)
         val fake = oneFile()
         fake.features += MESSAGE_KEYS
         fake.setQueue("s1", emptyList())
         fake.restart()
         repeat(3) { settle() }
         openFiles()
-        write("Line 2, added: return a;", "Name it")
+        write("Line 1, added: const a = 1;", "Name it")
         write("Line 1, removed: return 0;", "Why?")
+        phone.full = true
+        tap("comments-send")
+        repeat(3) { settle() }
+        assertTrue(fake.params("sessions.send").isEmpty())
+        phone.full = false
         val reply = fake.hold("sessions.send")
         tap("comments-send")
         repeat(3) { settle() }
@@ -469,19 +503,28 @@ class SessionChangesTest : ShellFixture() {
         reply.complete(Unit)
         fake.connect()
         repeat(3) { settle() }
-        tap("comment-1")
-        settle()
-        tap("comment-remove")
-        settle()
-        tap("comment-undo")
+        val reopened = KeptComments(backgroundScope, app, worker).also { it.load() }
+        val machine =
+            MachineSessions(
+                fake,
+                "m",
+                backgroundScope,
+                MutableStateFlow(null),
+                worker,
+                comments = reopened,
+            )
         repeat(3) { settle() }
-        tap("comments-send")
+        val comments = ReviewComments(machine, "s1", null)
+        comments.change()
+        comments.send {}
         repeat(3) { settle() }
         val sends = fake.params("sessions.send")
         assertEquals(2, sends.size)
         assertEquals(sends.first().getValue("text"), sends.last().getValue("text"))
-        assertTrue(fake.waiting("s1").isEmpty())
-        awaitTag("conversation")
+        assertEquals(queued, fake.waiting("s1").size)
+        assertTrue(comments.waiting.isEmpty())
+        val sent = KeptComments(backgroundScope, app, worker).also { it.load() }
+        assertTrue(sent.on("m", "s1").isEmpty())
     }
 
     @Test

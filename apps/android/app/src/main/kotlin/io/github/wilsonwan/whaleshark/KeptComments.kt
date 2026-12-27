@@ -9,6 +9,7 @@ import io.github.wilsonwan.whaleshark.protocol.hideKeys
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
@@ -32,13 +33,18 @@ internal class KeptComments(
     io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val store = OrderedPreferences("line-comments", scope, context, io)
-    private var all by mutableStateOf(emptyMap<String, List<LineComment>>())
+    private var all by mutableStateOf(emptyMap<String, Batch>())
 
     private var failed by mutableStateOf(emptySet<String>())
 
     fun unsaved(machine: String, session: String) = key(machine, session) in failed
 
-    fun on(machine: String, session: String) = all[key(machine, session)].orEmpty()
+    fun on(machine: String, session: String) = all[key(machine, session)]?.comments.orEmpty()
+
+    fun pending(machine: String, session: String): Pair<String, String>? {
+        val batch = all[key(machine, session)] ?: return null
+        return batch.messageKey?.let { commentsMessage(batch.comments) to it }
+    }
 
     suspend fun load() {
         val stored =
@@ -53,14 +59,20 @@ internal class KeptComments(
         if (unreadable.isNotEmpty()) store.save { unreadable.forEach(::remove) }
     }
 
-    fun keep(machine: String, session: String, comments: List<LineComment>) {
+    fun keep(
+        machine: String,
+        session: String,
+        comments: List<LineComment>,
+        messageKey: String? = null,
+    ): Job? {
         val key = key(machine, session)
-        all = all + (key to comments)
+        val batch = Batch(comments, messageKey)
+        all = all + (key to batch)
         val at = System.currentTimeMillis()
-        store.saveChecked({ saved ->
-            if (all[key] == comments) failed = if (saved) failed - key else failed + key
+        return store.saveChecked({ saved ->
+            if (all[key] == batch) failed = if (saved) failed - key else failed + key
         }) {
-            if (comments.isEmpty()) remove(key) else putString(key, write(at, comments))
+            if (comments.isEmpty()) remove(key) else putString(key, write(at, batch))
         }
     }
 
@@ -74,10 +86,13 @@ internal class KeptComments(
     private fun key(machine: String, session: String) = "$machine\n$session"
 }
 
-private fun write(at: Long, comments: List<LineComment>) = buildJsonObject {
+private data class Batch(val comments: List<LineComment>, val messageKey: String?)
+
+private fun write(at: Long, batch: Batch) = buildJsonObject {
     put("at", at)
+    batch.messageKey?.let { put("messageKey", it) }
     putJsonArray("comments") {
-        for (comment in comments) addJsonObject {
+        for (comment in batch.comments) addJsonObject {
             put("id", comment.id)
             put("path", comment.path)
             put("removed", comment.place.removed)
@@ -90,24 +105,26 @@ private fun write(at: Long, comments: List<LineComment>) = buildJsonObject {
 }
     .toString()
 
-private fun read(text: String): List<LineComment>? =
+private fun read(text: String): Batch? =
     try {
         val stored = Json.parseToJsonElement(text).jsonObject
         fun JsonObject.of(name: String) = getValue(name).jsonPrimitive
-        stored.getValue("comments").jsonArray.map {
-            val row = it.jsonObject
-            LineComment(
-                row.of("id").long,
-                row.of("path").content,
-                LinePlace(
-                    row.of("removed").boolean,
-                    row.of("line").long,
-                    row.of("code").content,
-                    row.of("row").content,
-                ),
-                row.of("text").content,
-            )
-        }
+        val comments =
+            stored.getValue("comments").jsonArray.map {
+                val row = it.jsonObject
+                LineComment(
+                    row.of("id").long,
+                    row.of("path").content,
+                    LinePlace(
+                        row.of("removed").boolean,
+                        row.of("line").long,
+                        row.of("code").content,
+                        row.of("row").content,
+                    ),
+                    row.of("text").content,
+                )
+            }
+        Batch(comments, stored["messageKey"]?.jsonPrimitive?.content)
     } catch (_: IllegalArgumentException) {
         null
     } catch (_: NoSuchElementException) {

@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -30,13 +31,13 @@ internal class OrderedPreferences(
         scope?.launch(storage) { file()?.edit(action = change) }
     }
 
-    fun saveChecked(result: (Boolean) -> Unit, change: SharedPreferences.Editor.() -> Unit) {
-        val owner = scope ?: return
-        owner.launch(storage) {
+    fun saveChecked(result: (Boolean) -> Unit, change: SharedPreferences.Editor.() -> Unit): Job? {
+        val owner = scope ?: return null
+        return owner.launch(storage) {
             val editor = file()?.edit() ?: return@launch
             editor.change()
             val saved = editor.commit()
-            owner.launch { result(saved) }
+            owner.launch { result(saved) }.join()
         }
     }
 
