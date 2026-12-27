@@ -184,7 +184,7 @@ describe.skipIf(withoutSshd)("devices of the hub over SSH", { timeout: 90000 }, 
     for (const one of [app, sun.app, back.app])
       expect((await one.client.call("phones.letIn", approval)).state).toBe("failed");
     await stop(server);
-    const db = new DatabaseSync(join(dataDir, databaseFileName));
+    const db = new DatabaseSync(join(dataDir, databaseFileName), { timeout: 5000 });
     db.prepare("UPDATE hub_device_lists SET snapshot=? WHERE hub=?").run(JSON.stringify(old), hub);
     db.close();
     await stop(back.server);
