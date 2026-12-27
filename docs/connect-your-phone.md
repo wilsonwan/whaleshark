@@ -127,7 +127,7 @@ Press **Done** when you like, and start a session as in
   come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
   Each session has one notification. When you answer in it, it shows that the agent works, and then the
-  result.
+  result. If the notification says **Answer not sent**, tap it to open the session and answer there.
 
 To use GitHub, open **Forge**, press **Sign in**, then **Get a code**. **Copy** the code, press **Open
 GitHub** and enter it there. Then come back to Whaleshark. If the computer has no GitHub tool yet,

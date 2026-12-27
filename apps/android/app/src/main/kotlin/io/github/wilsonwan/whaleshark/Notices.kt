@@ -766,9 +766,19 @@ internal class Notices(
         }
     }
 
-    fun answer(intent: Intent) {
+    fun answer(intent: Intent, refused: Boolean = false) {
         val key = intent.answerDestination() ?: return
-        children[key]?.actions?.accept(intent)
+        val child = children[key] ?: return
+        if (
+            child.notice.cause != "needs-you" ||
+                child.notice.request?.id != intent.getStringExtra("request")
+        )
+            return
+        val actions = child.actions
+        if (actions != null && !refused) return actions.accept(intent)
+        actions?.cancel()
+        child.actions = null
+        render(key, child, status = "Answer not sent. Open the session to answer.")
     }
 
     private fun render(
