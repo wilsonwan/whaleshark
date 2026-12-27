@@ -770,6 +770,18 @@ export class Draft {
       ...(change.failure !== undefined && { note: undefined }),
       ...change,
     };
+    if (change.text !== undefined && (restored?.command || replaces?.command)) {
+      const end = (message?: Replaced) =>
+        message?.text && !message.changed ? (message.offset ?? 0) + message.text.length + 1 : 0;
+      const written = change.text.slice(
+        Math.max(end(this.#state.restored), end(this.#state.replaces)),
+      );
+      for (const key of ["restored", "replaces"] as const) {
+        const message = this.#state[key];
+        if (message?.command && !pickedCommand(written, message.command))
+          this.#state[key] = { ...message, command: undefined };
+      }
+    }
     if (movedTo !== undefined) this.#project = movedTo;
     this.#publish(false, hadUnsent, movedTo !== undefined);
   }

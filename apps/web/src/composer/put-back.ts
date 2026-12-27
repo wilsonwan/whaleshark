@@ -1,6 +1,7 @@
 import type { Attachment } from "@whaleshark/protocol";
 import { newKey } from "../sessions";
 import { hasOriginal, readyFiles, sentAgain, type Draft, type Replaced } from "./drafts";
+import { pickedCommand } from "./excerpts";
 
 export interface SentWords {
   text: string;
@@ -17,14 +18,19 @@ export function putBack(
   back?: { previous?: string },
 ) {
   const restoration = newKey();
-  const { text: written, chips, uncertainRemoval } = draft.read();
+  const { text: written, chips, uncertainRemoval, command, replaces, restored } = draft.read();
+  const message = {
+    item,
+    text,
+    restoration,
+    command: command ?? (back ? replaces : restored)?.command,
+  };
   const existing = new Set(readyFiles(chips).map((file) => file.id));
   draft.update({
     uncertainRemoval,
     text: lines(text, written),
-    ...(back
-      ? { restored: { item, text, restoration, ...back } }
-      : { replaces: { item, text, restoration } }),
+    command: text ? undefined : command,
+    ...(back ? { restored: { ...message, ...back } } : { replaces: message }),
     chips: [
       ...sentAgain(
         restoration,
@@ -39,18 +45,21 @@ export function putBack(
 /** Takes what `putBack` put there out again, unless the person changed the words. */
 export function takeOut(draft: Draft, message: Replaced) {
   const { text: words, restoration } = message;
-  const { text, chips, uncertainRemoval, replaces } = draft.read();
+  const { text, chips, uncertainRemoval, replaces, restored, command } = draft.read();
+  const other = message === replaces ? restored : replaces;
   const offset = message.offset ?? 0;
   if ((words || !restoration) && !hasOriginal(text.slice(offset), words)) return;
   const end = offset + words.length;
+  const remaining = !words
+    ? text
+    : end === text.length
+      ? text.slice(0, Math.max(0, offset - 1))
+      : text.slice(0, offset) + text.slice(end + 1);
   draft.update({
     uncertainRemoval,
     ...(message === replaces ? { replaces: undefined } : { restored: undefined }),
-    text: !words
-      ? text
-      : end === text.length
-        ? text.slice(0, Math.max(0, offset - 1))
-        : text.slice(0, offset) + text.slice(end + 1),
+    text: remaining,
+    command: pickedCommand(remaining, command ?? (other?.text ? undefined : message.command)),
     chips: chips.filter(
       (chip) =>
         chip.state !== "ready" ||
