@@ -113,29 +113,36 @@ export function Browser({ session }: { session: Session | null }) {
       sample={browser === sample}
       forwarded={!local}
     >
-      {local ? (
-        <p className="p-2 text-muted">{problem ?? "Ports on this computer need no forwarding."}</p>
-      ) : (
-        <Forwards
-          key={route}
-          browser={browser}
-          target={target}
-          problem={problem}
-          connection={connection}
-          sample={browser === sample}
-        />
-      )}
+      {(onOpen) =>
+        local ? (
+          <p className="p-2 text-muted">
+            {problem ?? "Ports on this computer need no forwarding."}
+          </p>
+        ) : (
+          <Forwards
+            onOpen={onOpen}
+            key={route}
+            browser={browser}
+            target={target}
+            problem={problem}
+            connection={connection}
+            sample={browser === sample}
+          />
+        )
+      }
     </Pane>
   );
 }
 
 function Forwards({
+  onOpen,
   browser,
   target,
   problem,
   connection,
   sample,
 }: {
+  onOpen: () => void;
   browser: DesktopBrowser;
   target: Target;
   problem: string | null;
@@ -319,7 +326,9 @@ function Forwards({
         {snapshot?.rows.map((row) => {
           const { id, remote, generation } = row;
           const open = () => {
-            if (generation) void act({ action: "open", id, generation });
+            if (!generation) return;
+            onOpen();
+            void act({ action: "open", id, generation });
           };
           const disabled = row.state !== "open" || !!reason;
           const close = () => void act({ action: "close", id });

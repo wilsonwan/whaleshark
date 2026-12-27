@@ -62,6 +62,7 @@ interface View {
   load: number;
   state: State;
   pending?: string;
+  attempted?: string;
   committed?: number;
   address: string;
   title: string;
@@ -155,6 +156,7 @@ export function browsers(
       pointing: true,
       filming: row.film && !row.film.ending ? true : undefined,
       address: row.address,
+      attempted: row.state !== "empty" && (row.pending || !row.address) ? row.attempted : undefined,
       title: row.title,
       find: active || undefined,
       back: active && !!historyAddress(row, -1),
@@ -401,6 +403,7 @@ export function browsers(
     row.choice.signal.removeEventListener("abort", row.retire);
     clearTimeout(row.timer);
     row.state = state;
+    if (row.address && !row.pending) row.attempted = undefined;
     row.address = row.title = "";
     row.load = ++serial;
     if (state !== "empty") ended.set(id, snapshot(row));
@@ -439,12 +442,13 @@ export function browsers(
     row.search = undefined;
     if (row.wc && !row.wc.isDestroyed()) row.wc.stopFindInPage("clearSelection");
   }
-  function start(row: View, url: string) {
+  function start(row: View, url: string, attempted = url) {
     stopFind(row);
     row.reading?.cancel();
     row.document = undefined;
     row.action?.navigation(url);
     row.pending = url;
+    row.attempted = attempted;
     row.placement?.place(null);
     clearTimeout(row.timer);
     row.state = "loading";
@@ -469,9 +473,9 @@ export function browsers(
     row.state = state;
     send(row);
   }
-  function navigate(row: View, url: string) {
+  function navigate(row: View, url: string, attempted = url) {
     if (!row.wc || !allowed(row, url)) return end(row, "offline");
-    start(row, url);
+    start(row, url, attempted);
     loadAddress(row, row.wc, url);
   }
   function follow(row: View, url: string) {
@@ -675,7 +679,7 @@ export function browsers(
     if (old) {
       if (current(old) && old.wc && old.choice.url.origin === choice.url.origin) {
         old.action?.cancel();
-        navigate(old, choice.url.href);
+        navigate(old, choice.url.href, text);
         return true;
       }
       end(old, "empty");
@@ -711,7 +715,7 @@ export function browsers(
     };
     live.set(id, row);
     choice.signal.addEventListener("abort", row.retire, { once: true });
-    start(row, choice.url.href);
+    start(row, choice.url.href, text);
     const proxy = (listener ??= sink().then((active) => {
       reservedPort = active.port;
       return active;

@@ -51,7 +51,7 @@ export function Pane({
   sample: boolean;
   /** Whether a port needs forwarding before the browser can reach it. */
   forwarded: boolean;
-  children?: ReactNode;
+  children: (onOpen: () => void) => ReactNode;
 }) {
   const { machine, session, route } = target;
   const { agent } = current;
@@ -68,8 +68,8 @@ export function Pane({
   const body = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>();
   const [edit, setEdit] = useState<string>();
-  /** What was opened last. It is in the field while it loads, and stays when it did not load. */
-  const [last, setLast] = useState("");
+  const [remembered, setRemembered] = useState("");
+  const last = view?.attempted ?? remembered;
   const [shortcuts] = useSavedSetting("keyboard.shortcuts");
   const [invalid, setInvalid] = useState(false);
   const attempt = useRef(0);
@@ -81,7 +81,8 @@ export function Pane({
   const address = view?.address ?? "";
   const shown = view?.state === "loading" ? last || address : address || last;
   const written = edit ?? shown;
-  const again = !!last && !!view && !active && !!connection && !problem;
+  const retryable = !active || (active.state === "blocked" && !address && !!active.attempted);
+  const again = !!last && !!view && retryable && !!connection && !problem;
   const on = view?.sharing === "starting" || view?.sharing === "shared";
   const reason = problem
     ? "Sharing needs a live session and connection."
@@ -139,7 +140,7 @@ export function Pane({
     const off = pane.watch({ machine, session, route }, registered, (event) => {
       if (event.shortcut === undefined) {
         setView(event);
-        if (event.address && event.state !== "loading") setLast(event.address);
+        if (event.address && event.state !== "loading") setRemembered(event.address);
         setInvalid(false);
         return;
       }
@@ -178,8 +179,13 @@ export function Pane({
     setInvalid(!ok);
     if (!ok) return;
     setEdit(undefined);
-    setLast(text);
+    setRemembered(text);
   }
+  const ports = children(() => {
+    invalidateAttempt();
+    setEdit(undefined);
+    setInvalid(false);
+  });
   const status = problem
     ? !connection
       ? messages.offline
@@ -293,7 +299,7 @@ export function Pane({
             onClick={() => {
               if (active) pane?.control(active, "dismiss");
               setEdit(undefined);
-              setLast("");
+              setRemembered("");
               focus();
             }}
           />
@@ -382,15 +388,14 @@ export function Pane({
           </p>
         )}
       </div>
-      {children &&
-        (active && forwarded ? (
-          <details className="max-h-1/2 overflow-auto">
-            <summary className="cursor-pointer px-3">Forwarded ports</summary>
-            {children}
-          </details>
-        ) : (
-          children
-        ))}
+      {active && forwarded ? (
+        <details className="max-h-1/2 overflow-auto">
+          <summary className="cursor-pointer px-3">Forwarded ports</summary>
+          {ports}
+        </details>
+      ) : (
+        ports
+      )}
       <div ref={body} className="mx-2 mb-2 min-h-0 flex-1">
         {size && marking ? (
           <div className="[container-type:size] flex size-full items-center justify-center">
