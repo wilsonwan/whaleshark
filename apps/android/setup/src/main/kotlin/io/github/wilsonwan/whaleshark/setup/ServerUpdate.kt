@@ -141,7 +141,9 @@ class ServerUpdate(
                         UpdateStage.Updating(true)
                     else -> UpdateStage.Updating(true, UpdateStage.Phase.PREPARING)
                 }
-            state is MachineState.Connected && !older -> UpdateStage.None
+            state is MachineState.Connected &&
+                !older &&
+                update?.state != RunningUpdate.State.WAIT -> UpdateStage.None
             update != null ->
                 when (update.state) {
                     RunningUpdate.State.DOWNLOAD ->
@@ -272,6 +274,9 @@ class ServerUpdate(
             if (!attempt.state.tooOld()) machine.expectStart()
             return away
         }
+        val waiting = seen.update
+        if (waiting?.state == RunningUpdate.State.WAIT && !waiting.byPerson)
+            quiet.value = if (machine.serverIdle()) attempt to waiting.id else null
         if (running >= carried) {
             failure.value = null
             return soon.takeIf { seen.update != null }
@@ -290,11 +295,7 @@ class ServerUpdate(
                 begun !== attempt &&
                 sameChannel(running, carried) &&
                 facts?.mayUpdateByItself(carried) != false
-        if (update != null && !(mayBegin && update.mayGiveWayTo(carried))) {
-            if (update.state == RunningUpdate.State.WAIT && !update.byPerson)
-                quiet.value = if (machine.serverIdle()) attempt to update.id else null
-            return soon
-        }
+        if (update != null && !(mayBegin && update.mayGiveWayTo(carried))) return soon
         if (mayBegin) {
             begun = attempt
             setup.handOver(person = false, now = false)

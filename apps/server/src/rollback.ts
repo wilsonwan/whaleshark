@@ -31,7 +31,7 @@ import { ExitError, exitCode, isSystemError } from "./exit.ts";
 import { acquireLock } from "./lock.ts";
 import { defaultDataDir } from "./paths.ts";
 import { removeIndex, searchFileName } from "./search/index-file.ts";
-import { writeResult } from "./self-update/job.ts";
+import { updatePending, writeResult } from "./self-update/job.ts";
 import { programDir, ServiceManager, unitPath, type ServiceContext } from "./service.ts";
 import { unitName } from "./unit.ts";
 
@@ -274,6 +274,10 @@ async function apply(
   options: RollbackOptions,
   hooks: RollbackHooks,
 ): Promise<number> {
+  if (options.to === undefined && updatePending(context)) {
+    context.err("Cancel the update before rolling back.");
+    return exitCode.failed;
+  }
   let manager: ServiceManager | undefined;
   if (isThere(unitPath(context))) {
     manager = new ServiceManager(context);

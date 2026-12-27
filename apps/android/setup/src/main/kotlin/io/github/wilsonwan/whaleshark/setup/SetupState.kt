@@ -78,7 +78,7 @@ sealed interface SetupState {
             get() = canUpdate && !needsConfirmation
 
         val canRollback
-            get() = attempt?.state is MachineState.Connected
+            get() = attempt?.state is MachineState.Connected && facts.update == null
 
         /** True when an install takes the place of a Whaleshark server that is set up there. */
         val replaces

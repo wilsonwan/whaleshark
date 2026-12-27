@@ -184,9 +184,11 @@ export function parseProbe({ output, code }: Result): Facts {
   };
 }
 
-/** False for a version that failed there, that a person went back from, or that was cancelled. */
+/** Cancelling an update also holds back older versions carried by other apps. */
 export function mayUpdateByItself({ result }: Pick<Facts, "result">, carried: string) {
-  return !result || result.outcome === "done" || compare(result.version, carried) !== 0;
+  if (!result || result.outcome === "done") return true;
+  const order = compare(carried, result.version);
+  return result.outcome === "cancelled" ? order > 0 : order !== 0;
 }
 
 export function cpu(arch: string): BundleArch | undefined {

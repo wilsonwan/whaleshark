@@ -427,6 +427,8 @@ class ServerUpdateTest : SetupFixture() {
 
     @Test fun aVersionAPersonLeftWaitsForAPress() = neverByItself(result = "undone 1.2.3 ")
 
+    @Test fun anOlderAppRespectsANewerCancellation() = neverByItself(result = "cancelled 2.0.0 ")
+
     @Test fun aCancelledVersionWaitsForAPress() = neverByItself(result = "cancelled 1.2.3 ")
 
     @Test
@@ -436,6 +438,20 @@ class ServerUpdateTest : SetupFixture() {
         open()
         assertTrue(stage<UpdateStage.Waiting>().automatic)
         assertEquals(listOf("handOver itself no none"), handed())
+    }
+
+    @Test
+    fun aCurrentAppCanCancelANewerWaitingUpdate() = loopback {
+        computer("1.2.3", allowed = true)
+        scripts.told("$OTHER itself wait 2.0.0")
+        open()
+        assertTrue(setup.probe() is Outcome.Checked)
+        val waiting = stage<UpdateStage.Waiting> { it.automatic && !it.busy }
+        assertEquals(OTHER, waiting.updateId)
+        update.cancel(waiting.updateId)
+        assertTrue("cancel" in scripts.calls)
+        stage<UpdateStage.None>()
+        assertTrue(handed().isEmpty())
     }
 
     @Test

@@ -107,6 +107,11 @@ newer server. **Update all**, above the computers, does every one at once.
   open** must it stay open.
 - If the new server does not start, the computer goes back to the one it had.
 
+To **Roll back** to an earlier server, cancel any waiting update first. The apps wait for a
+release newer than the one you cancelled before updating by themselves. You can still press
+**Update**. If a folder is downloading or other work is running, wait for it to finish, then
+press **Roll back** again.
+
 ## 4. When the computer is ready
 
 One page then says that the computer is ready, and what you can do next. You need not choose anything.

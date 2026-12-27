@@ -190,7 +190,22 @@ export const lingerScript = common + `exec loginctl --no-ask-password enable-lin
 export const rollbackScript = (preview: boolean) =>
   common +
   `cd "$program/current" || exit 4
-exec ./node lib/main.js rollback ${preview ? "--dry-run " : ""}--json`;
+` +
+  (preview
+    ? "exec ./node lib/main.js rollback --dry-run --json"
+    : `result=$program/.update-result
+from=$(readlink "$program/current")
+if ! read -r outcome version rest 2>/dev/null < "$result" || [ "$outcome" != cancelled ] ||
+   ! printf '%s\\n' "\${from%%+*}" "\${version%%+*}" | sed 's/-/~/' | sort -VCu; then
+  exec ./node lib/main.js rollback --json
+fi
+./node lib/main.js rollback --json
+code=$?
+if read -r outcome left rest 2>/dev/null < "$result" && [ "$outcome" = undone ] && [ "$left" = "$from" ]; then
+  saved=$(mktemp "$result.XXXXXXXX") || exit 1
+  printf 'cancelled %s\\n' "$version" > "$saved" && mv -fT "$saved" "$result" || { rm -f "$saved"; exit 1; }
+fi
+exit "$code"`);
 
 const folders = `safe() {
   [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = "$uid" ] || return 1
