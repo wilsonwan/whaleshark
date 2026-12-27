@@ -356,7 +356,7 @@ class BuildCardTest : ShellFixture() {
         line("Installing")
         val request = Intent("confirm")
         installs.answered(1, BuildAnswer.Confirm(request))
-        settle()
+        until { count("confirm-install") == 1 }
         line("Android asks you to confirm")
         assertTrue(shadowOf(compose.activity).nextStartedActivity == null)
         tap("confirm-install")
@@ -377,7 +377,7 @@ class BuildCardTest : ShellFixture() {
         enter()
         val gate = fake.hold("builds.read")
         tap("install-build")
-        until { count("cancel-install") == 1 }
+        until { fake.builds.read.isNotEmpty() && count("cancel-install") == 1 }
         fake.drop()
         gate.complete(Unit)
         until { words().startsWith("Goes on once") }
@@ -402,7 +402,7 @@ class BuildCardTest : ShellFixture() {
         enter()
         val gate = fake.hold("builds.read")
         tap("install-build")
-        until { count("cancel-install") == 1 }
+        until { fake.builds.read.isNotEmpty() && count("cancel-install") == 1 }
         line("Downloading, 0 of 1 MB")
         fake.drop()
         gate.complete(Unit)
@@ -417,7 +417,7 @@ class BuildCardTest : ShellFixture() {
         enter()
         val gate = fake.hold("builds.read")
         tap("install-build")
-        until { count("cancel-install") == 1 }
+        until { fake.builds.read.isNotEmpty() && count("cancel-install") == 1 }
         tap("cancel-install")
         gate.complete(Unit)
         until { words() == "Quick add" }
@@ -529,7 +529,7 @@ class BuildCardTest : ShellFixture() {
         assertEquals(null, installs.question())
         val request = Intent("confirm")
         installs.answered(1, BuildAnswer.Confirm(request))
-        settle()
+        until { count("confirm-install") == 1 }
         assertEquals(request, installs.question())
         assertEquals(null, installs.question())
     }
