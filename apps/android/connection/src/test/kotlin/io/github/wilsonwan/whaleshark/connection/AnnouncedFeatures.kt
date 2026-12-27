@@ -40,6 +40,7 @@ internal val announcedFeatures =
         "custom-acp",
         "archive-after-merge",
         "reset-id",
+        "cli-conversations",
         "guests",
         "guest-notices",
         "guest-loans",

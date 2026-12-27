@@ -839,6 +839,8 @@ class SessionExamplesTest {
             "pages.restore" ->
                 restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
             "sessions.worktree" -> worktreeFolder(session())
+            "sessions.cli" -> listCli()
+            "sessions.continueCli" -> continueCli(p.str("id"))
             "sessions.start" ->
                 if ("worktree" in p) null
                 else
@@ -1255,6 +1257,8 @@ class SessionExamplesTest {
                 "pages.list",
                 "pages.read",
                 "pages.restore",
+                "sessions.cli",
+                "sessions.continueCli",
                 "sessions.start",
                 "sessions.send",
                 "sessions.queue",
@@ -1375,6 +1379,7 @@ class SessionExamplesTest {
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
                     is AcpResult -> compareFields(raw, result)
+                    is CliListing -> compareFields(raw, result)
                     is PrivateFiles -> compareFields(raw["folder"], result)
                     is DeleteResult ->
                         assertEquals(raw["keptPath"]?.jsonPrimitive?.content, result.keptPath)
@@ -1602,7 +1607,8 @@ class SessionExamplesTest {
                                 when (name) {
                                     "projects.clone" -> "clone"
                                     "sessions.worktree" -> "sessionFolder"
-                                    "sessions.copy" -> "session"
+                                    "sessions.copy",
+                                    "sessions.continueCli" -> "session"
                                     "sessions.suggestName" -> "title"
                                     "devices.openBuild",
                                     "devices.start",
@@ -1860,6 +1866,8 @@ class SessionExamplesTest {
                 "sessions.queue",
                 "timeline.fetch",
                 "timeline.subscribe",
+                "sessions.cli",
+                "sessions.continueCli",
                 "sessions.start",
                 "attachments.upload",
                 "folders.list",

@@ -243,6 +243,9 @@ object SessionMethods {
     val recordExport = SessionMethod("record.export", ::readExportedRecord)
     val addFavorite = SessionMethod("favorites.add") { Unit }
     val removeFavorite = SessionMethod("favorites.remove") { Unit }
+    val cli = SessionMethod("sessions.cli", ::readCli)
+    val continueCli =
+        SessionMethod("sessions.continueCli") { it.text("session", Limits.MAX_ENTITY_ID_LENGTH) }
     val start =
         SessionMethod("sessions.start") {
             val session = it.fields("session")
@@ -484,6 +487,8 @@ object SessionMethods {
                 locateFiles,
                 setModel,
                 compact,
+                cli,
+                continueCli,
                 start,
                 upload,
                 send,

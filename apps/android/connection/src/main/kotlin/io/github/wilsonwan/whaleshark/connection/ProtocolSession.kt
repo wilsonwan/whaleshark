@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
+import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
@@ -217,6 +218,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CUSTOM_ACP,
         ARCHIVE_AFTER_MERGE,
         RESET_ID,
+        CLI_CONVERSATIONS,
         Guests.FEATURE,
         GUEST_NOTICES,
         Guests.LOANS,
