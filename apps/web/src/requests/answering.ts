@@ -1,5 +1,6 @@
 import { hideKeys } from "@whaleshark/protocol";
 import {
+  answerFiles,
   answerPlaces,
   savedAnswers,
   writeAnswer,
@@ -12,6 +13,7 @@ import {
   stopRecording,
 } from "../composer";
 import { newKey, ready, type Failure, type SessionSource } from "../sessions";
+import type { TimelineItem } from "../timeline";
 import type { Question, RequestSummary } from "./model";
 
 export interface AnswerState {
@@ -51,8 +53,20 @@ const untouched: AnswerState = {
 
 type Placed = Pick<RequestSummary, "id" | "seq">;
 
-function recover(answer: SavedAnswer, box: Draft, place: Answering["place"]) {
+type RequestItem = Extract<TimelineItem, { kind: "request" }>;
+
+function sentFiles(item?: RequestItem) {
+  return new Set(
+    item && "answers" in item
+      ? item.answers.flatMap((answer) => answer.attachments?.map((file) => file.id) ?? [])
+      : [],
+  );
+}
+
+function recover(answer: SavedAnswer, box: Draft, place: Answering["place"], sent = sentFiles()) {
   if (!writeAnswer(place, answer)) return;
+  const files = answer.files?.flat().filter(({ file }) => !sent.has(file.id)) ?? [];
+  if (files.length) box.update({ chips: [...box.read().chips, ...files] });
   const words = answer.fields.filter((text) => text.trim()).join("\n");
   const reason = answer.questions === null ? closedApprovalText : closedText;
   if (words) keepWords(box, words, { note: `${reason} ${keptText}` });
@@ -72,6 +86,8 @@ export class Answering {
   #ended = false;
   #restored = false;
   #stored: string | undefined;
+  #knownFiles = new Set<string>();
+  #sent = sentFiles();
   #project: string | undefined;
   #questions: string | null = null;
   readonly request: Placed;
@@ -108,6 +124,10 @@ export class Answering {
     return waiting.filter(({ request }) => !taken.has(request));
   }
 
+  get hasAnswerFiles() {
+    return this.#knownFiles.size > 0 || !!this.#current()?.files?.some((row) => row.length);
+  }
+
   get hasUnsentWriting() {
     return (
       !this.#state.wordsTaken &&
@@ -127,8 +147,12 @@ export class Answering {
   update(change: Partial<AnswerState>) {
     this.#touched();
     this.#state = { ...this.#state, ...change };
-    if (change.sending && this.#stored !== undefined)
-      writeAnswer(this.place, { ...this.request, version: this.#stored });
+    if (
+      change.sending &&
+      this.#stored !== undefined &&
+      writeAnswer(this.place, { ...this.request, version: this.#stored })
+    )
+      this.#stored = undefined;
     if (change.sending === null && !change.wordsTaken && !this.#current()) this.#save();
     for (const listener of this.#listeners) listener();
     if (this.#closed && this.#state.sending === null) this.#end();
@@ -144,8 +168,11 @@ export class Answering {
         saved.fields.length === fields.length &&
         saved.chosen.every((row, i) => row.every((index) => !!questions[i]?.options[index]))
       ) {
-        saved.fields.forEach((text, i) => fields[i]!.update({ text }));
+        saved.fields.forEach((text, i) =>
+          fields[i]!.update({ text, chips: saved.files?.[i] ?? [] }),
+        );
         this.#stored = saved.version;
+        this.#knownFiles = new Set(saved.files?.flat().map(({ file }) => file.id));
         this.update({ chosen: saved.chosen });
       } else {
         const box = this.#messageBox();
@@ -162,12 +189,34 @@ export class Answering {
   }
 
   #save() {
-    const { chosen, sending, wordsTaken } = this.#state;
+    const { sending, wordsTaken } = this.#state;
     if (!this.#restored || this.#ended || sending || wordsTaken || this.#about.size > 1) return;
     const fields = this.#fields.length
       ? this.#fields.map((field) => field.read().text)
       : [this.#instead?.read().text ?? ""];
-    if (!fields.some(Boolean) && !chosen.some((row) => row.length)) {
+    const current = this.#fields.length ? this.#current() : undefined;
+    if (current?.version !== this.#stored && (!current || current.questions === this.#questions)) {
+      this.#restored = false;
+      this.#fields.forEach((field, i) => {
+        const { chips } = field.read();
+        const latest = current?.files?.[i] ?? [];
+        const added = latest.filter(({ file }) => !this.#knownFiles.has(file.id));
+        const kept = chips.filter(
+          ({ file }) =>
+            !("id" in file && typeof file.id === "string" && this.#knownFiles.has(file.id)) ||
+            latest.some((row) => row.file.id === file.id),
+        );
+        if (kept.length && !fields[i] && current?.fields[i]) fields[i] = current.fields[i];
+        if (added.length || kept.length !== chips.length)
+          field.update({ chips: [...kept, ...added] });
+      });
+      this.#restored = true;
+    }
+    const { chosen } = this.#state;
+    const files = this.#fields.map((field) => answerFiles(field.read().chips));
+    this.#knownFiles = new Set(files.flat().map(({ file }) => file.id));
+    const hasFiles = files.some((row) => row.length);
+    if (!hasFiles && !fields.some(Boolean) && !chosen.some((row) => row.length)) {
       if (this.#stored !== undefined)
         writeAnswer(this.place, { ...this.request, version: this.#stored });
       this.#stored = undefined;
@@ -182,6 +231,7 @@ export class Answering {
       questions: this.#questions,
       chosen,
       fields: fields.map(hideKeys),
+      ...(hasFiles && { files }),
     });
     this.#stored = written ? version : undefined;
   }
@@ -217,8 +267,15 @@ export class Answering {
   choose(question: Question, index: number, options: readonly number[]) {
     const field = this.#fields[index]!;
     if (!question.multiple) {
-      for (const chip of field.read().chips) field.remove(chip);
+      const visible = field.read().chips;
       field.update({ text: "", failure: null });
+      for (const chip of visible) field.remove(chip);
+      const unseen = field.read().chips;
+      if (unseen.length) {
+        const box = this.#messageBox();
+        if (box) box.update({ chips: [...box.read().chips, ...unseen] });
+        field.update({ chips: [] });
+      }
     }
     this.#choose(index, options);
   }
@@ -236,7 +293,8 @@ export class Answering {
    * Ends what is still dictated once no answer is on its way. Written words that no answer took go
    * into the message box, and those still being dictated can be copied.
    */
-  close() {
+  close(item?: RequestItem) {
+    this.#sent = sentFiles(item);
     this.#closed = true;
     if (this.#state.sending === null) this.#end();
   }
@@ -248,7 +306,7 @@ export class Answering {
     const superseded = current?.version !== this.#stored;
     if (current) {
       const box = this.#messageBox();
-      if (superseded && box) recover(current, box, this.place);
+      if (superseded && box) recover(current, box, this.place, this.#sent);
       else writeAnswer(this.place, current);
     }
     const end = (fields: readonly Draft[], reason: string) => {
@@ -266,7 +324,7 @@ export class Answering {
         .filter((text) => text.trim());
       const box = this.#messageBox();
       if (!box) return;
-      for (const field of fields) field.moveFilesTo(box);
+      for (const field of fields) field.moveFilesTo(box, this.#sent);
       if (!superseded && written.length)
         keepWords(box, written.join("\n"), { note: `${reason} ${keptText}` });
     };
@@ -282,21 +340,20 @@ export function recoverAnswers(
   place: string,
   session: string,
   oldest: Placed | null,
-  requests: readonly { request: string; seq: number; outcome: string }[],
+  requests: readonly RequestItem[],
 ) {
   const machine = machineOf(source.getConnection());
   const location = { machine, session };
   for (const answer of savedAnswers(location)) {
     if ([...(kept.get(source)?.get(place) ?? [])].some((entry) => entry.isAbout(answer))) continue;
+    const item = requests.find((row) => row.request === answer.id && row.seq === answer.seq);
     if (
       oldest &&
       (oldest.seq < answer.seq || (oldest.seq === answer.seq && oldest.id === answer.id)) &&
-      !requests.some(
-        (row) => row.request === answer.id && row.seq === answer.seq && row.outcome !== "open",
-      )
+      (!item || item.outcome === "open")
     )
       continue;
-    recover(answer, draftFor(session, machine), location);
+    recover(answer, draftFor(session, machine), location, sentFiles(item));
   }
 }
 
@@ -369,35 +426,37 @@ export function answeringOf(
       }
       const state = source.getState();
       if (!state) return;
-      const current = state.sessions.find((entry) => entry.id === session)?.request;
+      const entry = state.sessions.find((entry) => entry.id === session);
+      const current = entry?.request;
       if (current && (answering.isAbout(current) || current.seq < request.seq)) return;
+      if (entry && answering.hasAnswerFiles) return;
       finish();
     }
-    function finish() {
+    function finish(item?: RequestItem) {
       group.delete(answering);
       for (const stop of stops) stop();
       if (!group.size) bySession.delete(place);
-      answering.close();
+      answering.close(item);
     }
     const oldest = source.getState()?.sessions.find((entry) => entry.id === session)?.request;
-    if (oldest && oldest.seq < request.seq)
+    if (oldest && (oldest.kind === "question" || oldest.seq < request.seq)) {
+      const closed = (item: TimelineItem): item is RequestItem =>
+        item.kind === "request" &&
+        item.request === request.id &&
+        item.seq === request.seq &&
+        item.outcome !== "open";
       stops.push(
         source.subscribeTimeline(session, {
           item(item) {
-            if (item.kind === "request" && item.request === request.id && item.outcome !== "open")
-              finish();
+            if (closed(item)) finish(item);
           },
           reload(page) {
-            if (
-              page.items.some(
-                (item) =>
-                  item.kind === "request" && item.request === request.id && item.outcome !== "open",
-              )
-            )
-              finish();
+            const item = page.items.find(closed);
+            if (item) finish(item);
           },
         }),
       );
+    }
   });
   return answering;
 }

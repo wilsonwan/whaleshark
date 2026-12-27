@@ -1,12 +1,17 @@
-import { unsentAnswerCount } from "./answering";
+import { Answering, unsentAnswerCount } from "./answering";
 import { writeSavedSetting } from "../saved-settings";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
-import { draftFor } from "../composer";
+import { Draft, draftFor } from "../composer";
 import type { FileChange } from "../diff";
 import { failed, type ConnectionStatus, type Outcome, type Session } from "../sessions";
-import { answerAttachmentsFeature, errorCode, sayInsteadFeature } from "@whaleshark/protocol";
+import {
+  answerAttachmentsFeature,
+  errorCode,
+  pendingAttachmentKeepMs,
+  sayInsteadFeature,
+} from "@whaleshark/protocol";
 import {
   createMockDictationSource,
   createMockSource,
@@ -41,7 +46,7 @@ const asking = (request: Request, id = "a", at = T0 - minute) => {
   return entry;
 };
 
-function start(sessions: Session[]) {
+function start(sessions: Session[], connection?: ConnectionStatus) {
   const timelines = Object.fromEntries(
     sessions.flatMap((entry) => {
       const request = requests.get(entry);
@@ -49,6 +54,7 @@ function start(sessions: Session[]) {
     }),
   );
   const source = createMockSource({ projects: [project("p1")], sessions, timelines }, quietAgent);
+  if (connection) vi.spyOn(source, "getConnection").mockReturnValue(connection);
   return { ...renderApp({ source }), source };
 }
 
@@ -454,15 +460,19 @@ describe("a question", () => {
   );
 
   function withFiles(request: Request = questionRequest()) {
-    const { source, user } = start([asking(request)]);
     const status = {
       source: "server",
       machine: "cellar",
       live: true,
       tooOld: false,
-      state: { state: "connected", machine: "cellar", features: [answerAttachmentsFeature] },
+      state: {
+        state: "connected",
+        connection: 1,
+        machine: "cellar",
+        features: [answerAttachmentsFeature],
+      },
     } as unknown as ConnectionStatus;
-    vi.spyOn(source, "getConnection").mockReturnValue(status);
+    const { source, user } = start([asking(request)], status);
     const attachment = {
       name: "plan.txt",
       id: "plan",
@@ -549,34 +559,225 @@ describe("a question", () => {
   });
 
   test.each(["picker", "paste", "drop"])(
-    "a file from %s answers one question and stays for a retry",
+    "a file from %s stays with its answer after reopening and retrying",
     async (method) => {
       const { source, user, attachment, file } = withFiles();
-      const answer = vi.spyOn(source, "answer").mockResolvedValue(failed("Try again"));
+      const written = method === "picker" ? "Here" : null;
       vi.spyOn(source, "upload").mockResolvedValue({ ok: true, value: attachment });
       await open();
-      const region = within(card("Sample agent has 2 questions"));
-      const input = await region.findByLabelText("Choose files or images");
-      const field = region.getByRole("textbox", { name: "Your answer" });
+      const before = within(card("Sample agent has 2 questions"));
+      const input = await before.findByLabelText("Choose files or images");
+      const field = before.getByRole("textbox", { name: "Your answer" });
+      if (written) await user.type(field, written);
       const files = [file];
       if (method === "picker") fireEvent.change(input, { target: { files } });
       else if (method === "paste") fireEvent.paste(field, { clipboardData: { files } });
       else fireEvent.drop(field, { dataTransfer: { files } });
-      await region.findByText("plan.txt");
-      await user.click(region.getByRole("checkbox", { name: /Tests/ }));
-      await user.click(region.getByRole("button", { name: "Send answers" }));
+      await before.findByLabelText(/plan.txt, .*ready/);
+
+      cleanup();
+      const reopened = withFiles();
+      const answer = vi.spyOn(reopened.source, "answer").mockResolvedValue(failed("Try again"));
+      await open();
+      const region = within(card("Sample agent has 2 questions"));
+      await region.findByLabelText("Choose files or images");
+      expect(region.getByText("plan.txt")).toBeTruthy();
+      await reopened.user.click(region.getByRole("checkbox", { name: /Tests/ }));
+      await reopened.user.click(region.getByRole("button", { name: "Send answers" }));
       expect(answer).toHaveBeenCalledWith("a", "r1", {
         kind: "question",
+        answers: [
+          { chosen: [], written, attachments: [attachment] },
+          { chosen: ["Tests"], written: null },
+        ],
+      });
+      expect(region.getByText("plan.txt")).toBeTruthy();
+      await reopened.user.click(region.getByRole("button", { name: /Remove plan.txt/ }));
+      expect(region.queryByText("plan.txt")).toBeNull();
+    },
+  );
+
+  function answerWindow() {
+    const { id, questions } = questionRequest();
+    const box = new Draft();
+    const answer = new Answering(
+      "cellar",
+      "a",
+      { id, seq: 1 },
+      "p1",
+      () => box,
+      () => {},
+    );
+    const field = answer.fieldsFor(questions)[0]!;
+    answer.restore(questions, false);
+    const file = { name: "plan.txt", id: "plan", kind: "file" as const, size: 1, mediaType: null };
+    const upload = () => field.update({ chips: [{ state: "ready", file, since: Date.now() }] });
+    return { answer, field, box, upload };
+  }
+
+  test("clearing a stale window keeps newer writing and the uploaded file", () => {
+    const first = answerWindow();
+    first.field.update({ text: "First" });
+    first.upload();
+    answerWindow().field.update({ text: "Newer" });
+    first.field.update({ text: "" });
+    expect(answerWindow().field.read()).toMatchObject({
+      text: "Newer",
+      chips: [{ state: "ready", file: { id: "plan" } }],
+    });
+  });
+
+  test("typing in a stale window keeps a removed file out of the answer", () => {
+    const first = answerWindow();
+    first.upload();
+    const other = answerWindow();
+    other.field.remove(other.field.read().chips[0]!);
+    first.field.update({ text: "Here" });
+    expect(answerWindow().field.read()).toMatchObject({ text: "Here", chips: [] });
+  });
+
+  test("a radio choice in a stale window moves the unseen file to the message box", () => {
+    const first = answerWindow();
+    answerWindow().upload();
+    first.answer.choose(questionRequest().questions[0]!, 0, [0]);
+    expect(first.field.read().chips).toEqual([]);
+    expect(first.answer.read().chosen[0]).toEqual([0]);
+    expect(first.box.read().chips).toMatchObject([{ state: "ready", file: { id: "plan" } }]);
+  });
+
+  test("two windows recover the same upload only once when the question closes", async () => {
+    const { source, attachment, file } = withFiles();
+    vi.spyOn(source, "upload").mockResolvedValue({ ok: true, value: attachment });
+    await open();
+    fireEvent.drop(screen.getByRole("textbox", { name: "Your answer" }), {
+      dataTransfer: { files: [file] },
+    });
+    await screen.findByLabelText(/plan.txt, .*ready/);
+    cleanup();
+    const other = withFiles();
+    await open();
+    expect(screen.getByLabelText(/plan.txt, .*ready/)).toBeTruthy();
+    await other.user.type(screen.getByRole("textbox", { name: "Your answer" }), "Here");
+    const { id, ...details } = questionRequest();
+    act(() => {
+      source.write("a", {
+        id,
+        kind: "request",
+        request: id,
+        details,
+        time: T0,
+        outcome: "cancelled",
+      });
+    });
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    const box = draftFor("a", "cellar").read();
+    expect(box.text).toBe("Here");
+    expect(box.chips).toMatchObject([{ state: "ready", file: attachment }]);
+  });
+
+  test("a file sent by another window stays out of the message box", async () => {
+    const { source, attachment, file } = withFiles();
+    const local = { ...attachment, name: "notes.txt", id: "notes" };
+    const upload = deferred<Outcome<typeof attachment>>();
+    vi.spyOn(source, "upload")
+      .mockResolvedValueOnce({ ok: true, value: attachment })
+      .mockReturnValueOnce(upload.promise);
+    await open();
+    fireEvent.drop(screen.getByRole("textbox", { name: "Your answer" }), {
+      dataTransfer: { files: [file, file] },
+    });
+    await screen.findByLabelText(/plan.txt, .*ready/);
+    cleanup();
+    const other = withFiles();
+    const send = vi.spyOn(other.source, "answer").mockResolvedValue(done());
+    await open();
+    await other.user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+    await act(async () => upload.resolve({ ok: true, value: local }));
+    await other.user.click(screen.getByRole("button", { name: "Send answers" }));
+    expect(send).toHaveBeenCalledOnce();
+    const { id, ...details } = questionRequest();
+    act(() => source.put({ sessions: [session("a", { state: "working" })] }));
+    act(() => {
+      source.write("a", {
+        id,
+        kind: "request",
+        request: id,
+        details,
+        time: T0,
+        outcome: "answered",
         answers: [
           { chosen: [], written: null, attachments: [attachment] },
           { chosen: ["Tests"], written: null },
         ],
       });
-      expect(region.getByText("plan.txt")).toBeTruthy();
-      await user.click(region.getByRole("button", { name: /Remove plan.txt/ }));
-      expect(region.queryByText("plan.txt")).toBeNull();
-    },
-  );
+    });
+    expect(draftFor("a", "cellar").read().chips).toMatchObject([{ state: "ready", file: local }]);
+  });
+
+  test("editing in another window keeps an upload it has never seen", async () => {
+    const { source, attachment, file } = withFiles();
+    const upload = deferred<Outcome<typeof attachment>>();
+    const started = vi.spyOn(source, "upload").mockReturnValue(upload.promise);
+    await open();
+    fireEvent.drop(screen.getByRole("textbox", { name: "Your answer" }), {
+      dataTransfer: { files: [file] },
+    });
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    cleanup();
+    const other = withFiles();
+    await open();
+    await act(async () => upload.resolve({ ok: true, value: attachment }));
+    await other.user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+    cleanup();
+    withFiles();
+    await open();
+    expect(screen.getByLabelText(/plan.txt, .*ready/)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /Tests/ }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  });
+
+  test("a failed upload leaves no placeholder when the answer reopens", async () => {
+    const { source, user, file, attachment } = withFiles();
+    vi.spyOn(source, "upload")
+      .mockResolvedValueOnce(failed("Upload failed"))
+      .mockResolvedValueOnce({ ok: true, value: { ...attachment, name: "notes.txt" } });
+    await open();
+    const field = screen.getByRole("textbox", { name: "Your answer" });
+    await user.type(field, "Here");
+    fireEvent.drop(field, { dataTransfer: { files: [file, file] } });
+    await screen.findByLabelText(/plan.txt, .*failed/);
+    await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+    cleanup();
+    withFiles();
+    await open();
+    expect(screen.getByLabelText(/notes.txt, .*ready/)).toBeTruthy();
+    expect(screen.queryByText("plan.txt")).toBeNull();
+    expect(screen.queryByLabelText("Upload failed")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Send answers" }).getAttribute("aria-disabled"),
+    ).not.toBe("true");
+  });
+
+  test("an expired upload must be removed before sending the restored text", async () => {
+    const { source, user, attachment, file } = withFiles();
+    vi.spyOn(source, "upload").mockResolvedValue({ ok: true, value: attachment });
+    await open();
+    const field = screen.getByRole("textbox", { name: "Your answer" });
+    await user.type(field, "Here");
+    fireEvent.drop(field, { dataTransfer: { files: [file] } });
+    await screen.findByLabelText(/plan.txt, .*ready/);
+    await user.click(screen.getByRole("checkbox", { name: /Tests/ }));
+    cleanup();
+    vi.setSystemTime(Date.now() + pendingAttachmentKeepMs);
+    const reopened = withFiles();
+    await open();
+    expect(screen.getByText(/Remove this attachment and add it again/)).toBeTruthy();
+    const send = screen.getByRole("button", { name: "Send answers" });
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    await reopened.user.click(screen.getByRole("button", { name: /Remove plan.txt/ }));
+    expect(send.getAttribute("aria-disabled")).not.toBe("true");
+  });
 
   test("exactly two choices include a written answer", async () => {
     const question = {

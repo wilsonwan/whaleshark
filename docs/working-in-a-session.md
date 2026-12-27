@@ -214,9 +214,10 @@ conversation. Press its title to fold it. When you scroll away from it, a button
 takes you back.
 
 On the web and desktop, you can finish answering on the same device after you reopen the app.
-It keeps your answers to questions and what you wrote in **What to do instead** for a single
-request. Instructions for a group of files, approval settings and file ticks start over. If the
-questions change or the request ends elsewhere, look for your writing in the message box.
+It keeps completed uploads with each answer. If a file expires, remove it and attach it again.
+It also keeps what you wrote in **What to do instead** for a single request. Instructions for a group
+of files, approval settings and file ticks start over. If the questions change or the request ends
+elsewhere, look for your writing and files in the message box.
 Secrets are never saved.
 
 After your answer you see how many other sessions need you, for example **2 more need you · Next**,

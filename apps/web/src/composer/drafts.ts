@@ -863,14 +863,14 @@ export class Draft {
     this.update({ chips: this.#state.chips.filter((other) => other !== chip) });
   }
 
-  moveFilesTo(box: Draft) {
+  moveFilesTo(box: Draft, sent: ReadonlySet<string>) {
     const chips = this.#state.chips.filter(
-      ({ state }) => state === "ready" || state === "uploading",
+      (chip) => (chip.state === "ready" && !sent.has(chip.file.id)) || chip.state === "uploading",
     );
     if (!chips.length) return;
     this.#uploadsTo = box;
     this.update({ chips: this.#state.chips.filter((chip) => !chips.includes(chip)) });
-    box.update({ chips: [...box.read().chips, ...chips] });
+    box.update({ chips: bothChips(box.read().chips, chips) });
   }
 
   finish(chip: Chip, result: Exclude<Chip, { state: "uploading" }>) {
