@@ -156,6 +156,19 @@ describe("a build", () => {
     await expect.poll(() => row(pixel.id)?.build?.problem).toBe("The device did not answer.");
   });
 
+  test("reports a failed start when the emulator was already starting", async () => {
+    const { devices, opens, build, emulators, reaches, row } = await setup();
+    const { device } = await devices.starts.start(tablet.id);
+    await opens.open(build, device);
+    await reaches(device, "starting");
+    emulators.end(device);
+    await reaches(tablet.id, "failed");
+    expect(row(tablet.id)?.build).toMatchObject({
+      id: build.id,
+      problem: "The device did not start.",
+    });
+  });
+
   test("fails on the emulator that did not start, or that takes too long", async () => {
     const { opens, build, reaches, emulators, clock } = await setup();
     const first = await opens.open(build);
