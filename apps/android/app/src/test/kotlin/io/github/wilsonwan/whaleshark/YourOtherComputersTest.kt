@@ -572,11 +572,15 @@ class YourOtherComputersTest : ShellFixture() {
         val id = shell.machines.value!!.single { it.name == "Kiln" }.entry.id
         app.added.remove(id)
         assertFalse(app.added.holds(id))
-        app.scope.launch { shell.takeIn(kiln, pins) }
+        val extra = Address("kiln.local", 22)
+        app.scope.launch { shell.takeIn(kiln, pins + (extra to app.offered)) }
         compose.waitUntil(10000) {
             flush()
             app.added.holds(id)
         }
+        val entry = shell.machines.value!!.single { it.entry.id == id }.entry
+        assertEquals(listOf(kilnAddress, extra), entry.addresses)
+        assertEquals(app.offered, shell.pins(entry)[extra])
         assertEquals(listOf("Kiln", "Lathe"), saved())
     }
 
