@@ -454,9 +454,12 @@ export function createConversation(options: ConversationOptions) {
       else if (!current && state.phase !== "writing") set({ phase: restingPhase() });
     },
     /** A request of the session's agent opened. Only the request read last can be answered aloud. */
-    requestOpened(request: Request) {
+    requestOpened(request: Request | { id: string; kind: "unavailable" }) {
       if (state.ended) return;
-      const spoken = spokenRequest(request);
+      const spoken =
+        request.kind === "unavailable"
+          ? { text: onScreenLine, answer: null }
+          : spokenRequest(request);
       if (!interrupted) {
         interrupted = {
           request: request.id,
