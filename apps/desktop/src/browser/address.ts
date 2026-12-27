@@ -18,7 +18,6 @@ export function address(text: string, typed = false) {
   if (!validPort(port)) return;
   const url = URL.parse(text);
   if (!url || url.hostname !== match[2]!.toLowerCase() || url.username || url.password) return;
-  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   if (bounded(url.href)) return url;
 }
 

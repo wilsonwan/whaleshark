@@ -472,6 +472,9 @@ or a file name to go to the line shown in **Files**. On the desktop and phone, p
 computer, such as `http://localhost:3000`, open in the session’s **Browser** and other pages open in
 your own browser.
 
+On the same Linux computer, **Browser** tries IPv4 when you open `localhost` or enter a port number.
+If the connection is refused, it tries IPv6. To choose one, use `127.0.0.1` or `[::1]`.
+
 ## Ask about lines of a terminal
 
 On the desktop, select lines in the terminal and press **Ask about this**. They wait in the message
