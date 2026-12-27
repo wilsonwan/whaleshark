@@ -143,6 +143,7 @@ internal fun ShellScreen(shell: Shell) {
     var pages by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var subject by rememberSaveable { mutableStateOf<String?>(null) }
     var only by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedFolder by rememberSaveable { mutableStateOf<ProjectFilter?>(null) }
     var composing by rememberSaveable { mutableStateOf(false) }
     var composingOn by rememberSaveable { mutableStateOf<String?>(null) }
     var refusal by rememberSaveable { mutableStateOf<Refusal?>(null) }
@@ -639,6 +640,15 @@ internal fun ShellScreen(shell: Shell) {
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
+                    val connection = only?.takeIf { id -> sources.any { it.id == id } }
+                    val folder =
+                        selectedFolder?.resolve(sources.filter { only == null || it.id == only })
+                    val homeFilter = HomeFilter(connection, folder)
+                    SideEffect {
+                        selectedFolder = folder
+                        for (choice in all) choice.project.value =
+                            folder?.places?.get(choice.entry.id)
+                    }
                     MovedDrafts(sources)
                     if (opened != null && sessions != null && bare() && pending == null)
                         key(sessions.machineId, opened) {
@@ -847,24 +857,11 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                             }
                         else {
-                            val filter =
-                                HomeFilter(
-                                    only?.takeIf { id -> all.any { it.entry.id == id } },
-                                    all.mapNotNull { choice ->
-                                            key(choice.entry.id) {
-                                                choice.project.collectAsState().value?.let {
-                                                    choice.entry.id to it
-                                                }
-                                            }
-                                        }
-                                        .ifEmpty { null }
-                                        ?.let { ProjectFilter(it.toMap()) },
-                                )
                             fun find(id: String) = all.find { it.entry.id == id }
                             HomePane(
                                 homeFrame,
                                 sources,
-                                filter,
+                                homeFilter,
                                 homeView,
                                 opened?.let { "$selected/$it" },
                                 HomeActions(
@@ -879,8 +876,7 @@ internal fun ShellScreen(shell: Shell) {
                                     menu = sessionsMenu,
                                     filter = { next ->
                                         only = next.connection
-                                        for (choice in all) choice.project.value =
-                                            next.project?.places?.get(choice.entry.id)
+                                        selectedFolder = next.project
                                     },
                                     addProject = { show("projects", connection = it) },
                                     openConnection = { show("connection", connection = it) },

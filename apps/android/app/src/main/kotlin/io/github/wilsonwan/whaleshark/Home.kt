@@ -33,11 +33,20 @@ import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.pageTitle
+import java.io.Serializable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** One project, by its id on each connection that has it. */
-internal data class ProjectFilter(val places: Map<String, String>)
+internal data class ProjectFilter(
+    val id: String,
+    val name: String,
+    val places: Map<String, String>,
+) : Serializable {
+    constructor(
+        project: JoinedProject
+    ) : this(project.id, project.name, project.places.associate { it.machine to it.project.id })
+}
 
 internal data class HomeFilter(
     val connection: String? = null,
@@ -447,7 +456,7 @@ private fun FilterChips(
             ) {
                 change(filter.copy(connection = null, project = null))
             }
-        val project = filter.project?.name(sources)
+        val project = filter.project?.name
         if (project != null)
             Chip(
                 project,
@@ -462,9 +471,6 @@ private fun FilterChips(
     }
 }
 
-private fun ProjectFilter.name(sources: List<HomeSource>) =
-    sources.find { it.id in places }?.let { it.directory.projectList(places[it.id]).chosen.name }
-
 @Composable
 private fun HomeEmpty(
     sources: List<HomeSource>,
@@ -473,7 +479,7 @@ private fun HomeEmpty(
     actions: HomeActions,
 ) {
     val known = sources.filter { it.directory.cursor != null }
-    val project = filter.project?.name(sources)
+    val project = filter.project?.name
     val withoutProjects =
         known.size == sources.size && known.all { it.directory.projects().isEmpty() }
     Column(
