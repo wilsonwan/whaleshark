@@ -293,14 +293,19 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     tree,
     chips,
   );
-  const [retry, setRetry] = useState<{
-    seat: Seat;
-    retryInputs: readonly unknown[];
-  } | null>(null);
-  if (retry && retryInputs.some((value, index) => value !== retry.retryInputs[index]))
-    setRetry(null);
   const automatic = useAutomatic(source, state, project, retryInputs);
   const isAutomatic = !!automatic && !named && !automation && !from && !inputs.read().issue;
+  const [retry, setRetry] = useState<{
+    seat: Seat;
+    isAutomatic: boolean;
+    retryInputs: readonly unknown[];
+  } | null>(null);
+  if (
+    retry &&
+    (retry.isAutomatic !== isAutomatic ||
+      retryInputs.some((value, index) => value !== retry.retryInputs[index]))
+  )
+    setRetry(null);
   const isSeeking = !!automatic?.isSeeking;
   const stopWaiting = automatic?.stop;
   useLayoutEffect(() => {
@@ -387,6 +392,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         worktree.base.fetch !== false
       ) {
         setRetry({
+          isAutomatic,
           seat: {
             source: seat.source,
             request: {
