@@ -361,10 +361,14 @@ export const methods = {
     params: z.object({}),
     result: z.object({
       missing: z.boolean(),
+      problems: z
+        .array(z.object({ name: z.string(), reason: z.enum(["signed-out", "unreadable"]) }))
+        .optional(),
       home: realPathSchema.optional(),
       conversations: z.array(
         z.object({
           id: z.string().uuid(),
+          key: z.string().optional(),
           agent: agentIdSchema,
           name: z.string(),
           folder: realPathSchema,

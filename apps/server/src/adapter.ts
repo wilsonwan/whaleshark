@@ -37,6 +37,7 @@ export interface AgentInstall {
 export type AdapterCapabilities = Omit<AgentCapabilities, "sideChat">;
 
 export interface CliOptions extends CheckOptions {
+  onReadError?: () => void;
   project?: { folder: string; trusted: boolean; ask: boolean };
 }
 

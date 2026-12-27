@@ -13,6 +13,10 @@ In the web or desktop app, choose the computer on **New session**, then press **
 command line**. You can also find it in the command palette. Search by title, tool or folder, or
 show only conversations in the selected folder.
 
+When you reopen the list, it shows the last results while it checks for changes. If the connection
+drops, the list refreshes when you reconnect and keeps your place. A note below the list names
+any tool that is signed out or whose conversations could not be read.
+
 Choose a conversation to open it in its original folder. Whaleshark adds the folder if needed.
 If the conversation is still open in a terminal, close it there first so both windows do not write
 to it.
