@@ -1,10 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.DictationDownload
 import io.github.wilsonwan.whaleshark.protocol.DictationModel
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.ListedAddress
+import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.ModelMeasures
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -13,6 +17,8 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNativeHardwareRenderer
 
 class SpeechModelsTest {
     private fun model(
@@ -96,6 +102,61 @@ class VoicePagesTest : ShellFixture() {
         shell.machines.value!!.single().sessions!!.microphone = microphone
         openSettings(page)
         flush()
+    }
+
+    @Config(
+        qualifiers = "w400dp-h900dp-notnight-mdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    @Test
+    fun missingComputer() = runTest {
+        open("dictation")
+        app.voice.chooseModel()
+        val kiln = "22222222-2222-4222-8222-222222222222"
+        app.shared.computers.saw(
+            ListedComputer(
+                kiln,
+                "Kiln",
+                user = "sam",
+                addresses = listOf(ListedAddress("kiln.example", 22)),
+                hostKeys = emptyList(),
+            )
+        )
+        app.shared[Settings.dictationModelComputer] = kiln
+        flush()
+        tag("dictation-computer-warning")
+            .assertTextEquals("Kiln is not connected. It runs the speech model.")
+        tag("dictation-computer-use").assertTextContains("Use office")
+        assertEquals(kiln, app.voice.computer(false))
+        assertEquals(0, microphone.starts)
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        java.io.File("build/dictation.png").outputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        systemBack()
+        flush()
+        tag("speech-dictation").assertTextContains("Model on Kiln").performClick()
+        flush()
+        press("dictation-computer-connect")
+        tag("save").assertExists()
+    }
+
+    @Test
+    fun aChoiceWithoutANameCanBeReplacedWithoutRecording() = runTest {
+        open("dictation")
+        app.voice.chooseModel()
+        app.voice.chooseComputer(false, "away")
+        flush()
+        tag("dictation-computer-connect").assertTextContains("Open Connections")
+        tag("dictation-computer-explanation").assertDoesNotExist()
+        press("dictation-computer-help")
+        tag("dictation-computer-explanation").assertExists()
+        press("dictation-computer-use")
+        assertEquals("m", app.voice.computer(false))
+        tag("dictation-computer-warning").assertDoesNotExist()
+        assertEquals(0, microphone.starts)
+        press("try-dictation")
+        assertEquals(1, microphone.starts)
     }
 
     private var terms = emptyList<JsonObject>()

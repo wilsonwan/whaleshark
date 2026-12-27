@@ -111,9 +111,10 @@ internal fun ReadAloudBar(reader: ReadAloud, open: (ReadTarget) -> Unit) {
         }
     }
     val side = Modifier.fillMaxWidth().testTag("reading").padding(start = 16.dp, end = 4.dp)
-    if (LocalDensity.current.fontScale > LARGE_TEXT)
+    if (player.missing != null || LocalDensity.current.fontScale > LARGE_TEXT)
         Column(side) {
             Words(Modifier.fillMaxWidth())
+            player.missing?.let { SpeechRecovery(it, dismiss = player::stop) }
             Controls()
         }
     else

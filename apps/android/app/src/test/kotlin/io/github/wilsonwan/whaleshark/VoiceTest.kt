@@ -48,6 +48,22 @@ class DictationEngineTest {
 @Config(application = ScriptedApp::class)
 class VoiceSettingsTest {
     @Test
+    fun choosingTheComputerKeepsTheEarlierChoiceForTheOtherWay() {
+        val shared = sharedSettings()
+        val voice = VoiceSettings(shared = shared)
+        shared[Settings.dictationComputer] = "kiln"
+        voice.chooseComputer(false, "desk")
+        assertEquals("desk", voice.computer(false))
+        assertEquals("kiln", voice.computer(true))
+        assertEquals("kiln", shared[Settings.dictationComputer])
+        voice.chooseCloud("groq")
+        voice.chooseComputer(true, SESSION_COMPUTER)
+        assertNull(voice.computer(true))
+        assertEquals("desk", voice.computer(false))
+        assertEquals("groq", voice.engine("office"))
+    }
+
+    @Test
     fun oneChoiceHoldsForEveryComputerAndTheServiceIsKept() {
         val app = RuntimeEnvironment.getApplication()
         val storage = StandardTestDispatcher()
@@ -82,6 +98,21 @@ class VoiceSettingsTest {
         assertEquals("groq", voice.engine("m1"))
         assertEquals(LOCAL_ENGINE, voice.engine("m2"))
         assertEquals(LOCAL_ENGINE, voice.engine("m3"))
+        voice.chooseComputer(true, "m2", voice.engine("m1"))
+        val state =
+            DictationState(
+                "base",
+                emptyList(),
+                false,
+                null,
+                "local",
+                null,
+                listOf(
+                    CloudProvider("openai", null, true, true),
+                    CloudProvider("groq", null, true, true),
+                ),
+            )
+        assertEquals("groq", dictationEngine(voice.engine("m2"), state, true))
         voice.chooseModel()
         storage.scheduler.advanceUntilIdle()
         assertEquals(LOCAL_ENGINE, voice.engine("m1"))
@@ -191,6 +222,104 @@ class DictationPageTest : ComputersFixture() {
             .assertExists()
     }
 
+    @Test
+    fun theSheetExplainsOldServersEvenWhenNoneCanDictate() = runTest {
+        computers("desk" to listOf(FakeMachine.project()))
+        app.voice.chooseModel()
+        app.voice.chooseComputer(false, "away")
+        openSettings("dictation")
+        settle()
+        tag("dictation-computer-use").assertDoesNotExist()
+        pressRow("dictation-computer")
+        tag("dictation-computer-away").assertIsSelected()
+        tag("dictation-computer-desk")
+            .assertIsNotEnabled()
+            .assertTextContains("Update the server for dictation")
+    }
+
+    @Test
+    fun twoReadyComputersNeedAChoiceAndAnOfflineOneCanReturn() = runTest {
+        val machines = pair()
+        app.voice.chooseModel()
+        app.voice.chooseComputer(false, "away")
+        openSettings("dictation")
+        settle()
+        tag("dictation-computer-use").assertDoesNotExist()
+        choose("dictation-computer", "kiln")
+        assertEquals("kiln", app.voice.computer(false))
+        tag("trial-words").assertTextContains("on kiln", substring = true)
+        val kiln = machines.getValue("kiln")
+        kiln.disconnect(MachineState.Connecting(person = false))
+        settle()
+        tag("dictation-computer-warning").assertTextEquals("Connecting to kiln…")
+        tag("dictation-computer-connect").assertDoesNotExist()
+        kiln.drop()
+        settle()
+        tag("dictation-computer-warning")
+            .assertTextEquals("kiln is not connected. It runs the speech model.")
+        tag("dictation-computer-use").assertTextContains("Use desk")
+        assertEquals("kiln", app.voice.computer(false))
+        kiln.connect()
+        settle()
+        tag("dictation-computer-warning").assertDoesNotExist()
+        tag("dictation-computer-use").assertDoesNotExist()
+        choose("dictation-computer", "session")
+        assertNull(app.voice.computer(false))
+    }
+
+    @Test
+    fun onlyTheComputerWithPermissionForTheChosenServiceIsOffered() = runTest {
+        val machines = pair()
+        val kiln = machines.getValue("kiln")
+        kiln.dictation.state = kiln.dictation.state.changed { put("cloud", cloud("groq")) }
+        app.voice.chooseModel()
+        app.voice.chooseComputer(false, "desk")
+        app.voice.chooseCloud("groq")
+        app.voice.chooseComputer(true, "away")
+        openSettings("dictation")
+        settle()
+        tag("dictation-computer-warning").assertTextContains("holds the key", substring = true)
+        tag("dictation-computer-use").assertTextContains("Use kiln")
+        pressRow("dictation-computer")
+        tag("dictation-computer-desk").assertTextContains("No service key").assertIsNotEnabled()
+        pressRow("dictation-computer-kiln")
+        assertEquals("kiln", app.voice.computer(true))
+        assertEquals("desk", app.voice.computer(false))
+        assertEquals("groq", app.voice.service)
+        tag("dictation-computer-warning").assertDoesNotExist()
+    }
+
+    @Test
+    fun aBusyComputerAndAnOlderServerAreNotShortcuts() = runTest {
+        var number = 0
+        computers(
+            "desk" to listOf(FakeMachine.project()),
+            "old" to emptyList(),
+            "busy" to emptyList(),
+            "kiln" to emptyList(),
+            "shed" to emptyList(),
+            off = setOf("kiln"),
+        ) {
+            features += "dictation"
+            number++
+            if (number != 2) features += "dictation-engines"
+            if (number == 3) dictation.state = dictation.state.changed { put("dictating", true) }
+            if (number == 5) dictation.state = dictation.state.changed { putJsonArray("models") {} }
+        }
+        app.voice.chooseModel()
+        app.voice.chooseComputer(false, "kiln")
+        openSettings("dictation")
+        settle()
+        tag("dictation-computer-use").assertTextContains("Use desk")
+        pressRow("dictation-computer")
+        tag("dictation-computer-kiln").assertIsSelected().assertTextContains("Not connected")
+        tag("dictation-computer-old")
+            .assertIsNotEnabled()
+            .assertTextContains("Update the server to choose this computer")
+        tag("dictation-computer-busy").assertIsNotEnabled().assertTextContains("Already dictating")
+        tag("dictation-computer-shed").assertIsNotEnabled().assertTextContains("No speech model")
+    }
+
     private suspend fun TestScope.pair() =
         computers("desk" to listOf(FakeMachine.project()), "kiln" to emptyList()) {
             features += listOf("dictation", "dictation-engines")
@@ -294,7 +423,8 @@ class DictationPageTest : ComputersFixture() {
             .assertTextContains("Sound goes to $name, and from there to the service.")
         app.shared[Settings.dictationModelComputer] = "away"
         flush()
-        tag("dictates-m").assertTextEquals(NOT_HERE)
+        tag("fallback-computer-warning")
+            .assertTextContains("runs the speech model", substring = true)
     }
 
     @Test

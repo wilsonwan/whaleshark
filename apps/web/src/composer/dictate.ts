@@ -48,8 +48,7 @@ export type Bar =
       message: string;
       code?: SetupCode;
       cleanUp?: string;
-      /** Connects the connection that dictation runs on. */
-      connect?: () => void;
+      retrySession?: string;
       outdated?: string;
       /** Offers to choose another place for dictation. */
       choose?: boolean;
@@ -127,7 +126,7 @@ export function dictate(
       dictation: {
         kind: "error",
         message: target.message,
-        ...(target.connect && { connect: target.connect }),
+        ...(target.session !== undefined && { retrySession: target.session }),
         ...(target.outdated !== undefined && { outdated: target.outdated }),
         choose: true,
       },

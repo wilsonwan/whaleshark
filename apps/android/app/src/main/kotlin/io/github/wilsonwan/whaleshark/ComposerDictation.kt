@@ -68,6 +68,9 @@ private fun Dictated.live(connection: Connected) = place?.takeIf {
 private val WISH_HOLDS = 30.seconds
 
 internal class ComposerDictation(private val machine: MachineSessions) {
+    var missing by mutableStateOf<SpeechProblem?>(null)
+        private set
+
     private var target = machine
     private var home: Connected? = null
     private var chosen = LOCAL_ENGINE
@@ -299,8 +302,8 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         val on = next?.connection
         val problem =
             when {
-                next == null -> NOT_HERE
-                on == null -> "${next.name} is not connected."
+                next == null || on == null ->
+                    machine.missingSpeech(cloud, next?.name).also { missing = it }.words
                 "dictation" !in on.features ->
                     "The server on ${next.name} is too old for dictation."
                 next !== machine && "dictation-engines" !in on.features ->
@@ -326,6 +329,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
     }
 
     private fun takePress(owner: Dictated): Long {
+        missing = null
         owner.failure = null
         firstTalk = null
         talkReady = null
@@ -373,6 +377,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
             } catch (failure: ReadingFailed) {
                 if (waiting === owner && token == press) {
                     waiting = null
+                    missing = failure.missing
                     owner.failure = failure.message
                 }
             } finally {

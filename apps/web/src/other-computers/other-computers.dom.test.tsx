@@ -8,7 +8,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { JoinResult } from "../machines";
-import { ownKept, readSavedSetting } from "../saved-settings";
+import { ownKept, readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
@@ -71,6 +71,17 @@ test("lists the computers this device does not have, and why one cannot be reach
   expect(bench.queryByRole("button", { name: "Connect" })).toBeNull();
   expect(rows.getByRole("button", { name: "Connect" })).toBeTruthy();
   expect(rows.queryByRole("button", { name: "Connect all" })).toBeNull();
+});
+
+test("the voice summaries name a chosen computer that this device has no connection to", async () => {
+  await openConnections([kiln]);
+  writeSavedSetting("dictation.with", "model");
+  writeSavedSetting("dictation.modelComputer", kiln.id);
+  writeSavedSetting("readAloud.with", "model");
+  writeSavedSetting("readAloud.modelComputer", kiln.id);
+  act(() => openSettings("speech"));
+  const page = within(await screen.findByRole("group", { name: "Dictation and voice" }));
+  expect(page.getAllByText("Model on Kiln")).toHaveLength(2);
 });
 
 test("shows no group when there is nothing to add", async () => {

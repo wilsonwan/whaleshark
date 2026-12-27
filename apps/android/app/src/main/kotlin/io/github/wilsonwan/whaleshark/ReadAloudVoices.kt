@@ -29,7 +29,8 @@ internal class Sound(val samples: ShortArray, val rate: Int) {
         get() = samples.size * 1000L / rate
 }
 
-internal class ReadingFailed(override val message: String) : Exception(message)
+internal class ReadingFailed(override val message: String, val missing: SpeechProblem? = null) :
+    Exception(message)
 
 /** Speaks texts at the speed the voice has by itself. */
 internal interface Voice {

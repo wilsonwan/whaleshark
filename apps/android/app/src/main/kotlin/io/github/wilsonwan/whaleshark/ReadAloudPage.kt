@@ -37,7 +37,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** An entry of a list to choose from. */
-internal data class PickEntry(val id: String, val name: String, val detail: String? = null)
+internal data class PickEntry(
+    val id: String,
+    val name: String,
+    val detail: String? = null,
+    val enabled: Boolean = true,
+)
 
 @Composable
 internal fun PickSheet(
@@ -54,7 +59,13 @@ internal fun PickSheet(
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             items(picks) { pick ->
-                Option(pick.name, "$tag-${pick.id}", pick.id == chosen, detail = pick.detail) {
+                Option(
+                    pick.name,
+                    "$tag-${pick.id}",
+                    pick.id == chosen,
+                    enabled = pick.enabled,
+                    detail = pick.detail,
+                ) {
                     choose(pick.id)
                     close()
                 }
@@ -88,7 +99,7 @@ private val ways =
     )
 
 /** One connection to each computer, an open one where there are several. */
-private fun oncePerComputer(machines: List<Machine>) =
+internal fun oncePerComputer(machines: List<Machine>) =
     machines
         .groupBy { it.computer }
         .values
@@ -105,7 +116,10 @@ internal fun ReadAloudPage(machines: List<Machine>, back: (() -> Unit)?) {
     val chosen = choice.machine(machines, null)
     val machine = if (choice.computer == null) connected else chosen
     val source = if (choice.with == ReadWith.DEVICE) null else machine
-    val served = source?.let { key(it.entry.id) { rememberServed(it) } }
+    val servedByComputer =
+        if (choice.with == ReadWith.DEVICE) emptyMap()
+        else computers.associateWith { key(it.entry.id) { rememberServed(it) } }
+    val served = source?.let { servedByComputer[it] }
     val state = served?.state
     val cloud = state?.cloud
     val service = cloud?.let(choice::shown)
@@ -115,16 +129,19 @@ internal fun ReadAloudPage(machines: List<Machine>, back: (() -> Unit)?) {
                 settings.choose { copy(with = ReadWith.entries.first { it.word == word }) }
             }
             if (choice.with != ReadWith.DEVICE && (computers.size > 1 || choice.computer != null))
-                ComputerRow(computers, choice, chosen) { computer ->
-                    settings.choose {
-                        if (with == ReadWith.CLOUD) copy(cloudComputer = computer)
-                        else copy(modelComputer = computer)
-                    }
-                }
-            Caption(
-                if (source == null && choice.with != ReadWith.DEVICE && choice.computer != null)
-                    NOT_HERE
-                else
+                SpeechComputer(
+                    computers,
+                    choice.computer,
+                    choice.with == ReadWith.CLOUD,
+                    true,
+                    servedByComputer.mapValues { (_, server) -> server?.reason(choice) },
+                )
+            val missing =
+                choice.with != ReadWith.DEVICE &&
+                    choice.computer != null &&
+                    chosen?.connected() == null
+            if (!missing)
+                Caption(
                     whereTextGoes(
                         choice,
                         if (choice.computer == null && computers.size > 1)
@@ -132,10 +149,12 @@ internal fun ReadAloudPage(machines: List<Machine>, back: (() -> Unit)?) {
                         else machine?.name ?: "this connection",
                         service,
                     ),
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("where-text-goes"),
-            )
-            Group("Voice")
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                        .testTag("where-text-goes"),
+                )
+            if (!missing) Group("Voice")
             when {
+                missing -> Unit
                 choice.with == ReadWith.DEVICE -> PhoneVoiceRow(settings)
                 state == null -> {
                     Notice(
@@ -203,39 +222,6 @@ private fun whereTextGoes(
 }
 
 @Composable
-private fun ComputerRow(
-    computers: List<Machine>,
-    choice: ReadAloudChoice,
-    chosen: Machine?,
-    choose: (String) -> Unit,
-) {
-    val session = PickEntry(SESSION_COMPUTER, "The computer of the session")
-    val picks =
-        listOf(session) +
-            computers.map {
-                PickEntry(
-                    it.computer,
-                    it.name,
-                    when {
-                        it.connected() != null -> null
-                        loads(it.state()) -> CONNECTING
-                        else -> "Not connected"
-                    },
-                )
-            }
-    PickRow(
-        "Computer",
-        "read-computer",
-        picks,
-        choice.computer ?: SESSION_COMPUTER,
-        if (choice.with == ReadWith.CLOUD) "Holds the key and talks to the service"
-        else "Runs the model",
-        if (choice.computer == null) session.name else chosen?.name ?: "Not connected here",
-        choose,
-    )
-}
-
-@Composable
 private fun Notice(text: String, tag: String) =
     Text(
         text,
@@ -261,11 +247,16 @@ private fun Failure(text: String?, tag: String) {
 
 /** Reading aloud on one connection, and the changes the person makes to it. */
 @Stable
-private class Served(
+internal class Served(
     private val sessions: MachineSessions,
     val on: MachineState.Connected?,
     private val scope: CoroutineScope,
 ) {
+    fun reason(choice: ReadAloudChoice): String? {
+        val current = state ?: return problem
+        return current.readingReason(choice)
+    }
+
     val old = on != null && READ_ALOUD !in on.features
     var state by mutableStateOf<ReadAloudState?>(null)
     var problem by
@@ -321,7 +312,7 @@ private class Served(
 }
 
 @Composable
-private fun rememberServed(machine: Machine): Served? {
+internal fun rememberServed(machine: Machine): Served? {
     val sessions = machine.sessions ?: return null
     val on = machine.state() as? MachineState.Connected
     val scope = rememberCoroutineScope()

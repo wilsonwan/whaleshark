@@ -407,12 +407,11 @@ describe("Dictation page", () => {
       await user.click(await screen.findByRole("option", { name }));
     }
 
-    async function open() {
+    async function open(there = voice()) {
       const workspace = createWorkspace({});
       const { user } = renderApp({ workspace });
       await machinesConnected(workspace.source, 2);
       const here = voice();
-      const there = voice();
       workspace.tools.get("local")!.dictation = here;
       workspace.tools.get(build)!.dictation = there;
       workspace.tools.get("000000000002")!.dictation = voice(false);
@@ -517,14 +516,46 @@ describe("Dictation page", () => {
 
     test("a shared choice cannot send speech to an older server on another computer", async () => {
       writeSavedSetting("dictation.with", "model");
-      ownKept.write("dictation.modelComputer", "00000000-0000-4000-8000-000000000002", {
+      ownKept.write("dictation.modelComputer", buildServer, {
         at: 1,
         count: 0,
-        by: `server-${buildServer}`,
+        by: "server-00000000-0000-4000-8000-000000000002",
       });
-      await open();
-      line("Chosen on build-linux");
-      line("The server on vps-eu is too old to dictate there for other connections.");
+      await open(voice(false));
+      line("Chosen on vps-eu");
+      line("The server on build-linux is too old to dictate there for other connections.");
+    });
+
+    test("a missing model is named when a service lacks its key", async () => {
+      writeSavedSetting("dictation.with", "cloud");
+      writeSavedSetting("dictation.modelComputer", buildServer);
+      const { there } = await open();
+      act(() => there.setUnavailable("not-connected"));
+      line("build-linux is not connected. It runs the speech model.");
+      expect(button("Use workstation")).toBeTruthy();
+    });
+
+    test("the picker explains which computer is already dictating", async () => {
+      const { user, there } = await open();
+      act(() => there.update({ dictating: true }));
+      await user.click(computer());
+      const option = await screen.findByRole("option", { name: /build-linux.*Already dictating/ });
+      expect(option.getAttribute("aria-disabled")).toBe("true");
+      act(() => there.update({ dictating: false }));
+      expect(
+        screen.getByRole("option", { name: "build-linux" }).getAttribute("aria-disabled"),
+      ).not.toBe("true");
+    });
+
+    test("one ready computer is offered without moving speech", async () => {
+      writeSavedSetting("dictation.with", "model");
+      writeSavedSetting("dictation.modelComputer", build);
+      const { user, there } = await open();
+      act(() => there.setUnavailable("not-connected"));
+      line("build-linux is not connected. It runs the speech model.");
+      expect(readSavedSetting("dictation.modelComputer")).toBe(buildServer);
+      await user.click(button("Use workstation"));
+      line("Sound goes to workstation and no further.");
     });
 
     test("a computer chosen on another device and not connected here says so and stays chosen", async () => {
@@ -537,7 +568,9 @@ describe("Dictation page", () => {
       const { user } = await open();
       expect(screen.getByText("Chosen on build-linux")).toBeTruthy();
       expect(computer().textContent).toBe("Not connected here");
-      line("The computer you chose is not connected here. Connect it, or choose another.");
+      line("The chosen computer is not connected. It runs the speech model.");
+      expect(button("Open Connections")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Use workstation/ })).toBeNull();
       expect(screen.queryByRole("region", { name: /^Models/ })).toBeNull();
       expect(readSavedSetting("dictation.modelComputer")).toBe("a-server-elsewhere");
       await choose(user, /^build-linux/);
