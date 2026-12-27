@@ -28,6 +28,20 @@ test("a hundred rows share four read slots, keep what was read and stop on leavi
   expect((await done).filter((x) => x.status === "fulfilled")).toHaveLength(1);
   expect(requests()).toEqual([]);
 });
+test("either reader can retry a shared automation read after a timeout", async () => {
+  const { fake, store, requests } = await setup();
+  const row = store.snapshot().rows.get(id)!;
+  const controller = new AbortController();
+  const first = store.detail(row, controller.signal);
+  expect(store.detail(row, signal)).toBe(first);
+  fake.replyTo("schedules.get", { outcome: "failure", reason: "timeout" });
+  await expect(first).rejects.toMatchObject({ code: "lost" });
+  controller.abort();
+  const retry = store.detail(row, new AbortController().signal);
+  expect(requests().map((request) => request.method)).toEqual(["schedules.get"]);
+  fake.replyTo("schedules.get", result({ schedule: sample }));
+  await expect(retry).resolves.toMatchObject(sample);
+});
 test("an automation is read again only after a change to it or a new connection", async () => {
   const { fake, store, requests } = await setup();
   const row = () => store.snapshot().rows.get(id)!;
