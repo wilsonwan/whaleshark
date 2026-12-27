@@ -553,6 +553,27 @@ class TerminalScreenTest : ShellFixture() {
     }
 
     @Test
+    fun choosingATabWhileATerminalStartsKeepsThatTabAttached() = runTest {
+        enter {
+            add("a", "A")
+            add("b", "B")
+        }
+        val hold = fake.hold("terminals.create")
+        choose("terminal-new")
+        settle()
+        tap("terminal-b")
+        settle()
+        terminals.resized("b", 50, 30)
+        settle()
+        val transfer = terminals.attached.getValue("b")
+        hold.complete(Unit)
+        settle()
+        tag("terminal-t1").assertExists()
+        tag("terminal-b").assertIsSelected()
+        assertEquals(mapOf("b" to transfer), terminals.attached)
+    }
+
+    @Test
     fun severalTerminalsAreChosenByNameAndClosingARunningOneAsks() = runTest {
         enter {
             add("a", "Terminal 1")

@@ -81,6 +81,7 @@ internal class SessionTerminals(
     private var following: Job? = null
     private var listing: Job? = null
     private var startWhenEmpty = true
+    private var choseWhileStarting = false
     private var failedCommand: FolderCommand? = null
 
     fun retry() {
@@ -207,6 +208,7 @@ internal class SessionTerminals(
     }
 
     fun select(record: TerminalRecord) {
+        choseWhileStarting = starting
         notice = null
         choose(record.id)
         show()
@@ -247,6 +249,7 @@ internal class SessionTerminals(
         if (starting) return
         val before = records
         starting = true
+        choseWhileStarting = false
         failedCommand = null
         failure = null
         notice = null
@@ -266,7 +269,7 @@ internal class SessionTerminals(
                     val made = reply.value
                     val latest = if (made.id in meanwhile) meanwhile[made.id] else made
                     if (latest != null) {
-                        choose(latest.id)
+                        if (!choseWhileStarting) choose(latest.id)
                         replace(records.with(latest.id, latest))
                     }
                 }
