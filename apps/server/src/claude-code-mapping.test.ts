@@ -1,3 +1,4 @@
+import { planAfterRestart } from "./sessions-test-support.ts";
 import { plainText } from "./clean-text.ts";
 import { hash } from "node:crypto";
 import { setFlagsFromString } from "node:v8";
@@ -597,7 +598,7 @@ describe("tool calls", () => {
     expect(JSON.stringify(run.events)).not.toContain("AAAABBBB");
   });
 
-  test("any other tool is an other tool with its name, a summary, its input as JSON and its result text, and TodoWrite also reports the whole plan", () => {
+  test("other tools keep their details and only a successful TodoWrite replaces the saved plan", async () => {
     const run = start();
     const input = { description: "Run the tests", extra: 1 };
     const todos = [
@@ -639,16 +640,20 @@ describe("tool calls", () => {
           "running",
         ),
       ),
-      {
-        type: "plan",
-        steps: [
-          { text: "Read the code", state: "done" },
-          { text: "Fix the bug", state: "doing" },
-          { text: "Run the tests", state: "todo" },
-        ],
-      },
       changed("tool/a", other("result")),
     ]);
+    run.feed(user([toolResult("b", "Saved")]));
+    run.feed(
+      assistant("m2", [toolUse("c", "TodoWrite", { todos: [] })]),
+      user([toolResult("c", "Failed", true)]),
+    );
+    const steps = [
+      { text: "Read the code", state: "done" },
+      { text: "Fix the bug", state: "doing" },
+      { text: "Run the tests", state: "todo" },
+    ];
+    expect(run.events.filter((event) => event.type === "plan")).toEqual([{ type: "plan", steps }]);
+    expect(await planAfterRestart(run.events)).toEqual(steps);
   });
 
   test("the summary is the first non-empty string in the listed order, cut to its first line and 200 characters", () => {

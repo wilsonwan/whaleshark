@@ -67,6 +67,7 @@ interface ToolCall {
   shown?: boolean;
   name: string;
   tool: Tool;
+  plan: AdapterEvent | null;
   finished: boolean;
 }
 
@@ -448,6 +449,7 @@ export class ClaudeCodeMapping {
     const input = isObject(block.input) ? block.input : {};
     const call: ToolCall = {
       name: block.name,
+      plan: block.name === "TodoWrite" ? todoWritePlan(input) : null,
       tool: fitTool(startTool(block.name, input, this.#sink.clean), this.#sink.clean),
       finished: false,
     };
@@ -458,10 +460,6 @@ export class ClaudeCodeMapping {
       this.#sink.report({ type: "item-added", key: toolKey(id), content });
     };
     if (call.name !== "Agent" || this.#sink.replayingHistory || !this.tasks.hold(id, show)) show();
-    if (block.name === "TodoWrite") {
-      const plan = todoWritePlan(input);
-      if (plan) this.#sink.report(plan);
-    }
   }
 
   #user(message: Fields, nested = false): void {
@@ -646,6 +644,8 @@ export class ClaudeCodeMapping {
     if (call.name === "Agent" && !call.shown)
       this.tasks.toolResult(id, text, status !== "done", show);
     else show();
+    if (status === "done" && call.plan) this.#sink.report(call.plan);
+    call.plan = null;
   }
 
   #result(message: Fields): void {

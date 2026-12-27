@@ -1175,6 +1175,45 @@ test("an unexpected delivery status fails the turn and repeated answers are igno
   expect(paths.filter((p) => p.includes("/permission/"))).toHaveLength(1);
 });
 
+test("reconnect reports missed plans in order without repeating the live plan", async () => {
+  const content = [{ type: "text", text: "Saved" }];
+  const input = (name: string) => ({ todos: [{ content: name, status: "pending" }] });
+  const { session, begin, reconnect, send, events } = transport({
+    page: (id) =>
+      Response.json({
+        data: [
+          { type: "idle", outcome: "succeeded" },
+          {
+            type: "assistant",
+            id: livePart.assistantMessageID,
+            model: { id: "sample", providerID: "test" },
+            time: { created: 1, completed: 2 },
+            content: ["first", "second", "last"].map((name) => ({
+              type: "tool",
+              name: "todowrite",
+              id: name,
+              state: { status: "completed", input: input(name), content },
+            })),
+          },
+          { type: "user", id },
+        ],
+      }),
+  });
+  await session.startTurn("test");
+  begin();
+  const call = { assistantMessageID: livePart.assistantMessageID, id: "first", executed: true };
+  send("session.tool.input.started", { ...call, name: "todowrite" });
+  send("session.tool.called", { ...call, input: input("first") });
+  send("session.tool.success", { ...call, content });
+  await waitFor(() => expect(events.some((event) => event.type === "plan")).toBe(true));
+  await reconnect();
+  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+  expect(events.filter((event) => event.type === "plan")).toEqual(
+    ["first", "second", "last"].map((text) => ({ type: "plan", steps: [{ text, state: "todo" }] })),
+  );
+});
+
 test("stops paging when a cursor repeats and continues reading the stream", async () => {
   const { session, begin, reconnect, send, events, pages, drops } = transport({
     page: (_id, n) =>
