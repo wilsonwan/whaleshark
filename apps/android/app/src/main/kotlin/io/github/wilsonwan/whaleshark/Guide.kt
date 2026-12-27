@@ -16,6 +16,9 @@ import androidx.compose.ui.window.DialogProperties
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 private const val GUIDES = "$REPOSITORY/blob/main/docs/"
 
@@ -71,11 +74,11 @@ internal fun Guide(target: String, back: () -> Unit, follow: (String) -> Unit) {
         produceState<GuideText?>(null, file) {
             value =
                 withContext(Dispatchers.IO) {
-                    val files = context.assets.list("docs").orEmpty().toSet()
-                    val text =
-                        context.assets.open("docs/$file").bufferedReader().use { it.readText() }
-                    val base = URI("$GUIDES$file")
-                    GuideText(files, parseMarkdown(text, guide = base))
+                    val all =
+                        context.assets.open("guides.json").bufferedReader().use { it.readText() }
+                    val texts = Json.parseToJsonElement(all).jsonObject
+                    val text = texts.getValue(file).jsonPrimitive.content
+                    GuideText(texts.keys, parseMarkdown(text, guide = URI("$GUIDES$file")))
                 }
         }
     val blocks = guide?.blocks.orEmpty()

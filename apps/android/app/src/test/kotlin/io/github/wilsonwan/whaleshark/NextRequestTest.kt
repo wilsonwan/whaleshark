@@ -72,6 +72,7 @@ class NextRequestTest : ShellFixture() {
         waitFor { selected == "s3" }
         flush()
         tag("message").assertTextContains("Keep this")
+        awaitTag("undo-went-back")
         tag("undo-went-back").assertIsEnabled()
     }
 

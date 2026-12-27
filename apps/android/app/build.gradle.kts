@@ -391,19 +391,17 @@ abstract class GenerateThemeSource : DefaultTask() {
 
 val repository = rootProject.layout.projectDirectory.dir("../..")
 
+/** Writes all guides into one file, because the release check must be able to read its name. */
 abstract class BundleGuides : DefaultTask() {
-    @get:InputDirectory
+    @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val docs: DirectoryProperty
+    abstract val guides: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
-    @get:Inject abstract val files: FileSystemOperations
 
     @TaskAction
     fun bundle() {
-        files.sync {
-            from(docs) { include("*.md") }
-            into(outputDirectory.dir("docs"))
-        }
+        val texts = guides.files.sortedBy { it.name }.associate { it.name to it.readText() }
+        outputDirectory.file("guides.json").get().asFile.writeText(JsonOutput.toJson(texts))
     }
 }
 
@@ -506,7 +504,7 @@ androidComponents.onVariants { variant ->
         tasks.register<BundleGuides>(
             "bundle${variant.name.replaceFirstChar(Char::uppercase)}Guides"
         ) {
-            docs = repository.dir("docs")
+            guides.from(repository.dir("docs").asFileTree.matching { include("*.md") })
         }
     variant.sources.assets?.addGeneratedSourceDirectory(guides, BundleGuides::outputDirectory)
     val licences =
