@@ -15,6 +15,33 @@ export interface AnswerLimits {
   maxItems?: number;
 }
 
+export function selectionLimits(
+  available: number,
+  minItems: unknown,
+  maxItems: unknown,
+): AnswerLimits | undefined {
+  if (
+    (minItems !== undefined &&
+      (typeof minItems !== "number" || !Number.isSafeInteger(minItems) || minItems < 0)) ||
+    (maxItems !== undefined &&
+      (typeof maxItems !== "number" ||
+        !Number.isSafeInteger(maxItems) ||
+        maxItems < 1 ||
+        maxItems < (minItems ?? 0)))
+  )
+    return;
+  if (available < Math.max(1, minItems ?? 0)) return;
+  return { minItems, maxItems };
+}
+
+export function selectionPrompt(available: number, min = 1, max?: number) {
+  if (min > 1 && min === max) return `Choose exactly ${min}.`;
+  if (max !== undefined && max < available) {
+    return min > 1 ? `Choose ${min} to ${max}.` : `Choose at most ${max}.`;
+  }
+  return min > 1 ? `Choose at least ${min}.` : "";
+}
+
 export type AnswerForm =
   | {
       kind: "approval";
