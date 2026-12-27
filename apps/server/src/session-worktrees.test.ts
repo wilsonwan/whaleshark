@@ -57,6 +57,7 @@ import {
   rows,
   type Scene,
   steppedGit,
+  stopScenes,
   storeCreating,
   useWorktreeScene,
   worktreeId,
@@ -1757,6 +1758,77 @@ describe("what happens while a presence check runs", () => {
     await vi.waitFor(async () => expect((await scene.data(id)).state).toBe("error"));
     expect((await scene.data(id)).worktree?.state).toBe("missing");
     expect(scene.agent.opened).toEqual([]);
+  });
+
+  test.each(["queued", "restored"])(
+    "a %s message runs once after a restart during the worktree check",
+    async (kind) => {
+      const { scene, id, presence } = await queuedScene();
+      const store = new SessionStore(scene.db);
+      if (kind === "restored") {
+        const entry = (await scene.call("sessions.queue", { session: id })).entries[0]!.id;
+        await scene.call("sessions.unqueue", { session: id, entry });
+        expect(store.delayedQueues()).toEqual([]);
+        presence.release();
+        await vi.waitFor(() => expect(presence.checking()).toBe(0));
+        presence.hold(true);
+        await scene.call("sessions.restoreQueued", { session: id, entry });
+        await vi.waitFor(() => expect(presence.waiting()).toBe(1));
+        presence.hold(false);
+      }
+      await stopScenes();
+      const restarted = await open({ db: scene.db });
+      presence.release();
+      await vi.waitFor(() => expect(presence.checking()).toBe(0));
+      await vi.waitFor(() => expect(restarted.agent.last().turns).toEqual(["queued"]));
+      expect(store.delayedQueues()).toEqual([]);
+      restarted.agent.report({ type: "turn-ended", outcome: "done" });
+      await vi.waitFor(async () => expect((await restarted.data(id)).state).toBe("done"));
+      expect((await restarted.call("sessions.queue", { session: id })).entries).toEqual([]);
+      expect(scene.agent.last().turns).toEqual(["first"]);
+      expect(restarted.agent.opened.flatMap((opened) => opened.turns)).toEqual(["queued"]);
+    },
+  );
+
+  test("a follow-up restored while a child stops stays queued before and after restart", async () => {
+    const seed = await open();
+    const session = await seed.start({ hint: "Parent" });
+    const child = await inProject(seed);
+    await stopScenes();
+    const { db } = seed;
+    db.prepare("UPDATE sessions SET parent_id=?,started_by=? WHERE id=?").run(
+      session,
+      session,
+      child,
+    );
+    const presence = heldPresence();
+    const scene = await open({ db, presenceFiles: presence.files, clock: presence.clock });
+    await scene.call("sessions.send", { session, text: "first" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
+    await scene.call("sessions.send", { session, text: "later", delivery: "queue" });
+    const entry = (await scene.call("sessions.queue", { session })).entries[0]!.id;
+    await scene.call("sessions.unqueue", { session, entry });
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await scene.call("sessions.send", { session: child, text: "work" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["work"]));
+    const stopping = scene.call("sessions.stop", { session });
+    await vi.waitFor(() => expect(scene.agent.last().interrupts).toBe(1));
+    presence.hold(true);
+    await scene.call("sessions.restoreQueued", { session, entry });
+    scene.agent.report({ type: "turn-ended", outcome: "interrupted" });
+    await stopping;
+    presence.hold(false);
+    presence.release();
+    await vi.waitFor(() => expect(presence.checking()).toBe(0));
+    expect((await scene.call("sessions.queue", { session })).entries).toMatchObject([
+      { id: entry },
+    ]);
+    await stopScenes();
+    expect(new SessionStore(db).delayedQueues()).toEqual([]);
+    const next = await open({ db });
+    await next.recovered;
+    expect((await next.call("sessions.queue", { session })).entries).toMatchObject([{ id: entry }]);
+    expect(next.agent.opened).toEqual([]);
   });
 
   test("a queued message waits for a turn that started while its worktree was checked", async () => {

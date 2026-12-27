@@ -56,6 +56,10 @@ export let dataDir: string;
 export let pids: string;
 const stops: (() => Promise<void>)[] = [];
 
+export function stopScenes() {
+  return Promise.all(stops.splice(0).map((stop) => stop()));
+}
+
 export function useWorktreeScene(): void {
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "ws-")));
@@ -72,7 +76,7 @@ export function useWorktreeScene(): void {
   });
   afterEach(async () => {
     vi.restoreAllMocks();
-    const stopped = Promise.all(stops.splice(0).map((stop) => stop()));
+    const stopped = stopScenes();
     await endProcessesWith(root);
     await stopped;
     rmSync(root, { recursive: true, force: true });
