@@ -128,9 +128,10 @@ export class ComputerDescription {
   #isStale(): boolean {
     if (!this.#looked) return true;
     const age = this.#options.clock.now() - this.#looked.at;
-    if (age < recentMs) return false;
     const answered = this.#where && "addresses" in this.#where;
-    return !answered || age > staleMs || this.#network() !== this.#looked.network;
+    return (
+      (!answered && age >= recentMs) || age > staleMs || this.#network() !== this.#looked.network
+    );
   }
 
   #look(): void {
