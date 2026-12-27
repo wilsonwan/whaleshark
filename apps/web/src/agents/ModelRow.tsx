@@ -1,6 +1,7 @@
 import { Ellipsis, GripVertical, Star } from "lucide-react";
-import { memo } from "react";
-import type { Model } from "../sessions";
+import { memo, useState } from "react";
+import { useSource, type Model } from "../sessions";
+import { useEditingComputer } from "../settings";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
@@ -44,6 +45,10 @@ export const ModelRow = memo(function ModelRow({
   act: (model: Model, action: ModelAction) => void;
 }) {
   const { id, name } = model;
+  const source = useSource();
+  const [changed, setChanged] = useState(false);
+  if (!renaming && changed) setChanged(false);
+  useEditingComputer(renaming && changed ? source : null);
   return (
     <li
       {...{ [modelMark]: id }}
@@ -84,6 +89,7 @@ export const ModelRow = memo(function ModelRow({
             disabled={locked}
             aria-label={`Name of ${id}`}
             defaultValue={name === id ? "" : name}
+            onChange={(event) => setChanged(event.target.value !== event.target.defaultValue)}
             placeholder={id}
             autoFocus
             onKeyDown={(event) => {
