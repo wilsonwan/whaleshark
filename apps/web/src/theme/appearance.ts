@@ -1,9 +1,17 @@
-import { colourThemeSchema, savedSettings, type ColourTheme } from "@whaleshark/protocol";
+import { colourThemeSchema, savedSettings } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import type { DesktopZoom } from "../desktop";
 import { ownKept } from "../saved-settings";
-import { applyColours } from "./colours";
+import { showsDark, systemDark } from "./scheme";
+import {
+  applyColours,
+  chosen,
+  derive,
+  presets,
+  terminalColours,
+  type ColourTheme,
+} from "./colours";
 import { followWindowZoom, windowZooms, zoomWindow } from "./zoom";
 
 export const modes = savedSettings.theme.values;
@@ -52,13 +60,29 @@ export function customThemes() {
   for (const key of ownKept.names()) {
     if (!key.startsWith(themePrefix)) continue;
     const theme = colourThemeSchema.safeParse(ownKept.get(key)?.value);
-    if (theme.success) own.set(key.slice(themePrefix.length), theme.data);
+    if (!theme.success) continue;
+    const terminal = ownKept.get(key + "/terminal")?.value;
+    const item: ColourTheme = theme.data;
+    if (
+      Array.isArray(terminal) &&
+      terminal.length === 16 &&
+      terminal.every(
+        (entry: unknown) =>
+          entry === null || (typeof entry === "string" && /^#[a-f0-9]{6}$/i.test(entry)),
+      )
+    )
+      item.terminal = terminal;
+    own.set(key.slice(themePrefix.length), item);
   }
   return own;
 }
 
 export function saveCustomTheme(id: string, theme: ColourTheme | null) {
-  ownKept.change(themePrefix + id, theme);
+  const key = themePrefix + id;
+  const { terminal, ...base } = theme ?? {};
+  if (terminal || ownKept.get(key + "/terminal"))
+    ownKept.change(key + "/terminal", terminal ?? null);
+  ownKept.change(key, theme ? base : null);
 }
 
 function readAppearance(): Appearance {
@@ -78,16 +102,27 @@ export function applyAppearance(
   root: HTMLElement = document.documentElement,
 ) {
   root.dataset.mode = appearance.mode;
-  applyColours(root, {
-    light: readSavedSetting("theme.light"),
-    dark: readSavedSetting("theme.dark"),
-    own: customThemes(),
-  });
+  applyColours(root, selectedThemes());
   root.dataset.font = appearance.font;
   root.style.setProperty("--ui-scale", windowZooms() ? "1" : String(appearance.zoom / 100));
   root.style.setProperty("--message-size", `${appearance.messageSize}px`);
   root.style.setProperty("--code-size", `${appearance.codeSize}px`);
   root.dataset.codeFont = appearance.codeFont;
+}
+
+function selectedThemes() {
+  return {
+    light: readSavedSetting("theme.light"),
+    dark: readSavedSetting("theme.dark"),
+    own: customThemes(),
+  };
+}
+
+export function terminalTheme() {
+  const scheme = showsDark(current.mode, systemDark()) ? "dark" : "light";
+  const theme = chosen(selectedThemes(), scheme);
+  const applied = theme === presets[scheme][0] ? theme : derive(theme).adjusted;
+  return terminalColours(applied);
 }
 
 let current = readAppearance();

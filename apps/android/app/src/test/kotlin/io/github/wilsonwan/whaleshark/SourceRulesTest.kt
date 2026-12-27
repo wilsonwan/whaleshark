@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.connection.VisualDrawing
 import io.github.wilsonwan.whaleshark.connection.phoneFeatures
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -25,7 +26,11 @@ class SourceRulesTest {
                 names[key] ?: key.removeSurrounding("\"")
             }
         }
-        assertEquals(emptySet<String>(), checked.toSet() - phoneFeatures().toSet())
+        val viewer =
+            object : VisualDrawing by VisualDrawing({ _, _ -> error("Unused") }) {
+                override val supportsMcpApps = true
+            }
+        assertEquals(emptySet<String>(), checked.toSet() - phoneFeatures(viewer).toSet())
     }
 
     @Test

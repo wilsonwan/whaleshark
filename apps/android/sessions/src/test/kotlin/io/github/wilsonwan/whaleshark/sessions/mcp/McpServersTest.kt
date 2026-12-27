@@ -155,6 +155,59 @@ class McpServersTest {
     }
 
     @Test
+    fun aLostEditReplyMatchesTheNormalisedAddress() =
+        lostAddressReply("https://example.org", "https://example.org/")
+
+    @Test
+    fun aLostEditReplyMatchesTheEncodedPath() =
+        lostAddressReply("https://example.org/café", "https://example.org/caf%C3%A9")
+
+    @Test
+    fun aLostEditReplyMatchesTheEncodedQuery() =
+        lostAddressReply("https://example.org?team=O'Neil", "https://example.org/?team=O%27Neil")
+
+    @Test
+    fun encodingKeepsPathAndQuerySeparatorsDistinct() {
+        fun remote(target: String) = McpTransport.Remote("https://example.org/$target")
+        val saved = remote("a%2Fb?q=%C3%A9%26x")
+        assertTrue(remote("{x}?q=`#`").sameSettings(remote("%7Bx%7D?q=`#%60")))
+        assertFalse(remote("a'b").sameSettings(remote("a%27b")))
+        assertFalse(remote("a#?b'").sameSettings(remote("a#?b%27")))
+        assertTrue(saved.sameSettings(remote("a%2Fb?q=é%26x")))
+        assertFalse(saved.sameSettings(remote("a/b?q=é%26x")))
+        assertFalse(saved.sameSettings(remote("a%2Fb?q=é&x")))
+    }
+
+    private fun lostAddressReply(entered: String, listed: String) = runTest {
+        scripted.has("docs")
+        prepared()
+        val first = one("docs")
+        val edit = docs.copy(transport = McpTransport.Remote(entered))
+        fake.hold("mcp.update")
+        fake.holdDirectory = true
+        val result = async { servers.replace(source, first, edit) }
+        testScheduler.runCurrent()
+        val saved = ScriptedMcp()
+        saved.has("docs", ScriptedMcp.remote(listed))
+        fake.change(saved.entity())
+        assertEquals(again(result).success(), one("docs"))
+        assertEquals(1, fake.calls("mcp.update").size)
+    }
+
+    @Test
+    fun anEquivalentAddressSkipsOnlyAnOtherwiseIdenticalEdit() = runTest {
+        scripted.has("docs", ScriptedMcp.remote("https://example.org/?a=1"))
+        prepared()
+        val first = one("docs")
+        val address = McpTransport.Remote("https://EXAMPLE.org:443?a=1")
+        servers.replace(source, first, docs.copy(transport = address)).success()
+        assertTrue(fake.calls("mcp.update").isEmpty())
+        val changed = address.copy(headers = mapOf("X-Mode" to "short"))
+        servers.replace(source, first, docs.copy(transport = changed)).success()
+        assertEquals(1, fake.calls("mcp.update").size)
+    }
+
+    @Test
     fun aChangeThatNeverArrivedIsSaidToBeUndone() = runTest {
         prepared()
         assertEquals(

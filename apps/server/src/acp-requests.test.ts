@@ -492,6 +492,63 @@ test("a form message moves to the header only when the field leaves no usable ro
   expect(first(title + "x")).toMatchObject({ text: title + "x", header: "Choose" });
 });
 
+test("a full-length field leaves room for its selection count", () => {
+  const result = formOf(
+    form({
+      Colors: {
+        type: "array",
+        description: "x".repeat(3993),
+        items: { enum: ["Red", "Blue", "Green"] },
+        minItems: 2,
+        maxItems: 2,
+      },
+    }),
+    plainText,
+  );
+  expect(result?.details.questions[0]).toMatchObject({
+    text: `Choose exactly 2. Colors\n${"x".repeat(3974)}…`,
+    header: "Choose",
+    minItems: 2,
+    maxItems: 2,
+  });
+});
+
+test("an array requiring two choices stays open until exactly two are sent", async () => {
+  const { requests, events } = harness();
+  const colors = ["Red", "Blue", "Green"];
+  const params = form({
+    Colors: { type: "array", items: { type: "string", enum: colors }, minItems: 2, maxItems: 2 },
+  });
+  const response = requests.question(1, { ...params, message: "Colors" });
+  const event = events.find((e) => e.type === "request")!;
+  const { running, sessions, items, report, last } = setup();
+  const session = await running();
+  report(event);
+  const line = () => items(session).find((item) => item.kind === "request")!;
+  const request = line().request;
+  const answer = (chosen: string[]) => ({
+    kind: "question" as const,
+    answers: [{ chosen, written: null }],
+  });
+  for (const chosen of [["Red"], colors]) {
+    expect(() => sessions.answer({ session, request, answer: answer(chosen) })).toThrow(
+      /2 values/u,
+    );
+    expect(line().outcome).toBe("open");
+    requests.answer(event.key, answer(chosen));
+  }
+  expect(event.details).toMatchObject({
+    questions: [{ text: "Choose exactly 2. Colors", multiple: true, minItems: 2, maxItems: 2 }],
+  });
+  const pair = ["Blue", "Green"];
+  sessions.answer({ session, request, answer: answer(pair) });
+  await tick();
+  expect(line().outcome).toBe("answered");
+  const reply = last().answers[0]!;
+  requests.answer(reply.key, reply.answer);
+  expect(await response).toEqual({ action: "accept", content: { Colors: pair } });
+});
+
 test("forms map titled arrays, written numbers and original property keys without coercing invalid numbers", () => {
   const result = formOf(
     {
@@ -545,6 +602,8 @@ test.each([
   },
   { p: { type: "string", enum: ["x"], oneOf: [{ title: "X", const: "x" }] } },
   { p: { type: "array", items: {} } },
+  { p: { type: "array", items: { enum: ["a"] }, minItems: 2 } },
+  { p: { type: "array", items: { enum: ["a", "b"] }, minItems: 2, maxItems: 1 } },
   { p: { type: "array", items: { type: "object", enum: ["a"] } } },
   { p: { type: "string", enum: ["x".repeat(201)] } },
   { p: { type: "string", enum: Array.from({ length: 17 }, (_, i) => String(i)) } },

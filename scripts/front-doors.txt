@@ -82,7 +82,6 @@ composer/drafts.ts <- new-session/memory.ts
 composer/drafts.ts <- new-session/propose.ts
 composer/drafts.ts <- new-session/start.ts
 composer/drafts.ts <- permissions/ModePicker.tsx
-composer/drafts.ts <- projects/Clones.dom.test.tsx
 composer/drafts.ts <- start/GettingStarted.tsx
 composer/drafts.ts <- terminals/TerminalPane.tsx
 composer/drafts.ts <- terminals/context.tsx
@@ -407,8 +406,6 @@ history/history.ts <- new-session/NewSessionView.dom.test.tsx
 history/history.ts <- new-session/propose.ts
 history/history.ts <- new-session/start.ts
 history/history.ts <- notifications/Notifications.dom.test.tsx
-history/history.ts <- notifications/Notifications.tsx
-history/history.ts <- notifications/watch.ts
 history/history.ts <- pages/Visuals.dom.test.tsx
 history/history.ts <- palette/steps.tsx
 history/history.ts <- permissions/ModePicker.dom.test.tsx
@@ -611,7 +608,6 @@ new-session/memory.ts <- forge/Forge.dom.test.tsx
 new-session/memory.ts <- forge/Start.tsx
 new-session/memory.ts <- machines/memory.ts
 new-session/memory.ts <- machines/workspace.dom.test.tsx
-new-session/memory.ts <- projects/Clones.dom.test.tsx
 new-session/memory.ts <- schedules/Editor.tsx
 new-session/memory.ts <- schedules/Schedules.dom.test.tsx
 new-session/memory.ts <- shell/SessionView.tsx

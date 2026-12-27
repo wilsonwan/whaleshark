@@ -10,10 +10,14 @@ This page describes the phone app. The desktop app has the same page and does th
 
 ## Use an app in a conversation
 
-In the desktop app, a tool used by Codex can show a small app under its step.
-Scroll to the step to load it. The app can use your colours and fonts and follow theme changes.
-Press **Full screen** for more room. The app can also open full screen just after you press
-something in it. Press **Exit full screen** to return to the conversation.
+On the phone and the desktop, a tool used by Codex can show a small app under its step.
+Scroll to the step to load it. The app can follow your light or dark theme. On the desktop it can
+use your colours and fonts too.
+
+Press **Full screen** for more room. On the desktop, the app can also open full screen just after
+you press something in it. Press **Exit full screen** to return to the conversation.
+On the phone, drag up or down to scroll the conversation. In full screen, the same drag scrolls
+the app. Press **Back** to return.
 
 The app can use read-only tools on the same server. For other tools, check the name and
 what will be sent before you press **Allow**. You also choose whether to open a link or
@@ -32,7 +36,10 @@ Whaleshark also tries again when it reconnects if the step is in view. Neither r
 2. Type a **Name** and the **Web address** that the maker of the server gives you.
 3. Press **Add** at the bottom.
 
-If the server wants you to sign in, Whaleshark offers that next. Press **Sign in**. The page opens in
+If the server needs both a key and sign-in, add the key first. Whaleshark can then show whether
+you are signed in.
+
+If the server asks you to sign in, press **Sign in**. The page opens in
 the browser of your phone, also when the computer has no screen. When you are done there, Whaleshark
 comes back by itself. If it does not, the page says so, and you go back to Whaleshark yourself.
 
@@ -63,8 +70,9 @@ trust.
 
 ## Choose who gets it
 
-A server is on for every session unless you turn it off with its switch. Turning it off keeps its key
-and its sign-in.
+On the phone, a new server is on for every session by default. On desktop, a new local server is
+off unless you select **Offer to every session**. A copy added from a folder on desktop starts off too.
+Turning a server off keeps its key and its sign-in.
 
 Open the server to choose for one agent or one folder: **As usual**, **On** or **Off**. **Off** for
 the folder or the agent always wins.

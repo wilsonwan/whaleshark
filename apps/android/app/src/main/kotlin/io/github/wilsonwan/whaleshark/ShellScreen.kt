@@ -351,13 +351,12 @@ internal fun ShellScreen(shell: Shell) {
             val listed = EntityKey("session", id) in shown.entities
             val current = source.connection != null && activityState.current
             val refusal = state.refusal().takeUnless { state == MachineState.Idle }
-            if (!listed && !current && refusal == null) return@LaunchedEffect
-            pending = null
-            if (listed) openSession(currentMachine, id)
-            else
+            if (listed || current) openSession(currentMachine, id)
+            else if (refusal != null) {
+                pending = null
                 shell.message.value =
-                    if (current) "This session no longer exists."
-                    else "${refusal?.about(currentMachine.name)}, so this session cannot be opened."
+                    "${refusal.about(currentMachine.name)}, so this session cannot be opened."
+            }
         }
     }
     val permission =

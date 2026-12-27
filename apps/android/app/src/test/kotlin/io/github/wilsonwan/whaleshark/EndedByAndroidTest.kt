@@ -292,12 +292,21 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         tag("file-entries").assertIsDisplayed()
     }
 
-    private suspend fun TestScope.changes(lines: Int = 1, staged: Boolean = false): FakeMachine {
+    private suspend fun TestScope.changes(
+        lines: Int = 1,
+        staged: Boolean = false,
+        partial: Boolean = false,
+    ): FakeMachine {
         val fake = openList()
         val files = fake.files
         files.status =
             files.status(
-                if (staged) files.changed("a.kt", staged = "modified", unstaged = null)
+                if (staged)
+                    files.changed(
+                        "a.kt",
+                        staged = "modified",
+                        unstaged = "modified".takeIf { partial },
+                    )
                 else files.changed("a.kt"),
                 files.changed("b.kt"),
                 branch = "topic",
@@ -403,6 +412,98 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
     }
 
     @Test
+    fun untouchedPickerStillUsesTheIndexAfterRestart() = runTest {
+        val fake = changes(staged = true, partial = true)
+        press("commit-ways")
+        press("choose-files")
+        tag("git-message").performTextInput("Save")
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun restoredPickerLeavesNewFilesUncheckedOnRefresh() = runTest {
+        val fake = changes(staged = true, partial = true)
+        val files = fake.files
+        press("commit-ways")
+        press("choose-files")
+        tag("git-message").performTextInput("Keep the staged part")
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        files.status =
+            files.status(
+                files.changed("a.kt", staged = "modified"),
+                files.changed("b.kt"),
+                files.changed("c.kt"),
+                branch = "topic",
+            )
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        tag("choose-2").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun restoredExclusionsSurviveAnIndexRefresh() = runTest {
+        val fake = changes(staged = true, partial = true)
+        val files = fake.files
+        press("commit-ways")
+        press("choose-files")
+        tag("git-message").performTextInput("Keep the first")
+        endAndReturn()
+        tag("choose-1").assertIsOff()
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"), branch = "topic")
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        val staged = fake.params("git.stage").single().getValue("paths").jsonArray
+        assertEquals(listOf("a.kt"), staged.map { it.jsonPrimitive.content })
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun restoredPickerChecksLaterPagesBeforeCommitting() = runTest {
+        val fake = changes(staged = true, partial = true)
+        val files = fake.files
+        fake.statusPages(
+            checkNotNull(files.status),
+            files.status(files.changed("a.kt", staged = "modified"), branch = "topic"),
+            "a.kt",
+            files.status(files.changed("b.kt"), branch = "topic"),
+        )
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        press("commit-ways")
+        press("choose-files")
+        tag("more-changes").assertExists()
+        tag("git-message").performTextInput("Keep the staged part")
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.unstage").isEmpty())
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
     fun aCommitHasItsMessageAndItsFiles() = runTest {
         val fake = changes()
         press("commit-ways")
@@ -420,6 +521,129 @@ class EndedByAndroidTest : ShellFixture(ConversationClock.rule()) {
         press("commit-only")
         val staged = fake.params("git.stage").single().getValue("paths").jsonArray
         assertEquals(listOf("a.kt"), staged.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun untouchedPickerKeepsReviewedFilesWhenTheIndexIsCleared() = runTest {
+        val fake = changes(staged = true, partial = true)
+        val files = fake.files
+        press("commit-ways")
+        press("choose-files")
+        tag("git-message").performTextInput("Keep the first")
+        files.status =
+            files.status(
+                files.changed("a.kt"),
+                files.changed("b.kt"),
+                files.changed("c.kt"),
+                branch = "topic",
+            )
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        tag("choose-2").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        val staged = fake.params("git.stage").single().getValue("paths").jsonArray
+        assertEquals(listOf("a.kt"), staged.map { it.jsonPrimitive.content })
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    private fun TestScope.chooseFromThree(fake: FakeMachine, staged: String? = null) {
+        val files = fake.files
+        files.status =
+            files.status(
+                files.changed("a.kt", staged = staged),
+                files.changed("b.kt"),
+                files.changed("c.kt"),
+                branch = "topic",
+            )
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        press("commit-ways")
+        press("choose-files")
+    }
+
+    @Test
+    fun restoringMatchingPathsKeepsTheStagedVersion() = runTest {
+        val fake = changes()
+        val files = fake.files
+        chooseFromThree(fake)
+        press("choose-1")
+        press("choose-2")
+        tag("git-message").performTextInput("Keep the staged part")
+        files.status =
+            files.status(
+                files.changed("a.kt", staged = "modified"),
+                files.changed("c.kt"),
+                branch = "topic",
+            )
+        endAndReturn()
+        tag("choose-0").assertIsOn()
+        tag("choose-1").assertIsOff()
+        press("commit-ways")
+        press("commit-only")
+        assertEquals(1, fake.params("git.commit").size)
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.unstage").isEmpty())
+    }
+
+    @Test
+    fun restoringKeepsCheckedUnstagedFiles() = runTest {
+        val fake = changes(staged = true, partial = true)
+        val files = fake.files
+        val original = files.status
+        chooseFromThree(fake, staged = "modified")
+        press("choose-1")
+        tag("git-message").performTextInput("Keep both")
+        files.status = original
+        endAndReturn()
+        tag("choose-1").assertIsOn()
+        press("commit-ways")
+        press("commit-only")
+        assertEquals(JsonPrimitive(true), fake.params("git.stage").single()["all"])
+        assertEquals(1, fake.params("git.commit").size)
+    }
+
+    @Test
+    fun restoringWithoutTheExcludedFileKeepsTheStagedVersion() = runTest {
+        val fake = changes()
+        val files = fake.files
+        press("commit-ways")
+        press("choose-files")
+        press("choose-1")
+        tag("git-message").performTextInput("Keep the staged part")
+        files.status = files.status(files.changed("a.kt", staged = "modified"), branch = "topic")
+        endAndReturn()
+        press("commit-ways")
+        press("commit-only")
+        assertEquals(1, fake.params("git.commit").size)
+        assertTrue(fake.params("git.stage").isEmpty())
+        assertTrue(fake.params("git.unstage").isEmpty())
+    }
+
+    @Test
+    fun absentExclusionLeavesTheNextIndexAlone() = runTest {
+        val fake = changes()
+        val files = fake.files
+        press("commit-ways")
+        press("choose-files")
+        press("choose-1")
+        tag("git-message").performTextInput("Add the first")
+        endAndReturn()
+        files.after["git.commit"] = files.status(files.changed("b.kt"), branch = "topic")
+        press("commit-ways")
+        press("commit-only")
+        files.status = files.status(files.changed("c.kt", staged = "modified"), branch = "topic")
+        val changes = app.shell.machines.value!!.single().sessions!!.changes("s1")
+        compose.runOnIdle { changes.load() }
+        settle()
+        endAndReturn()
+        tag("git-message").performTextInput("Keep the staged part")
+        press("commit-ways")
+        press("commit-only")
+        assertEquals(2, fake.params("git.commit").size)
+        assertEquals(1, fake.params("git.stage").size)
     }
 
     @Test

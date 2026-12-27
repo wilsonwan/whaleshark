@@ -254,6 +254,8 @@ test("both kinds start on the hub with local choices behind More", async () => {
   expect(add.getByText(/The hub, Shelf, sees what agents send/)).toBeTruthy();
   await user.type(add.getByLabelText("Server name"), "tickets");
   await user.type(add.getByLabelText("URL"), "https://tickets.example/mcp");
+  await user.click(add.getByRole("button", { name: "Add secret header" }));
+  await user.type(add.getByLabelText("Header 1 name"), "Token");
   await user.click(add.getByRole("button", { name: "Review" }));
   await user.click(add.getByRole("button", { name: "Confirm and save" }));
   await waitFor(() => expect(shelf.of("hub.mcpAdd")).toHaveLength(1));
@@ -263,6 +265,7 @@ test("both kinds start on the hub with local choices behind More", async () => {
     computers: null,
   });
   expect(await screen.findByRole("group", { name: "tickets" })).toBeTruthy();
+  expect(await screen.findByText("Added on the hub. Switched on.")).toBeTruthy();
 });
 
 test("says with whose rights a program runs on the hub, and limits the name there", async () => {
@@ -481,7 +484,7 @@ test.each([false, true])(
         : {},
     );
 
-    desk.answers["mcp.add"] = () => ({ server: server("added", notes) });
+    desk.answers["mcp.add"] = () => ({ server: server("added", { ...notes, enabled: false }) });
     await user.click(screen.getByRole("button", { name: "Add a server" }));
     const add = await dialog("Add server");
     if (full)
@@ -497,6 +500,10 @@ test.each([false, true])(
     await user.click(resumed.getByRole("button", { name: "Review" }));
     await user.click(resumed.getByRole("button", { name: "Confirm and save" }));
     await waitFor(() => expect(desk.of("mcp.add")).toHaveLength(1));
+    expect(desk.of("mcp.add")[0]).toMatchObject({ enabled: false });
+    expect(
+      await screen.findByText("Added only on Desk. Turn it on before agents can use it."),
+    ).toBeTruthy();
     expect(shelf.of("hub.mcpAdd")).toEqual([]);
   },
 );

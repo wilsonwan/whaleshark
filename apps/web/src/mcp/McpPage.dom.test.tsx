@@ -117,8 +117,34 @@ test("Add preserves argument boundaries, rejects a whole invalid paste and shows
       },
     },
   });
+  expect(screen.getByText("Added. Turn it on before agents can use it.")).toBeTruthy();
   unfoldAll();
   expect(button("Set Environment variable KEY for read2")).toBeTruthy();
+});
+test("adding a server tells whether it is on or off", async () => {
+  await mount();
+  async function add(name: string, enabled: boolean) {
+    click("Add a server");
+    type("Server name", name);
+    type("Command", "sample");
+    click("Add secret variable");
+    type("Variable 1 name", "KEY");
+    if (enabled) fireEvent.click(screen.getByRole("switch", { name: "Offer to every session" }));
+    click("Review");
+    click("Confirm and save");
+    await closed();
+  }
+  await add("notes", false);
+  expect(screen.getByText("Added. Turn it on before agents can use it.")).toBeTruthy();
+  await add("read", true);
+  expect(screen.getByText("Added. Offered to every session.")).toBeTruthy();
+});
+test("switching a server off confirms the save without promising access", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("switch", { name: "Offer tasks to every session" }));
+  click("Confirm");
+  await closed();
+  expect(screen.getByText("Saved.")).toBeTruthy();
 });
 test("HTTP edit shows both origins, retained keys and the remedy even for an unset header", async () => {
   const source = sample();
@@ -837,7 +863,7 @@ test("repository files are read on demand and Add uses an independent off defini
   click("Review");
   expect(change).not.toHaveBeenCalled();
   click("Confirm and save");
-  await screen.findByText(/^Added\./);
+  await screen.findByText("Added. Turn it on before agents can use it.");
   expect(change.mock.calls[0]?.[1]).toEqual({
     method: "mcp.add",
     params: {

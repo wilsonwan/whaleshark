@@ -115,15 +115,17 @@ class McpServers(private val link: MachineLink, private val actions: SessionActi
         val now = current.draft().definition()
         val name = definition.name.takeUnless { it == before.name }
         val enabled = definition.enabled.takeUnless { it == before.enabled }
-        val transport = definition.transport.takeUnless { it == before.transport }
+        val transport = definition.transport.takeUnless { it.sameSettings(before.transport) }
         fun matches(server: McpDefinition) =
             (name == null || server.name == name) &&
                 (enabled == null || server.enabled == enabled) &&
-                (transport == null || server.transport == transport)
+                (transport == null || server.transport.sameSettings(transport))
         if (matches(now)) return Success(current)
         if (
             name != null && now.name != before.name && now.name != name ||
-                transport != null && now.transport != before.transport && now.transport != transport
+                transport != null &&
+                    !now.transport.sameSettings(before.transport) &&
+                    !now.transport.sameSettings(transport)
         )
             return Failure("This server changed elsewhere. Open it again.")
         val original = before.takeIf { MCP_EDITS in source.features }

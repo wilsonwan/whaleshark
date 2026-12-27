@@ -1,5 +1,6 @@
 export {
   customThemes,
+  terminalTheme,
   saveCustomTheme,
   codeFontLabels,
   codeFonts,

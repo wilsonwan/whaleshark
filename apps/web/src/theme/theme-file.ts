@@ -1,8 +1,28 @@
-import { colourThemeSchema, type ColourTheme } from "@whaleshark/protocol";
-import { luminance, presets } from "./colours";
+import { colourThemeSchema } from "@whaleshark/protocol";
+import { luminance, presets, terminalNames, type ColourTheme } from "./colours";
 
-export function exportTheme(theme: ColourTheme) {
-  return JSON.stringify(colourThemeSchema.parse(theme), null, 2);
+const editorKeys = terminalNames.map(
+  (name) => "terminal.ansi" + name[0]!.toUpperCase() + name.slice(1),
+);
+
+export function exportTheme({ terminal, ...theme }: ColourTheme) {
+  const base = colourThemeSchema.parse(theme);
+  if (!terminal) return JSON.stringify(base, null, 2);
+  return JSON.stringify(
+    {
+      name: base.name,
+      colors: {
+        "editor.background": base.surface,
+        "editor.foreground": base.text,
+        "sideBar.background": base.background,
+        focusBorder: base.accent,
+        "panel.border": base.border,
+        ...Object.fromEntries(editorKeys.map((key, i) => [key, terminal[i] ?? undefined])),
+      },
+    },
+    null,
+    2,
+  );
 }
 
 function opaque(value: unknown) {
@@ -61,5 +81,6 @@ export function importTheme(source: string): ColourTheme {
       pick("panel.border", "sideBar.border", "editorGroup.border") ?? presets[scheme][0]!.border,
   });
   if (!parsed.success) throw new Error("Use a theme name of 1 to 64 characters.");
-  return parsed.data;
+  const terminal = editorKeys.map((key) => pick(key) ?? null);
+  return terminal.some(Boolean) ? { ...parsed.data, terminal } : parsed.data;
 }

@@ -26,7 +26,7 @@ class ColourThemesTest {
             }
         for (item in Json.parseToJsonElement(source).jsonArray) {
             val example = item.jsonObject
-            val theme = checkNotNull(readTheme(example.getValue("theme")))
+            val theme = checkNotNull(readTheme(example.getValue("theme"), example["terminal"]))
             val builtIn = example.getValue("builtIn").jsonPrimitive.boolean
             val palette =
                 if (builtIn) presets.single { it.name == theme.name && it.dark == theme.dark }
@@ -43,6 +43,23 @@ class ColourThemesTest {
                     value and 0xffffff,
                     colors[token].toArgb() and 0xffffff,
                 )
+            }
+            val page = colors[ColorTokens.bgWindow]
+            val terminal = colors.terminalPalette(page)
+            assertEquals(16, terminal.size)
+            val names = example.getValue("palette").jsonObject.values.toList()
+            val backgroundIndex = if (theme.dark) 0 else 7
+            for ((index, colour) in terminal.withIndex()) {
+                if (index == backgroundIndex) {
+                    assertEquals(if (theme.dark) page else colors[ColorTokens.textMuted], colour)
+                    continue
+                }
+                assertEquals(
+                    names[index].jsonPrimitive.content.drop(1).toInt(16),
+                    colour.toArgb() and RGB_BITS,
+                )
+                val (low, high) = listOf(page.luminance(), colour.luminance()).sorted()
+                assertTrue((high + 0.05f) / (low + 0.05f) >= 4.5f)
             }
             if (colors.original) continue
             with(ColorTokens) {

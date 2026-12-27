@@ -167,6 +167,63 @@ class McpPagesTest : ShellFixture() {
     }
 
     @Test
+    fun signInWaitsForTheRequiredHeader() = runTest {
+        servers.has("docs", ScriptedMcp.remote(signIn = true, keys = listOf("Token")))
+        open()
+        tap("mcp-m0")
+        flush()
+        text("Signed in").assertDoesNotExist()
+        tag("mcp-sign-out").assertDoesNotExist()
+        text("Add the key to check sign-in.").assertExists()
+        press("mcp-key-Token")
+        tag("mcp-key").performTextInput("example-only")
+        press("mcp-key-save")
+        flush()
+        text("Signed in").assertDoesNotExist()
+        tag("mcp-sign-out").assertDoesNotExist()
+        text("Signed out").assertExists()
+        tag("mcp-sign-in").assertExists()
+    }
+
+    @Test
+    fun anOutsideSignOutDismissesTheConfirmation() = runTest {
+        servers.has("docs", ScriptedMcp.remote(signIn = true), signedIn = true)
+        val fake = open()
+        tap("mcp-m0")
+        press("mcp-sign-out")
+        tag("mcp-confirm-sign-out").assertExists()
+        val other = ScriptedMcp()
+        other.has("docs", ScriptedMcp.remote(signIn = true))
+        fake.change(other.entity())
+        flush()
+        tag("mcp-confirm-sign-out").assertDoesNotExist()
+        tag("mcp-sign-in").assertExists()
+        fake.change(servers.entity())
+        flush()
+        tag("mcp-confirm-sign-out").assertDoesNotExist()
+    }
+
+    @Test
+    fun anUnknownSignInStatusOffersNeitherAction() = runTest {
+        signedOut()
+        val fake = open()
+        tap("mcp-m0")
+        val entity = servers.entity()
+        val data = entity.getValue("data").jsonObject
+        val server = data.getValue("servers").jsonArray.single().jsonObject
+        val unknown = server.changed { put("status", "unknown") }
+        fake.change(
+            entity.changed {
+                put("data", data.changed { put("servers", JsonArray(listOf(unknown))) })
+            }
+        )
+        flush()
+        text("Sign-in status unknown.").assertExists()
+        tag("mcp-sign-in").assertDoesNotExist()
+        tag("mcp-sign-out").assertDoesNotExist()
+    }
+
+    @Test
     fun aRefusedSwitchSaysWhyInItsRow() = runTest {
         servers.has("files")
         val fake = open()

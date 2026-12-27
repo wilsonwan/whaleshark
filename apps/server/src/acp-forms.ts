@@ -13,9 +13,9 @@ import {
 import { markedText } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
 import { fitsText, type TextCleaner } from "./clean-text.ts";
-import { unsafeInteger } from "./requests.ts";
+import { type AnswerLimits, selectionLimits, selectionPrompt, unsafeInteger } from "./requests.ts";
 
-export interface Field {
+export interface Field extends AnswerLimits {
   key: string;
   type: "number" | "string" | "array" | "boolean";
   options: { label: string; value: string }[];
@@ -90,7 +90,13 @@ function fieldOf(key: string, property: Fields, clean: TextCleaner): Field | und
     items.oneOf == null
   ) {
     const options = choices(items, true, clean);
-    if (options) return { key, type, options };
+    if (!options) return;
+    const limits = selectionLimits(
+      options.length,
+      property.minItems ?? undefined,
+      property.maxItems ?? undefined,
+    );
+    if (limits) return { key, type, options, ...limits };
   }
   if (type === "boolean")
     return {
@@ -131,16 +137,23 @@ export function formOf(params: Fields, clean: TextCleaner) {
     const description = property.description;
     if (typeof title !== "string" || (description != null && typeof description !== "string"))
       return;
-    const text = formText(description ? `${title}\n${description}` : title, clean);
-    if (!title.trim() || text === undefined || !fitsText(text, maxQuestionTextLength)) return;
-    const prompt = !fields.length && heading !== text ? heading : "";
+    const { minItems, maxItems } = field;
+    const multiple = field.type === "array" && maxItems !== 1;
+    const count = multiple ? selectionPrompt(field.options.length, minItems, maxItems) : "";
+    const label = formText(description ? `${title}\n${description}` : title, clean);
+    if (!title.trim() || label === undefined || !fitsText(label, maxQuestionTextLength)) return;
+    const text = count
+      ? `${count} ${clean.cut(label, maxQuestionTextLength - count.length - 1)}`
+      : label;
+    const prompt = !fields.length && heading !== label && heading !== text ? heading : "";
     const room = maxQuestionTextLength - Array.from(text).length - 1;
     const prefix = prompt && room > 1 ? `${clean.cut(prompt, room)}\n` : "";
     questions.push({
       text: prefix + text,
       ...(prefix && { fieldStart: prefix.length }),
       header: prompt && !prefix ? clean.cut(prompt, maxQuestionHeaderLength) : null,
-      multiple: field.type === "array",
+      multiple,
+      ...(count && { minItems, maxItems }),
       written: !field.options.length,
       options: field.options.map(({ label }) => ({ label, description: null })),
     });
@@ -172,6 +185,8 @@ export function formResponse(
     answers.length !== fields.length ||
     fields.some((field, i) => {
       const answer = answers[i]!;
+      if (field.minItems !== undefined && answer.chosen.length < field.minItems) return true;
+      if (field.maxItems !== undefined && answer.chosen.length > field.maxItems) return true;
       const pathRoom =
         (answer.attachments?.length ?? 0) * (maxPathLength + "\nAttached file: ".length);
       if (answer.written !== null && !fitsText(answer.written, maxWrittenLength + pathRoom))

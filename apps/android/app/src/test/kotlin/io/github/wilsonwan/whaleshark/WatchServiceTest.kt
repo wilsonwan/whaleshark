@@ -225,6 +225,27 @@ class WatchServiceTest : ShellFixture() {
     }
 
     @Test
+    fun tapOpensAnArchivedSessionOutsideTheDirectory() = runTest {
+        val archived =
+            FakeMachine.session("old").sessionData {
+                put("archivedAt", 1)
+                put("state", "done")
+            }
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(), FakeMachine.session("s1"), archived),
+            )
+        openList(fake)
+        assertNull(fake.directory.snapshot.value.sessionData("old"))
+        owner.tap(Opening(NoticeDestination("m", "old")))
+        flush()
+        loaded("timeline")
+        assertTrue("timeline.subscribe old" in fake.timelineCalls())
+        assertEquals(1L, fake.directory.snapshot.value.sessionData("old")?.archivedAt)
+    }
+
+    @Test
     fun verifiedNavigationWaitsForCurrentDirectoryAndSurvivesRotation() = runTest {
         grant()
         val fake = openList()
@@ -256,7 +277,8 @@ class WatchServiceTest : ShellFixture() {
         tap("back")
         awaitTag("session-s1")
         owner.tap(Opening(NoticeDestination("m", "missing")))
-        compose.onNodeWithText("This session no longer exists.").assertExists()
+        flush()
+        compose.onNodeWithText("This session is no longer on office.").assertIsDisplayed()
         owner.tap(Opening(NoticeDestination("gone", "s1")))
         awaitTag("search")
     }

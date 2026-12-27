@@ -107,9 +107,9 @@ export function memoryFor(machine: string) {
 }
 
 /** Whether a new session is being written or started. */
-export function writingNewSession() {
-  const machine = newMachine();
-  return memory.starting || memory.draft !== "" || draftFor(newSessionKey, machine).occupied;
+export function writingNewSession(machine = newMachine()) {
+  const { starting, draft } = memoryFor(machine);
+  return starting || draft !== "" || draftFor(newSessionKey, machine).occupied;
 }
 
 export function selectTarget(machine: string, project?: string, explicit = true) {
@@ -136,8 +136,9 @@ export function selectTarget(machine: string, project?: string, explicit = true)
 
 export function visitedProject(source: SessionSource, project: string) {
   const machine = source.machineId;
+  if (writingNewSession(machine)) return;
   if (!machine) return remember({ project });
-  if (memory.machine === null && !memory.starting) return selectTarget(machine, project, false);
+  if (memory.machine === null && !writingNewSession()) return selectTarget(machine, project, false);
   if (machine === newMachine()) return remember({ project });
   const old = memoryFor(machine);
   saved.set(machine, {

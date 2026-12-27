@@ -1732,7 +1732,6 @@ export class Sessions implements ToolSessions {
       archivedAt: null,
     };
     if (live.turn === undefined && !waiting) {
-      this.#options.checkWorkerStart?.(params.session);
       this.#options.attachments.requireFiles(attachments);
       const automatic =
         (live.record.state === "idle" || cut?.start === true) && !live.record.titleByUser;
@@ -2373,6 +2372,16 @@ export class Sessions implements ToolSessions {
         return false;
     }
     return true;
+  }
+
+  hasRunningChildren(id: string): boolean {
+    for (const key of this.#tree(id)) {
+      if (this.#options.away?.running(key)) return true;
+      for (const start of this.#starting) if (start.parent === key) return true;
+      const child = key !== id && this.#options.directory.get("session", key);
+      if (child && turnRuns(child.data.state)) return true;
+    }
+    return false;
   }
 
   *#tree(id: string) {
@@ -6438,6 +6447,7 @@ export class Sessions implements ToolSessions {
       const { agent, mode } = live.record;
       throw new ActionError(errorCode.notAllowed, modeNotOffered(agent, mode));
     }
+    this.#options.checkWorkerStart?.(live.record.id);
     const ceiling = this.#options.workerCeiling?.(live.record.id);
     if (
       ceiling &&

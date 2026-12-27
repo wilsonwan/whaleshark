@@ -17,6 +17,23 @@
   --meadow-ember-accent: light-dark(#206543, #ffaf83);
   --meadow-ember-border: light-dark(#bfd6c2, #523932);
 
+  --ansi-black: light-dark(#000000, #000000);
+  --ansi-red: light-dark(#a32226, #f27272);
+  --ansi-green: light-dark(#00632b, #50c879);
+  --ansi-yellow: light-dark(#735600, #dbb745);
+  --ansi-blue: light-dark(#1745ac, #649aff);
+  --ansi-magenta: light-dark(#902075, #d775ca);
+  --ansi-cyan: light-dark(#005b63, #43bfca);
+  --ansi-white: light-dark(#d3d3d3, #d3d3d3);
+  --ansi-bright-black: light-dark(#424242, #999999);
+  --ansi-bright-red: light-dark(#d52d32, #ffa4a4);
+  --ansi-bright-green: light-dark(#008335, #80fca1);
+  --ansi-bright-yellow: light-dark(#967300, #ffe674);
+  --ansi-bright-blue: light-dark(#2166ee, #9dcaff);
+  --ansi-bright-magenta: light-dark(#bb339f, #ffa5ef);
+  --ansi-bright-cyan: light-dark(#007e86, #80f6fe);
+  --ansi-bright-white: light-dark(#ffffff, #ffffff);
+
   --github-open: light-dark(#1a7f37, #3fb950);
   --github-merged: light-dark(#8250df, #ab7df8);
   --github-closed: light-dark(#cf222e, #f85149);

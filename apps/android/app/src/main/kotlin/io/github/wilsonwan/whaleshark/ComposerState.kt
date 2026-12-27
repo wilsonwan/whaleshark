@@ -117,15 +117,17 @@ internal class ComposerState(
         }
 
     /** Puts [text] into the message box, after what is there. */
-    fun suggest(text: String) {
+    fun suggest(text: String): Boolean {
         val written = draft
-        draft =
+        val proposed =
             written.edit(
                 listOf(written.text.trimEnd(), text)
                     .filter { it.isNotEmpty() }
                     .joinToString("\n\n"),
                 ProtocolLimits.MAX_MESSAGE_LENGTH,
             )
+        draft = proposed
+        return draft === proposed && proposed.attempted == null
     }
 
     /**

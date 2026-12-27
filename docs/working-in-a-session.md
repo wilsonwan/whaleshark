@@ -66,6 +66,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   works at the start of any word. It lists the skills, your saved prompts and the commands of the
   agent, and gets shorter with each letter. Both are also in the menu of **+** there. Skills are
   listed before the agent has started, and the commands of some agents only after its first answer.
+  On the web and desktop, Enter does nothing while the list says “Loading…”. Press Enter when a
+  choice appears to select it, or Escape to close the list.
 - Press **+**, then **Attach files or images** to add a picture or a file.
   On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
@@ -196,6 +198,7 @@ On the phone, press **Read aloud** below an answer, beside **Copy** and **Share*
   buttons, and never shows what is read.
 - It pauses for a call and for the sound of another app.
 - It stays paused while you dictate. When you finish, press **Go on reading** to continue.
+- A phone update waits for the reading to finish. If it is paused, resume it or press **Stop reading**.
 - Code is left out, unless you turn off **Skip code blocks** in the settings.
 
 ## Answer the agent
@@ -217,7 +220,7 @@ It goes away when you write or leave the session.
   that the agent wants to read, or edit, at the same time are one approval with a tick for each.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
-  there are several. If OpenCode asks for a certain number of choices, the question says how many.
+  there are several. If you need to pick a certain number of choices, the question says how many.
   You can send once you have the right number. A written answer counts as one choice.
   If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
@@ -771,7 +774,12 @@ shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
 **Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
 Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+On Android, a shortcut you pinned to your home screen still opens the archived session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
+
+When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
+sessions separately. **Undo** reverses only the changes that succeeded and leaves newer pins and
+snoozes alone.
 
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves

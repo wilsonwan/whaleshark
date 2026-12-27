@@ -28,7 +28,7 @@ import { useFiles, openFile } from "../files";
 import { openPage } from "../help";
 import { Revealed } from "../ui/Revealed";
 import { hiddenLinks, printedLinks, type LinkActions } from "./links";
-import { useAppearance, useShowsDark } from "../theme";
+import { terminalTheme, useAppearance, useShowsDark } from "../theme";
 import { Button } from "../ui/Button";
 import { Menu, MenuItem } from "../ui/Menu";
 import { useTerminals } from "./context";
@@ -52,6 +52,7 @@ function appearance(element: HTMLElement) {
     fontFamily: style.fontFamily,
     fontSize: parseFloat(style.fontSize) || 13,
     theme: {
+      ...terminalTheme(),
       background: style.backgroundColor,
       foreground: style.color,
       cursor: getComputedStyle(mark).color,
@@ -195,6 +196,7 @@ function connect(
       cols: size.cols,
       rows: size.rows,
       scrollback: 1000,
+      minimumContrastRatio: 4.5,
       disableStdin: true,
       linkHandler: hiddenLinks(links),
       windowOptions: { getIconTitle: false, getWinTitle: false },
@@ -307,7 +309,7 @@ function connect(
     lines,
     unselect: () => terminal?.clearSelection(),
     theme() {
-      if (terminal && !stopped) {
+      if (terminal && !disposed) {
         terminal.options = appearance(element);
         schedule();
       }

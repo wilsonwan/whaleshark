@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { currentView, getHistory } from "../history/history";
+import { visibleSession } from "./visible";
 import { updateLayout, withSidebar } from "../layout/layout";
 import type { MachinesStore } from "../machines/store";
 import { openGuest, useGuestLinks } from "../guests";
@@ -19,23 +19,11 @@ export function Notifications({
   const guests = useGuestLinks();
   const [missing, setMissing] = useState(false);
   useEffect(() => {
-    function openKey() {
-      const view = currentView(getHistory());
-      if (view.kind === "mission") {
-        const scope = source.forMachine?.(view.machine) ?? source;
-        const chat = scope.missions?.snapshot().rows.get(view.id)?.data.session;
-        return chat ? view.machine + "/" + chat : undefined;
-      }
-      if (source.forMachine && view.kind === "session") return view.id;
-      const status = source.getConnection();
-      if (view.kind === "session" && status.source === "server")
-        return status.state.machine + "/" + view.id;
-    }
     const showMissing = () => {
       updateLayout((state, window) => withSidebar({ ...state, drawer: null }, true, window));
       setMissing(true);
     };
-    return watchNotifications(desktop, [source], machines, openKey, showMissing, (guest) =>
+    return watchNotifications(desktop, [source], machines, visibleSession, showMissing, (guest) =>
       openGuest(source, guests, guest),
     );
   }, [desktop, source, machines, guests]);

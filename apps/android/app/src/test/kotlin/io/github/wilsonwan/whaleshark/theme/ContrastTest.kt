@@ -17,8 +17,9 @@ class ContrastTest : ShellFixture() {
     }
 
     @Test
-    fun ansiBlackRemainsReadableOnAMidGreyLightTheme() {
-        val grey = presets.first { !it.dark }.copy(background = 0xaaaaaa, text = 0)
+    fun terminalColoursRemainReadableOnAMidGreyLightTheme() {
+        val grey =
+            presets.first { !it.dark }.copy(background = 0xaaaaaa, text = 0, accent = 0xff0000)
         val themes = ColourThemes(light = "grey", own = mapOf("grey" to grey))
         lateinit var look: TerminalLook
         compose.activityRule.scenario.onActivity {
@@ -28,6 +29,42 @@ class ContrastTest : ShellFixture() {
         assertEquals(Color(0xffaaaaaa), look.ground)
         assertEquals(Color.Black, look.palette.first())
         assertTrue(contrast(look.palette.first(), look.ground) >= 4.5f)
+        for ((index, colour) in look.palette.withIndex()) if (index != 7)
+            assertTrue(contrast(colour, look.ground) >= 4.5f)
+        assertTrue(look.palette[4].blue > look.palette[4].red)
+        assertTrue(
+            look.palette[5].red > look.palette[5].green &&
+                look.palette[5].blue > look.palette[5].green
+        )
+    }
+
+    @Test
+    fun terminalBackgroundsKeepTheirThemeColours() {
+        lateinit var light: TerminalLook
+        lateinit var dark: TerminalLook
+        compose.activityRule.scenario.onActivity {
+            it.setContent {
+                WhalesharkTheme(false) { light = terminalLook() }
+                WhalesharkTheme(true) { dark = terminalLook() }
+            }
+        }
+        compose.waitForIdle()
+        assertTrue(contrast(dark.palette[1], dark.palette[0]) >= 4.5f)
+        assertEquals(ColorTokens.bgWindow.dark, dark.palette[0])
+        assertEquals(ColorTokens.textMuted.light, light.palette[7])
+    }
+
+    @Test
+    fun selectionTextReadsOnTheSelection() {
+        val grey =
+            presets.first { !it.dark }.copy(background = 0xaaaaaa, text = 0x222222, accent = 0)
+        val themes = ColourThemes(light = "grey", own = mapOf("grey" to grey))
+        lateinit var look: TerminalLook
+        compose.activityRule.scenario.onActivity {
+            it.setContent { WhalesharkTheme(false, themes) { look = terminalLook() } }
+        }
+        compose.waitForIdle()
+        assertTrue(contrast(look.selectionText, look.selection) >= 4.5f)
     }
 
     @Test

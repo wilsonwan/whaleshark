@@ -1,3 +1,4 @@
+import { useVisibleSession } from "../notifications";
 import { markVisible, QuickReplies, clearOpeningRead } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { ConversationSchedules } from "../schedules";
@@ -63,6 +64,8 @@ export function SessionView({
   const source = useSource();
   useMarkSeen(source, session, visible);
   const { machine, id } = session;
+  const key = source.forMachine ? id : machine + "/" + id;
+  useVisibleSession(visible ? key : undefined);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
   return (
     <ConversationProject.Provider value={session.project}>

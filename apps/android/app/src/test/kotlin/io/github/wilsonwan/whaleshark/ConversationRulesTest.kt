@@ -416,6 +416,14 @@ class ConversationRulesTest {
     private fun line(vararg parts: ItemContent) = stepsLine(rowsOf(*parts).single().steps).name
 
     @Test
+    fun appStepsStandAloneOnlyAfterTheyFinish() {
+        val tool = Tool.Other("places", null, null, none, "app")
+        assertEquals(listOf(1, 1, 1), rowsOf(command, run(tool), thought).map { it.steps.size })
+        assertEquals(3, rowsOf(command, run(tool, ToolStatus.RUNNING), thought).single().steps.size)
+        assertEquals(3, rowsOf(command, run(tool.copy(app = null)), thought).single().steps.size)
+    }
+
+    @Test
     fun everyRunOfStepsIsOneLine() {
         fun keys(vararg parts: ItemContent) = rowsOf(*parts).map { it.key }
         assertEquals(listOf("steps-i0"), keys(command))

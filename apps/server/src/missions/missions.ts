@@ -6,6 +6,7 @@ import {
   errorCode,
   missionIndexFile,
   missionLimits,
+  type LinkedPullRequest,
   type Mission,
   type MissionAsk,
   type MissionNews,
@@ -20,6 +21,7 @@ import {
 import type { Directory } from "../directory.ts";
 import { requireDurableWrite } from "../full-disk.ts";
 import { cutString } from "../item-size.ts";
+import { isOpen } from "../link-state.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction, type SessionStore } from "../session-store.ts";
 import { ActionError, SessionLimitError, sender, type SentBy, type Sessions } from "../sessions.ts";
@@ -110,7 +112,7 @@ export class Missions {
   #options: Options;
   #store: MissionStore;
   #members = new Map<string, Member>();
-  #briefs = new WeakMap<Member, Pick<StoredMission, "goal" | "rules">>();
+  #briefs = new WeakMap<Member, Pick<StoredMission, "goal" | "rules" | "endless">>();
   #timers = new Map<string, unknown>();
   #archiving = new Set<string>();
   #busy = new Set<string>();
@@ -251,14 +253,11 @@ export class Missions {
       this.#store.forgetStand(mission, session);
     if (runs(before.state) && !runs(data.state)) this.#ended(member, data);
     if (data.state !== member.state) this.#remember(member, data.state);
-    const pull = data.pullRequest;
-    const was = before.pullRequest;
-    if (!pull || pull.number !== was?.number) return;
-    const of = `It is #${pull.number}.`;
-    if (pull.state === "merged" && was.state !== "merged") this.#tell(member, "merged", of);
-    else if (pull.state === "closed" && was.state !== "closed") this.#tell(member, "closed", of);
-    else if (pull.failed > (pull.held ?? 0) && was.failed <= (was.held ?? 0))
-      this.#tell(member, "checks-failed", of);
+    if (
+      runs(before.state) !== runs(data.state) &&
+      this.#membersOf(mission).findLast((other) => other.part === member.part) !== member
+    )
+      this.#touch(mission);
   }
 
   #waits(member: Member, { request }: Session): void {
@@ -400,7 +399,10 @@ export class Missions {
     if (this.#archiving.has(member.mission))
       throw new ActionError(errorCode.sessionBusy, "The project is being archived");
     this.#activeMission(member.mission);
-    return member.part !== null ? this.#ceiling(member.mission) : undefined;
+    if (member.part === null) return undefined;
+    if (!this.#store.hasPart(member.mission, member.part))
+      throw new ActionError(errorCode.notAllowed, "This part was removed from the plan");
+    return this.#ceiling(member.mission);
   }
 
   /** Refuses a permission mode that a person or an agent wants for a session of a part. */
@@ -489,15 +491,26 @@ export class Missions {
 
   checkWorkerStart(session: string): void {
     const member = this.#members.get(session);
-    if (member && member.part !== null && !this.#holdsPlace(member))
-      this.#checkPart(member.mission, member.part);
+    if (!member || member.part === null || this.#holdsPlace(member)) return;
+    this.#checkPart(member.mission, member.part, session);
   }
 
-  #checkPart(id: string, part: string): void {
+  #parts(id: string): StoredPart[] {
+    const running = new Map<string, string>();
+    for (const { session, part } of this.#membersOf(id))
+      if (part !== null && runs(this.#data(session)?.state)) running.set(part, session);
+    return this.#store.parts(id).map((part) => ({
+      ...part,
+      session: running.get(part.id) ?? part.session,
+    }));
+  }
+
+  #checkPart(id: string, part: string, starting?: string): void {
     if (
       this.#starting.get(id)?.has(part) ||
       this.#membersOf(id).some(
-        (member) => member.part === part && runs(this.#data(member.session)?.state),
+        ({ session, part: key }) =>
+          key === part && session !== starting && runs(this.#data(session)?.state),
       )
     )
       throw new ActionError(
@@ -537,7 +550,7 @@ export class Missions {
       coordinates: owner.part === null,
       running: this.#running(mission.id),
       folders: this.#folders(mission),
-      parts: this.#store.parts(mission.id),
+      parts: this.#parts(mission.id),
       asks: this.#store.asks(mission.id),
       decisions: this.#store.decisions(mission.id),
       files: this.#store.files(mission.id),
@@ -557,7 +570,9 @@ export class Missions {
         errorCode.notAllowed,
         "Only a session of a part can write to the coordinator this way",
       );
-    const today = this.#store.news(member.mission).filter(({ kind }) => kind === "told").length;
+    const today = this.#store
+      .news(member.mission)
+      .filter(({ kind, session }) => kind === "told" && session !== null).length;
     if (today >= 20)
       throw new SessionLimitError(
         errorCode.limitReached,
@@ -622,8 +637,20 @@ export class Missions {
         errorCode.limitReached,
         `A project has at most ${missionLimits.parts} parts`,
       );
+    const dropped = new Set([...before.keys()].filter((key) => !parts.has(key)));
+    for (const key of dropped) this.#checkPart(id, key);
+    if (dropped.size) {
+      for (const { part, session } of this.#membersOf(id)) {
+        if (part === null || !dropped.has(part)) continue;
+        if (this.#options.sessions.hasRunningChildren(session))
+          throw new ActionError(
+            errorCode.sessionBusy,
+            "A child session is still working on this part",
+          );
+      }
+    }
     this.#durable(() => {
-      for (const key of before.keys()) if (!parts.has(key)) this.#store.removePart(id, key);
+      for (const key of dropped) this.#store.removePart(id, key);
       let reopen = false;
       for (const [key, part] of parts) {
         if (before.get(key) === part) continue;
@@ -742,10 +769,19 @@ export class Missions {
     const mission = member && this.#store.find(member.mission);
     if (!mission) return undefined;
     const previous = this.#briefs.get(member);
-    const { goal, rules } = mission;
-    if (!isNew && previous?.goal === goal && previous.rules === rules) return undefined;
-    const text = isNew ? this.#firstBrief(member, mission) : projectUpdate(goal, rules);
-    this.#briefs.set(member, { goal, rules });
+    const { goal, rules, endless } = mission;
+    const coordinator = member.part === null;
+    if (
+      !isNew &&
+      previous?.goal === goal &&
+      previous.rules === rules &&
+      (!coordinator || previous.endless === endless)
+    )
+      return undefined;
+    const text = isNew
+      ? this.#firstBrief(member, mission)
+      : projectUpdate(goal, rules, coordinator ? endless : undefined);
+    this.#briefs.set(member, { goal, rules, endless });
     return this.#options.sessions.hideGiven(text);
   }
 
@@ -755,7 +791,7 @@ export class Missions {
   }
 
   #firstBrief({ session, part }: Member, mission: StoredMission) {
-    const parts = this.#store.parts(mission.id);
+    const parts = this.#parts(mission.id);
     const around = {
       mission,
       folders: this.#folders(mission),
@@ -797,19 +833,45 @@ export class Missions {
       .slice(0, missionLimits.folders);
   }
 
-  #pulls(session: string) {
-    return this.#options.sessions.links
-      .pulls(session)
-      .map(({ pullRequest: { number, state } }) => ({ number, state }));
-  }
-
   beforePullChange(session: string) {
     const member = this.#members.get(session);
     if (member?.part == null) return undefined;
-    const before = this.#pulls(session);
+    const { sessions } = this.#options;
+    const before = sessions.links.pulls(session);
     return () => {
-      if (!isDeepStrictEqual(before, this.#pulls(session))) this.#touch(member.mission);
+      const after = sessions.links.pulls(session);
+      if (!isDeepStrictEqual(before.map(partPull), after.map(partPull)))
+        this.#touch(member.mission);
+      if (
+        sessions.isArchived(session) ||
+        this.#archiving.has(member.mission) ||
+        this.#store.find(member.mission)?.archivedAt != null
+      )
+        return;
+      const previous = new Map(before.map(({ id, pullRequest }) => [id, pullRequest]));
+      for (const { id, pullRequest } of after) {
+        const was = previous.get(id);
+        if (was) this.#pullChanged(member, was, pullRequest);
+      }
     };
+  }
+
+  #pullChanged(member: Member, was: LinkedPullRequest, pull: LinkedPullRequest) {
+    const of = `It is #${pull.number}.`;
+    if (pull.state === "merged" && was.state !== "merged") this.#tell(member, "merged", of);
+    else if (pull.state === "closed" && was.state !== "closed") this.#tell(member, "closed", of);
+    else if (
+      isOpen(pull) &&
+      pull.checks.counts.failed > (pull.checks.held ?? 0) &&
+      was.checks.counts.failed <= (was.checks.held ?? 0)
+    )
+      this.#tell(member, "checks-failed", of);
+    else if (
+      isOpen(pull) &&
+      pull.checks.summary === "passed" &&
+      (was.checks.summary === "pending" || was.checks.summary === "failed")
+    )
+      this.#tell(member, "told", `Checks passed on pull request #${pull.number}.`);
   }
 
   #touch(id: string): void {
@@ -941,7 +1003,7 @@ export class Missions {
     const { text, entries } = newsBatch(news, about);
     const last = entries.at(-1)!.id;
     const counts: MissionNews = {
-      reported: new Set(entries.map((entry) => entry.session)).size,
+      reported: new Set(entries.flatMap(({ session }) => session ?? [])).size,
       merged: entries.filter(({ kind }) => kind === "merged").length,
       decided: this.#store.decisions(id).filter(({ at }) => at > this.#store.get(id).toldAt).length,
     };
@@ -1103,7 +1165,16 @@ export class Missions {
     const next = { ...current, ...changes };
     if (next.endless || next.goal !== current.goal)
       Object.assign(next, { state: "working", reached: null });
-    this.#durable(() => this.#store.save(next));
+    this.#durable(() => {
+      this.#store.save(next);
+      if (current.state === "reached" && next.state === "working")
+        this.#store.addNews(id, {
+          kind: "told",
+          session: null,
+          text: "The person reopened the project.",
+          at: this.#options.clock.now(),
+        });
+    });
     if (changes.title !== undefined && coordinator)
       this.#options.sessions.rename({ session: coordinator.session, title: changes.title });
     this.#touch(id);
@@ -1115,11 +1186,11 @@ export class Missions {
     const members = this.#membersOf(id);
     return {
       mission: this.#read(id),
-      parts: this.#store.parts(id).map((part) => ({
+      parts: this.#parts(id).map((part) => ({
         ...part,
         pullRequests: members
           .filter((member) => member.part === part.id)
-          .flatMap(({ session }) => this.#pulls(session))
+          .flatMap(({ session }) => this.#options.sessions.links.pulls(session).map(partPull))
           .slice(-50),
       })),
       decisions: this.#store.decisions(id),
@@ -1243,4 +1314,8 @@ export class Missions {
     this.writeFile(id, name, text);
     return {};
   }
+}
+
+function partPull({ pullRequest: { number, state } }: { pullRequest: LinkedPullRequest }) {
+  return { number, state };
 }

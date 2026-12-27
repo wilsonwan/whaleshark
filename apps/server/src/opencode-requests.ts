@@ -16,7 +16,12 @@ import { jsonBytes } from "./item-size.ts";
 import { fields, OpenCodeError, type OpenCodeHttp } from "./opencode-http.ts";
 import type { OpenCodeTurn } from "./opencode-mapping.ts";
 import { toolResult, type Fields } from "./opencode-tools.ts";
-import { type AnswerLimits, maxOpenRequests } from "./requests.ts";
+import {
+  type AnswerLimits,
+  maxOpenRequests,
+  selectionLimits,
+  selectionPrompt,
+} from "./requests.ts";
 
 export const maxTurnRequests = 1000;
 
@@ -48,14 +53,6 @@ function fit(details: RequestDetails, clean: TextCleaner) {
   if (content.kind === "request") return content.details;
 }
 
-function selectionPrompt(available: number, min = 1, max?: number) {
-  if (min > 1 && min === max) return `Choose exactly ${min}.`;
-  if (max !== undefined && max < available) {
-    return min > 1 ? `Choose ${min} to ${max}.` : `Choose at most ${max}.`;
-  }
-  return min > 1 ? `Choose at least ${min}.` : "";
-}
-
 export function formDetails(
   form: Fields,
   record: { kind: "form"; key: string; path: string },
@@ -78,22 +75,12 @@ export function formDetails(
     )
       return;
     const list = field.type === "multiselect";
-    const minItems = list ? field.minItems : undefined;
-    const maxItems = list ? field.maxItems : undefined;
-    if (
-      (minItems !== undefined &&
-        (typeof minItems !== "number" || !Number.isSafeInteger(minItems) || minItems < 0)) ||
-      (maxItems !== undefined &&
-        (typeof maxItems !== "number" ||
-          !Number.isSafeInteger(maxItems) ||
-          maxItems < 1 ||
-          maxItems < (minItems ?? 0)))
-    )
-      return;
     const choices = field.options === undefined && !list ? [] : field.options;
     if (!Array.isArray(choices) || choices.length > maxOptions) return;
     const available = choices.length + Number(field.custom === true);
-    if (list && available < Math.max(1, minItems ?? 0)) return;
+    const limits = list ? selectionLimits(available, field.minItems, field.maxItems) : {};
+    if (!limits) return;
+    const { minItems, maxItems } = limits;
     const options = [];
     const values: Field["options"] = [];
     for (const option of choices) {

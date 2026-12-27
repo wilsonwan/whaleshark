@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { missionLimits, type ParsedParams, type Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
+import { AwayStore } from "../computer-links/away-store.ts";
 import { goOnAfterMs } from "../cut-off.ts";
 import { readServerId } from "../machine.ts";
 import { migrations } from "../migrations.ts";
@@ -33,6 +34,7 @@ const methodNames = {
   "sessions.setMode": 1,
   "sessions.archive": 1,
   "sessions.send": 1,
+  "sessions.sendQueued": 1,
   "sessions.goBack": 1,
 } as const;
 
@@ -293,20 +295,56 @@ test("a whole project: split, start, report, decide, wake, and the goal is reach
   expect(h.failed).toEqual([]);
 });
 
-test("only a change of goal clears the result of a finished project", async () => {
+test.each([{ goal: "Ten orders" }, { endless: true }])(
+  "reopening a finished project with %o wakes the coordinator once",
+  async (changes) => {
+    const h = setup();
+    const { id, chief } = await begin(h);
+    const [part] = await addParts(h, chief, "One");
+    await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+    await h.result("mission_reached", { how: "One order", next: ["Pictures"] }, chief);
+    await h.end(chief);
+    const renamed = await h.ask("missions.update", { id, title: "Shop" });
+    expect(renamed.mission).toMatchObject({
+      state: "reached",
+      reached: { how: "One order", next: ["Pictures"] },
+    });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(1);
+    const changed = await h.ask("missions.update", { id, ...changes });
+    expect(changed.mission).toMatchObject({ state: "working", reached: null });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(2);
+    if (changes.goal) expect(h.agentOf(chief).turns.at(-1)).toContain(changes.goal);
+    expect(h.chat(chief).at(-1)?.news?.reported).toBe(0);
+    await h.end(chief);
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(2);
+  },
+);
+
+test("the coordinator follows the current end setting when reopening news arrives", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
   const [part] = await addParts(h, chief, "One");
   await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
-  await h.result("mission_reached", { how: "One order", next: ["Pictures"] }, chief);
+  await h.result("mission_reached", { how: "One order" }, chief);
   await h.end(chief);
-  const renamed = await h.ask("missions.update", { id, title: "Shop" });
-  expect(renamed.mission).toMatchObject({
-    state: "reached",
-    reached: { how: "One order", next: ["Pictures"] },
-  });
-  const changed = await h.ask("missions.update", { id, goal: "Ten orders" });
-  expect(changed.mission).toMatchObject({ state: "working", reached: null });
+  await h.ask("missions.update", { id, endless: true });
+  await h.ask("missions.update", { id, endless: false });
+  await h.wake();
+  const turns = h.agentOf(chief).turns;
+  expect(turns).toHaveLength(2);
+  expect(turns.at(-1)).not.toContain("has no end");
+  await h.end(chief);
+
+  await h.ask("missions.update", { id, endless: true });
+  await h.ask("sessions.send", { session: chief, text: "Check again" });
+  expect(turns.at(-1)).toContain("has no end");
+  await h.end(chief);
+  await h.ask("missions.update", { id, endless: false });
+  await h.ask("sessions.send", { session: chief, text: "Check again" });
+  expect(turns.at(-1)).toContain("check whether the goal is reached");
 });
 
 test("the coordinator cannot finish an old goal after an edit", async () => {
@@ -1115,16 +1153,14 @@ test.each(["automatic", "manual"])(
   },
 );
 
-test("a pull request, and what waits, stands in the short state of the project", async () => {
-  const h = setup();
-  const { id, chief } = await begin(h);
+async function watchProject(h: Harness, id: string) {
   h.peer.request(901, "directory.subscribe", {});
   await vi.waitFor(() =>
     expect(h.peer.sent).toContainEqual(
       expect.objectContaining({ type: "reply", id: 901, result: expect.anything() }),
     ),
   );
-  const short = () =>
+  return () =>
     h.peer.sent
       .flatMap((message) =>
         message.type === "event" && message.name === "directory.changed"
@@ -1136,10 +1172,13 @@ test("a pull request, and what waits, stands in the short state of the project",
           : [],
       )
       .findLast((entity) => entity.kind === "mission" && entity.id === id)?.data;
-  const [one] = await addParts(h, chief, "One", "Two");
-  const session = await launchPart(h, chief, one!);
-  await h.end(chief);
-  const pull = (state: "open" | "merged", failed = 0, held = 0) =>
+}
+
+function savePull(h: Harness, session: string) {
+  return (
+    state: "open" | "closed" | "merged",
+    { failed = 0, held = 0, passed = 0, number = 7 } = {},
+  ) =>
     h.sessions.saveLinks(
       session,
       {
@@ -1149,16 +1188,16 @@ test("a pull request, and what waits, stands in the short state of the project",
             repository: { host: "github.com", owner: "acme", name: "widget" },
             linkedAt: 1,
             pullRequest: {
-              number: 7,
+              number,
               state,
               title: "Basket",
               url: null,
               head: "basket",
               base: "main",
               checks: {
-                summary: failed ? "failed" : "pending",
+                summary: failed ? "failed" : passed ? "passed" : "pending",
                 held,
-                counts: { failed, passed: 0, pending: failed ? 0 : 1, skipped: 0 },
+                counts: { failed, passed, pending: failed || passed ? 0 : 1, skipped: 0 },
                 items: [],
                 truncated: false,
               },
@@ -1171,6 +1210,63 @@ test("a pull request, and what waits, stands in the short state of the project",
       },
       "named",
     );
+}
+
+test.each([{ failed: 0 }, { failed: 1 }, { failed: 0, another: true }])(
+  "passing checks wake the coordinator once with %o",
+  async ({ failed, another }) => {
+    const h = setup();
+    const { chief } = await begin(h);
+    const [part] = await addParts(h, chief, "One");
+    const session = await launchPart(h, chief, part!);
+    const pull = savePull(h, session);
+    pull("open", { failed });
+    if (another) pull("open", { number: 8 });
+    await h.end(session);
+    await h.end(chief);
+    await h.wake();
+    await h.end(chief);
+    const turns = h.agentOf(chief).turns.length;
+    pull("open", { passed: 1 });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(turns + 1);
+    expect(h.agentOf(chief).turns.at(-1)).toContain("Checks passed on pull request #7.");
+    await h.end(chief);
+    pull("open", { passed: 2 });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(turns + 1);
+  },
+);
+
+test("failed checks on a closed secondary pull request leave the coordinator idle", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  const session = await launchPart(h, chief, part!);
+  const pull = savePull(h, session);
+  pull("open");
+  pull("open", { number: 8 });
+  await h.end(session);
+  await h.end(chief);
+  pull("closed");
+  await h.wake();
+  const turns = h.agentOf(chief).turns;
+  expect(turns.at(-1)).toContain("has a closed pull request. It is #7.");
+  await h.end(chief);
+  const count = turns.length;
+  pull("closed", { failed: 1 });
+  await h.wake();
+  expect(turns).toHaveLength(count);
+});
+
+test("a pull request, and what waits, stands in the short state of the project", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const short = await watchProject(h, id);
+  const [one] = await addParts(h, chief, "One", "Two");
+  const session = await launchPart(h, chief, one!);
+  await h.end(chief);
+  const pull = savePull(h, session);
   const before = (await h.ask("missions.get", { id })).mission.updatedAt;
   pull("open");
   const opened = await h.ask("missions.get", { id });
@@ -1178,10 +1274,10 @@ test("a pull request, and what waits, stands in the short state of the project",
   expect(opened.mission.updatedAt).toBeGreaterThan(before);
   expect(short()?.updatedAt).toBe(opened.mission.updatedAt);
   const turns = h.agentOf(chief).turns.length;
-  pull("open", 1, 1);
+  pull("open", { failed: 1, held: 1 });
   await h.wake();
   expect(h.agentOf(chief).turns).toHaveLength(turns);
-  pull("open", 2, 1);
+  pull("open", { failed: 2, held: 1 });
   await h.wake();
   expect(h.agentOf(chief).turns.at(-1)).toContain("has a pull request with failed checks");
   await h.end(chief);
@@ -1442,9 +1538,155 @@ test.each([true, false])("an older app approves work with no words, blocks %s", 
   }
 });
 
+test("a part keeps its place in the plan until its session stops", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h, { maxSessions: 1 });
+  const [part, next] = await addParts(h, chief, "Shop", "Cart");
+  const session = await launchPart(h, chief, part!);
+  const drop = { parts: [{ part, state: "dropped" }] };
+  expect(await h.call("mission_part", drop, chief)).toMatchObject({
+    error: expect.stringMatching(/^session_busy/),
+  });
+  expect((await h.ask("missions.get", { id })).parts).toMatchObject([{ session }, { id: next }]);
+  const stopping = h.sessions.stop({ session });
+  h.report(session, { type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  await h.result("mission_part", drop, chief);
+  await launchPart(h, chief, next!);
+  expect((await h.ask("missions.get", { id })).parts).toMatchObject([{ id: next }]);
+});
+
+test("a worker resumes its own held turn after a restart", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  h.report(session, { type: "reference", reference: "shop" });
+  const after = setup({ db: h.db });
+  await after.wake(goOnAfterMs);
+  expect(after.data(session).state).toBe("working");
+  expect(after.agentOf(session).turns).toHaveLength(1);
+});
+
+test("a worker held working receives its queued message", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  h.sessions.setHold(session, { reason: "Review", until: h.clock.now() + 60_000 });
+  await h.ask("sessions.send", { session, text: "More", delivery: "queue" });
+  await h.end(session);
+  expect(h.agentOf(session).turns.at(-1)).toBe("More");
+});
+
+test.each(["starting", "linked"])("a %s child keeps its part in the plan", async (kind) => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  const ticket = h.sessions.conversation().reserveChild(session, new AbortController().signal);
+  await h.end(session);
+  const running = vi.spyOn(AwayStore.prototype, "workingChildren");
+  onTestFinished(() => {
+    running.mockRestore();
+  });
+  if (kind === "linked") {
+    running.mockImplementation((id) => Number(id === session));
+    ticket.release();
+  }
+  const drop = { parts: [{ part, state: "dropped" }] };
+  expect(await h.call("mission_part", drop, chief)).toMatchObject({
+    error: expect.stringMatching(/^session_busy/),
+  });
+  ticket.release();
+  running.mockReturnValue(0);
+  await h.result("mission_part", drop, chief);
+});
+
+test("a running child keeps its part in the plan after its parent finishes", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  const { session: child } = await h.result<{ session: { id: string } }>(
+    "subagent_start",
+    { text: "Review" },
+    session,
+  );
+  await h.end(session);
+  expect(h.data(session).state).toBe("done");
+  expect(h.data(child.id).state).toBe("working");
+  const drop = { parts: [{ part, state: "dropped" }] };
+  expect(await h.call("mission_part", drop, chief)).toMatchObject({
+    error: expect.stringMatching(/^session_busy/),
+  });
+  await h.end(child.id);
+  expect(h.data(session).state).toBe("working");
+  await h.end(session);
+  await h.result("mission_part", drop, chief);
+});
+
+test("a message cannot restart a dropped part", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  await h.end(session);
+  await h.result("mission_part", { parts: [{ part, state: "dropped" }] }, chief);
+  expect((await h.request("sessions.send", { session, text: "More" })).error?.code).toBe(
+    "not_allowed",
+  );
+});
+
+test("sending a queued message cannot restart a busy or dropped part", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  await h.ask("sessions.send", { session, text: "More", delivery: "queue" });
+  const stopping = h.sessions.stop({ session });
+  h.report(session, { type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  const [entry] = h.sessions.queue({ session }).entries;
+  const send = () => h.request("sessions.sendQueued", { session, entry: entry!.id });
+  const next = await launchPart(h, chief, part!);
+  expect((await send()).error?.code).toBe("session_busy");
+  expect(h.data(session).state).toBe("stopped");
+  await h.end(next);
+  await h.result("mission_part", { parts: [{ part, state: "dropped" }] }, chief);
+  expect((await send()).error?.code).toBe("not_allowed");
+  expect(h.data(session).state).toBe("stopped");
+  expect(h.sessions.queue({ session }).entries).toEqual([entry]);
+});
+
+test("a usage reset cannot restart a dropped part", async () => {
+  const h = setup({ limitStop: true });
+  await h.ask("settings.update", { continueAfterLimit: true });
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "Shop");
+  const session = await launchPart(h, chief, part!);
+  h.report(session, {
+    type: "turn-ended",
+    outcome: "failed",
+    error: "Plan limit",
+    limit: { resetsAt: h.clock.now() + 60_000 },
+  });
+  await settle();
+  expect(h.data(session).limitWait?.action).toBe("continue");
+  await h.result("mission_part", { parts: [{ part, state: "dropped" }] }, chief);
+  await h.wake(120_000);
+  expect(h.data(session).state).toBe("error");
+  expect(h.data(session).limitWait?.action).toBe("none");
+  expect(h.sessions.fetch({ session }).items.at(-1)).toMatchObject({
+    kind: "notice",
+    text: expect.stringContaining("removed from the plan"),
+  });
+});
+
 test("every running session holds its part against starts and resumes", async () => {
   const h = setup();
-  const { chief } = await begin(h, { maxSessions: 2 });
+  const { id, chief } = await begin(h, { maxSessions: 2 });
+  const short = await watchProject(h, id);
   const [part] = await addParts(h, chief, "Shop");
   const first = await launchPart(h, chief, part!);
   await h.end(first);
@@ -1453,9 +1695,22 @@ test("every running session holds its part against starts and resumes", async ()
   const busy = { error: expect.stringMatching(/^session_busy/) };
   expect(await resume(first)).toMatchObject(busy);
   await h.end(second);
+  const before = (await h.ask("missions.get", { id })).mission.updatedAt;
   await h.result("session_send", { session: first, text: "More" }, chief);
+  const resumed = await h.ask("missions.get", { id });
+  expect(resumed.parts[0]?.session).toBe(first);
+  expect(resumed.mission.updatedAt).toBeGreaterThan(before);
+  expect(short()?.updatedAt).toBe(resumed.mission.updatedAt);
+  expect(await h.result("mission_read", { view: "parts" }, chief)).toMatchObject({
+    parts: [{ session: first }],
+  });
   expect(await resume(second)).toMatchObject(busy);
   expect(await h.call("mission_start_session", { part, text: "Again" }, chief)).toMatchObject(busy);
+  await h.end(first);
+  const finished = await h.ask("missions.get", { id });
+  expect(finished.parts[0]?.session).toBe(second);
+  expect(finished.mission.updatedAt).toBeGreaterThan(resumed.mission.updatedAt);
+  expect(short()?.updatedAt).toBe(finished.mission.updatedAt);
 });
 
 test("a batch of parts fits as a whole or changes nothing", async () => {

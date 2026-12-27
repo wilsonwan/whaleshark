@@ -33,12 +33,16 @@ Every session of a project uses your account with the agent, like a session you 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
 sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
 
+When a refresh shows that pending or failed checks have passed on a part’s pull request, the
+coordinator gets the news automatically.
+
 Beside the chat you see the goal and how many parts are done. In a small window and on your phone,
 press **Overview** above the chat. On the phone the button also shows how many things need you.
 
 - **Now**: what needs you, what is being worked on, and what comes next. You can answer the
-  permissions and questions of all its sessions here. Press a part to open its session. You can write
-  there too, and **Go back** leads to the project.
+  permissions and questions of all its sessions here. Press a part to open the session working
+  on it. If none is working, you open the newest session for that part. You can write there too,
+  and **Go back** leads to the project.
 - **Decisions**: what the coordinator decided without you. Those that you may see differently come
   first, with how to undo them. **Change** starts a message about it to the coordinator.
 - **Done**: the finished parts and their pull requests.
@@ -52,14 +56,18 @@ A project that needs you has an amber mark in the sidebar. You get a notice only
 still because of you, or when the goal is reached. While something waits for you, the coordinator goes
 on with the other parts.
 
+The coordinator can remove a part from the plan only after its sessions stop. You can still read
+those sessions, but you cannot restart them.
+
 The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
 than you allowed.
 
 ## When it is done
 
 When the goal is reached, the coordinator says how it checked that, and may suggest what could come
-next. Press a suggestion to go on with it.
+next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
+goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
 To put a project away, choose **Archive the project** in its menu. Its sessions go with it. Nothing is
 deleted. Under **Projects**, open the archived project and choose **Rules** to read its rules and
-memory. Press **Bring back** to change them again.
+memory. Press **Bring back** to change them or answer questions again.

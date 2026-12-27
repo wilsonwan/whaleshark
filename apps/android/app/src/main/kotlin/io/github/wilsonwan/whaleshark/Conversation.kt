@@ -442,6 +442,7 @@ internal fun Conversation(
         list.requestScrollToItem(counted(page))
     }
     ShowVisuals(visuals)
+    if (visuals != null) visuals.appSlots.Run(visuals.connection()?.connectionNumber)
     val running = works || session.state == SessionState.NEEDS_YOU
     val closing = remember(rows, running) { rows.closingAnswers(running) }
     val ask = controls?.takeIf { session.archivedAt == null }
@@ -575,6 +576,7 @@ internal fun Conversation(
                                     rememberSpeech(machine.machineId, store.session, row),
                                     row.key in closing,
                                     quickReply = replies.value[row.item.id],
+                                    keepApp = keepPlace,
                                 ) {
                                     if (near && !page.snapshot.detached)
                                         list.requestScrollToItem(counted(page))

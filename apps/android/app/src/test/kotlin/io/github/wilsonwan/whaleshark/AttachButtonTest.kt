@@ -210,6 +210,34 @@ class AttachButtonTest : ActivityResultRegistryOwner {
         assertTrue(runBlocking { app.captures.await() }.listFiles()!!.isEmpty())
     }
 
+    private fun saveAndDispose() {
+        compose.runOnIdle {
+            state = SaveableStateRegistry(state.performSave()) { true }
+            compose.activity.setContent {}
+        }
+        compose.waitForIdle()
+    }
+
+    private fun restoreSelection(source: String) {
+        show()
+        choose(source)
+        saveAndDispose()
+        token.value = 2
+        show()
+        result(true, Intent().setData(provider.uri))
+        assertTrue(provider.queries.isEmpty())
+        assertTrue(picked.isEmpty())
+        compose.runOnIdle { token.value = 1 }
+        awaitEnabled()
+        assertTrue(errors.toString(), errors.isEmpty())
+        assertEquals(listOf(provider.uri), provider.queries)
+        assertEquals(source == "photo", picked.single().image)
+    }
+
+    @Test fun photoResultReturnsToRestoredComposer() = restoreSelection("photo")
+
+    @Test fun documentResultReturnsToRestoredComposer() = restoreSelection("file")
+
     @Test
     fun cameraResultReturnsToRestoredComposer() {
         shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
@@ -217,11 +245,7 @@ class AttachButtonTest : ActivityResultRegistryOwner {
         choose("camera")
         compose.waitUntil(30_000) { launches.isNotEmpty() }
         val file = runBlocking { app.captures.await() }.listFiles()!!.single()
-        compose.runOnIdle {
-            state = SaveableStateRegistry(state.performSave()) { true }
-            compose.activity.setContent {}
-        }
-        compose.waitForIdle()
+        saveAndDispose()
         file.writeText("photo")
         captureFolder(app.cacheDir)
         token.value = 2

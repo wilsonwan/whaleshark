@@ -52,7 +52,10 @@ Choose **Save theme** again to save a separate copy, or **Cancel** to discard yo
 
 **Export** saves a theme as a JSON file. **Import theme** opens one to review and save. You can
 also open a VS Code colour theme file with solid editor background and text colours. Only matching
-colours are used. Older apps still follow the light or dark setting.
+colours are used, including the 16 named terminal colours. Older apps still follow the light or dark setting.
+
+The terminal adjusts text to keep it readable on its background. On a computer this can also
+change colours a program sets by RGB value or by number from 16 to 255.
 
 ## What stays on each device
 
