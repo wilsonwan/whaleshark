@@ -3,6 +3,10 @@
 A session is one conversation with an agent in a folder. It runs on the computer with the server.
 You can close the app or turn off your phone, and the agent goes on.
 
+On the web and desktop, if someone changes the name while you edit it, the current name appears
+beside your draft when you try to save. Press **Enter** again to use your draft or **Escape** to
+keep the current name.
+
 When the work moves on, choose **Suggest a new name** beside **Rename** in the session menu.
 The usual writer names the session from the latest messages in one small request, and **Undo**
 puts the old name back.
@@ -261,7 +265,8 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 ## Steer, queue and stop
 
-You can write while the agent works. Here is what Send does by default.
+You can write while the agent works. **Stop** is available only while connected.
+Here is what Send does by default.
 
 | What you want                      | Desktop      | Phone                                      |
 | ---------------------------------- | ------------ | ------------------------------------------ |
@@ -356,6 +361,7 @@ diffs, even in folded files. Choose **Match case** to use capitals as typed, pre
 
 In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
+Tabs in the same browser and windows in the same desktop app share these marks.
 If a diff fails to load, the mark disappears and **Try again** stays visible even when the file is
 folded. The mark returns if the diff is unchanged.
 
@@ -491,6 +497,9 @@ You can also ask for one. The desktop app and the phone app both show the cards.
 3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
    it can take pictures. After reconnecting, Whaleshark waits to check this. If the check fails, your
    notes stay open. Press **Send my notes** to try again. If nothing should change, press **Take it**.
+
+Your unsent notes and the pictures you marked stay on this device when you close the app.
+Open the card again to finish your review.
 
 If the connection drops while you send, try again in the same review. With a server that supports
 retries, the agent gets your reply once. Changing your notes sends a new message.

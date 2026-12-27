@@ -273,7 +273,9 @@ private fun MoveOptions(
                     ?: agents?.find { it.id == row.session.agent }
                     ?: agents?.firstOrNull()
             val open = LocalOpenAgent.current
+            val failure = remote.agents.current(connection) as? SessionResult.Failure
             when {
+                failure != null -> MessageLine(failure.message)
                 agents == null -> Text("Checking agents…")
                 blocked == null -> Text("Set up an agent on ${machine.name}.")
                 else -> {

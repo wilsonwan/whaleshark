@@ -490,7 +490,7 @@ class NoticeAnswersTest {
     @Test
     fun anAnsweredNoticeShowsTheWorkAndThenTheResultInOnePlace() = runTest {
         allow()
-        notices.ended("computer", "m", NoticeSubject("s1"))
+        notices.ended("computer", "m", HubNotice.Ended("s1", NoticeSubject("s1")))
         val working = notice()
         assertEquals("Working", text())
         assertTrue(working.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
@@ -522,7 +522,7 @@ class NoticeAnswersTest {
             testScheduler.runCurrent()
             refresh()
         }
-        notices.ended("computer", "m", NoticeSubject("s1"))
+        notices.ended("computer", "m", HubNotice.Ended("s1", NoticeSubject("s1")))
         assertEquals("Sending…", text())
         reply.complete(Unit)
         testScheduler.runCurrent()

@@ -13,7 +13,7 @@ import { connectedState } from "../test/server";
 import { project, session } from "../test/sessions";
 import { agentItem, toolItem, userItem } from "../test/timeline";
 import { filledAtOnce } from "./filling";
-import { resetSeenFiles } from "./seen";
+import { resetSeenFiles, SeenFiles } from "./seen";
 
 beforeEach(useFastClock);
 
@@ -911,6 +911,72 @@ describe("seen files", () => {
     within(within(panel).getByRole("region", { name: path }))
       .getAllByRole("button")[0]!
       .getAttribute("aria-expanded") === "true";
+
+  test("unsaved marks and clears survive other writes and storage updates", () => {
+    const seen = new SeenFiles("shared");
+    const unsubscribe = seen.subscribe(() => {});
+    seen.mark("a", "one");
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("full");
+    });
+    seen.forget("a");
+    seen.mark("b", "two");
+    seen.mark("c", "three");
+    write.mockRestore();
+    expect.soft(seen.verifiedMark("b")).toBe("two");
+    new SeenFiles("shared").mark("d", "four");
+    window.dispatchEvent(new StorageEvent("storage", { key: "whaleshark.seen-changes" }));
+    expect.soft(seen.verifiedMark("c")).toBe("three");
+    seen.mark("e", "five");
+    unsubscribe();
+    const again = new SeenFiles("shared");
+    expect(again.snapshot("a")).toBeUndefined();
+    for (const key of ["b", "c", "d", "e"]) expect(again.snapshot(key)).toBeDefined();
+  });
+
+  test("tabs keep each other's marks and clears", () => {
+    const first = new SeenFiles("shared");
+    const second = new SeenFiles("shared");
+    first.mark("a", "one");
+    second.mark("b", "two");
+    const again = new SeenFiles("shared");
+    again.verify("a", "", () => "one");
+    again.verify("b", "", () => "two");
+    expect.soft(again.verifiedMark("a")).toBe("one");
+    expect(again.verifiedMark("b")).toBe("two");
+    first.forget("a");
+    again.mark("c", "three");
+    const last = new SeenFiles("shared");
+    last.verify("a", "", () => "one");
+    last.verify("b", "", () => "two");
+    last.verify("c", "", () => "three");
+    expect(last.verifiedMark("a")).toBeUndefined();
+    expect(last.verifiedMark("b")).toBe("two");
+    expect(last.verifiedMark("c")).toBe("three");
+  });
+
+  test("an open file checks marks from other tabs and follows clears", async () => {
+    const { user } = start();
+    const panel = await showChanges();
+    const button = seen(panel, "src/first.ts");
+    await user.click(button);
+    const key = "whaleshark.seen-changes";
+    const marked = localStorage.getItem(key)!;
+    const update = (value: string) => {
+      localStorage.setItem(key, value);
+      act(() => {
+        window.dispatchEvent(new StorageEvent("storage", { key }));
+      });
+    };
+    update("{}");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    const different = marked.replace("all ", "all different ");
+    update(different);
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(localStorage.getItem(key)).toBe(different);
+    update(marked);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  });
 
   test("Find opens a Seen file and keeps its mark", async () => {
     const { user } = start();

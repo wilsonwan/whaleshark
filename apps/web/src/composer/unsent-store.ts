@@ -29,7 +29,7 @@ export interface UnsentMessage {
    * show up there after it was tried.
    */
   state: "waiting" | "tried" | "unsure";
-  attempt?: "keyed" | { seq: number; queue: readonly string[] };
+  attempt?: "keyed" | { seq: number; queue: readonly string[]; displayOnly?: boolean };
   project?: string;
   agent?: string;
   /** Whether it was written for a session that was archived then. */
@@ -132,6 +132,7 @@ function masked(message: UnsentMessage): UnsentMessage {
     ...message.replaces,
     text: hideKeys(message.replaces.text),
   };
+  const attempt = message.attempt;
   return {
     ...message,
     command: pickedCommand(text, message.command),
@@ -139,6 +140,7 @@ function masked(message: UnsentMessage): UnsentMessage {
     excerpts,
     files,
     replaces,
+    ...(attempt !== "keyed" && attempt?.displayOnly && { attempt: undefined }),
     ...(hidden && { hidden }),
   };
 }

@@ -106,10 +106,12 @@ internal fun AutomationPage(
     val list = rememberLazyListState()
     var sought by rememberSaveable(id) { mutableStateOf(failed) }
     val runs = history?.runs.orEmpty()
+    val shown = runs.mapNotNullTo(mutableSetOf()) { it.session }
+    val missing = source.directory.openRuns(id).filterKeys { it !in shown }
     val marked = if (failed) runs.firstOrNull { it.outcome == RunOutcome.FAILED }?.id else null
     LaunchedEffect(marked, detail == null) {
         if (!sought || marked == null || detail == null) return@LaunchedEffect
-        list.scrollToItem(ITEMS_BEFORE_RUNS + runs.indexOfFirst { it.id == marked })
+        list.scrollToItem(ITEMS_BEFORE_RUNS + missing.size + runs.indexOfFirst { it.id == marked })
         sought = false
     }
     Page(
@@ -177,8 +179,20 @@ internal fun AutomationPage(
                 AutomationFacts(source, automation, detail, runs, words, now, openSession)
             }
             item(key = "runs") { Group("Runs") }
+            missing.forEach { (session, state) ->
+                item(key = "session-$session") {
+                    NavRow(
+                        state.run.text,
+                        "run-session-$session",
+                        detail = source.directory.title(session),
+                        enabled = online,
+                    ) {
+                        openSession(session)
+                    }
+                }
+            }
             runs(runs, source.directory, words, now, marked, online, openSession)
-            item(key = "end") { RunsEnd(history, online) }
+            item(key = "end") { RunsEnd(history, online, missing.isNotEmpty()) }
         }
     }
     if (replacing)
@@ -266,7 +280,8 @@ private fun AutomationFacts(
             "Run now",
             "automation-run",
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-            enabled = free && automation.data.lastRun?.outcome != RunOutcome.STARTING,
+            enabled =
+                free && detail != null && automation.data.lastRun?.outcome != RunOutcome.STARTING,
             look = Look.TONAL,
             icon = LineIcons.play,
         ) {
@@ -473,7 +488,7 @@ private fun RunItem(
 }
 
 @Composable
-private fun RunsEnd(history: RunHistory?, online: Boolean) {
+private fun RunsEnd(history: RunHistory?, online: Boolean, hasSessions: Boolean) {
     val failure = history?.failure
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
         when {
@@ -492,7 +507,7 @@ private fun RunsEnd(history: RunHistory?, online: Boolean) {
                 ) {
                     history.loadMore()
                 }
-            history.runs.isNotEmpty() -> Unit
+            hasSessions || history.runs.isNotEmpty() -> Unit
             else ->
                 Text(
                     when {

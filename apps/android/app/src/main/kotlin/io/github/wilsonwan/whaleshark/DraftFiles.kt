@@ -30,7 +30,12 @@ internal data class SavedFile(
 
 internal data class InterruptedFile(val name: String, val kind: AttachmentKind, val size: Long)
 
-internal data class ReturnedWords(val length: Int, val files: List<String>, val previous: String?)
+internal data class ReturnedWords(
+    val length: Int,
+    val files: List<String>,
+    val previous: String?,
+    val item: String?,
+)
 
 internal data class SavedText(
     val text: String,
@@ -59,6 +64,7 @@ internal data class SavedText(
                             suffix,
                             chips.filter { it.ready?.id in words.files },
                             words.previous,
+                            words.item,
                         )
                 }
         return Draft(
@@ -134,6 +140,9 @@ internal fun File.draftFiles() =
 /** The unsent messages on this phone, one file for each. */
 internal class DraftFiles(folder: () -> File) {
     private val folder by lazy { folder().resolve("drafts") }
+
+    fun proofs(machine: String) =
+        folder.resolve("proofs").resolve(draftFileName(DraftKey(machine, null)))
 
     private fun file(key: DraftKey) = folder.resolve(draftFileName(key))
 
@@ -405,6 +414,7 @@ private fun JsonObjectBuilder.putReturned(words: ReturnedWords?) {
         putJsonObject("returned") {
             put("length", words.length)
             put("previous", words.previous)
+            put("item", words.item)
             put("files", JsonArray(words.files.map(::JsonPrimitive)))
         }
 }
@@ -414,7 +424,7 @@ private fun returnedWords(row: JsonObject) =
         val length = (words["length"] as? JsonPrimitive)?.intOrNull ?: return@let null
         val files = (words["files"] as? JsonArray) ?: return@let null
         val ids = files.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-        ReturnedWords(length, ids, words.text("previous"))
+        ReturnedWords(length, ids, words.text("previous"), words.text("item"))
     }
 
 private fun JsonObjectBuilder.putPending(

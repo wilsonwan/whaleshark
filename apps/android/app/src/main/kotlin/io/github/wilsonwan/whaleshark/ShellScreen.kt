@@ -229,6 +229,7 @@ internal fun ShellScreen(shell: Shell) {
         editing = null
     }
     fun openSession(machine: Machine, id: String) {
+        val alreadyShown = selected == machine.entry.id && session == id && bare()
         leaveLinks()
         fromAutomation = false
         pending = null
@@ -251,7 +252,7 @@ internal fun ShellScreen(shell: Shell) {
         for (other in machines.orEmpty()) other.sessions?.newSession?.leaveMade()
         machine.sessions?.let { sessions ->
             sessions.selected.value = id
-            sessions.reads.open(id) {
+            sessions.reads.open(id, alreadyShown) {
                 sessions.visuals?.full == null &&
                     window.isWindowFocused &&
                     lifecycle.value == Lifecycle.State.RESUMED &&

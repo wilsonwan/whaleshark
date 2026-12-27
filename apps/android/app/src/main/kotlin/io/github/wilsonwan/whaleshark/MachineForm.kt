@@ -426,14 +426,22 @@ internal fun MachineForm(
     val close: () -> Unit = { dialog = null }
     when (dialog) {
         null -> Unit
-        "remove" ->
+        "remove" -> {
+            val proofs by
+                produceState(emptySet<String>(), old?.id) {
+                    if (old != null) value = shell.drafts.savedProofs(old.id)
+                }
             Confirm(
-                removalText(machine, old?.let { shell.drafts.unsentMessageCount(it.id) } ?: 0),
+                removalText(
+                    machine,
+                    old?.let { shell.drafts.unsentMessageCount(it.id, proofs) } ?: 0,
+                ),
                 "Remove connection",
                 close,
             ) {
                 save(remove = true)
             }
+        }
         "addresses" ->
             if (known != null)
                 Confirm(

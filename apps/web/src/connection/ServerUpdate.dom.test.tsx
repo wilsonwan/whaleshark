@@ -173,6 +173,17 @@ test("a replacement closes the question about the earlier update", async () => {
   expect(api.hurryUpdate).not.toHaveBeenCalled();
 });
 
+test("a refused replacement offers Try again alongside the waiting controls", async () => {
+  const problem = "The program folder cannot be used.";
+  const { api, user } = start({ forge: { ...waiting, automatic: true, problem } });
+  const row = await rowOf("Forge");
+  expect(row.getByText(problem)).toBeTruthy();
+  expect(row.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  expect(row.getByRole("button", { name: "Update now" })).toBeTruthy();
+  await user.click(row.getByRole("button", { name: "Try again to update the server on Forge" }));
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(forgeId);
+});
+
 test("a waiting update can be cancelled, or hurried after a word about what stops", async () => {
   const { api, user } = start({ forge: waiting });
   const row = await rowOf("Forge");

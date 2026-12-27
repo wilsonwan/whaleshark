@@ -510,6 +510,69 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
+    fun undoRemovesTheReturnedMessageEvenWhenItsReplyIsLost() = runTest {
+        val fake = showWithFile()
+        box.performTextInput("mine")
+        hold("message 4")
+        choose("message-go-back")
+        assertEquals("mine\n\nmessage 4", controls.draft.text)
+        fake.hold("sessions.undoGoBack")
+        choose("undo-went-back")
+        fake.drop()
+        settle()
+        fake.connect()
+        repeat(4) { settle() }
+        await(hasText("message 4"))
+        assertEquals("mine", controls.draft.text)
+        assertTrue(controls.draft.attachments.isEmpty())
+        text("The connection was lost. The outcome is unknown.").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLostUndoReplyFindsTheRestoredMessageBeyondTheLatestPoints() = runTest {
+        val fake = showWithFile(count = 51, fileAt = 1)
+        box.performTextInput("mine")
+        timeline.performScrollToKey("u2")
+        settle()
+        hold("message 2")
+        choose("message-go-back")
+        await(hasText("message 1"))
+        hold("message 1")
+        choose("message-go-back")
+        assertEquals("mine\n\nmessage 1", controls.draft.text)
+        assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
+        fake.hold("sessions.undoGoBack")
+        choose("undo-went-back")
+        fake.drop()
+        settle()
+        fake.connect()
+        repeat(4) { settle() }
+        await(hasText("message 51"))
+        assertEquals("mine", controls.draft.text)
+        assertTrue(controls.draft.attachments.isEmpty())
+    }
+
+    @Test
+    fun undoKeepsLineBreaksAndIndentationAlreadyInTheBox() = runTest {
+        showWithFile(fileOnly = true)
+        val draft = "Check these files:\n\n    "
+        box.performTextInput(draft)
+        hold("message 4")
+        choose("message-go-back")
+        choose("undo-went-back")
+        assertEquals(draft, controls.draft.text)
+        compose.onNodeWithContentDescription("notes.txt", substring = true).performTouchInput {
+            longClick()
+        }
+        settle()
+        choose("message-go-back")
+        assertEquals(listOf("file-1"), controls.draft.attachments.map { it.id })
+        choose("undo-went-back")
+        assertEquals(draft, controls.draft.text)
+        assertTrue(controls.draft.attachments.isEmpty())
+    }
+
+    @Test
     fun theWordsComeToTheBoxAlsoWhenTheReplyIsLost() = runTest {
         val fake = show()
         box.performTextInput("mine")

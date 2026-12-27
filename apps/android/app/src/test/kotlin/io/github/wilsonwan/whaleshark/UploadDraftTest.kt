@@ -90,7 +90,7 @@ class UploadDraftTest {
         open()
         val key = DraftKey("test", "s")
         val returned = "message 3"
-        machine.drafts.giveBack(key, Draft(returned), undoable = true)
+        machine.drafts.giveBack(key, Draft(returned), item = "u3")
         val long = "x".repeat(5001)
         val gate = fake.hold("attachments.upload")
         fake.failNext("attachments.upload", "internal", "full")

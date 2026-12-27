@@ -197,6 +197,8 @@ class AutomationFormTest : ShellFixture() {
     @Test
     fun theTemplateThatContinuesAsksForTheSession() = runTest {
         val fake = open()
+        fake.change(FakeMachine.session("child").sessionData { put("parent", "s") })
+        settle()
         tap("automation-new")
         press("template-${automationTemplates.first { it.continues }.id}")
         settle()
@@ -204,6 +206,7 @@ class AutomationFormTest : ShellFixture() {
         tap("automation-save")
         tag("automation-problem").assertTextEquals("Choose a session.")
         press("automation-where")
+        tag("automation-continues-child").assertDoesNotExist()
         tap("automation-continues-s")
         tap("automation-save")
         settle()
@@ -403,7 +406,11 @@ class AutomationFormTest : ShellFixture() {
         val fake = open()
         edit("report")
         type("automation-name", "Mine")
+        fake.failNext("schedules.get", "busy_now", "Try later")
         fake.change(fake.schedules.edit("report", mapOf("prompt" to JsonPrimitive("Theirs"))))
+        settle()
+        compose.onNodeWithText("Try later", substring = true).assertExists()
+        tap("automation-retry")
         settle()
         tag("automation-changed").assertExists()
         tag("automation-save").assertIsNotEnabled()

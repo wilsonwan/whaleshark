@@ -92,6 +92,7 @@ export interface MachineWay {
 export type JoinResult =
   | { state: "joined"; id: string }
   | Exclude<Way, { state: "access" | "no-access" }>
+  | { state: "removed" }
   | { state: "no-access" }
   | { state: "failed"; message: string };
 
@@ -242,6 +243,7 @@ export class MachineRegistry {
   #nextRoute = 1;
   #localServerId: string | undefined;
   #copies = new Set<string>();
+  #removed: Set<string>;
   #known: Map<string, KnownComputer>;
   #joining = new Map<string, { attempts: Set<string | undefined>; result: Promise<JoinResult> }>();
 
@@ -250,6 +252,7 @@ export class MachineRegistry {
     const read = options.store.read();
     this.#problem = read.problem;
     this.#localServerId = read.data.localServerId;
+    this.#removed = new Set(read.data.removed);
     this.#known = new Map(read.data.known?.map((one) => [one.id, one]));
     if (options.hubWays) options.hubWays.ledTo = read.data.ledTo ?? [];
     if (options.local) this.#addLink({ id: localMachine, connection: options.local, active: true });
@@ -377,15 +380,20 @@ export class MachineRegistry {
     }
   }
 
-  #persist(machines: MachineEntry[], chosen: string | undefined): boolean {
+  #persist(machines: MachineEntry[], chosen: string | undefined, removedId?: string): boolean {
+    const removed = new Set(this.#removed);
+    if (removedId) removed.add(removedId);
+    for (const entry of machines) if (entry.serverId) removed.delete(entry.serverId);
     try {
       this.#options.store.write({
         machines,
         chosen,
         localServerId: this.#localServerId,
         known: [...this.#known.values()],
+        removed: [...removed],
         ledTo: this.#options.hubWays?.ledTo,
       });
+      this.#removed = removed;
       return true;
     } catch {
       this.#options.log?.("The saved connections could not be written");
@@ -646,6 +654,7 @@ export class MachineRegistry {
     const way = joinWays.find((one) => one === how);
     if (!listed.success || !way) return { state: "failed", message: saveFailedMessage };
     const { id } = listed.data;
+    if (way === "hub" && this.#removed.has(id)) return { state: "removed" };
     const running = this.#joining.get(id);
     const token = typeof attempt === "string" ? attempt : undefined;
     if (running) {
@@ -798,7 +807,8 @@ export class MachineRegistry {
         serverId,
         hostKeys ? { hostKeys } : { at: { host, ...(port !== undefined && { port }) } },
       );
-    if (!this.#persist(entries, next?.id)) return { ok: false, message: saveFailedMessage };
+    if (!this.#persist(entries, next?.id, serverId))
+      return { ok: false, message: saveFailedMessage };
     this.#links.delete(link.id);
     this.#options.files?.forget(link.id);
     link.off();

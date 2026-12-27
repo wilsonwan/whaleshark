@@ -10,7 +10,14 @@ export type UpdateStage =
   /** With `asks`, nobody can tell whether something runs there, so the person has to say. */
   | { state: "older"; asks: boolean }
   /** Goes on when the work there is done. With `keepOpen`, only while the app is open. */
-  | { state: "waiting"; busy: boolean; keepOpen: boolean; automatic?: boolean; updateId?: string }
+  | {
+      state: "waiting";
+      busy: boolean;
+      keepOpen: boolean;
+      automatic?: boolean;
+      updateId?: string;
+      problem?: string;
+    }
   | { state: "updating"; keepOpen: boolean; phase?: "preparing" | "restarting" }
   | { state: "failed"; problem: string; asks: boolean };
 
@@ -45,7 +52,7 @@ async function busyThere({ connection }: Target): Promise<boolean | undefined> {
 class ServerUpdate {
   readonly target: Target;
   #options: Options;
-  #failure?: string;
+  #failure?: { updateId: string | undefined; problem: string };
   #pressed = false;
   #restarting = false;
   #quiet?: { connection: number; id: string };
@@ -89,6 +96,7 @@ class ServerUpdate {
     const there = running(state);
     const asks = tooOld(state);
     const { update, result, current } = setup.seen(id) ?? {};
+    const failure = this.#failure?.updateId === update?.id ? this.#failure?.problem : undefined;
     const newer = [there, current].some((one) => version(one) && compare(one, carried) > 0);
     const older = !newer && (asks || (there !== undefined && compare(there, carried) < 0));
     const connected = state.state === "connected";
@@ -106,6 +114,7 @@ class ServerUpdate {
                 this.#quiet.id !== update.id)),
           keepOpen: false,
           updateId: update.id,
+          ...(failure && { problem: failure }),
           ...(update.by === "itself" && { automatic: true }),
         };
       if (update.state === "download")
@@ -116,7 +125,7 @@ class ServerUpdate {
     if (!older) return;
     if (this.#pressed) return { state: "updating", keepOpen: false, phase: "preparing" };
     const problem =
-      this.#failure ??
+      failure ??
       (result?.outcome === "failed" && compare(result.version, carried) === 0
         ? result.problem || "The new server did not start."
         : undefined);
@@ -130,22 +139,23 @@ class ServerUpdate {
     if (this.#pressed) return;
     const { setup } = this.#options;
     const { id } = this.target;
+    const updateId = setup.seen(id)?.update?.id;
     this.#pressed = true;
     this.#failure = undefined;
     this.#publish();
     try {
       const reply = await setup.handOver(id, "person", now);
       if (this.#closed) return;
-      this.#report(reply.notTaken ? await this.#stay(now) : reply);
+      this.#report(reply.notTaken ? await this.#stay(now) : reply, updateId);
     } finally {
       this.#pressed = false;
       this.check();
     }
   }
 
-  #report(reply: Reply) {
+  #report(reply: Reply, updateId?: string) {
     if (!reply.ok) this.#restarting = false;
-    this.#failure = reply.ok ? undefined : reply.message;
+    this.#failure = reply.ok ? undefined : { updateId, problem: reply.message.slice(0, 4000) };
   }
 
   /** Does the update from here, for a computer that cannot do it alone. */
@@ -305,7 +315,7 @@ class ServerUpdate {
     )
       return;
     if (this.#closed) return;
-    await setup.handOver(id, "background");
+    this.#report(await setup.handOver(id, "background"), seen?.id);
     this.#again = true;
     return;
   }

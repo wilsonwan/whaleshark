@@ -488,8 +488,10 @@ test("a new run keeps older output open and Show more continues from the oldest 
   await page(100);
   await user.click(history().getByText(/Build 76$/));
   const updated = summary(2);
+  updated.data.updatedAt = theirs.updatedAt;
   updated.data.lastRun = { outcome: "starting", at: 151 };
   act(() => fake.changed(1, "e", 1, 2, [updated]));
+  await act(async () => fake.replyTo("schedules.get", result({ schedule: theirs })));
   await page(151);
   expect(history().getByText(/Build 151$/)).toBeTruthy();
   expect(history().getByText("Log 76").closest("[hidden]")).toBeNull();
@@ -827,6 +829,44 @@ test("the first automation stands beside the list without being opened, and late
   expect(beside()?.querySelector("h2")?.textContent).toBe("Nightly");
   vi.restoreAllMocks();
 });
+test("retrying an initial detail read from the list also restores the open page", async () => {
+  const { source, fake } = await setup();
+  const { user } = renderApp({ source });
+  act(() => showView({ kind: "schedules", machine: "local", id }));
+  await act(async () =>
+    fake.replyTo("schedules.get", { outcome: "error", code: "busy", message: "Try later" }),
+  );
+  expect(screen.getByText("Automation unavailable")).toBeTruthy();
+  await user.click(within(screen.getByRole("list", { name: /Automations/ })).getByText("Retry"));
+  await act(async () => fake.replyTo("schedules.get", result({ schedule: sample })));
+  expect(screen.getByRole("region", { name: "Prompt" }).textContent).toContain("changes");
+});
+test("a row menu stays closed after a change elsewhere", async () => {
+  const { user, fake, reply } = await start();
+  await user.pointer({ keys: "[MouseRight]", target: rowOf() });
+  await screen.findByRole("menu");
+  act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
+  expect(screen.queryByRole("menu")).toBeNull();
+  await reply(theirs);
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+test("a failed refresh hides the old prompt and actions until retry", async () => {
+  const { user, fake, reply } = await start();
+  await user.click(rowOf());
+  expect(screen.getByRole("region", { name: "Prompt" }).textContent).toContain("changes");
+  act(() => fake.changed(1, "e", 1, 2, [newer(2)]));
+  await act(async () =>
+    fake.replyTo("schedules.get", { outcome: "error", code: "busy", message: "Try later" }),
+  );
+  expect(screen.queryByRole("region", { name: "Prompt" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Run now" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+  expect(queryRow()).toBeNull();
+  await user.click(within(screen.getByRole("list", { name: /Automations/ })).getByText("Retry"));
+  await reply(theirs);
+  expect(screen.getByRole("region", { name: "Prompt" }).textContent).toBe("Theirs");
+  expect(button("Run now")).toBeTruthy();
+});
 test("a failed detail or run read waits for retry and a missing schedule is not polled", async () => {
   const { source, fake, requests } = await setup();
   const { user } = renderApp({ source });
@@ -1112,6 +1152,15 @@ test("an empty connection offers the templates, a template can bring a script, a
     "true",
   );
   expect(await screen.findByRole("heading", { name: "Morning briefing" })).toBeTruthy();
+  const [row] = source.schedules!.snapshot().rows.values();
+  act(() =>
+    source.schedules!.apply([
+      { kind: "schedule", id: row!.id, seq: row!.seq + 1, data: { removed: true } },
+    ]),
+  );
+  expect(screen.getByRole("heading", { name: "This automation was deleted" })).toBeTruthy();
+  await user.click(button("Show list"));
+  expect(screen.getByText(/^No automations on .* yet$/)).toBeTruthy();
 });
 
 const writtenAutomation = "Every Friday at 7pm, count the birds";
@@ -1233,6 +1282,14 @@ test("Duplicate opens the form with a switched off copy, and only Save makes it"
   if (requests().some((r) => r.method === "schedules.get")) await reply(copy);
   await waitFor(() => expect(view()).toMatchObject({ id: copy.id }));
   expect(await screen.findByRole("heading", { name: copy.name })).toBeTruthy();
+  act(() =>
+    fake.changed(1, "e", 2, 3, [
+      { kind: "schedule", id: copy.id, seq: 3, data: { removed: true } },
+    ]),
+  );
+  expect(screen.getByRole("heading", { name: "This automation was deleted" })).toBeTruthy();
+  await user.click(button("Show list"));
+  expect(view()).toEqual({ kind: "schedules", machine: "local" });
 });
 test("a right click offers what the details offer under More actions", async () => {
   const { user, requests } = await start();

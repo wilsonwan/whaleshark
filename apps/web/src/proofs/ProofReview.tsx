@@ -1,6 +1,12 @@
 import { useFullScreenDialog } from "../layout";
 import { useFollowUpDelivery } from "../delivery";
-import { SelectionArea, activeRecording, finishBeforeSend, worktreeBlock } from "../composer";
+import {
+  SelectionArea,
+  machineOf,
+  activeRecording,
+  finishBeforeSend,
+  worktreeBlock,
+} from "../composer";
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -18,7 +24,7 @@ import { PictureStage, type StageProps } from "./PictureStage";
 import { PrototypeStage } from "./PrototypeStage";
 import { VideoStage } from "./VideoStage";
 import { maxNotes, reviewOf, useReview, type Mark, type Note, type Review } from "./reviews";
-import { sendNotes } from "./send";
+import { notesChanged, sendNotes } from "./send";
 
 const sides = [
   { value: "before", label: "Before" },
@@ -95,7 +101,11 @@ export function ProofReview({
   const connection = useConnection();
   const capabilities = useCapabilities(source, session.agent);
   const followUp = useFollowUpDelivery(connection, capabilities.steer);
-  const review = useMemo(() => reviewOf(session.id, item.proof), [session.id, item.proof]);
+  const machine = machineOf(connection);
+  const review = useMemo(
+    () => reviewOf(session.id, item.proof, machine),
+    [session.id, item.proof, machine],
+  );
   const { notes, chosen, isSending, failure } = useReview(review);
   const [side, setSide] = useState<"before" | "after">("after");
   const { shows, title, advice } = item;
@@ -143,9 +153,14 @@ export function ProofReview({
     }
   }
   function send() {
-    if (review.isSending()) return;
+    if (review.isSending() || review.refresh()) return;
     const spoken = review.notes().find((note) => activeRecording(note.words));
-    if (spoken) return finishBeforeSend(spoken.words, session.agent, send);
+    if (spoken)
+      return finishBeforeSend(spoken.words, session.agent, () => {
+        if (review.refresh() || !review.notes().some(({ words }) => words === spoken.words))
+          return review.setSending(false, notesChanged);
+        send();
+      });
     if (hasNotes && !review.written().length) return;
     review.choose(undefined);
     void deliver();
@@ -255,7 +270,7 @@ export function ProofReview({
                 <Button
                   variant="primary"
                   focusableWhenDisabled
-                  disabled={!!blocked || isSending}
+                  disabled={!!blocked || isSending || review.unreadable}
                   title={blocked}
                   onClick={send}
                 >

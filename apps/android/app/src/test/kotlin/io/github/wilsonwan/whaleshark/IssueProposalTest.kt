@@ -83,6 +83,27 @@ class IssueProposalTest {
     }
 
     @Test
+    fun clearingAPullKeepsTheBranchChosenForTheWorktree() = runTest {
+        for (suggested in listOf("main", "release")) {
+            issue()
+            fake.bases["a/b"] = PlaceSheetTest.bases(byDefault = false)
+            val source = PullSource("acme", "widget", "origin", suggested, "trunk")
+            assertTrue(form.propose("a/b", "Review", StartedFrom(true, 42, source)))
+            testScheduler.runCurrent()
+            form.worktree.choose(Base.Remote("origin", "release"))
+            form.edit("")
+            form.edit("New message")
+            assertTrue(form.start(machine.connection!!, choices()))
+            testScheduler.runCurrent()
+            val sent = fake.params("sessions.start").single()
+            assertEquals(
+                PlaceSheetTest.remote("release"),
+                sent["worktree"]?.jsonObject?.get("base"),
+            )
+        }
+    }
+
+    @Test
     fun clearingAProposalAfterRemovalStartsAFreshMessageInTheRemainingFolder() = runTest {
         issue().prepare()
         testScheduler.runCurrent()

@@ -155,11 +155,12 @@ function FileSection({
   const { seen } = look;
   const key = markKey(look, file.key);
   const view = markView(look);
-  const isSeen = !!useMark(seen, key)?.startsWith(view);
+  const mark = useMark(seen, key);
+  const isSeen = !!mark?.verified && mark.stamp.startsWith(view);
   useLayoutEffect(() => {
     if (file.stamp === undefined) seen.unverified(key);
     else seen.verify(key, view, file.stamp);
-  }, [file.stamp, seen, key, view]);
+  }, [file.stamp, seen, key, view, mark]);
   const open = look.folds.get(file.key) ?? !isSeen;
   const marked = useRef(false);
   useLayoutEffect(() => {
@@ -266,7 +267,8 @@ function Scroller({ children }: { children: ReactNode }) {
 const sectionId = (key: string) => "changes-" + encodeURIComponent(key);
 
 function ListedFile({ file, look }: { file: Shown; look: Look }) {
-  const isSeen = useMark(look.seen, markKey(look, file.key))?.startsWith(markView(look));
+  const mark = useMark(look.seen, markKey(look, file.key));
+  const isSeen = mark?.verified && mark.stamp.startsWith(markView(look));
   return (
     <button
       type="button"

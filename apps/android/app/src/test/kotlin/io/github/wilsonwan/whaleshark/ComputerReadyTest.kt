@@ -84,11 +84,17 @@ class ComputerReadyTest : ComputersFixture() {
         added("office" to listOf(fullAccess)) {
             agents = setupAgents("ready", unattended = true)
             gate = hold("agents.list")
+            failNext("agents.list", "invalid", "Could not load the list.")
         }
         fun top() = tag("ready-permissions").getUnclippedBoundsInRoot().top
         tag("ready-agent-future7").assertDoesNotExist()
         val before = top()
+        compose.onNodeWithText("Checking…").assertExists()
         gate.complete(Unit)
+        settle()
+        compose.onNodeWithText("Could not load the list.").assertExists()
+        compose.onNodeWithText("Checking…").assertDoesNotExist()
+        compose.onNodeWithText("Try again").performClick()
         settle()
         tag("ready-agent-future7").assertExists()
         assertEquals(before, top())

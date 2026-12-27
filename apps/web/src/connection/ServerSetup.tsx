@@ -30,11 +30,13 @@ export const isMissing = (state: ServerState) =>
 export function foundInstallation(state: ServerState, info?: SetupReport) {
   return isMissing(state) && !!info?.current && !info.system?.incomplete;
 }
-const hasCurrentService = (info?: SetupReport) =>
-  !!info?.system?.service &&
-  !!info.version &&
-  info.current === info.version &&
-  !info.system.incomplete;
+function canRepairVersion(info: SetupReport, allowOlder: boolean) {
+  if (!info.version || !info.current || info.system?.incomplete) return false;
+  if (info.current === info.version) return true;
+  const current = parseVersion(info.current);
+  const carried = parseVersion(info.version);
+  return allowOlder && !!current && !!carried && compareVersions(current, carried) < 0;
+}
 const wasLost = (state: ServerState) =>
   state.state === "unavailable" || state.state === "needs-person";
 /** Nothing that only a person can decide, or that no other try can change, is in the way. */
@@ -91,7 +93,8 @@ export function SetupProvider({ desktop, children }: { desktop: Desktop; childre
               ? !reply.ok && (restored?.replace ? "replace" : true)
               : before?.installFailed;
           if (installFailed === "replace" && info?.system?.service === false) installFailed = true;
-          if (installFailed === true && hasCurrentService(info)) installFailed = false;
+          if (installFailed === true && info?.system?.service && canRepairVersion(info, true))
+            installFailed = false;
           return { ...all, [id]: { info, result, needsProbe, installFailed, failedProbe } };
         });
       });
@@ -309,15 +312,15 @@ export function offer(info: SetupReport, state: ServerState, name: string) {
   const older = exception || against(installed) < 0 || against(running) < 0;
   const starting = state.state === "connecting" && state.starting;
   const stopped = state.state === "not-running" || isMissing(state);
-  const repairService = stopped && hasCurrentService(info);
   const repair = info.system?.incomplete
     ? installed === info.version && (stopped || state.state === "unavailable")
-    : info.system?.service === false &&
-      ((stopped && installed === info.version) ||
-        (state.state === "not-running" && against(installed) < 0));
+    : info.system?.service !== undefined &&
+      stopped &&
+      canRepairVersion(info, state.state === "not-running");
+  const repairService = repair && !!info.system?.service && !info.system.incomplete;
   const install = local
     ? state.state === "not-running"
-    : repairService || repair || (!installed && !exception && !starting);
+    : repair || (!installed && !exception && !starting);
   const unsupported = info.unsupported;
   const message = unsupported
     ? `Not supported. ${unsupported}`

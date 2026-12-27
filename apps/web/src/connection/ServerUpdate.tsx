@@ -131,14 +131,14 @@ export function UpdateButton({ id, variant }: { id: string; variant?: ButtonVari
   const stage = useUpdateStage(id);
   const name = inSentence(useMachineName(id));
   const [asking, setAsking] = useState(false);
-  if (!setup || (stage?.state !== "older" && stage?.state !== "failed")) return null;
-  const again = stage.state === "failed";
+  const again = stage?.state === "failed" || (stage?.state === "waiting" && stage.problem);
+  if (!setup || !stage || (stage.state !== "older" && !again)) return null;
   return (
     <>
       <Button
         variant={variant}
         aria-label={`${again ? "Try again to update" : "Update"} the server on ${name}`}
-        onClick={() => (stage.asks ? setAsking(true) : void setup.update(id))}
+        onClick={() => ("asks" in stage && stage.asks ? setAsking(true) : void setup.update(id))}
       >
         {again ? "Try again" : "Update"}
       </Button>
@@ -247,7 +247,7 @@ export function UpdateState({
       {"keepOpen" in stage && stage.keepOpen ? (
         <p className="text-muted">Keep the app open.</p>
       ) : null}
-      {stage.state === "failed" && !brief ? (
+      {(stage.state === "failed" && !brief) || (stage.state === "waiting" && stage.problem) ? (
         <p className="whitespace-pre-line text-error wrap-anywhere">{stage.problem}</p>
       ) : null}
       {stage.state === "waiting" ? (

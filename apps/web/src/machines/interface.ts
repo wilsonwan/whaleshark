@@ -26,7 +26,14 @@ export type UpdateStage =
   /** With `asks`, nobody can tell whether something runs there, so the person has to say. */
   | { state: "older"; asks: boolean }
   /** Goes on when the work there is done. With `keepOpen`, only while the app is open. */
-  | { state: "waiting"; busy: boolean; keepOpen: boolean; automatic?: boolean; updateId?: string }
+  | {
+      state: "waiting";
+      busy: boolean;
+      keepOpen: boolean;
+      automatic?: boolean;
+      updateId?: string;
+      problem?: string;
+    }
   | { state: "updating"; keepOpen: boolean; phase?: "preparing" | "restarting" }
   | { state: "failed"; problem: string; asks: boolean };
 
@@ -158,6 +165,7 @@ export type JoinWay = "try" | "let-in" | "hub";
 
 export type JoinResult =
   | { state: "joined"; id: string }
+  | { state: "removed" }
   /** Also when this app does not know the computer yet. Then it connected to nothing. */
   | { state: "no-access" }
   /** Another computer answered at its addresses. */
@@ -216,6 +224,7 @@ function readStage(value: unknown): UpdateStage | undefined {
       busy,
       keepOpen,
       ...(isText(updateId) && { updateId }),
+      ...(textField(problem) && { problem }),
       ...(automatic === true && { automatic }),
     };
   if (state === "updating" && isFlag(keepOpen))
@@ -330,6 +339,7 @@ function readJoin(value: unknown): JoinResult {
     case "joined":
       if (validMachine(result.id)) return { state: "joined", id: result.id };
       break;
+    case "removed":
     case "no-access":
     case "other-key":
       return { state: result.state };

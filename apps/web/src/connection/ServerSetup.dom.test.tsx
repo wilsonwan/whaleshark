@@ -996,12 +996,17 @@ test.each([carriedServer.version, "1.0.0"])(
   },
 );
 
-test.each([false, true])(
-  "a stopped server with its unit can be repaired after an interrupted install (reopened=%s)",
-  async (reopened) => {
+test.each<[string, boolean]>([
+  [carriedServer.version, false],
+  [carriedServer.version, true],
+  ["1.0.0", false],
+  ["1.0.0", true],
+])(
+  "a stopped server %s with its unit can be repaired after an interrupted install (reopened=%s)",
+  async (current, reopened) => {
     const report = {
       ...available,
-      current: carriedServer.version,
+      current,
       system: { ...system, tools: [...system.tools], service: true, linger: "yes" as const },
     };
     const install = vi.fn<DesktopSetup["install"]>().mockResolvedValue({ ok: true });

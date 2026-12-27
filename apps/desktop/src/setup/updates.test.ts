@@ -25,6 +25,7 @@ class Computer {
   update = "none";
   result = "none";
   canTake = true;
+  refusal?: string;
   reachable = true;
   handed: { by: string; now: boolean; version: string }[] = [];
   staged = 0;
@@ -80,7 +81,7 @@ class Computer {
   #take(by: string, now: boolean, replaces: string, version: string) {
     const there = this.update.split(" ")[0];
     if (there !== replaces) return { code: updateCodes.changed, text: "CHANGED\n" };
-    if (!this.canTake) return { code: updateCodes.notTaken, text: "" };
+    if (!this.canTake || this.refusal) return { code: updateCodes.notTaken, text: "" };
     this.handed.push({ by, now, version });
     const id = String(this.handed.length).padStart(12, "a");
     this.update = `${id} ${by} wait ${version}`;
@@ -161,6 +162,8 @@ async function app(
               void Promise.resolve(hold).then(() => {
                 const { code, text } = computer.answer(command);
                 child.out(`WHALESHARK-SETUP\n${text}`);
+                if (code === updateCodes.notTaken && computer.refusal)
+                  child.err(`WHALESHARK-SETUP\n${computer.refusal}\n`);
                 child.end(code);
               });
               return 0;
@@ -595,6 +598,21 @@ test("an update that was left there shows in an app that opens later", async () 
   expect(computer.handed).toEqual([]);
 });
 
+test("a refused automatic update explains why and can be retried", async () => {
+  const computer = new Computer("1.0.0");
+  computer.refusal = "The program folder cannot be used.";
+  const one = await opened(computer);
+  await one.answers({ byItself: true });
+  expect(one.stage()).toMatchObject({
+    state: "failed",
+    problem: expect.stringContaining(computer.refusal),
+  });
+  computer.refusal = undefined;
+  void one.press();
+  await one.pass();
+  expect(computer.handed).toEqual([byPerson]);
+});
+
 test("a server that did not start is told with a way to try again", async () => {
   const computer = new Computer("1.0.0");
   computer.result = "failed 2.0.0 The new server did not start.";
@@ -768,6 +786,26 @@ test("a newer app replaces the update that an older one left by itself", async (
   await newer.answers({ byItself: true });
   await newer.pass();
   expect(computer.handed).toEqual([{ ...alone, version: "1.5.0" }, alone]);
+});
+
+test("a refused replacement keeps the waiting update and can be retried", async () => {
+  const computer = new Computer("1.0.0");
+  computer.update = "aaaaaaaaaaaa itself wait 1.5.0";
+  computer.refusal = "The program folder cannot be used.";
+  const one = await opened(computer);
+  await one.answers({ byItself: true });
+  await one.pass();
+  expect(one.stage()).toMatchObject({
+    state: "waiting",
+    updateId: "aaaaaaaaaaaa",
+    problem: expect.stringContaining(computer.refusal),
+  });
+  computer.refusal = undefined;
+  void one.press();
+  await one.pass();
+  expect(computer.handed).toEqual([byPerson]);
+  expect(one.stage()).toMatchObject({ state: "waiting", updateId: "aaaaaaaaaaa1" });
+  expect(one.stage()).not.toHaveProperty("problem");
 });
 
 test("two apps that press at once make one update", async () => {

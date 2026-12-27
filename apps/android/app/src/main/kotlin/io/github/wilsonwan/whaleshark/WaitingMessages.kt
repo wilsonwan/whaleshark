@@ -89,13 +89,21 @@ internal fun WaitingMessages(
     }
     val list = rememberLazyListState()
     val drag = rememberRowDrag(list)
-    val rows = waiting.rows(connection).inOrder(drag.order)
+    val queued = waiting.rows(connection)
+    if (queued.isEmpty()) return
+    val store =
+        controls.machine.timeline.collectAsState().value?.takeIf { it.session == controls.id }
+    val items = store?.snapshot?.collectAsState()?.value?.items.orEmpty()
+    val rows =
+        queued
+            .filterNot { entry ->
+                waiting.removal(entry.id) == null &&
+                    items.any { it.id == entry.id && it.content is ItemContent.User }
+            }
+            .inOrder(drag.order)
     if (rows.isEmpty()) return
-    val store = controls.machine.timeline.collectAsState().value
     val replies =
-        if (
-            session.running && store?.session == controls.id && QUICK_REPLIES in connection.features
-        )
+        if (session.running && store != null && QUICK_REPLIES in connection.features)
             key(store) { store.quickReplies.collectAsState() }
         else null
     val ids = rows.map { it.id }

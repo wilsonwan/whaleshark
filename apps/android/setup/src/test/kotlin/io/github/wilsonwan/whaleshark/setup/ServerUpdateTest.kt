@@ -642,6 +642,48 @@ class ServerUpdateTest : SetupFixture() {
         )
     }
 
+    private fun refuseHandOver(): String {
+        val reason = "The program folder cannot be used."
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        scripts.before = { command, remote ->
+            if (command.startsWith("handOver") && scripts.failure != null) {
+                remote.stderr.write((MARKER + reason + "\n").encodeToByteArray())
+                remote.stderr.flush()
+            }
+        }
+        return reason
+    }
+
+    @Test
+    fun aRefusedReplacementKeepsTheWaitingUpdateAndCanBeRetried() = loopback {
+        computer(allowed = true)
+        scripts.told(update = "$OTHER itself wait 1.1.0")
+        val reason = refuseHandOver()
+        open()
+        val waiting = stage<UpdateStage.Waiting> { it.problem != null }
+        assertEquals(OTHER, waiting.updateId)
+        assertTrue(waiting.canRetry)
+        assertTrue(waiting.problem.orEmpty().contains(reason))
+        scripts.failure = null
+        update.update()
+        val next = stage<UpdateStage.Waiting> { it.updateId != OTHER }
+        assertNull(next.problem)
+        assertFalse(next.canRetry)
+        assertEquals(listOf("handOver itself no $OTHER", "handOver person no $OTHER"), handed())
+    }
+
+    @Test
+    fun aRefusedAutomaticUpdateExplainsWhyAndCanBeRetried() = loopback {
+        computer(allowed = true)
+        val reason = refuseHandOver()
+        open()
+        assertTrue(stage<UpdateStage.Failed>().problem.contains(reason))
+        scripts.failure = null
+        update.update()
+        assertFalse(stage<UpdateStage.Waiting>().automatic)
+        assertEquals(listOf("handOver itself no none", "handOver person no none"), handed())
+    }
+
     @Test
     fun aRefusedHandOverSaysWhy() = loopback {
         computer()
@@ -650,6 +692,20 @@ class ServerUpdateTest : SetupFixture() {
         scripts.failure = "handOver" to 1
         update.update()
         assertTrue(stage<UpdateStage.Failed>().problem.isNotEmpty())
+    }
+
+    @Test
+    fun reconnectsAfterAnotherDeviceUpdatesAnIncompatibleServer() = loopback {
+        computer(major = 0)
+        scripts.told("$OTHER person install 1.2.3")
+        open()
+        stage<UpdateStage.Updating>()
+        computer("1.2.3")
+        scripts.told(result = "done 1.2.3 ")
+        setup.setupState.first { it is SetupState.Ready && it.facts.update == null }
+        machine.state.first { it is MachineState.Connected }
+        stage<UpdateStage.None>()
+        assertTrue(handed().isEmpty())
     }
 
     @Test

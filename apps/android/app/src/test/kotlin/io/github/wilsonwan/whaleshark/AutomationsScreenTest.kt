@@ -77,6 +77,23 @@ class AutomationsScreenTest : ShellFixture() {
         tag("automation-${id(name)}").fetchSemanticsNode().positionInRoot.y
 
     @Test
+    fun aFailedRefreshHidesTheOldPromptUntilRetry() = runTest {
+        val fake = open { usual() }
+        tap("automation-${id("good")}")
+        settle()
+        tag("automation-prompt").assertTextEquals("Tell me what changed.")
+        fake.failNext("schedules.get", "busy_now", "Try later")
+        fake.change(fake.schedules.edit("good", mapOf("prompt" to JsonPrimitive("Check builds."))))
+        settle()
+        tag("automation-prompt").assertDoesNotExist()
+        tag("automation-run").assertIsNotEnabled()
+        tap("automation-retry")
+        settle()
+        tag("automation-prompt").assertTextEquals("Check builds.")
+        tag("automation-run").assertIsEnabled()
+    }
+
+    @Test
     fun unreadDetailsKeepTheReasonInTheList() = runTest {
         open {
             automations(schedules.add("morning"))
@@ -253,6 +270,21 @@ class AutomationsScreenTest : ShellFixture() {
 
     private fun chosen() = compose.runOnIdle {
         shell.machines.value!!.single().sessions!!.selected.value
+    }
+
+    @Test
+    fun aWaitingSessionStillOpensAfterTwoHundredChecks() = runTest {
+        val checks = List(200) { ScriptedSchedules.run("r$it", "no-work", now - it * hour) }
+        open(listOf(started("first", "asks", now - 201 * hour, "needs-you").waiting())) {
+            automations(schedules.add("asks", runs = checks))
+        }
+        compose.onNodeWithTag("place-run-NEEDS_YOU", useUnmergedTree = true).assertExists()
+        tap("automation-${id("asks")}")
+        settle()
+        tag("automation-page").performScrollToNode(hasTestTag("run-session-first"))
+        tap("run-session-first")
+        settle()
+        assertEquals("first", chosen())
     }
 
     @Test

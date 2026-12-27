@@ -294,6 +294,7 @@ open class WhalesharkApp : Application() {
                 drafts,
                 { machine ->
                     drafts.removeMachine(machine)
+                    scope.launch { drafts.forgetProofs(machine) }
                     scope.launch { drafts.outbox.save() }
                     recentModels.forget(machine)
                     keptChoices.forget(machine)
@@ -303,6 +304,7 @@ open class WhalesharkApp : Application() {
                 },
                 voice::rename,
                 added,
+                OrderedPreferences("removed-computers", scope, this),
                 archiveGone(),
             ) {
                 Build.VERSION.SDK_INT < 37 ||
@@ -410,6 +412,7 @@ internal class Shell(
     private val removeDrafts: (String) -> Unit,
     private val renameComputer: (from: String, to: String) -> Unit,
     private val added: AddedConnections,
+    private val removedComputers: OrderedPreferences,
     private val archiveGone: suspend (url: String) -> Boolean,
     private val allowed: () -> Boolean,
 ) {
@@ -611,6 +614,7 @@ internal class Shell(
             val server = identity.server ?: continue
             val previous = before.getValue(id).server
             if (server == previous) continue
+            removedComputers.save { remove(server) }
             renameComputer(id, server)
             if (previous != null && after.values.none { it.server == previous })
                 renameComputer(previous, server)
@@ -655,11 +659,16 @@ internal class Shell(
     /** Saves [computer] of the list with [pins] for its addresses, and connects to it. */
     suspend fun takeIn(computer: ListedComputer, pins: Map<Address, HostKey>): JoinResult =
         withContext(NonCancellable + Dispatchers.Main.immediate) {
-            changes.withLock { saveComputer(computer, pins, automatic = false) }
+            changes.withLock {
+                val result = saveComputer(computer, pins, automatic = false)
+                if (result is JoinResult.Joined) removedComputers.write { remove(computer.id) }
+                result
+            }
         }
 
     suspend fun fromHub(computer: ListedComputer): JoinResult = changes.withLock {
-        if (!computer.canConnect) return@withLock JoinResult.NoAccess
+        if (!computer.canConnect || removedComputers.read { it.contains(computer.id) } == true)
+            return@withLock JoinResult.NoAccess
         try {
             val addresses = computer.reachedAt().distinctBy { it.toString().lowercase() }
             val result = joinFromHub(computer, addresses)
@@ -935,10 +944,14 @@ internal class Shell(
                 withContext(Dispatchers.IO) { file.write(updated) }
                 val moved = next?.user != old.user || next.addresses != old.addresses
                 seen[old.id]
-                    ?.takeIf { moved }
+                    ?.takeIf { moved && next != null }
                     ?.let { remember(seen + (old.id to it.copy(server = null))) }
                 if (moved) hubRoutes.remove(old.id)
-                if (next == null) added.remove(old.id)
+                if (next == null) {
+                    if (server != null && updated.none { seen[it.id]?.server == server })
+                        removedComputers.write { putBoolean(server, true) }
+                    added.remove(old.id)
+                }
                 changeKeys {
                     if (next == null && server != null) known.remember(server, pins(old))
                 }

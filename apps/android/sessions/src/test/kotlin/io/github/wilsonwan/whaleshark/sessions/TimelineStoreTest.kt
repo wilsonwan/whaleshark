@@ -407,16 +407,110 @@ class TimelineStoreTest {
         store.loadOlder()
         settle()
         machine.drop()
-        machine.publish("s", row(20, 102, "after"))
+        machine.publish("s", row(20, 102, "after"), row(104))
+        val recovery = machine.hold("timeline.fetch")
         machine.restart()
         settle()
         oldPage.complete(Unit)
         settle()
-        assertEquals(Cursor("epoch-2", 103), store.view.cursor)
+        assertEquals(104L, store.view.items.last().seq)
+        assertTrue(store.view.current)
+        machine.publish("s", row(21, 105), row(106))
+        settle()
+        assertEquals(106L, store.view.items.last().seq)
+        recovery.complete(Unit)
+        settle()
+        assertEquals(Cursor("epoch-2", 106), store.view.cursor)
+        assertEquals(105L, store.view.items.single { it.seq == 21L }.rev)
+        assertEquals(1L, store.view.appended)
+        assertEquals(2L, store.view.pageBoundary)
         val preserved = store.view.items.single { it.seq == 20L }
         assertEquals(102L, preserved.rev)
         assertEquals("after", (preserved.content as ItemContent.User).text)
         assertTrue(store.view.current)
+    }
+
+    @Test
+    fun restartKeepsFollowingWhenTheWholeNewestPageIsNew() = runTest {
+        val machine = fake(rows = (1..50).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        machine.drop()
+        machine.publish("s", *(51..110).map { row(it) }.toTypedArray())
+        val recovery = machine.hold("timeline.fetch")
+        machine.restart()
+        settle()
+        assertTrue(store.view.current)
+        assertEquals(110L, store.view.items.last().seq)
+        recovery.complete(Unit)
+        settle()
+        assertEquals((1L..110L).toList(), store.view.items.map { it.seq })
+        assertTrue(store.view.current)
+    }
+
+    @Test
+    fun followingAgainReleasesRepliesBeforeHistoryReturns() = runTest {
+        val machine = fake(rows = (1..100).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        store.loadOlder()
+        settle()
+        store.readingHistory = true
+        val recovery = machine.hold("timeline.fetch")
+        machine.restart()
+        settle()
+        machine.publish("s", row(101))
+        settle()
+        assertEquals(1L, store.view.pageBoundary)
+        store.readingHistory = false
+        settle()
+        assertTrue(store.view.current)
+        assertEquals(101L, store.view.items.last().seq)
+        recovery.complete(Unit)
+        settle()
+        assertEquals(1L, store.view.pageBoundary)
+        assertEquals(2, machine.calls("timeline.fetch").size)
+    }
+
+    @Test
+    fun recoveryKeepsAutomaticPagingIdleWhileLiveChangesArrive() = runTest {
+        val machine = fake(rows = (1..150).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        repeat(2) {
+            store.loadOlder()
+            settle()
+        }
+        val recovery = machine.hold("timeline.fetch")
+        machine.restart()
+        settle()
+        machine.publish("s", row(151))
+        settle()
+        assertTrue(store.view.restoringHistory)
+        recovery.complete(Unit)
+        settle()
+        assertFalse(store.view.restoringHistory)
+        assertEquals(1L, store.view.pageBoundary)
+        assertEquals(151L, store.view.items.last().seq)
+    }
+
+    @Test
+    fun anotherRestartDiscardsUnfinishedRecovery() = runTest {
+        val machine = fake(rows = (1..100).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        store.loadOlder()
+        settle()
+        val recovery = machine.hold("timeline.fetch")
+        machine.restart()
+        settle()
+        assertEquals(51L, store.view.pageBoundary)
+        machine.restart()
+        settle()
+        recovery.complete(Unit)
+        settle()
+        assertEquals(Cursor(machine.epoch, 100), store.view.cursor)
+        assertEquals(51L, store.view.pageBoundary)
     }
 
     @Test

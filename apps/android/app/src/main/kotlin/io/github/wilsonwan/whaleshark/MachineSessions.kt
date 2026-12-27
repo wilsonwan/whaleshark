@@ -377,6 +377,7 @@ internal class MachineSessions(
         scope.launch {
             timeline.collectLatest { store ->
                 store?.snapshot?.collect {
+                    unsent.retireArrivals(store.session)
                     visuals?.observe()
                     composers[store.session]?.request?.checkTimeline()
                 }

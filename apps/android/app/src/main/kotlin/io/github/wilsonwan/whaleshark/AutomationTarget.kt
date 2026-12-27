@@ -156,7 +156,8 @@ internal fun rememberAutomationTarget(
     val rows =
         remember(directory) { directory.sessions() }
             .filter {
-                (it.session.archivedAt == null || it.id == draft.session) &&
+                it.session.parent == null &&
+                    (it.session.archivedAt == null || it.id == draft.session) &&
                     (creator == null || it.id == creator)
             }
     val settings =

@@ -14,13 +14,15 @@ import kotlinx.coroutines.withContext
 
 internal const val SIDE_CHAT_PREFIX = "side-chat:"
 
-/**
- * With a [request], the words are what to do instead of it or about a proof, and are never kept on
- * the phone.
- */
+/** With a [request], the words are kept separately from ordinary messages. */
 internal data class DraftKey(val machine: String, val session: String?, val request: String? = null)
 
-internal class ReturnedMessage(val text: String, val chips: List<UploadChip>, val previous: String?)
+internal class ReturnedMessage(
+    val text: String,
+    val chips: List<UploadChip>,
+    val previous: String?,
+    val item: String?,
+)
 
 internal class Draft(
     val text: String = "",
@@ -136,16 +138,19 @@ internal class Draft(
             else -> null
         }
 
-    fun append(other: Draft, undoable: Boolean = false, previous: String? = null): Draft {
+    fun append(other: Draft, item: String? = null, previous: String? = null): Draft {
         val kept = attachments.map { it.id }
         val added = other.chips.filterNot { it.ready?.id in kept }
         return Draft(
-            listOf(text.trimEnd(), other.text).filter { it.isNotEmpty() }.joinToString("\n\n"),
+            listOf(if (item == null) text.trimEnd() else text, other.text)
+                .filter { it.isNotEmpty() }
+                .joinToString("\n\n"),
             chips = chips + added,
             command = if (text.isBlank()) other.command else command,
             excerpts = (excerpts + other.excerpts).distinctExcerpts(),
             returned =
-                if (undoable) ReturnedMessage(other.text, added, previous) else other.returned,
+                if (item != null) ReturnedMessage(other.text, added, previous, item)
+                else other.returned,
             uncertainRemoval = uncertainRemoval || other.uncertainRemoval,
         )
     }
@@ -163,6 +168,7 @@ internal class Draft(
                     hideKeys(it.text).length,
                     it.chips.mapNotNull { chip -> chip.ready?.id },
                     it.previous,
+                    it.item,
                 )
             },
             command = command,
@@ -188,6 +194,15 @@ internal class Drafts(
     val outbox: Outbox = Outbox(),
     private val storage: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    fun proofFile(machine: String, session: String, item: String) = files?.let {
+        ProofDraftFile(it.proofs(machine).resolve(draftFileName(DraftKey(session, item))), storage)
+    }
+
+    suspend fun forgetProofs(machine: String) =
+        withContext(storage) {
+            files?.proofs(machine)?.deleteRecursively()
+        }
+
     val answers = HalfAnswers()
     val work = HalfWork()
     val forge = io.github.wilsonwan.whaleshark.forge.ForgeWork()
@@ -368,16 +383,28 @@ internal class Drafts(
         if (warning != null) warnings[to] = warning
     }
 
-    fun unsentMessageCount(machine: String): Int {
+    suspend fun savedProofs(machine: String): Set<String> =
+        withContext(storage) {
+            files?.proofs(machine)?.list().orEmpty().filter { it.endsWith(".json") }.toSet()
+        }
+
+    fun unsentMessageCount(machine: String, savedProofs: Set<String> = emptySet()): Int {
         val messages =
             messagePlaces(machine).sumOf { key ->
+                if (
+                    key.request?.startsWith("proof ") == true &&
+                        key.session != null &&
+                        draftFileName(DraftKey(key.session, key.request.removePrefix("proof "))) in
+                            savedProofs
+                )
+                    return@sumOf 0
                 val writing =
                     listOfNotNull(entries[key], asides[key], questions[key]?.draft).count {
                         !it.empty
                     }
                 writing + kept(key).size + outbox[key].count { it.state != UnsentState.TAKEN }
             }
-        return messages + answers.writtenCount(machine)
+        return messages + answers.writtenCount(machine) + savedProofs.size
     }
 
     private fun messagePlaces(machine: String) =
@@ -498,8 +525,8 @@ internal class Drafts(
     }
 
     /** Adds [draft] to what the person writes, and not to an earlier message they change. */
-    fun giveBack(key: DraftKey, draft: Draft, undoable: Boolean = false, previous: String? = null) {
-        setOrdinary(key, ordinary(key).append(draft, undoable, previous))
+    fun giveBack(key: DraftKey, draft: Draft, item: String? = null, previous: String? = null) {
+        setOrdinary(key, ordinary(key).append(draft, item, previous))
     }
 
     fun returnedMessage(key: DraftKey) = ordinary(key).returned

@@ -152,7 +152,13 @@ private fun Agents(sessions: MachineSessions, connection: Connected) {
     val preferences = sessions.agentPreferences.current
     val listed = agents.listed(connection)?.filter { !preferences.off(it.id) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
-    if (listed == null) return Caption("Checking…", Modifier.padding(horizontal = 20.dp))
+    if (listed == null) {
+        Box(Modifier.padding(horizontal = 20.dp)) {
+            if (agents.current(connection) == null) Caption("Checking…")
+            else AgentFailures(sessions, connection, null)
+        }
+        return
+    }
     val (missing, found) =
         listed.partition {
             it.state == AgentState.MISSING && sessions.setups.installWords(it) == null

@@ -112,9 +112,10 @@ class KeptDraftsTest {
         val mine = file("mine")
         val added = file("returned")
         drafts[inSession] = Draft("prefix", attachments = listOf(mine))
-        drafts.giveBack(inSession, Draft("question", attachments = listOf(added)), undoable = true)
+        drafts.giveBack(inSession, Draft("question", attachments = listOf(added)), item = "u3")
         assertTrue(drafts.saveCurrent(inSession))
         val again = load()
+        assertEquals("u3", again.returnedMessage(inSession)?.item)
         again[inSession] = again[inSession].edit("changed\n\nquestion", 100)
         again.takeBack(inSession)
         assertEquals("changed", again[inSession].text)
@@ -301,7 +302,7 @@ class KeptDraftsTest {
     @Test
     fun recoveredMessageStillWarnsAfterUndoingGoBack() {
         val drafts = recovered()
-        drafts.giveBack(inSession, Draft("Returned"), undoable = true)
+        drafts.giveBack(inSession, Draft("Returned"), item = "u3")
         drafts.takeBack(inSession)
         assertRecovered(drafts)
     }

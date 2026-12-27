@@ -49,7 +49,8 @@ On the phone, press the three dots next to the computer.
 - **Hide** takes a computer away on this device only. It is back when you connect to it by hand.
 - **Forget everywhere** takes it off the list on all your devices. It comes back when one of them
   connects to it again.
-- When you remove a connection, the computer goes back to **Your other computers**.
+- When you remove a connection, the computer goes back to **Your other computers**. The hub
+  will not add it again on this device. Press **Connect** to add it back.
 
 None of these takes away access. To do that, open **Connections** in a desktop app that is connected to
 the computer, open the row of the device under **Phones** or **Phones and other devices**, and press

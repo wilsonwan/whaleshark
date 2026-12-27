@@ -91,7 +91,11 @@ If you see **This build of the app has no server to install**,
 
 When the app on your phone or your desktop is newer than the server on a computer, it updates the
 server by itself at a quiet moment. Agents need not finish first: they go on by themselves after the
-update. If that did not work, the computer's row says so, and **Try again** starts it once more. Press the computer to see why. To decide yourself, open **Settings**, then
+update. If that did not work, the computer's row says so, and **Try again** starts it once more. Press the computer to see why.
+If a newer update fails to replace one that is waiting, **Try again** retries the newer update.
+**Update now** and **Cancel** still apply to the waiting one.
+
+To decide yourself, open **Settings**, then
 **Connections**, then the computer, and switch off **Update by itself**.
 
 You can also press **Update** next to the computer there, or on a page that needs a
@@ -105,6 +109,8 @@ newer server. **Update all**, above the computers, does every one at once.
 - A server from before this was possible still waits until its agents are done.
 - You can close the app. The computer finishes the update alone. Only where it says **Keep the app
   open** must it stay open.
+- If your phone sees another device updating a server that is too old, it reconnects when the update
+  installs the version that came with your phone app.
 - If the new server does not start, the computer goes back to the one it had.
 
 To **Roll back** to an earlier server, cancel any waiting update first. The apps wait for a
@@ -120,7 +126,7 @@ Press **Done** when you like, and start a session as in
 
 - **Agents:** each is ready, or has a button to install it or to sign in. **More agents** shows those
   that are not installed. After setup, you can [add an ACP agent](agents.md#add-an-acp-agent)
-  from the side menu.
+  from the side menu. If the list fails to load, press **Try again**.
 - **Permissions** is there for the first computer on the phone. It says how much agents may do there
   without asking. **Full access** means that they never ask, which is quickest, and right for a folder
   that you can restore with Git. Press it and choose **Ask for everything** when there is no copy of

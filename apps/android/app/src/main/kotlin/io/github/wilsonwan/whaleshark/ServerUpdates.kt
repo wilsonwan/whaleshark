@@ -146,9 +146,10 @@ internal fun UpdateButton(machine: Machine, look: Look = Look.TONAL) {
         when (stage) {
             is UpdateStage.Older -> stage.asks
             is UpdateStage.Failed -> stage.asks
+            is UpdateStage.Waiting -> if (stage.canRetry) false else return
             else -> return
         }
-    val text = if (stage is UpdateStage.Failed) "Try again" else "Update"
+    val text = if (stage is UpdateStage.Older) "Update" else "Try again"
     var asking by remember(machine.updates) { mutableStateOf(false) }
     Action(
         text,

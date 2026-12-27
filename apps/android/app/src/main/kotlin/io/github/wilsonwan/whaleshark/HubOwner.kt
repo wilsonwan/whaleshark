@@ -109,8 +109,9 @@ internal class HubOwner(
                 }
                 .distinctUntilChanged()
                 .collectLatest { selected ->
+                    app.others.fromHub(emptyList())
                     devices = selected?.let { (hub, connection) ->
-                        HubDevices(hub, connection, computers, shell) { app.shared.app }
+                        HubDevices(hub, connection, computers, shell, app.others) { app.shared.app }
                     }
                     devices?.follow()
                 }
@@ -311,6 +312,14 @@ internal class HubOwner(
                         continue
                     }
                     if (choice.seen.has(one.computer, notice.subject, notice.id)) continue
+                    val link = machine?.sessions?.link
+                    if (
+                        link != null &&
+                            link.state.value is MachineState.Connected &&
+                            link.directory.activity.value.current &&
+                            notices.showsRequest(target, link.directory.snapshot.value)
+                    )
+                        continue
                     if (!changes.isOwn(notice.notice))
                         show(one.computer, machine, target, notice, first)
                     choice.seen.saw(one.computer, notice.subject, notice.id)
@@ -320,8 +329,11 @@ internal class HubOwner(
     }
 
     private fun over(computer: String, target: NoticeDestination, notice: HubNotice.Ended) {
-        if (!choice.seen.hasNewer(computer, notice.subject, notice.id))
-            notices.ended(computer, target.machine, notice.subject)
+        if (
+            notices.shows(target, notice.id) ||
+                !choice.seen.hasNewer(computer, notice.subject, notice.id)
+        )
+            notices.ended(computer, target.machine, notice)
         choice.seen.saw(computer, notice.subject, notice.id)
     }
 

@@ -558,6 +558,30 @@ class ConversationHistoryTest : ConversationFixture() {
     }
 
     @Test
+    fun restartKeepsTheVisibleOlderMessageWhileHistoryLoads() = runTest {
+        val machine = open(70)
+        await(hasText("message 70"))
+        timeline.performScrollToKey("u21")
+        settle()
+        timeline.performScrollToKey("u5")
+        jump().assertIsDisplayed()
+        val recovery = machine.hold("timeline.fetch")
+        machine.restart()
+        settle()
+        text("message 5").assertIsDisplayed()
+        jump().performClick()
+        settle()
+        machine.publish("s", row(71))
+        settle()
+        await(hasText("message 71"))
+        recovery.complete(Unit)
+        settle()
+        assertEquals(machine.epoch, sessions.timeline.value!!.snapshot.value.cursor?.epoch)
+        text("message 71").assertIsDisplayed()
+        assertEquals(1L, sessions.timeline.value!!.snapshot.value.pageBoundary)
+    }
+
+    @Test
     fun countsOnlyNewAppendsAfterRestart() = runTest {
         val machine = open(35)
         await(hasText("message 35"))

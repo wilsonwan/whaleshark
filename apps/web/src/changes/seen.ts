@@ -5,6 +5,11 @@ const storageKey = "whaleshark.seen-changes";
 /** The sessions whose seen files are stored. Those marked longest ago go first. */
 export const mostStoredSessions = 50;
 
+interface Mark {
+  stamp: string;
+  verified: boolean;
+}
+
 type Marks = Readonly<Record<string, string>>;
 
 const hashes = new WeakMap<Hunk, number>();
@@ -45,71 +50,109 @@ function stored(): Record<string, Marks> {
   }
 }
 
-function store(session: string, marks: Marks) {
-  const { [session]: _, ...others } = stored();
+function store(others: Record<string, Marks>, session: string, marks: Marks) {
   const kept = Object.entries(others).slice(-(mostStoredSessions - 1));
   const isEmpty = Object.keys(marks).length === 0;
   const next = Object.fromEntries(isEmpty ? kept : [...kept, [session, marks]]);
   try {
     localStorage.setItem(storageKey, JSON.stringify(next));
+    return true;
   } catch {
-    return;
+    return false;
   }
 }
 
 /** The files of a session's changes that the person has seen, each as it was then. */
 export class SeenFiles {
-  #marks: Marks;
-  #unverified: Set<string>;
+  #marks = new Map<string, Mark>();
+  #pending = new Map<string, { stamp: string | undefined; before: string | undefined }>();
   #listeners = new Set<() => void>();
   #session: string;
 
   constructor(session: string) {
     this.#session = session;
-    this.#marks = stored()[session] ?? {};
-    this.#unverified = new Set(Object.keys(this.#marks));
+    this.#replace(stored()[session] ?? {});
   }
 
   subscribe = (listener: () => void) => {
+    if (!this.#listeners.size) {
+      window.addEventListener("storage", this.#refresh);
+      this.#refresh();
+    }
     this.#listeners.add(listener);
     return () => {
       this.#listeners.delete(listener);
+      if (!this.#listeners.size) window.removeEventListener("storage", this.#refresh);
     };
   };
 
+  #refresh = (event?: StorageEvent) => {
+    if (event?.key != null && event.key !== storageKey) return;
+    this.#replace(this.#merged(stored()[this.#session] ?? {}));
+  };
+
+  snapshot(key: string) {
+    return this.#marks.get(key);
+  }
+
   verifiedMark(key: string) {
-    return this.#unverified.has(key) ? undefined : this.#marks[key];
+    const mark = this.snapshot(key);
+    return mark?.verified ? mark.stamp : undefined;
   }
 
   unverified(key: string) {
-    if (!this.verifiedMark(key)) return;
-    this.#unverified.add(key);
+    const stamp = this.verifiedMark(key);
+    if (!stamp) return;
+    this.#marks.set(key, { stamp, verified: false });
     for (const listener of this.#listeners) listener();
   }
 
   verify(key: string, view: string, stamp: (() => string) | null) {
-    const mark = this.#marks[key];
-    if (!mark?.startsWith(view)) return;
-    if (!stamp || mark !== view + stamp()) return this.forget(key);
-    if (this.#unverified.delete(key)) for (const listener of this.#listeners) listener();
+    const mark = this.snapshot(key);
+    if (!mark?.stamp.startsWith(view)) return;
+    if (!stamp || mark.stamp !== view + stamp()) {
+      if (mark.verified) this.forget(key);
+    } else if (!mark.verified) {
+      this.#marks.set(key, { ...mark, verified: true });
+      for (const listener of this.#listeners) listener();
+    }
   }
 
   mark(key: string, stamp: string) {
-    this.#unverified.delete(key);
-    this.#change({ ...this.#marks, [key]: stamp });
+    this.#change(key, stamp);
   }
 
-  /** Forgets files that are not seen any more. */
   forget(key: string) {
-    if (!(key in this.#marks)) return;
-    this.#unverified.delete(key);
-    const { [key]: _, ...others } = this.#marks;
-    this.#change(others);
+    this.#change(key, undefined);
   }
 
-  #change(marks: Marks) {
-    this.#marks = marks;
-    store(this.#session, marks);
+  #merged(latest: Marks) {
+    const marks = { ...latest };
+    for (const [key, { stamp, before }] of this.#pending) {
+      if (stamp !== undefined) marks[key] = stamp;
+      else if (latest[key] === before) delete marks[key];
+    }
+    return marks;
+  }
+
+  #change(key: string, stamp: string | undefined) {
+    const { [this.#session]: latest = {}, ...others } = stored();
+    const prior = this.#pending.get(key);
+    const before = prior ? prior.before : this.snapshot(key)?.stamp;
+    this.#pending.set(key, { stamp, before });
+    const marks = this.#merged(latest);
+    if (store(others, this.#session, marks)) this.#pending.clear();
+    this.#replace(marks, stamp === undefined ? undefined : key);
+  }
+
+  #replace(marks: Marks, verified?: string) {
+    const next = new Map<string, Mark>();
+    for (const [key, stamp] of Object.entries(marks)) {
+      const prior = this.snapshot(key);
+      if (key === verified) next.set(key, { stamp, verified: true });
+      else next.set(key, prior?.stamp === stamp ? prior : { stamp, verified: false });
+    }
+    this.#marks = next;
     for (const listener of this.#listeners) listener();
   }
 }
@@ -129,8 +172,7 @@ export function resetSeenFiles() {
   sessions.clear();
 }
 
-/** The stamp the file was marked with, or undefined while it is not marked. */
-export function useMark(seen: SeenFiles, key: string): string | undefined {
-  const read = useCallback(() => seen.verifiedMark(key), [seen, key]);
+export function useMark(seen: SeenFiles, key: string) {
+  const read = useCallback(() => seen.snapshot(key), [seen, key]);
   return useSyncExternalStore(seen.subscribe, read, read);
 }

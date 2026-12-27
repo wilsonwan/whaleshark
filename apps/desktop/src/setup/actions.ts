@@ -648,7 +648,8 @@ export class Setup {
       const bundle = this.#carried(id) ? local?.folder : undefined;
       const script = handOverScript(release, arch, run, { by, now, replaces: there?.id, bundle });
       const { code, output } = await this.#script(job, script, kind, "handOver");
-      if (code === updateCodes.notTaken) return { ok: true, notTaken: true };
+      if (code === updateCodes.notTaken && (person || !output.error.trim()))
+        return { ok: true, notTaken: true };
       if (code === updateCodes.changed) {
         if (again) return fail(changedThere);
         continue;

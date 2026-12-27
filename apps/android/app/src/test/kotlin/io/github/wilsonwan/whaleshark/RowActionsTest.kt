@@ -345,6 +345,21 @@ class RowActionsTest {
     }
 
     @Test
+    fun reopeningAboveTheLatestReplyWaitsForItToBeShown() = runTest {
+        start()
+        fake.play("s", Turn.REPLY)
+        testScheduler.runCurrent()
+        val store = machine.timeline.value!!
+        val cursor = store.snapshot.value.cursor!!
+        machine.reads.open("s", alreadyShown = true) { true }
+        testScheduler.runCurrent()
+        assertTrue(fake.params("sessions.markRead").isEmpty())
+        machine.reads.show(store, cursor, machine.connection!!) { true }
+        testScheduler.runCurrent()
+        assertEquals(listOf(markRead("s", cursor.seq).params), fake.params("sessions.markRead"))
+    }
+
+    @Test
     fun reopeningDuringAnAutomaticCallStillClearsTheManualMark() = runTest {
         start()
         fake.call("sessions.markUnread", markUnread("s").params)
@@ -353,7 +368,7 @@ class RowActionsTest {
         val gate = fake.hold("sessions.markRead")
         machine.reads.show(store, store.snapshot.value.cursor!!, machine.connection!!) { true }
         testScheduler.runCurrent()
-        machine.reads.open("s") { true }
+        machine.reads.open("s", alreadyShown = true) { true }
         testScheduler.runCurrent()
         assertEquals(1, fake.params("sessions.markRead").size)
         gate.complete(Unit)

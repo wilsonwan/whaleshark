@@ -12,6 +12,7 @@ import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LostFiles
 import io.github.wilsonwan.whaleshark.protocol.LostFilesAnswer
 import io.github.wilsonwan.whaleshark.protocol.MessagePoint
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineStart
@@ -125,9 +126,8 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
         unanswered?.cancel()
     }
 
-    /** The messages that are listed once [item] left, or null when it stays. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun listedWithout(item: String): List<String>? =
+    private suspend fun listedAfter(item: String, undone: ReturnedMessage?): List<String>? =
         combine(machine.link.state, machine.link.directory.activity) { state, activity ->
                 (state as? Connected)?.takeIf { activity.current }
             }
@@ -136,10 +136,10 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
                 connection?.let {
                     val listed =
                         withTimeoutOrNull(leavingTime) {
-                            var listed = listedWithout(it, item)
+                            var listed = listedAfter(it, item, undone)
                             while (listed == null) {
                                 delay(leavingPause)
-                                listed = listedWithout(it, item)
+                                listed = listedAfter(it, item, undone)
                             }
                             listed
                         }
@@ -150,27 +150,43 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
             .first()
             .getOrNull()
 
-    private suspend fun listedWithout(connection: Connected, item: String): List<String>? {
+    private suspend fun listedAfter(
+        connection: Connected,
+        item: String,
+        undone: ReturnedMessage?,
+    ): List<String>? {
         val points = machine.actions.goingBack.points(connection, session)
         if (points !is SessionResult.Success) return null
         val row = machine.link.directory.snapshot.value.session(session)?.data
         val wentBack = (row as? EntityData.Session)?.wentBack != null
         val listed = points.value.map { it.item }
-        return listed.takeIf { item !in it && (wentBack || it.isNotEmpty()) }
+        return listed.takeIf {
+            if (undone == null) item !in it && (wentBack || it.isNotEmpty())
+            else !wentBack && (item in it || isLongAgo(undone, it))
+        }
     }
+
+    /** Whether the message is back, but so far up that the list of the newest leaves it out. */
+    private fun isLongAgo(undone: ReturnedMessage, listed: List<String>) =
+        listed.size == ProtocolLimits.MAX_SESSION_POINTS && undone.previous !in listed
 
     /** Whether the answer to a newer step is awaited, which may decide what the box holds. */
     private fun newerStep() = busy || machine.drafts.outbox[key].any { it.replaces != null }
 
-    private fun takeLater(item: String, failure: SessionResult.Failure, take: (String?) -> Unit) {
+    private fun reconcile(
+        item: String,
+        undone: ReturnedMessage?,
+        failure: SessionResult.Failure,
+        done: (String?) -> Unit,
+    ) {
         val box = machine.composer?.takeIf { it.id == session }
         stopWaiting()
         unanswered =
             machine.scope.launch {
-                val listed = listedWithout(item) ?: return@launch
+                val listed = listedAfter(item, undone) ?: return@launch
                 refreshHistory()
                 snapshotFlow { machine.drafts.protected(key) || newerStep() }.first { !it }
-                take(listed.lastOrNull())
+                done(listed.lastOrNull())
                 if (box?.failure == failure.displayMessage()) box.failure = null
             }
     }
@@ -186,7 +202,7 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
             if (alreadyBack && earlier != null && earlier.previous == messageIds.lastOrNull())
                 machine.drafts.takeBack(key)
             if (machine.drafts.replaces(key) in removed) machine.drafts.finishReplacement(key)
-            machine.drafts.giveBack(key, message.asDraft(), undoable = true, previous = previous)
+            machine.drafts.giveBack(key, message.asDraft(), item, previous)
             moveCaret()
         }
         change(
@@ -202,13 +218,16 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
                     previous = load(on)?.keys?.lastOrNull()
                 result
             },
-            { takeLater(item, it, ::take) },
+            { reconcile(item, null, it, ::take) },
             { take(previous) },
         )
     }
 
     fun undo() {
         val returned = machine.drafts.returnedMessage(key)
+        fun takeBack() {
+            if (machine.drafts.returnedMessage(key) === returned) machine.drafts.takeBack(key)
+        }
         var matches = false
         change(
             undoes = true,
@@ -220,9 +239,12 @@ internal class GoingBackState(private val machine: MachineSessions, private val 
                 }
                 machine.actions.goingBack.undo(on, session, answer)
             },
+            { failure ->
+                if (matches && returned?.item != null)
+                    reconcile(returned.item, returned, failure) { takeBack() }
+            },
         ) {
-            if (matches && machine.drafts.returnedMessage(key) === returned)
-                machine.drafts.takeBack(key)
+            if (matches) takeBack()
         }
     }
 

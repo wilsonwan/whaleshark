@@ -1,9 +1,13 @@
 import { draftFor, machineOf, closeMachineDrafts, unsentMessageCount } from "../composer";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { maxTitleLength, untilWoken, manualWakeFeature, type Result } from "@whaleshark/protocol";
+import { createMachinesStore } from "../machines";
+import { machinesConnected } from "../test/connections";
+import { fakeMachines, localSummary } from "../test/machines";
+import { mergedSource } from "./merged-source";
 import { newSessionView, renderApp } from "../test/app";
 import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
@@ -517,6 +521,39 @@ describe("the Archived drawer", () => {
     await waitFor(() => expect(archivedTitles()).toHaveLength(45));
     expect(load).toHaveBeenCalledTimes(3);
     expect(lastObserved()).toBeUndefined();
+  });
+
+  test("a folder filter keeps a failed merged archive open for retry", async () => {
+    let refuse: Failure | undefined = { message: "Load failed" };
+    const local = createMockSource(
+      {
+        projects,
+        sessions: [session("a"), session("b", { project: "p2" }), ...archivedSessions(1)],
+      },
+      { gate: (action) => (action === "load archived" ? refuse : undefined) },
+    );
+    const store = createMachinesStore(fakeMachines([localSummary()]).part);
+    const source = mergedSource(store, () => local);
+    const stop = store.start();
+    onTestFinished(() => {
+      stop();
+      source.close();
+    });
+    const { user } = renderApp({ source: source.root });
+    await machinesConnected(source.root, 1);
+    await user.click(screen.getByRole("button", { name: "Sort and filter" }));
+    const folders = within(await screen.findByRole("group", { name: "Folders" }));
+    await user.click(folders.getByRole("button", { name: "whaleshark" }));
+    await user.keyboard("{Escape}");
+    await user.click(drawer()!);
+    await waitFor(() => expect(source.root.getState()?.archived.failure).toBeTruthy());
+    expect(archivedList().textContent).toContain("Load failed");
+    refuse = undefined;
+    await user.click(within(archivedList()).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(archivedTitles()).toEqual(["Old 0"]));
+    expect(screen.getByRole("group", { name: "Sessions shown" }).textContent).toContain(
+      "whaleshark",
+    );
   });
 
   test("a failed load shows its message and Try again, which loads again, and is not tried again on its own", async () => {
@@ -1359,8 +1396,10 @@ describe("row actions", () => {
       await user.keyboard("{Enter}");
       expect(source.getState()?.sessions[0]?.title).toBe("Theirs");
       expect(screen.getByDisplayValue("Mine")).toBeTruthy();
-      await user.keyboard("{Escape}");
-      expect(row("Theirs")).toBeTruthy();
+      const rename = vi.spyOn(source, "rename");
+      await user.keyboard("{Enter}");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Mine", "Theirs");
+      expect(row("Mine")).toBeTruthy();
     });
 
     test("the input method can accept and cancel candidates before saving a title", async () => {
