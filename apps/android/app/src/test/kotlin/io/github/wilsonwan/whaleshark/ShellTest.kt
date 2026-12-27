@@ -177,6 +177,7 @@ open class ScriptedApp : EndingApp() {
     var signIn: (suspend (SignInHandler) -> SignInResult)? = null
     var runs: suspend (String) -> SshCommand? = { null }
     var unreachable: UnreachableKind? = null
+    var offlineAddress: Address? = null
     var reached = 0
 
     override fun createMachines(prompts: PromptQueue): Machines {
@@ -216,7 +217,9 @@ open class ScriptedApp : EndingApp() {
 
                 override suspend fun close() = Unit
             }
-        val client = SshClient { _, _, trusts ->
+        val client = SshClient { address, _, trusts ->
+            if (address == offlineAddress)
+                return@SshClient SshConnectResult.Unreachable(UnreachableKind.NoRoute)
             handshake?.await()
             if (trusts(offered)) SshConnectResult.Connected(remote)
             else SshConnectResult.HostKeyRefused

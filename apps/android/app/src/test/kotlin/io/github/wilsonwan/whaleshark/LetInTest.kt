@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.Manifest
+import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.performTextReplacement
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.AttachResult
 import io.github.wilsonwan.whaleshark.connection.HostKey
+import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.connection.OneTimeKey
 import io.github.wilsonwan.whaleshark.connection.PairingResult
 import io.github.wilsonwan.whaleshark.connection.PhoneKey
@@ -60,7 +62,7 @@ class LettingInTest {
                 asked += request
                 request.answer.await()
             },
-        ) { _, already ->
+        ) { _, _, already ->
             done += already
         }
 
@@ -292,6 +294,53 @@ class LetInTest : ShellFixture() {
         awaitTitle("This is not the computer in the code")
         assertFalse(app.received.isCompleted)
         assertTrue(compose.onAllNodesWithTag("answer").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun pairingAgainKeepsTheWorkingAddressAfterRestart() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        val tail = Address("100.101.102.103", 22)
+        fun prepare(phone: ScriptedApp) {
+            phone.offlineAddress = tail
+            phone.signIn = { SignInResult.Success }
+            phone.runs = PanelPeer(listOf("phones"))::run
+        }
+        prepare(app)
+        compose.runOnUiThread {
+            shell.add(Form("Desk", "sam", listOf(Endpoint(tail))), mapOf(tail to app.offered))
+        }
+        compose.waitUntil(10000) { shell.machines.value!!.isNotEmpty() }
+        compose.waitForIdle()
+        val saved = shell.machines.value!!.single().entry
+        compose.runOnUiThread { shell.lettingIn.start(readCode(EXAMPLE + onceLine)) }
+        compose.waitUntil(10000) {
+            compose.runOnIdle {
+                shell.lettingIn.request.value == null && shell.addState.value == AddState.Idle
+            }
+        }
+        fun checkConnection(phone: ScriptedApp) {
+            val machine = phone.shell.machines.value!!.single()
+            assertEquals(saved.copy(addresses = listOf(tail, lan)), machine.entry)
+            assertEquals(phone.offered, runBlocking { phone.shell.pins(machine.entry) }[lan])
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                machine.connection?.state?.value is MachineState.Connected
+            }
+        }
+        checkConnection(app)
+        val fresh = ScriptedApp()
+        prepare(fresh)
+        fresh.restartWith(app)
+        try {
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                fresh.shell.machines.value != null
+            }
+            compose.runOnUiThread { fresh.shell.connect(saved.id) }
+            checkConnection(fresh)
+        } finally {
+            fresh.onTerminate()
+        }
     }
 
     @Test
