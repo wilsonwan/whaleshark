@@ -57,16 +57,23 @@ function relay(
   destination: Writable,
   live: () => boolean,
   stop: () => void,
-  received?: () => void,
+  firstWrite: () => void,
 ) {
+  let written = false;
   function next() {
     if (!live()) return stop();
     read(source, undefined, (data) => {
       if (!live()) return stop();
       if (data === null) return destination.end();
       if (data.length > 64 * 1024) return stop();
-      received?.();
-      destination.write(data, (error) => (error ? stop() : next()));
+      destination.write(data, (error) => {
+        if (error || !live()) return stop();
+        if (!written) {
+          written = true;
+          firstWrite();
+        }
+        next();
+      });
     });
   }
   next();
@@ -150,11 +157,8 @@ export async function sshStream(setup: ReturnType<typeof sshCarrier>["setup"], s
         if (bytes >= 4096) fail();
       });
       const live = () => !!deps.live?.() && current() && !socket.destroyed;
-      let established = false;
-      relay(socket, stdin, live, stop);
+      relay(socket, stdin, live, stop, () => clearTimeout(timeout));
       relay(stdout, socket, live, stop, () => {
-        if (established) return;
-        established = true;
         clearTimeout(timeout);
         report("ok");
       });
