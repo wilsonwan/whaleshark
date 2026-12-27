@@ -422,6 +422,7 @@ export interface Forge {
     repository: ForgeRepository,
     branch: string,
     request: ForgeRequest,
+    base?: string,
   ): Promise<PullRequest | null>;
   readPullRequest(
     repository: ForgeRepository,

@@ -248,7 +248,7 @@ test("publishing to an existing pull request refreshes the cached head alongside
   gh.answer(none, {
     ...answers,
     Search: [search([pull]), search([{ ...pull, headRefOid: head }])],
-    [open()]: { json: [updated] },
+    [open() + "&base=main"]: { json: [updated] },
   });
   await start("sessions", env);
   const peer = await connect();
