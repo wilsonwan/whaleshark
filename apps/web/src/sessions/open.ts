@@ -12,6 +12,8 @@ import type { Session } from "./model";
 import { ownerOf } from "./owner";
 import { families, type Families } from "./subagents";
 
+export { subscribeHistory, viewVisit } from "../history/history";
+
 /** Where a session that is not in the person's list is shown. */
 export function placeOf(session: Session, tree: Families): View | undefined {
   const owner = ownerOf(session, tree);

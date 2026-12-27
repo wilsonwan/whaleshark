@@ -1061,7 +1061,10 @@ describe("leaving a machine", () => {
     );
     expect(draftFor("a", forgeId)).not.toBe(draft);
     expect(controller.signal.aborted).toBe(true);
-    expect(draftFor("a", forgeId).read()).toMatchObject({ text: "private", chips: [] });
+    expect(draftFor("a", forgeId).read()).toMatchObject({
+      text: "private",
+      chips: [{ state: "failed", file: { name: "note" } }],
+    });
     draftFor("a", forgeId).update({ text: "other" });
     act(() => machines.set([localSummary()]));
     expect(controller.signal.aborted).toBe(true);
