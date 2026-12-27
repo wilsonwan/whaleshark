@@ -33,6 +33,9 @@ Every session of a project uses your account with the agent, like a session you 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
 sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
 
+When a refresh shows that pending or failed checks have passed on a part’s pull request, the
+coordinator gets the news automatically.
+
 Beside the chat you see the goal and how many parts are done. In a small window and on your phone,
 press **Overview** above the chat. On the phone the button also shows how many things need you.
 
@@ -62,7 +65,8 @@ than you allowed.
 ## When it is done
 
 When the goal is reached, the coordinator says how it checked that, and may suggest what could come
-next. Press a suggestion to go on with it.
+next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
+goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
 To put a project away, choose **Archive the project** in its menu. Its sessions go with it. Nothing is
 deleted. Under **Projects**, open the archived project and choose **Rules** to read its rules and

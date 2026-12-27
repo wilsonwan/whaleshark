@@ -295,20 +295,56 @@ test("a whole project: split, start, report, decide, wake, and the goal is reach
   expect(h.failed).toEqual([]);
 });
 
-test("only a change of goal clears the result of a finished project", async () => {
+test.each([{ goal: "Ten orders" }, { endless: true }])(
+  "reopening a finished project with %o wakes the coordinator once",
+  async (changes) => {
+    const h = setup();
+    const { id, chief } = await begin(h);
+    const [part] = await addParts(h, chief, "One");
+    await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
+    await h.result("mission_reached", { how: "One order", next: ["Pictures"] }, chief);
+    await h.end(chief);
+    const renamed = await h.ask("missions.update", { id, title: "Shop" });
+    expect(renamed.mission).toMatchObject({
+      state: "reached",
+      reached: { how: "One order", next: ["Pictures"] },
+    });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(1);
+    const changed = await h.ask("missions.update", { id, ...changes });
+    expect(changed.mission).toMatchObject({ state: "working", reached: null });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(2);
+    if (changes.goal) expect(h.agentOf(chief).turns.at(-1)).toContain(changes.goal);
+    expect(h.chat(chief).at(-1)?.news?.reported).toBe(0);
+    await h.end(chief);
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(2);
+  },
+);
+
+test("the coordinator follows the current end setting when reopening news arrives", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
   const [part] = await addParts(h, chief, "One");
   await h.result("mission_part", { parts: [{ part, state: "done" }] }, chief);
-  await h.result("mission_reached", { how: "One order", next: ["Pictures"] }, chief);
+  await h.result("mission_reached", { how: "One order" }, chief);
   await h.end(chief);
-  const renamed = await h.ask("missions.update", { id, title: "Shop" });
-  expect(renamed.mission).toMatchObject({
-    state: "reached",
-    reached: { how: "One order", next: ["Pictures"] },
-  });
-  const changed = await h.ask("missions.update", { id, goal: "Ten orders" });
-  expect(changed.mission).toMatchObject({ state: "working", reached: null });
+  await h.ask("missions.update", { id, endless: true });
+  await h.ask("missions.update", { id, endless: false });
+  await h.wake();
+  const turns = h.agentOf(chief).turns;
+  expect(turns).toHaveLength(2);
+  expect(turns.at(-1)).not.toContain("has no end");
+  await h.end(chief);
+
+  await h.ask("missions.update", { id, endless: true });
+  await h.ask("sessions.send", { session: chief, text: "Check again" });
+  expect(turns.at(-1)).toContain("has no end");
+  await h.end(chief);
+  await h.ask("missions.update", { id, endless: false });
+  await h.ask("sessions.send", { session: chief, text: "Check again" });
+  expect(turns.at(-1)).toContain("check whether the goal is reached");
 });
 
 test("the coordinator cannot finish an old goal after an edit", async () => {
@@ -1138,14 +1174,11 @@ async function watchProject(h: Harness, id: string) {
       .findLast((entity) => entity.kind === "mission" && entity.id === id)?.data;
 }
 
-test("a pull request, and what waits, stands in the short state of the project", async () => {
-  const h = setup();
-  const { id, chief } = await begin(h);
-  const short = await watchProject(h, id);
-  const [one] = await addParts(h, chief, "One", "Two");
-  const session = await launchPart(h, chief, one!);
-  await h.end(chief);
-  const pull = (state: "open" | "merged", failed = 0, held = 0) =>
+function savePull(h: Harness, session: string) {
+  return (
+    state: "open" | "closed" | "merged",
+    { failed = 0, held = 0, passed = 0, number = 7 } = {},
+  ) =>
     h.sessions.saveLinks(
       session,
       {
@@ -1155,16 +1188,16 @@ test("a pull request, and what waits, stands in the short state of the project",
             repository: { host: "github.com", owner: "acme", name: "widget" },
             linkedAt: 1,
             pullRequest: {
-              number: 7,
+              number,
               state,
               title: "Basket",
               url: null,
               head: "basket",
               base: "main",
               checks: {
-                summary: failed ? "failed" : "pending",
+                summary: failed ? "failed" : passed ? "passed" : "pending",
                 held,
-                counts: { failed, passed: 0, pending: failed ? 0 : 1, skipped: 0 },
+                counts: { failed, passed, pending: failed || passed ? 0 : 1, skipped: 0 },
                 items: [],
                 truncated: false,
               },
@@ -1177,6 +1210,63 @@ test("a pull request, and what waits, stands in the short state of the project",
       },
       "named",
     );
+}
+
+test.each([{ failed: 0 }, { failed: 1 }, { failed: 0, another: true }])(
+  "passing checks wake the coordinator once with %o",
+  async ({ failed, another }) => {
+    const h = setup();
+    const { chief } = await begin(h);
+    const [part] = await addParts(h, chief, "One");
+    const session = await launchPart(h, chief, part!);
+    const pull = savePull(h, session);
+    pull("open", { failed });
+    if (another) pull("open", { number: 8 });
+    await h.end(session);
+    await h.end(chief);
+    await h.wake();
+    await h.end(chief);
+    const turns = h.agentOf(chief).turns.length;
+    pull("open", { passed: 1 });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(turns + 1);
+    expect(h.agentOf(chief).turns.at(-1)).toContain("Checks passed on pull request #7.");
+    await h.end(chief);
+    pull("open", { passed: 2 });
+    await h.wake();
+    expect(h.agentOf(chief).turns).toHaveLength(turns + 1);
+  },
+);
+
+test("failed checks on a closed secondary pull request leave the coordinator idle", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const [part] = await addParts(h, chief, "One");
+  const session = await launchPart(h, chief, part!);
+  const pull = savePull(h, session);
+  pull("open");
+  pull("open", { number: 8 });
+  await h.end(session);
+  await h.end(chief);
+  pull("closed");
+  await h.wake();
+  const turns = h.agentOf(chief).turns;
+  expect(turns.at(-1)).toContain("has a closed pull request. It is #7.");
+  await h.end(chief);
+  const count = turns.length;
+  pull("closed", { failed: 1 });
+  await h.wake();
+  expect(turns).toHaveLength(count);
+});
+
+test("a pull request, and what waits, stands in the short state of the project", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const short = await watchProject(h, id);
+  const [one] = await addParts(h, chief, "One", "Two");
+  const session = await launchPart(h, chief, one!);
+  await h.end(chief);
+  const pull = savePull(h, session);
   const before = (await h.ask("missions.get", { id })).mission.updatedAt;
   pull("open");
   const opened = await h.ask("missions.get", { id });
@@ -1184,10 +1274,10 @@ test("a pull request, and what waits, stands in the short state of the project",
   expect(opened.mission.updatedAt).toBeGreaterThan(before);
   expect(short()?.updatedAt).toBe(opened.mission.updatedAt);
   const turns = h.agentOf(chief).turns.length;
-  pull("open", 1, 1);
+  pull("open", { failed: 1, held: 1 });
   await h.wake();
   expect(h.agentOf(chief).turns).toHaveLength(turns);
-  pull("open", 2, 1);
+  pull("open", { failed: 2, held: 1 });
   await h.wake();
   expect(h.agentOf(chief).turns.at(-1)).toContain("has a pull request with failed checks");
   await h.end(chief);
