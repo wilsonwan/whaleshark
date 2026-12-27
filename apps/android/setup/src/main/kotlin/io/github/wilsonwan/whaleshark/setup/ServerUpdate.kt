@@ -45,6 +45,7 @@ sealed interface UpdateStage {
         val automatic: Boolean = false,
         val updateId: String? = null,
         val problem: String? = null,
+        val canRetry: Boolean = false,
     ) : UpdateStage
 
     enum class Phase {
@@ -66,7 +67,7 @@ class ServerUpdate(
 ) {
     private val carried = setup.carriedVersion
 
-    private data class Failure(val message: String, val updateId: String?)
+    private data class Failure(val message: String, val updateId: String?, val canRetry: Boolean)
 
     private val failure = MutableStateFlow<Failure?>(null)
     private var checkedIdle = false
@@ -155,6 +156,7 @@ class ServerUpdate(
                             automatic = !update.byPerson,
                             updateId = update.id,
                             problem = problem,
+                            canRetry = problem != null && failure.canRetry,
                         )
                     RunningUpdate.State.INSTALL -> UpdateStage.Updating(false)
                     RunningUpdate.State.CHECK,
@@ -174,11 +176,12 @@ class ServerUpdate(
     /** The one press. [now] does not wait until nothing runs there. */
     suspend fun update(now: Boolean = false) {
         if (pressed.value) return
+        val updateId = facts()?.update?.id
         pressed.value = true
         failure.value = null
         try {
             val result = setup.handOver(person = true, now = now)
-            report(if (result == Outcome.NotTaken) stay(now) else result)
+            report(if (result == Outcome.NotTaken) stay(now) else result, updateId, canRetry = true)
         } finally {
             pressed.value = false
         }
@@ -230,8 +233,9 @@ class ServerUpdate(
     private fun staying() =
         setup.progress.value.let { it.action == Action.UPDATE && it.result == null }
 
-    private fun report(result: Outcome, updateId: String? = null) {
-        failure.value = (result as? Outcome.Failure)?.let { Failure(it.message, updateId) }
+    private fun report(result: Outcome, updateId: String?, canRetry: Boolean = false) {
+        failure.value =
+            (result as? Outcome.Failure)?.let { Failure(it.message, updateId, canRetry) }
     }
 
     private data class Signs(
@@ -298,7 +302,7 @@ class ServerUpdate(
         if (update != null && !mayBegin) return soon
         if (mayBegin) {
             begun = attempt
-            setup.handOver(person = false, now = false)
+            report(setup.handOver(person = false, now = false), update?.id, canRetry = true)
         }
         return null
     }
