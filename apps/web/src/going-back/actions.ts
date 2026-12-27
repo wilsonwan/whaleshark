@@ -1,15 +1,8 @@
 import type { SessionPoint } from "@whaleshark/protocol";
 import { createContext, useEffect, useMemo, useState } from "react";
 import { composerOf, editSent, focusComposer, sessionDraft } from "../composer";
-import {
-  moving,
-  connectionId,
-  useConnection,
-  useSource,
-  type Session,
-  type SessionSource,
-} from "../sessions";
-import { copyFrom, goBack, type Message } from "./store";
+import { moving, connectionId, useConnection, useSource, type Session } from "../sessions";
+import { copyFrom, goBack, useGoing, type Message } from "./store";
 
 export interface MessageActions {
   points: ReadonlyMap<string, SessionPoint>;
@@ -31,32 +24,40 @@ export function useMessageActions(
 ) {
   const source = useSource();
   const connection = connectionId(useConnection());
-  const [held, setHeld] = useState<{
-    source: SessionSource;
-    session: string;
-    switchId: string | undefined;
-    points: ReadonlyMap<string, SessionPoint>;
-  }>();
   const { id, state, agent } = session;
   const archived = session.archivedAt !== null || moving(session);
+  const { reconcile } = useGoing(source, id);
   const back = session.wentBack !== undefined;
+  const needsPoints = newest !== undefined || back || !!reconcile;
+  const request = useMemo(
+    () => ({ source, connection, id, state, agent, archived, back, newest, switchId, needsPoints }),
+    [source, connection, id, state, agent, archived, back, newest, switchId, needsPoints],
+  );
+  const [held, setHeld] = useState<{
+    request: typeof request;
+    points: ReadonlyMap<string, SessionPoint>;
+  }>();
   useEffect(() => {
-    if (connection === null || newest === undefined) return;
+    const { source, connection, id, needsPoints } = request;
+    if (connection === null || !needsPoints) return;
     let over = false;
     void source.sessionPoints(id).then((reply) => {
       if (over || !reply.ok) return;
       const points = new Map(reply.value.map((point) => [point.item, point]));
-      setHeld({ source, session: id, switchId, points });
+      setHeld({ request, points });
     });
     return () => {
       over = true;
     };
-  }, [source, connection, id, state, agent, archived, back, newest, switchId]);
+  }, [request]);
+  useEffect(() => {
+    if (held?.request === request) reconcile?.(back, [...held.points.keys()]);
+  }, [held, request, back, reconcile]);
   const points =
     newest !== undefined &&
-    held?.source === source &&
-    held.session === id &&
-    held.switchId === switchId
+    held?.request.source === source &&
+    held.request.id === id &&
+    held.request.switchId === switchId
       ? held.points
       : none;
   return useMemo<MessageActions | null>(
