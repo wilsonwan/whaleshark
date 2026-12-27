@@ -662,6 +662,30 @@ describe("going back to a message", () => {
     await vi.waitFor(() => expect(kept()).toEqual(original), 10_000);
   });
 
+  test.each(["switching agents", "sending another message"])(
+    "a draft restored by going back keeps its attachment after %s",
+    async (action) => {
+      const { client, session } = await begin("remember one");
+      const { attachment } = await client.client.upload({
+        name: "sample.txt",
+        bytes: Buffer.from("sample"),
+      });
+      const send = { session, text: "remember two", attachments: [attachment.id] };
+      const from = client.events.length;
+      await client.client.call("sessions.send", send);
+      await waitForState(client, session, "done", from);
+      await goBack(client, session, send.text);
+
+      if (action === "switching agents")
+        await client.client.call("sessions.switchAgent", { session, agent: "fake" });
+      else expect(await turn(client, session, "remember three")).toBe("done");
+
+      const before = client.events.length;
+      await client.client.call("sessions.send", { ...send, again: true });
+      await waitForState(client, session, "done", before);
+    },
+  );
+
   test("switching agents releases files from discarded turns", async () => {
     const { client, session } = await begin("write app.ts two");
     await goBack(client, session, "write app.ts two");
