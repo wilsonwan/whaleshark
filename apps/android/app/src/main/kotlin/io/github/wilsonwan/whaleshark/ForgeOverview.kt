@@ -51,7 +51,7 @@ internal data class ForgeSource(
  * One project's answer for one tab and filter. [failure] is set when it could not be read; [next]
  * reads the rows after these, and [unreadable] counts rows the server could not read.
  */
-internal class ForgeRead(
+internal data class ForgeRead(
     val repository: ForgeRepository?,
     val rows: List<ForgeRow>,
     val requested: Set<String>,
@@ -62,6 +62,7 @@ internal class ForgeRead(
     val unreadable: Long = 0,
     val capped: Boolean = false,
     val requestedNext: String? = null,
+    val reviewsIncomplete: Boolean = false,
 ) {
     val name =
         repository?.let { RepositoryName(it.owner, it.name) }
@@ -130,7 +131,10 @@ internal class ForgeEntry(
     val group: String,
     val repository: RepositoryName?,
     val previous: Boolean,
-)
+    val reviewsIncomplete: Boolean,
+) {
+    val withholdReady = reviewsIncomplete || group == ForgeOverview.ASKED
+}
 
 /**
  * The forge lists of every project on every connection. Each reads up to four projects at a time,
@@ -151,7 +155,8 @@ internal class ForgeOverview(
     private val reads = mutableStateMapOf<Key, ForgeRead>()
     private val loading = mutableStateMapOf<Key, Boolean>()
     private val jobs = mutableMapOf<Key, Job>()
-    private val logins = mutableMapOf<String, String>()
+    private val knownRequests =
+        mutableMapOf<Triple<String, String, ForgeRepository>, MutableSet<String>>()
     private val gates = mutableMapOf<String, Semaphore>()
 
     var tab by mutableStateOf(prefs?.getString("tab", null).toTab())
@@ -202,10 +207,7 @@ internal class ForgeOverview(
     fun select(next: ForgeTab) {
         if (next != tab) {
             if (sheet is ForgeSheet.Filters) sheet = null
-            for (key in jobs.keys.filter { it.tab == tab }) {
-                jobs.remove(key)?.cancel()
-                loading.remove(key)
-            }
+            cancelTabReads()
         }
         tab = next
         prefs?.edit { putString("tab", next.name) }
@@ -219,7 +221,15 @@ internal class ForgeOverview(
         }
     }
 
+    private fun cancelTabReads() {
+        for (key in jobs.keys.filter { it.tab == tab }) {
+            jobs.remove(key)?.cancel()
+            loading.remove(key)
+        }
+    }
+
     fun setFilter(value: ForgeFilter) {
+        if (tab == ForgeTab.PULLS && value.sort != filter().sort) cancelTabReads()
         filters[tab] = value
     }
 
@@ -266,6 +276,43 @@ internal class ForgeOverview(
 
     private fun ForgeSource.writes() = sessions.drafts.forge.written.value[project] ?: 0
 
+    private fun updateReviews(
+        key: Key,
+        repository: ForgeRepository,
+        login: String?,
+        incomplete: Boolean,
+        rows: List<ForgeRow> = emptyList(),
+        requested: MutableSet<String> = mutableSetOf(),
+    ) {
+        val known = login?.let {
+            knownRequests.getOrPut(Triple(key.machine, it, repository)) { mutableSetOf() }
+        }
+        if (known != null) {
+            for (row in rows) {
+                if (incomplete && row.key in known) requested.add(row.key)
+                else if (!incomplete) known.remove(row.key)
+            }
+            known.addAll(requested)
+        }
+        for ((other, read) in reads.toMap()) {
+            if (
+                other.machine != key.machine ||
+                    other.tab != ForgeTab.PULLS ||
+                    read.repository != repository
+            )
+                continue
+            val sameAccount = login != null && login == read.login
+            val current = if (sameAccount) known.orEmpty() else emptySet()
+            if (
+                !incomplete &&
+                    sameAccount &&
+                    read.rows.none { (it.key in current) != (it.key in read.requested) }
+            )
+                continue
+            reads[other] = read.copy(requested = current.toSet(), reviewsIncomplete = true)
+        }
+    }
+
     private fun load(
         source: ForgeSource,
         tab: ForgeTab,
@@ -282,6 +329,7 @@ internal class ForgeOverview(
                 (key in jobs ||
                     old != null &&
                         old.failure == null &&
+                        !old.reviewsIncomplete &&
                         now() - old.at < AGE &&
                         readAfter[key] == writes)
         )
@@ -300,22 +348,20 @@ internal class ForgeOverview(
                                 isActive && source.sessions.link.state.value === connected
                             }
                             val actions = source.sessions.actions
-                            val known = logins[source.machine]
+                            val refresh = (fresh || old?.reviewsIncomplete == true).takeIf { it }
                             val login =
                                 if (tab == ForgeTab.RUNS) null
-                                else if (known != null && !fresh) known
                                 else
                                     when (
                                         val account =
-                                            actions.forge(connected, forgeAccount(), eligible)
+                                            actions.forge(
+                                                connected,
+                                                forgeAccount(refresh),
+                                                eligible,
+                                            )
                                     ) {
-                                        is SessionResult.Success -> {
-                                            val name = account.value.login
-                                            if (name == null) logins.remove(source.machine)
-                                            else logins[source.machine] = name
-                                            name
-                                        }
-                                        is SessionResult.Failure -> known
+                                        is SessionResult.Success -> account.value.login
+                                        is SessionResult.Failure -> null
                                     }
                             val target = FileTarget.Project(source.project)
                             val list =
@@ -327,19 +373,27 @@ internal class ForgeOverview(
                                         filter,
                                         cursor,
                                         limit = 50,
-                                        refresh = fresh.takeIf { it },
+                                        refresh = refresh,
                                     ),
                                     eligible,
                                 )
-                            val previous = old.takeIf { cursor != null }
+                            val sameAccount = login != null && login == old?.login
+                            val previous = old?.takeIf {
+                                cursor != null && sameAccount && !it.reviewsIncomplete
+                            }
                             val requested = previous?.requested.orEmpty().toMutableSet()
                             var requestedNext = previous?.requestedNext
+                            var reviewsIncomplete = false
                             if (
                                 tab == ForgeTab.PULLS &&
                                     filter.review != "requested-from-me" &&
                                     list is SessionResult.Success &&
-                                    (cursor == null || requestedNext != null)
+                                    (previous == null || requestedNext != null)
                             ) {
+                                val readAll =
+                                    filter.review != null ||
+                                        list.value.next == null ||
+                                        (cursor != null && previous == null)
                                 val seen = mutableSetOf<String?>()
                                 do {
                                     val result =
@@ -351,19 +405,33 @@ internal class ForgeOverview(
                                                 filter.copy(review = "requested-from-me"),
                                                 requestedNext,
                                                 limit = 50,
-                                                refresh = fresh.takeIf { it },
+                                                refresh = refresh,
                                             ),
                                             eligible,
                                         )
-                                    if (result !is SessionResult.Success) break
+                                    if (result !is SessionResult.Success) {
+                                        reviewsIncomplete = true
+                                        break
+                                    }
+                                    if (result.value.unreadable > 0 || result.value.capped)
+                                        reviewsIncomplete = true
                                     result.value.items.mapTo(requested) { it.key }
                                     requestedNext = result.value.next
                                 } while (
-                                    filter.review != null &&
+                                    readAll &&
                                         requestedNext != null &&
                                         seen.add(requestedNext) &&
                                         eligible()
                                 )
+                                if (requestedNext != null && readAll) reviewsIncomplete = true
+                                if (!eligible() && isActive && jobs[key] === job) {
+                                    updateReviews(
+                                        key,
+                                        list.value.repository,
+                                        login,
+                                        incomplete = true,
+                                    )
+                                }
                             }
                             if (!eligible()) return@withPermit
                             reads[key] =
@@ -373,12 +441,21 @@ internal class ForgeOverview(
                                         val earlier =
                                             if (cursor == null) emptyList() else old?.rows.orEmpty()
                                         val rows = (earlier + page.items).distinctBy { it.key }
+                                        if (filter.review == "requested-from-me")
+                                            rows.mapTo(requested) { it.key }
+                                        if (tab == ForgeTab.PULLS)
+                                            updateReviews(
+                                                key,
+                                                page.repository,
+                                                login,
+                                                reviewsIncomplete,
+                                                rows,
+                                                requested,
+                                            )
                                         ForgeRead(
                                                 page.repository,
                                                 rows,
-                                                if (filter.review == "requested-from-me")
-                                                    rows.mapTo(mutableSetOf()) { it.key }
-                                                else requested,
+                                                requested,
                                                 login,
                                                 now(),
                                                 null,
@@ -387,6 +464,7 @@ internal class ForgeOverview(
                                                     page.unreadable,
                                                 page.capped,
                                                 requestedNext,
+                                                reviewsIncomplete,
                                             )
                                             .also { read ->
                                                 read.name?.let {
@@ -396,19 +474,28 @@ internal class ForgeOverview(
                                                 if (cursor == null) readAfter[key] = writes
                                             }
                                     }
-                                    is SessionResult.Failure ->
-                                        ForgeRead(
-                                            old?.repository,
-                                            old?.rows.orEmpty(),
-                                            old?.requested.orEmpty(),
-                                            login,
-                                            now(),
-                                            list,
-                                            old?.next,
-                                            old?.unreadable ?: 0,
-                                            old?.capped ?: false,
-                                            old?.requestedNext,
+                                    is SessionResult.Failure -> {
+                                        if (
+                                            tab == ForgeTab.PULLS &&
+                                                !sameAccount &&
+                                                old?.repository != null
                                         )
+                                            updateReviews(
+                                                key,
+                                                old.repository,
+                                                login,
+                                                incomplete = true,
+                                            )
+                                        reads[key]?.copy(login = login, at = now(), failure = list)
+                                            ?: ForgeRead(
+                                                null,
+                                                emptyList(),
+                                                emptySet(),
+                                                login,
+                                                now(),
+                                                list,
+                                            )
+                                    }
                                 }
                         }
                 } finally {
@@ -428,10 +515,13 @@ internal class ForgeOverview(
      */
     fun entries(sources: List<ForgeSource>): List<ForgeEntry> {
         val tab = tab
+        val answers = sources.mapNotNull { source -> read(source, tab)?.let { source to it } }
+        val incomplete =
+            answers
+                .mapNotNull { (_, read) -> read.name?.key?.takeIf { read.reviewsIncomplete } }
+                .toSet()
         return merge(
-                sources
-                    .mapNotNull { source -> read(source, tab)?.let { source to it } }
-                    .sortedBy { tab == ForgeTab.RUNS && previous(it.first) },
+                answers.sortedBy { tab == ForgeTab.RUNS && previous(it.first) },
                 tab,
                 filter().sort,
                 ::repository,
@@ -439,12 +529,14 @@ internal class ForgeOverview(
                 it.sessions.link.state.value is Connected
             }
             .map { (source, row, group) ->
+                val name = repository(source)
                 ForgeEntry(
                     source,
                     row,
                     group,
-                    repository(source),
+                    name,
                     previous = tab == ForgeTab.RUNS && previous(source),
+                    reviewsIncomplete = name?.key in incomplete,
                 )
             }
     }

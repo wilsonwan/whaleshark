@@ -784,14 +784,21 @@ class ForgeScreenTest : ShellFixture() {
         ready()
         op("forge-refresh")
         flush()
-        ready()
+        fun incomplete() {
+            tag("forge-row-42")
+                .assert(
+                    hasContentDescription("Review requests may be incomplete", substring = true)
+                )
+                .assert(!hasContentDescription("Ready to merge", substring = true))
+        }
+        incomplete()
         fake.failNext("forge.pullRequests", "unknown_method", "Not available")
         op("forge-refresh")
         flush()
-        ready()
+        incomplete()
         fake.drop()
         flush()
-        ready()
+        incomplete()
     }
 
     @Test
@@ -3110,6 +3117,7 @@ class ForgeScreenTest : ShellFixture() {
         op("forge-refresh")
         flush()
         loaded("forge-row-42")
+        assertEquals(JsonPrimitive(true), fake.params("forge.account").last()["refresh"])
         tag("forge-row-42").assertContentDescriptionContains("Yours", substring = true)
     }
 
