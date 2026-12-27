@@ -27,6 +27,8 @@ async function setup(options: Setup = {}, devices = new FakePlatform()) {
   const attach = async () => {
     s.peer.request(1, "devices.attach", { device: pixel.id, transfer, quality: "high" });
     await tick();
+    devices.videos.at(-1)!.sink.size({ width: 576, height: 1280 });
+    await tick();
   };
   const touch = () =>
     s.peer.connection.receive(
