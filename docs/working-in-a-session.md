@@ -66,6 +66,8 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
 - The name of a file in an answer is a link when the file is in the folder. Press it to open the file,
   at the line when the answer says one. A name that several files share stays plain, unless the answer
   also writes the path of one of them.
+- If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
+  another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
   **Jump to latest** takes you to the end.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line

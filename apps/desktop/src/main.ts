@@ -20,6 +20,7 @@ import { installNotifications } from "./notifications";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   Notification,
   ipcMain,
@@ -46,6 +47,7 @@ import { appThatStartedThis, storageHeldMessage, waitForStorage } from "./app-be
 import { keyMenu } from "./key-menu";
 import { instanceFor, startInstance, takeOverSwitch } from "./instance";
 import { dataDirFromArgs, displayPath, socketPathFor } from "./data-dir";
+import { externalLinkOpener } from "./links";
 import { allowOwnWindows, ownWindowProblem } from "./own-windows";
 import {
   installBackgroundBridge,
@@ -585,8 +587,13 @@ async function openWindow() {
       () => systemPreferences.getMediaAccessStatus("microphone") === "denied",
     );
   installMachinesBridge(ipcMain, window, registry.machines);
-  installPromptsBridge(ipcMain, window, prompts, (address) => shell.openExternal(address));
-  allowOwnWindows(window.webContents, (url) => shell.openExternal(url), {
+  const openLink = externalLinkOpener(
+    (url) => shell.openExternal(url),
+    (options) => dialog.showMessageBox(window, options),
+    (url) => clipboard.writeText(url),
+  );
+  installPromptsBridge(ipcMain, window, prompts, openLink);
+  allowOwnWindows(window.webContents, openLink, {
     show: !smoke,
     ...(linuxIcon && { icon: linuxIcon }),
   });
