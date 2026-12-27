@@ -7,7 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { sessionDraft } from "../composer";
-import { useSource } from "../sessions";
+import { connectionId, useConnection, useSource } from "../sessions";
 import { useShowsDark } from "../theme";
 import { cx } from "../ui/classes";
 import { Button } from "../ui/Button";
@@ -56,22 +56,43 @@ export function McpApp({ app, name }: { app: string; name: string }) {
     containerDimensions: { maxHeight: full ? window.innerHeight : 640 },
   }));
   const ready = useRef(false);
+  const connected = connectionId(useConnection());
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!session || !source.mcpApp || !room.current) return;
-    let live = true;
+    if (!room.current || !source.mcpApp) return;
     const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      void source.mcpApp?.({ session, app }).then((reply) => {
-        if (live) setPage(reply.ok ? reply.value : {});
-      });
+      setVisible(entries.at(-1)?.isIntersecting ?? false);
     });
     observer.observe(room.current);
+    return () => observer.disconnect();
+  }, [source]);
+
+  const loading = useRef<Promise<unknown>>(undefined);
+  useEffect(() => {
     return () => {
-      live = false;
-      observer.disconnect();
+      loading.current = undefined;
     };
-  }, [app, session, source]);
+  }, [app, session, source, connected]);
+
+  const needsPage = useEffectEvent(() => !page?.html && !page?.gone);
+  useEffect(() => {
+    if (
+      !visible ||
+      connected === null ||
+      !session ||
+      !source.mcpApp ||
+      loading.current ||
+      !needsPage()
+    )
+      return;
+    const request = source.mcpApp({ session, app });
+    loading.current = request;
+    void request.then((reply) => {
+      if (loading.current !== request) return;
+      loading.current = undefined;
+      setPage(reply.ok ? reply.value : {});
+    });
+  }, [app, session, source, visible, connected]);
 
   useLayoutEffect(() => {
     const target = frame.current?.contentWindow;
@@ -241,7 +262,12 @@ export function McpApp({ app, name }: { app: string; name: string }) {
   }, []);
 
   if (page?.gone) return <QuietLine>This app can no longer be shown.</QuietLine>;
-  if (page && !page.html) return <QuietLine>The MCP server is away.</QuietLine>;
+  if (!page?.html && (page || (visible && connected === null)))
+    return (
+      <div ref={room}>
+        <QuietLine>The MCP server is away.</QuietLine>
+      </div>
+    );
   return (
     <div ref={room} className="flex min-h-px flex-col overflow-hidden rounded-card bg-sheet">
       {page && (

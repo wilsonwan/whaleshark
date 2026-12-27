@@ -1,49 +1,54 @@
-import { deferred } from "../test/agents";
+import { createAgentSource, deferred } from "../test/agents";
 import { useFastClock } from "../test/fast-clock";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import { createMockSource, renderApp } from "../test/app";
+import { renderApp } from "../test/app";
 import { openSession } from "../test/git";
 import { sessionDraft } from "../composer";
-import { project, session } from "../test/sessions";
+import { session } from "../test/sessions";
 import { writeSavedSetting } from "../saved-settings";
-import type { Params } from "@whaleshark/protocol";
+import type { Outcome } from "../sessions";
+import type { Params, Result } from "@whaleshark/protocol";
 
-async function load(gone = false) {
+type Reply = Outcome<Result<"mcp.app">>;
+
+async function load(first?: Reply | Promise<Reply>) {
+  let hide = () => {};
   let show = () => {};
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(callback: (items: { isIntersecting: boolean }[]) => void) {
+        hide = () => callback([{ isIntersecting: false }]);
         show = () => callback([{ isIntersecting: true }]);
       }
       observe() {}
-      disconnect() {}
+      disconnect() {
+        show = hide = () => {};
+      }
       unobserve() {}
     },
   );
   const app = "aab164ff-c062-4f74-9def-947abd645e13";
   const input = { id: 1 };
   const result = { content: [{ type: "text", text: "Blue" }] };
-  const request = vi.fn(async ({ call }: Params<"mcp.app">) => ({
-    ok: true as const,
-    value: gone
-      ? { gone: true as const }
-      : call
-        ? call.name === "save" && !call.approval
-          ? { confirm: "ed450361-135e-449b-a8a1-b068fc40cc5d" }
-          : { result }
-        : {
-            input,
-            result,
-            html: "<p>Blue</p>",
-            csp: {
-              resourceDomains: ["https://assets.example", "https://bad.example; connect-src *"],
-            },
+  const request = vi.fn(async ({ call }: Params<"mcp.app">): Promise<Reply> => ({
+    ok: true,
+    value: call
+      ? call.name === "save" && !call.approval
+        ? { confirm: "ed450361-135e-449b-a8a1-b068fc40cc5d" }
+        : { result }
+      : {
+          input,
+          result,
+          html: "<p>Blue</p>",
+          csp: {
+            resourceDomains: ["https://assets.example", "https://bad.example; connect-src *"],
           },
+        },
   }));
-  const source = createMockSource({
-    projects: [project("p1")],
+  if (first) request.mockReturnValueOnce(Promise.resolve(first));
+  const source = createAgentSource({
     sessions: [session("s1")],
     timelines: {
       s1: [
@@ -70,10 +75,10 @@ async function load(gone = false) {
   await openSession("s1");
   expect(request).not.toHaveBeenCalled();
   act(show);
-  return { request, source, input, result, app };
+  return { request, source, input, result, app, hide, show };
 }
 async function setup() {
-  const { request, source, input, result, app } = await load();
+  const { request, source, input, result, app, hide, show } = await load();
   const frame = await screen.findByTitle<HTMLIFrameElement>("notes.show");
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
   const target = frame.contentWindow!;
@@ -91,21 +96,72 @@ async function setup() {
   await receive("ui/notifications/sandbox-proxy-ready");
   expect(send.mock.calls[0]![0].params.html).toContain("https://assets.example");
   expect(send.mock.calls[0]![0].params.html).not.toContain("bad.example");
-  return { receive, request, source, send, frame, input, result, app };
+  return { receive, request, source, send, frame, input, result, app, hide, show };
 }
 test("a view that expired is distinct from a server that is away", async () => {
-  await load(true);
+  const { request, source } = await load({ ok: true, value: { gone: true } });
   expect(await screen.findByText("This app can no longer be shown.")).toBeTruthy();
+  act(() => source.reconnect());
+  expect(request).toHaveBeenCalledTimes(1);
 });
-test("a view that never initializes gives way to the unavailable line", async () => {
+test("scrolling back retries a failed load only after the pending request finishes", async () => {
+  const first = deferred<Reply>();
+  const { request, hide, show } = await load(first.promise);
+  act(hide);
+  act(show);
+  await act(async () => first.resolve({ ok: true, value: {} }));
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("The MCP server is away.")).toBeTruthy();
+  act(hide);
+  act(show);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(await screen.findByTitle("notes.show")).toBeTruthy();
+});
+test("a reply from the previous connection cannot replace the loaded app", async () => {
+  const first = deferred<Reply>();
+  const { request, source } = await load(first.promise);
+  act(() => source.reconnect());
+  const frame = await screen.findByTitle("notes.show");
+  await act(async () => first.resolve({ ok: true, value: {} }));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(frame.isConnected).toBe(true);
+});
+test("a failed app loads when the step comes back into view", async () => {
+  const { request, source, hide, show, app } = await load({ ok: true, value: {} });
+  expect(await screen.findByText("The MCP server is away.")).toBeTruthy();
+  act(hide);
+  act(() => source.reconnect());
+  expect(request).toHaveBeenCalledTimes(1);
+  act(show);
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  expect(request).toHaveBeenLastCalledWith({ session: "s1", app });
+  expect(await screen.findByTitle("notes.show")).toBeTruthy();
+});
+test("a visible app retries when the connection returns and stops once loaded", async () => {
+  const { request, source } = await load({ ok: false, failure: { message: "Disconnected" } });
+  expect(await screen.findByText("The MCP server is away.")).toBeTruthy();
+  act(source.disconnect);
+  act(() => source.reconnect());
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  const frame = await screen.findByTitle("notes.show");
+  act(() => source.reconnect());
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(frame.isConnected).toBe(true);
+});
+test("a view that never initializes can load again after scrolling back", async () => {
   useFastClock();
-  const { receive, frame } = await setup();
+  const { receive, frame, hide, show, request } = await setup();
   await receive("ui/initialize", {}, 1);
   act(() => {
     vi.advanceTimersByTime(10001);
   });
   expect(frame.isConnected).toBe(false);
   expect(screen.getByText("The MCP server is away.")).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(1);
+  act(hide);
+  act(show);
+  expect(await screen.findByTitle("notes.show")).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(2);
 });
 test("an app below a completed step loads in view, follows the theme and asks before a write", async () => {
   useFastClock();
