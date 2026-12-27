@@ -118,6 +118,7 @@ export const queueEditsFeature = "queue-edits";
 export const answerAttachmentsFeature = "answer-attachments";
 export const questionLimitsFeature = "question-limits";
 export const sayInsteadFeature = "say-instead";
+export const backgroundRequestsFeature = "background-requests";
 export const goOnFeature = "go-on";
 export const sessionsGoOnFeature = "sessions-go-on";
 export const quotePlacesFeature = "quote-places";
@@ -205,6 +206,7 @@ export const supportedFeatures: readonly string[] = [
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,
   quickRepliesFeature,
@@ -352,6 +354,7 @@ export const androidAppName = "whaleshark-android";
  * `held-messages`: a follow-up marked held requires an explicit send.
  * `queue-revisions`: a queued edit must match the revision the editor opened.
  * `queue-edits`: it changes a queued message in its place with `sessions.editQueued`.
+ * `background-requests`: a request from background work carries `background: true`.
  * `say-instead`: an answer that refuses an approval may carry what to do instead.
  * `go-on`: `sessions.goOn` continues one session after its usage limit resets.
  * `sessions-go-on`: it writes down what a stop cuts off, so that every session goes on after a
@@ -539,6 +542,7 @@ export const serverFeatures: readonly string[] = [
   answerAttachmentsFeature,
   questionLimitsFeature,
   sayInsteadFeature,
+  backgroundRequestsFeature,
   sharedProjectsFeature,
   sideChatsFeature,
   quickRepliesFeature,

@@ -187,6 +187,7 @@ internal class Working(
     val since: Long,
     val stepSince: Long? = null,
     val step: ItemContent.ToolRun? = null,
+    val stepId: String? = null,
     val endsWithPath: Boolean = false,
 )
 
@@ -213,5 +214,6 @@ internal fun working(
         asked.time,
         running?.takeIf { step is ItemContent.ToolRun }?.workingSince,
         step as? ItemContent.ToolRun,
+        running?.id,
     )
 }

@@ -237,6 +237,7 @@ It goes away when you write or leave the session.
   button becomes **Send**: the agent does not do it, and gets your words. Files
   that the agent wants to read, or edit, at the same time are one approval with a tick for each.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
+  While background work waits for approval, other commands can keep running. Their timers keep counting.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
   there are several. If you need to pick a certain number of choices, the question says how many.
   You can send once you have the right number. A written answer counts as one choice.

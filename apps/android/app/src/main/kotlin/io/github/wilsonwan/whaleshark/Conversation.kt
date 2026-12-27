@@ -36,6 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LimitAction
+import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -64,7 +65,11 @@ private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = e
     val working = working(snapshot.liveTurn ?: snapshot.items)
     val steps =
         (snapshot.liveTurn?.let { conversationRows(it) } ?: rows).lastOrNull {
-            it.part != RowPart.CHANGES
+            val id = working?.stepId
+            if (id != null) it.part == RowPart.STEPS && it.holds(id)
+            else
+                it.part != RowPart.CHANGES &&
+                    (it.item.content as? ItemContent.Request)?.outcome != RequestOutcome.OPEN
         }
 }
 
@@ -146,7 +151,11 @@ internal fun Conversation(
     val threshold = with(LocalDensity.current) { 48.dp.roundToPx() }
     var page by remember(store) { mutableStateOf(Page(TimelineSnapshot())) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
-    val works = connected && session.state == SessionState.WORKING
+    fun showsWork(next: Page) =
+        connected &&
+            (session.state == SessionState.WORKING ||
+                (session.state == SessionState.NEEDS_YOU && next.working?.step != null))
+    val works = showsWork(page)
     val folder = LocalSessionFolder.current.path
     val book = if (session.links == null) null else rememberLinkBook(machine, store.session)
     val pulls = book?.links?.pulls.orEmpty()
@@ -157,7 +166,7 @@ internal fun Conversation(
         val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
         val all =
             next.rows
-                .shown(connected, works)
+                .shown(connected, showsWork(next), next.working?.stepId)
                 .withLinks(if (until == null) pulls else pulls.filter { it.linkedAt <= until })
         if (!coordinates) return all
         val zone = ZoneId.systemDefault()
@@ -167,7 +176,7 @@ internal fun Conversation(
     }
     val arranged by rememberUpdatedState { next: Page -> rowsOf(next) }
     val counted by rememberUpdatedState { next: Page ->
-        rowsOf(next).size + if (works) 1 else 0
+        rowsOf(next).size + if (showsWork(next)) 1 else 0
     }
     var following by rememberSaveable { mutableStateOf(true) }
     val near by

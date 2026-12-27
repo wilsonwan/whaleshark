@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
 import io.github.wilsonwan.whaleshark.protocol.ARCHIVE_AFTER_MERGE
 import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
+import io.github.wilsonwan.whaleshark.protocol.BACKGROUND_REQUESTS
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
 import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
@@ -241,6 +242,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         ANSWER_ATTACHMENTS,
         QUESTION_LIMITS,
         SAY_INSTEAD,
+        BACKGROUND_REQUESTS,
         SIDE_CHATS,
         QUICK_REPLIES,
         REPLACE_SIDE_CHAT,

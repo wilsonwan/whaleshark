@@ -56,6 +56,7 @@ internal val announcedFeatures =
         "answer-attachments",
         "question-limits",
         "say-instead",
+        "background-requests",
         "side-chats",
         "quick-replies",
         "replace-side-chat",
