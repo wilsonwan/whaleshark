@@ -133,6 +133,7 @@ data class MissionAsk(
     val id: String,
     /** Whether it is a result to look at, and not a question. */
     val look: Boolean,
+    val blocks: Boolean,
     val text: String,
     val choices: List<String>,
     val part: String?,
@@ -166,12 +167,6 @@ private fun entity(value: JsonElement, path: String) =
     readText(value, path, Limits.MAX_ENTITY_ID_LENGTH)
 
 private fun Fields.id() = readMissionId(required("id"), at("id"))
-
-private fun Fields.texts(key: String, count: Int, max: Int): List<String> {
-    val values = array(key)
-    if (values.size > count) invalid(at(key), "unexpected number of entries")
-    return values.mapIndexed { i, value -> readText(value, "${at(key)}[$i]", max) }
-}
 
 internal fun readSessionMission(value: JsonElement, path: String): SessionMission {
     val f = Fields(readObject(value, path), path)
@@ -263,6 +258,7 @@ private fun readAsk(f: Fields) =
     MissionAsk(
         f.id(),
         f.string("kind") == "look",
+        "blocks" in f.json && f.boolean("blocks"),
         f.text("text", MissionLimits.ASK),
         f.texts("choices", MissionLimits.CHOICES, MissionLimits.CHOICE),
         f.nullable("part", ::readMissionId),

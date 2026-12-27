@@ -97,6 +97,7 @@ internal constructor(
                             attempt === machine.currentAttach &&
                             (attempt.state is MachineState.NotInstalled ||
                                 attempt.state is MachineState.Incompatible ||
+                                attempt.state.failedStart() && active == null ||
                                 attempt.state is MachineState.Connected &&
                                     reading?.facts?.let { it.current == null } == true)
                     )
@@ -183,17 +184,18 @@ internal constructor(
         offer: SetupState.Ready? = null,
     ): Outcome = submit(Action.UPDATE, now = now, confirmed = confirmedAnyway, shown = offer)
 
-    internal fun hurryWaiting(interrupt: Set<String>): Outcome =
+    internal fun hurryWaiting(interrupt: Set<String>, stopOtherWork: Boolean = false): Outcome =
         synchronized(lock) {
             val wait = active?.wait ?: return Outcome.Failure("There is no waiting update.")
-            wake(wait, interrupt)
+            wake(wait, interrupt, stopOtherWork)
         }
 
-    private fun wake(wait: Wait, interrupt: Set<String>): Outcome {
+    private fun wake(wait: Wait, interrupt: Set<String>, stopOtherWork: Boolean): Outcome {
         if (!running.value.waiting || wait.wake.value != null) return busy()
         wait.wake.value =
-            idle.read(wait.stage.target, waiting = true, interrupt = interrupt)
-                ?: return idleFailure(wait.stage.target)
+            idle
+                .read(wait.stage.target, waiting = true, interrupt = interrupt)
+                ?.copy(stopOtherWork = stopOtherWork) ?: return idleFailure(wait.stage.target)
         return Outcome.Waiting
     }
 
@@ -245,8 +247,12 @@ internal constructor(
     internal suspend fun cancelHanded(id: String?): Outcome =
         submit(Action.CANCEL_HANDED, updateId = id)
 
-    internal suspend fun hurryHanded(interrupt: Set<String>, id: String?): Outcome =
-        submit(Action.HURRY_HANDED, interrupt = interrupt, updateId = id)
+    internal suspend fun hurryHanded(
+        interrupt: Set<String>,
+        id: String?,
+        stopOtherWork: Boolean,
+    ): Outcome =
+        submit(Action.HURRY_HANDED, now = stopOtherWork, interrupt = interrupt, updateId = id)
 
     internal suspend fun look(): Outcome = submit(Action.LOOK, quiet = true)
 
@@ -284,12 +290,14 @@ internal constructor(
                 if (shown != null && shown.waitingUpdate !== wait?.id)
                     return Outcome.Failure(CHANGED)
                 if (action == Action.UPDATE && now && !confirmed && wait != null)
-                    return wake(wait, interrupt = emptySet())
+                    return wake(wait, interrupt = emptySet(), stopOtherWork = true)
                 if (active != null) return busy()
                 publish()
                 val offer = state.value as? SetupState.Ready
                 if (action == Action.ROLLBACK && (plan == null || shown?.reviewed !== plan))
                     return Outcome.Failure(REVIEW)
+                if (shown?.status == Status.REPAIR && shown.attempt !== offer?.attempt)
+                    return Outcome.Failure(CHANGED)
                 if (shown != null && shown.reading !== offer?.reading)
                     return Outcome.Failure(CHANGED)
                 if (
@@ -431,6 +439,8 @@ internal constructor(
             val attempt = machine.currentAttach
             if (attempt != null && !target.sameTarget(attempt.target)) refuse(LOST)
             if (attempt == null && machine.isUnverified) refuse(LOST)
+            if (offer?.status == Status.REPAIR && machine.state.value is MachineState.NeedsPerson)
+                refuse(LOST)
         }
 
         private suspend fun <T> open(
@@ -545,7 +555,24 @@ internal constructor(
             val result =
                 try {
                     if (installing) {
-                        prepare(shown)?.let { stage -> waitForIdle(stage, answer) }
+                        var restaging = false
+                        while (true) {
+                            try {
+                                prepare(shown, restaging)?.let { waitForIdle(it, answer) }
+                                break
+                            } catch (stop: Stop) {
+                                if (
+                                    action != Action.UPDATE ||
+                                        confirmed ||
+                                        !changed ||
+                                        stop.failure.step?.exit != MISSING_STAGE
+                                )
+                                    throw stop
+                                machine.forgetStart()
+                                changed = false
+                                restaging = true
+                            }
+                        }
                         Outcome.Installed(null)
                     } else rollback(shown)
                 } catch (stop: Stop) {
@@ -592,6 +619,7 @@ internal constructor(
                     if (status != Status.OLDER)
                         refuse(facts.message(status, name, state, carried) ?: CHANGED)
                     if (!person && !facts.mayUpdateByItself(carried)) return@open Outcome.Cancelled
+                    if (facts.current?.text == carried.text) return@open Outcome.NotTaken
                     val cpu = facts.cpu ?: refuse(CHANGED)
                     val answer = handOver(cpu, person, now, there?.id, check).value()
                     if (answer == UpdateAnswer.NOT_TAKEN) return@open Outcome.NotTaken
@@ -612,6 +640,8 @@ internal constructor(
                             idle.read(target, waiting = false, interrupt = interrupt)
                                 ?: throw Stop(idleFailure(target))
                         val subscription = fresh(stamp)
+                        if (!now && !machine.serverIdle(confirmingAgents = interrupt.isNotEmpty()))
+                            throw Stop(idleFailure(target))
                         val check = guard {
                             checkTarget(target)
                             if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
@@ -627,12 +657,17 @@ internal constructor(
         private fun validate(shown: SetupState.Ready, facts: Probe, waking: Boolean = false) {
             checkTarget(shown.target)
             val attempt = machine.currentAttach
-            val link = attempt?.state
+            val link =
+                if (shown.status == Status.REPAIR && machine.state.value is MachineState.Connecting)
+                    shown.attempt?.state
+                else attempt?.state
             val status = facts.status(link, carried)
             if (confirmed && attempt !== shown.attempt) refuse(CHANGED)
             if (
                 status != shown.status ||
                     facts.cpu != shown.facts.cpu ||
+                    facts.incomplete != shown.facts.incomplete ||
+                    action == Action.INSTALL && facts.update != null ||
                     facts.current?.text != shown.facts.current?.text ||
                     action == Action.INSTALL && facts.service != shown.facts.service ||
                     link.tooOld() != confirmed
@@ -642,7 +677,8 @@ internal constructor(
                 refuse(CHANGED)
         }
 
-        private suspend fun prepare(shown: SetupState.Ready): Stage? {
+        private suspend fun prepare(shown: SetupState.Ready, restaging: Boolean = false): Stage? {
+            val immediate = now && !restaging
             val installing = action == Action.INSTALL
             if (installing && !shown.canInstall || !installing && !shown.canUpdate)
                 refuse(shown.message ?: CHANGED)
@@ -652,7 +688,7 @@ internal constructor(
                         reusable.also { reusable = null }
                     }
                     ?.takeIf {
-                        !installing && now && !confirmed && it.target.sameTarget(shown.target)
+                        !installing && immediate && !confirmed && it.target.sameTarget(shown.target)
                     }
             val target = shown.target
             validate(shown, shown.facts)
@@ -660,12 +696,12 @@ internal constructor(
                 shown.attempt?.state is MachineState.Connected ||
                     machine.currentAttach?.state is MachineState.Connected
             val initial =
-                if (now && !confirmed && (!installing || connected))
+                if (immediate && !confirmed && (!installing || connected))
                     idle.read(target, false) ?: throw Stop(idleFailure(target))
                 else null
-            return open(true, target) {
+            return open(!restaging, target) {
                 val facts = inspect { validate(shown, shown.facts) }
-                validate(shown, facts, saved != null)
+                validate(shown, facts, restaging || saved != null)
                 val cpu = facts.cpu ?: refuse(CHANGED)
                 if (saved != null && (saved.cpu != cpu || saved.release !== release))
                     refuse(CHANGED)
@@ -683,9 +719,10 @@ internal constructor(
                                 },
                             )
                             .value()
-                if (!now || (!installing && !confirmed && idle.status(target) == Idle.BUSY))
+                if (!immediate || (!installing && !confirmed && idle.status(target) == Idle.BUSY))
                     return@open stage
-                validate(shown, facts, saved != null)
+                val latest = if (shown.status == Status.REPAIR) inspect() else facts
+                validate(shown, latest, saved != null)
                 val needsIdle =
                     !confirmed &&
                         (!installing ||
@@ -702,7 +739,7 @@ internal constructor(
                     }
                 val installed =
                     installChecked(stage, stamp, ifStopped = installing && !needsIdle) {
-                        validate(shown, facts, saved != null)
+                        validate(shown, latest, saved != null)
                     }
                 if (installed) null else stage
             }
@@ -722,7 +759,12 @@ internal constructor(
             verify: () -> Unit,
         ): Boolean {
             val subscription = stamp?.let { fresh(it) }
-            if (action == Action.UPDATE && stamp != null && !stamp.hurried && !machine.serverIdle())
+            if (
+                action == Action.UPDATE &&
+                    stamp != null &&
+                    !stamp.stopOtherWork &&
+                    !machine.serverIdle(confirmingAgents = stamp.interrupt.isNotEmpty())
+            )
                 return false
             install(
                     stage,

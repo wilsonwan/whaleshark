@@ -461,7 +461,31 @@ internal fun ShellScreen(shell: Shell) {
             (app?.let { Sharers(it.shared, machines.orEmpty().size > 1) } ?: LocalSharers.current),
         LocalHub provides app?.hub,
         LocalServers provides machines.orEmpty(),
-        LocalOpenSettings provides { show(it) },
+        LocalConnectSpeech provides
+            { wanted ->
+                val saved = machines.orEmpty().forSpeech(wanted)
+                val listed = app?.others?.entries?.value?.find { it.id == wanted }
+                fun openConnections(vararg inner: String) {
+                    pending = null
+                    pages = listOf("settings", "connections", *inner)
+                }
+                when {
+                    saved == null && listed?.canConnect == true ->
+                        openConnections("$ADD_LISTED$wanted")
+                    saved == null -> openConnections()
+                    offline(saved.name, saved.sessions?.link?.state?.value)?.away ==
+                        Away.FAILED -> {
+                        subject = saved.entry.id
+                        openConnections("connection")
+                    }
+                    else -> connect(saved.entry)
+                }
+            },
+        LocalOpenSettings provides
+            {
+                pending = null
+                pages = listOf(it)
+            },
         LocalProjectDoors provides
             ProjectDoors(
                 ::openProject,
@@ -484,7 +508,7 @@ internal fun ShellScreen(shell: Shell) {
                     pending = at.session
                 },
             ) {
-                show("settings", "hub")
+                show("settings", "hub-guests")
             }
             if (pending == null) GuestSheets(hub, machines.orEmpty()) { show("settings", it) }
         }
@@ -895,7 +919,7 @@ internal fun ShellScreen(shell: Shell) {
                                     if (activity != null)
                                         UpdateLine((activity.application as WhalesharkApp).updates)
                                     app?.hub?.let { hub ->
-                                        HubLine(hub) { show("settings", "hub") }
+                                        HubLine(hub) { show("settings", "hub-computers") }
                                     }
                                     if (activity != null)
                                         RefusalLine(activity.watch) { event ->
@@ -1018,6 +1042,9 @@ internal fun ShellScreen(shell: Shell) {
                                         editing = "${key.machine}/${key.id}"
                                     },
                                     ::makeAutomation,
+                                    { connection, id ->
+                                        machineOf(connection)?.let { openSession(it, id) }
+                                    },
                                 ) {
                                     creating = it
                                 }
@@ -1045,6 +1072,11 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     val missionActions =
                         MissionActions(
+                            retain(missions.makes) {
+                                MissionDraft(
+                                    originalComputer = sources.find { it.takesMissions }?.id
+                                )
+                            },
                             refreshAll,
                             back,
                             { on, id -> machineOf(on)?.let { openMission(it, id) } },
@@ -1157,7 +1189,10 @@ internal fun ShellScreen(shell: Shell) {
                         !wide &&
                             showsPlaces(route, fullScreenSessions) &&
                             !(route == DEVICE && source?.devices?.isTakenBy(session) == true) &&
-                            !(gettingStarted && route == "home")
+                            !gettingStarted &&
+                            !(all.size == 1 && pages.firstOrNull()?.startsWith(READY) == true) &&
+                            !(all.isEmpty() &&
+                                route in setOf("page/add", "page/scan", "page/choose-add"))
                     fun barShare(route: String) =
                         when {
                             route == "home" || route.startsWith("archive/") -> 1f - expansion
@@ -1177,16 +1212,6 @@ internal fun ShellScreen(shell: Shell) {
                         motion.start(pageKey(from), pageKey(to), forward)
                     val pageOf: @Composable (String) -> Unit = { route ->
                         val subjected = if (route in connectionPages) chosen else about
-                        val choose: @Composable () -> Unit = {
-                            if (subjected != null)
-                                ConnectionChip(
-                                    all,
-                                    subjected,
-                                    Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
-                                ) {
-                                    subject = it
-                                }
-                        }
                         if (route == "settings")
                             if (wide)
                                 Page(null, null) {
@@ -1207,7 +1232,6 @@ internal fun ShellScreen(shell: Shell) {
                                 dialogs,
                                 back.takeIf { !wide || !inSettings || pages.size > 2 },
                                 back,
-                                choose,
                                 { subject = it },
                                 connect,
                                 { identified = it },
@@ -1225,22 +1249,19 @@ internal fun ShellScreen(shell: Shell) {
                                         leaveConnections,
                                         ConnectionActions(
                                             {
-                                                show(
-                                                    "settings",
-                                                    "connections",
-                                                    "connection",
-                                                    connection = it,
-                                                )
+                                                subject = it
+                                                pages = pages + "connection"
                                             },
-                                            { show("settings", "connections", "add") },
+                                            { pages = pages + "choose-add" },
                                         ) { id ->
                                             all.find { it.entry.id == id }
                                                 ?.let { connect(it.entry) }
                                         },
                                         app?.others,
                                         shell,
+                                        { pages = pages + "key" },
                                     ) {
-                                        show("settings", "connections", "$ADD_LISTED${it.id}")
+                                        pages = pages + "$ADD_LISTED${it.id}"
                                     }
                                 },
                                 app?.hub,
@@ -1254,7 +1275,7 @@ internal fun ShellScreen(shell: Shell) {
                                 {
                                     DiagnosticsPage(
                                         all,
-                                        back.takeIf { !wide || !inSettings },
+                                        back.takeIf { !wide || !inSettings || pages.size > 2 },
                                         ::compose,
                                         ::openSession,
                                     )
@@ -1295,11 +1316,7 @@ internal fun ShellScreen(shell: Shell) {
                                     },
                                     {
                                         sheet.open = false
-                                        show("connection", connection = it)
-                                    },
-                                    {
-                                        sheet.open = false
-                                        show("add")
+                                        show("choose-add")
                                     },
                                 ),
                             )
@@ -1889,7 +1906,6 @@ private fun SettingsPage(
     dialogs: ServerDialogs,
     back: (() -> Unit)?,
     leave: () -> Unit,
-    choose: @Composable () -> Unit,
     pick: (String) -> Unit,
     connect: (MachineEntry) -> Unit,
     identify: (String) -> Unit,
@@ -1906,9 +1922,14 @@ private fun SettingsPage(
         "notifications" -> notifications()
         "diagnostics" -> diagnostics()
         "connections" -> connections(back)
-        "hub" ->
+        "hub",
+        "hub-notices",
+        "hub-computers",
+        "hub-guests",
+        "hub-tailscale",
+        "hub-privacy" ->
             hub?.let { owner ->
-                HubPage(owner, machines, back, open, { connect(it.entry) }) {
+                HubPage(owner, page, machines, back, open, { connect(it.entry) }) {
                     pick(it.entry.id)
                     open("mcp")
                 }
@@ -1924,10 +1945,13 @@ private fun SettingsPage(
         REPORT -> ReportPage(machines, leave)
         LICENCES -> LicencesPage(leave, open)
         "lock" -> AppLockScreen(back)
+        "storage" -> StoragePage(shell, machines, back)
+        "speech" -> SpeechPage(machine, machines, back, open)
         "dictation" -> DictationPage(machine, machines, back)
         "word-list" -> WordListPage(machine, machines, back)
         "conversation" -> VoiceConversationPage(back)
         "read-aloud" -> ReadAloudPage(machines, back)
+        "choose-add" -> AddConnection(back, open)
         "add",
         "scan" ->
             MachineForm(
@@ -1944,6 +1968,8 @@ private fun SettingsPage(
             else if (page.startsWith(LICENCE)) LicencePage(page.removePrefix(LICENCE), leave)
             else if (page.startsWith(ADD_LISTED))
                 ListedForm(page.removePrefix(ADD_LISTED), shell, machines, back) { show(it.id) }
+            else if (page.substringBefore('/') == "agents" && machines.isNotEmpty())
+                AgentsScreen(machines, back, page.substringAfter('/', "").ifEmpty { null })
             else if (machine != null)
                 key(machine.entry.id) {
                     when (page.substringBefore('/')) {
@@ -1991,13 +2017,6 @@ private fun SettingsPage(
                             McpToHubPage(machine, machines, page.substringAfter('/'), back, leave)
                         "help" ->
                             ConnectionHelpPage(machine, dialogs, back) { connect(machine.entry) }
-                        "agents" ->
-                            AgentsScreen(
-                                machine,
-                                back,
-                                choose,
-                                first = page.substringAfter('/', "").ifEmpty { null },
-                            )
                     }
                 }
             else if (page == "agents")

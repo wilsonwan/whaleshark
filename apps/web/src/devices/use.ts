@@ -1,7 +1,7 @@
 import type { DeviceUse } from "@whaleshark/protocol";
 import { splitId, useSourceState, type Session } from "../sessions";
 
-const bareId = (id: string) => splitId(id)?.id ?? id;
+export const bareId = (id: string) => splitId(id)?.id ?? id;
 
 export interface DeviceUser {
   /** Whether it is the agent of the session that is shown. */

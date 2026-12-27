@@ -57,5 +57,7 @@ internal fun chooseTime(values: AutomationValues, next: TimeDraft): AutomationDr
                 zone = next.zone,
             ),
         byHand = values.draft.byHand + changed,
+        zoneChosen =
+            next.zone != shown.zone || (values.draft.zoneChosen ?: (values.draft.time != null)),
     )
 }

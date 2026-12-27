@@ -49,6 +49,25 @@ class RowActionsTest {
     }
 
     @Test
+    fun deleteRequiresTheSameArchiveAndTitle() = runTest {
+        start(features = listOf(DELETE_SESSION))
+        fake.archive("s")
+        val old = target()
+        for (sameTime in listOf(false, true)) {
+            val deletion = RowTarget(machine, old.connection, old.epoch, old.row, old.section, true)
+            fake.change(
+                FakeMachine.session("s").sessionData {
+                    put("archivedAt", if (sameTime) old.row.session.archivedAt else 42L)
+                    if (sameTime) put("title", "New work")
+                }
+            )
+            actions.choose(deletion, RowAction.DELETE)
+            testScheduler.runCurrent()
+            assertFalse(deletion.used)
+        }
+    }
+
+    @Test
     fun anOlderServerDoesNotOfferSuggestions() = runTest {
         start(writer = true)
         fake.change(FakeMachine.session("s").sessionData { put("title", "Before") })
@@ -507,6 +526,147 @@ class RowActionsTest {
         actions.choose(old, RowAction.ARCHIVE)
         testScheduler.runCurrent()
         assertTrue(fake.params("sessions.archive").isEmpty())
+    }
+
+    @Test
+    fun undoSendsDeadlineOnlyWhenSupported() = runTest {
+        for (features in listOf(emptyList(), listOf(CHECKED_SESSION_ACTIONS))) {
+            start(features = features)
+            val until = System.currentTimeMillis() + 60000
+            actions.choose(target(), RowAction.SNOOZE, until = until)
+            testScheduler.runCurrent()
+            actions.undo()
+            testScheduler.runCurrent()
+            val expected = JsonPrimitive(until).takeIf { features.isNotEmpty() }
+            assertEquals(expected, fake.params("sessions.snooze").last()["expected"])
+        }
+    }
+
+    @Test
+    fun replacementSnoozeDismissesUndo() = runTest {
+        start()
+        val until = System.currentTimeMillis() + 60000
+        actions.choose(target(), RowAction.SNOOZE, until = until)
+        testScheduler.runCurrent()
+        assertNotNull(actions.done)
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until + 1000) })
+        testScheduler.runCurrent()
+        assertNull(actions.done)
+    }
+
+    @Test
+    fun undoCannotWakeAReplacementSnooze() = runTest {
+        start()
+        val until = System.currentTimeMillis() + 60000
+        actions.choose(target(), RowAction.SNOOZE, until = until)
+        testScheduler.runCurrent()
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until + 1000) })
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(until + 1000, target().row.session.snoozedUntil)
+    }
+
+    @Test
+    fun renameChecksAnEmptyOriginalTitle() = runTest {
+        start(features = listOf(CHECKED_SESSION_ACTIONS))
+        actions.choose(target(), RowAction.RENAME, "Mine")
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(""), fake.params("sessions.rename").single()["expected"])
+    }
+
+    @Test
+    fun undoArchiveRestoresChildSnooze() = runTest {
+        start(features = listOf(CHECKED_SESSION_ACTIONS))
+        val until = System.currentTimeMillis() + 60000
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("snoozedUntil", until)
+            }
+        )
+        actions.choose(target(), RowAction.ARCHIVE)
+        testScheduler.runCurrent()
+        fake.archive("b")
+        fake.archive("b", false)
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(until, target("b").row.session.snoozedUntil)
+        assertEquals(JsonNull, fake.params("sessions.snooze").single()["expected"])
+    }
+
+    @Test
+    fun archiveUndoLeavesANewerSnoozeAlone() = runTest {
+        start()
+        val until = System.currentTimeMillis() + 60000
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until) })
+        actions.choose(target(), RowAction.ARCHIVE)
+        testScheduler.runCurrent()
+        fake.archive("s", false)
+        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until + 1000) })
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(until + 1000, target().row.session.snoozedUntil)
+        assertTrue(fake.params("sessions.snooze").isEmpty())
+    }
+
+    @Test
+    fun manualRenameSendsTheTitleThatWasEdited() = runTest {
+        start()
+        fake.change(FakeMachine.session("s").sessionData { put("title", "Before") })
+        val original = target()
+        actions.choose(original, RowAction.RENAME, "Edited")
+        testScheduler.runCurrent()
+        assertEquals(
+            JsonPrimitive(original.row.session.title),
+            fake.params("sessions.rename").single()["expected"],
+        )
+    }
+
+    @Test
+    fun undoArchiveRestoresTheSnoozeOfASubagentArchivedWithItsParent() = runTest {
+        start()
+        val wake = System.currentTimeMillis() + 3600000
+        fake.change(
+            FakeMachine.session("b").sessionData {
+                put("parent", "s")
+                put("snoozedUntil", wake)
+            }
+        )
+        actions.choose(target(), RowAction.ARCHIVE)
+        testScheduler.runCurrent()
+        fake.archive("b")
+        assertNull(target("b").row.session.snoozedUntil)
+        fake.archive("b", false)
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(wake, target("b").row.session.snoozedUntil)
+    }
+
+    @Test
+    fun undoArchiveRestoresOnlyAnUnexpiredSnoozeAfterSuccess() = runTest {
+        start(features = listOf(MANUAL_WAKE))
+        val start = System.currentTimeMillis()
+        val wake = start + 60000
+        suspend fun checkUndo(until: Long, expired: Boolean = false, refused: Boolean = false) {
+            var now = start
+            val rows = RowActions(machine) { now }
+            fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until) })
+            rows.choose(target(), RowAction.ARCHIVE)
+            testScheduler.runCurrent()
+            assertNull(target().row.session.snoozedUntil)
+            val count = fake.params("sessions.snooze").size
+            if (refused) fake.sessionLimit = 1
+            if (expired) now = wake
+            rows.undo()
+            testScheduler.runCurrent()
+            assertEquals(refused, target().section == Section.ARCHIVED)
+            if (refused || expired) assertEquals(count, fake.params("sessions.snooze").size)
+            else assertEquals(until, target().row.session.snoozedUntil)
+        }
+        checkUndo(UNTIL_WOKEN)
+        checkUndo(wake)
+        checkUndo(wake, expired = true)
+        checkUndo(UNTIL_WOKEN, refused = true)
     }
 
     @Test

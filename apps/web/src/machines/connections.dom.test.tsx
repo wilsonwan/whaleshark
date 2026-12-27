@@ -429,7 +429,9 @@ describe("SSH questions", () => {
       await app.user.click(screen.getByRole("button", { name: "Continue" }));
       expect(app.answer).not.toHaveBeenCalled();
       expect(input.value).toBe("");
-      expect(screen.getByRole("alert")).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Enter the answer again on one line.",
+      );
     }
     await app.user.type(input, "retry{Enter}");
     expect(app.answer).toHaveBeenCalledExactlyOnceWith(forgeId, id, "retry");
@@ -544,6 +546,21 @@ describe("a client that keeps its own list of connections", () => {
   const host = () => screen.getByRole("textbox", { name: "Host" });
   const button = (label: string) => screen.getByRole("button", { name: label });
   const appInfo = { version: "0.0.1+abc" };
+
+  test("the first host survives a visit to Settings", async () => {
+    const machines = fakeMachines([]);
+    const desktop = readDesktop({
+      platform: "windows",
+      localServer: false,
+      machines: machines.part,
+    });
+    const { user } = renderApp({ desktop, workspace: createWorkspace(desktop) });
+    await user.type(await screen.findByRole("textbox", { name: "Host" }), "forge.test");
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("group", { name: "General" });
+    await user.keyboard("{Escape}");
+    expect(host()).toHaveProperty("value", "forge.test");
+  });
 
   test("waits for the first list, keeps the store warning and lets the person add, cancel and reopen", async () => {
     const machines = fakeMachines([], { storeProblem: "The saved connections could not be read." });

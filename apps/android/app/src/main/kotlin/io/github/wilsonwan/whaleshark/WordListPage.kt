@@ -173,9 +173,7 @@ private class Editing(val entry: WordListTerm?) {
 @Composable
 internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() -> Unit)?) {
     val states = machines.map { it.state() }
-    val able = machines.filterIndexed { index, _ ->
-        (states[index] as? Connected)?.features?.contains("dictation") == true
-    }
+    val able = machines.thatDictate(states)
     var computer by rememberSaveable { mutableStateOf(machine?.entry?.id) }
     var project by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
@@ -190,6 +188,13 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
     var editing by retain(shown?.entry?.id, chosen?.id) { mutableStateOf<Editing?>(null) }
     val words = key(shown?.entry?.id) { rememberWords(shown, chosen?.id) }
     val terms = words?.terms
+    val conflicts =
+        remember(terms) {
+            terms.orEmpty().groupingBy { it.id }.eachCount().filterValues { it > 1 }.keys
+        }
+    LaunchedEffect(conflicts) {
+        if (editing?.entry?.id in conflicts) editing = null
+    }
     val full = (terms?.size ?: 0) >= WORD_LIST_LIMIT
     Page(
         "Word list",
@@ -227,7 +232,8 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
         val matches =
             remember(terms, filter) {
                 terms.orEmpty().filter { entry ->
-                    (entry.heardAs + entry.term).any { it.contains(filter, ignoreCase = true) }
+                    entry.id !in conflicts &&
+                        (entry.heardAs + entry.term).any { it.contains(filter, ignoreCase = true) }
                 }
             }
         words.deleted?.let { DeletedLine(it, words) }
@@ -268,6 +274,7 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
                     words.failure != null -> null
                     terms == null -> "Checking…"
                     terms.isEmpty() -> "No words yet."
+                    conflicts.isNotEmpty() -> "Update the server to edit these words."
                     matches.isEmpty() -> "No word matches."
                     full -> FULL_LIST
                     else -> null
@@ -297,7 +304,10 @@ internal fun WordListPage(machine: Machine?, machines: List<Machine>, back: (() 
                 }
             }
         }
-        editing?.let { draft -> draft.WordSheet(words) { if (editing === draft) editing = null } }
+        editing?.let { draft ->
+            if (draft.entry?.id !in conflicts)
+                draft.WordSheet(words) { if (editing === draft) editing = null }
+        }
     }
 }
 

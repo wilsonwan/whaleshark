@@ -260,8 +260,8 @@ export class Files {
   }
 
   locate(params: ParsedParams<"files.locate">): Promise<FilesLocateResult> {
-    return this.#withListing("files.locate", params.target, ({ paths }, root) => ({
-      paths: locate(paths, params.names, root),
+    return this.#withListing("files.locate", params.target, ({ paths, complete }, root) => ({
+      paths: locate(paths, params.names, root, complete),
     }));
   }
 

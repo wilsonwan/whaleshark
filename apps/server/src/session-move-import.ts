@@ -162,9 +162,13 @@ export class ImportConversation {
         "Update the sending computer before moving a session with queued messages so their senders are kept.",
       );
     const [root] = members;
-    check(root.id === move.session && root.parent === null);
+    if (move.code && members.length > 1 && !root.checkedWorktrees)
+      throw new MoveProblem(
+        "Update the sending computer to check child worktrees, or move without code.",
+      );
+    check(root.id === move.session && root.parent === null && root.archivedAt === undefined);
     check(
-      members.length +
+      members.filter((m) => m.archivedAt === undefined).length +
         Number(db.prepare("SELECT count(*) n FROM sessions WHERE archived_at IS NULL").get()?.n) <=
         maxSessions,
     );
@@ -215,7 +219,11 @@ export class ImportConversation {
         unread: null,
         pinnedAt: null,
         snoozedUntil: null,
-        archivedAt: null,
+        archivedAt: m.archivedAt ?? null,
+        archiveGroup:
+          m.archivedAt !== undefined && m.archiveGroup
+            ? this.#local("archive", m.archiveGroup)
+            : null,
         continueAt: null,
         continueCount: 0,
         pullRequest: null,
@@ -232,7 +240,8 @@ export class ImportConversation {
       check(readAwaySession(away));
       return away;
     };
-    const seen = new Map<string, string>();
+    const seen = new Map<string, { description: string; present: boolean; queued: boolean }>();
+    const waiting: { ids: string[]; session: string; entry: string }[] = [];
     let bytes = attachments.storedBytes();
     const part = (path: string, size: number): FilePart => ({
       path,
@@ -245,17 +254,23 @@ export class ImportConversation {
       check(list.reduce((sum, file) => sum + file.size, 0) <= maxMessageAttachmentBytes);
       for (const file of list) {
         const key = file.id;
-        const description = JSON.stringify(file);
+        const description = JSON.stringify(
+          file.kind === "audio" ? { ...file, durationMs: undefined } : file,
+        );
         file.id = local(key);
-        if (seen.has(key)) {
-          check(!entry && seen.get(key) === description);
+        const previous = seen.get(key);
+        if (previous) {
+          check(previous.description === description);
+          if (entry) {
+            check(previous.present && !previous.queued);
+            previous.queued = true;
+          } else if (commit && previous.queued) attachments.send([file.id], at);
           continue;
         }
-        seen.set(key, entry ? "queued" : description);
-        if (!z.boolean().parse(reader.record())) {
-          check(!entry);
-          continue;
-        }
+        const present = z.boolean().parse(reader.record());
+        check(present || !entry);
+        seen.set(key, { description, present, queued: !!entry });
+        if (!present) continue;
         validateFile(reader, file);
         bytes += file.size;
         check(bytes <= maxStoredAttachmentBytes);
@@ -270,13 +285,7 @@ export class ImportConversation {
           if (!entry) attachments.send([file.id], at);
         }
       }
-      if (commit && entry)
-        attachments.queue(
-          list.map((file) => file.id),
-          session,
-          entry,
-          at,
-        );
+      if (commit && entry) waiting.push({ ids: list.map((file) => file.id), session, entry });
     }
     let total = 0;
     for (const [index, m] of members.entries()) {
@@ -299,6 +308,8 @@ export class ImportConversation {
         itemIds.add(item.id);
         previous = item.seq;
         if (item.kind === "user" && item.from) item.from.session = sender(item.from.session);
+        if (item.kind === "request" && item.answeredBy)
+          item.answeredBy.session = sender(item.answeredBy.session);
         if (item.kind === "page") item.page = pageId(item.page);
         if (item.kind === "proof" && item.shows.kind === "prototype")
           item.shows.page = pageId(item.shows.page);
@@ -448,5 +459,6 @@ export class ImportConversation {
       }
       store.updateSession(record);
     }
+    for (const { ids, session, entry } of waiting) attachments.queue(ids, session, entry, at);
   }
 }

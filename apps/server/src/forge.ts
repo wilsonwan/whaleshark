@@ -1,5 +1,7 @@
 import {
   errorCode,
+  refPartSchema,
+  sameRepository,
   type GitTarget,
   type ParsedParams,
   type Result,
@@ -19,15 +21,16 @@ import {
 } from "@whaleshark/protocol";
 import type { StartItem } from "./forge-start.ts";
 import type { ForgeCache } from "./forge-cache.ts";
-import { chooseRemote } from "./git-remote.ts";
+import { fetchRemotes } from "./project-origins.ts";
+import { configValue, chooseRemote, currentBranch, remoteNames } from "./git-remote.ts";
 import type { RunGit } from "./git-run.ts";
 import {
   checkExit,
   decodeLine,
   hiddenFolders,
   maxSmallOutputBytes,
-  outputLines,
   type GitTargets,
+  type Hidden,
   type Run,
 } from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
@@ -122,6 +125,11 @@ export interface NewPullRequest {
 }
 
 export type Account = Result<"forge.account">;
+
+export interface RunBranch {
+  branch: string;
+  fork?: { repository: string; commit: string };
+}
 
 export interface ForgePage<T> {
   items: T[];
@@ -318,14 +326,14 @@ export interface Forge {
     request: ForgeWriteRequest,
   ): Promise<ForgeRunSummary>;
   readonly cache: ForgeCache;
-  runBranch(repository: ForgeRepository, number: number, request: ForgeRequest): Promise<string>;
+  runBranch(repository: ForgeRepository, number: number, request: ForgeRequest): Promise<RunBranch>;
   listRuns(
     repository: ForgeRepository,
-    filter: Omit<ForgeRunFilter, "pullRequest">,
+    filter: ForgeRunFilter & Partial<RunBranch>,
     cursor: string | null,
     limit: number,
     request: ForgeRequest,
-  ): Promise<ForgePage<ForgeRunSummary>>;
+  ): Promise<ForgePage<ForgeRunSummary> & { capped: boolean }>;
   readRun(repository: ForgeRepository, run: string, request: ForgeRequest): Promise<ForgeRun>;
   listIssues(
     repository: ForgeRepository,
@@ -506,52 +514,84 @@ export class Forges {
   }
 
   async branch(location: ForgeLocation) {
-    const head = await location.run({
-      cwd: location.repository.root,
-      args: ["symbolic-ref", "--quiet", "HEAD"],
+    return currentBranch(location.run, location.repository.root, location);
+  }
+
+  async forFetch(
+    run: Run,
+    root: string,
+    hidden: Hidden,
+    wanted: { forge: string; owner: string; name: string; host?: string; remote?: string },
+  ) {
+    const forge = this.provider(wanted.forge);
+    const output = await run({
+      cwd: root,
+      args: ["remote", "-v"],
       maxStdout: maxSmallOutputBytes,
       overflow: "fail",
     });
-    if (head.code !== 1) checkExit(head, location);
-    const ref = outputLines(head.stdout, 1)[0];
-    return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+    checkExit(output, hidden);
+    const matches: { remote: string; repository: ForgeRepository }[] = [];
+    for (const { name, url } of fetchRemotes(output.stdout.toString("utf8"))) {
+      const repository = forge.repositoryOf(url);
+      if (
+        repository &&
+        (!wanted.host || repository.host === wanted.host) &&
+        sameRepository(repository, wanted) &&
+        refPartSchema.safeParse(name).success
+      )
+        matches.push({ repository, remote: name });
+    }
+    const selected = matches.find((m) => m.remote === wanted.remote) ?? matches[0];
+    if (selected) return { forge, ...selected, matches };
+    throw new MethodError(
+      errorCode.noRemote,
+      `No Git remote in this folder fetches from ${wanted.owner}/${wanted.name}. Add one in Git and try again.`,
+    );
   }
 
   async forTarget(
     target: GitTarget | (ForgeLocation & { branch: string | null }),
     request: ForgeRequest,
+    browse = false,
   ) {
     const location = "repository" in target ? target : await this.locate(target, request);
     const { run, repository } = location;
     const branch = "branch" in target ? target.branch : await this.branch(location);
-    const names = await run({
-      cwd: repository.root,
-      args: ["remote"],
-      maxStdout: maxSmallOutputBytes,
-      overflow: "fail",
-    });
-    checkExit(names, location);
-    const remote = await chooseRemote(
-      { run, repository },
-      names.stdout.toString().split("\n").filter(Boolean),
-      branch,
-      "push",
-    );
+    const names = await remoteNames(run, repository.root, location);
+    if (browse && branch && names.length > 1) {
+      const tracked = await configValue(location, `branch.${branch}.remote`);
+      if (tracked && names.includes(tracked)) {
+        const remote = await chooseRemote(location, names, branch, "fetch");
+        return { ...(await this.forRemote(location, remote, "fetch")), remote };
+      }
+    }
+    const remote = await chooseRemote({ run, repository }, names, branch, "push");
     return { ...(await this.forRemote(location, remote)), remote };
   }
 
-  async forRemote({ run, repository }: ForgeLocation, remote: string) {
+  async forRemote(
+    { run, repository }: ForgeLocation,
+    remote: string,
+    purpose: "fetch" | "push" = "push",
+  ) {
     const { forges, notOnForge } = this.#options;
     const output = await run({
       cwd: repository.root,
-      args: ["remote", "get-url", "--push", "--end-of-options", remote],
+      args: [
+        "remote",
+        "get-url",
+        ...(purpose === "push" ? ["--push"] : []),
+        "--end-of-options",
+        remote,
+      ],
       maxStdout: maxSmallOutputBytes,
       overflow: "fail",
     });
     const end = output.stdout.indexOf(10);
     const url = end < 0 ? undefined : decodeLine(output.stdout.subarray(0, end));
     if (output.code !== 0 || !url)
-      throw new MethodError(errorCode.noRemote, "This repository has no usable push remote.");
+      throw new MethodError(errorCode.noRemote, `This repository has no usable ${purpose} remote.`);
     for (const forge of forges) {
       const found = forge.repositoryOf(url);
       if (found) return { forge, repository: found };

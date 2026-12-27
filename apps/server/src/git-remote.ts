@@ -1,5 +1,12 @@
 import { errorCode } from "@whaleshark/protocol";
-import { maxSmallOutputBytes, outputLines, type Repository, type Run } from "./git-target.ts";
+import {
+  checkExit,
+  type Hidden,
+  maxSmallOutputBytes,
+  outputLines,
+  type Repository,
+  type Run,
+} from "./git-target.ts";
 import { MethodError } from "./method-error.ts";
 
 interface RemoteScene {
@@ -76,4 +83,40 @@ export async function remoteHead(run: Run, root: string, remote: string) {
   const prefix = `refs/remotes/${remote}/`;
   const branch = target?.startsWith(prefix) ? target.slice(prefix.length) : "";
   return branch;
+}
+
+export async function remoteNames(run: Run, root: string, hidden: Hidden) {
+  const output = await run({
+    cwd: root,
+    args: ["remote"],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  checkExit(output, hidden);
+  return output.stdout.toString("utf8").split("\n").filter(Boolean);
+}
+
+export async function currentBranch(run: Run, root: string, hidden: Hidden) {
+  const head = await run({
+    cwd: root,
+    args: ["symbolic-ref", "--quiet", "HEAD"],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  if (head.code !== 1) checkExit(head, hidden);
+  const ref = outputLines(head.stdout, 1)[0];
+  return ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : null;
+}
+
+export async function baseRemote(
+  scene: RemoteScene,
+  remotes: readonly string[],
+  branch: string | null,
+) {
+  try {
+    return await chooseRemote(scene, remotes, branch, "fetch");
+  } catch (error) {
+    if (error instanceof MethodError && error.code === errorCode.noRemote) return undefined;
+    throw error;
+  }
 }

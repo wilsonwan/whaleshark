@@ -214,7 +214,10 @@ test("the read yields between small steps, includes since, excludes until and ro
   let time = 0;
   const slow = usageReport(history, params, [], 2, () => time);
   time = 5000;
-  await expect(slow).rejects.toMatchObject({ code: "timed_out" });
+  await expect(slow).rejects.toMatchObject({
+    code: "timed_out",
+    message: "The usage report didn’t finish within 5 seconds. Try a shorter period.",
+  });
 });
 
 test("largest tokens at the highest rate and repeated events beyond SQLite's signed integer range stay exact", async () => {

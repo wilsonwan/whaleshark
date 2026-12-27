@@ -31,7 +31,7 @@ export const sessionPointSchema = z.object({
 
 export type SessionPoint = z.output<typeof sessionPointSchema>;
 
-/** Files that would change although the agent did not change them itself. */
+/** Files that would lose changes the server cannot attribute to the agent. */
 export const lostFilesSchema = z.object({
   paths: z.array(gitPathSchema).min(1).max(maxLostPaths),
   /** How many more there are. */

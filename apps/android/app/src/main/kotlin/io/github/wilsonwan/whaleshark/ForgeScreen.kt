@@ -178,9 +178,13 @@ internal fun ForgeScreen(
             }
             val ready = forgeReady(store, view)
             val controls =
-                if (view.form == null && view.item != null && store.place(view) != null)
-                    view.controls()
-                else emptyList()
+                when {
+                    view.form != null || view.item == null -> emptyList()
+                    store.place(view) != null -> view.controls()
+                    view.selection.pull != null ->
+                        view.controls().filter { it.action == ForgeOperation.MERGE }
+                    else -> emptyList()
+                }
             val main = view.mainControls(controls)
             val startable =
                 view.form == null &&
@@ -205,9 +209,9 @@ internal fun ForgeScreen(
             val menu = buildList {
                 for (control in controls - main.toSet()) add(
                     MenuEntry(
-                        control.label,
+                        listOfNotNull(control.label, control.problem).joinToString(" · "),
                         control.action.icon,
-                        enabled = ready,
+                        enabled = ready && control.problem == null,
                         tag = control.tag,
                     ) {
                         store.begin(control.action, view, control.child)

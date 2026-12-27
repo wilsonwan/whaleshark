@@ -1,14 +1,18 @@
+import { chosenOn, readSavedSetting } from "../saved-settings";
 import type { CloudProvider } from "@whaleshark/protocol";
 import type { ReactNode } from "react";
 import { localMachine } from "../desktop/server";
+import { useSpeechComputer } from "../dictation";
 import { providerNames, unavailableLines } from "../dictation/display";
 import {
+  readyForSpeech,
   canDictate,
   chooseSpeech,
   missingForCloud,
   differsBySession,
   shownProvider,
   speechMachine,
+  speechTarget,
   useSpeechChoice,
   useSpeechMachines,
   useSpeechStatuses,
@@ -20,7 +24,7 @@ import { computerOf, inSentence, oncePerComputer, sessionComputer } from "../mac
 import { useSource } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { MissingLine } from "./CloudRows";
-import { ComputerRow, notConnectedHere } from "./ComputerRow";
+import { ComputerRow, SpeechWarning } from "./ComputerRow";
 import { SettingsRow } from "./SettingsGroup";
 import { TooOld } from "../connection";
 
@@ -50,6 +54,7 @@ export function useSpeechPlaces(): SpeechPlaces {
   const statuses = useSpeechStatuses(machines);
   const session = useSource().machineId ?? localMachine;
   const choice = useSpeechChoice(reached, session);
+  const lookup = useSpeechComputer();
   const place = (computer: string | null): Place => {
     const on = speechMachine(computer, reached);
     const machine = reached.find((row) => row.id === (on ?? session));
@@ -65,7 +70,11 @@ export function useSpeechPlaces(): SpeechPlaces {
     return {
       value: machine?.id ?? null,
       machine,
-      inSentence: machine ? inSentence(machine.name) : "a computer that is not connected here",
+      inSentence: inSentence(
+        machine?.name ??
+          (computer && lookup(computer).name) ??
+          "a computer that is not connected here",
+      ),
     };
   };
   return {
@@ -83,6 +92,7 @@ const isOld = (status: DictationStatus) =>
   status.status === "available" ? !status.engines : status.reason === "no-dictation";
 
 function stateLine(status: DictationStatus): string | undefined {
+  if (status.status === "available" && status.state.dictating) return "Already dictating";
   if (status.status === "available") return status.engines ? undefined : "The server is too old";
   switch (status.reason) {
     case "not-connected":
@@ -101,8 +111,40 @@ function keyLine(status: DictationStatus, provider: CloudProvider | undefined) {
   return entry && entry.keySet ? `Has a key for ${providerNames[entry.id]}` : undefined;
 }
 
-function whereSoundGoes({ choice, model, cloud }: SpeechPlaces): ReactNode {
-  if ((choice.cloud ? cloud : model).value === null) return notConnectedHere;
+function whereSoundGoes(places: SpeechPlaces): ReactNode {
+  const { choice, model, cloud } = places;
+  const shown = choice.cloud ? cloud : model;
+  const wanted = choice.cloud ? choice.cloudComputer : choice.modelComputer;
+  function unavailable(place: Place) {
+    const status = place.machine?.source?.state();
+    return (
+      place.value === null ||
+      place.machine?.connected === false ||
+      !status ||
+      (status.status === "unavailable" && status.reason === "not-connected")
+    );
+  }
+  function warning(computer: string, inCloud: boolean) {
+    const ready = readyForSpeech(choice, places.machines, inCloud);
+    return (
+      <SpeechWarning
+        computer={computer}
+        cloud={inCloud}
+        ready={ready}
+        choose={(id) => {
+          const machine = ready.find((row) => row.id === id);
+          if (machine)
+            places.change(
+              inCloud
+                ? { cloudComputer: computerOf(machine) }
+                : { modelComputer: computerOf(machine) },
+            );
+        }}
+      />
+    );
+  }
+  if (wanted && wanted !== sessionComputer && unavailable(shown))
+    return warning(wanted, choice.cloud);
   const own = `Sound goes to ${model.inSentence} and no further.`;
   if (!choice.cloud) return own;
   const status = cloud.machine?.source?.state();
@@ -112,6 +154,8 @@ function whereSoundGoes({ choice, model, cloud }: SpeechPlaces): ReactNode {
   const name = providerNames[provider];
   const missing = missingForCloud(settings, provider);
   if (!missing) return `Sound goes to ${cloud.inSentence}, and from there to ${name}.`;
+  if (choice.modelComputer && choice.modelComputer !== sessionComputer && unavailable(model))
+    return warning(choice.modelComputer, false);
   return (
     <MissingLine
       missing={missing}
@@ -131,7 +175,17 @@ const kinds = [
 /** The choices that hold for every connection: what turns speech into text, and on which computer. */
 export function SpeechRows({ places }: { places: SpeechPlaces }) {
   const { choice, change, machines, statuses, differs } = places;
+  const session = useSource().machineId ?? localMachine;
+  const target = speechTarget(choice, machines, session);
   const shown = choice.cloud ? places.cloud : places.model;
+  const from = chosenOn(
+    readSavedSetting("dictation.with") === null
+      ? "dictation.computer"
+      : choice.cloud
+        ? "dictation.cloudComputer"
+        : "dictation.modelComputer",
+    (id) => machines.find((m) => computerOf(m) === id)?.name,
+  );
   return (
     <>
       <SettingsRow
@@ -150,12 +204,13 @@ export function SpeechRows({ places }: { places: SpeechPlaces }) {
           const status = statuses[index]!;
           return {
             ...machine,
-            disabled: status.status === "available" && !status.engines,
+            disabled: status.status === "available" && (!status.engines || status.state.dictating),
             detail:
               stateLine(status) ?? (choice.cloud ? keyLine(status, choice.provider) : undefined),
           };
         })}
         cloud={choice.cloud}
+        wanted={choice.cloud ? choice.cloudComputer : choice.modelComputer}
         value={shown.value}
         onChange={(value) => {
           const machine = machines.find((row) => row.id === value);
@@ -164,7 +219,8 @@ export function SpeechRows({ places }: { places: SpeechPlaces }) {
         }}
       />
       <div className="px-3.5 py-1.5 text-small text-muted wrap-anywhere">
-        {whereSoundGoes(places)}
+        {from ? <p>Chosen on {from}</p> : null}
+        {!target.ok && target.outdated ? target.message : whereSoundGoes(places)}
         {differs && " Until you choose, each computer keeps what was chosen for it before."}
       </div>
       {machines.map(({ id, name }, index) =>

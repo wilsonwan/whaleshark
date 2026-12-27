@@ -31,6 +31,18 @@ class ConnectionsPageTest : ComputersFixture() {
         awaitTag("search")
     }
 
+    @Test
+    fun theMenuPlusOffersBothWaysWithoutOpeningTheList() {
+        openBoth()
+        tap("side-sheet-open")
+        tag("open-a").assertDoesNotExist()
+        tag("add").assertContentDescriptionEquals("Add a connection").performClick()
+        tag("start-add").assertTextEquals("Connect manually")
+        tag("start-scan").assertTextContains("Scan a code")
+        systemBack()
+        tag("home").assertIsDisplayed()
+    }
+
     private fun openConnections() {
         openSettings("connections")
         tag("connections").assertIsDisplayed()
@@ -96,11 +108,13 @@ class ConnectionsPageTest : ComputersFixture() {
     }
 
     @Test
-    fun removingFromTheSideMenuReturnsToTheTabUnderneath() {
+    fun removingFromTheMenuListKeepsTheTabUnderneath() {
         openBoth()
         tap("place-BOTS")
         openConnection("a")
-        removeOpenConnection(hasTestTag("bots-automations"))
+        removeOpenConnection(hasTestTag("connections"))
+        tap("back")
+        tag("bots-automations").assertIsDisplayed()
         tag("place-BOTS").assertIsSelected()
         compose.onNodeWithText("Connection settings").assertDoesNotExist()
         assertAlphaIsGone()
@@ -212,6 +226,7 @@ class ConnectionsPageTest : ComputersFixture() {
         settle()
         compose.onNodeWithText("Disk almost full").assertExists()
         systemBack()
+        systemBack()
         press("new-session")
         press("choose-connection")
         compose.onNodeWithText("Disk almost full").assertExists()
@@ -271,7 +286,13 @@ class ConnectionsPageTest : ComputersFixture() {
         systemBack()
         tag("connections").assertIsDisplayed()
         tap("add")
+        tap("start-scan")
         tag("paste").assertIsDisplayed()
+        systemBack()
+        tap("start-add")
+        tag("host0").assertExists()
+        tag("paste").assertDoesNotExist()
+        systemBack()
         systemBack()
         tag("connections").assertIsDisplayed()
         systemBack()
@@ -306,6 +327,7 @@ class ConnectionsPageTest : ComputersFixture() {
         openConnections()
         compose.onNodeWithText("No connections yet.").assertIsDisplayed()
         tap("add")
+        tap("start-scan")
         tag("paste").assertIsDisplayed()
     }
 }

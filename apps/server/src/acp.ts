@@ -215,6 +215,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       readLimits: acpLimits(hooks.readLimits, prepareCommand),
     }),
     ...(hooks.tools && {
+      agentDesktops: true,
       tools: needsOpeningProof(hooks) ? "http-after-proof" : "http",
     }),
     id: hooks.id,

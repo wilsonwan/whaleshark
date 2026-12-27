@@ -75,7 +75,7 @@ export function restoreIndex(rows: readonly Shown[], { before, after }: Removed)
 
 /** Whether no server is being asked to take it. */
 export const canChange = ({ state }: Shown) => state === "waiting" || state === "unsure";
-type Settled = (outcome: Outcome<void>) => void;
+type Settled = (outcome: Outcome<void>, message: UnsentMessage) => void;
 
 interface Written {
   id: string;
@@ -269,6 +269,12 @@ class Unsent {
     const messages = this.#messages.map((message) => (message === row ? replacement : message));
     const result = writeUnsent(this.place, messages);
     if (!result.saved) return hold();
+    const pending = this.#settled.get(key);
+    if (pending) {
+      this.#settled.delete(key);
+      this.#settled.set(replacement.key, pending);
+    }
+    if (this.#waited.delete(key)) this.#waited.add(replacement.key);
     this.#messages = messages;
     this.#raw = result.raw;
     this.#notify();
@@ -293,7 +299,7 @@ class Unsent {
       }, arrivalMs);
     }
     if (outcome.ok) this.remove(message.key, false);
-    if (settled) settled(outcome);
+    if (settled) settled(outcome, message);
     else if (!outcome.ok) giveBack(this.place, message, outcome.failure);
     if (!outcome.ok) this.#finishReturn(message, this.place);
   }
@@ -349,9 +355,15 @@ class Unsent {
     );
     if (!message || this.#editing.has(message.key)) return false;
     const session = state.sessions.find(({ id }) => id === this.place.session);
+    const switched = (row: UnsentMessage) =>
+      session && row.agent !== undefined && row.agent !== session.agent;
     if (
       message.state === "tried" &&
-      (message.hidden || !session || message.attempt !== "keyed" || !takesKeys(source))
+      (switched(message) ||
+        message.hidden ||
+        !session ||
+        message.attempt !== "keyed" ||
+        !takesKeys(source))
     )
       return this.#lookFor(message, source, !!session);
     if (!session) {
@@ -374,6 +386,16 @@ class Unsent {
     }
     if (message.hidden || !session || (session.archivedAt !== null && !message.archived)) {
       this.#refuse(message, message.hidden ? hiddenKeyText : archivedText);
+      return true;
+    }
+    if (switched(message)) {
+      const returning: UnsentMessage[] = [];
+      for (const row of this.#messages) {
+        if (this.#editing.has(row.key)) break;
+        if (row.state === "waiting" && !row.hidden && switched(row)) returning.push(row);
+      }
+      for (const row of returning.reverse())
+        this.#settle(row, failed("The agent changed. Check the message before sending."));
       return true;
     }
     return this.#hand(message, session, source);

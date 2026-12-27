@@ -65,6 +65,7 @@ class ServerUpdate(
 ) {
     private val carried = setup.carriedVersion
     private val failure = MutableStateFlow<Outcome.Failure?>(null)
+    private var checkedIdle = false
     private val pressed = MutableStateFlow(false)
     /** The attempts whose server was looked at, and on which an update was begun by itself. */
     private var looked: VerifiedAttach? = null
@@ -185,9 +186,11 @@ class ServerUpdate(
         interrupt: Set<String> = emptySet(),
         updateId: String? = (stage.value as? UpdateStage.Waiting)?.updateId,
     ) {
+        val stopOtherWork = !checkedIdle && interrupt.isEmpty()
+        checkedIdle = false
         report(
-            if (updateId == null && staying()) setup.hurryWaiting(interrupt)
-            else setup.hurryHanded(interrupt, updateId)
+            if (updateId == null && staying()) setup.hurryWaiting(interrupt, stopOtherWork)
+            else setup.hurryHanded(interrupt, updateId, stopOtherWork)
         )
     }
 
@@ -201,9 +204,14 @@ class ServerUpdate(
     /** Whether something runs there that an update stops, or null when nobody can tell. */
     suspend fun busy(): Boolean? {
         val activity = machine.directory.activity.value
-        if (!activity.current) return null
-        if (activity.busy) return true
-        return machine.serverBusy()
+        val busy =
+            when {
+                !activity.current -> null
+                activity.busy -> true
+                else -> machine.serverBusy()
+            }
+        checkedIdle = busy == false
+        return busy
     }
 
     private fun staying() =
@@ -293,14 +301,20 @@ private fun ServerVersion.nightly() = "-nightly." in text
 internal fun sameChannel(one: ServerVersion, other: ServerVersion) =
     one.nightly() == other.nightly()
 
-internal suspend fun MachineConnection.serverIdle() =
-    withTimeoutOrNull(10.seconds) { serverBusy(unsupported = false) } == false
+internal suspend fun MachineConnection.serverIdle(confirmingAgents: Boolean = false) =
+    withTimeoutOrNull(10.seconds) {
+        serverBusy(unsupported = false, confirmingAgents = confirmingAgents)
+    } == false
 
-private suspend fun MachineConnection.serverBusy(unsupported: Boolean? = null): Boolean? =
+private suspend fun MachineConnection.serverBusy(
+    unsupported: Boolean? = null,
+    confirmingAgents: Boolean = false,
+): Boolean? =
     try {
         val activity = call("server.activity", JsonObject(emptyMap()))
         val busy = activity["busy"] as? JsonPrimitive
-        if ((activity["midStep"] as? JsonPrimitive)?.booleanOrNull == true) true
+        if (!confirmingAgents && (activity["midStep"] as? JsonPrimitive)?.booleanOrNull == true)
+            true
         else busy?.takeUnless { it.isString }?.booleanOrNull
     } catch (error: CallException) {
         if ((error.failure as? CallFailure.Server)?.error?.code == ErrorCodes.UNKNOWN_METHOD)

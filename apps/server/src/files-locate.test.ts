@@ -41,3 +41,7 @@ describe("the file that a name means", () => {
     expect(locate(paths, ["index.ts", "src/pay/index.ts", "src/index.ts"], root)[0]).toBeNull();
   });
 });
+
+test("an incomplete listing resolves only exact paths", () => {
+  expect(locate(["a/z.ts"], ["z.ts", "a/z.ts"], root, false)).toEqual([null, "a/z.ts"]);
+});

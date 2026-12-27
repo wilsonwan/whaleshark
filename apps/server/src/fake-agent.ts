@@ -134,6 +134,7 @@ export function fakeAdapterWith(options: FakeOptions): AgentAdapter {
       folders: (home, _env, within) =>
         [home, ...within].map((folder) => join(folder, ".fake/skills")),
     },
+    agentDesktops: true,
     tools: "http",
     title: (request) => fakeTitle(request, options.titleAnswer ?? "normal", "--title", options),
     cleanUp: (request) =>

@@ -3,7 +3,7 @@ import { timelineItemSchema, type SessionState, type TimelineItem } from "@whale
 import type { ConversationPoint } from "../adapter.ts";
 import type { Builds } from "../builds/builds.ts";
 import type { Proofs } from "../proofs/proofs.ts";
-import type { SessionRecord } from "../session-store.ts";
+import { prepareRetainUsageReference, type SessionRecord } from "../session-store.ts";
 import { sentAttachments, deleteUnshared } from "../attachments/store.ts";
 import type { Folder } from "./file-points.ts";
 
@@ -439,6 +439,7 @@ export class PointStore {
     { id, seq, reference, copyOf, pendingHandover, context, plan }: SessionRecord,
     cut = true,
   ): void {
+    prepareRetainUsageReference(this.db).run(id);
     this.db
       .prepare(`UPDATE sessions SET agent_reference = ?, copy_of = ?, pending_handover = ?,
         context_used = ?, context_limit = ?, plan = ?, cut_at = CASE WHEN ? THEN ? ELSE cut_at END

@@ -511,6 +511,7 @@ test("a follower is told of each change of the chat", async () => {
   await send(chat.id);
   agent.report(done);
   await ask("sideChats.delete", { chat: chat.id });
+  await ask("sideChats.restore", { chat: chat.id });
   const seen = states().map(({ working, empty, deleted }: SideChat) => ({
     working,
     empty,
@@ -521,6 +522,7 @@ test("a follower is told of each change of the chat", async () => {
     { working: true, empty: false, deleted: false },
     { working: false, empty: false, deleted: false },
     { working: false, empty: false, deleted: true },
+    { working: false, empty: false, deleted: false },
   ]);
 });
 

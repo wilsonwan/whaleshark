@@ -121,12 +121,13 @@ fun createEmulator(settings: EmulatorSettings) =
  * Gives the id that the emulator has then. One that runs stops for it and starts again. Another
  * version of Android removes what is on it.
  */
-fun changeEmulator(id: String, settings: EmulatorSettings) =
+fun changeEmulator(id: String, settings: EmulatorSettings, expected: EmulatorSettings? = null) =
     SessionCall(
         DeviceMethods.change,
         buildJsonObject {
             put("device", id)
             settings(settings)
+            if (expected != null) settings(expected, "expected")
         },
     )
 

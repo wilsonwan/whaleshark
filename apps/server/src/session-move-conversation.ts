@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -155,6 +156,9 @@ export const member = z.object({
   parent: entityIdSchema.nullable(),
   title: sessionTitleSchema.or(z.literal("")),
   titleByUser: z.boolean(),
+  checkedWorktrees: z.literal(true).optional(),
+  archivedAt: safeCount().optional(),
+  archiveGroup: entityIdSchema.optional(),
   created: safeCount(),
   agent: agentIdSchema,
   choice: modelChoiceSchema.optional(),
@@ -217,6 +221,8 @@ export async function conversation(
   options: MovePackingOptions,
   records: SessionRecord[],
   writer: Writer,
+  checkedWorktrees = false,
+  familyDetails = true,
 ) {
   const { db, dataDir } = options;
   const store = new SessionStore(db);
@@ -231,6 +237,9 @@ export async function conversation(
       parent: record.parent ?? null,
       ...(record.parent &&
         record.model && { choice: { model: record.model, thinkingLevel: record.thinkingLevel } }),
+      checkedWorktrees: checkedWorktrees && records.length > 1 && !record.parent ? true : undefined,
+      archivedAt: record.archivedAt ?? undefined,
+      archiveGroup: record.archiveGroup ?? undefined,
       items: count.get(record.id)?.n,
       queue: store.queueLength(record.id),
       pulls: links.pulls(record.id).length,
@@ -257,10 +266,10 @@ export async function conversation(
   }
   check(contents.items <= 100_000);
   writer.record({ version: contents.queued ? 2 : 1, members });
-  async function send(attachment: Attachment) {
+  async function send(attachment: Attachment, source = attachment.id) {
     if (seen.has(attachment.id)) return;
     seen.add(attachment.id);
-    const kept = attachments.get(attachment.id);
+    const kept = attachments.get(source);
     writer.record(!!kept);
     if (kept) {
       contents.attachments++;
@@ -283,14 +292,20 @@ export async function conversation(
         if (stat) await writer.file(file, stat.size);
       }
     }
+    const queuedFiles = attachments.ofSession(id);
     for (const entry of store.queueWithTexts(id)) {
-      const files = attachments.ofEntry(id, entry.id).map(publicAttachment);
+      const stored = queuedFiles.get(entry.id) ?? [];
+      const files = stored.map((file) => {
+        const attachment = publicAttachment(file);
+        if (!familyDetails && file.reused) attachment.id = randomUUID();
+        return attachment;
+      });
       writer.record({
         entry: queueEntrySchema.parse({ ...entry, attachments: files }),
         origin: entry.origin,
         links: store.queueLinks(id, entry.id),
       });
-      for (const file of files) await send(file);
+      for (const [index, file] of files.entries()) await send(file, stored[index].id);
     }
     for (const row of links.pulls(id)) writer.record(pull.parse(row));
     for (const row of links.issues(id)) writer.record(issue.parse(row));

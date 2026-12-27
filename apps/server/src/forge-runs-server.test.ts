@@ -38,6 +38,52 @@ import {
 useSessionServers();
 vi.setConfig({ testTimeout: 60000 });
 
+test("a pull filter pages past unrelated runs and only infers a match from the same fork and commit", async () => {
+  const { gh, env } = prepare();
+  const fork = { full_name: "bay/widget" };
+  const empty = { ...run, pull_requests: [], head_repository: fork };
+  const query = (page: number) => runs + "?per_page=3&page=" + page + "&branch=topic";
+  gh.answer(none, {
+    user: account,
+    [pulls + "/7"]: { json: { number: 7, head: { ref: "topic", repo: fork, sha } } },
+    [pulls + "?state=open&head=bay%3Atopic"]: { json: [{ number: 7, head: { sha } }] },
+    [query(1)]: list(
+      [
+        { ...empty, pull_requests: [{ number: 8 }] },
+        { ...empty, id: 98, head_repository: { full_name: "other/widget" } },
+        { ...empty, id: 99, head_sha: "b".repeat(40) },
+      ],
+      5,
+    ),
+    [query(2)]: list(
+      [
+        empty,
+        {
+          ...run,
+          id: 100,
+          pull_requests: [
+            ...Array.from({ length: 10 }, (_, i) => ({ number: 8 + i })),
+            { number: 7 },
+          ],
+        },
+      ],
+      5,
+    ),
+  });
+  await start("sessions", env);
+  const peer = await connect();
+  const params = {
+    target: { project: await addProject(peer) },
+    filter: { pullRequest: 7 },
+    limit: 3,
+  };
+  const first = await peer.client.call("forge.runs", params);
+  expect(first).toMatchObject({ items: [], unreadable: 0, next: expect.any(String) });
+  const second = await peer.client.call("forge.runs", { ...params, cursor: first.next! });
+  expect(second.items.map((item) => item.id)).toEqual(["97", "100"]);
+  expect(second.next).toBeNull();
+});
+
 test("a project and a detached session share a run, its check and a filtered list over the socket", async () => {
   const { gh, env, run: git } = prepare();
   const head = (ref: string) => ({ json: { number: 42, head: { ref } } });
@@ -111,4 +157,50 @@ test("a project and a detached session share a run, its check and a filtered lis
     if (file.isFile())
       expect(readFileSync(join(file.parentPath, file.name)).includes(token)).toBe(false);
   }
+});
+
+test("an ambiguous fork run is not attributed to either pull", async () => {
+  const { gh, env } = prepare();
+  const repo = { full_name: "bay/widget" };
+  const head = { ref: "topic", repo, sha };
+  const a = { number: 7, head, base: { ref: "main" } };
+  const b = { number: 8, head, base: { ref: "release" } };
+  gh.answer(none, {
+    user: account,
+    [pulls + "/7"]: { json: a },
+    [pulls + "/8"]: { json: b },
+    [pulls + "?state=open&head=bay%3Atopic"]: { json: [a, b] },
+    [runs + "?per_page=30&page=1&branch=topic"]: list([
+      { ...run, head_repository: repo, pull_requests: [] },
+    ]),
+  });
+  await start("sessions", env);
+  const peer = await connect();
+  const target = { project: await addProject(peer) };
+  for (const pullRequest of [7, 8]) {
+    const result = await peer.client.call("forge.runs", { target, filter: { pullRequest } });
+    expect(result.items).toEqual([]);
+  }
+});
+
+test("a pull filter counts only matching runs across pages", async () => {
+  const { gh, env } = prepare();
+  const match = { ...run, pull_requests: [{ number: 7 }] };
+  gh.answer(none, {
+    user: account,
+    [pulls + "/7"]: { json: { number: 7, head: { ref: "topic" } } },
+    [runs + "?per_page=2&page=1&branch=topic"]: list([run, match], 4),
+    [runs + "?per_page=2&page=2&branch=topic"]: list([run, { ...match, id: 101 }], 4),
+  });
+  await start("sessions", env);
+  const peer = await connect();
+  const params = {
+    target: { project: await addProject(peer) },
+    filter: { pullRequest: 7 },
+    limit: 2,
+  };
+  const first = await peer.client.call("forge.runs", params);
+  expect(first.total).toBe(1);
+  const last = await peer.client.call("forge.runs", { ...params, cursor: first.next! });
+  expect(last).toMatchObject({ total: 2, next: null });
 });

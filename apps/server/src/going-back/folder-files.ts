@@ -37,7 +37,7 @@ export interface FolderFilesOptions {
 
 type Trees = Omit<NonNullable<WentBack["files"]>, "turn">;
 
-/** What going back would do to the files, and what of it the agent did not do itself. */
+/** What going back would do to the files, and which changes cannot be attributed to the agent. */
 export interface Plan {
   folder: Folder;
   now: string;
@@ -173,7 +173,7 @@ export class FolderFiles {
       if (last) {
         const byAgent = turn !== undefined && last.turn === turn && !turn.shared;
         const edited = byAgent
-          ? this.#editedIn(
+          ? this.#attributedToAgent(
               session,
               folder,
               turn.turn,
@@ -348,12 +348,14 @@ export class FolderFiles {
       if (!edited.has(path)) others.add(path);
   }
 
-  #editedIn(session: string, folder: Folder, turn: number, next?: number) {
+  #attributedToAgent(session: string, folder: Folder, turn: number, next?: number) {
     const paths = new Set<string>();
     const inside = (path: string) =>
       relative(folder.root, isAbsolute(path) ? path : join(folder.working, path));
     for (const item of this.#options.store.items(session, turn, next)) {
-      if (item.kind !== "tool" || item.status !== "done" || item.tool.kind !== "edit") continue;
+      if (item.kind !== "tool") continue;
+      if (item.tool.kind === "command") return new Set<string>();
+      if (item.status !== "done" || item.tool.kind !== "edit") continue;
       for (const { path, oldPath } of item.tool.changes) {
         paths.add(inside(path));
         if (oldPath !== undefined) paths.add(inside(oldPath));

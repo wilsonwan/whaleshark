@@ -46,7 +46,7 @@ function registry() {
   return { world, spawn };
 }
 
-function fixture(started: Partial<{ program: string | undefined }> = { program }) {
+function fixture(started: Partial<{ program: string | undefined; entry: string }> = { program }) {
   const { world, spawn } = registry();
   const app = Object.assign(new EventEmitter(), { quit: vi.fn() });
   const hideIcon = vi.fn();
@@ -243,4 +243,14 @@ test("a click on the word about the icon opens the window", () => {
   expect(open).not.toHaveBeenCalled();
   notice.emit("click");
   expect(open).toHaveBeenCalledOnce();
+});
+
+test("a candidate keeps sign-in pointing at the installation entry until it commits", async () => {
+  const { make, world } = fixture({
+    program: program.replace("Whaleshark.exe", "candidate\\Whaleshark.exe"),
+    entry: program,
+  });
+  await make().set(true);
+  await make().start();
+  expect(world.entry).toBe(`"${program}" --in-background`);
 });

@@ -43,12 +43,12 @@ While someone can look in, there is an eye with a number at the top of the sessi
 somebody watches. Press it to see everybody, and press **Take back** to end a link. The page of the guest
 goes empty at once. What they read before, they have read.
 
-All links of all sessions are in **Settings**, then **Hub**, under **Guests**. Your devices also get a
-notice when guest links are switched on or a link is made. Press it to see the guests.
+All links of all sessions are in **Settings**, then **Hub**, then **Guest links**. Your devices also get
+a notice when guest links are switched on or a link is made. Press it to see the guests.
 
 ## Who can open the links
 
-Choose this in **Settings**, then **Hub**, under **Guests**:
+Choose this in **Settings**, then **Hub**, then **Guest links**:
 
 | Choice                    | Who can open a link                                                       |
 | ------------------------- | ------------------------------------------------------------------------- |
@@ -87,6 +87,8 @@ Your own devices reach everything as before. This is not required.
 ## End it
 
 - **One guest:** press **Take back**.
-- **All of them:** switch off **Guest links** in **Settings**, then **Hub**. Every link ends at once.
-- **Tailscale too:** press **Sign out of Tailscale** there. Every link ends, and the hub forgets the
-  sign-in. The device can still stand in the list on Tailscale's website, where you can remove it.
+- **All of them:** switch it off in **Settings**, then **Hub**, then **Guest links**. Every link ends at
+  once.
+- **Tailscale too:** press **Sign out of Tailscale** in **Hub**, then **Tailscale**. Every link ends,
+  [webhooks](webhooks.md) are switched off too, and the hub forgets the sign-in. The device can still
+  stand in the list on Tailscale's website, where you can remove it.

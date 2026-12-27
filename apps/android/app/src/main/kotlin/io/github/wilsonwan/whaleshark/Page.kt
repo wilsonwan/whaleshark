@@ -112,7 +112,11 @@ internal fun Modifier.sheet(shape: Shape = sheetShape): Modifier {
 internal fun Modifier.bottomInset() =
     windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
 
-internal class HeaderAction(val key: Any, val button: @Composable (Shape) -> Unit) {
+internal class HeaderAction(
+    val key: Any,
+    val entry: MenuEntry? = null,
+    val button: @Composable (Shape) -> Unit,
+) {
     constructor(
         icon: ImageVector,
         label: String,
@@ -122,6 +126,7 @@ internal class HeaderAction(val key: Any, val button: @Composable (Shape) -> Uni
         onClick: () -> Unit,
     ) : this(
         tag,
+        MenuEntry(label, icon, enabled = enabled, tag = tag, act = onClick),
         { shape ->
             RoundAction(
                 icon,
@@ -308,11 +313,19 @@ internal fun Header(
             )
             detail?.invoke()
         }
-        HeaderActions(
-            actions,
-            if (menu.isEmpty()) null
-            else ({ shape -> HeaderMenu(title.orEmpty(), menu, shape, menuFocus) }),
-        )
+        if (menu.isEmpty()) HeaderActions(actions)
+        else if (actions.isEmpty() || actions.any { it.entry == null })
+            HeaderActions(actions) { HeaderMenu(title.orEmpty(), menu, it, menuFocus) }
+        else
+            BoxWithConstraints {
+                val titleRoom = if (title == null) 0.dp else touchTarget
+                val slots = ((maxWidth - titleRoom) / touchTarget).toInt()
+                val visible = (slots - 1).coerceIn(0, actions.size)
+                val entries = menu + actions.drop(visible).mapNotNull { it.entry }
+                HeaderActions(actions.take(visible)) {
+                    HeaderMenu(title.orEmpty(), entries, it, menuFocus)
+                }
+            }
     }
 }
 

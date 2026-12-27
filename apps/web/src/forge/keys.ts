@@ -1,8 +1,10 @@
+import { matchesShortcut } from "../commands";
 import type { KeyboardEvent } from "react";
 import { moveDialogOpen } from "../worktrees/move-command";
 import { overlayOpen } from "../shell/overlays";
 export function blockedKey(e: KeyboardEvent) {
   return (
+    e.defaultPrevented ||
     e.repeat ||
     e.nativeEvent.isComposing ||
     overlayOpen() ||
@@ -18,7 +20,7 @@ export function formKey(e: KeyboardEvent, submit: () => void, dismiss: () => voi
     e.stopPropagation();
     dismiss();
   }
-  if (e.ctrlKey && e.key === "Enter") {
+  if (matchesShortcut(e, "Ctrl+Enter")) {
     e.preventDefault();
     submit();
   }

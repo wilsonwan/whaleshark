@@ -72,7 +72,7 @@ export function useMessageActions(
               editSent(draft, message.id, message);
               focusComposer(id, "end");
             },
-            goBack: (message) => void goBack(source, id, message),
+            goBack: (message) => void goBack(source, id, message, [...points.keys()]),
             copy: (item) => void copyFrom(source, id, item),
           },
     [points, archived, connection, source, id],

@@ -475,7 +475,10 @@ class FirstTalkTest {
         settings.choose { copy(with = ReadWith.MODEL, modelComputer = "away") }
         talk()
         assertNull(begun)
-        assertEquals(NOT_HERE, owner.failure)
+        assertEquals(
+            "The chosen computer is not connected. It runs the speech model.",
+            owner.failure,
+        )
     }
 
     @Test

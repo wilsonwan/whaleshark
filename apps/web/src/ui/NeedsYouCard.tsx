@@ -12,6 +12,7 @@ export interface NeedsYouCardProps extends Omit<
   title: ReactNode;
   /** Shown after the title while the card is folded. */
   summary?: ReactNode;
+  besideTitle?: ReactNode;
   children: ReactNode;
   /** Buttons at the end, the one to press most last. */
   actions?: ReactNode;
@@ -41,6 +42,7 @@ export function NeedsYouCard({
   icon,
   title,
   summary,
+  besideTitle,
   children,
   actions,
   open,
@@ -100,6 +102,7 @@ export function NeedsYouCard({
             />
           )}
         </Collapsible.Trigger>
+        {besideTitle}
       </h2>
       {row && <div className="pl-4.5 text-small text-muted">{row.detail}</div>}
       <Collapsible.Panel

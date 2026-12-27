@@ -75,7 +75,7 @@ export class McpShares {
     if (moved && transport.kind === "http" && meansThisComputer(transport.url))
       throw new MethodError(
         errorCode.invalidParams,
-        "This address leads to the computer that calls it. On the hub it would lead to the hub itself, so the server was not moved.",
+        "The server stayed on its original computer. Its address means “this computer”, so the hub would try to reach itself. Use an address the hub can reach on the original computer.",
       );
     const server = this.#list.insert(definition);
     this.#put(server.id, computers);

@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useState } from "react";
+import { useLayoutEffect, useEffect, useEffectEvent, useId, useState } from "react";
 import type { AgentCapabilities, QueueEntry } from "../sessions";
 import { Button } from "../ui/Button";
 import { cut } from "../ui/cut";
@@ -35,6 +35,9 @@ const words: Partial<Record<Shown["state"], string>> = {
 /** Whether the message stands here, and not as a bubble in the conversation. */
 const isRow = (message: Shown) => canChange(message) || message.delivery === "queue";
 
+export const heldRows = (order: readonly Shown[], entries: readonly QueueEntry[]) =>
+  order.filter((message) => isRow(message) && !entries.some((entry) => arrivedAs(message, entry)));
+
 const asEntry = (message: UnsentMessage): QueueEntry => ({
   id: message.key,
   kind: "follow-up",
@@ -52,6 +55,8 @@ export function HeldMessages({
   capabilities,
   onChange,
   onDone,
+  folded,
+  onBusy,
 }: {
   unsent: ReturnType<typeof unsentFor>;
   messages: readonly Shown[];
@@ -62,6 +67,8 @@ export function HeldMessages({
   /** Called when something may go out that could not before. */
   onChange: () => void;
   onDone: () => void;
+  folded: boolean;
+  onBusy: (busy: boolean) => void;
 }) {
   const ids = useId();
   const [editing, setEditing] = useState<{ message: UnsentMessage; draft: Draft }>();
@@ -100,9 +107,11 @@ export function HeldMessages({
   for (const removal of removals.toReversed()) {
     order.splice(restoreIndex(order, removal), 0, removal.message);
   }
-  const rows = order.filter(
-    (message) => isRow(message) && !entries.some((entry) => arrivedAs(message, entry)),
-  );
+  const protectedRow = !!editing || removals.length > 0 || !!failure || !!failedRemoval;
+  useLayoutEffect(() => {
+    onBusy(protectedRow);
+  }, [onBusy, protectedRow]);
+  const rows = heldRows(order, entries);
   if (!rows.length) return null;
   const waits = rows.some(({ state }) => state === "waiting");
 
@@ -113,7 +122,10 @@ export function HeldMessages({
     onDone();
   };
   return (
-    <div className="box-row flex flex-col gap-1">
+    <div
+      hidden={folded && !protectedRow}
+      className="box-row flex flex-col gap-1 [&[hidden]]:hidden"
+    >
       {(failure || failedRemoval) && (
         <p role="alert" className="text-small text-error">
           {failure ?? "The message could not be removed. Free some space and try again."}

@@ -67,6 +67,18 @@ async function mock(count = 2, size = 1) {
   return { source, parts, rows, machines };
 }
 
+test("a permanent deletion names the computer that held the session", async () => {
+  const { source, parts } = await mock();
+  const changed = vi.fn();
+  clean.push(source.subscribe(changed));
+  await parts[1]!.archive(raw);
+  await tick();
+  await parts[1]!.deleteSession(raw);
+  await tick();
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ deletedSessions: [key] }));
+  expect(parts[0]!.getState()?.sessions[0]?.id).toBe(raw);
+});
+
 test("whole ids allow opaque suffixes, reject malformed and mixed targets and never use the filter to guess", async () => {
   const { source, parts } = await mock();
   expect(splitId("zzzzzzzzzzzz/s")).toBeUndefined();
@@ -125,7 +137,8 @@ test("all session and project calls strip only the owning prefix", async () => {
     snooze: [999],
     wake: [],
     archive: [],
-    deleteSession: [],
+    privateFiles: [],
+    deleteSession: [true],
     unarchive: [],
     markRead: [],
     markUnread: [],

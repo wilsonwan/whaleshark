@@ -68,9 +68,12 @@ export function SideConversation({
   );
   const asked = items.findLast((item) => item.kind === "user");
   const since = asked?.time;
+  const newest = items.at(-1);
+  const previousEnd = useRef(0);
   useLayoutEffect(() => {
-    if (scroller) scroller.scrollTop = 0;
-  }, [scroller, asked?.id]);
+    if (scroller && asked && asked.seq > previousEnd.current) scroller.scrollTop = 0;
+    previousEnd.current = newest?.seq ?? 0;
+  }, [scroller, asked, newest]);
   const [target, setTarget] = useTarget();
   const { quoteAction } = useQuoteAction(chat, view);
   useArrival(chat, view, loadTo, false, (seq) => {
@@ -81,7 +84,6 @@ export function SideConversation({
     setTarget(seq);
   });
   const last = rows.at(-1);
-  const newest = items.at(-1);
   const writing = newest?.kind === "agent" && newest.streaming;
   if (children) return children;
   return (

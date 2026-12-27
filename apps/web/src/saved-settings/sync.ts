@@ -1,5 +1,6 @@
 import {
   compareStamps,
+  hubDevicesFeature,
   computerOfSetting,
   isForEveryDevice,
   isLowest,
@@ -29,7 +30,8 @@ export type InStep =
   /** `last` is when they were the same, and absent when they never were. */
   | { state: "not-connected" | "failed"; last?: number }
   /** The computer has no room for some. */
-  | { state: "refused"; settings: number };
+  | { state: "refused"; settings: number }
+  | { state: "hub-change"; message: string };
 
 const lastKey = "whaleshark.settings-in-step";
 const switchName = "sameEverywhere";
@@ -76,6 +78,8 @@ export function createSync(kept: Kept, storage: () => Storage) {
     readonly #stops: (() => void)[];
     #connection: number | undefined;
     #shares = false;
+    #hasDevices = false;
+    #hubChange: string | undefined;
     /** Counts the exchanges begun, so that an answer to an earlier one is dropped. */
     #exchange = 0;
     #heard = false;
@@ -113,6 +117,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
       if (this.#problem === "clock") return { state: "clock" };
       if (this.#problem === "failed") return { state: "failed", ...since };
       if (!this.#heard || this.#sending || this.#waiting.size) return { state: "exchanging" };
+      if (this.#hubChange) return { state: "hub-change", message: this.#hubChange };
       return this.#noRoom.size
         ? { state: "refused", settings: this.#noRoom.size }
         : { state: "in-step" };
@@ -127,6 +132,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
         if (state.connection === this.#connection) return;
         this.#leave();
         this.#connection = state.connection;
+        this.#hasDevices = state.features.includes(hubDevicesFeature);
         this.#shares = state.features.includes(savedSettingsFeature);
         this.#retryMs = firstRetryMs;
         this.start();
@@ -152,6 +158,7 @@ export function createSync(kept: Kept, storage: () => Storage) {
       this.pause();
       this.#has.clear();
       this.#noRoom.clear();
+      this.#hubChange = undefined;
       this.#problem = undefined;
       if (this.#connection === undefined || !this.#shares || !isOn()) return;
       const exchange = this.#exchange;
@@ -268,13 +275,29 @@ export function createSync(kept: Kept, storage: () => Storage) {
         if (exchange !== this.#exchange) return;
         this.#sending = false;
         if (outcome.outcome !== "result") return this.#fail(outcome);
-        for (const { name } of settings) this.#noRoom.delete(name);
+        for (const { name } of settings) {
+          this.#noRoom.delete(name);
+          if (name === "hub.computer") this.#hubChange = undefined;
+        }
         for (const { name, reason } of outcome.result.refused) {
           if (reason === savedSettingRefusals.ahead) this.#problem = "clock";
+          else if (
+            this.#hasDevices &&
+            name === "hub.computer" &&
+            !Object.values(savedSettingRefusals).some((value) => value === reason)
+          )
+            this.#hubChange = reason;
           else if (reason !== savedSettingRefusals.older) this.#noRoom.add(name);
         }
         this.#send();
       });
+    }
+
+    retryHub() {
+      if (!this.#hubChange || !this.#heard) return;
+      this.#has.delete("hub.computer");
+      this.offer("hub.computer");
+      this.#send();
     }
 
     #takeWaiting(): SavedSetting[] {
@@ -324,6 +347,8 @@ export function createSync(kept: Kept, storage: () => Storage) {
         publish();
       };
     },
+
+    retryHub: (computer: string) => links.get(computer)?.retryHub(),
 
     inStep(computer: string): InStep {
       const link = links.get(computer);

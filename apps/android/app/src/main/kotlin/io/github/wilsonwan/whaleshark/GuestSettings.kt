@@ -10,10 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -30,65 +28,122 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 private const val SETTINGS = "settings"
 private val edge = 20.dp
 
-/** Compose scrolls the start of an area to the top only if the area is taller than the window. */
-private val tallerThanWindow = 2_000.dp
+internal fun GuestsOutside.status() = if (signedIn) "Signed in" else "Signed out"
 
-/** Who may look in on sessions, on the page of the hub [name] that serves them. */
 @Composable
-internal fun GuestSettings(owner: HubOwner, name: String, machines: List<Machine>) {
+internal fun GuestSettings(
+    owner: HubOwner,
+    name: String,
+    machines: List<Machine>,
+    tailscale: Boolean,
+    open: (String) -> Unit,
+) {
     val desk = owner.desk
     val picture by desk.links.picture.collectAsState()
-    val state = picture.atHub ?: return
-    val context = LocalContext.current
+    val state =
+        picture.atHub
+            ?: return HubWords(
+                if (picture.hub in picture.old) "Update the server on $name for guest links."
+                else "Checking guest links on $name…"
+            )
     val acts = retain { GuestActs(desk) }
     val rows = retain { GuestActs(desk) }
-    val place = remember { BringIntoViewRequester() }
-    val density = LocalDensity.current
     var leaving by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(desk.seeksSettings) {
-        if (!desk.seeksSettings) return@LaunchedEffect
-        withFrameNanos {}
-        place.bringIntoView(Rect(0f, 0f, 1f, with(density) { tallerThanWindow.toPx() }))
-        desk.seeksSettings = false
-    }
-    Column(Modifier.bringIntoViewRequester(place).testTag("guests")) {
-        Group("Guests")
-        SwitchRow(
-            "Guest links",
-            "guests-on",
-            state.on,
-            state.closed ?: "Someone can watch a session in a browser, with a link you make",
-            enabled = state.on || state.closed == null,
-        ) { on ->
-            acts.act(SETTINGS) { switchOn(on) }
-        }
+    val outside = state.outside
+    if (tailscale) {
+        if (outside == null) return HubWords("Update the server on $name for Tailscale.")
+        Group("${outside.status()} on $name")
+        HubWords(
+            "Guest links and webhooks use this sign-in. Connections to computers use Tailscale separately."
+        )
         acts.problem?.let { Said(it, MaterialTheme.colorScheme.error, "guests-problem") }
-        if (state.on) {
-            state.outside?.let { Audience(it, name, picture.guests.isNotEmpty(), acts) }
-            if (picture.guests.isNotEmpty())
-                Column(Modifier.padding(horizontal = edge, vertical = 8.dp)) {
-                    GuestRows(picture.guests, rows) { guest ->
-                        titleOf(machines, guest.at)
-                            ?: "A session on ${owner.nameOf(guest.computer) ?: "another computer"}"
+        if (!state.on) {
+            NavRow("Guest links", "tailscale-guests", detail = "Off · Turn on to use Tailscale") {
+                open("hub-guests")
+            }
+        } else if (!outside.signedIn && outside.to == GuestAudience.HERE) {
+            var starting by rememberSaveable { mutableStateOf(false) }
+            if (!starting)
+                Action(
+                    "Sign in to Tailscale",
+                    "tailscale-sign-in",
+                    Modifier.padding(horizontal = edge),
+                    look = Look.FILLED,
+                ) {
+                    starting = true
+                }
+            else {
+                HubWords("Guest links will open on your Tailscale network.")
+                if (picture.guests.isNotEmpty()) HubWords("This ends the current guest links.")
+                FirstJoin(name, GuestAudience.NETWORK) {
+                    starting = false
+                    acts.act(SETTINGS) { letIn(GuestAudience.NETWORK) }
+                }
+            }
+        } else {
+            Group("Guest links", opensFor(outside.to, name))
+            Way(outside, enabled = true, { acts.act(SETTINGS) { lookAgain() } }) { to, confirm ->
+                acts.act(SETTINGS) { letIn(to, confirm) }
+            }
+        }
+        if (outside.signedIn)
+            Action(
+                "Sign out of Tailscale",
+                "guests-sign-out",
+                Modifier.padding(horizontal = edge, vertical = 4.dp),
+            ) {
+                leaving = true
+            }
+    } else
+        Column(Modifier.testTag("guests")) {
+            NavRow(
+                "Tailscale",
+                "guest-tailscale",
+                LineIcons.globe,
+                outside?.status() ?: "Update server",
+            ) {
+                open("hub-tailscale")
+            }
+            SwitchRow(
+                "Guest links",
+                "guests-on",
+                state.on,
+                state.closed ?: "Someone can watch a session in a browser, with a link you make",
+                enabled = state.on || state.closed == null,
+            ) { on ->
+                acts.act(SETTINGS) { switchOn(on) }
+            }
+            acts.problem?.let { Said(it, MaterialTheme.colorScheme.error, "guests-problem") }
+            if (state.on) {
+                state.outside?.let {
+                    Audience(
+                        it,
+                        name,
+                        guests = picture.guests.isNotEmpty(),
+                        retry = { acts.act(SETTINGS) { lookAgain() } },
+                    ) { to, confirm ->
+                        acts.act(SETTINGS) { letIn(to, confirm) }
                     }
                 }
-            if (state.outside?.signedIn == true)
-                Action(
-                    "Sign out of Tailscale",
-                    "guests-sign-out",
-                    Modifier.padding(horizontal = edge, vertical = 4.dp),
-                ) {
-                    leaving = true
-                }
+                if (picture.guests.isNotEmpty())
+                    Column(Modifier.padding(horizontal = edge, vertical = 8.dp)) {
+                        GuestRows(picture.guests, rows) { guest ->
+                            titleOf(machines, guest.at)
+                                ?: "A session on ${owner.nameOf(guest.computer) ?: "another computer"}"
+                        }
+                    }
+            }
+            NavRow(
+                "How guest links work",
+                "guests-guide",
+                LineIcons.info,
+                onClick = guideLink(GuidePage.GUESTS),
+            )
         }
-        NavRow("How guest links work", "guests-guide", LineIcons.info) {
-            context.openPage(GuidePage.GUESTS.url)
-        }
-    }
     if (leaving) {
         val links = if (picture.guests.isEmpty()) "" else "Every guest link ends now. "
         Confirm(
-            "Sign out of Tailscale?\n\n${links}To let guests in from outside again, you sign in once more.",
+            "Sign out of Tailscale?\n\n${links}Webhooks are switched off too. To open either from outside again, you sign in once more.",
             "Sign out",
             { leaving = false },
         ) {
@@ -99,7 +154,15 @@ internal fun GuestSettings(owner: HubOwner, name: String, machines: List<Machine
 }
 
 @Composable
-private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts: GuestActs) {
+internal fun Audience(
+    outside: GuestsOutside,
+    name: String,
+    guests: Boolean = false,
+    webhooks: Boolean = false,
+    enabled: Boolean = true,
+    retry: () -> Unit,
+    select: (GuestAudience, String?) -> Unit,
+) {
     var asked by rememberSaveable { mutableStateOf<GuestAudience?>(null) }
     val joined = outside.signedIn || outside.name != null || outside.to != GuestAudience.HERE
     fun choose(to: GuestAudience) {
@@ -108,17 +171,19 @@ private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts
             return
         }
         asked = null
-        if (to != outside.to) acts.act(SETTINGS) { letIn(to) }
+        if (to != outside.to) select(to, null)
     }
-    Group("Who can open them")
+    Group(if (webhooks) "Who can send deliveries" else "Who can open them")
     Column(Modifier.selectableGroup()) {
         for (to in GuestAudience.entries) Option(
             when (to) {
                 GuestAudience.HERE -> "On $name"
                 GuestAudience.NETWORK -> "My Tailscale network"
-                GuestAudience.ANYONE -> "Anyone with the link"
+                GuestAudience.ANYONE ->
+                    if (webhooks) "Anyone with the address" else "Anyone with the link"
             },
             "guests-to-${to.wire}",
+            enabled = enabled,
             selected = to == (asked ?: outside.to),
         ) {
             choose(to)
@@ -127,9 +192,23 @@ private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts
     val wanted = asked
     if (wanted == null) {
         if (guests) HubWords("Another choice ends the links below.")
-        Way(outside, acts)
+        Way(outside, enabled, retry, select)
         return
     }
+    FirstJoin(name, wanted, webhooks, enabled) {
+        asked = null
+        select(wanted, null)
+    }
+}
+
+@Composable
+private fun FirstJoin(
+    name: String,
+    wanted: GuestAudience,
+    webhooks: Boolean = false,
+    enabled: Boolean = true,
+    proceed: () -> Unit,
+) {
     val shown = remember { BringIntoViewRequester() }
     LaunchedEffect(wanted) {
         withFrameNanos {}
@@ -137,21 +216,23 @@ private fun Audience(outside: GuestsOutside, name: String, guests: Boolean, acts
     }
     Column(Modifier.bringIntoViewRequester(shown)) {
         HubWords(
-            "A small program of about 7 MB is then fetched to $name. It joins your own Tailscale network as a device of its own, and is open only while a guest link lives." +
-                if (wanted == GuestAudience.ANYONE)
-                    " Strangers can then reach the door of the page, but they see nothing without a link."
-                else "",
+            if (webhooks)
+                "A small program joins your Tailscale network on $name. It listens only while webhooks and at least one webhook are on."
+            else
+                "A small program of about 7 MB is then fetched to $name. It joins your own Tailscale network as a device of its own, and is open only while a guest link lives." +
+                    if (wanted == GuestAudience.ANYONE)
+                        " Strangers can then reach the door of the page, but they see nothing without a link."
+                    else "",
             "guests-first",
         )
         Action(
             "Go on",
             "guests-go-on",
             Modifier.padding(horizontal = edge, vertical = 4.dp),
+            enabled = enabled,
             look = Look.FILLED,
-        ) {
-            asked = null
-            acts.act(SETTINGS) { letIn(wanted) }
-        }
+            onClick = proceed,
+        )
     }
 }
 
@@ -168,7 +249,12 @@ private fun Said(text: String, color: Color, tag: String) =
 
 /** How the way in from outside stands, with the one thing that the person can do for it. */
 @Composable
-private fun Way(outside: GuestsOutside, acts: GuestActs) {
+private fun Way(
+    outside: GuestsOutside,
+    enabled: Boolean,
+    retry: () -> Unit,
+    select: (GuestAudience, String?) -> Unit,
+) {
     val context = LocalContext.current
     val colors = LocalWhalesharkColors.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -198,22 +284,22 @@ private fun Way(outside: GuestsOutside, acts: GuestActs) {
             Modifier.padding(horizontal = edge, vertical = 4.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            Action("Use this name", "guests-use-name", look = Look.FILLED) {
-                acts.act(SETTINGS) { letIn(outside.to, confirm) }
+            Action("Use this name", "guests-use-name", enabled = enabled, look = Look.FILLED) {
+                select(outside.to, confirm)
             }
-            Action("Not now", "guests-not-now") {
-                acts.act(SETTINGS) { letIn(GuestAudience.HERE) }
+            Action("Not now", "guests-not-now", enabled = enabled) {
+                select(GuestAudience.HERE, null)
             }
         }
     }
     val below = Modifier.padding(horizontal = edge, vertical = 4.dp)
     if (way == GuestWay.STEP)
         outside.link?.let {
-            Action("Open Tailscale", "guests-step", below, look = Look.FILLED) {
+            Action("Open Tailscale", "guests-step", below, enabled, look = Look.FILLED) {
                 context.openPage(it)
             }
         }
     if (way == GuestWay.STOPPED)
-        Action("Try again", "guests-again", below) { acts.act(SETTINGS) { lookAgain() } }
+        Action("Try again", "guests-again", below, enabled, onClick = retry)
     for (note in outside.notes) Said(note.text, if (note.act) amber else quiet, "guests-note")
 }

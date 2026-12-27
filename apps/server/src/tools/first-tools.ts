@@ -1,11 +1,19 @@
 import { scheduleTools } from "./schedule-tools.ts";
-import { errorCode, maxHoldReasonLength, maxNoticeLength } from "@whaleshark/protocol";
+import {
+  agentDesktopsFeature,
+  serverFeatures,
+  errorCode,
+  maxHoldReasonLength,
+  maxNoticeLength,
+} from "@whaleshark/protocol";
 import { z } from "zod";
 import { MethodError } from "../method-error.ts";
 import { browserAct } from "./browser-act.ts";
 import { browserRead } from "./browser-read.ts";
 import { askForSecret } from "./ask-for-secret.ts";
 import { checkPage } from "./check-page.ts";
+import { desktopTools } from "./desktop-tools.ts";
+import { driverArchive } from "../devices/desktop-install.ts";
 import { deviceTools } from "./device-tools.ts";
 import { recordTools } from "./record-tools.ts";
 import { readPage } from "./read-page.ts";
@@ -93,7 +101,10 @@ const keepWorking = defineTool({
 });
 
 /** Excludes `find_tools`; `catalogueOf` adds it. */
-export function firstTools(): ToolEntry[] {
+export function firstTools(
+  features: readonly string[] = serverFeatures,
+  platform: NodeJS.Platform = process.platform,
+): ToolEntry[] {
   return [
     showMessage(),
     keepWorking,
@@ -106,6 +117,11 @@ export function firstTools(): ToolEntry[] {
     browserAct,
     ...terminalTools,
     ...deviceTools,
+    ...(platform === "linux" &&
+    features.includes(agentDesktopsFeature) &&
+    driverArchive(process.arch)
+      ? desktopTools
+      : []),
     ...recordTools,
     ...sessionTools,
     ...scheduleTools,

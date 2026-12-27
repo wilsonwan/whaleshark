@@ -1,3 +1,4 @@
+import type { Reply } from "./source";
 import type { Verify } from "./identity";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
@@ -62,7 +63,10 @@ function pullWorks(pull?: Pull) {
     ...rest,
   };
 }
-function forkLine(pull: Pull) {
+function forkLine(pull: Pull, remote: string) {
+  const fetch = /^[a-zA-Z0-9._/-]+$/.test(remote)
+    ? " with `git fetch " + remote + " pull/" + pull.number + "/head`"
+    : " from remote " + JSON.stringify(remote) + " using ref refs/pull/" + pull.number + "/head";
   return (
     (pull.fromFork
       ? "This pull request comes from a fork"
@@ -71,14 +75,17 @@ function forkLine(pull: Pull) {
     pull.base +
     ". Fetch its commit " +
     pull.headCommit +
-    " with `git fetch origin pull/" +
-    pull.number +
-    "/head` before you change anything."
+    fetch +
+    " before you change anything."
   );
 }
 const maxPrompt = 16_384;
 
-export function useProposal(verify?: Verify, pull?: Pull) {
+export function useProposal(
+  verify?: Verify,
+  repository?: Reply<"pullRequest">["repository"],
+  pull?: Pull,
+) {
   const head = pull?.headCommit;
   const { view, current } = useForge();
   const source = useSource();
@@ -123,13 +130,17 @@ export function useProposal(verify?: Verify, pull?: Pull) {
       (forge) =>
         forge.startText({
           kind: view.tab === "issues" ? "issue" : "pullRequest",
+          ...(pull && { repository }),
           number: Number(view.item),
         }),
-      ({ text: proposal }) => {
+      ({ text: proposal, remote: matched }) => {
+        const remote = matched ?? "origin";
         const quote = Array.from(proposal);
         const inRepository = !pull || pull.fromFork === false;
         const intent = Array.from(
-          (works[work]?.prompt ?? "") + "\n\n" + (inRepository ? "" : forkLine(pull) + "\n\n"),
+          (works[work]?.prompt ?? "") +
+            "\n\n" +
+            (inRepository ? "" : forkLine(pull, remote) + "\n\n"),
         );
         const text = (quote.length + intent.length <= maxPrompt ? [...intent, ...quote] : quote)
           .slice(0, maxPrompt)
@@ -142,7 +153,7 @@ export function useProposal(verify?: Verify, pull?: Pull) {
           const target = source.forMachine?.(machine) ?? source;
           const base = pull && {
             kind: "remote" as const,
-            remote: "origin",
+            remote,
             branch: inRepository ? pull.head : pull.base,
           };
           proposeMessage(
@@ -154,6 +165,18 @@ export function useProposal(verify?: Verify, pull?: Pull) {
               issue: view.tab === "issues" ? { project, number: Number(view.item) } : undefined,
               from: {
                 project,
+                ...(matched &&
+                  repository &&
+                  pull &&
+                  base && {
+                    source: {
+                      owner: repository.owner,
+                      name: repository.name,
+                      remote,
+                      branch: base.branch,
+                      base: pull.base,
+                    },
+                  }),
                 kind: view.tab === "issues" ? "issue" : "pullRequest",
                 number: Number(view.item),
               },
@@ -172,6 +195,12 @@ export function useProposal(verify?: Verify, pull?: Pull) {
         if (reason) return setProblem(reason);
         if (replacesMessage(source, machine)) setReplace(apply);
         else apply();
+      },
+      ({ code, message }) => {
+        if (!pull || !repository || code !== "no_remote") return false;
+        const name = repository.owner + "/" + repository.name;
+        setProblem(message.includes(name) ? message : name + ": " + message);
+        return true;
       },
     );
   }

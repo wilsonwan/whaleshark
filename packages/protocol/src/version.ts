@@ -1,5 +1,6 @@
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
+import { webhooksFeature } from "./webhooks.ts";
 import { computerUseFeature } from "./computer-use.ts";
 import { mediaFeature } from "./media.ts";
 import { otherComputersFeature } from "./computers.ts";
@@ -16,6 +17,7 @@ import { browserPreviewFeature } from "./browser-preview.ts";
 import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubReachFeature } from "./hub.ts";
+import { mcpEditsFeature } from "./mcp.ts";
 import { missionEditsFeature, missionsFeature } from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
@@ -30,6 +32,7 @@ import { proofsFeature } from "./proofs.ts";
 import { deviceInputFeature } from "./device-input.ts";
 import { deviceToolsFeature } from "./device-tools.ts";
 import {
+  desktopControlFeature,
   agentDesktopsFeature,
   deviceMakeFeature,
   devicePairFeature,
@@ -48,8 +51,10 @@ import { projectPlacesFeature, projectRelocationFeature } from "./project-places
 import { sharedProjectsFeature, folderPinsFeature } from "./shared-projects.ts";
 import {
   deleteSessionFeature,
+  privateFilesFeature,
   keepRunsFeature,
   startAnewFeature,
+  checkedSessionActionsFeature,
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
@@ -69,6 +74,7 @@ export const cancelUploadFeature = "cancel-upload";
 export const forgeSinceLookFeature = "forge-since-look";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
+export const forgeStartRemoteFeature = "forge-start-remote";
 export const forgeComparisonFeature = "forge-comparison";
 export const forgeConfirmationFeature = "forge-confirmation";
 export const forgeRevertFeature = "github-revert";
@@ -79,6 +85,7 @@ export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
 export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
+export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
 export const gitSwitchFeature = "git-switch";
@@ -124,6 +131,7 @@ export const supportedFeatures: readonly string[] = [
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
+  forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,
@@ -143,6 +151,7 @@ export const supportedFeatures: readonly string[] = [
   gitStatusPagesFeature,
   putOnGitHubFeature,
   gitPushExpectedFeature,
+  gitPushCheckoutFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
@@ -157,6 +166,7 @@ export const supportedFeatures: readonly string[] = [
   guestsFeature,
   guestNoticesFeature,
   guestLoansFeature,
+  webhooksFeature,
   changeNoticesFeature,
   conversationSearchFeature,
   sessionSearchFeature,
@@ -173,6 +183,8 @@ export const supportedFeatures: readonly string[] = [
   heldMessagesFeature,
   queuedFileReuseFeature,
   queueActionsFeature,
+  agentDesktopsFeature,
+  desktopControlFeature,
   devicesFeature,
   deviceInputFeature,
   deviceUseFeature,
@@ -205,13 +217,16 @@ export const supportedFeatures: readonly string[] = [
   guardedEditsFeature,
   quotePlacesFeature,
   keepRunsFeature,
+  checkedSessionActionsFeature,
   manualWakeFeature,
   suggestNameFeature,
   deleteSessionFeature,
+  privateFilesFeature,
   sessionMoveFeature,
   moveHistoryFeature,
   missionsFeature,
   missionEditsFeature,
+  mcpEditsFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,
@@ -249,6 +264,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.pair` takes `door`.
  * `pull-chains`: pull request details can include the chain of branches.
  * `forge-since-look`: it gives file blob IDs and compares a file with an earlier pull request head.
+ * `forge-start-remote`: a pull request start can ask for the fetch remote of its repository.
  * `forge-comparison`: it checks the repository, head and base when reading changed files and diffs.
  * `forge-confirmation`: it checks the confirmed base before merging and attempt before cancelling.
  * `github-revert`: it opens a pull request that reverts a merged one with `forge.revertPullRequest`.
@@ -261,6 +277,7 @@ export const androidAppName = "whaleshark-android";
  * `phones.letIn`. `git-folders`: it finds repositories with `folders.repositories`.
  * `git-status-pages`: it can read the rest of a long Git status.
  * `git-init`: it can start Git in a working folder.
+ * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
  * `git-create-branch`: it creates and switches to an exact local name with `git.createBranch`.
@@ -301,6 +318,7 @@ export const androidAppName = "whaleshark-android";
  * notification that names neither a session nor an automation.
  * `guest-loans`: it lends its sessions to its hub with `guests.lend`, and as the hub it lets guests
  * watch what other computers lend.
+ * `webhooks`: the hub receives signed deliveries with the `webhooks.*` methods.
  * `guests-outside`: it lets guests in from outside of its computer once a person chose that with
  * `guests.outside`.
  * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
@@ -317,6 +335,7 @@ export const androidAppName = "whaleshark-android";
  * `terminal-read`: it gives the lines of a terminal as text with `terminals.read`.
  * `devices`: it lists emulators and shows their screens with the `devices.*` methods.
  * `agent-desktops`: a Linux server includes session desktops for clients that also announce it.
+ * `desktop-control`: it holds a desktop for a viewer and shares its text clipboard.
  * `device-input`: it takes touches, keys and text for a device that it shows.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
@@ -349,10 +368,12 @@ export const androidAppName = "whaleshark-android";
  * `start-anew`: `sessions.switchAgent` takes `giveSummary` to start the same agent anew.
  * `session-move-history`: it can compare Git histories for a manually selected project.
  * `session-move`: it can send and receive sessions over a computer link.
+ * `delete-session-files`: apps can check the size of a private folder and ask to delete its files.
  * `delete-session`: `sessions.delete` removes one archived session for good.
  * `keep-runs`: `sessions.keep` puts a session that a run started among the sessions of the person.
  * `missions`: it keeps streams of work with a coordinator, with the `missions.*` methods and the
  * directory entity `mission`. A client that announces it shows their sessions inside them.
+ * `mcp-edits`: `mcp.update` checks the original fields in `ifUnchanged` before saving.
  * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
@@ -360,6 +381,7 @@ export const androidAppName = "whaleshark-android";
  */
 export const serverFeatures: readonly string[] = [
   agentDesktopsFeature,
+  desktopControlFeature,
   "dictation",
   "portForwardStreams",
   portForwardFamilyFeature,
@@ -387,6 +409,7 @@ export const serverFeatures: readonly string[] = [
   phoneDoorFeature,
   forgeSignInFeature,
   forgeToolFeature,
+  forgeStartRemoteFeature,
   forgeComparisonFeature,
   forgeConfirmationFeature,
   forgeRevertFeature,
@@ -406,6 +429,7 @@ export const serverFeatures: readonly string[] = [
   gitStatusPagesFeature,
   putOnGitHubFeature,
   gitPushExpectedFeature,
+  gitPushCheckoutFeature,
   "review-requests",
   "pull-chains",
   gitHubRepositoriesFeature,
@@ -433,6 +457,7 @@ export const serverFeatures: readonly string[] = [
   guestsFeature,
   guestNoticesFeature,
   guestLoansFeature,
+  webhooksFeature,
   guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
@@ -473,13 +498,16 @@ export const serverFeatures: readonly string[] = [
   guardedEditsFeature,
   quotePlacesFeature,
   keepRunsFeature,
+  checkedSessionActionsFeature,
   manualWakeFeature,
   suggestNameFeature,
   sessionMoveFeature,
   moveHistoryFeature,
   deleteSessionFeature,
+  privateFilesFeature,
   missionsFeature,
   missionEditsFeature,
+  mcpEditsFeature,
   startAnewFeature,
   computerUseFeature,
   agentUpdatesFeature,

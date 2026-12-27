@@ -46,7 +46,7 @@ export function SideChatView({ session }: { session: Session }) {
   const { chat, failure, replaced, online } = side;
   const { id, project } = session;
   const draft = useMemo(() => sideChatDraft(source, { id, project }), [source, id, project]);
-  const { text, excerpts } = useSyncExternalStore(draft.subscribe, draft.read);
+  const { text, excerpts, question } = useSyncExternalStore(draft.subscribe, draft.read);
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -66,7 +66,8 @@ export function SideChatView({ session }: { session: Session }) {
   const written = text.trim() !== "" || excerpts.length > 0;
   const open = chat && !chat.deleted ? chat : undefined;
 
-  const canSend = open && !side.stale && !open.working && online && (written || recording);
+  const canSend =
+    !question && open && !side.stale && !open.working && online && (written || recording);
 
   async function deliver() {
     const { text, excerpts } = draft.read();
@@ -74,10 +75,14 @@ export function SideChatView({ session }: { session: Session }) {
     if (!message) return;
     if (Array.from(message).length > maxMessageLength)
       return side.refuse("This is too long for one message. Make it shorter.");
-    draft.update({ text: "", excerpts: [] });
-    if (await side.ask(message, quoteLinks(excerpts))) return;
+    if (draft.read().question) return;
+    draft.update({ text: "", excerpts: [], question: { text, excerpts } });
+    if (draft.savingFailed) side.refuse("Could not save the question on this device.");
+    else if (await side.ask(message, quoteLinks(excerpts)))
+      return draft.update({ question: undefined });
     const since = draft.read();
     draft.update({
+      question: undefined,
       text: [text, since.text].filter(Boolean).join("\n"),
       excerpts: joinExcerpts(excerpts, since.excerpts),
     });
@@ -113,37 +118,39 @@ export function SideChatView({ session }: { session: Session }) {
           </Menu>
         </div>
       )}
-      {open ? (
+      {chat ? (
         <SideConversation
-          key={open.id}
-          chat={open.id}
-          working={open.working}
+          key={chat.id}
+          chat={chat.id}
+          working={chat.working}
           session={session}
           ask={addExcerpt}
         >
-          {open.empty && (
+          {chat.deleted ? (
             <Quiet>
-              <p>{purpose}</p>
-              {open.costsMore && !open.working && (
-                <p className="text-small">
-                  The first answer reads this long conversation again, so it costs more.
-                </p>
-              )}
+              <p role="status">Side chat deleted</p>
+              <div className="flex gap-1.5">
+                <Button disabled={!online} onClick={() => void side.restore(chat.id)}>
+                  Undo
+                </Button>
+                <Button disabled={!online} onClick={() => void side.open()}>
+                  New side chat
+                </Button>
+              </div>
             </Quiet>
+          ) : (
+            chat.empty && (
+              <Quiet>
+                <p>{purpose}</p>
+                {chat.costsMore && !chat.working && (
+                  <p className="text-small">
+                    The first answer reads this long conversation again, so it costs more.
+                  </p>
+                )}
+              </Quiet>
+            )
           )}
         </SideConversation>
-      ) : chat ? (
-        <Quiet>
-          <p role="status">Side chat deleted</p>
-          <div className="flex gap-1.5">
-            <Button disabled={!online} onClick={() => void side.restore(chat.id)}>
-              Undo
-            </Button>
-            <Button disabled={!online} onClick={() => void side.open()}>
-              New side chat
-            </Button>
-          </div>
-        </Quiet>
       ) : (
         <Quiet>
           <p>{purpose}</p>

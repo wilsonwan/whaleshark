@@ -178,7 +178,8 @@ export function useSuggestions(
   const active = rows[index] === undefined ? 0 : index;
   const selected = rows.length ? `${id}-${active}` : undefined;
   useLayoutEffect(() => {
-    if (selected) document.getElementById(selected)?.scrollIntoView?.({ block: "nearest" });
+    const nearest = { block: "nearest", container: "nearest" } as const;
+    if (selected) document.getElementById(selected)?.scrollIntoView?.(nearest);
   }, [selected]);
   useLayoutEffect(() => {
     const position = afterPick.current;
@@ -255,7 +256,7 @@ export function useSuggestions(
         role="listbox"
         id={id}
         aria-label={slash ? "Skills" : "Files"}
-        className="-mx-1.5 max-h-72 overflow-y-auto border-b border-line px-1.5 pb-1.5 text-ui"
+        className="-mx-1.5 min-h-9 max-h-72 overflow-y-auto border-b border-line px-1.5 pb-1.5 text-ui"
         onMouseDown={(event) => event.preventDefault()}
       >
         {message && (

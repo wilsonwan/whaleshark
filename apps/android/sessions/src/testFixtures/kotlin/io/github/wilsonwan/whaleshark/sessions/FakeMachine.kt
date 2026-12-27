@@ -322,7 +322,13 @@ class FakeMachine(
         capabilities("sideChat")
     }
 
-    private suspend fun tell(chat: JsonObject) = emit(Event("sideChats.changed", chat))
+    private suspend fun tell(chat: JsonObject) {
+        if (chat.string("id") in subscriptions) emit(Event("sideChats.changed", chat))
+    }
+
+    suspend fun deleteAside(chat: String) = tell(sideChats.mark(chat, "deleted", true))
+
+    suspend fun restoreAside(chat: String) = tell(sideChats.restore(chat))
 
     suspend fun replaceAside(session: String, text: String) {
         val before = checkNotNull(sideChats.of(session)).string("id")
@@ -351,7 +357,7 @@ class FakeMachine(
         val id = params.string("chat")
         when (call.method) {
             "sideChats.restore" -> return chat(sideChats.restore(id).also { tell(it) })
-            "sideChats.delete" -> tell(sideChats.mark(id, "deleted", true))
+            "sideChats.delete" -> deleteAside(id)
             "sideChats.stop" -> tell(sideChats.mark(id, "working", false))
             "sideChats.send" -> {
                 append(id, "user") {
@@ -480,11 +486,24 @@ class FakeMachine(
         }
     }
 
+    suspend fun quickReply(session: String, message: String, text: String, complete: Boolean) =
+        emit(
+            Event(
+                "quickReplies.changed",
+                buildJsonObject {
+                    put("session", session)
+                    put("message", message)
+                    put("text", text)
+                    put("complete", complete)
+                },
+            )
+        )
+
     suspend fun takeSteer(id: String, entry: String) {
         val rows = queues.getValue(id)
         val steer = rows.single { it.string("id") == entry && it.string("kind") == "steer" }
         setQueue(id, rows - steer)
-        append(id, "user") {
+        append(id, "user", entry) {
             put("text", steer.string("text"))
             steer["attachments"]?.let { put("attachments", it) }
         }
@@ -582,6 +601,7 @@ class FakeMachine(
     fun drop() = disconnect(MachineState.Idle)
 
     fun disconnect(state: MachineState) {
+        devices.attached.clear()
         mutableState.value = state
         peer?.streamClosed()
         peer = null
@@ -1025,8 +1045,9 @@ class FakeMachine(
         if (id != null && call.method == "timeline.subscribe") {
             val chat = sideChats[id]
             if (chat != null) {
+                val result = subscription(id, params["cursor"]?.jsonObject)
                 if (chat["empty"] == JsonPrimitive(false)) tell(chat)
-                return ok(subscription(id, params["cursor"]?.jsonObject))
+                return ok(result)
             }
         }
         if (call.method.startsWith("forge.") || call.method.startsWith("pullRequests."))
@@ -1534,7 +1555,12 @@ class FakeMachine(
                 return ok()
             }
         }
-        if (id == null || EntityKey("session", id) !in entries) return refused("not_found")
+        if (
+            id == null ||
+                EntityKey("session", id) !in entries &&
+                    !(call.method == "timeline.fetch" && sideChats[id] != null)
+        )
+            return refused("not_found")
         when (call.method) {
             "sessions.goBack",
             "sessions.undoGoBack" ->
@@ -1545,10 +1571,28 @@ class FakeMachine(
                 change(source.updated { put("id", copy) })
                 return ok(buildJsonObject { put("session", copy) })
             }
+            "sessions.privateFiles" ->
+                return ok(
+                    buildJsonObject {
+                        put(
+                            "folder",
+                            buildJsonObject {
+                                put("path", "/private/work")
+                                put("bytes", 123)
+                                put("shared", false)
+                            },
+                        )
+                    }
+                )
             "sessions.delete" -> {
                 entries.remove(EntityKey("session", id))
                 countArchives(id)
-                return ok()
+                return ok(
+                    buildJsonObject {
+                        if ("delete-session-files" in features && "deleteFiles" !in params)
+                            put("keptPath", "/private/work")
+                    }
+                )
             }
             "sessions.archive" -> {
                 val value = params.getValue("archived").jsonPrimitive.boolean

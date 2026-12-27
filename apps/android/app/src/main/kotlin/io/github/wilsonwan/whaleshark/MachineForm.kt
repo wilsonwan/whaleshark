@@ -8,11 +8,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.HostKey
@@ -72,21 +71,28 @@ private fun PortField(
 ) = Field("Port", "port$index", endpoint.port, error) { edit(endpoint.copy(port = it)) }
 
 @Composable
-private fun Heading(text: String) =
-    Text(
-        text,
-        Modifier.padding(top = 12.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-    )
+internal fun AddConnection(back: (() -> Unit)?, open: (String) -> Unit) {
+    Page("Add a connection", back) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+            Arrangement.spacedBy(12.dp),
+            Alignment.CenterHorizontally,
+        ) {
+            MainAction("Scan a code", "start-scan", LineIcons.scanLine) { open("scan") }
+            QuietAction("Connect manually", "start-add") { open("add") }
+            PhoneGuideLink()
+        }
+    }
+}
 
 @Composable
-private fun CodeEntry(first: Boolean, start: Boolean, text: String, paste: (String) -> Unit) {
+private fun CodeEntry(start: Boolean, text: String, paste: (String) -> Unit) {
     Text(
         "The code is in Whaleshark on your computer: Settings, then Connections, then Add a phone.",
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodyMedium,
     )
-    Scanner(start, if (first) Look.FILLED else Look.TONAL, paste)
+    Scanner(start, onCode = paste)
     OutlinedTextField(
         text,
         paste,
@@ -186,7 +192,7 @@ internal fun MachineForm(
             )
         }
     var text by rememberSaveable { mutableStateOf("") }
-    if (adding) LaunchedEffect(form, text) { if (text.isEmpty()) shell.typed[typedFor] = form }
+    if (adding && !scan) LaunchedEffect(form) { shell.typed[typedFor] = form }
     var rejected by rememberSaveable { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -201,10 +207,9 @@ internal fun MachineForm(
             }
     }
     var scanning by rememberSaveable { mutableStateOf(scan) }
-    val codeFirst = rememberSaveable { scan }
     val request by shell.lettingIn.request.collectAsState()
     val asking = request
-    if (adding && asking != null) {
+    if (scan && asking != null) {
         LetInPage(asking, shell.lettingIn::proceed, shell.lettingIn::stop) {
             scanning = true
             shell.lettingIn.stop()
@@ -273,7 +278,14 @@ internal fun MachineForm(
         known.orEmpty().keys.filter { key ->
             form.endpoints.none { it.validHost && it.validPort && it.address().same(key) }
         }
-    Page(if (adding) "Add a connection" else "Connection settings", back) {
+    val title =
+        when {
+            !adding -> "Connection settings"
+            scan -> "Scan a code"
+            listed != null -> "Add a connection"
+            else -> "Connect manually"
+        }
+    Page(title, back) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -294,25 +306,21 @@ internal fun MachineForm(
                     "The address of ${listed.name} comes from your list. Next, the app asks whether it is the right computer. \"How to check\" there shows the fingerprint to compare with the one on ${listed.name} itself."
                 )
             }
-            val codeEntry: @Composable () -> Unit = {
-                CodeEntry(codeFirst, scanning, text, ::paste)
+            if (scan) {
+                CodeEntry(scanning, text, ::paste)
                 rejected?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 parsed?.exceptionOrNull()?.message?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
                 if (text.isNotEmpty() || rejected != null)
-                    Action("Enter by hand", "manual") { paste("") }
+                    Action("Clear code", "clear-code") { paste("") }
                 if (duplicate != null) {
                     Text(
                         "This connection is already saved as ${all.first { it.entry == duplicate }.name}."
                     )
                     Action("Open connection", "open-saved") { open(duplicate) }
                 }
-            }
-            val codeOnTop = codeFirst || code != null
-            if (adding && codeOnTop) {
-                codeEntry()
-                if (code == null) Heading("Or type its address")
+                if (code == null) return@Column
             }
             if (code != null) {
                 for ((address, pin) in code.pins) Text("$address\n${pin.type} ${pin.fingerprint}")
@@ -402,20 +410,12 @@ internal fun MachineForm(
             if (adding) {
                 val addresses =
                     form.endpoints.filter { it.validHost && it.validPort }.map(Endpoint::address)
-                val next =
-                    listOfNotNull(
-                        LAN_ASKED.takeIf { shell.needsPermission(addresses) },
-                        "Next, you type your password for the computer.".takeIf { code == null },
+                if (shell.needsPermission(addresses))
+                    Text(
+                        LAN_ASKED,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
                     )
-                for (line in next) Text(
-                    line,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (!codeOnTop && listed == null) {
-                    Heading("Or use a code")
-                    codeEntry()
-                }
             }
             if (old != null)
                 Action("Remove connection", "remove", enabled = !busy, look = Look.DANGER) {

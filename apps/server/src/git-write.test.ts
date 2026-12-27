@@ -131,16 +131,16 @@ function open(folder = repo, options: SceneOptions = {}) {
       },
     },
   });
+  const reader = new GitReader({ runGit, clock, targets, log: () => {} });
   const writer = new GitWriter({
     dataDir: root,
     runGit,
     clock,
     targets,
-    slots: new GitWriteSlots(),
+    slots: new GitWriteSlots((dir) => reader.clearStatus(dir)),
     log: (line) => logs.push(line),
     branchNaming: () => ({ branchPrefix: "me/", branchNaming: "prefix" }),
   });
-  const reader = new GitReader({ runGit, clock, targets, log: () => {} });
   const projectFor = (path: string): Target => {
     const id = projectId(path);
     paths.set(id, path);
@@ -176,6 +176,7 @@ function open(folder = repo, options: SceneOptions = {}) {
   };
   return {
     writer,
+    reader,
     logs,
     target,
     projectFor,
@@ -288,6 +289,16 @@ function conflict(dir: string): void {
 }
 
 describe("git.stage", () => {
+  test("staging invalidates the next status page", async () => {
+    for (let i = 0; i <= 1000; i++) write(repo, String(i).padStart(4, "0"), "x");
+    const scene = open();
+    const first = await scene.status();
+    expect(first.next).toEqual({ group: 3, path: "0999" });
+    await scene.stage({ paths: ["1000"] });
+    const next = await scene.reader.status({ target: scene.target, after: first.next });
+    expect(next.repository?.entries).toEqual([]);
+  });
+
   test("stages three files with a space, a newline and a leading dash in their names", async () => {
     const names = ["with space.txt", "new\nline.txt", "-dash.txt"];
     for (const name of names) write(repo, name, "x\n");
@@ -746,6 +757,15 @@ describe("git.fetch", () => {
 });
 
 describe("git.pull", () => {
+  test("pull protects ignored files even when the upstream name differs", async () => {
+    const { remote, work } = remoteWithClone();
+    git(env, work, "branch", "-m", "topic");
+    write(work, ".git/info/exclude", "local.txt\n");
+    write(work, "local.txt", "mine");
+    commitInOtherClone(remote, "local.txt");
+    await expect(open(work).pull()).rejects.toThrow();
+    expect(readFileSync(join(work, "local.txt"), "utf8")).toBe("mine");
+  });
   test("a diverged branch gives diverged and stays where it was, whatever pull, merge and rebase settings say", async () => {
     const { remote, work } = remoteWithClone();
     commitInOtherClone(remote);
@@ -792,6 +812,40 @@ describe("git.pull", () => {
 });
 
 describe("git.push", () => {
+  test("ordinary push sends the checked commit even if the branch advances during push", async () => {
+    const { remote, work } = remoteWithClone();
+    write(work, "first", "first");
+    commitAll(env, work);
+    const checkout = { root: work, branch: "main", head: head(work) };
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in *" push --porcelain "*) "$real" commit -q --allow-empty -m later;; esac`,
+    );
+    const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) } });
+    await scene.call("git.push", { checkout });
+    expect(head(work)).not.toBe(checkout.head);
+    expect(head(remote)).toBe(checkout.head);
+  });
+
+  test("ordinary push checks the displayed checkout without a saved commit destination", async () => {
+    const { remote, work } = remoteWithClone();
+    const scene = open(work);
+    const checkout = { root: work, branch: "main", head: head(work) };
+    git(env, work, "checkout", "-qb", "topic");
+    await expect(scene.call("git.push", { checkout })).rejects.toMatchObject({
+      code: errorCode.gitFailed,
+    });
+    expect(git(env, remote, "branch", "--list", "topic")).toBe("");
+    checkout.branch = "topic";
+    for (const change of [{ root: repo }, { head: "a".repeat(40) }])
+      await expect(
+        scene.call("git.push", { checkout: { ...checkout, ...change } }),
+      ).rejects.toMatchObject({ code: errorCode.gitFailed });
+    expect((await scene.call("git.push", { checkout })).branch).toBe("topic");
+  });
+
   test("pushes a branch whose upstream has another name to its own name, never to the upstream", async () => {
     const { remote, work } = remoteWithClone();
     const main = git(env, remote, "rev-parse", "refs/heads/main");
@@ -1225,7 +1279,7 @@ describe("stopping a transfer", () => {
       bin,
       env,
       `case " $* " in
-      *" pull "*) echo changed > a.txt
+      *" merge "*) echo changed > a.txt
         ${held.body};;
       *" status "*) if [ -f '${held.started}' ]; then
         "$real" "$@"
@@ -1254,7 +1308,7 @@ describe("stopping a transfer", () => {
       writeGitWrapper(
         bin,
         env,
-        `case " $* " in *" ${command} "*)
+        `case " $* " in *" ${command === "pull" ? "merge" : command} "*)
       echo changed > a.txt
       sleep 60 &
       echo $! > '${child}'
@@ -1347,7 +1401,7 @@ describe("the time limits", () => {
       [
         "git.pull",
         {},
-        "pull",
+        "merge",
         120_000,
         "The pull did not finish within 2 minutes and was stopped. Check the status before you try again.",
       ],

@@ -18,7 +18,9 @@ import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.setup.Status as ServerStatus
 
 internal fun MachineState?.needsServerCard() =
-    this is MachineState.NotInstalled || this is MachineState.Incompatible
+    this is MachineState.NotInstalled ||
+        this is MachineState.Incompatible ||
+        this is MachineState.NotRunning
 
 @Composable
 internal fun ServerScreen(machine: Machine, dialogs: ServerDialogs, back: (() -> Unit)?) {
@@ -40,12 +42,13 @@ internal fun ServerRow(
 ) {
     val view = panel.view()
     val name = machine.name
-    if (state.needsServerCard() && !view.installing && machine.updateStage() == UpdateStage.None)
+    val show = state.needsServerCard() || view.repair
+    if (show && !view.installing && machine.updateStage() == UpdateStage.None)
         ServerFacts(name, view, compact = true)
     ServerReport(name, view, compact = true)
     if (view.installing)
         CancelInstall(panel, view, "Cancel the install on $name", "-${machine.entry.id}")
-    else if (state.needsServerCard()) OfferButton(machine, panel, view, dialogs, row = true)
+    else if (show) OfferButton(machine, panel, view, dialogs, row = true)
 }
 
 @Composable
@@ -54,7 +57,10 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
     val name = machine.name
     val offer = view.offer
     Column(Modifier.fillMaxWidth().testTag("server-card").padding(vertical = 8.dp)) {
-        Text("Server", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (view.repair) "Server repair" else "Server",
+            style = MaterialTheme.typography.titleMedium,
+        )
         if (view.installing) {
             KeepAwake()
             InstallSteps(view.progress.step)
@@ -67,6 +73,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
         UpdateSection(machine, look = Look.FILLED)
         OfferButton(machine, panel, view, dialogs)
         if (offer?.install == true && !view.busy) InstallDetails(view)
+        if (view.repair && !view.asksSignIn && !view.installFailed) return@Column
         Action(
             if (view.asksSignIn) "Sign in" else "Check again",
             "server-check",
@@ -75,6 +82,7 @@ internal fun ServerCard(machine: Machine, panel: ServerPanel, dialogs: ServerDia
             panel.sendIfCurrent(ServerCommand.CHECK, view)
         }
         val facts = offer?.facts ?: return@Column
+        if (view.repair || facts.incomplete) return@Column
         facts.previous?.let { previous ->
             Action(
                 "Roll back to ${previous.text}…",
@@ -113,6 +121,7 @@ private fun ServerFacts(name: String, view: ServerView, compact: Boolean) {
         null -> Unit
         else -> offer.message?.let { Text(it) }
     }
+    if (view.repair || facts.incomplete) return
     facts.current?.let { Text("Installed server ${it.text}") }
     if (!compact && facts.versions.isNotEmpty())
         Text("Kept versions: " + facts.versions.joinToString { it.text })
@@ -135,6 +144,7 @@ private fun OfferButton(
     val text =
         when {
             offer.install && view.installFailed -> "Try again"
+            view.repair -> "Repair server"
             offer.install -> "Install the server"
             missing && offer.facts.current == null -> "Install the server"
             else -> return
@@ -144,7 +154,7 @@ private fun OfferButton(
         label,
         if (row) "server-offer-${machine.entry.id}" else "server-offer",
         enabled = !missing,
-        look = if (!row && state.needsServerCard()) Look.FILLED else Look.OUTLINED,
+        look = if (!row && (state.needsServerCard() || view.repair)) Look.FILLED else Look.OUTLINED,
     ) {
         dialogs.confirm(panel, view)
     }
@@ -194,7 +204,7 @@ internal fun InstallNotice(
     ) {
         if (!view.installing)
             Text(
-                "Whaleshark is not on $name yet",
+                if (view.repair) "Repair the server on $name" else "Whaleshark is not on $name yet",
                 style = MaterialTheme.typography.titleSmall,
             )
         if (view.installing || stopped == null)
@@ -267,7 +277,7 @@ internal fun ServerReport(
                 }
         )
     when (val result = progress.result) {
-        is Outcome.Installed -> Text("Whaleshark is on $name. Connecting…")
+        is Outcome.Installed -> if (!view.repair) Text("Whaleshark is on $name. Connecting…")
         is Outcome.UnexpectedRollback ->
             Text(result.message, color = MaterialTheme.colorScheme.error)
         else -> Unit
@@ -275,7 +285,11 @@ internal fun ServerReport(
     for (change in progress.changedHostKeys) ConnectionStatus(MachineState.NeedsPerson(change))
     view.failure?.let { failure ->
         val why = view.whyNotInstalled(name)
-        if (progress.action == Operation.INSTALL && failure.isLog && why != null) {
+        if (
+            progress.action == Operation.INSTALL &&
+                (failure.isLog || view.repair && failure.reason == null) &&
+                why != null
+        ) {
             Text(
                 why,
                 Modifier.testTag("server-why"),

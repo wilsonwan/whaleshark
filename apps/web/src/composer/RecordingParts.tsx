@@ -44,8 +44,10 @@ export function PlayButton({ chip, onFailure }: { chip: Chip; onFailure: (text: 
   const source = useSource();
   const [playing, setPlaying] = useState(false);
   const player = useRef<{ audio: HTMLAudioElement; url: string }>(undefined);
+  const loading = useRef<Promise<Uint8Array | undefined>>(undefined);
   useEffect(
     () => () => {
+      loading.current = undefined;
       player.current?.audio.pause();
       if (player.current) URL.revokeObjectURL(player.current.url);
     },
@@ -64,7 +66,12 @@ export function PlayButton({ chip, onFailure }: { chip: Chip; onFailure: (text: 
       return;
     }
     if (!player.current) {
-      const bytes = await load();
+      if (loading.current) return;
+      const pending = load();
+      loading.current = pending;
+      const bytes = await pending;
+      if (loading.current !== pending) return;
+      loading.current = undefined;
       if (!bytes) return onFailure(unreadable);
       const url = URL.createObjectURL(new Blob([bytes.slice()], { type: "audio/wav" }));
       const audio = new Audio(url);

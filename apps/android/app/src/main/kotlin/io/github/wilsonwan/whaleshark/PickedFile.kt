@@ -10,13 +10,21 @@ import io.github.wilsonwan.whaleshark.connection.cutMessage
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import java.io.File
 import java.io.InputStream
+import kotlin.time.Duration.Companion.days
 
 class CaptureProvider : FileProvider()
 
-internal fun emptyFolder(cache: File, name: String): File =
+internal fun captureFolder(cache: File): File {
+    val cutoff = System.currentTimeMillis() - 1.days.inWholeMilliseconds
+    return emptyFolder(cache, "captures") {
+        it.name.startsWith("photo-") && it.lastModified() >= cutoff
+    }
+}
+
+internal fun emptyFolder(cache: File, name: String, keep: (File) -> Boolean = { false }): File =
     cache.resolve(name).apply {
         mkdirs()
-        listFiles()?.forEach { it.deleteRecursively() }
+        listFiles()?.filterNot(keep)?.forEach { it.deleteRecursively() }
     }
 
 internal fun pastedFile(text: String): PickedFile {

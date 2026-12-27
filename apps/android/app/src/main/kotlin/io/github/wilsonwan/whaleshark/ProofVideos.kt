@@ -34,6 +34,8 @@ internal class ProofVideos(private val folder: suspend () -> File) {
 
     private val videos = LinkedHashMap<List<String>, Kept>()
 
+    fun copies() = videos.values.associate { it.file to it.turn }
+
     /** Reads the video of [size] bytes, and goes on where an earlier call ended. */
     suspend fun read(
         machine: MachineSessions,
@@ -41,11 +43,11 @@ internal class ProofVideos(private val folder: suspend () -> File) {
         item: String,
         size: Long,
         progress: (VideoRead.Loading) -> Unit,
-    ): VideoRead {
-        val kept = keep(listOf(machine.machineId, session, item))
-        return kept.turn.withLock {
-            withContext(machine.worker) {
-                try {
+    ): VideoRead =
+        try {
+            val kept = keep(listOf(machine.machineId, session, item))
+            kept.turn.withLock {
+                withContext(machine.worker) {
                     val problem =
                         FileOutputStream(kept.file, true).use { output ->
                             machine.readParts(
@@ -68,19 +70,21 @@ internal class ProofVideos(private val folder: suspend () -> File) {
                             )
                         }
                     if (problem == null) VideoRead.Ready(kept.file) else VideoRead.Failed(problem)
-                } catch (_: IOException) {
-                    VideoRead.Failed("This phone could not store the video.")
                 }
             }
+        } catch (_: IOException) {
+            VideoRead.Failed("This phone could not store the video.")
         }
-    }
 
     private suspend fun keep(key: List<String>): Kept {
         val folder = folder()
         val kept =
             videos.remove(key)
                 ?: Kept(
-                    withContext(Dispatchers.IO) { File.createTempFile("video", ".mp4", folder) }
+                    withContext(Dispatchers.IO) {
+                        folder.mkdirs()
+                        File.createTempFile("video", ".mp4", folder)
+                    }
                 )
         videos[key] = kept
         while (videos.size > MOST_VIDEOS) videos.remove(videos.keys.first())?.file?.delete()

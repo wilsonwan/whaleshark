@@ -1,4 +1,4 @@
-import { showSession, type SessionSource, type SourceState } from "../sessions";
+import { showSession, splitId, type SessionSource, type SourceState } from "../sessions";
 import {
   currentView,
   getHistory,
@@ -19,6 +19,7 @@ const fieldsOf = {
   "coming-soon": ["feature"],
   session: ["id"],
   project: ["id"],
+  webhooks: ["machine"],
   schedules: ["machine"],
   missions: [],
   mission: ["machine", "id"],
@@ -53,7 +54,7 @@ function reachable(view: View, state: SourceState | undefined) {
     return state?.projects.some(({ id, sharedKey }) =>
       [id, `shared:${sharedKey}`].includes(view.id),
     );
-  if (view.kind === "schedules" || view.kind === "mission")
+  if (view.kind === "webhooks" || view.kind === "schedules" || view.kind === "mission")
     return state?.machines.some(({ id }) => id === view.machine);
   if (view.kind === "forge" && view.project)
     return state?.projects.some(({ id }) => id === view.project);
@@ -74,15 +75,26 @@ export function returnToOpenPlace(source: SessionSource): () => void {
     stop();
     savePlace();
   });
+  let requested = false;
   const open = () => {
-    if (!place || !reachable(place, source.getState())) return;
+    if (!place) return;
+    const state = source.getState();
+    if (!reachable(place, state)) {
+      if (place.kind === "session" && !requested) {
+        const machine = splitId(place.id)?.machine;
+        if (source.forMachine && !state?.machines.some((row) => row.id === machine && row.active))
+          return;
+        requested = true;
+        ends.push(source.showReference(place.id));
+      }
+      return;
+    }
     if (place.kind === "session") showSession(source, place.id);
     else showView(place);
   };
   if (place && place.kind !== "new") {
     const timer = setTimeout(stop, returnLimitMs);
     ends.push(() => clearTimeout(timer), source.subscribe(open));
-    if (place.kind === "session") ends.push(source.showReference(place.id));
     open();
   }
   return () => {

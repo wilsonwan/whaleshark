@@ -7,7 +7,7 @@ import { microphoneFailure } from "../dictation/record";
 import type { DictationSource } from "../dictation/source";
 import { sampleRateHz } from "../dictation/pcm";
 import { decodeWav, durationOf, encodeWav, levelsOf } from "../dictation/wav";
-import { type SessionSource, appFailures } from "../sessions";
+import { type SessionSource, newKey, appFailures } from "../sessions";
 import { attachmentLimit } from "./attachments";
 import type { SpeechTarget } from "../dictation/place";
 import { activeRecording, dictate, micBusy } from "./dictate";
@@ -41,6 +41,7 @@ async function upload(
 
 function attach(source: SessionSource, draft: Draft, samples: readonly Int16Array[]) {
   return uploadClip(source, draft, {
+    id: newKey(),
     durationMs: durationOf(samples),
     levels: levelsOf(samples, levelBars),
     wav: encodeWav(samples),
@@ -175,9 +176,10 @@ export function recordClip(
           else close(nothingRecorded);
           return;
         }
-        const kept = [...samples];
-        close();
-        if (count) void attach(sessions, draft, kept);
+        if (!count) return close();
+        phase = "uploading";
+        if (ours()) draft.update({ dictation: undefined });
+        void attach(sessions, draft, samples).finally(() => close());
       });
   }
 
@@ -305,7 +307,25 @@ export async function turnIntoText(
     microphone: replayMicrophone(samples, () => activeRecording(draft)?.recording.finish()),
     transcribed: () => {
       const current = currentChip();
-      if (current) draft.remove(current);
+      if (!current) return;
+      const { chips, insertion } = draft.read();
+      if (current.state === "uploading") current.controller.abort();
+      const removed: Chip =
+        current.state === "uploading"
+          ? {
+              state: "failed",
+              file: current.file,
+              clip: current.clip,
+              message: "Upload stopped. Try again.",
+            }
+          : current;
+      draft.update({
+        chips: chips.filter((item) => item !== current),
+        insertion: insertion && {
+          ...insertion,
+          recording: { chip: removed, index: chips.indexOf(current) },
+        },
+      });
     },
   });
 }

@@ -3,6 +3,7 @@ import { readOutcome } from "../desktop/server";
 import { createMockSource } from "../sessions/mock";
 import { ok, failed } from "../sessions";
 import { liveSource, result } from "../test/server";
+import { breakdown } from "./breakdown";
 import { blank, draft, validate } from "./prices";
 import {
   combine,
@@ -193,4 +194,13 @@ test("duplicate models and invalid decimal prices identify the affected fields",
         /10,000.*six decimal places/,
       );
     }
+});
+
+test("a session keeps each agent’s usage separate", () => {
+  const row = { ...figures, session: "s", title: "Same conversation" };
+  const rows = [
+    { ...row, agent: "codex", input: 300 },
+    { ...row, agent: "claudecode", input: 100 },
+  ];
+  expect(breakdown([{ ...report, sessions: 1, rows }], [])).toEqual(rows);
 });

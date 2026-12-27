@@ -90,6 +90,22 @@ object DeviceInputs {
      */
     fun arrive(): ByteArray = ByteBuffer.allocate(9).put(SCROLL).array()
 
+    fun pointer(buttons: Int, x: Float, y: Float): ByteArray =
+        ByteBuffer.allocate(6).put(8).put(buttons.toByte()).place(x).place(y).array()
+
+    fun keysym(symbol: Int, down: Boolean): ByteArray =
+        ByteBuffer.allocate(6)
+            .put(9)
+            .put(if (down) 1.toByte() else 0.toByte())
+            .putInt(symbol)
+            .array()
+
+    fun scroll(x: Float, y: Float, right: Float, down: Float): ByteArray =
+        ByteBuffer.allocate(9).put(SCROLL).place(x).place(y).wheel(right).wheel(down).array()
+
+    private fun ByteBuffer.wheel(steps: Float) =
+        putShort((steps.coerceIn(-16f, 16f) * 256).roundToInt().toShort())
+
     private fun ByteBuffer.place(share: Float) =
         putShort((share.coerceIn(0f, 1f) * PLACES).roundToInt().toShort())
 }

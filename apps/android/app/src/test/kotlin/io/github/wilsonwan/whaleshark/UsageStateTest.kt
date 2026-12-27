@@ -47,7 +47,8 @@ class UsageStateTest {
                         put("model", "m${offset + it}")
                     }
                 }
-            report(figures, listOf("codex" to List(7) { 1L to micros }), rows).changed {
+            val trend = if (offset == 0) listOf("codex" to List(7) { 1L to micros }) else null
+            report(figures, trend, rows).changed {
                 if (offset + 200 < pages * 200) put("next", offset + 200)
             }
         }
@@ -66,6 +67,44 @@ class UsageStateTest {
     private fun TestScope.ask(vararg sources: UsageSource, refresh: Boolean = false) {
         state.observe(sources.toList(), refresh)
         testScheduler.runCurrent()
+    }
+
+    @Test
+    fun aFirstReadingWithNoLimitsYetIsRetried() = runTest {
+        val (fake, source) = source("office")
+        val ready = fake.usage.limits
+        fake.usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    fake.usage.agentLimits("claudecode", null).changed {
+                        put("state", "waiting")
+                        put("limits", JsonNull)
+                        put("readAt", JsonNull)
+                        put("spendReset", true)
+                    }
+                )
+            }
+        }
+        state.choose(UsageMetric.LIMITS)
+        ask(source)
+        fun entry() =
+            (state.shown(listOf(source)).single().answer as UsageAnswer.Limits).entries.single()
+        assertNull(entry().limits)
+        fake.usage.limits = ready
+        kotlinx.coroutines.delay(2_000)
+        assertEquals("max", entry().limits?.plan)
+        assertFalse(state.loading)
+    }
+
+    @Test
+    fun laterPagesKeepTheGraphFromTheFirstPage() = runTest {
+        val (fake, source) = source("office")
+        fake.usage.costs(1, pages = 2)
+        ask(source)
+        val answer = state.shown(listOf(source)).single().answer as UsageAnswer.Report
+        assertEquals(400, answer.report.rows.size)
+        assertNull(answer.report.next)
+        assertEquals(List(7) { 1L }, answer.report.trend?.single()?.tokens?.map { it.toLong() })
     }
 
     @Test

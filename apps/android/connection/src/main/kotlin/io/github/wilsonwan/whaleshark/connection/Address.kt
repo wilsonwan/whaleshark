@@ -24,6 +24,8 @@ data class MachineEntry(
     val name: String,
     val user: String,
     val addresses: List<Address>,
+    /** When set, the saved addresses supply host keys only. Only these learned routes may run. */
+    val onlyLearned: Set<Address>? = null,
 ) {
     init {
         require(id.length in 1..MAX_ID_LENGTH) { "An id is 1 to $MAX_ID_LENGTH characters" }

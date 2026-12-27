@@ -43,33 +43,44 @@ class AwaySubagentTest : ConversationFixture() {
         vararg sessions: String,
         rowAt: (Int) -> JsonObject = { subagent(it) },
         count: Int = 1,
+        offlineFirst: Boolean = false,
     ): FakeMachine {
-        val lamp =
-            FakeMachine(
-                backgroundScope,
-                listOf(FakeMachine.project()) + sessions.map { FakeMachine.session(it) },
-            )
-        lamp.connect()
-        val machine =
-            Machine(
-                MachineEntry("l", "Lamp", "sam", listOf(Address("lamp.example", 22))),
-                "Lamp",
-                null,
-                MutableStateFlow(null),
-                MachineSessions(
-                    lamp,
-                    "Lamp",
+        suspend fun link(id: String): Pair<FakeMachine, Machine> {
+            val lamp =
+                FakeMachine(
                     backgroundScope,
+                    listOf(FakeMachine.project()) + sessions.map { FakeMachine.session(it) },
+                )
+            lamp.connect()
+            val machine =
+                Machine(
+                    MachineEntry(id, "Lamp", "sam", listOf(Address("lamp.example", 22))),
+                    "Lamp",
+                    null,
                     MutableStateFlow(null),
-                    StandardTestDispatcher(testScheduler),
-                    machineId = "l",
-                    clock = testScheduler.timeSource,
-                ),
-                null,
-                null,
-                MachineIcon.SERVER,
-                LAMP,
-            )
+                    MachineSessions(
+                        lamp,
+                        "Lamp",
+                        backgroundScope,
+                        MutableStateFlow(null),
+                        StandardTestDispatcher(testScheduler),
+                        machineId = id,
+                        clock = testScheduler.timeSource,
+                    ),
+                    null,
+                    null,
+                    MachineIcon.SERVER,
+                    LAMP,
+                )
+            return lamp to machine
+        }
+        val (lamp, machine) = link("l")
+        val servers =
+            if (offlineFirst) {
+                val (old, other) = link("old")
+                old.drop()
+                listOf(other, machine)
+            } else listOf(machine)
         val doors =
             ProjectDoors(
                 { _, _ -> },
@@ -78,7 +89,7 @@ class AwaySubagentTest : ConversationFixture() {
             )
         around = { content ->
             CompositionLocalProvider(
-                LocalServers provides listOf(machine),
+                LocalServers provides servers,
                 LocalProjectDoors provides doors,
             ) {
                 content()
@@ -179,6 +190,14 @@ class AwaySubagentTest : ConversationFixture() {
         press("subagent-i1")
         press("open-subagent")
         assertEquals(listOf("l/there"), opened)
+    }
+
+    @Test
+    fun aSecondConnectionCanStopTheSubagentWhenTheFirstIsAway() = runTest {
+        openBeside("there", offlineFirst = true)
+        compose.onNodeWithContentDescription("Menu").performClick()
+        press("menu-subagents")
+        tag("stop-i1").assertExists()
     }
 
     @Test

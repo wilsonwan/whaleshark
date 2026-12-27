@@ -3,9 +3,9 @@
 You started on your laptop and want to go on at your desk. You can take the conversation and your
 code with you, even the changes you have not committed.
 
-1. Connect the app to both computers. On the [Hub page](hub.md#let-your-computers-work-for-each-other),
-   let the laptop use other computers and let the one at your desk take work. The hub puts them in
-   touch. It cannot read the conversation or the code.
+1. Connect the app to both computers. In **Hub**, then [**Computers on the
+   hub**](hub.md#let-your-computers-work-for-each-other), let the laptop use other computers and let the
+   one at your desk take work. The hub puts them in touch. It cannot read the conversation or the code.
 2. Let the turn and any subagents finish. Answer any open question. In the session menu choose
    **Move to another computer…** and choose the computer.
 3. If the project is missing, add its folder there first. If there are several copies, choose one.

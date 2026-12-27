@@ -273,7 +273,7 @@ internal fun AutomationForm(
                 ::edit,
             )
             SwitchRow(
-                "On",
+                onOff(values.enabled),
                 "automation-form-on",
                 values.enabled,
                 "Does not run by itself".takeUnless { values.enabled },

@@ -77,6 +77,16 @@ class AutomationsScreenTest : ShellFixture() {
         tag("automation-${id(name)}").fetchSemanticsNode().positionInRoot.y
 
     @Test
+    fun unreadDetailsKeepTheReasonInTheList() = runTest {
+        open {
+            automations(schedules.add("morning"))
+            failNext("schedules.get", "busy_now", "The server is stopping.")
+        }
+        text("Could not load the details of this automation. The server is stopping.")
+            .assertExists()
+    }
+
+    @Test
     fun theListPutsTroubleFirstAndTheSwitchTurnsOneOff() = runTest {
         val fake = open { usual() }
         text("Needs attention").assertExists()

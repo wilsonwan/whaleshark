@@ -49,6 +49,7 @@ internal fun ConversationItem(
     failed: @Composable (ItemContent.TurnEnd) -> Unit = { FailedTurn(it) },
     speech: Speech? = null,
     lastAnswer: Boolean = false,
+    quickReply: QuickReply? = null,
     onParsed: () -> Unit = {},
 ) {
     val item = row.item
@@ -79,7 +80,11 @@ internal fun ConversationItem(
             .padding(vertical = if (item.content is ItemContent.Request) 0.dp else 8.dp)
     ) {
         when (val content = item.content) {
-            is ItemContent.User -> UserText(content, item.id, subagents.sessionTitle)
+            is ItemContent.User -> {
+                UserText(content, item.id, subagents.sessionTitle)
+                if (quickReply != null)
+                    Selectable(Modifier.align(Alignment.End)) { QuickReplyLine(quickReply) }
+            }
             is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Build -> BuildCard(content, item.time)
             is ItemContent.Proof -> ProofCard(content, item.id)
@@ -203,6 +208,20 @@ internal fun ItemContent.User.watchAuthor(): String? {
 
 private val longestMessage = 220.dp
 private const val WIDEST_MESSAGE = 0.86f
+
+@Composable
+internal fun QuickReplyLine(reply: QuickReply) {
+    Text(
+        remember(reply.text) {
+            if (reply.text.isEmpty()) AnnotatedString("Quick reply unavailable")
+            else revealHidden("Quick reply · " + reply.text)
+        },
+        Modifier.padding(top = 4.dp),
+        inlineContent = marks,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
 
 @Composable
 internal fun UserText(

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
 
+export const mcpEditsFeature = "mcp-edits";
 export const maxMcpServers = 50;
 export const maxMcpSwitches = 1000;
 export const maxMcpServerBytes = 64 * 1024;
@@ -171,7 +172,7 @@ export const mcpMethods = {
   "mcp.update": {
     params: mcpDefinitionSchema
       .partial()
-      .extend({ id })
+      .extend({ id, ifUnchanged: mcpDefinitionSchema.partial().optional() })
       .refine((p) => p.name !== undefined || p.enabled !== undefined || p.transport !== undefined),
     result: saved,
   },

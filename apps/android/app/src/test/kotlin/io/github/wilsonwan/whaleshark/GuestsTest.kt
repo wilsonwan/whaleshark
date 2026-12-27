@@ -17,7 +17,7 @@ import org.junit.Test
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-private const val SHELF = "11111111-1111-4111-8111-111111111111"
+internal const val SHELF_SERVER = "11111111-1111-4111-8111-111111111111"
 private const val FIRST = "AAAAAAAAAAAAAAAA"
 private const val SECOND = "BBBBBBBBBBBBBBBB"
 private const val PUBLIC_NAME = "whaleshark-guests.kite.ts.net"
@@ -71,31 +71,8 @@ class GuestsTest : ShellFixture() {
         vararg features: String = arrayOf(Hub.FEATURE, Guests.FEATURE, Guests.LOANS),
         hub: Boolean = true,
     ): FakeMachine {
-        val machine = buildJsonObject {
-            put("id", "server")
-            put("seq", 5)
-            put("kind", "machine")
-            putJsonObject("data") {
-                put("name", "shelf")
-                put("hostName", "shelf")
-                put("icon", "")
-                put("serverId", SHELF)
-            }
-        }
-        val fake =
-            FakeMachine(
-                backgroundScope,
-                listOf(FakeMachine.project(), FakeMachine.session("s1"), machine),
-            )
-        fake.features += features
+        val fake = shelfMachine(*features)
         val nothing = JsonObject(emptyMap())
-        fake.answers("hub.subscribe") {
-            buildJsonObject {
-                put("hub", SHELF)
-                putJsonArray("members") {}
-                putJsonArray("removed") {}
-            }
-        }
         fake.answers("guests.subscribe") { state() }
         for (method in listOf("switch", "outside", "lookAgain", "stop")) fake.answers(
             "guests.$method"
@@ -107,9 +84,9 @@ class GuestsTest : ShellFixture() {
         openList(fake)
         compose.waitUntil(10000) {
             testScheduler.runCurrent()
-            shell.machines.value?.single()?.serverId == SHELF
+            shell.machines.value?.single()?.serverId == SHELF_SERVER
         }
-        if (hub) compose.runOnIdle { app.hub.choice.choose(SHELF) }
+        if (hub) compose.runOnIdle { app.hub.choice.choose(SHELF_SERVER) }
         flush()
         return fake
     }
@@ -141,6 +118,9 @@ class GuestsTest : ShellFixture() {
         text("Opens on shelf only").assertExists()
         text("They cannot write, answer or open files.").assertExists()
         text(Guests.HIDING).assertExists()
+        press("share-guide")
+        awaitTag("guide-guests.md")
+        leaveGuide("guests.md")
         press("share-make")
         text("Give a name, so that you know later whose link it is.").assertExists()
         assertEquals(0, fake.sent("make").size)
@@ -225,12 +205,13 @@ class GuestsTest : ShellFixture() {
     }
 
     @Test
-    fun withoutAHubTheSheetLeadsToItsPage() = runTest {
+    fun theSheetOffersTheHubReportedByTheComputer() = runTest {
         open(hub = false)
         share()
         text("You have not chosen one yet.").assertExists()
         press("share-help")
-        tag("hub-choose-m").assertExists()
+        tag("hub-use").assertIsOff()
+        text("shelf · Reached").assertExists()
         tag("guests").assertDoesNotExist()
     }
 
@@ -241,7 +222,8 @@ class GuestsTest : ShellFixture() {
         tag("menu-Details").assertExists()
         tag("menu-share").assertDoesNotExist()
         dismissSheet()
-        openSettings("hub")
+        openSettings("hub-guests")
+        flush()
         tag("guests").assertDoesNotExist()
     }
 
@@ -290,10 +272,38 @@ class GuestsTest : ShellFixture() {
     }
 
     @Test
+    @Config(
+        qualifiers = "w412dp-h860dp-mdpi",
+        shadows = [org.robolectric.shadows.ShadowNativeHardwareRenderer::class],
+    )
+    fun tailscaleShowsTheHubAndFollowsSignInEvenWhenLinksAreOff() = runTest {
+        val fake = open()
+        openSettings("hub-tailscale")
+        flush()
+        text("Signed out on shelf").assertExists()
+        hubPicture("tailscale")
+        press("tailscale-sign-in")
+        tag("guests-first").assertExists()
+        press("guests-go-on")
+        assertEquals(JsonPrimitive("network"), fake.sent("outside").single()["to"])
+        on = false
+        outside = outside(signedIn = true)
+        tells(fake)
+        text("Signed in on shelf").assertExists()
+        tag("guests-sign-out").assertExists()
+        tag("tailscale-guests").assertExists()
+        outside = null
+        tells(fake)
+        text("Update the server on shelf for Tailscale").assertExists()
+        tag("guests-sign-out").assertDoesNotExist()
+    }
+
+    @Test
     fun theSettingsLeadThroughTheFirstChoice() = runTest {
         on = false
         val fake = open()
-        openSettings("hub")
+        openSettings("hub-guests")
+        flush()
         tag("guests-to-here").assertDoesNotExist()
         press("guests-on")
         assertEquals(JsonPrimitive(true), fake.sent("switch").single()["on"])
@@ -340,8 +350,12 @@ class GuestsTest : ShellFixture() {
         val fake = open()
         outside = outside("anyone", "stopped") { put("text", "The program does not answer.") }
         tells(fake)
-        openSettings("hub")
+        openSettings("hub-guests")
+        flush()
         tag("guests-sign-out").assertDoesNotExist()
+        press("guests-guide")
+        awaitTag("guide-guests.md")
+        leaveGuide("guests.md")
         press("guests-again")
         assertEquals(1, fake.sent("lookAgain").size)
         links = listOf(link("Maren"))
@@ -366,6 +380,8 @@ class GuestsTest : ShellFixture() {
             JsonPrimitive("network"),
             fake.sent("outside").single()["to"],
         )
+        press("guest-tailscale")
+        text("Signed in on shelf").assertExists()
         press("guests-sign-out")
         text("Every guest link ends now.").assertExists()
         press("cancel")
@@ -411,7 +427,6 @@ class GuestsTest : ShellFixture() {
         pressNotice(SECOND)
         tag("guests").assertExists()
         assertNull(app.hub.desk.asked)
-        assertFalse(app.hub.desk.seeksSettings)
     }
 
     @Test
@@ -422,4 +437,32 @@ class GuestsTest : ShellFixture() {
         tag("share-name").assertIsDisplayed()
         assertControls()
     }
+}
+
+internal fun TestScope.shelfMachine(vararg features: String): FakeMachine {
+    val machine = buildJsonObject {
+        put("id", "server")
+        put("seq", 5)
+        put("kind", "machine")
+        putJsonObject("data") {
+            put("name", "shelf")
+            put("hostName", "shelf")
+            put("icon", "")
+            put("serverId", SHELF_SERVER)
+        }
+    }
+    val fake =
+        FakeMachine(
+            backgroundScope,
+            listOf(FakeMachine.project(), FakeMachine.session("s1"), machine),
+        )
+    fake.features += features
+    fake.answers("hub.subscribe") {
+        buildJsonObject {
+            put("hub", SHELF_SERVER)
+            putJsonArray("members") {}
+            putJsonArray("removed") {}
+        }
+    }
+    return fake
 }

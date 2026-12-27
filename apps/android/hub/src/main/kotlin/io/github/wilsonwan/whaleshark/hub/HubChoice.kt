@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+private const val REPLACEMENT = "replacement"
 private const val HERE = "here"
 private const val REACH = "reach"
 private const val SET_ASIDE = "set-aside"
@@ -45,6 +46,9 @@ data class ChosenHub(
     /** Whether this phone keeps a connection to it. */
     val stay: Boolean = true,
     val reach: Reach = Reach(),
+    val replacement: Boolean = false,
+    val dismissed: String? = null,
+    val source: String? = null,
 ) {
     /** The hub that this phone uses. Another device's choice alone never makes it one. */
     val used
@@ -93,11 +97,13 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
     private fun look() {
         if (!loaded) return
         val computer = shared[Settings.hub]
+        val previous = state.value.computer ?: notes[HERE] ?: notes[SET_ASIDE]
+        if (previous != null && previous != computer) note(REPLACEMENT, computer)
+        if (notes[REPLACEMENT] != computer || notes[HERE] == computer) note(REPLACEMENT, null)
         if (notes[HERE] != computer) {
             note(HERE, null)
             note(CURSOR, null)
         }
-        if (notes[SET_ASIDE] != computer) note(SET_ASIDE, null)
         if (computer != null && earlier == computer) leave(null, emptyList())
         val leads = shared[Settings.hubReach]
         if (!leads || notes[REACH] != notes[HERE]) note(REACH, null)
@@ -108,6 +114,9 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
                 setAside = computer != null && notes[SET_ASIDE] == computer,
                 stay = notes[STAY] != OFF,
                 Reach(leads, notes[REACH] != null, shared[Settings.hubReachOut].toSet()),
+                replacement = notes[REPLACEMENT] != null,
+                dismissed = notes[SET_ASIDE]?.takeIf { computer == null },
+                source = shared.source(Settings.hub),
             )
     }
 
@@ -116,6 +125,7 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
      * the computers where the earlier one did for this phone.
      */
     fun choose(computer: String?) {
+        note(SET_ASIDE, if (computer == null) state.value.computer else null)
         val reach = state.value.reach
         val leads = computer != null && reach.used
         note(HERE, computer)
@@ -146,8 +156,14 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
         shared[Settings.hubReachOut] = if (out) others + computer else others
     }
 
-    fun setAside() {
-        note(SET_ASIDE, state.value.computer)
+    fun stopUsing() {
+        note(HERE, null)
+        note(REACH, null)
+        setAside()
+    }
+
+    fun setAside(computer: String? = state.value.computer) {
+        note(SET_ASIDE, computer)
         look()
     }
 
@@ -176,7 +192,7 @@ class HubChoice(private val storage: SettingsStorage, private val shared: Shared
         internal set(value) = keep(REMOVED, value)
 
     /** The hub that [left] is about. Null when an older version of the app wrote the list. */
-    internal val earlier: String?
+    val earlier: String?
         get() = notes[EARLIER]
 
     internal fun cleaned(computers: Set<String>) {

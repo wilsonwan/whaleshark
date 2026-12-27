@@ -147,6 +147,7 @@ internal data class AutomationDraft(
     /** Whether a key in the text was not kept. */
     val hidden: Boolean = false,
     val targetBefore: TargetDraft? = null,
+    val zoneChosen: Boolean? = null,
 ) {
     private fun beforeFolderChange(latest: Schedule): TargetDraft? {
         val folder = target?.project ?: return null
@@ -159,8 +160,18 @@ internal data class AutomationDraft(
         val current = latest.target.draft()
         val before = targetBefore ?: beforeFolderChange(latest)
         val merged = if (target == null || before == null) target else target.merge(before, current)
+        val daily = latest.time as? ScheduleTime.Daily
+        val kept =
+            if (daily != null && time?.kind == TimeKind.DAILY)
+                time.copy(
+                    zone = if (zoneChosen == false) daily.zone else time.zone,
+                    times = if (TimePart.CLOCK in byHand) time.times else daily.times,
+                    days = if (TimePart.WHEN in byHand) time.days else daily.days,
+                )
+            else time
         return copy(
             base = latest.fingerprint(),
+            time = kept,
             target = merged,
             targetBefore = current.takeIf { target != null },
         )
@@ -238,7 +249,7 @@ internal enum class AutomationField {
 
 internal data class AutomationProblem(val field: AutomationField, val message: String)
 
-private fun String.within(max: Int) = codePointCount(0, length) in 1..max
+internal fun String.within(max: Int) = codePointCount(0, length) in 1..max
 
 private fun String.scalar() = indices.none { i ->
     when {

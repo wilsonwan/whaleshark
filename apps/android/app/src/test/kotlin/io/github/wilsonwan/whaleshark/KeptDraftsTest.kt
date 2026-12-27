@@ -35,16 +35,128 @@ class KeptDraftsTest {
     private fun file(id: String) =
         Attachment(id, AttachmentKind.FILE, "$id.txt", 12, "text/plain", null)
 
-    private fun TestScope.owner(link: MachineLink, drafts: Drafts) =
+    private fun TestScope.owner(link: MachineLink, drafts: Drafts, name: String = "office") =
         MachineSessions(
                 link,
-                "office",
+                name,
                 backgroundScope,
                 MutableStateFlow(null),
                 StandardTestDispatcher(testScheduler),
                 drafts = drafts,
             )
             .also { testScheduler.runCurrent() }
+
+    @Test
+    fun switchingOfflineCannotReviveASavedIssueOnReconnect() = runTest {
+        val drafts = load()
+        val home = DraftKey("home", null)
+        drafts[home] = Draft("Fix #12")
+        drafts.belongsTo(home, Origin("q", StartedFrom(false, 12)))
+        assertTrue(drafts.saveCurrent(home))
+        val again = load()
+        val first = owner(FakeMachine(backgroundScope), again).newSession
+        first.edit("Other work")
+        val second = owner(FakeMachine(backgroundScope), again, "home").newSession
+        second.takeOver(first, "office", null)
+        assertTrue(again.saveCurrent(home))
+        assertNull(load().origin(home)?.from)
+    }
+
+    @Test
+    fun anImmediateSaveDuringAnExchangeKeepsBothMessages() = runTest {
+        val drafts = load()
+        val home = DraftKey("home", null)
+        val first = owner(FakeMachine(backgroundScope), drafts).newSession
+        val second = owner(FakeMachine(backgroundScope), drafts, "home").newSession
+        first.edit("office words")
+        second.edit("home words")
+        saveUntil(drafts) { kept().size == 2 }
+        second.exchangeText(first, "office")
+        drafts.giveBack(inNew, Draft("offline"))
+        assertTrue(drafts.saveCurrent(inNew))
+        val reopened = load()
+        assertEquals("home words\n\noffline", reopened[inNew].text)
+        assertEquals("office words", reopened[home].text)
+    }
+
+    @Test
+    fun undoAfterRestartTakesOnlyTheReturnedWordsAndFiles() = runBlocking {
+        val drafts = load()
+        val mine = file("mine")
+        val added = file("returned")
+        drafts[inSession] = Draft("prefix", attachments = listOf(mine))
+        drafts.giveBack(inSession, Draft("question", attachments = listOf(added)), undoable = true)
+        assertTrue(drafts.saveCurrent(inSession))
+        val again = load()
+        again[inSession] = again[inSession].edit("changed\n\nquestion", 100)
+        again.takeBack(inSession)
+        assertEquals("changed", again[inSession].text)
+        assertEquals(listOf(mine), again[inSession].attachments)
+    }
+
+    @Test
+    fun exchangedWordsLoseBothIssueLinksEvenWithoutAMatchingProject() = runTest {
+        val drafts = load()
+        val a = FakeMachine(backgroundScope, listOf(projectEntry("p", "First")))
+        val b = FakeMachine(backgroundScope, listOf(projectEntry("q", "Second")))
+        a.connect()
+        b.connect()
+        val first = owner(a, drafts).newSession
+        val second = owner(b, drafts, "home")
+        assertTrue(first.propose("p", "First words", StartedFrom(false, 11)))
+        b.bases["q"] = PlaceSheetTest.bases(byDefault = false)
+        val pull = StartedFrom(true, 12, PullSource("acme", "widget", "team", "topic", "release"))
+        assertTrue(second.newSession.propose("q", "Second words", pull))
+        testScheduler.runCurrent()
+        assertEquals(Base.Remote("team", "topic"), second.newSession.worktree.base)
+        second.newSession.takeOver(first, "office", null)
+        testScheduler.runCurrent()
+        assertNotEquals(Base.Remote("team", "topic"), second.newSession.worktree.base)
+        assertEquals("First words", second.newSession.draft.text)
+        assertEquals("Second words", first.draft.text)
+        saveUntil(drafts) { kept().size == 2 }
+        val reopened = load()
+        assertEquals(Origin("p"), reopened.origin(inNew))
+        assertEquals(Origin("q"), reopened.origin(DraftKey("home", null)))
+        val snapshot = b.directory.snapshot.value
+        val choices = second.newSession.choices(snapshot, snapshot.projectList(null))
+        assertTrue(second.newSession.start(checkNotNull(second.connection), choices))
+        testScheduler.runCurrent()
+        assertFalse("from" in b.params("sessions.start").single())
+    }
+
+    @Test
+    fun switchingToAnEmptyComputerKeepsTheSourceWhenSavingFails() = runTest {
+        interruptedSwitch("")
+    }
+
+    @Test
+    fun switchingBetweenTwoMessagesKeepsBothWhenTheSecondWriteFails() = runTest {
+        interruptedSwitch("home words")
+    }
+
+    private suspend fun TestScope.interruptedSwitch(other: String) {
+        val to = DraftKey("home", null)
+        val drafts = load()
+        val first = owner(FakeMachine(backgroundScope), drafts).newSession
+        val second = owner(FakeMachine(backgroundScope), drafts, "home").newSession
+        first.edit("office words")
+        second.edit(other)
+        assertTrue(drafts.saveCurrent(inNew))
+        val blocked = folder.resolve(draftFileName(to))
+        val before = phone.root.resolve("before")
+        if (other.isNotEmpty()) {
+            assertTrue(drafts.saveCurrent(to))
+            assertTrue(blocked.renameTo(before))
+        }
+        assertTrue(blocked.mkdir())
+        second.exchangeText(first, "office")
+        saveUntil(drafts) { drafts.background.failed }
+        assertTrue(blocked.delete())
+        if (other.isNotEmpty()) assertTrue(before.renameTo(blocked))
+        val reopened = load()
+        assertEquals(setOf("office words", other), setOf(reopened[inNew].text, reopened[to].text))
+    }
 
     @Test
     fun movingToFullStorageKeepsTheSavedSource() = runBlocking {
@@ -73,7 +185,7 @@ class KeptDraftsTest {
         val source = folder.resolve(draftFileName(inSession))
         val original = source.readBytes()
         drafts.moveText(inSession, to)
-        saveUntil(drafts) { load()[to].text.contains("from office") }
+        saveUntil(drafts) { !source.exists() }
         source.writeBytes(original)
         val reopened = load()
         reopened.moveText(inSession, to)
@@ -679,21 +791,44 @@ class KeptDraftsTest {
             "keep",
             drafts[key].text,
         )
+        val snapshot = fake.directory.snapshot.value
+        val machine =
+            Entity("machine", 1, EntityData.Machine("office", deletedSession = archived.session))
+        val side = DraftKey("office", SIDE_CHAT_PREFIX + archived.session)
+        drafts.beginQuestion(side, Draft("Waiting"))
+        drafts.dropDeleted(
+            "office",
+            snapshot.copy(entities = snapshot.entities + (machine.key to machine)),
+        )
+        drafts.finishQuestion(side, accepted = false)
+        assertTrue(drafts[side].empty)
+        assertTrue(drafts[archived].empty)
+        assertTrue(drafts.kept(archived).isEmpty())
+        assertEquals("keep", drafts[inSession].text)
     }
 
     @Test
     fun aNewSessionGoesOnWithItsProjectAndIssueAfterARestart() = runTest {
+        restart(StartedFrom(false, 12))
+    }
+
+    @Test
+    fun aRestoredPullRequestKeepsItsRemoteWhenThePhoneConnects() = runTest {
+        restart(StartedFrom(true, 12, PullSource("acme", "widget", "team", "topic", "release")))
+    }
+
+    private suspend fun TestScope.restart(from: StartedFrom) {
         val rows = listOf(projectEntry("p", "First"), projectEntry("q", "Second"))
         val fake = FakeMachine(backgroundScope, rows)
         fake.connect()
         val drafts = load()
-        val from = StartedFrom(false, 12)
         val before = owner(fake, drafts)
         assertTrue(before.newSession.propose("q", "Fix #12", from))
         testScheduler.runCurrent()
         saveUntil(drafts) { kept().singleOrNull()?.contains("12") == true }
 
         val later = FakeMachine(backgroundScope, rows)
+        if (from.pull) later.bases["q"] = PlaceSheetTest.bases(byDefault = false)
         val after = owner(later, load())
         after.newSession.open(null)
         testScheduler.runCurrent()
@@ -704,6 +839,7 @@ class KeptDraftsTest {
         val choices = after.newSession.choices(snapshot, snapshot.projectList(null))
         assertEquals("q", choices.project?.id)
         assertEquals("Fix #12", choices.draft.text)
+        if (from.pull) assertEquals(Base.Remote("team", "topic"), choices.base)
         assertTrue(after.newSession.start(checkNotNull(after.connection), choices))
         testScheduler.runCurrent()
         val sent = later.params("sessions.start").single().toString()

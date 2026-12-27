@@ -5,3 +5,4 @@ export { useSessionFolderStatus, useSessionGitStatus } from "./folder-status";
 export { BranchSearch } from "./BranchSearch";
 export { StartGit, firstCommit, insideRepository } from "./StartGit";
 export { createQueue, type Queue } from "./queue";
+export { dropMissingCommitDrafts, getCommitDraft, setCommitDraft } from "./drafts";

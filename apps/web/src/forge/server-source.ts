@@ -1,4 +1,5 @@
 import {
+  forgeStartRemoteFeature,
   forgeRevertFeature,
   forgeSinceLookFeature,
   methods,
@@ -92,7 +93,19 @@ export function createForgeServerSource(
       });
     },
     fileDiff: (p) => request("forge.fileDiff", { ...p, target }),
-    startText: (p) => request("forge.startText", { ...p, target }),
+    async startText({ repository, ...p }) {
+      const match = repository && announces(forgeStartRemoteFeature);
+      const reply = await request("forge.startText", {
+        ...p,
+        target,
+        ...(match && { repository }),
+      });
+      if (match && reply.ok && !reply.value.remote)
+        return failed(
+          "The server did not give a remote for " + repository.owner + "/" + repository.name + ".",
+        );
+      return reply;
+    },
     runs: (p) => request("forge.runs", { ...p, target }),
     run: (p) => request("forge.run", { ...p, target }),
     log: (p) => request("forge.log", { ...p, target }),

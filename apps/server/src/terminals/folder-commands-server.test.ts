@@ -3,7 +3,7 @@ import { encodeHostMessage, preamble, terminalsSocketName } from "./host-protoco
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, onTestFinished } from "vite-plus/test";
-import { dataDir, folder, refusal, stop } from "../test-session-server.ts";
+import { connect, dataDir, entityData, folder, refusal, stop } from "../test-session-server.ts";
 import {
   addProject,
   startTerminalServer,
@@ -122,5 +122,30 @@ test("a saved command survives restart, runs once per session and can run again 
   await a.client.call("projects.setChoices", { project, commands: [] });
   expect(await refusal(b.client.call("terminals.create", params))).toMatchObject({
     code: "not_found",
+    message:
+      "This command changed or was removed, so it didn’t run. Check the folder’s saved commands and choose one again.",
+  });
+}, 60000);
+
+test("a stale command list cannot replace a save from another device", async () => {
+  const server = await startTerminalServer();
+  const owner = await terminalClient();
+  const project = await addProject(owner, folder);
+  const first = { name: "Build", line: "make" };
+  const second = { name: "Test", line: "make test" };
+  await owner.client.call("projects.setChoices", { project, commands: [first] });
+  const phone = await terminalClient();
+  const save = (expectedCommands: (typeof first)[]) =>
+    phone.client.call("projects.setChoices", {
+      project,
+      expectedCommands,
+      commands: [...expectedCommands, second],
+    });
+  expect(await refusal(save([]))).toMatchObject({ code: "conflict" });
+  await save([first]);
+  await stop(server);
+  await startTerminalServer();
+  expect(await entityData(await connect(), "project", project)).toMatchObject({
+    commands: [first, second],
   });
 }, 60000);

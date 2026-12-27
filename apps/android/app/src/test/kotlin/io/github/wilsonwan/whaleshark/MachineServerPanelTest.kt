@@ -74,6 +74,7 @@ internal class PanelPeer(
     var installed = "1.0.0"
     var installs = false
     var missing = false
+    var damaged = false
     var service = "no"
     var update = "none"
     var installExit = 255
@@ -90,7 +91,7 @@ internal class PanelPeer(
         PanelChannel(requests, answer).apply {
             if (command == ATTACH_COMMAND) {
                 if (old) finish(2)
-                else if (missing && installed == "none") {
+                else if (damaged || missing && installed == "none") {
                     stdout.send("WHALESHARK-ATTACH 1 not-installed\n".encodeToByteArray())
                     finish(0)
                 } else {
@@ -365,6 +366,20 @@ class MachineServerPanelTest : ShellFixture() {
     }
 
     @Test
+    fun anAddedConnectionOffersRepairWithoutAutomaticallyReplacingFiles() {
+        peer.installed = "2.0.0"
+        peer.damaged = true
+        added.add("m")
+        start(attach = true)
+        awaitState { panel.current().repair && !panel.current().busy }
+        assertEquals(InstallNext.REPAIR, panel.current().installNext())
+        assertTrue(peer.changes.isEmpty())
+        send(ServerCommand.INSTALL)
+        finished(Operation.INSTALL)
+        assertEquals(listOf("stage", "install"), peer.changes.toList())
+    }
+
+    @Test
     fun anAddedConnectionNeverReplacesAServerWithoutAsking() {
         peer.service = "yes"
         val before = connectAdded()
@@ -411,7 +426,12 @@ class MachineServerPanelTest : ShellFixture() {
                 .jsonObject
         }
         var directory = working(1, "a")
-        peer = PanelPeer { directory }
+        var otherWork = true
+        peer = PanelPeer {
+            if (it.method == "server.activity")
+                Json.parseToJsonElement("""{"busy":$otherWork,"midStep":true}""").jsonObject
+            else directory
+        }
         peer.update = "abcdefabcdef person wait 2.0.0"
         start(attach = true)
         awaitState {
@@ -424,6 +444,11 @@ class MachineServerPanelTest : ShellFixture() {
             UpdateStage.Waiting(true, false, updateId = "abcdefabcdef"),
             panel.updates.stage.value,
         )
+        fun asked() = peer.requests.count { it.method == "server.activity" }
+        val before = asked()
+        compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
+        awaitState { asked() > before && setup.progress.value.result is Outcome.Failure }
+        otherWork = false
         compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
         awaitState { setup.progress.value.result == Outcome.HandedOver }
     }

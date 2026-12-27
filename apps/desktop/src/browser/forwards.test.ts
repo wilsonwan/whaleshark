@@ -1403,3 +1403,16 @@ test("the desktop reports when a connection needs server forwarding even with an
   expect(f.connection.state).toMatchObject({ state: "connected", forwardByServer: true });
   expect((await f.list()).reason).toBe("update");
 });
+
+test("opening a failed forward again retries it after forwarding returns", async () => {
+  const f = await fixture(true, true);
+  const id = await f.request(create);
+  f.listeners[0]!.bound(4000);
+  f.change(1, [policy(false)]);
+  expect((await f.list()).rows[0]?.state).toBe("failed");
+  f.change(2, [policy(true)]);
+  expect(await f.request(create)).toBe(id);
+  expect(f.listeners).toHaveLength(2);
+  f.listeners[1]!.bound();
+  expect((await f.listening()).local).toBe(4000);
+});

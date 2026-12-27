@@ -7,7 +7,7 @@ import { useSelectAction } from "../ui/useSelectAction";
 import { OnlyHere } from "./OnlyHere";
 import { SettingsRow } from "./SettingsGroup";
 import type { Own } from "./scope";
-import { useDraft, useSetting, type Setting, type SettingState } from "./setting";
+import { settingFailure, useDraft, useSetting, type Setting, type SettingState } from "./setting";
 import { UpdateHere } from "../connection";
 
 interface Names {
@@ -61,13 +61,15 @@ export function SettingRow<Value>({
 export function SwitchSetting({
   setting,
   own,
+  computer,
   ...names
-}: Names & { setting: Setting<boolean>; own?: Own }) {
+}: Names & { setting: Setting<boolean>; own?: Own; computer?: string }) {
   const state = useSetting(setting, own);
   return (
     <SettingRow
       {...names}
       state={state}
+      error={settingFailure(state, computer)}
       control={(id) => (
         <Switch
           aria-labelledby={id}

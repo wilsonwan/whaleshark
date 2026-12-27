@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.SHARED_PROJECTS
 import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -75,6 +76,22 @@ class ComputerReadyTest : ComputersFixture() {
         compose.activityRule.scenario.recreate()
         settle()
         tag("computer-ready").assertDoesNotExist()
+    }
+
+    @Test
+    fun agentsArriveWithoutMovingPermissions() = runTest {
+        lateinit var gate: CompletableDeferred<Unit>
+        added("office" to listOf(fullAccess)) {
+            agents = setupAgents("ready", unattended = true)
+            gate = hold("agents.list")
+        }
+        fun top() = tag("ready-permissions").getUnclippedBoundsInRoot().top
+        tag("ready-agent-future7").assertDoesNotExist()
+        val before = top()
+        gate.complete(Unit)
+        settle()
+        tag("ready-agent-future7").assertExists()
+        assertEquals(before, top())
     }
 
     @Test
@@ -156,6 +173,22 @@ class ComputerReadyTest : ComputersFixture() {
         for (row in listOf("folder-/home/notes", "folder-/home/atlas", "project-$KEY")) {
             tag("ready-$row").assertExists()
         }
+    }
+
+    @Test
+    fun theFirstFolderStillHidesTheBarAfterSettingSetupAside() = runTest {
+        compose.runOnIdle { app.start.reopen() }
+        awaitTag("start-later")
+        tap("start-later")
+        awaitTag("places")
+        added("office" to emptyList())
+        pressIn("ready-another-folder")
+        tag("find").assertExists()
+        tag("places").assertDoesNotExist()
+        press("back")
+        tag("ready-title").assertExists()
+        press("ready-done")
+        tag("places").assertIsDisplayed()
     }
 
     @Test

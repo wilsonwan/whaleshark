@@ -265,7 +265,24 @@ object SessionMethods {
     val unsent = SessionMethod("sessions.unsent") { Unit }
     val pin = SessionMethod("sessions.pin") { Unit }
     val keep = SessionMethod("sessions.keep") { Unit }
-    val delete = SessionMethod("sessions.delete") { Unit }
+    val privateFiles =
+        SessionMethod("sessions.privateFiles") {
+            if ("folder" !in it.json) null
+            else
+                with(it.fields("folder")) {
+                    PrivateFiles(
+                        text("path", Limits.MAX_PATH_LENGTH),
+                        if ("bytes" in json) count("bytes") else null,
+                        boolean("shared"),
+                    )
+                }
+        }
+    val delete =
+        SessionMethod("sessions.delete") {
+            DeleteResult(
+                if ("keptPath" in it.json) it.text("keptPath", Limits.MAX_PATH_LENGTH) else null
+            )
+        }
     val archive = SessionMethod("sessions.archive") { Unit }
     val archived = SessionMethod("sessions.archived", ::readArchived)
     val get = SessionMethod("sessions.get", ::readSessions)
@@ -476,6 +493,7 @@ object SessionMethods {
                 pin,
                 unsent,
                 keep,
+                privateFiles,
                 delete,
                 archive,
                 archived,
@@ -638,13 +656,29 @@ fun startSession(
                 putJsonObject("from") {
                     put("kind", if (from.pull) "pullRequest" else "issue")
                     put("number", from.number)
+                    from.source?.let { put("source", it.json()) }
                 }
             }
         },
     )
 
-/** The forge item a session is started from, in the push repository of its project. */
-data class StartedFrom(val pull: Boolean, val number: Int)
+data class StartedFrom(val pull: Boolean, val number: Int, val source: PullSource? = null)
+
+data class PullSource(
+    val owner: String,
+    val name: String,
+    val remote: String,
+    val branch: String,
+    val base: String,
+) {
+    fun json() = buildJsonObject {
+        put("owner", owner)
+        put("name", name)
+        put("remote", remote)
+        put("branch", branch)
+        put("base", base)
+    }
+}
 
 internal val nonWhitespace = Regex("""[^\t-\r\p{Z}\uFEFF]""")
 
@@ -665,8 +699,19 @@ private fun queuedEntry(session: String, entry: String, revision: Long? = null) 
 fun unqueueMessage(session: String, entry: String, revision: Long? = null) =
     SessionCall(SessionMethods.unqueue, queuedEntry(session, entry, revision))
 
-fun sendQueuedMessage(session: String, entry: String, revision: Long? = null) =
-    SessionCall(SessionMethods.sendQueued, queuedEntry(session, entry, revision))
+fun sendQueuedMessage(
+    session: String,
+    entry: String,
+    revision: Long? = null,
+    quickReply: Boolean = false,
+) =
+    SessionCall(
+        SessionMethods.sendQueued,
+        buildJsonObject {
+            for ((name, value) in queuedEntry(session, entry, revision)) put(name, value)
+            if (quickReply) put("quickReply", true)
+        },
+    )
 
 fun restoreQueuedMessage(session: String, entry: String) =
     SessionCall(SessionMethods.restoreQueued, queuedEntry(session, entry))
@@ -732,12 +777,14 @@ fun sendMessage(
     replaces: String? = null,
     replaceThrough: Long? = null,
     quotes: List<QuoteLink> = emptyList(),
+    quickReply: Boolean = false,
 ) =
     SessionCall(
         SessionMethods.send,
         buildJsonObject {
             require(validMessage(text, !attachments.isNullOrEmpty()))
             if (delivery != null) put("delivery", delivery.wire)
+            if (quickReply) put("quickReply", true)
             if (attachments != null) {
                 require(validAttachmentIds(attachments))
                 put("attachments", JsonArray(attachments.map(::JsonPrimitive)))

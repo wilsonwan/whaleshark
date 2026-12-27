@@ -217,7 +217,7 @@ internal fun WentBackLine(enabled: Boolean, undo: () -> Unit) {
     }
 }
 
-/** Names the files that would lose what someone other than the agent did in them. */
+/** Names files that would lose changes of uncertain origin. */
 @Composable
 internal fun LostFilesDialog(question: LostFilesQuestion, dismiss: () -> Unit) {
     CoverConversation()
@@ -225,7 +225,7 @@ internal fun LostFilesDialog(question: LostFilesQuestion, dismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss,
         modifier = Modifier.testTag("lost-files"),
-        title = { Text("Some changes are not from the agent") },
+        title = { Text("Whaleshark cannot tell who made these changes") },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),

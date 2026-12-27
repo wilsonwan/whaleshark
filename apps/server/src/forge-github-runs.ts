@@ -5,12 +5,12 @@ import {
   type ForgeRunFilter,
   type ForgeRunSummary,
 } from "@whaleshark/protocol";
-import type { ForgeRepository, ForgeRequest } from "./forge.ts";
+import type { ForgeRepository, ForgeRequest, RunBranch } from "./forge.ts";
 import { record } from "./forge-github-fields.ts";
 import { count, invalid, nullable } from "./forge-github-map.ts";
 import { jobHeader, runSummary, step, validRunId } from "./forge-github-runs-map.ts";
 import { redact, type GhRunner } from "./forge-run.ts";
-import { approvalDetails } from "./forge-github-approval.ts";
+import { approvalDetails, uniqueForkPull } from "./forge-github-approval.ts";
 import { RunSize } from "./forge-run-size.ts";
 import { MethodError } from "./method-error.ts";
 
@@ -22,10 +22,16 @@ const statuses = {
   passed: "success",
 };
 
-export function runBranch(runner: GhRunner, path: string, number: number, request: ForgeRequest) {
-  return runner.api(request, "runBranch", path + "/pulls/" + number, (json) => {
+export async function runBranch(
+  runner: GhRunner,
+  path: string,
+  number: number,
+  request: ForgeRequest,
+) {
+  const result = await runner.api(request, "runBranch", path + "/pulls/" + number, (json) => {
     const pull = record(json);
-    const branch = record(pull.head).ref;
+    const head = record(pull.head);
+    const branch = head.ref;
     if (
       pull.number !== number ||
       typeof branch !== "string" ||
@@ -35,14 +41,28 @@ export function runBranch(runner: GhRunner, path: string, number: number, reques
       redact(branch) !== branch
     )
       invalid();
-    return branch;
+    const repository = nullable(head.repo, record)?.full_name;
+    if (
+      typeof repository === "string" &&
+      ("repos/" + repository).toLowerCase() !== path.toLowerCase() &&
+      typeof head.sha === "string"
+    )
+      return { branch, fork: { repository, commit: head.sha } };
+    return { branch };
   });
+  const { branch, fork } = result;
+  if (fork) {
+    const owner = fork.repository.split("/")[0]!;
+    if ((await uniqueForkPull(runner, path, request, owner, branch, fork.commit)) !== number)
+      return { branch };
+  }
+  return result;
 }
 
 export function listRuns(
   runner: GhRunner,
   path: string,
-  filter: Omit<ForgeRunFilter, "pullRequest">,
+  filter: ForgeRunFilter & Partial<RunBranch>,
   cursor: string | null,
   limit: number,
   request: ForgeRequest,
@@ -64,18 +84,36 @@ export function listRuns(
     const total = count(total_count);
     if (!Array.isArray(workflow_runs) || workflow_runs.length > limit) invalid();
     const items: ForgeRunSummary[] = [];
+    let unreadable = 0;
     const length = Math.min(workflow_runs.length, 1000 - start);
     for (let i = 0; i < length; i++) {
       try {
-        items.push(runSummary(workflow_runs[i], path));
+        const data = record(workflow_runs[i]);
+        const summary = runSummary(data, path);
+        if (filter.pullRequest !== undefined) {
+          const pulls = data.pull_requests;
+          if (!Array.isArray(pulls)) invalid();
+          if (pulls.length) {
+            if (!pulls.some((pull) => record(pull).number === filter.pullRequest)) continue;
+          } else if (
+            !filter.fork ||
+            summary.branch !== filter.branch ||
+            summary.headCommit !== filter.fork.commit ||
+            nullable(data.head_repository, record)?.full_name !== filter.fork.repository
+          )
+            continue;
+        }
+        items.push(summary);
       } catch (error) {
         if (!(error instanceof MethodError)) throw error;
+        unreadable++;
       }
     }
     return {
       items,
-      total,
-      unreadable: length - items.length,
+      total: filter.pullRequest === undefined ? total : items.length,
+      unreadable,
+      capped: start + length >= 1000 && total > 1000,
       next: length === limit && start + length < Math.min(1000, total) ? String(page + 1) : null,
     };
   });

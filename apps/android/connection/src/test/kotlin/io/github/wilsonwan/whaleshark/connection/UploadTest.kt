@@ -4,6 +4,7 @@ import io.github.wilsonwan.whaleshark.protocol.CallException
 import io.github.wilsonwan.whaleshark.protocol.CallFailure
 import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
@@ -192,6 +193,26 @@ class UploadTest {
     }
 
     @Test
+    fun cancellingAPartialUploadReleasesItsTransferWhenSupported() = runTest {
+        val peer = Peer(backgroundScope)
+        peer.server.greeting =
+            (peer.server.greeting as Hello).copy(features = listOf("cancel-upload"))
+        peer.start()
+        peer.gate = CompletableDeferred()
+        val source = Source(ByteArray(chunk + 1))
+        val active = async { peer.session.upload(source.upload()) }
+        testScheduler.runCurrent()
+        active.cancelAndJoin()
+        peer.gate!!.complete(Unit)
+        testScheduler.runCurrent()
+        val cancel = peer.server.requests.single { it.method == "attachments.cancelUpload" }
+        assertEquals(
+            peer.transfer(0),
+            cancel.params.jsonObject.getValue("transfer").jsonPrimitive.int,
+        )
+    }
+
+    @Test
     fun cancelledQueuedFramesAndRefusedTransfersCannotResume() = runTest {
         val peer = Peer(backgroundScope)
         peer.start()
@@ -210,6 +231,7 @@ class UploadTest {
         testScheduler.runCurrent()
         assertEquals(1, peer.frames.size)
         assertEquals(chunk, first.consumed)
+        assertFalse(peer.order.contains("attachments.cancelUpload"))
         peer.stored(0)
         assertEquals(1, peer.uploads.size)
         for (i in 1..2) {

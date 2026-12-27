@@ -385,6 +385,16 @@ describe("pins", () => {
 });
 
 describe("renaming", () => {
+  test("only the first rename from an empty title succeeds", () => {
+    const { sessions, start, data } = setup();
+    const session = start();
+    sessions.rename({ session, title: "First", expected: "" });
+    expect(refusalOf(() => sessions.rename({ session, title: "Second", expected: "" })).code).toBe(
+      "session_busy",
+    );
+    expect(data(session).title).toBe("First");
+  });
+
   test("a rename stores the title as the user's own, in any state and archived", async () => {
     const { sessions, start, data, db, changed, changes } = setup();
     const id = start();
@@ -426,6 +436,28 @@ describe("snoozing", () => {
     expect(data(id).snoozedUntil).toBe(now + maxSnoozeMs);
     sessions.snooze({ session: id, until: now + 1 });
     expect(data(id).snoozedUntil).toBe(now + 1);
+  });
+
+  test("archive Undo cannot replace a newer snooze", () => {
+    const { sessions, start, clock, data } = setup();
+    const session = start();
+    const until = clock.now() + minute;
+    sessions.snooze({ session, until });
+    expect(
+      refusalOf(() => sessions.snooze({ session, until: until + minute, expected: null })).code,
+    ).toBe("session_busy");
+    expect(data(session).snoozedUntil).toBe(until);
+  });
+
+  test("undo cannot wake a replacement snooze", () => {
+    const { sessions, start, clock, data } = setup();
+    const session = start();
+    const expected = clock.now() + minute;
+    sessions.snooze({ session, until: expected + minute });
+    expect(refusalOf(() => sessions.snooze({ session, until: null, expected })).code).toBe(
+      "session_busy",
+    );
+    expect(data(session).snoozedUntil).toBe(expected + minute);
   });
 
   test("manual wake replaces the timer and stays asleep past the timed limit", () => {
@@ -702,6 +734,17 @@ describe("archiving", () => {
     report({ type: "turn-ended", outcome: "done" });
     expect(seen.length).toBeGreaterThan(0);
   });
+});
+
+test("no new session can take the folder during cleanup, even when cleanup fails", async () => {
+  const { sessions, start } = setup();
+  await expect(
+    sessions.whileClearingFolder(projectId, async () => {
+      expect(refusalOf(start).code).toBe("session_busy");
+      throw new Error("Could not remove the folder");
+    }),
+  ).rejects.toThrow("Could not remove the folder");
+  expect(start()).toBeTruthy();
 });
 
 test("only an archived session can be deleted and deletion frees its queue after a restart", async () => {

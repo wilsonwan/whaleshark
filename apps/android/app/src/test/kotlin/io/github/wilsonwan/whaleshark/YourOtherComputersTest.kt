@@ -226,6 +226,86 @@ class YourOtherComputersTest : ShellFixture() {
         assertEquals(0, signIns.get())
     }
 
+    private suspend fun TestScope.fullComputer(host: String): String {
+        open()
+        val pins = (1..4).associate { Address("$host$it", 22) to app.offered }
+        app.scope.launch { shell.takeIn(listed(KILN, "Kiln"), pins) }
+        awaitSaved("Kiln")
+        return checkNotNull(shell.connectionTo(KILN))
+    }
+
+    private val tailnet = Address("100.80.1.2", 22)
+
+    private suspend fun TestScope.discoverTailnet(): JoinResult {
+        val kiln = listed(KILN, "Kiln").copy(addresses = listOf(ListedAddress(tailnet.host, 22)))
+        val joined = app.scope.async { shell.fromHub(kiln) }
+        compose.waitUntil(10000) {
+            flush()
+            joined.isCompleted
+        }
+        return joined.await()
+    }
+
+    @Test
+    fun hubRetriesWritingAnExtraRoute() = runTest {
+        val id = fullComputer("saved")
+        val file = app.noBackupFilesDir.resolve("learned-ways.json")
+        file.delete()
+        assertTrue(file.mkdir())
+        val failed = discoverTailnet()
+        assertTrue(file.delete())
+        assertEquals(JoinResult.Joined(id), discoverTailnet())
+        assertEquals(listOf(tailnet), app.engine.learnedWays.of(id).addresses)
+        assertEquals(JoinResult.NotSaved(SAVE_FAILED), failed)
+    }
+
+    @Test
+    @Config(sdk = [37])
+    fun hubReachesTailnetWhenAllSavedAddressesNeedPermission() = runTest {
+        val id = fullComputer("192.168.1.")
+        assertEquals(null, app.engine.connections.get(id))
+        assertEquals(JoinResult.Joined(id), discoverTailnet())
+        val connection = checkNotNull(app.engine.connections.get(id))
+        compose.waitUntil(10000) {
+            flush()
+            connection.ways.value.any { it.address == tailnet }
+        }
+        assertEquals(setOf(tailnet), connection.entry.onlyLearned)
+        val reload = app.scope.async { shell.load() }
+        compose.waitUntil(10000) {
+            flush()
+            reload.isCompleted
+        }
+        reload.await()
+        assertEquals(setOf(tailnet), app.engine.connections.get(id)?.entry?.onlyLearned)
+        assertEquals(4, shell.machines.value!!.single { it.entry.id == id }.entry.addresses.size)
+    }
+
+    @Test
+    fun hubAddressesKeepTheSavedPortAndLearnTheOverflow() = runTest {
+        open()
+        val kiln = listed(KILN, "Kiln")
+        val saved = Address("forward.example", 2222)
+        app.scope.launch { shell.takeIn(kiln, mapOf(saved to app.offered)) }
+        awaitSaved("Kiln")
+        val id = checkNotNull(shell.connectionTo(KILN))
+        val routes = (1..8).map { Address("10.32.43.$it", 22) }
+        val description = kiln.copy(addresses = routes.map { ListedAddress(it.host, it.port) })
+        val joined = app.scope.async { shell.fromHub(description) }
+        compose.waitUntil(10000) {
+            flush()
+            joined.isCompleted
+        }
+        assertEquals(JoinResult.Joined(id), joined.await())
+        val entry = shell.machines.value!!.single { it.entry.id == id }.entry
+        assertEquals(listOf(saved) + routes.take(3), entry.addresses)
+        compose.waitUntil(10000) {
+            flush()
+            app.engine.learnedWays.of(id).addresses == routes.drop(3)
+        }
+        assertEquals(app.offered, app.engine.knownHosts.find(id, saved))
+    }
+
     @Test
     fun aNewAddressForTheSameComputerGetsTheKnownKey() = runTest {
         val kiln = listed(KILN, "Kiln")
@@ -242,6 +322,32 @@ class YourOtherComputersTest : ShellFixture() {
         }
         assertEquals(app.offered, app.engine.knownHosts.find(checkNotNull(id), moved))
         assertEquals(listOf("Kiln", "Lathe"), saved())
+    }
+
+    @Test
+    fun discoveryRetriesAnUnchangedComputerAfterASaveFailure() = runTest {
+        val server = approvedHub(listed(KILN, "Kiln"))
+        server.approved = false
+        val fake = open(hub = server)
+        val file = app.noBackupFilesDir.resolve("machines.json")
+        val original = file.readBytes()
+        assertTrue(file.delete())
+        assertTrue(file.mkdir())
+        server.approved = true
+        compose.waitUntil(10000) {
+            flush()
+            app.hub.devices?.problem == SAVE_FAILED
+        }
+        assertFalse("Kiln" in saved())
+        assertTrue(file.delete())
+        file.writeBytes(original)
+        val polls = fake.sent("hub.deviceComputers").size
+        compose.waitUntil(15000) {
+            flush()
+            fake.sent("hub.deviceComputers").size >= polls + 2
+        }
+        assertTrue("Kiln" in saved())
+        assertEquals(null, app.hub.devices?.problem)
     }
 
     @Test

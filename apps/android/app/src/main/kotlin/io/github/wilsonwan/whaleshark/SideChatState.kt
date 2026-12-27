@@ -90,7 +90,7 @@ internal class SideChatState(override val machine: MachineSessions, val session:
             machine.composer?.let(machine.dictation::leave)
             place?.let { machine.drafts.belongsTo(key, Origin(it.project)) }
             follow()
-            if (connection == null) chat?.let { launch { read(it.id) } }
+            if (connection == null || chat?.deleted == true) chat?.let { launch { read(it.id) } }
         }
         if (connection != null && chat?.deleted != true) ready(connection)
     }
@@ -202,14 +202,21 @@ internal class SideChatState(override val machine: MachineSessions, val session:
     fun send(): Boolean {
         val connection = machine.connection ?: return false
         val written = draft
-        if (sending || working || !written.sendable) return false
+        if (sending || reserved || working || !written.sendable) return false
         sending = true
         failure = null
-        draft = Draft()
+        val drafts = machine.drafts
+        drafts.beginQuestion(key, written)
         launch {
+            var accepted = false
             try {
+                if (!drafts.saveCurrent(key)) {
+                    failure = "Could not save the question on this device."
+                    return@launch
+                }
                 val target = chat?.takeUnless { it.deleted } ?: open(connection)
                 val sent = target?.let {
+                    timeline?.returnToLatest()
                     machine.actions.sideChats.send(
                         connection,
                         it.id,
@@ -217,25 +224,16 @@ internal class SideChatState(override val machine: MachineSessions, val session:
                         written.excerpts.quoteLinks(),
                     )
                 }
-                if (sent is SessionResult.Success) forgetReplaced()
-                else {
-                    restore(written)
-                    if (sent is SessionResult.Failure) failure = sent.displayMessage()
-                }
+                accepted = sent is SessionResult.Success
+                if (accepted) forgetReplaced()
+                if (sent is SessionResult.Failure) failure = sent.displayMessage()
             } finally {
+                drafts.finishQuestion(key, accepted)
                 sending = false
             }
+            if (accepted) drafts.saveCurrent(key)
         }
         return true
-    }
-
-    private fun restore(written: Draft) {
-        val since = draft
-        draft =
-            Draft(
-                listOf(written.text, since.text).filter { it.isNotEmpty() }.joinToString("\n"),
-                excerpts = (written.excerpts + since.excerpts).distinctExcerpts(),
-            )
     }
 
     private fun write(call: suspend (Connected, String) -> SessionResult<Unit>) {
@@ -246,7 +244,15 @@ internal class SideChatState(override val machine: MachineSessions, val session:
 
     fun stop() = write(machine.actions.sideChats::stop)
 
-    fun delete() = write(machine.actions.sideChats::delete)
+    fun delete() = write { connection, id ->
+        val before = chat
+        val result = machine.actions.sideChats.delete(connection, id)
+        if (result is SessionResult.Success && chat?.id == id) {
+            if (chat === before) chat = before?.copy(deleted = true, working = false)
+            timeline?.returnToLatest()
+        }
+        result
+    }
 
     /** Starts a new chat in the place of this one. */
     fun renew() {

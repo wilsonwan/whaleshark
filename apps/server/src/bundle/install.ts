@@ -249,8 +249,7 @@ export function programFolderProblem(program: string, uid: number): string | und
 /**
  * Reads the `current` link of the program folder: undefined when there is none. Throws an
  * ExitError with `unusable` when it is not a link to a folder of the program folder that holds a
- * valid manifest. A link to a missing folder named `bundleVersion` is accepted, for an install
- * that is about to copy that version.
+ * valid manifest. An install accepts a missing folder for the same version or an older one.
  */
 export function readCurrent(program: string, bundleVersion?: string): Current | undefined {
   const link = join(program, "current");
@@ -271,7 +270,12 @@ export function readCurrent(program: string, bundleVersion?: string): Current | 
   }
   const folder = join(program, target);
   const folderStats = lstatOrUndefined(folder);
-  if (folderStats === undefined && target === bundleVersion) return { target, manifest: undefined };
+  if (folderStats === undefined && bundleVersion !== undefined) {
+    const previous = parseVersion(target);
+    const next = parseVersion(bundleVersion);
+    if (previous && next && (target === bundleVersion || compareVersions(previous, next) < 0))
+      return { target, manifest: undefined };
+  }
   if (folderStats === undefined || !folderStats.isDirectory()) {
     throw refuse(`it points at ${shown}, which is not a folder`);
   }

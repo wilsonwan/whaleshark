@@ -241,7 +241,11 @@ function connectError(state: StateBody, timedOut: boolean): AppError {
 }
 
 /** The wait before the next attempt after this many failures in a row, at least 1. */
-function backoffWait(failures: number, random: number, backoff: Backoff = localBackoff): number {
+export function backoffWait(
+  failures: number,
+  random: number,
+  backoff: Backoff = localBackoff,
+): number {
   const full = Math.min(
     backoff.firstWaitMs * 2 ** Math.max(0, failures - 1),
     backoff.longestWaitMs,
@@ -854,8 +858,8 @@ export class ServerConnection {
     try {
       const result = await attempt.client.upload(
         read
-          ? { name: parsed.data.name, size: parsed.data.size, read }
-          : { name: parsed.data.name, bytes: new Uint8Array(bytes as ArrayBuffer) },
+          ? { ...parsed.data, read }
+          : { ...parsed.data, bytes: new Uint8Array(bytes as ArrayBuffer) },
         { signal: upload.signal },
       );
       return { outcome: "result", machine, connection, result };

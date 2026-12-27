@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { clipboardItems } from "../test/clipboard";
 import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -516,6 +517,7 @@ describe("viewing and searching", () => {
     type("o");
     await advance(200);
     type("one");
+    handledShortcut(field(), "Enter", { ctrlKey: true, shiftKey: true });
     await advance(299);
     expect(files.search).not.toHaveBeenCalled();
     await advance(1);

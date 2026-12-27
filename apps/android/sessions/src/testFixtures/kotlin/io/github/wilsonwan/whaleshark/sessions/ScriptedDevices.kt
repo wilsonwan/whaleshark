@@ -80,6 +80,8 @@ class ScriptedDevices(private val machine: FakeMachine) {
         if (pairs) machine.features = machine.features + DEVICE_PAIR
     }
 
+    var desktopSetup: JsonObject? = null
+
     private var tools = "ready"
     private var setup: JsonObject? = null
 
@@ -121,6 +123,7 @@ class ScriptedDevices(private val machine: FakeMachine) {
         put("devices", JsonArray(rows.values.toList()))
         emulators?.let { put("emulators", it) }
         setup?.let { put("setup", it) }
+        desktopSetup?.let { put("desktopSetup", it) }
     }
 
     fun add(

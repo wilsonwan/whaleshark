@@ -14,17 +14,6 @@ import { ownKept } from "../saved-settings";
 import { readSavedSetting, watchSavedSettings } from "../saved-settings/store";
 import { notificationChoices, notificationSupport } from "./settings";
 
-/** A coordinator also asks for things that are no request of its session. */
-const coordinates = ({ mission }: Session) => mission !== undefined && mission.part === undefined;
-
-function stillOpen(session: Session | undefined, request: string | undefined): session is Session {
-  return (
-    !!session?.unread &&
-    session.archivedAt === null &&
-    (request === undefined || session.request?.id === request || coordinates(session))
-  );
-}
-
 const automationKey = "schedule:";
 const guestKey = "guest:";
 const changeKey = "change:";
@@ -59,7 +48,12 @@ export function watchNotifications(
   const support = notificationSupport(desktop);
   let badgeEnabled = readSavedSetting("notify.badge");
   const followed = new Map<string, Followed>();
-  const shown = new Map<string, { request: string | undefined }>();
+  interface Delivery {
+    request: string | undefined;
+    unfollow?: () => void;
+    retry?: ReturnType<typeof setTimeout>;
+  }
+  const shown = new Map<string, Delivery>();
   const failures = new Map<string, Failed>();
   const offers = new Map<string, { key: string; request: Request; offer: Offer }>();
   let offered = 0;
@@ -118,6 +112,25 @@ export function watchNotifications(
     return (source?.forMachine?.(machine) ?? source)?.missions;
   }
 
+  function stillOpen(
+    session: Session | undefined,
+    request: string | undefined,
+  ): session is Session {
+    if (!session?.unread || session.archivedAt !== null) return false;
+    if (request === undefined || session.request?.id === request) return true;
+    const { mission, machine } = session;
+    if (!mission || mission.part !== undefined) return false;
+    const store = missions(machine);
+    const row = store?.snapshot().rows.get(mission.id);
+    if (!row?.data.needsYou) return false;
+    const detail = store?.known(mission.id);
+    return (
+      !detail ||
+      detail.mission.updatedAt < row.data.updatedAt ||
+      detail.asks.some((ask) => ask.id === request)
+    );
+  }
+
   /** Whether the automation is gone, or ran again without failing. */
   function recovered(failure: Failed) {
     const { machine, schedule } = failure;
@@ -134,11 +147,17 @@ export function watchNotifications(
     if (failures.get(key) === failure) failures.delete(key);
   }
 
+  function forgetShown(key: string) {
+    shown.get(key)?.unfollow?.();
+    clearTimeout(shown.get(key)?.retry);
+    shown.delete(key);
+  }
+
   function closeOld() {
     const visible = focused && openKey();
     for (const [key, { request }] of shown) {
       if (key === visible || !stillOpen(resolve(key).session, request)) {
-        shown.delete(key);
+        forgetShown(key);
         desktop.close(key);
       }
     }
@@ -258,22 +277,30 @@ export function watchNotifications(
     const { source, session } = resolve(key);
     const request = item.cause === "needs-you" ? item.request?.id : undefined;
     if (!source || !stillOpen(session, request)) return;
-    shown.delete(key);
+    forgetShown(key);
     if (shown.size >= 24) {
       const oldest = shown.keys().next().value!;
-      shown.delete(oldest);
+      forgetShown(oldest);
       desktop.close(oldest);
     }
-    const delivery = { request };
+    const delivery: Delivery = {
+      request,
+      unfollow:
+        request && request !== session.request?.id && session.mission
+          ? missions(machine)?.follow(session.mission.id)
+          : undefined,
+    };
     shown.set(key, delivery);
-    function forget() {
-      if (shown.get(key) === delivery) shown.delete(key);
-    }
+    let revision = 0;
     function show(asked?: Asked, read?: Request) {
       if (shown.get(key) !== delivery) return;
       const { source, session } = resolve(key);
       const choice = choose();
-      if (!source || !session || !choice) return forget();
+      if (!source || !stillOpen(session, request) || !choice) return forgetShown(key);
+      const version = ++revision;
+      function forget() {
+        if (shown.get(key) === delivery && version === revision) forgetShown(key);
+      }
       const { words, silent, urgency } = choice;
       const project = projectName(source.getState(), session.project);
       const files = read && filesAsked(session);
@@ -283,8 +310,8 @@ export function watchNotifications(
         .show({
           key,
           ...lines(session.title, said, shownName(machine), project),
-          silent,
-          urgency,
+          silent: version > 1 || silent,
+          urgency: version > 1 ? "low" : urgency,
           ...(answers && {
             answer: {
               token: answers.token,
@@ -298,15 +325,32 @@ export function watchNotifications(
     if (!readSavedSetting("notify.asked")) show();
     else if (request === undefined || request !== session.request?.id)
       show(endedWith(session, choice.words));
-    else
-      void readRequest(source, session.id, request, maxReadMs).then((read) => {
-        if (read && readSavedSetting("notify.asked")) show(askedBy(read), read);
-        else show();
-      });
+    else {
+      const current = () =>
+        shown.get(key) === delivery && resolve(key).session?.request?.id === request;
+      const lookup = async (pause: number) => {
+        if (!current() || !readSavedSetting("notify.asked")) return;
+        const read = await readRequest(source, session.id, request, maxReadMs);
+        if (!current()) return;
+        if (!readSavedSetting("notify.asked")) {
+          if (!revision) show();
+          return;
+        }
+        if (read) return show(askedBy(read), read);
+        if (!revision) show();
+        if (shown.get(key) === delivery && desktop.onAnswer)
+          delivery.retry = setTimeout(() => void lookup(Math.min(30_000, pause * 2)), pause);
+      };
+      void lookup(1000);
+    }
   }
 
   const merged = new Map<SessionSource, () => void>();
   const counted = new Map<Missions, () => void>();
+  function missionsChanged() {
+    updateBadge();
+    closeOldOnceWholeListIsIn();
+  }
   function followMissions() {
     const stores = new Set([...followed.keys()].flatMap((machine) => missions(machine) ?? []));
     for (const [store, stop] of counted) {
@@ -315,7 +359,7 @@ export function watchNotifications(
       counted.delete(store);
     }
     for (const store of stores)
-      if (!counted.has(store)) counted.set(store, store.subscribe(updateBadge));
+      if (!counted.has(store)) counted.set(store, store.subscribe(missionsChanged));
   }
   function refresh() {
     const active = new Set<string>();
@@ -393,7 +437,7 @@ export function watchNotifications(
       if (key.startsWith(changeKey, slash + 1)) return;
       const { source, session } = resolve(key);
       if (!source) return;
-      shown.delete(key);
+      forgetShown(key);
       if (session) openSession(source, session);
       else missing();
     }),

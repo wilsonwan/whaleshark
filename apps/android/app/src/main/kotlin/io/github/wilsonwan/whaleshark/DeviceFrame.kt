@@ -340,7 +340,7 @@ private fun cutout(turned: Boolean): PaddingValues {
 
 /** They come back for a moment with a swipe from the edge. */
 @Composable
-private fun HideSystemBars() {
+internal fun HideSystemBars() {
     val window = LocalActivity.current?.window ?: return
     DisposableEffect(window) {
         val bars = WindowCompat.getInsetsController(window, window.decorView)

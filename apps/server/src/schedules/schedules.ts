@@ -12,7 +12,7 @@ import type { AgentProcessRecorder } from "../agent-records.ts";
 import type { EnvironmentReader } from "../agent-environment.ts";
 import type { GitTargets } from "../git-target.ts";
 import type { Directory } from "../directory.ts";
-import { PatientDatabase, storageFull } from "../full-disk.ts";
+import { PatientDatabase, requireDurableWrite } from "../full-disk.ts";
 import { MethodError } from "../method-error.ts";
 import { inTransaction } from "../session-store.ts";
 import {
@@ -315,7 +315,10 @@ export class Schedules {
     sessions.checkProject(
       target.kind === "new" ? target.project : sessions.scheduleTarget(target.session).project,
     );
-    this.#store.save(schedule);
+    inTransaction(this.#options.db, () => {
+      requireDurableWrite(this.#options.db);
+      this.#store.save(schedule);
+    });
     this.#publish(schedule.id);
     this.#rearm();
     return { schedule };
@@ -354,7 +357,7 @@ export class Schedules {
     if (!ids.length) return;
     const { db, directory } = this.#options;
     inTransaction(db, () => {
-      if (db instanceof PatientDatabase && db.isFull()) throw storageFull();
+      requireDurableWrite(db);
       for (const id of ids) this.#store.remove(id);
     });
     this.#waiting = this.#waiting.filter((job) => !ids.includes(job.schedule.id));
@@ -406,7 +409,16 @@ export class Schedules {
   }
 
   earliest() {
-    return this.#store.earliest();
+    const next = this.#store.earliest();
+    const { db } = this.#options;
+    if (
+      next !== undefined &&
+      next <= this.#clock.now() &&
+      db instanceof PatientDatabase &&
+      db.isFull()
+    )
+      return this.#clock.now() + 60_000;
+    return next;
   }
 
   wake() {
@@ -417,7 +429,12 @@ export class Schedules {
       const now = this.#clock.now();
       const due = Number(row.next_due_at);
       if (schedule?.enabled && schedule.nextDueAt === due && due <= now)
-        this.#claim(schedule, due, now, "timed");
+        try {
+          this.#claim(schedule, due, now, "timed");
+        } catch (error) {
+          if (!(error instanceof MethodError) || error.code !== errorCode.storageFull) throw error;
+          break;
+        }
     }
     this.#pump();
   }
@@ -452,6 +469,7 @@ export class Schedules {
     };
     const held = !missed && this.#options.sessions.moveBlocksDelivery(schedule.target);
     const inserted = inTransaction(this.#options.db, () => {
+      requireDurableWrite(this.#options.db);
       if (source === "tool" && this.#store.recentManual(schedule.id, now))
         throw new MethodError(errorCode.busy, "Wait 60 seconds between manual runs");
       if (!manual) this.#store.advance(schedule.id, nextTime(schedule.trigger.time, now, dueAt));

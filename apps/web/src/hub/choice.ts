@@ -113,6 +113,10 @@ export function createHubChoice(kept: Kept, storage: () => Storage = () => local
 
   return {
     state: () => state,
+    stopUsing() {
+      note({ here: null, reach: null });
+      look();
+    },
 
     /**
      * The person chose a computer in this app, or null to turn the hub off. A new hub leads to the

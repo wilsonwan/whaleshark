@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { getOverlays, openSettings, subscribeOverlays } from "../shell/overlays";
 
 interface Place {
-  /** The connection whose agents the page shows, or null until one is chosen. */
+  /** The computer an agent link came from, if any. */
   machine: string | null;
   /** The agent whose own page is open, or null for the list. */
   agent: string | null;
@@ -45,10 +45,6 @@ export const useAgentsPlace = () =>
     () => place,
   );
 
-export function showAgentsOf(machine: string) {
-  publish({ machine, agent: null, focus: null });
-}
-
 /** Goes from an agent's page back to the list it is in. */
 export function leaveAgent() {
   publish({ ...place, agent: null, focus: place.agent });
@@ -58,5 +54,5 @@ export function leaveAgent() {
 export function openAgentSettings(agent: string, machine: string | undefined) {
   const focus = getOverlays().settings === "agents" ? wayBack : null;
   openSettings("agents");
-  publish({ machine: machine ?? place.machine, agent, focus });
+  publish({ machine: machine ?? null, agent, focus });
 }

@@ -8,12 +8,12 @@ import { type Draft, isCurrentDraft, machineOf, sessionDraft, usableChips } from
 import { focusComposer } from "./focus";
 
 /**
- * Attaches a file from elsewhere in the app to the message of a session, or null when that cannot
- * be. The message box tells why a file did not come: `missing` when the promise rejects.
+ * Returns null when attachments are unavailable. The callback reports whether the draft accepted
+ * the file for upload. The message box shows `missing` when the file promise rejects.
  */
 export function useAttach(
   session: Session,
-): ((file: Promise<File>, missing: string, note?: string) => Promise<void>) | null {
+): ((file: Promise<File>, missing: string, note?: string) => Promise<boolean>) | null {
   const current = useSource();
   const source = current.forMachine?.(session.machine) ?? current;
   const connection = useConnection();
@@ -27,12 +27,14 @@ export function useAttach(
     async (file: Promise<File>, missing: string, note?: string) => {
       const draft = sessionDraft(source, id);
       const taken = await file.catch(() => null);
-      if (draft.read().taking) return;
+      if (draft.read().taking) return false;
       const failure = taken
         ? addFiles(source, draft, [taken], capabilities, undefined, note)
         : missing;
       draft.update({ failure: failure || null });
-      if (taken) focusComposer(id, "end");
+      if (failure) return false;
+      focusComposer(id, "end");
+      return true;
     },
     [source, id, capabilities],
   );

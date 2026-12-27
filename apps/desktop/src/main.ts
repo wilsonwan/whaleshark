@@ -248,6 +248,7 @@ const background =
     app,
     folder: app.getPath("userData"),
     program: app.isPackaged && instance.kind === "default" ? process.execPath : undefined,
+    entry: windows?.install.entry,
     showIcon: () =>
       showTray(
         { Tray, Menu },

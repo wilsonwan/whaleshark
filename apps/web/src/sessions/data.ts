@@ -4,6 +4,7 @@ import { WatchProvider } from "./watch-actions";
 import type { Directory, Dispatch, Target } from "../mcp/source";
 import type { CloneInput, CloneSnapshot } from "./clones";
 import type {
+  PullSource,
   QuoteLink,
   ChangedEntries,
   ModelsRefresh,
@@ -221,6 +222,8 @@ export interface SourceChange {
    * reason, such as a lost link or a retired machine.
    */
   removedOnServer?: readonly string[];
+  /** Sessions the server confirmed are gone, excluding archive cache evictions. */
+  deletedSessions?: readonly string[];
   /** Sessions the source no longer holds, or a session it started and can no longer find. */
   removedSessions: readonly string[];
   /** The settings, when they changed. Null when the source no longer has any. */
@@ -442,7 +445,7 @@ export interface StartRequest {
   /** Null for the model's default. Always null when `model` is. */
   thinkingLevel: string | null;
   /** The forge issue or pull request the session starts from. */
-  from?: { kind: "issue" | "pullRequest"; number: number };
+  from?: { kind: "issue" | "pullRequest"; number: number; source?: PullSource };
 }
 
 /**
@@ -485,6 +488,7 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   forge: (project: string) => import("../forge/source").RoutedForge;
   /** Null while the server cannot sign in to GitHub, as when it is older or not connected. */
   forgeSignIn: (...args: T) => ForgeSignInSource | null;
+  webhooks?: import("../webhooks").Webhooks;
   schedules?: import("../schedules/source").Schedules;
   missions?: import("./mission-store").Missions;
   /** Absent from a source whose favorite models stay in the browser. */
@@ -562,8 +566,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   /** Fails with `titleRule` for a title the server would refuse, without asking it. */
   rename: (id: string, title: string, expected?: string) => Promise<Outcome<void>>;
   /** Hides the session until the time, in milliseconds since the epoch. */
-  snooze: (id: string, until: number) => Promise<Outcome<void>>;
-  wake: (id: string) => Promise<Outcome<void>>;
+  snooze: (id: string, until: number, expected?: number | null) => Promise<Outcome<void>>;
+  wake: (id: string, expected?: number) => Promise<Outcome<void>>;
   /** Continues the session by itself once its usage limit resets, or takes that back. */
   goOn: (id: string, on: boolean) => Promise<Outcome<void>>;
   archive: (id: string) => Promise<Outcome<void>>;
@@ -574,7 +578,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   startMove: (params: Params<"sessions.startMove">) => Promise<Outcome<void>>;
   stopMove: (session: string) => Promise<Outcome<void>>;
   reclaimMove: (session: string) => Promise<Outcome<void>>;
-  deleteSession: (id: string) => Promise<Outcome<void>>;
+  privateFiles: (id: string) => Promise<Outcome<Result<"sessions.privateFiles">>>;
+  deleteSession: (id: string, deleteFiles?: true) => Promise<Outcome<Result<"sessions.delete">>>;
   unarchive: (id: string) => Promise<Outcome<void>>;
   /** Marks the session read, whatever made it unread. */
   markRead: (id: string) => Promise<Outcome<void>>;

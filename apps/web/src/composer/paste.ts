@@ -62,7 +62,7 @@ export function usePaste(
   draft: Draft,
   capabilities: AgentCapabilities,
   value: string,
-  change: (next: string, chips: readonly Chip[]) => void,
+  change: (next: string, chips?: readonly Chip[], start?: number) => void,
   disabled: boolean,
 ) {
   const source = useSource();
@@ -73,14 +73,14 @@ export function usePaste(
   const chips = draft.read().chips;
   useLayoutEffect(() => {
     const element = field.current;
-    if (!element || !chips.some((chip) => chip.paste)) return;
+    if (!element) return;
     function remember(this: HTMLTextAreaElement) {
       const { selectionStart: start, selectionEnd: end } = this;
       selection.current = start === end ? undefined : { before: this.value, start, end };
     }
     element.addEventListener("beforeinput", remember);
     return () => element.removeEventListener("beforeinput", remember);
-  }, [field, chips]);
+  }, [field]);
 
   function putIn(chip: Chip, original = false) {
     const paste = chip.paste;
@@ -100,6 +100,7 @@ export function usePaste(
     change(
       next,
       draft.read().chips.filter((other) => other !== chip),
+      start,
     );
     element.focus();
   }
@@ -161,6 +162,7 @@ export function usePaste(
     return true;
   }
   return {
+    input: (next: string) => change(next, undefined, selection.current?.start),
     keyDown,
     keyUp: () => {
       inline.current = false;

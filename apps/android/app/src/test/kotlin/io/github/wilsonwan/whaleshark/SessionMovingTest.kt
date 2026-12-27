@@ -15,6 +15,14 @@ private const val HOME = "22222222-2222-4222-8222-222222222222"
 private val otherComputer = NamedComputer(HOME, "Home")
 
 class SessionMovingTest {
+    @Test
+    fun restoredOriginalIgnoresOldCompletion() {
+        val done = SessionMove.Done(otherComputer, "new")
+        val row = session(SessionState.IDLE).copy(move = done, archivedAt = null)
+        assertNull(row.completedMove)
+        assertEquals(done, row.copy(archivedAt = 1L).completedMove)
+    }
+
     private val stays = MoveStays(0, 0, 0, 0, 0, 0)
     private val repo = MoveRepository(3, 4, 1, 900_000_000, null, null)
 
@@ -93,6 +101,8 @@ class SessionMovingTest {
         assertFalse(project.matchesMove(project.copy(sharedKey = "different")))
         assertFalse(project.matchesMove(project.copy(withoutFolder = true)))
         val plain = project.copy(sharedKey = null)
+        assertFalse(plain.matchesMove(plain.copy(apart = true)))
+        assertFalse(plain.copy(apart = true).matchesMove(plain))
         assertTrue(plain.matchesMove(plain.copy(path = "/home/demo")))
         assertFalse(plain.matchesMove(plain.copy(path = "/home/other")))
         val clone = plain.copy(address = "https://github.com/owner/demo.git")
@@ -213,11 +223,13 @@ class SessionMovingTest {
 class SessionMoveScreenTest : ComputersFixture() {
     private fun row(step: String) =
         FakeMachine.session("s").sessionData {
+            if (step == "done") put("archivedAt", 10)
             putJsonObject("move") {
                 put("computer", HOME)
                 put("name", "Home")
                 put("step", step)
                 when (step) {
+                    "done" -> put("session", "destination")
                     "sending" -> {
                         put("bytes", 1)
                         put("total", 8)
@@ -229,6 +241,24 @@ class SessionMoveScreenTest : ComputersFixture() {
                 }
             }
         }
+
+    @Test
+    fun theArchivedOriginalCannotTakeMoreWordsAfterMoving() = runTest {
+        val fake =
+            computers("Here" to listOf(FakeMachine.project(), FakeMachine.session("s"))) {
+                    features += SESSION_MOVE
+                }
+                .getValue("Here")
+        press("session-s")
+        loaded("message")
+        fake.change(row("done"))
+        settle()
+        tag("unarchive").assertIsDisplayed()
+        tag("message").assertDoesNotExist()
+        fake.change(FakeMachine.session("s"))
+        settle()
+        tag("message").assertExists()
+    }
 
     @Test
     fun aFailureCanBeClosedOrClearedBySending() = runTest {

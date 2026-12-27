@@ -509,7 +509,7 @@ describe("the follow-up queue", () => {
       await ends(context);
       expect(queueOf(context, session)).toMatchObject([{ id: entry, held: true, revision: 1 }]);
       expect(userTexts(context, session)).toEqual(["go", "next", "later"]);
-      context.sessions.sendQueued({ session, entry });
+      context.sessions.sendQueued({ session, entry, revision: 1 });
       await tick();
       expect(userTexts(context, session)).toEqual(["go", "next", "later", "edited"]);
     });
@@ -552,7 +552,7 @@ describe("the follow-up queue", () => {
       context.sessions.editQueued({ session, entry, text: "two" });
       const { revision } = queueOf(context, session)[0]!;
       expect(revision).toBe(1);
-      context.sessions.unqueue({ session, entry });
+      context.sessions.unqueue({ session, entry, revision });
       context.sessions.restoreQueued({ session, entry });
       queueSend(context, session, "another");
       await context.sessions.close();

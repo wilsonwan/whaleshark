@@ -20,13 +20,15 @@ internal const val SIDE_CHAT_PREFIX = "side-chat:"
  */
 internal data class DraftKey(val machine: String, val session: String?, val request: String? = null)
 
+internal class ReturnedMessage(val text: String, val chips: List<UploadChip>, val previous: String?)
+
 internal class Draft(
     val text: String = "",
     val attempted: Int? = null,
     attachments: List<Attachment> = emptyList(),
     val chips: List<UploadChip> = attachments.map(::UploadChip),
     val excerpts: List<Excerpt> = emptyList(),
-    val returned: Draft? = null,
+    val returned: ReturnedMessage? = null,
     val uncertainRemoval: Boolean = false,
 ) {
     val attachments
@@ -62,11 +64,17 @@ internal class Draft(
             excerpts.isNotEmpty() &&
                 message.let { it.codePointCount(0, it.length) } > ProtocolLimits.MAX_MESSAGE_LENGTH
 
-    fun edit(value: String, limit: Int, puttingBack: Boolean = false): Draft {
+    fun edit(
+        value: String,
+        limit: Int,
+        puttingBack: Boolean = false,
+        replaced: TextRange? = null,
+    ): Draft {
         val count = value.codePointCount(0, value.length)
         val kept = returned?.takeIf {
             when {
                 it.text.isEmpty() || value == text -> true
+                replaced != null && replaced.max > text.length - it.text.length -> false
                 text.startsWith(value) -> false
                 else -> value.endsWith("\n\n${it.text}")
             }
@@ -114,14 +122,15 @@ internal class Draft(
             else -> null
         }
 
-    fun append(other: Draft, undoable: Boolean = false): Draft {
+    fun append(other: Draft, undoable: Boolean = false, previous: String? = null): Draft {
         val kept = attachments.map { it.id }
         val added = other.chips.filterNot { it.ready?.id in kept }
         return Draft(
             listOf(text.trimEnd(), other.text).filter { it.isNotEmpty() }.joinToString("\n\n"),
             chips = chips + added,
             excerpts = (excerpts + other.excerpts).distinctExcerpts(),
-            returned = if (undoable) other.withChips(added) else other.returned,
+            returned =
+                if (undoable) ReturnedMessage(other.text, added, previous) else other.returned,
             uncertainRemoval = uncertainRemoval || other.uncertainRemoval,
         )
     }
@@ -133,6 +142,13 @@ internal class Draft(
             excerpts,
             chips.mapNotNull { if (it.saved == null) it.pasted else null },
             uncertainRemoval,
+            returned?.let {
+                ReturnedWords(
+                    hideKeys(it.text).length,
+                    it.chips.mapNotNull { chip -> chip.ready?.id },
+                    it.previous,
+                )
+            },
         )
 }
 
@@ -248,8 +264,13 @@ internal class Drafts(
             try {
                 saving.withLock {
                     val saved = savedDraft(key, replacement, hidden, next).copy(movedFrom = source)
-                    withContext(storage) { files.write(saved) }
-                    written += key to saved
+                    if (key.session == null) {
+                        val starts = toSave().filterKeys { it.session == null } + (key to saved)
+                        withContext(storage) { saveStarts(files, starts) }
+                    } else {
+                        withContext(storage) { files.write(saved) }
+                        written += key to saved
+                    }
                 }
             } catch (_: IOException) {
                 return false
@@ -325,14 +346,15 @@ internal class Drafts(
     fun unsentMessageCount(machine: String): Int {
         val messages =
             messagePlaces(machine).sumOf { key ->
-                val writing = listOfNotNull(entries[key], asides[key]).count { !it.empty }
+                val writing =
+                    listOfNotNull(entries[key], asides[key], questions[key]).count { !it.empty }
                 writing + kept(key).size + outbox[key].count { it.state != UnsentState.TAKEN }
             }
         return messages + answers.writtenCount(machine)
     }
 
     private fun messagePlaces(machine: String) =
-        (entries.keys + asides.keys + later.keys + outbox.places(machine)).filter {
+        (entries.keys + questions.keys + asides.keys + later.keys + outbox.places(machine)).filter {
             it.machine == machine
         }
 
@@ -429,9 +451,11 @@ internal class Drafts(
     }
 
     /** Adds [draft] to what the person writes, and not to an earlier message they change. */
-    fun giveBack(key: DraftKey, draft: Draft, undoable: Boolean = false) {
-        setOrdinary(key, ordinary(key).append(draft, undoable))
+    fun giveBack(key: DraftKey, draft: Draft, undoable: Boolean = false, previous: String? = null) {
+        setOrdinary(key, ordinary(key).append(draft, undoable, previous))
     }
+
+    fun returnedMessage(key: DraftKey) = ordinary(key).returned
 
     /** Takes out again what [giveBack] added, unless the person changed its words. */
     fun takeBack(key: DraftKey) {
@@ -466,6 +490,7 @@ internal class Drafts(
                                 saved.excerpts,
                                 saved.pending,
                                 saved.uncertainRemoval,
+                                saved.returned,
                             )
                             .draft(queued = saved.edits != null)
                 } + entries
@@ -502,6 +527,26 @@ internal class Drafts(
         if (warning.isEmpty()) warnings.remove(key) else warnings[key] = warning.joinToString(" ")
     }
 
+    private val questions = mutableStateMapOf<DraftKey, Draft>()
+
+    fun beginQuestion(key: DraftKey, written: Draft) {
+        questions[key] = written
+        this[key] = Draft()
+    }
+
+    private fun withQuestion(key: DraftKey, draft: Draft): Draft {
+        val question = questions[key] ?: return draft
+        return Draft(
+            listOf(question.text, draft.text).filter { it.isNotEmpty() }.joinToString("\n"),
+            excerpts = (question.excerpts + draft.excerpts).distinctExcerpts(),
+        )
+    }
+
+    fun finishQuestion(key: DraftKey, accepted: Boolean) {
+        if (!accepted) this[key] = withQuestion(key, this[key])
+        questions.remove(key)
+    }
+
     val background = DraftSaving()
 
     /** Saves each change from here on, shortly after it was made. Call it after [load]. */
@@ -516,7 +561,7 @@ internal class Drafts(
     }
 
     private fun toSave() =
-        (entries.keys + asides.keys + later.keys + handledAnswers.map { it.box })
+        (entries.keys + questions.keys + asides.keys + later.keys + handledAnswers.map { it.box })
             .filter { it.request == null }
             .associateWith { key ->
                 savedDraft(key, this[key], hidden(key), kept(key))
@@ -534,7 +579,8 @@ internal class Drafts(
         hidden: Boolean,
         kept: List<KeptMessage>,
     ): SavedDraft {
-        val (text, files, excerpts, pending) = draft.saved()
+        val body = withQuestion(key, draft).saved()
+        val (text, files, excerpts, pending) = body
         return SavedDraft(
             key,
             text,
@@ -549,15 +595,29 @@ internal class Drafts(
             replaces = replaces(key),
             kept = kept,
             uncertainRemoval = draft.uncertainRemoval,
+            returned = body.returned,
             handledAnswers = handledAnswers.filter { it.box == key },
             movedFrom = movedFrom[key],
             returnedMessage = returnedMessages[key],
         )
     }
 
+    private fun saveStarts(files: DraftFiles, starts: Map<DraftKey, SavedDraft>) {
+        val changed = starts.filter { (key, draft) -> written[key] != draft }
+        files.stageStarts(changed.values)
+        written += changed
+        files.finishExchange()
+    }
+
     private fun save(files: DraftFiles, next: Map<DraftKey, SavedDraft>) {
         var failure: IOException? = null
+        try {
+            saveStarts(files, next.filterKeys { it.session == null })
+        } catch (error: IOException) {
+            failure = error
+        }
         for (key in written.keys - next.keys) {
+            if (key.session == null && failure != null) continue
             try {
                 files.delete(key)
                 written -= key
@@ -566,7 +626,7 @@ internal class Drafts(
             }
         }
         for ((key, draft) in next) {
-            if (written[key] == draft) continue
+            if (key.session == null || written[key] == draft) continue
             try {
                 files.write(draft)
                 written += key to draft
@@ -599,18 +659,22 @@ internal class Drafts(
         (if (failed) warnings else notes)[key] = why
     }
 
-    /**
-     * Drops the drafts of deleted sessions. A session goes only with its project, so one that is
-     * unlisted while its project is listed is an archived one.
-     */
     fun dropDeleted(machine: String, directory: DirectorySnapshot) {
         if (directory.cursor == null) return
-        for (key in entries.keys + asides.keys + later.keys) {
-            val session = key.session ?: continue
-            val project = origins[key]?.project ?: continue
+        val deleted =
+            directory.entities.values.firstNotNullOfOrNull {
+                (it.data as? EntityData.Machine)?.deletedSession
+            }
+        for (key in entries.keys + questions.keys + asides.keys + later.keys) {
+            val session = key.session?.removePrefix(SIDE_CHAT_PREFIX) ?: continue
+            val project = origins[key]?.project
             if (key.machine != machine || protected(key) || directory.session(session) != null)
                 continue
-            if (EntityKey("project", project) !in directory.entities) {
+            if (
+                session == deleted ||
+                    project != null && EntityKey("project", project) !in directory.entities
+            ) {
+                questions.remove(key)
                 later.remove(key)
                 dropAside(key)
                 this[key] = Draft()
@@ -688,6 +752,7 @@ internal class Drafts(
     operator fun get(key: DraftKey) = entries[key] ?: empty
 
     fun removeMachine(id: String) {
+        questions.keys.removeAll { it.machine == id }
         later.keys.removeAll { it.machine == id }
         answers.removeMachine(id)
         work.removeMachine(id)

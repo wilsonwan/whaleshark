@@ -1,4 +1,5 @@
 import { maxOnlyModels, maxPreferredModels } from "@whaleshark/protocol";
+import type { SettingsTarget } from "../settings";
 import { Search } from "lucide-react";
 import {
   useCallback,
@@ -10,7 +11,7 @@ import {
   useState,
   type DragEvent,
 } from "react";
-import { canRun, useModelFavorites, useModelList } from "../new-session";
+import { canRun, isFavorite, useModelFavorites, useModelList } from "../new-session";
 import { agentRunning, useSource, useSourceState, type Agent, type Model } from "../sessions";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
@@ -32,6 +33,7 @@ import {
 import {
   added,
   groupOf,
+  limitedTo,
   orderedModels,
   placed,
   removed,
@@ -43,6 +45,10 @@ import { StartWith } from "./StartWith";
 
 type Edit = (setup: AgentSetup) => AgentSetup;
 type Tab = "all" | "shown" | "starred";
+
+function visibilityKey({ hidden, only }: AgentSetup) {
+  return JSON.stringify([hidden ?? [], only]);
+}
 
 const everyProvider = "";
 const noModels: readonly Model[] = [];
@@ -89,7 +95,9 @@ export function AgentModels({
   setup,
   locked,
   change,
+  computers,
 }: {
+  computers?: SettingsTarget[];
   agent: Agent;
   setup: AgentSetup;
   locked: boolean;
@@ -99,6 +107,23 @@ export function AgentModels({
   const runs = canRun(agent);
   const { list, reload } = useModelList(source, agent.id, runs, "recent");
   const { favorites, toggleFavorite, refused } = useModelFavorites(source);
+  const retryAdd = useRef<string | null>(null);
+  const [starError, setStarError] = useState<string>();
+  async function star(item: Parameters<typeof toggleFavorite>[0]) {
+    const was = isFavorite(favorites, item);
+    setStarError(undefined);
+    await Promise.all(
+      (computers ?? [])
+        .map(async (c) => {
+          const remote = c.source.favorites;
+          const models = remote?.models();
+          if (c.source === source || !remote || !models || was !== isFavorite(models, item)) return;
+          const message = await remote.toggle(item);
+          if (message) setStarError(c.name + ": " + message);
+        })
+        .concat(toggleFavorite(item)),
+    );
+  }
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState(everyProvider);
   const [tab, setTab] = useState<{ value: Tab; ids: ReadonlySet<string> }>({
@@ -109,7 +134,9 @@ export function AgentModels({
   const [dragged, setDragged] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ model: Model; button: HTMLElement } | null>(null);
-  const [notice, setNotice] = useState<{ text: string; undo?: Edit } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; undo?: Edit; expected?: string } | null>(
+    null,
+  );
   const [focus, setFocus] = useState<string | null>(null);
   const groupsRef = useRef<HTMLDivElement>(null);
   const headingId = useId();
@@ -157,7 +184,13 @@ export function AgentModels({
     return change(next);
   }
   async function editThenList(next: Edit) {
-    if (await edit(next)) reload();
+    const saved = await edit(next);
+    if (saved) reload();
+    return saved;
+  }
+  async function rename(id: string, name: string) {
+    if (await editThenList((current) => renamed(current, id, name)))
+      setRenaming((editing) => (editing === id ? null : editing));
   }
   function place(id: string, to: number) {
     const next = placed(setup, models, id, to);
@@ -170,7 +203,7 @@ export function AgentModels({
   function act(model: Model, action: ModelAction) {
     switch (action.kind) {
       case "star":
-        return void toggleFavorite({
+        return void star({
           agent: agent.id,
           model: model.id,
           name: model.name,
@@ -181,8 +214,7 @@ export function AgentModels({
       case "menu":
         return setMenu({ model, button: action.button });
       case "rename":
-        setRenaming(null);
-        return void editThenList((current) => renamed(current, model.id, action.name));
+        return void rename(model.id, action.name);
       case "stop-renaming":
         return setRenaming(null);
     }
@@ -196,11 +228,44 @@ export function AgentModels({
     [],
   );
 
-  const undo: Edit = (current) => ({
-    ...current,
-    hidden: setup.hidden,
-    ...(setup.only !== undefined && { only: setup.only }),
-  });
+  function undo(before: ReadonlyMap<string, AgentSetup>, after: AgentSetup, reverse: Edit): Edit {
+    return (current) => {
+      const was = before.get(visibilityKey(current));
+      if (was)
+        return {
+          ...current,
+          hidden: was.hidden,
+          ...(current.only !== undefined && { only: was.only ?? null }),
+        };
+      const next = reverse(current);
+      if (
+        !all ||
+        Boolean(setup.only) === Boolean(after.only) ||
+        Boolean(setup.only) === Boolean(next.only)
+      )
+        return next;
+      const visible = visibility(next);
+      const ids = all.map(({ id }) => id);
+      if (setup.only) return limitedTo(next, ids.filter(visible)) ?? next;
+      const hidden = new Set(next.hidden);
+      for (const id of ids) if (!visible(id)) hidden.add(id);
+      return hidden.size <= maxPreferredModels
+        ? { ...next, only: null, hidden: [...hidden] }
+        : next;
+    };
+  }
+  async function bulk(change: Edit, reverse: Edit, text: string) {
+    const after = change(setup);
+    const before = new Map([[visibilityKey(after), setup]]);
+    const saved = await edit((current) => {
+      const next = change(current);
+      const key = visibilityKey(next);
+      if (!before.has(key)) before.set(key, current);
+      return next;
+    });
+    if (saved)
+      setNotice({ text, undo: undo(before, after, reverse), expected: visibilityKey(after) });
+  }
   async function turn(model: Model, on: boolean) {
     const change: Edit = (current) => (on ? show : hide)(current, all, [model.id]);
     if (visibility(change(setup))(model.id) === on) {
@@ -216,19 +281,23 @@ export function AgentModels({
   async function showAll(group: ModelGroup) {
     const ids = group.models.map((model) => model.id).filter((id) => !visibleInPicker(id));
     const change: Edit = (current) => show(current, all, ids, true);
-    const over = ids.filter((id) => !visibility(change(setup))(id)).length;
+    const shown = ids.filter(visibility(change(setup)));
+    const over = ids.length - shown.length;
     const text =
       over === 0
         ? `${ids.length} shown.`
         : `${ids.length - over} shown. ${over} more stay hidden, because an agent can have a list of ${maxOnlyModels} models.`;
-    if (await edit(change)) setNotice({ text, undo });
+    await bulk(change, (current) => hide(current, all, shown), text);
   }
   async function hideAll(group: ModelGroup) {
     const result = hiding(setup, all, group.models, inUse);
     const text = hidingText(result, inUse);
     if (result.hidden.length === 0) return setNotice({ text });
-    if (await edit((current) => hide(current, all, result.hidden, inUse)))
-      setNotice({ text, undo });
+    await bulk(
+      (current) => hide(current, all, result.hidden, inUse),
+      (current) => show(current, all, result.hidden),
+      text,
+    );
   }
 
   const modelAt = (event: DragEvent) => {
@@ -296,6 +365,17 @@ export function AgentModels({
               aria-label={`Search the models of ${agent.name}`}
               placeholder="Search models"
               value={query}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Escape" &&
+                  query &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  setQuery("");
+                }
+              }}
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
@@ -331,13 +411,14 @@ export function AgentModels({
           />
         </div>
       )}
+      {starError && <p role="alert">{starError}</p>}
       {refused && (
         <p role="alert" className="text-small text-error">
           {refused}
         </p>
       )}
       <div role="status" className="sticky -top-2 z-10 -mt-2 bg-sheet pt-2 empty:pt-0">
-        {notice && (
+        {notice && (!notice.undo || notice.expected === visibilityKey(setup)) && (
           <div className="flex items-center gap-3 rounded-card bg-fill px-3.5 py-1.5 text-small">
             <p className="min-w-0 flex-1 wrap-anywhere">{notice.text}</p>
             {notice.undo && (
@@ -476,10 +557,18 @@ export function AgentModels({
         models={models}
         locked={locked}
         add={(id, name) => {
+          const retry = computers && retryAdd.current === id.trim();
           const result = added(setup, answered, id, name);
-          if ("error" in result) return result.error;
-          void editThenList(() => result.preference);
-          return null;
+          if ("error" in result && !retry) return result.error;
+          return editThenList((current) => {
+            if (retry && current.added?.some((entry) => entry.id === id.trim()))
+              return renamed(current, id.trim(), name);
+            const next = added(current, answered, id, name);
+            return "error" in next ? current : next.preference;
+          }).then((saved) => {
+            retryAdd.current = saved ? null : id.trim();
+            return saved;
+          });
         }}
       />
       <div className="-mx-3.5">

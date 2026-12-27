@@ -1,2 +1,2 @@
-export { useOpenPort, useOpenAddress } from "./open-port";
+export { useOpenAddress } from "./open-port";
 export { readBrowser } from "./desktop";

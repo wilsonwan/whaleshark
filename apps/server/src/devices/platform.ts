@@ -106,7 +106,7 @@ export interface FoundEmulators {
 /** Starts and stops the emulators of a platform. */
 export interface PlatformEmulators {
   /** Starts one that is off. Resolves with its id from now on, long before it is ready. */
-  start(device: string): Promise<string>;
+  start(device: string, signal?: AbortSignal): Promise<string>;
   /** Resolves once it is off, and rejects when it goes on. */
   stop(device: string): Promise<void>;
   /** The bytes of memory that one which is off needs. */

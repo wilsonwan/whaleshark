@@ -12,6 +12,7 @@ import {
   type ParsedParams,
   type Result,
 } from "@whaleshark/protocol";
+import { excludingData } from "./files-call.ts";
 import {
   changeKind,
   parsePatch,
@@ -19,17 +20,20 @@ import {
   type DiffSummary,
   type PatchLines,
 } from "./git-diff.ts";
+import { baseRemote, currentBranch, remoteHead, remoteNames } from "./git-remote.ts";
 import type { GitOutput, RunGit } from "./git-run.ts";
-import { readStatus } from "./git-status.ts";
+import { readStatus, type KeepStatusPage, type StatusPage } from "./git-status.ts";
 import {
   checkExit,
   decodeLine,
   hiddenFolders,
   outputLines,
+  refCommit,
   maxSmallOutputBytes,
   type GitTargets,
   type Hidden,
   type Run,
+  type Repository,
 } from "./git-target.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
@@ -72,6 +76,12 @@ type GitDiffAnswer = Omit<Result<"git.diff">, "more">;
 type GitDiffMore = NonNullable<Result<"git.diff">["more"]>[number];
 
 export interface GitReaderOptions {
+  comparison?: (
+    session: string,
+    run: Run,
+    repository: Repository,
+    hidden: Hidden,
+  ) => Promise<{ remote: string; branch?: string; alternatives?: string[] } | undefined>;
   runGit: RunGit;
   clock: SessionClock;
   targets: GitTargets;
@@ -122,6 +132,31 @@ export class GitReader {
     this.#options = options;
   }
 
+  #pages = new Map<
+    string,
+    {
+      folder: string;
+      root: string;
+      head: string | null;
+      after: NonNullable<Result<"git.status">["next"]>;
+      page: StatusPage;
+      timer: unknown;
+    }
+  >();
+  #reading = new Map<string, object>();
+
+  clearStatus(dir?: string) {
+    if (dir === undefined) {
+      this.#reading.clear();
+      for (const key of this.#pages.keys()) this.clearStatus(key);
+      return;
+    }
+    this.#reading.delete(dir);
+    const held = this.#pages.get(dir);
+    if (held) this.#options.clock.clearTimeout(held.timer);
+    this.#pages.delete(dir);
+  }
+
   status(params: ParsedParams<"git.status">): Promise<Result<"git.status">> {
     return this.#logged("git.status", params.target, async (run) => {
       const { targets } = this.#options;
@@ -130,7 +165,32 @@ export class GitReader {
       if (repository === "git-directory")
         return { folder, repository: null, gitDirectory: true as const };
       if (repository === null) return { folder, repository: null };
-      return readStatus(run, folder, repository, undefined, params.after);
+      const { gitDir, root } = repository;
+      const held = this.#pages.get(gitDir);
+      this.clearStatus(gitDir);
+      const request = {};
+      this.#reading.set(gitDir, request);
+      const keep: KeepStatusPage = (head, after, page) => {
+        if (this.#reading.get(gitDir) !== request) return;
+        if (this.#pages.size >= 2) this.clearStatus(this.#pages.keys().next().value!);
+        const timer = this.#options.clock.setTimeout(() => this.clearStatus(gitDir), 15_000);
+        this.#pages.set(gitDir, { folder, root, head, after, page, timer });
+      };
+      try {
+        if (
+          held &&
+          held.folder === folder &&
+          held.root === root &&
+          held.after.group === params.after?.group &&
+          held.after.path === params.after.path &&
+          held.head === (await refCommit({ run, repository }, "HEAD")) &&
+          this.#reading.get(gitDir) === request
+        )
+          return await held.page(keep);
+        return await readStatus(run, folder, repository, undefined, params.after, keep);
+      } finally {
+        if (this.#reading.get(gitDir) === request) this.#reading.delete(gitDir);
+      }
     });
   }
 
@@ -159,7 +219,9 @@ export class GitReader {
       const listed =
         params.side === "staged" || params.commit ? undefined : await this.#listed(git, paths);
       const base =
-        params.side === "base" ? await this.#base(run, repository.root, hidden) : undefined;
+        params.side === "base"
+          ? await this.#base(run, repository, hidden, params.target)
+          : undefined;
       const one = (file: DiffFile) =>
         this.#diffFile(run, repository.root, folders, params, file, listed?.get(file.path), base);
       const first = await one(files[0]!);
@@ -246,10 +308,11 @@ export class GitReader {
     command: readonly string[],
   ): Promise<GitDiffAnswer> {
     const paths = file.oldPath === undefined ? [file.path] : [file.oldPath, file.path];
+    const forFile = (args: string[]) => excludingData(args, undefined, "", ...paths);
     const summary = parseSummary(
       (
         await git(
-          [...command, ...summaryOptions, "--raw", "--numstat", "-z", "--", ...paths],
+          forFile([...command, ...summaryOptions, "--raw", "--numstat", "-z"]),
           maxSmallOutputBytes,
           "fail",
         )
@@ -263,10 +326,13 @@ export class GitReader {
       );
       if (added)
         return this.#trackedDiff(git, { path: file.path }, staged, [...command, "--diff-filter=A"]);
+      const renames = summary.records.filter((record) => record.letter === "R");
+      if (renames.length === 1 && renames[0]?.paths.at(-1) === destination)
+        return this.#trackedDiff(git, file, staged, [...command, "--diff-filter=R"]);
     }
     if (staged) await this.#checkStagedFile(git, summary, file);
     const patch = await git(
-      [...command, ...patchOptions, "-p", "--", ...paths],
+      forFile(["-c", "diff.suppressBlankEmpty=false", ...command, ...patchOptions, "-p"]),
       maxPatchBytes,
       "cut",
     );
@@ -307,7 +373,8 @@ export class GitReader {
       const { root } = repository;
       const hidden = { files: [change.path], folders: hiddenFolders(folder, root) };
       if (change.commit) await this.#checkCommit(run, root, hidden, change.commit);
-      const base = change.side === "base" ? await this.#base(run, root, hidden) : undefined;
+      const base =
+        change.side === "base" ? await this.#base(run, repository, hidden, target) : undefined;
       if (base === null)
         throw new MethodError(errorCode.notFound, "The repository names no default branch.");
       if (!(await this.#differs(this.#gitIn(run, root, hidden), change, base?.commit)))
@@ -375,7 +442,7 @@ export class GitReader {
         );
       const { root } = repository;
       const hidden = { folders: hiddenFolders(folder, root) };
-      const base = await this.#base(run, root, hidden);
+      const base = await this.#base(run, repository, hidden, params.target);
       if (!base) return { base: null, commits: [], more: false };
       const output = await run({
         cwd: root,
@@ -436,7 +503,7 @@ export class GitReader {
       if (params.commit) await this.#checkCommit(run, repository.root, hidden, params.commit);
       const base = params.commit
         ? { name: params.commit, commit: params.commit }
-        : await this.#base(run, repository.root, hidden);
+        : await this.#base(run, repository, hidden, params.target);
       if (base === null) return { base: null, files: [], more: false };
       const output = await run({
         cwd: repository.root,
@@ -493,16 +560,33 @@ export class GitReader {
     });
   }
 
-  async #base(run: Run, root: string, hidden: Hidden): Promise<Base | null> {
+  async #base(
+    run: Run,
+    repository: Repository,
+    hidden: Hidden,
+    target: GitTarget,
+  ): Promise<Base | null> {
+    const { root } = repository;
     const small = { cwd: root, maxStdout: maxSmallOutputBytes, overflow: "fail" as const };
-    const head = await run({ ...small, args: ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"] });
-    if (head.code !== 1) checkExit(head, hidden);
-    const [named] = head.code === 0 ? outputLines(head.stdout, 1) : [];
-    const candidates = [
-      ...(named?.startsWith(remotesPrefix) ? [named] : []),
-      `${remotesPrefix}origin/main`,
-      `${remotesPrefix}origin/master`,
-    ];
+    const comparison = target.session
+      ? await this.#options.comparison?.(target.session, run, repository, hidden)
+      : undefined;
+    const remotes = await remoteNames(run, root, hidden);
+    const remote =
+      comparison?.remote ??
+      (remotes.length > 0
+        ? await baseRemote({ run, repository }, remotes, await currentBranch(run, root, hidden))
+        : "origin");
+    if (!remote || (remotes.length > 0 && !remotes.includes(remote))) return null;
+    const candidates = new Set(
+      comparison?.branch
+        ? [remote, ...(comparison.alternatives ?? [])].map(
+            (name) => `${remotesPrefix}${name}/${comparison.branch}`,
+          )
+        : [await remoteHead(run, root, remote), "main", "master"]
+            .filter(Boolean)
+            .map((branch) => `${remotesPrefix}${remote}/${branch}`),
+    );
     for (const ref of candidates) {
       const found = await run({
         ...small,

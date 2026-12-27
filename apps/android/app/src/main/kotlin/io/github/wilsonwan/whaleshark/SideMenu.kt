@@ -1,38 +1,26 @@
 package io.github.wilsonwan.whaleshark
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.setup.UpdateStage
-import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
-import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.pageTitle
-import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 internal class SideMenuActions(
     val open: (page: String) -> Unit,
     val archives: () -> Unit,
-    val connection: (id: String) -> Unit,
     val add: () -> Unit,
 )
 
@@ -50,14 +38,22 @@ internal fun ColumnScope.SideMenu(
         style = pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp),
     )
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).testTag("side-menu")) {
-        SectionHeading("Connections", side = 20.dp)
-        for (source in sources) ConnectionLink(
-            source,
-            machines.find { it.entry.id == source.id },
+        val updates = machines.associate { it.entry.id to it.updateStage() }
+        val one = sources.singleOrNull()
+        val machine = one?.let { source -> machines.find { it.entry.id == source.id } }
+        val line = one?.line(updates[one.id] ?: UpdateStage.None, machine)
+        NavRow(
+            "Connections",
+            "menu-connections",
+            detail = connectionSummary(sources, updates, line),
+            detailLines = Int.MAX_VALUE,
+            leading = { Icon(LineIcons.server, null, Modifier.size(iconSize)) },
+            trailing = {
+                IconAction(LineIcons.plus, "Add a connection", "add", onClick = actions.add)
+            },
         ) {
-            actions.connection(source.id)
+            actions.open("connections")
         }
-        NavRow("Add a connection", "add", LineIcons.plus, onClick = actions.add)
         if (sources.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             SectionHeading("Manage", side = 20.dp)
@@ -89,7 +85,7 @@ internal fun ColumnScope.SideMenu(
     }
 }
 
-/** The one line under the name of a connection, or null while there is nothing to say. */
+/** Installation or update status, or null to show the connection state. */
 @Composable
 private fun HomeSource.line(update: UpdateStage, machine: Machine?): String? =
     when {
@@ -98,7 +94,7 @@ private fun HomeSource.line(update: UpdateStage, machine: Machine?): String? =
         update is UpdateStage.Waiting || update is UpdateStage.Updating ->
             machine?.updateWords(update)
         update is UpdateStage.Failed -> "Update did not work"
-        else -> state.brief().takeIf { it != CONNECTED }
+        else -> null
     }
 
 /** Whether nothing goes on with a connection until the person does something. */
@@ -111,52 +107,16 @@ internal fun HomeSource.waitsForPerson(update: UpdateStage) =
             state is MachineState.NotInstalled ||
             state is MachineState.Incompatible)
 
-/** Leads to the page of a connection, where everything that can be done with it is. */
-@Composable
-private fun ConnectionLink(source: HomeSource, machine: Machine?, open: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val tokens = LocalWhalesharkColors.current
-    val update = machine?.updateStage() ?: UpdateStage.None
-    val line = source.line(update, machine)
-    val connected = source.state is MachineState.Connected
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(rowCorner))
-            .clickable(role = Role.Button, onClick = open)
-            .testTag("open-${source.id}")
-            .then(if (connected) Modifier.semantics { stateDescription = CONNECTED } else Modifier)
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        Arrangement.spacedBy(16.dp),
-        Alignment.CenterVertically,
-    ) {
-        CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) {
-            Box(Modifier.widthIn(min = 24.dp)) {
-                ProvideTextStyle(MaterialTheme.typography.bodyLarge) {
-                    ConnectionIcon(source.icon)
-                }
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                source.name,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            if (line != null)
-                Text(
-                    line,
-                    color =
-                        if (source.waitsForPerson(update)) tokens[ColorTokens.statusApprBadgeFg]
-                        else colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-        }
-        if (connected)
-            Box(Modifier.size(8.dp).background(tokens[ColorTokens.statusDone], CircleShape))
-    }
+internal fun connectionSummary(
+    sources: List<HomeSource>,
+    updates: Map<String, UpdateStage>,
+    line: String? = null,
+): String {
+    fun stage(source: HomeSource) = updates[source.id] ?: UpdateStage.None
+    val waiting = sources.firstOrNull { it.waitsForPerson(stage(it)) }
+    if (waiting != null) return "${waiting.name} needs you"
+    if (sources.isEmpty()) return "No connections yet"
+    val one = sources.singleOrNull()
+    if (one != null) return "${one.name} · ${line ?: one.state.brief()}"
+    return "${sources.count { it.connected != null }} of ${sources.size} connected"
 }

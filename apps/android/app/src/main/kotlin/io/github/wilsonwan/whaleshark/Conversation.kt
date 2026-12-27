@@ -194,6 +194,7 @@ internal fun Conversation(
             }
     }
     val displayed = page
+    val replies = key(store) { store.quickReplies.collectAsState() }
     val state = displayed.snapshot
     val rows =
         remember(displayed, connected, works, pulls, newsOpened, showsEarlier) {
@@ -242,7 +243,7 @@ internal fun Conversation(
         }
             .collect { machine.reading = it }
     }
-    DisposableEffect(pulls, roomBelow) {
+    DisposableEffect(pulls, roomBelow, replies.value) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
@@ -533,6 +534,7 @@ internal fun Conversation(
                                     },
                                     rememberSpeech(machine.machineId, store.session, row),
                                     row.key in closing,
+                                    quickReply = replies.value[row.item.id],
                                 ) {
                                     if (near && !page.snapshot.detached)
                                         list.requestScrollToItem(counted(page))
@@ -676,7 +678,7 @@ private fun rememberJumpArrival(): State<Float> {
 }
 
 @Composable
-private fun JumpButton(
+internal fun JumpButton(
     fresh: Long,
     enabled: Boolean,
     jump: () -> Unit,

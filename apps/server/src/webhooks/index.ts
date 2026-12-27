@@ -13,7 +13,7 @@ import {
   type WebhookDelivery,
   type WebhookStatus,
 } from "@whaleshark/protocol";
-import { requireDurableWrite } from "../full-disk.ts";
+import { PatientDatabase, requireDurableWrite, storageFull } from "../full-disk.ts";
 import { parseExactly } from "../hub/exact-json.ts";
 import { Secrets } from "../mcp/secrets.ts";
 import { MethodError } from "../method-error.ts";
@@ -21,34 +21,20 @@ import type { Handlers, ServerParts } from "../methods.ts";
 import { newId } from "../schedules/store.ts";
 import { inTransaction } from "../session-store.ts";
 import { activeSender } from "../sessions.ts";
-import { prompt, verify } from "./input.ts";
+import { beginSignature, prompt, verify } from "./input.ts";
 import { Runs, type RunOptions } from "./runs.ts";
-import { Store, type Receipt, type Switch } from "./store.ts";
+import type { Delivery, WebhookWay, WebhookWayOptions } from "./way/index.ts";
+import { Store, type Receipt } from "./store.ts";
 
-export interface Incoming {
-  hook: string;
-  headers: Readonly<Record<string, string | undefined>>;
-  body: Uint8Array;
-  /** Unix milliseconds at receipt. */
-  at: number;
-}
-
-export interface Way {
-  start(setting: Switch, changed: () => void): void;
-  stop(): void;
-  state(setting: Switch): Omit<WebhookStatus, "on"> & { origin?: string };
-}
-
-const unfinished: Way = {
-  start() {},
-  stop() {},
-  state: () => ({ closed: "The way in for webhooks is not built yet." }),
-};
+export type ReceiverOptions = Pick<
+  WebhookWayOptions,
+  "store" | "receive" | "isHub" | "waiting" | "changed"
+>;
 
 interface Options extends RunOptions, Pick<ServerParts, "dataDir" | "uid" | "directory"> {
   isHub: () => boolean;
   checkFolder: (project: string) => Promise<unknown>;
-  way?: Way;
+  connect: (options: ReceiverOptions) => WebhookWay;
   openChanged?: (open: boolean) => void;
 }
 const hubOnly = "Only the hub receives webhooks.";
@@ -59,17 +45,27 @@ export class Webhooks {
   #store: Store;
   #runs: Runs;
   #secrets: Secrets;
-  #way: Way;
+  #way: WebhookWay;
+  #overflow = new WeakMap<object, ReturnType<typeof beginSignature>>();
+  #waiting = false;
+  #forgotten = false;
   #open = false;
   #revision = 0;
   #stopped = false;
   #timer: NodeJS.Timeout;
+  #unwatch?: () => void;
   #projects = new Set<string>();
 
   constructor(options: Options) {
     this.#options = options;
-    this.#way = options.way ?? unfinished;
     this.#store = new Store(options.db);
+    this.#way = options.connect({
+      store: this.#store,
+      receive: (delivery) => this.receive(delivery),
+      isHub: options.isHub,
+      waiting: () => this.#waiting,
+      changed: () => this.#publish(),
+    });
     this.#secrets = new Secrets(options.dataDir, options.uid, options.log, {
       root: ["webhooks", "secrets"],
       refusal: "Cannot use the private webhook secret file.",
@@ -87,6 +83,10 @@ export class Webhooks {
         options.log("Could not prune webhook deliveries.");
       }
     }, 3600_000).unref();
+    if (options.db instanceof PatientDatabase)
+      this.#unwatch = options.db.onSpaceChange(() => {
+        if (this.#open) this.#publish();
+      });
     this.#prune();
     this.#useHub();
     if (this.#store.next()) this.#runs.wake();
@@ -95,9 +95,10 @@ export class Webhooks {
     if (this.#stopped) return;
     this.#stopped = true;
     clearInterval(this.#timer);
+    this.#unwatch?.();
+    this.#way.stop();
     if (this.#open) {
       this.#open = false;
-      this.#way.stop();
       this.#options.openChanged?.(false);
     }
     await this.#runs.stop();
@@ -110,13 +111,21 @@ export class Webhooks {
     if (!this.#revision) this.#publish();
   }
   #useHub() {
-    if (!this.#options.isHub() && this.#store.setting().on) this.#switch({ on: false, to: "here" });
-    this.#refresh();
+    const { on } = this.#store.setting();
+    if (!this.#options.isHub() && on) this.#switchOff();
+    this.#refresh(on);
   }
-  #switch(setting: Switch) {
+  forgetDevice() {
+    if (!this.#store.setting().on) return;
+    this.#forgotten = true;
+    this.#switchOff();
+    this.#refresh(true);
+  }
+  #switchOff() {
     inTransaction(this.#options.db, () => {
-      this.#store.set(setting);
-      if (!setting.on) this.#store.cancel();
+      this.#store.set({ on: false, to: "here" });
+      this.#store.deferSignIn(false);
+      this.#store.cancel();
     });
   }
   removed(project: string) {
@@ -142,22 +151,33 @@ export class Webhooks {
       (name) => webhookIdSchema.safeParse(name).success,
     );
     const setting = this.#store.setting();
-    const open =
-      !this.#stopped && this.#options.isHub() && setting.on && hooks.some((h) => h.enabled);
+    this.#waiting = hooks.some((h) => h.enabled);
+    const active = !this.#stopped && this.#options.isHub() && setting.on;
+    const open = active && this.#waiting;
     const changed = open !== this.#open;
-    const previous = this.#open;
     this.#open = open;
     if (changed || restart) {
-      if (previous) this.#way.stop();
-      if (open) this.#way.start(setting, () => this.#publish());
+      if (open && this.#store.signInPending()) {
+        this.#way.choose(setting.to);
+        this.#store.deferSignIn(false);
+      }
+      if (active) void this.#way.start();
+      else this.#way.stop();
       if (changed) this.#options.openChanged?.(open);
     }
     if (hooks.length || this.#revision || restart || changed) this.#publish();
   }
-  #status(setting = this.#store.setting()): WebhookStatus {
+  #status(): WebhookStatus {
     if (!this.#options.isHub()) return { on: false, closed: hubOnly };
-    const { closed, outside } = this.#way.state(setting);
-    return { on: setting.on, ...(closed && { closed }), ...(outside && { outside }) };
+    if (this.#forgotten)
+      return { on: false, closed: "Webhooks stopped because this device left Tailscale." };
+    const state = this.#way.state;
+    if (state.on && this.#full()) return { ...state, on: false, closed: storageFull().message };
+    return state;
+  }
+  #full() {
+    const { db } = this.#options;
+    return db instanceof PatientDatabase && db.isFull();
   }
   #person(params: object, write = true) {
     if (activeSender(params))
@@ -166,9 +186,11 @@ export class Webhooks {
       throw new MethodError(errorCode.notAllowed, hubOnly);
     if (write) requireDurableWrite(this.#options.db);
   }
-  #public(h: Webhook) {
-    const { origin } = this.#way.state(this.#store.setting());
-    return { ...h, address: origin ? origin + "/hook/" + h.id : null };
+  #public(h: Webhook, origin = this.#origin()) {
+    return { ...h, address: h.enabled && origin ? origin + "/hook/" + h.id : null };
+  }
+  #origin() {
+    return this.#status().on ? this.#way.origin : null;
   }
   #enabled(id: string) {
     const hook = this.#store.find(id);
@@ -188,19 +210,18 @@ export class Webhooks {
     "webhooks.status": () => this.#status(),
     "webhooks.set": (params) => {
       this.#person(params, params.on);
-      const state = this.#status(params);
-      if (params.on && params.to !== "here") {
-        const expected = state.outside?.confirm ?? state.outside?.name;
-        if (params.name && params.name !== expected) throw conflict();
-        if (!expected || !params.name) return { ...state, on: this.#store.setting().on };
-      }
-      this.#switch(params);
+      if (params.on) {
+        this.#way.choose(params.to, params.name);
+        this.#store.deferSignIn(params.to !== "here" && !this.#waiting);
+      } else this.#switchOff();
+      this.#forgotten = false;
       this.#refresh(true);
       return this.#status();
     },
     "webhooks.list": (params) => {
       this.#person(params, false);
-      return { webhooks: this.#store.list().map((h) => this.#public(h)) };
+      const origin = this.#origin();
+      return { webhooks: this.#store.list().map((h) => this.#public(h, origin)) };
     },
     "webhooks.create": async (params) => {
       this.#person(params);
@@ -291,24 +312,37 @@ export class Webhooks {
     },
   };
 
-  async receive(input: Incoming): Promise<{ status: number }> {
+  async receive(input: Delivery): Promise<{ status: number }> {
     if (this.#stopped || !this.#options.isHub()) return { status: 503 };
     const began = performance.now();
     try {
       requireDurableWrite(this.#options.db);
       const hook = this.#store.find(input.hook);
-      const signed = verify(
-        input,
-        hook?.sender,
-        hook && this.#secrets.value(hook.id, "hook", "key"),
-      );
+      const secret = hook && this.#secrets.value(hook.id, "hook", "key");
+      const part = input.overflow;
+      const check =
+        (part && this.#overflow.get(part.stream)) ?? beginSignature(input, hook?.sender, secret);
+      if (check.hook !== input.hook || check.sender !== hook?.sender || check.secret !== secret)
+        return { status: 413 };
+      check.mac.update(input.body);
+      check.bytes += input.body.length;
+      if (part?.more) {
+        const { stream } = part;
+        if (!this.#overflow.has(stream)) {
+          this.#overflow.set(stream, check);
+          stream.addEventListener("abort", () => this.#overflow.delete(stream), { once: true });
+        }
+        return { status: 413 };
+      }
+      if (part && check.bytes <= maxWebhookBodyBytes) return { status: 413 };
+      const signed = verify(check, input.at);
       if (!signed || !hook) {
         this.#store.wrong(input.hook);
         if (hook) this.#publish();
         await delay(Math.max(0, 10 - (performance.now() - began)));
         return { status: 401 };
       }
-      const result = this.#take(hook, input.body, input.at, signed, false);
+      const result = this.#take(hook, input.body, input.at, signed, false, check.bytes);
       if ("outcome" in result) {
         if (result.outcome === "too-large") return { status: 413 };
         if (result.outcome === "over-limit") return { status: 429 };
@@ -325,6 +359,7 @@ export class Webhooks {
     at: number,
     signed: NonNullable<ReturnType<typeof verify>>,
     again: boolean,
+    bytes = body.byteLength,
   ): Receipt | WebhookDelivery {
     const { event, deliveryId, old, invalid } = signed;
     const receipt = {
@@ -332,13 +367,13 @@ export class Webhooks {
       at,
       deliveryId,
       event,
-      bytes: body.byteLength,
-      kept: body.byteLength <= maxWebhookKeptBytes,
+      bytes,
+      kept: bytes <= maxWebhookKeptBytes,
     };
     const result = inTransaction(this.#options.db, () => {
       requireDurableWrite(this.#options.db);
       const decide = (): Receipt | WebhookDelivery => {
-        if (body.byteLength > maxWebhookBodyBytes) return { ...receipt, outcome: "too-large" };
+        if (bytes > maxWebhookBodyBytes) return { ...receipt, outcome: "too-large" };
         if (!this.open() || !hook.enabled) return { ...receipt, outcome: "off" };
         if (old) return { ...receipt, outcome: "too-old" };
         if (invalid)

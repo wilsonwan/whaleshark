@@ -114,7 +114,13 @@ export class OwnSshFiles {
   }
 
   forget(id: string): void {
-    for (const name of [id, `${id}-ways`]) rmSync(this.#path(`known-${name}`), { force: true });
+    for (const name of [id, `${id}-ways`]) {
+      try {
+        rmSync(this.#path(`known-${name}`), { force: true });
+      } catch {
+        continue;
+      }
+    }
   }
 
   #path(name: string): string {

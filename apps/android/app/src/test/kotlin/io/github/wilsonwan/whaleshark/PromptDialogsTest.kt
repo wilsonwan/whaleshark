@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ClipboardManager
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -9,6 +11,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -83,8 +86,51 @@ class PromptDialogsTest {
             compose.onNodeWithTag("trust-check").performClick()
             compose.onNodeWithTag("trust-fingerprint").assertTextContains("SHA256:a", true)
             val command = compose.onNodeWithText("ssh-keygen -lf", substring = true)
-            if (file == null) command.assertDoesNotExist()
-            else command.assertTextContains("/etc/ssh/$file", substring = true)
+            fun copy(tag: String, label: String, value: String) {
+                compose
+                    .onNodeWithTag(tag)
+                    .assertContentDescriptionEquals(label)
+                    .performScrollTo()
+                    .performClick()
+                val board = compose.activity.getSystemService(ClipboardManager::class.java)
+                assertEquals(value, board.primaryClip?.getItemAt(0)?.text.toString())
+            }
+            copy("copy-trust-fingerprint", "Copy host key fingerprint", "SHA256:a")
+            if (file == null) {
+                command.assertDoesNotExist()
+                compose.onNodeWithTag("copy-trust-command").assertDoesNotExist()
+            } else {
+                val line = "ssh-keygen -lf /etc/ssh/$file"
+                command.assertTextEquals(line)
+                copy("copy-trust-command", "Copy fingerprint command", line)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h720dp-mdpi", fontScale = 2f)
+    fun longValuesWrapAtTheEdgeOfTheDialog() {
+        val question =
+            HostKeyQuestion(
+                "a",
+                "mars",
+                Address("mars.local", 22),
+                "ssh-ed25519",
+                "SHA256:" + "W".repeat(43),
+            )
+        queue.pending.value = listOf(Prompt.Trust(question, CompletableDeferred()))
+        compose.runOnUiThread { compose.activity.setContent { PromptDialogs(queue) } }
+        compose.onNodeWithTag("trust-check").performScrollTo().performClick()
+        for (tag in listOf("trust-fingerprint", "trust-command")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithTag(tag).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult
+            ) {
+                assertTrue(it(layouts))
+            }
+            val layout = layouts.single()
+            assertTrue(layout.lineCount > 1)
+            assertTrue(!layout.hasVisualOverflow)
         }
     }
 
@@ -131,6 +177,8 @@ class PromptDialogsTest {
                 queue.pending.value = listOf(Prompt.Answer(question, CompletableDeferred()))
             }
             compose.onNodeWithTag("answer").assertTextEquals(label, "")
+            val hint = compose.onNodeWithText("Enter your password for studio.", substring = true)
+            if (label == "Password") hint.assertExists() else hint.assertDoesNotExist()
         }
     }
 }

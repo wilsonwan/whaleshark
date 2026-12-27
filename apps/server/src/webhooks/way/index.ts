@@ -2,10 +2,9 @@ import { webhookPort, type GuestAudience, type WebhookStatus } from "@whaleshark
 import { Host, type Delivery, type HostOptions } from "../../guests/host.ts";
 import { localOrigin } from "../../guests/local-way.ts";
 import type { Device } from "../../guests/way/device.ts";
-import { Outside } from "../../guests/way/outside.ts";
+import { Outside, type OutsideOptions } from "../../guests/way/outside.ts";
 import { wayPlaces } from "../../guests/way/places.ts";
 import { waySource } from "../../guests/way/source.ts";
-import type { OutsideChoice } from "../../guests/way/store.ts";
 import type { GuestsOptions } from "../../guests/index.ts";
 
 export type { Delivery };
@@ -19,7 +18,7 @@ export interface WebhookWayOptions extends Pick<
   waiting: () => boolean;
   isHub: () => boolean;
   changed: () => void;
-  choice?: Pick<OutsideChoice, "to" | "name">;
+  store: OutsideOptions["store"];
   localPort?: number;
 }
 
@@ -51,27 +50,12 @@ export class WebhookWay {
       },
     });
     const places = wayPlaces(options.dataDir);
-    let choice: OutsideChoice = {
-      to: "here",
-      name: null,
-      ...options.choice,
-      port: webhookPort,
-      isLeaving: false,
-    };
-    const store = {
-      get choice() {
-        return choice;
-      },
-      change(values: Partial<OutsideChoice>) {
-        choice = { ...choice, ...values };
-      },
-    };
     this.#outside = new Outside({
       clock,
       log,
       places,
       device,
-      store,
+      store: options.store,
       hooks: true,
       source: waySource(places.programs),
       ...options.outside,
@@ -85,39 +69,56 @@ export class WebhookWay {
   }
 
   get state(): WebhookStatus {
-    if (!this.#options.isHub()) return { on: false, closed: "Only the hub can receive webhooks." };
+    if (!this.#options.isHub()) return { on: false, closed: "Only the hub receives webhooks." };
     const outside = this.#outside.state;
+    const problem =
+      this.#options.launcher.problem() ??
+      (outside.to !== "here" ? this.#options.outside.launcher.problem() : undefined);
+    const closed =
+      problem
+        ?.replace("Guest links", "Webhooks")
+        .replace("the page for guests", "the webhook receiver") ??
+      (this.#host.problem && "The webhook receiver could not start on this computer.");
     if (!this.#on) {
       outside.is = "off";
       delete outside.text;
+    } else if (closed) {
+      outside.is = "stopped";
+      outside.text = closed;
+    } else if (!this.#serving && outside.to === "here") {
+      outside.is = "ready";
+      outside.text = "It opens when at least one webhook is on.";
+    } else if (
+      this.#serving &&
+      !this.#host.up &&
+      (outside.is === "on" || outside.is === "ready" || outside.is === "off")
+    ) {
+      outside.is = "busy";
+      outside.text = "Waiting for the webhook receiver to start.";
     }
-    return {
-      on: this.#on,
-      outside,
-      ...(this.#host.problem && {
-        closed: "The webhook receiver could not start on this computer.",
-      }),
-    };
+    return { on: !closed && this.origin !== undefined, outside, ...(closed && { closed }) };
   }
 
   get origin(): string | undefined {
-    if (!this.#host.up || !this.#options.isHub()) return undefined;
+    if (!this.#serving || !this.#host.up || !this.#options.isHub()) return undefined;
     if (this.#outside.to !== "here")
       return this.#outside.state.is === "on" ? this.#outside.origin : undefined;
     return localOrigin(this.#host.port as number);
   }
 
-  /** Call again when the set of enabled webhooks changes. Pass an audience for a person's choice. */
-  async start(to?: GuestAudience, name?: string): Promise<WebhookStatus> {
+  choose(to: GuestAudience, name?: string) {
+    this.#outside.choose(to, name, this.#options.waiting() && !this.#options.launcher.problem());
+    this.#on = true;
+  }
+
+  async start(): Promise<WebhookStatus> {
     if (!this.#options.isHub()) {
       this.stop();
       return this.state;
     }
     const waiting = this.#options.waiting();
-    if (!waiting && this.#serving) {
-      this.#rest();
-    }
-    if (to !== undefined) this.#outside.choose(to, name, waiting);
+    if (!waiting && this.#serving) this.#rest();
+
     this.#on = true;
     if (waiting) {
       this.#serving = true;

@@ -214,6 +214,26 @@ describe("a voice conversation", () => {
     expect(t.log).toEqual(["send First", "send Second", "send Third"]);
   });
 
+  test("a request keeps completed messages and drops the unfinished fragment", async () => {
+    let finish!: (text: string) => void;
+    const pending = new Promise<string>((resolve) => (finish = resolve));
+    const t = setup({ running: true, heard: [pending, "Second", "Later"] });
+    await settle();
+    await t.speak(t.saying());
+    await t.speak(t.saying());
+    await t.speak(voice(2400));
+    t.conversation.requestOpened(approvalRequest("r1"));
+    finish("First");
+    await settle();
+    t.conversation.requestClosed("r1");
+    await settle();
+    await t.speak(hush(3000));
+    expect(t.log).toContain("send Second");
+    await t.speak(t.saying());
+    expect(t.log).toContain("send Later");
+    expect(t.transcribed[2]).toBe(t.transcribed[0]);
+  });
+
   test("a correction replaces a reply waiting for ordinary speech to finish", async () => {
     let finish!: (text: string) => void;
     const pending = new Promise<string>((resolve) => (finish = resolve));

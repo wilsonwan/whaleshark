@@ -1,6 +1,6 @@
 import type { Attachment } from "@whaleshark/protocol";
 import { newKey } from "../sessions";
-import { sentAgain, type Draft, type Replaced } from "./drafts";
+import { hasOriginal, readyFiles, sentAgain, type Draft, type Replaced } from "./drafts";
 
 export interface SentWords {
   text: string;
@@ -10,16 +10,30 @@ export interface SentWords {
 const lines = (...texts: string[]) => texts.filter(Boolean).join("\n");
 
 /** Puts the words and files of a sent message back into the box, above what is written there. */
-export function putBack(draft: Draft, { text, attachments }: SentWords) {
+export function putBack(
+  draft: Draft,
+  { text, attachments }: SentWords,
+  item: string,
+  back?: { previous?: string },
+) {
   const restoration = newKey();
   const { text: written, chips, uncertainRemoval } = draft.read();
+  const existing = new Set(readyFiles(chips).map((file) => file.id));
   draft.update({
     uncertainRemoval,
     text: lines(text, written),
-    chips: [...sentAgain(restoration, attachments), ...chips],
+    ...(back
+      ? { restored: { item, text, restoration, ...back } }
+      : { replaces: { item, text, restoration } }),
+    chips: [
+      ...sentAgain(
+        restoration,
+        attachments?.filter((file) => !existing.has(file.id)),
+      ),
+      ...chips,
+    ],
     failure: null,
   });
-  return { text, restoration };
 }
 
 /** Takes what `putBack` put there out again, unless the person changed the words. */
@@ -28,7 +42,7 @@ export function takeOut(
   { text: words, restoration }: Pick<Replaced, "text" | "restoration">,
 ) {
   const { text, chips, uncertainRemoval } = draft.read();
-  if ((words || !restoration) && text !== words && !text.startsWith(words + "\n")) return;
+  if ((words || !restoration) && !hasOriginal(text, words)) return;
   draft.update({
     uncertainRemoval,
     text: words ? text.slice(words.length + 1) : text,
@@ -44,13 +58,12 @@ export function takeOut(
 /** Edits a sent message: the next message takes its place. */
 export function editSent(draft: Draft, item: string, message: SentWords) {
   stopEditingSent(draft);
-  const restored = putBack(draft, message);
-  draft.update({ replaces: { item, ...restored } });
+  putBack(draft, message, item);
 }
 
 export function stopEditingSent(draft: Draft) {
   const { replaces } = draft.read();
   if (!replaces) return;
-  takeOut(draft, replaces);
+  if (!replaces.changed) takeOut(draft, replaces);
   draft.update({ replaces: undefined, failure: null });
 }

@@ -55,6 +55,15 @@ describe("hello time limit", () => {
 });
 
 describe("messages", () => {
+  test("desktop features follow the platform even when session moves are unavailable", () => {
+    const [hello] = setup().sent;
+    if (hello?.type !== "hello") throw new Error("Expected hello");
+    expect(hello.features).not.toContain("session-move");
+    expect(hello.features).not.toContain("session-move-history");
+    for (const feature of ["agent-desktops", "desktop-control"])
+      expect(hello.features.includes(feature)).toBe(process.platform === "linux");
+  });
+
   test("the hello says what the clock of the server says", () => {
     const before = Date.now();
     const [hello] = setup().sent;

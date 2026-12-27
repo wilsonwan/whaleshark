@@ -9,13 +9,13 @@ import {
 } from "@whaleshark/protocol";
 import { prefix } from "../schedules/check.ts";
 import { newId } from "../schedules/store.ts";
-import type { Incoming } from "./index.ts";
+import type { Delivery } from "./way/index.ts";
 
 const dummy = randomBytes(32);
 const field = boundedText(256);
 
-export function verify(
-  input: Incoming,
+export function beginSignature(
+  input: Delivery,
   sender: Webhook["sender"] | undefined,
   secret: string | undefined,
 ) {
@@ -27,7 +27,14 @@ export function verify(
   const signature = headers.get(github ? "x-hub-signature-256" : "x-webhook-signature") ?? "";
   const mac = createHmac("sha256", secret ?? dummy);
   if (!github) mac.update(timestamp + ".");
-  const digest = mac.update(input.body).digest();
+  return { mac, github, timestamp, headers, signature, secret, hook: input.hook, sender, bytes: 0 };
+}
+
+export function verify(
+  { mac, github, timestamp, headers, signature, secret }: ReturnType<typeof beginSignature>,
+  at: number,
+) {
+  const digest = mac.digest();
   const hex = /^sha256=([0-9a-fA-F]{64})$/.exec(signature)?.[1];
   if (!timingSafeEqual(digest, hex ? Buffer.from(hex, "hex") : Buffer.alloc(32)) || !hex || !secret)
     return;
@@ -41,7 +48,7 @@ export function verify(
     event,
     invalid:
       (!deliveryId && (github || id !== undefined)) || (!event && (github || name !== undefined)),
-    old: !github && Math.abs(input.at / 1000 - Number(timestamp)) > webhookSkewSeconds,
+    old: !github && Math.abs(at / 1000 - Number(timestamp)) > webhookSkewSeconds,
   };
 }
 

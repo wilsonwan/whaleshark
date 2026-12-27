@@ -61,7 +61,7 @@ export function isBranchPrefix(prefix: string): boolean {
   return byteLength(prefix) <= maxBranchPrefixBytes && isBranchName(`${prefix}session`);
 }
 
-const refPartSchema = bytesBetween(1, maxBaseNameBytes).refine(
+export const refPartSchema = bytesBetween(1, maxBaseNameBytes).refine(
   isBranchName,
   "expected a valid Git branch name",
 );

@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -1168,6 +1169,7 @@ describe("run log", () => {
     expect(search).not.toHaveBeenCalled();
     change("  ");
     await act(async () => {
+      handledShortcut(input(), "Enter", { ctrlKey: true, shiftKey: true });
       fireEvent.keyDown(input(), { key: "Enter", repeat: true });
       fireEvent.keyDown(input(), { key: "Enter", isComposing: true });
     });

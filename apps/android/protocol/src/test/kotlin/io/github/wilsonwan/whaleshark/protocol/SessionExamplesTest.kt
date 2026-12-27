@@ -288,6 +288,8 @@ class SessionExamplesTest {
                                     it.name == "summary" &&
                                         (value is PullDetail || value is RunDetail) -> fields
                                 value is PullResult && it.name == "pull" -> fields["pullRequest"]
+                                value is ForgeReview && it.name == "cut" ->
+                                    fields[it.name] ?: JsonPrimitive(false)
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is QuestionAnswer && it.name == "attachments" ->
@@ -731,7 +733,12 @@ class SessionExamplesTest {
             "devices.start" -> startEmulator(p.str("device"))
             "devices.stop" -> stopEmulator(p.str("device"))
             "devices.create" -> createEmulator(emulatorSettings())
-            "devices.change" -> changeEmulator(p.str("device"), emulatorSettings())
+            "devices.change" ->
+                changeEmulator(
+                    p.str("device"),
+                    emulatorSettings(),
+                    p["expected"]?.let { emulatorSettings("expected") },
+                )
             "devices.delete" -> deleteEmulator(p.str("device"))
             "devices.setAtOnce" -> setEmulatorsAtOnce(p.num("count").toInt())
             "devices.pair" -> pairPhone(p.str("code"), p["address"]?.jsonPrimitive?.content)
@@ -859,7 +866,9 @@ class SessionExamplesTest {
                     p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content },
                 )
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
-            "sessions.delete" -> deleteSession(session())
+            "sessions.privateFiles" -> privateFiles(session())
+            "sessions.delete" ->
+                deleteSession(session(), "deleteFiles" in p && p.flag("deleteFiles"))
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
                 archivedSessions(
@@ -1248,6 +1257,7 @@ class SessionExamplesTest {
                 "sessions.keep",
                 "sessions.unsent",
                 "sessions.pin",
+                "sessions.privateFiles",
                 "sessions.delete",
                 "sessions.archive",
                 "sessions.archived",
@@ -1350,6 +1360,9 @@ class SessionExamplesTest {
             assertEquals(name, method in plansOfSchedules, calls.isEmpty())
             for (raw in table.objects("result")) {
                 when (val result = method.result(raw.with("later", "field"))) {
+                    is PrivateFiles -> compareFields(raw["folder"], result)
+                    is DeleteResult ->
+                        assertEquals(raw["keptPath"]?.jsonPrimitive?.content, result.keptPath)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
                         assertEquals(

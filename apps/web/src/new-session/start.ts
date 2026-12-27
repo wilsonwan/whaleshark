@@ -70,6 +70,7 @@ type KeepTried = (
     text: string;
     files: Attachment[];
     project: string;
+    agent: string;
     attempt: "keyed" | { seq: number; queue: string[] };
   },
   source: SessionSource,
@@ -106,7 +107,15 @@ export async function startNewSession(
   try {
     outcome = await source.startSession(
       from?.project === request.project
-        ? { ...request, key, from: { kind: from.kind, number: from.number } }
+        ? {
+            ...request,
+            key,
+            from: {
+              kind: from.kind,
+              number: from.number,
+              ...(from.source && { source: from.source }),
+            },
+          }
         : { ...request, key },
     );
   } catch (error) {
@@ -143,6 +152,7 @@ export async function startNewSession(
         text: request.text,
         files,
         project: request.project,
+        agent: request.agent,
         attempt: outcome.keyed ? "keyed" : { seq: 0, queue: [] },
       },
       source,
@@ -167,7 +177,7 @@ export async function startNewSession(
     else if (draft.read().excerpts.length) draft.update({ excerpts: [] });
   };
   if (failure && unchanged()) {
-    draft.update({ failure: failure.message, chips: uploaded(files, failure) });
+    draft.update({ failure: failure.message, chips: uploaded(files, failure, chips) });
     revision = draft.revision;
   }
   if (mine !== attempt) {

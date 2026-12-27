@@ -11,7 +11,7 @@ import { useDesktop } from "../connection";
 import type { Desktop } from "../desktop";
 import { localMachine } from "../desktop/server";
 import { unavailableLines } from "../dictation/display";
-import { finishOngoing, useUnheard } from "../dictation";
+import { dictationParams, finishOngoing, useUnheard } from "../dictation";
 import { useSpeechTarget, type SpeechEngine, type SpeechTarget } from "../dictation/place";
 import { useDictation, useDictationSource, type DictationSource } from "../dictation/source";
 import { useMachines } from "../machines";
@@ -181,9 +181,9 @@ export function useStartConversation(session: string): (() => void) | null {
   const tooOld = own.status === "unavailable" && own.reason === "no-dictation" && !speech().ok;
   if (!tools || tooOld) return null;
   const missingVoice = () => {
-    const reader = tools.sourceFor(
-      readingMachine(readVoiceChoice().modelComputer, machines, machine),
-    );
+    const choice = readVoiceChoice();
+    if (choice.kind !== "model") return undefined;
+    const reader = tools.sourceFor(readingMachine(choice.modelComputer, machines, machine));
     const status = reader?.status();
     return status?.status === "available" && status.state.model.download.state !== "ready"
       ? reader
@@ -468,11 +468,9 @@ function RunningConversation({
       ...(started && { controls: started.controls }),
       settings: readConversationSettings,
       ears: microphoneEars(ready.source.microphone, ready.source),
-      transcriber: dictationTranscriber(ready.source, ready.machine, () => ({
-        ...(agent && { agent }),
-        ...(project && ready.source === own && { project }),
-        ...(ready.engine && { engine: ready.engine }),
-      })),
+      transcriber: dictationTranscriber(ready.source, ready.machine, () =>
+        dictationParams(own, ready, project, agent),
+      ),
       mouth: playerMouth(tools.player, id, () => voice.current()),
       timer: {
         after(ms, run) {

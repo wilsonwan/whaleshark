@@ -1,91 +1,59 @@
 import { useUpdateAll } from "./UpdateAll";
 import { agentUpdatesFeature } from "@whaleshark/protocol";
-import { SwitchSetting, updateAgents } from "../settings";
+import { useEveryTarget } from "../settings";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ConnectionNotice, directorySummary, toneDot } from "../connection";
+import { ConnectionNotice } from "../connection";
 import { localMachine } from "../desktop/server";
 import { inSentence, useMachineName } from "../machines/name";
-import { listModels } from "../new-session";
-import { listAgents, useAgentList, useListAgentsWhenShown } from "../new-session/agents";
+import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import {
+  ready,
   hasFeature,
   SourceProvider,
   useConnection,
   useSource,
   useSourceState,
   type Agent,
-  type SessionSource,
 } from "../sessions";
 import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
 import { AgentMark } from "../agent-line/AgentMark";
-import { ArrowLeft, ChevronRight, Ellipsis, RefreshCw } from "lucide-react";
+import { ArrowLeft, ChevronRight, Ellipsis } from "lucide-react";
 import { useSetting } from "../settings/setting";
 import { AgentDetail, ShownModels, useProviderCount } from "./AgentDetail";
-import { openAgentSettings, leaveAgent, showAgentsOf, useAgentsPlace, wayBack } from "./open";
+import { openAgentSettings, leaveAgent, useAgentsPlace, wayBack } from "./open";
 import { agentPreferences, isOff, withSetup } from "./preferences";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
-import { Tabs } from "../ui/Tabs";
+import { Automatic, ComputerAgents, OfflineComputers } from "./ComputerAgents";
 import { SetupDialog, type Selection } from "./SetupDialog";
 import type { Setups } from "./runs";
 import { explanation, offers, stateWords } from "./setup";
 import { InstallNote } from "./InstallNote";
-import { SetupActions } from "./SetupActions";
+import { checkAgent, SetupActions } from "./SetupActions";
 import { setupsOf } from "./setups";
 
-/** The agents of one connection at a time. `inUse` is the connection the person works on. */
 export function AgentsPage({ inUse }: { inUse?: string }) {
   const source = useSource();
-  const { machines, several, chosen } = useScope();
+  const { machines, several } = useScope();
   const place = useAgentsPlace();
-  const has = (id: string | null | undefined) => machines.some((machine) => machine.id === id);
-  const shown = [place.machine, chosen, inUse].find(has) ?? machines[0]?.id;
-  const target = (shown && source.forMachine?.(shown)) || source;
-  const summary = machines.map(directorySummary);
-  const away = machines.some(
-    (machine, i) => machine.id === shown && summary[i]!.tone !== "connected",
-  );
-  const page = <Agents agent={place.agent} focus={place.focus} counted />;
-  const tabs = () => (
-    <Tabs
-      aria-label="Connections"
-      segmented
-      value={shown}
-      onValueChange={showAgentsOf}
-      bar={{ drags: false, end: away ? null : <CheckAgain source={target} /> }}
-      tabs={machines.map((machine, i) => {
-        const { text, tone } = summary[i]!;
-        return {
-          value: machine.id,
-          label: machine.name,
-          name: `${machine.name}, ${text}`,
-          title: machine.name,
-          icon: (
-            <span aria-hidden className={cx("size-1.75 shrink-0 rounded-full", toneDot[tone])} />
-          ),
-          panel: machine.id === shown ? page : undefined,
-        };
-      })}
-    />
-  );
+  const targets = useEveryTarget();
+  const online = targets.filter((t) => ready(t.connection));
+  const [combined, setCombined] = useState(false);
+  const showCombined = (several && online.length !== 1) || (combined && place.agent !== null);
+  if (combined !== showCombined) setCombined(showCombined);
+  if (showCombined) return <ComputerAgents />;
+  const away = several ? targets.filter((t) => !ready(t.connection)) : [];
+  const id = machines[0]?.id ?? inUse;
+  const target = online[0]?.source ?? ((id && source.forMachine?.(id)) || source);
   return (
     <SourceProvider key={target.routeKey ?? ""} source={target}>
+      <OfflineComputers away={away} />
       <Listing />
-      {!several || place.agent !== null ? page : tabs()}
+      <Agents agent={place.agent} focus={place.focus} counted />
     </SourceProvider>
-  );
-}
-
-function CheckAgain({ source }: { source: SessionSource }) {
-  return (
-    <IconButton
-      label="Check again"
-      icon={<RefreshCw />}
-      onClick={() => listAgents(source, true, true)}
-    />
   );
 }
 
@@ -145,7 +113,7 @@ function AgentList({
   const connecting = connection.source === "server" && connection.state.state === "connecting";
   const { list, reload } = useAgentList(source);
   const [selection, select] = useState<Selection | null>(null);
-  const automatic = useSetting(updateAgents, true);
+  const targets = useEveryTarget();
   const preferences = useSetting(agentPreferences, true);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -201,7 +169,7 @@ function AgentList({
             actions={<SetupActions agent={shown} agents={agents} setups={setups} select={select} />}
           />
           <InstallNote agent={shown} setups={setups} />
-          <AgentDetail agent={shown} preferences={preferences} />
+          <AgentDetail key={shown.id} agent={shown} preferences={preferences} />
         </div>
       );
     if (setups.status === "offline")
@@ -219,9 +187,9 @@ function AgentList({
     const installed = agents.filter((agent) => agent.state !== "missing");
     const cards =
       installed.length === 0 && missing.length > 0 ? (
-        <section aria-label={`No agents on ${name} yet`} className="flex flex-col gap-5 pt-3">
+        <section aria-label="No agents installed yet" className="flex flex-col gap-5 pt-3">
           <div className="text-center">
-            <h3 className="text-title">No agents on {name} yet</h3>
+            <h3 className="text-title">No agents installed yet</h3>
             <p className="text-muted">
               Install at least one. It uses the account you already have.
             </p>
@@ -251,18 +219,17 @@ function AgentList({
       ) : null;
     return (
       <SettingsPageBody>
-        {supported && automatic.value !== undefined && (
+        {supported && (
           <SettingsGroup>
-            <SwitchSetting
-              setting={updateAgents}
-              own
-              name="Update agents by itself while nothing is running"
+            <Automatic
+              computers={targets.filter((t) => t.source === source)}
+              away={targets.filter((t) => !ready(t.connection))}
             />
           </SettingsGroup>
         )}
         {cards ?? (
           <>
-            <SettingsGroup label={`Installed on ${name}`} actions={updates}>
+            <SettingsGroup label="Installed" actions={updates}>
               {installed.map(row)}
             </SettingsGroup>
             {missing.length > 0 && (
@@ -283,7 +250,7 @@ function AgentList({
           className="-ml-2 flex h-8 items-center gap-2 self-start rounded-row px-2 text-small font-medium hover:bg-hover"
         >
           <ArrowLeft aria-hidden className="size-4" />
-          Agents on {name}
+          Back to agents
         </button>
       )}
       {setups.status !== "offline" && setups.error && !selection && (
@@ -479,8 +446,7 @@ function AgentHeader({
           )}
           <MenuItem
             onClick={() => {
-              listAgents(setups.source, true, true);
-              if (agent.capabilities.models) listModels(setups.source, agent.id, "now");
+              checkAgent(setups, agent);
             }}
           >
             Check again

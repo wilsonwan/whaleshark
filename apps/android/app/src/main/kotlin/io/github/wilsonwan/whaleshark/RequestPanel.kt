@@ -790,7 +790,6 @@ private fun QuestionGroup(
         if (question.written) {
             if (question.options.isNotEmpty()) HorizontalDivider()
             val agent = request.attachmentAgent()
-            var menu by remember { mutableStateOf(false) }
             if (response.written.chips.isNotEmpty())
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -827,9 +826,10 @@ private fun QuestionGroup(
                                 agent.images,
                                 agent.files,
                                 request to index,
+                                request.photoDestination(index),
                                 { !request.busy && request.attachmentAgent() == agent },
-                                menu,
-                                { menu = it },
+                                request.addingTo == index,
+                                { request.addingTo = if (it) index else null },
                                 picking = { active ->
                                     if (active) request.picking.add(index)
                                     else request.picking.remove(index)

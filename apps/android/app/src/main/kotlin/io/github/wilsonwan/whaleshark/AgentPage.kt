@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -25,32 +26,132 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.AddedModel
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
+import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.FavoriteModel
+import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
+import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.SettingsScope
+import io.github.wilsonwan.whaleshark.protocol.SetupAction
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.launch
 
 private const val HIDDEN_ALPHA = 0.6f
 
-/** One agent of a connection: whether it is on, and how its models show in pickers. */
+private class AgentEdits(
+    private val stores: List<AgentPreferenceStore>,
+    private val scope: SettingsScope?,
+) {
+    val kept
+        get() = stores.isNotEmpty()
+
+    fun of(id: String) = stores.firstOrNull()?.of(id) ?: AgentPreference()
+
+    fun change(id: String, edit: (AgentPreference) -> AgentPreference?) {
+        for (store in stores) store.change(id, scope, change = edit)
+    }
+
+    val saving
+        get() = stores.any { it.saving }
+
+    fun keeps(id: String, model: AddedModel) = stores.all { store ->
+        store.of(id).added.any { it.id == model.id && it.name.orEmpty() == model.name }
+    }
+
+    fun save(
+        id: String,
+        onSaved: () -> Unit,
+        onFailure: (String) -> Unit,
+        onPartial: () -> Unit,
+        edit: (AgentPreference) -> Adding,
+    ) {
+        fun message(store: AgentPreferenceStore, reason: String) =
+            if (scope == null) reason else "${store.name} · $reason"
+
+        val changes = stores.associateWith { store ->
+            when (val result = edit(store.of(id))) {
+                is Adding.Added -> result.preference
+                is Adding.Refused -> return onFailure(message(store, result.reason))
+            }
+        }
+        var remaining = changes.size
+        for ((store, next) in changes) store.change(
+            id,
+            scope,
+            onSaved = { if (--remaining == 0) onSaved() },
+            onFailure = {
+                if (changes.size > 1) onPartial()
+                onFailure(message(store, it))
+            },
+        ) {
+            next
+        }
+    }
+}
+
+private fun sharedStars(copies: List<AgentCopy>): Stars? {
+    val all = copies.mapNotNull { it.sessions.stars.on(it.connection) }
+    if (all.isEmpty()) return null
+    return object : Stars {
+        override val models = all.first().models
+        override val failure
+            get() = all.firstNotNullOfOrNull { it.failure }
+
+        override fun toggle(favorite: FavoriteModel) {
+            val before = starred(favorite.agent, favorite.model)
+            for (stars in all) if (stars.starred(favorite.agent, favorite.model) == before)
+                stars.toggle(favorite)
+        }
+    }
+}
+
 @Composable
 internal fun AgentPage(
     sessions: MachineSessions,
     agent: Agent,
     connection: Connected,
+    copies: List<AgentCopy> = emptyList(),
+    computers: List<AgentComputer> = emptyList(),
+    computer: String? = null,
     back: () -> Unit,
 ) {
+    var editing by rememberSaveable(agent.id) { mutableStateOf<String?>(null) }
+    val own = copies.find { it.computer.machine.entry.id == editing && it.computer.own }
+    val ownState = rememberSaveableStateHolder()
+    if (own != null) {
+        ownState.SaveableStateProvider(own.computer.machine.entry.id) {
+            AgentPage(own.sessions, own.agent, own.connection, computer = own.name) {
+                editing = null
+            }
+        }
+        return
+    }
+    val several = copies.isNotEmpty()
     BackHandler(onBack = back)
     val lists = sessions.models
     DisposableEffect(lists, agent.id) { onDispose(lists.hold(agent.id)) }
-    val store = sessions.agentPreferences
-    val kept = store.current != null
+    val stores =
+        if (several) copies.filterNot { it.computer.own }.map { it.sessions.agentPreferences }
+        else listOf(sessions.agentPreferences)
+    val store =
+        AgentEdits(
+            stores.filter { it.current != null },
+            when {
+                several -> SettingsScope.EVERYWHERE
+                computer != null -> SettingsScope.HERE
+                else -> null
+            },
+        )
+    val kept = store.kept
     val preference = store.of(agent.id)
     val read = lists.current(connection, agent.id)
-    val stars = sessions.stars.on(connection)
+    val stars = if (several) sharedStars(copies) else sessions.stars.on(connection)
     var sheet by rememberSaveable { mutableStateOf<String?>(null) }
+    val sheetState = rememberSaveableStateHolder()
     val lastRead = remember(connection, agent.id) { LastModels() }
     val listed = (read as? SessionResult.Success)?.value
     if (listed != null) lastRead.models = listed
@@ -60,43 +161,48 @@ internal fun AgentPage(
         }
     val offersCheck = read is SessionResult.Failure || sessions.setups.offersCheck(agent)
     Page(
-        agent.displayName.marked(),
+        agent.displayName.marked() + computer?.let { " on $it" }.orEmpty(),
         back,
         Modifier.testTag("agent-page"),
         actions =
             listOfNotNull(
                 HeaderAction(LineIcons.refreshCw, "Check again", "agent-page-check") {
-                        checkAgain(sessions, agent, connection)
+                        if (several)
+                            copies.forEach { checkAgain(it.sessions, it.agent, it.connection) }
+                        else checkAgain(sessions, agent, connection)
                     }
-                    .takeUnless { offersCheck }
+                    .takeUnless { !several && offersCheck }
             ),
     ) {
         LazyColumn(Modifier.weight(1f).testTag("agent-page-list")) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                    Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { AgentStatus(agent, sessions.setups) }
-                        AgentAction(sessions, agent, connection)
+            if (!several && computer == null)
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                        Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { AgentStatus(agent, sessions.setups) }
+                            AgentAction(sessions, agent, connection)
+                        }
+                        AgentNote(sessions.setups, agent)
+                        OtherAgentActions(sessions.setups, agent, connection)
                     }
-                    AgentNote(sessions.setups, agent)
-                    OtherAgentActions(sessions.setups, agent, connection)
                 }
-            }
             if (kept)
                 item {
                     SwitchRow(
-                        "Turned on",
+                        "Turned on" + computer?.let { " on $it" }.orEmpty(),
                         "agent-on",
                         !preference.off,
-                        "A turned-off agent is left out of every picker, and nothing new starts with it.",
+                        if (several) null
+                        else
+                            "A turned-off agent is left out of every picker, and nothing new starts with it.",
                     ) { on ->
                         store.change(agent.id) { it.copy(off = !on) }
                     }
                 }
-            else
+            else if (!several)
                 item {
                     Caption(
                         "This connection's server keeps no agent settings. Update it to turn " +
@@ -105,11 +211,15 @@ internal fun AgentPage(
                             .testTag("agent-older"),
                     )
                 }
-            if (kept) item { SharedModels(sessions) }
-            store.failure?.let {
-                item { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
-            }
+            if (kept && !several && computer == null) item { SharedModels(sessions) }
+            if (!several)
+                sessions.agentPreferences.failure?.let {
+                    item { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
+                }
+            if (!several && computer == null)
+                item { QuickReplySetting(sessions, agent, connection) }
             when {
+                !agent.models && several -> Unit
                 !agent.models ->
                     item {
                         Caption(
@@ -117,7 +227,7 @@ internal fun AgentPage(
                             Modifier.padding(20.dp),
                         )
                     }
-                read == null ->
+                models == null && read == null ->
                     item {
                         Text(
                             "Loading models…",
@@ -128,8 +238,14 @@ internal fun AgentPage(
                     item {
                         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                             Text("This agent did not list its models.")
-                            MessageLine(read.displayMessage())
-                            Action("Check again", "agent-models-retry") {
+                            MessageLine(
+                                if (several) "${sessions.name} · ${read.displayMessage()}"
+                                else read.displayMessage()
+                            )
+                            Action(
+                                if (several) "Check again on ${sessions.name}" else "Check again",
+                                "agent-models-retry",
+                            ) {
                                 lists.retry(connection, agent.id)
                             }
                         }
@@ -143,27 +259,173 @@ internal fun AgentPage(
                                     .testTag("agent-models-outdated"),
                             )
                         }
-                    modelItems(agent, models, preference, kept, stars, store) { sheet = it }
+                    modelItems(agent, models, preference, kept, stars, store) {
+                        sheetState.removeState(it)
+                        sheet = it
+                    }
+                }
+            }
+            if (several) {
+                item {
+                    var expanded by rememberSaveable { mutableStateOf(false) }
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        DetailsToggle("How this works", "agent-sharing", expanded) {
+                            expanded = !expanded
+                        }
+                        if (expanded)
+                            Caption(
+                                "Settings apply to computers that share them. Sign in separately on each computer."
+                            )
+                    }
+                    InstallAcross(copies)
+                }
+                for (c in computers) item(key = "computer:${c.machine.entry.id}") {
+                    val copy = copies.find { it.computer === c }
+                    if (copy == null)
+                        Caption(
+                            "${c.name} · " +
+                                when (val result = c.result) {
+                                    null -> "Loading…"
+                                    is SessionResult.Failure -> result.message
+                                    else -> "Not listed"
+                                },
+                            Modifier.padding(20.dp),
+                        )
+                    else
+                        ComputerAgent(copy) {
+                            ownState.removeState(c.machine.entry.id)
+                            editing = c.machine.entry.id
+                        }
                 }
             }
         }
     }
-    if (models != null && kept)
-        when (sheet) {
-            START_SHEET ->
+    val active = sheet
+    if (models != null && kept && active != null) {
+        sheetState.SaveableStateProvider(active) {
+            if (active == START_SHEET)
                 StartWithSheet(models, preference, { sheet = null }) { id ->
                     store.change(agent.id) { it.copy(startWith = id) }
                 }
-            ADD_SHEET ->
-                AddModelSheet(models, preference, null, { sheet = null }) { next ->
-                    store.change(agent.id) { next }
-                }
-            null -> Unit
-            else ->
-                AddModelSheet(models, preference, sheet, { sheet = null }) { next ->
-                    store.change(agent.id) { next }
+            else
+                AddModelSheet(
+                    models,
+                    preference,
+                    active.takeUnless { it == ADD_SHEET },
+                    store,
+                    agent.id,
+                ) {
+                    sheet = null
                 }
         }
+    }
+}
+
+internal fun quickRepliesEnabled(agent: String, settings: Map<String, Boolean>) =
+    settings[agent] ?: (agent == "claudecode" || agent == "opencode")
+
+@Composable
+private fun QuickReplySetting(
+    sessions: MachineSessions,
+    agent: Agent,
+    connection: Connected,
+    computer: String? = null,
+) {
+    if (!agent.sideChat || !agent.steer || QUICK_REPLIES !in connection.features) return
+    val directory by sessions.link.directory.snapshot.collectAsState()
+    val replies = directory.settings()?.quickReplies ?: return
+    val settings = sessions.serverSettings
+    var changedHere by remember(settings, agent) { mutableStateOf(false) }
+    SwitchRow(
+        "Quick replies while it works" + computer?.let { " on $it" }.orEmpty(),
+        "quick-replies",
+        quickRepliesEnabled(agent.id, replies),
+        "Codex and Pi read the whole conversation again for each quick reply, which can cost much more.",
+        enabled = !settings.saving,
+    ) { enabled ->
+        changedHere = true
+        settings.save(SettingsChange(quickReplies = replies + (agent.id to enabled))) {
+            changedHere = false
+        }
+    }
+    if (changedHere && computer == null)
+        settings.failure?.let { Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(it) } }
+}
+
+@Composable
+private fun ComputerAgent(copy: AgentCopy, edit: () -> Unit) {
+    val sessions = copy.sessions
+    val name = copy.name
+    val agent = copy.agent
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        HorizontalDivider()
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Text(name, style = MaterialTheme.typography.titleMedium)
+            AgentStatus(agent, sessions.setups)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AgentAction(sessions, agent, copy.connection, name)
+                OtherAgentActions(sessions.setups, agent, copy.connection, name)
+            }
+            AgentNote(sessions.setups, agent, name)
+            sessions.agentPreferences.failure?.let { MessageLine("$name · $it") }
+            sessions.serverSettings.failure?.let { MessageLine("$name · $it") }
+            sessions.stars.on(copy.connection)?.failure?.let { MessageLine("$name · $it") }
+            if (sessions.agentPreferences.current == null) Caption("$name keeps no agent settings.")
+            else if (copy.computer.own) {
+                val preference = sessions.agentPreferences.of(agent.id)
+                Caption(if (preference.off) "Turned off" else "Turned on")
+                preference.startWith?.let { Caption("Starts with ${it.marked()}") }
+                Action(
+                    "Edit settings on $name",
+                    "edit-models-${copy.computer.machine.entry.id}",
+                    onClick = edit,
+                )
+            }
+        }
+        QuickReplySetting(sessions, agent, copy.connection, name)
+        if (sessions.agentPreferences.current != null) SharedModels(sessions, name)
+    }
+}
+
+@Composable
+private fun InstallAcross(copies: List<AgentCopy>) {
+    val missing = copies.filter {
+        it.agent.state == AgentState.MISSING &&
+            it.agent.setup?.install?.command != null &&
+            it.setups.canBegin(it.connection, it.agent, SetupAction.INSTALL)
+    }
+    var selected by remember { mutableStateOf<Map<String, Connected>?>(null) }
+    if (missing.isNotEmpty())
+        Action("Install", "install-across", Modifier.padding(horizontal = 16.dp)) {
+            selected = missing.associate { it.computer.machine.entry.id to it.connection }
+        }
+    val chosen = selected ?: return
+    Sheet("Install ${copies.first().agent.displayName.marked()} on", { selected = null }) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            for (copy in missing) {
+                val id = copy.computer.machine.entry.id
+                val checked = chosen[id] === copy.connection
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(checked, role = Role.Checkbox) {
+                            selected = if (it) chosen + (id to copy.connection) else chosen - id
+                        }
+                        .testTag("install-on-${copy.computer.machine.entry.id}")
+                        .padding(12.dp),
+                    Arrangement.spacedBy(12.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked, null)
+                    Text(copy.name)
+                }
+            }
+        }
+        val targets = missing.filter { chosen[it.computer.machine.entry.id] === it.connection }
+        Action("Install selected", "install-selected", enabled = targets.isNotEmpty()) {
+            selected = null
+            for (copy in targets) copy.setups.install(copy.connection, copy.agent)
+        }
+    }
 }
 
 private fun models(read: SessionResult<List<AgentModel>>?) = (read as? SessionResult.Success)?.value
@@ -177,7 +439,7 @@ private fun LazyListScope.modelItems(
     preference: AgentPreference,
     kept: Boolean,
     stars: Stars?,
-    store: AgentPreferenceStore,
+    store: AgentEdits,
     open: (String) -> Unit,
 ) {
     val ordered = if (kept) orderedModels(models, preference.order) else models
@@ -425,13 +687,30 @@ private fun AddModelSheet(
     models: List<AgentModel>,
     preference: AgentPreference,
     editing: String?,
+    store: AgentEdits,
+    agent: String,
     close: () -> Unit,
-    save: (AgentPreference) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     val existing = preference.added.find { it.id == editing }
     var id by rememberSaveable { mutableStateOf(editing.orEmpty()) }
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var refusal by remember { mutableStateOf<String?>(null) }
+    var refusalId by rememberSaveable { mutableStateOf<String?>(null) }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    if (submitted && !store.saving && store.keeps(agent, AddedModel(id.trim(), name.trim())))
+        LaunchedEffect(Unit) { close() }
+    fun save(edit: (AgentPreference) -> Adding) {
+        refusal = null
+        store.save(
+            agent,
+            onSaved = { scope.launch { close() } },
+            onFailure = { refusal = it },
+            onPartial = { refusalId = id.trim() },
+            edit = edit,
+        )
+        submitted = store.saving
+    }
     Sheet(if (existing == null) "Add a model" else "Added model", close) {
         Column(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -444,9 +723,11 @@ private fun AddModelSheet(
                     {
                         id = it
                         refusal = null
+                        submitted = false
                     },
                     Modifier.fillMaxWidth().testTag("add-model-id"),
                     label = { Text("Model id") },
+                    enabled = !store.saving,
                     singleLine = true,
                 )
             } else Text(existing.id, style = MaterialTheme.typography.bodyMedium)
@@ -455,34 +736,32 @@ private fun AddModelSheet(
                 {
                     name = it
                     refusal = null
+                    submitted = false
                 },
                 Modifier.fillMaxWidth().testTag("add-model-name"),
                 label = { Text("Name (optional)") },
+                enabled = !store.saving,
                 singleLine = true,
             )
             refusal?.let { MessageLine(it) }
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End)) {
                 if (existing != null)
-                    Action("Remove", "added-remove", look = Look.DANGER) {
-                        save(preference.removed(existing.id))
+                    Action("Remove", "added-remove", enabled = !store.saving, look = Look.DANGER) {
+                        store.change(agent) { it.removed(existing.id) }
                         close()
                     }
                 Action(
                     if (existing == null) "Add" else "Save",
                     "added-save",
+                    enabled = !store.saving,
                     look = Look.FILLED,
                 ) {
-                    if (existing != null) {
-                        save(preference.renamed(existing.id, name))
-                        close()
-                    } else
-                        when (val result = preference.adding(models, id, name)) {
-                            is Adding.Added -> {
-                                save(result.preference)
-                                close()
-                            }
-                            is Adding.Refused -> refusal = result.reason
-                        }
+                    save { current ->
+                        if (existing != null) Adding.Added(current.renamed(existing.id, name))
+                        else if (refusalId == id.trim() && current.added.any { it.id == refusalId })
+                            Adding.Added(current.renamed(id.trim(), name))
+                        else current.adding(models, id, name)
+                    }
                 }
             }
         }

@@ -110,6 +110,27 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aRecreatedFileShowsBothSidesOnce() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status =
+            files.status(
+                files.changed("a", staged = "deleted", unstaged = null),
+                files.untracked("a"),
+            )
+        files.diffs["staged:a"] = files.diff("a", emptyList(), listOf("before"))
+        files.diffs["unstaged:a"] = files.diff("a", listOf("after"))
+        openFiles()
+        awaitFile(0, "a, Changed, 1 added, 1 removed")
+        awaitNode(line("Line 1, removed: before")).assertIsDisplayed()
+        awaitNode(line("Line 1, added: after")).assertIsDisplayed()
+        tag("change-1").assertDoesNotExist()
+        assertEquals(2, fake.params("git.diff").size)
+        write("Line 1, removed: before", "Keep this?")
+        tag("comment-1").assertTextContains("Keep this?")
+    }
+
+    @Test
     fun aStagedCopyRequestsOnlyItsDestination() = runTest {
         val fake = openList()
         val files = fake.files
@@ -343,9 +364,36 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun waitingCommentsCannotBeEditedDuringSend() = runTest {
+        val fake = oneFile()
+        openFiles()
+        write("Line 2, added: return a;", "Ready")
+        val reply = fake.hold("sessions.send")
+        tap("comments-send")
+        settle()
+        tag("comments-send").assertTextEquals("Sending…")
+        tag("comment-1").assertIsNotEnabled()
+        reply.complete(Unit)
+        awaitNode(hasTestTag("conversation")).assertExists()
+    }
+
+    @Test
+    fun anOpenDraftBlocksAddingCommentsToAMessage() = runTest {
+        oneFile()
+        openFiles()
+        write("Line 2, added: return a;", "Ready")
+        awaitNode(line("Line 1, removed: return 0;")).performClick()
+        settle()
+        tag("comment-field").performTextInput("Draft")
+        openMenu()
+        tag("comments-add").assertIsNotEnabled()
+    }
+
+    @Test
     fun savingCommentsShowsSavingAndDisablesBothActions() = runTest {
         startSavingComments()
         tag("comments-send").assertTextEquals("Saving…").assertIsNotEnabled()
+        tag("comment-1").assertIsNotEnabled()
         openMenu()
         tag("comments-add").assertIsNotEnabled()
     }
@@ -446,6 +494,38 @@ class SessionChangesTest : ShellFixture() {
         menu("git-refresh")
         tag("comment-1").assertTextContains("src/cart.ts, line 2")
         tag("comments-send").assertExists()
+    }
+
+    @Test
+    fun aDraftCanBeCancelledAfterItsFileDisappears() = runTest {
+        val files = oneFile().files
+        openFiles()
+        write("Line 2, added: return a;", "Ready")
+        awaitNode(line("Line 1, removed: return 0;")).performClick()
+        settle()
+        tag("comment-field").performTextInput("Draft")
+        files.status = files.status()
+        menu("git-refresh")
+        awaitNode(hasText("No changes"))
+        tag("comment-field").assert(hasText("Draft"))
+        tap("comment-cancel")
+        settle()
+        tag("comments-send").assertTextEquals("Send 1 comment").assertIsEnabled()
+    }
+
+    @Test
+    fun aConflictReplacesTheOldLinesCountsAndSeenControl() = runTest {
+        val files = oneFile().files
+        openFiles()
+        write("Line 2, added: return a;", "Keep this")
+        awaitTag("seen-0")
+        files.status = files.status(files.conflicted("src/cart.ts"), operation = "merge")
+        menu("git-refresh")
+        repeat(4) { settle() }
+        tag("change-0").assertContentDescriptionEquals("cart.ts, Conflict, in src")
+        compose.onNode(line("Line 2, added: return a;")).assertDoesNotExist()
+        tag("seen-0").assertDoesNotExist()
+        tag("comment-1").assertTextContains("src/cart.ts, line 2")
     }
 
     @Test
@@ -579,6 +659,30 @@ class SessionChangesTest : ShellFixture() {
     }
 
     @Test
+    fun aReplacementOnAnotherPageKeepsTheDeletion() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val deletion = files.changed("a", staged = "deleted", unstaged = null)
+        fake.answers("git.status") { params ->
+            if ("after" in params) files.status(files.untracked("a"))
+            else
+                buildJsonObject {
+                    for ((key, value) in files.status(deletion)) put(key, value)
+                    putJsonObject("next") {
+                        put("group", 1)
+                        put("path", "a")
+                    }
+                }
+        }
+        files.diffs["staged:a"] = files.diff("a", emptyList(), listOf("before"))
+        files.diffs["unstaged:a"] = files.diff("a", listOf("after"))
+        openFiles()
+        tap("more-changes")
+        awaitFile(0, "a, Changed, 1 added, 1 removed")
+        tag("change-1").assertDoesNotExist()
+    }
+
+    @Test
     fun loadMoreChanges() = runTest {
         val fake = openList()
         val files = fake.files
@@ -618,7 +722,11 @@ class SessionChangesTest : ShellFixture() {
         }
         openList(fake)
         openFiles()
-        compose.onNodeWithText("This folder holds Git data.").assertExists()
+        compose
+            .onNodeWithText(
+                "This is Git’s own folder. Choose the folder that contains your project files."
+            )
+            .assertExists()
         tag("start-git").assertDoesNotExist()
     }
 

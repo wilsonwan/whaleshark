@@ -14,6 +14,7 @@ import { createMachinesStore } from "../machines/store";
 import { listAgents, useListAgentsWhenShown } from "../new-session/agents";
 import type { RequestRecord } from "../requests/model";
 import {
+  openSessionAt,
   SourceProvider,
   type TimelineListener,
   useSource,
@@ -41,7 +42,7 @@ import { renderApp, setWindowSize } from "../test/app";
 import { fakeMachines, localSummary } from "../test/machines";
 import { approvalRequest, questionRequest } from "../test/requests";
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
-import { project, session, T0 } from "../test/sessions";
+import { needing, openItem, project, session, T0 } from "../test/sessions";
 import { agentItem, compactionItem, toolItem, userItem } from "../test/timeline";
 import { initAppearance } from "../theme";
 import { errorLimit } from "./CompactionLine";
@@ -864,6 +865,7 @@ describe("a request line", () => {
       ],
     });
     const button = screen.getByRole("button", { name: "You answered 2 questions" });
+    expect(button.textContent).toContain("Loop · Tests, Lint, and types");
     expect(button.getAttribute("aria-expanded")).toBe("false");
     await user.click(button);
     expect(button.getAttribute("aria-expanded")).toBe("true");
@@ -1720,7 +1722,8 @@ describe("the timeline in the app", () => {
         sessions: [session("a", { state: "working", workingSince: Date.now() - 65_000 })],
       });
       const region = await open();
-      expect(within(region).getByText("Working").textContent).toContain("1m");
+      expect(within(region).queryByText("Working")).toBeNull();
+      expect(document.querySelector("[data-activity]")?.textContent).toContain("1m");
     });
 
     test("a message from a script grows as versions arrive, with Working below it while the session works", async () => {
@@ -1730,7 +1733,7 @@ describe("the timeline in the app", () => {
         scripts: [script],
       });
       const region = await open();
-      expect(within(region).getByText("Working")).toBeTruthy();
+      expect(document.querySelector("[data-activity]")?.textContent).toContain("Working");
       await act(() => vi.advanceTimersByTimeAsync(166));
       expect(within(region).getByRole("article", { name: "Codex" }).textContent).toContain(
         "Streaming",
@@ -1739,7 +1742,7 @@ describe("the timeline in the app", () => {
       const message = within(region).getByRole("article", { name: "Codex" });
       expect(message.querySelector("strong")?.textContent).toBe("bits");
       await act(() => vi.advanceTimersByTimeAsync(100));
-      expect(within(region).queryByText("Working")).toBeNull();
+      expect(document.querySelector("[data-activity]")).toBeNull();
     });
   });
 
@@ -2033,6 +2036,23 @@ describe("the timeline in the app", () => {
     });
   });
 
+  test("a search result reveals the matching intermediate answer in Minimal", async () => {
+    const { source } = setUp({
+      items: [
+        userDraft("question"),
+        agentDraft("a1", "First answer"),
+        agentDraft("a2", "Last answer"),
+      ],
+    });
+    const region = await open();
+    act(() => writeSavedSetting("reader.mode", "Minimal"));
+    expect(screen.queryByText("First answer")).toBeNull();
+    act(() => openSessionAt(source, session("a"), 2));
+    expect(region.querySelector("[data-target]")?.textContent).toContain("First answer");
+    await act(() => vi.advanceTimersByTimeAsync(2100));
+    expect(within(region).getByText("First answer")).toBeTruthy();
+  });
+
   test("a quote reveals an answer hidden in Minimal", async () => {
     setUp({
       items: [
@@ -2095,6 +2115,26 @@ describe("the timeline in the app", () => {
       const fetches = vi.spyOn(result.source, "fetchTimeline");
       return { ...result, fetches };
     }
+
+    test("an older request waits for reconnection before loading its conversation link", async () => {
+      const request = approvalRequest();
+      const items = [
+        openItem(request),
+        ...Array.from({ length: 50 }, (_, i) => userDraft("u" + i)),
+      ];
+      const source = createAgentSource({ sessions: [session("a")], timelines: { a: items } });
+      renderApp({ source });
+      const region = await open();
+      const fetches = vi.spyOn(source, "fetchTimeline");
+      act(source.disconnect);
+      act(() => source.put({ sessions: [needing("a", "approval", T0, {}, request)] }));
+      expect(document.querySelector("[data-request-card]")).toBeTruthy();
+      expect(fetches).not.toHaveBeenCalled();
+      act(() => source.reconnect());
+      expect(fetches).toHaveBeenCalledExactlyOnceWith("a", 2);
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).getByRole("button", { name: /^Show request:/ })).toBeTruthy();
+    });
 
     test("scrolling offline waits for the connection before fetching earlier messages", async () => {
       const items = Array.from({ length: 51 }, (_, index) => userDraft("u" + index));
@@ -2506,7 +2546,8 @@ describe("the timeline in the app", () => {
         sessions: [session("a", { state: "working", workingSince: at - 300_000 })],
       });
       const region = await open();
-      const line = () => within(region).getByRole("button", { name: "Running pnpm build" });
+      expect(within(region).queryByText("pnpm build")).toBeNull();
+      const line = () => screen.getByRole("button", { name: "Running pnpm build" });
       expect(line().textContent).toContain("5m 00s");
       await act(() => vi.advanceTimersByTimeAsync(5_000));
       expect(line().textContent).toMatch(/build1[01]s$/);
@@ -2579,6 +2620,49 @@ describe("the timeline in the app", () => {
       expect(within(region).getByText("Weekly limit reached")).toBeTruthy();
     });
 
+    test("the activity panel stays closed on the next turn", async () => {
+      const working = session("a", { state: "working" });
+      const { source } = setUp({
+        sessions: [working],
+        items: [toolDraft("c", command("pnpm build"), "running", null)],
+      });
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: "Running pnpm build" }));
+      expect(screen.getByRole("dialog", { name: "Running in the background" })).toBeTruthy();
+      act(() => {
+        source.write("a", toolDraft("c", command("pnpm build")));
+        source.put({ sessions: [session("a", { state: "done" })] });
+      });
+      await nextFrame();
+      act(() => source.put({ sessions: [working] }));
+      expect(screen.queryByRole("dialog", { name: "Running in the background" })).toBeNull();
+      expect(screen.queryByText("No running steps")).toBeNull();
+    });
+
+    test("only the activity line gives the current limit and reset time", async () => {
+      const resetsAt = Date.now() + 3600000;
+      setUp({
+        sessions: [session("a", { state: "error" })],
+        items: [
+          userDraft("u"),
+          {
+            kind: "turn-end",
+            id: "end",
+            time: T0,
+            outcome: "failed",
+            error: "Exceeded",
+            limit: { resetsAt },
+          },
+        ],
+      });
+      const region = await open();
+      expect(document.querySelector("[data-activity]")?.textContent).toMatch(
+        /Usage limit reached · .*\d\d:\d\d/,
+      );
+      expect(region.textContent).not.toContain("usage limit");
+      expect(within(region).getByRole("button", { name: "Try again" })).toBeTruthy();
+    });
+
     test("a running command from a script grows its output, then shows done", async () => {
       const script: Script = {
         session: "a",
@@ -2606,11 +2690,12 @@ describe("the timeline in the app", () => {
       setUp({ sessions: [session("a", { state: "working" })], scripts: [script] });
       const region = await open();
       await act(() => vi.advanceTimersByTimeAsync(116));
-      const work = within(region).getByRole("button", { name: "Running pnpm build" });
+      const work = screen.getByRole("button", { name: "Running pnpm build" });
       act(() => work.click());
-      expect(toolLine(region, "Running pnpm build, running")).toBeTruthy();
+      const panel = screen.getByRole("dialog", { name: "Running in the background" });
+      expect(toolLine(panel, "Running pnpm build, running")).toBeTruthy();
       await act(() => vi.advanceTimersByTimeAsync(100));
-      const output = () => region.querySelector("[data-output]")!.textContent;
+      const output = () => panel.querySelector("[data-output]")!.textContent;
       expect(output()).toBe("one");
       await act(() => vi.advanceTimersByTimeAsync(100));
       expect(output()).toBe("one\ntwo");
@@ -2620,11 +2705,13 @@ describe("the timeline in the app", () => {
       expect(done.querySelector("[data-status]")!.getAttribute("data-status")).toBe("done");
 
       await act(() => vi.advanceTimersByTimeAsync(100));
-      expect(within(region).getByRole("button", { name: "Editing a.ts" })).toBe(work);
-      const editing = within(region).getByRole("button", { name: /^Edit ?a.ts/ });
+      expect(screen.getByRole("button", { name: "Editing a.ts" })).toBe(work);
+      const editing = within(panel).getByRole("button", { name: /^Edit ?a.ts/ });
       expect(editing.querySelector("[data-status]")!.getAttribute("data-status")).toBe("running");
       await act(() => vi.advanceTimersByTimeAsync(500));
-      expect(editing.textContent).toBe("Edita.ts src+1");
+      expect(within(region).getByRole("button", { name: /^Edit ?a.ts/ }).textContent).toBe(
+        "Edita.ts src+1",
+      );
     });
 
     test('the live region says "Command failed" once when a command fails while the session is open', async () => {
@@ -2799,6 +2886,8 @@ describe("the timeline in the app", () => {
       ]);
       renderApp({ source, terminals });
       await openSession("s1");
+      expect(screen.queryByRole("button", { name: "Stop Web" })).toBeNull();
+      fireEvent.click(await screen.findByRole("button", { name: "2 running" }));
       fireEvent.click(await screen.findByRole("button", { name: "Stop Web" }));
       await screen.findByRole("button", { name: "Stop Server" });
       expect(screen.queryByRole("button", { name: "Stop Web" })).toBeNull();

@@ -6,7 +6,7 @@ import {
   tabs,
   type Tab,
 } from "../forge/navigation";
-import { automationsMachine } from "../sessions/current";
+import { automationsMachine, scheduleMachine } from "../sessions/current";
 import { moveAvailable, moveOpened } from "../worktrees/move-command";
 import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
@@ -85,7 +85,7 @@ import {
 } from "../shell/overlays";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
-import { acceptsFocus, refusal } from "./choices";
+import { acceptsFocus, overlap, refusal } from "./choices";
 import { matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
 export interface Command {
@@ -219,6 +219,13 @@ const definitions: readonly Command[] = [
     words: ["project", "coordinator", "goal"],
     available: always,
     run: () => showView({ kind: "missions" }),
+  },
+  {
+    id: "webhooks.open",
+    title: "Open webhooks",
+    words: ["deliveries", "automation"],
+    available: always,
+    run: () => showView({ kind: "webhooks", machine: scheduleMachine() }),
   },
   {
     id: "schedules.open",
@@ -703,10 +710,21 @@ const definitions: readonly Command[] = [
   },
 ];
 
-function chosenShortcut(id: string, chosen: string | null | undefined, normal: string) {
+function chosenShortcut(
+  id: string,
+  choices: Readonly<Record<string, string | null>>,
+  normal: string,
+) {
+  const chosen = choices[id];
   if (chosen === null) return undefined;
   if (chosen && !refusal(chosen)) return chosen;
-  if (id === "session.sendNext" && readSavedSetting("composer.returnKey") === "newline")
+  if (
+    id === "session.sendNext" &&
+    (readSavedSetting("composer.returnKey") === "newline" ||
+      definitions.some(
+        (other) => other.shortcut && choices[other.id] === normal && overlap(id, other.id),
+      ))
+  )
     return undefined;
   return normal;
 }
@@ -718,11 +736,7 @@ export const commands: readonly Command[] = definitions.map((command) => {
     ...command,
     normalShortcut,
     get shortcut() {
-      return chosenShortcut(
-        command.id,
-        readSavedSetting("keyboard.shortcuts")[command.id],
-        normalShortcut,
-      );
+      return chosenShortcut(command.id, readSavedSetting("keyboard.shortcuts"), normalShortcut);
     },
   };
 });
@@ -746,7 +760,7 @@ export function commandForKey(event: KeyEventLike, terminal?: boolean): Command 
   const matching = (keys: KeyEventLike) =>
     commands.find((command) => {
       if (!command.normalShortcut) return false;
-      const shortcut = chosenShortcut(command.id, choices[command.id], command.normalShortcut);
+      const shortcut = chosenShortcut(command.id, choices, command.normalShortcut);
       return (
         shortcut !== undefined &&
         (terminal === undefined || acceptsFocus(command.id, terminal)) &&

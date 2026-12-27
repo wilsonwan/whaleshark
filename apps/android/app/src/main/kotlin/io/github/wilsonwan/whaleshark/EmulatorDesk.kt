@@ -104,11 +104,12 @@ internal class EmulatorDesk(val machine: MachineSessions, private val book: Devi
     fun save(form: EmulatorForm) =
         finish(form) { connection ->
             val device = form.device
-            if (device != null)
-                calls.change(connection, device.id, form.settings).also { result ->
-                    if (result is Success && form.runs) book.awaited[form.session] = result.value
+            if (device != null) {
+                val restart = form.runs
+                calls.change(connection, device.id, form.settings, form.old).also { result ->
+                    if (result is Success && restart) book.awaited[form.session] = result.value
                 }
-            else
+            } else
                 calls.create(connection, form.settings).also { result ->
                     if (result is Success) start(form.session, result.value)
                 }
@@ -128,10 +129,11 @@ internal class EmulatorDesk(val machine: MachineSessions, private val book: Devi
         finish(form) { calls.delete(it, id) }
     }
 
-    fun follow(list: DeviceList, moved: Map<String, String>) {
+    fun follow(list: DeviceList) {
         val open = form ?: return
-        val id = open.device?.id ?: return
-        list.devices.find { it.id == (moved[id] ?: id) }?.let { open.device = it }
+        val previous = open.device ?: return
+        val current = list.devices.singleOrNull { it.emulatorId == previous.emulatorId }
+        if (current == null || current.settings != open.old) close() else open.device = current
     }
 
     private fun work(id: String, act: suspend (Connected) -> SessionResult<*>) {
@@ -151,7 +153,7 @@ internal class EmulatorDesk(val machine: MachineSessions, private val book: Devi
         act: suspend (Connected) -> SessionResult<*>,
     ) {
         val connection = machine.connection ?: return
-        if (form.isBusy) return
+        if (this.form !== form || form.isBusy) return
         form.isBusy = true
         form.problem = null
         machine.scope.launch {

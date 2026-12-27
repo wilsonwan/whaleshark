@@ -77,7 +77,7 @@ test("files that wait together have one card with a row and a tick each, and one
     "next.d.ts/home/ada/types",
     "hosts/home/ada",
   ]);
-  expect(screen.queryByText("Waiting for you")).toBeNull();
+  expect(screen.getAllByText("Waiting for you")).toHaveLength(3);
   await user.click(within(rows[2]!).getByRole("checkbox"));
   await user.click(button("Allow 2"));
   expect(answer.mock.calls).toEqual([
@@ -132,7 +132,7 @@ test("edits show every change, and the reach goes to each", async () => {
 test("commands keep a card each", async () => {
   const { user, answer } = await opened(command("r1"), command("r2"));
   await card("Run r1?");
-  expect(screen.getByText("Waiting for you")).toBeTruthy();
+  expect(screen.getAllByText("Waiting for you")).toHaveLength(2);
   await user.click(button("Allow"));
   expect(answer.mock.calls).toEqual([["a", "r1", yes]]);
   await card("Run r2?");
@@ -234,4 +234,57 @@ test("a file without a tick stays so when the oldest file is answered elsewhere"
   const left = within(await card("Read 2 files outside the folder?")).getAllByRole("checkbox");
   expect(left.map((tick) => tick.getAttribute("aria-checked"))).toEqual(["false", "true"]);
   expect(button("Allow 1")).toBeTruthy();
+});
+
+test("a separate instruction stays with its file after the command is allowed", async () => {
+  const { user, answer } = await opened(command("c"), zod, next);
+  await user.click(button("1 of 3 · Next request"));
+  await user.click(button("2 of 3 · Next request"));
+  const field = () =>
+    screen.getByRole<HTMLTextAreaElement>("textbox", { name: "What to do instead" });
+  await user.type(field(), "Use the cache");
+  await user.click(button("3 of 3 · Next request"));
+  await user.click(button("Allow"));
+  await card(zod.asks!);
+  expect(field().value).toBe("");
+  await user.click(button("1 of 2 · Next request"));
+  expect(field().value).toBe("Use the cache");
+  await user.click(button("Send"));
+  expect(answer.mock.calls).toEqual([
+    ["a", "c", yes],
+    ["a", "r2", { ...no, instead: "Use the cache" }],
+  ]);
+});
+
+test("each grouped file has a link and an outcome at its own place", async () => {
+  const { user, source } = await opened(zod);
+  act(() => {
+    source.write("a", {
+      id: "between",
+      kind: "agent",
+      author: "Sample agent",
+      model: null,
+      text: "Between",
+      time: now,
+      streaming: false,
+    });
+    source.write("a", openItem(next));
+  });
+  const group = await card("Read 2 files outside the folder?");
+  const history = await card("Conversation");
+  const links = within(history).getAllByRole("button", { name: /^Show request:/ });
+  expect(links).toHaveLength(2);
+  await user.click(within(group).getByRole("button", { name: "Read 2 files outside the folder?" }));
+  await user.click(button("1 of 2 · Next request"));
+  expect(document.activeElement?.getAttribute("data-request")).toBe("r2");
+  await user.click(links[0]!);
+  expect(document.activeElement?.getAttribute("data-request")).toBe("r1");
+  await user.click(links[1]!);
+  expect(document.activeElement?.getAttribute("data-request")).toBe("r2");
+  expect(await card("Read 2 files outside the folder?")).toBe(group);
+  now += 600;
+  await user.click(button("Allow 2"));
+  await screen.findByRole("button", { name: "You allowed reading 2 files" });
+  for (const seq of [1, 3])
+    expect(history.querySelector('[data-seq="' + seq + '"]')?.textContent).toContain("You allowed");
 });

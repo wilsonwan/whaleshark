@@ -40,24 +40,26 @@ function markedKeys(lines: string[]) {
 
 /** Gives the new path to a copy of the entry that a desktop made to start the app at login. */
 function refreshAtLogin(path: string, program: string) {
+  let text: string;
   try {
-    if (!existsSync(path)) return;
-    const text = readBounded(path, 64 * 1024);
-    const lines = text.split("\n");
-    const entries = lines.map((line) => line.replace(/\r$/, ""));
-    const keys = markedKeys(entries);
-    const offset = keys?.findIndex((line) => line.startsWith("Exec="));
-    if (offset === undefined || offset < 0) return;
-    const index = entries.indexOf("[Desktop Entry]") + 1 + offset;
-    lines[index] = lines[index]!.replace(
-      /^(Exec=[ \t]*)(?:"(?:[^"\\]|\\[stnr]|\\\\(?:\\\\|["`$]))*"|\/(?:[^\s"\\]|\\\\)+)(?=\s|\\[stnr]|$)/,
-      (_, prefix: string) => prefix + program,
-    );
-    const next = lines.join("\n");
-    if (next !== text) replace(path, (temporary) => writeFileSync(temporary, next));
-  } catch {
-    return;
+    text = readBounded(path, 64 * 1024);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ERR_ENCODING_INVALID_ENCODED_DATA") return;
+    throw error;
   }
+  const lines = text.split("\n");
+  const entries = lines.map((line) => line.replace(/\r$/, ""));
+  const keys = markedKeys(entries);
+  const offset = keys?.findIndex((line) => line.startsWith("Exec="));
+  if (offset === undefined || offset < 0) return;
+  const index = entries.indexOf("[Desktop Entry]") + 1 + offset;
+  lines[index] = lines[index]!.replace(
+    /^(Exec=[ \t]*)(?:"(?:[^"\\]|\\[stnr]|\\\\(?:\\\\|["`$]))*"|\/(?:[^\s"\\]|\\\\)+)(?=\s|\\[stnr]|$)/,
+    (_, prefix: string) => prefix + program,
+  );
+  const next = lines.join("\n");
+  if (next !== text) replace(path, (temporary) => writeFileSync(temporary, next));
 }
 
 export function desktopEntry(

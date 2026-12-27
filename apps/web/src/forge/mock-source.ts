@@ -818,7 +818,7 @@ export function createMockForgeSource(
       });
       if (!parsed.success) return invalid();
       const input = parsed.data;
-      if ("repository" in input) {
+      if ("repository" in input && "login" in input) {
         if (
           input.login !== author.login ||
           input.repository.owner !== repository.owner ||

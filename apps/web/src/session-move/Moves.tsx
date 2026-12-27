@@ -33,28 +33,38 @@ const Moves = createContext<{
 } | null>(null);
 
 function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
+  const completed = new Map<string, string>();
   const pending = new Map<string, { row: Session; follow: boolean }>();
-  const saved = new Map(
-    savedPlaces()
-      .filter(({ session }) => session !== newSessionKey)
-      .map(({ session, machine }) => [session, machine]),
-  );
+  let connected = new Set<string>();
   const references = new Map<string, () => void>();
   function lookup(id: string) {
     if (!references.has(id)) references.set(id, source.showReference(id));
   }
   const watch = () => {
     const state = source.getState();
-    if (!state) return;
+    if (!state) {
+      connected.clear();
+      return;
+    }
+    const online = state.machines
+      .filter((m) => ready(m.connection) && hasFeature(m.connection, sessionMoveFeature))
+      .map((m) => m.id);
+    const joined = online.filter((id) => !connected.has(id));
+    connected = new Set(online);
     for (const row of state.sessions) {
       references.get(row.id)?.();
       references.delete(row.id);
-      const restoring = saved.get(row.id) === row.machine && saved.delete(row.id);
+      if (row.archivedAt === null || row.move?.step !== "done") {
+        if (moving(row) || starting.has(row.id)) pending.set(row.id, { row, follow: true });
+        else pending.delete(row.id);
+        continue;
+      }
+      const key = row.move.computer + "/" + row.move.session;
       const waiting = pending.get(row.id);
-      if (moving(row) || starting.has(row.id)) pending.set(row.id, { row, follow: true });
-      else if (row.move?.step !== "done") pending.delete(row.id);
-      else if (waiting) waiting.row = row;
-      else if (restoring) {
+      if (completed.get(row.id) === key && !waiting) continue;
+      completed.set(row.id, key);
+      if (waiting) waiting.row = row;
+      else {
         const { text, excerpts, chips } = draftFor(row.id, row.machine).read();
         if (text || excerpts.length || chips.some((chip) => chip.paste))
           pending.set(row.id, { row, follow: false });
@@ -64,7 +74,7 @@ function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
       if (row.move?.step !== "done") continue;
       let next: Session | undefined = row;
       const seen = new Set<string>();
-      while (next?.move?.step === "done") {
+      while (next?.move?.step === "done" && next.archivedAt !== null) {
         if (seen.has(next.id)) break;
         seen.add(next.id);
         const target = moveTarget(state, next.move.computer, next.move.session);
@@ -72,17 +82,21 @@ function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
         next = state.sessions.find((s) => s.id === target.id);
         if (!next) lookup(target.id);
       }
-      if (!next || next.move?.step === "done") continue;
+      if (!next || (next.archivedAt !== null && next.move?.step === "done")) continue;
       pending.delete(row.id);
       moveDraft(draftFor(row.id, row.machine), draftFor(next.id, next.machine), next.project);
       if (!follow) continue;
       const view = currentView(getHistory());
       if (view.kind === "session" && view.id === row.id) openSession(source, next);
     }
-    for (const [id, machine] of saved) {
-      const here = state.machines.find((m) => m.id === machine);
-      if (here && ready(here.connection) && hasFeature(here.connection, sessionMoveFeature))
-        lookup(id);
+    if (joined.length) {
+      for (const { session, machine } of savedPlaces())
+        if (
+          session !== newSessionKey &&
+          joined.includes(machine) &&
+          !state.sessions.some((row) => row.id === session)
+        )
+          lookup(session);
     }
   };
   const stop = source.subscribe(watch);
@@ -199,6 +213,7 @@ export function MoveStatus({
   const moves = useContext(Moves);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  if (move?.step === "done" && session.archivedAt !== null) return null;
   const attempt = move?.step === "done" ? undefined : moves?.attempts.get(id);
   const failure =
     attempt ??

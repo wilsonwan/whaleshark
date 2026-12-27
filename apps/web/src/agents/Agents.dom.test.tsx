@@ -1,8 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Entity, SetupRun, SetupStep } from "@whaleshark/protocol";
-import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { fakeTurn } from "../test/fake-turn";
 import { setupUser, useFastClock } from "../test/fast-clock";
-import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
+import {
+  SourceProvider,
+  noCapabilities,
+  type Agent,
+  type MachineSettings,
+  type Model,
+  failed,
+} from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
 import { closeSettings, openSettings, resetOverlays } from "../shell/overlays";
 import { createWorkspace, renderApp } from "../test/app";
@@ -352,7 +360,7 @@ test("a variable half typed on an agent's page outlives a lost connection and ca
   expect(update?.params).toMatchObject({
     agentPreferences: { future: { env: [{ name: "REGION", value: "south" }] } },
   });
-  await user.click(button("Agents on forge"));
+  await user.click(button("Back to agents"));
 });
 
 const missing: Agent = { ...target, state: "missing" };
@@ -1037,7 +1045,7 @@ describe("an agent's settings and models", () => {
     await codex.findByText(/\b2 models$/);
     await codexDetail(user);
     await user.click(page.getByRole("switch", { name: "Show Small in the picker" }));
-    await user.click(page.getByRole("button", { name: /^Agents on / }));
+    await user.click(page.getByRole("button", { name: "Back to agents" }));
     await page.findByText(/1 of 2 models shown/);
   });
 
@@ -1160,6 +1168,33 @@ describe("an agent's settings and models", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  test("a refused model keeps its id and name for retry", async () => {
+    const { user, update } = app();
+    const page = await codexDetail(user);
+    update.mockResolvedValueOnce(failed("Cannot save."));
+    await fill(user, page.getByLabelText("Model id for Codex"), "fresh-1");
+    await fill(user, page.getByLabelText("Display name, optional"), "Fresh");
+    await user.click(button("Add"));
+    await page.findByText("Cannot save.");
+    expect(page.getByLabelText("Model id for Codex")).toHaveProperty("value", "fresh-1");
+    expect(page.getByLabelText("Display name, optional")).toHaveProperty("value", "Fresh");
+    await user.click(button("Add"));
+    await page.findByRole("switch", { name: "Show Fresh in the picker" });
+    expect(page.getByLabelText("Model id for Codex")).toHaveProperty("value", "");
+  });
+
+  test("a refused model rename keeps the new name", async () => {
+    const { user, update } = app(null, { codex: { added: [{ id: "mine" }] } });
+    const page = await codexDetail(user);
+    await user.click(await page.findByRole("button", { name: "Actions for mine" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await fill(user, page.getByLabelText("Name of mine"), "Fresh");
+    update.mockResolvedValueOnce(failed("Cannot save."));
+    await user.click(button("Save"));
+    await page.findByText("Cannot save.");
+    expect(page.queryByDisplayValue("Fresh")).toBeTruthy();
+  });
+
   test("an added model shows as added and starts a session", async () => {
     const { user, source, start } = app(startsWithClaude);
     const detail = await codexDetail(user);
@@ -1195,6 +1230,17 @@ describe("an agent's settings and models", () => {
     };
     return { page, variables, add };
   }
+
+  test("a draft variable belongs only to the agent that opened it", async () => {
+    const { user } = app();
+    const form = await (await openVariables(user)).add();
+    await fill(user, form.getByLabelText("Name"), "REGION");
+    await fill(user, form.getByLabelText("Value"), "north");
+    await user.keyboard("{Escape}");
+    act(() => openAgentSettings("claudecode", undefined));
+    await screen.findByRole("switch", { name: "Show Opus in the picker" });
+    expect(screen.queryByDisplayValue("north")).toBeNull();
+  });
 
   test("Advanced is closed at first, keeps a refused variable in its form with the reason, checks the agent again after a save, and keeps a plain variable in full", async () => {
     const { user, update, source } = app();
@@ -1300,6 +1346,20 @@ describe("the models of an agent", () => {
     return { user, source, shown, hidden };
   }
 
+  test("Escape clears a model search before it closes Settings", async () => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    onTestFinished(() => width.mockRestore());
+    const { user, shown } = await start();
+    const search = screen.getByRole("searchbox", { name: /^Search the models/ });
+    await user.type(search, "nothing");
+    expect(shown()).toEqual([]);
+    await user.keyboard("{Escape}");
+    expect(shown()).toHaveLength(some.length);
+    expect(search).toHaveProperty("value", "");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("searchbox", { name: /^Search the models/ })).toBeNull();
+  });
+
   test("are found by a word, by provider, and by being shown or starred, and stay in place when that changes", async () => {
     const { user, shown } = await start();
     const search = screen.getByRole("searchbox", { name: "Search the models of OpenCode" });
@@ -1321,6 +1381,21 @@ describe("the models of an agent", () => {
     await user.click(screen.getByRole("button", { name: "All" }));
     await user.click(screen.getByRole("button", { name: "Shown" }));
     expect(shown()).toEqual(["GPT Small"]);
+  });
+
+  test("Undo expires when another window changes model visibility", async () => {
+    const { user, source, hidden } = await start();
+    await user.click(button("Hide all, Anthropic"));
+    await screen.findByRole("button", { name: "Undo" });
+    act(() => closeSettings());
+    await act(async () => {
+      await source.updateSettings({
+        agentPreferences: { opencode: { hidden: [...hidden(), "openai/small"] } },
+      });
+    });
+    act(() => openAgentSettings("opencode", undefined));
+    await screen.findByRole("switch", { name: "Show GPT Small in the picker", checked: false });
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
   test("Hide all takes what the search leaves, keeps the one new sessions start with and says so, and can be undone", async () => {
@@ -1383,107 +1458,444 @@ describe("the models of an agent", () => {
 describe("the agents of several computers", () => {
   const long = "a computer with a name that is much too long for a small tab";
 
-  async function start({ away = false, updates = false } = {}) {
-    const local = localSummary(connectedState(1), { name: "desk" });
+  async function start({
+    away = false,
+    updates = false,
+    both = false,
+    own = false,
+    different = false,
+    size = {},
+  } = {}) {
+    const local = localSummary(
+      connectedState(1, "1", both ? ["agent-updates", "quick-replies"] : []),
+      {
+        name: "desk",
+      },
+    );
     const state = away
       ? ({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId } as const)
-      : connectedState(1, "1", updates ? ["agent-updates"] : [], forgeId);
+      : connectedState(1, "1", updates || both ? ["agent-updates"] : [], forgeId);
     const machines = fakeMachines([local, sshSummary(forgeId, long, undefined, { state })]);
     const a = fakeServer(local.state);
     const b = fakeServer(state);
     machines.part.server = (id) => (id === "local" ? a.server : b.server);
     const desktop = { machines: machines.part, server: a.server };
     const workspace = createWorkspace(desktop);
-    const { user } = renderApp({ workspace, desktop });
+    const { user } = renderApp({ workspace, desktop, ...size });
     const live = away ? [a] : [a, b];
     await waitFor(() => {
       for (const fake of live) expect(fake.waiting()).toContain("directory.subscribe");
     });
     await act(async () => {
       for (const fake of live)
-        fake.subscribed(1, { epoch: "e", seq: 1, reset: true, entities: [] });
+        fake.subscribed(1, {
+          epoch: "e",
+          seq: 1,
+          reset: true,
+          entities: both
+            ? [
+                {
+                  kind: "settings",
+                  id: "machine",
+                  seq: 1,
+                  data: {
+                    ...sampleSettings,
+                    updateAgents: fake === a,
+                    onlyHere: own && fake === b ? ["agentPreferences"] : [],
+                    newSessionAgent:
+                      different && fake === a
+                        ? { agent: "future", model: null, thinkingLevel: null, fast: false }
+                        : null,
+                    agentPreferences: different
+                      ? {
+                          future: {
+                            env: [{ name: "ZONE", value: fake === a ? "north" : "south" }],
+                            ...(fake === b && { off: true }),
+                          },
+                        }
+                      : {},
+                  },
+                },
+              ]
+            : [],
+        });
     });
     const answer = async (fake: typeof a, agents: readonly Agent[]) => {
       await waitFor(() => expect(fake.waiting()).toContain("agents.list"));
       await act(async () => fake.replyTo("agents.list", result({ agents: [...agents] })));
     };
-    return { user, a, b, answer, machines };
+    async function listed(agents: Agent[], detail = false) {
+      await answer(a, agents);
+      act(() => (detail ? openAgentSettings("future", forgeId) : openSettings("agents")));
+      for (const fake of live) {
+        await waitFor(() => expect(fake.waiting()).toContain("agents.setupRuns"));
+        while (fake.waiting().includes("agents.list")) await answer(fake, agents);
+        await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+      }
+    }
+    return { user, a, b, listed, machines };
   }
 
-  const tab = (name: RegExp) => screen.getByRole("tab", { name });
-  const chosen = () =>
-    screen.getAllByRole("tab").map((each) => each.getAttribute("aria-selected") === "true");
+  const capable = {
+    ...target,
+    state: "ready" as const,
+    message: null,
+    capabilities: { ...noCapabilities, models: true },
+  };
 
-  test.each([false, true])(
-    "only the chosen computer with agent updates receives the requests, returning before the reply: %s",
-    async (returnEarly) => {
-      const { user, a, b, answer } = await start({ updates: true });
-      const old = { ...target, state: "outdated" as const, setup: sampleSetup };
-      const agents = [old, { ...old, id: "other", name: "Other" }];
-      await answer(a, agents);
-      act(() => openSettings("agents"));
-      await waitFor(() => expect(a.waiting()).toContain("agents.setupRuns"));
-      await act(async () => a.replyTo("agents.setupRuns", result({ runs: [] })));
-      expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
-      expect(screen.queryByRole("switch", { name: /Update agents/ })).toBeNull();
-      await user.click(tab(/much too long/));
-      await answer(b, agents);
-      await act(async () => b.replyTo("agents.setupRuns", result({ runs: [] })));
-      await user.click(await screen.findByRole("button", { name: "Update all" }));
-      const pending = () => b.requests.find(({ method }) => method === "agents.setupStart")?.params;
-      expect(pending()).toEqual({ agent: "future", action: "install" });
-      await user.click(tab(/^desk,/));
-      if (returnEarly) await user.click(tab(/much too long/));
-      expect(b.waiting()).not.toContain("agents.setupRuns");
-      const refusal = {
-        outcome: "error" as const,
-        code: "session_busy",
-        message: "A session is working.",
+  test("adding a shared model preserves each computer's variables and other choices", async () => {
+    const { user, a, b, listed } = await start({ both: true, different: true });
+    await listed([capable], true);
+    while (a.waiting().includes("agents.models"))
+      await act(async () => a.replyTo("agents.models", result({ models: [] })));
+    const form = within(screen.getByRole("form", { name: "Add a model" }));
+    await user.type(form.getByLabelText("Model id for Future"), "new-model");
+    await user.click(form.getByRole("button", { name: "Add" }));
+    for (const fake of [a, b]) {
+      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
+        agentPreferences: {
+          future: {
+            added: [{ id: "new-model" }],
+            env: [{ name: "ZONE", value: fake === a ? "north" : "south" }],
+            ...(fake === b && { off: true }),
+          },
+        },
+      });
+    }
+    await act(async () => {
+      a.replyTo("settings.update", result({}));
+      b.replyTo("settings.update", { outcome: "error", code: "session_busy", message: "Busy" });
+    });
+    const field = form.getByLabelText<HTMLInputElement>("Model id for Future");
+    expect(field.value).toBe("new-model");
+    await user.click(form.getByRole("button", { name: "Add" }));
+    await act(async () => {
+      for (const fake of [a, b]) fake.replyTo("settings.update", result({}));
+    });
+    expect(field.value).toBe("");
+  });
+
+  describe("undoing a change to all models of a provider", () => {
+    const named = (provider: string, names: string[]) =>
+      names.map((name) => ({
+        id: name.toLowerCase(),
+        name,
+        provider,
+        description: null,
+        isDefault: false,
+        thinkingLevels: [],
+      }));
+    const models = [
+      ...named("OpenAI", ["Large", "Small"]),
+      ...named("OpenRouter", ["Kimi", "Glm"]),
+    ];
+
+    async function detail(hidden: string[]) {
+      const { user, a, b, listed } = await start({ both: true });
+      await listed([capable], true);
+      while (a.waiting().includes("agents.models"))
+        await act(async () => a.replyTo("agents.models", result({ models })));
+      const computer = (fake: typeof a, hidden: string[]) => {
+        let data: MachineSettings = {
+          ...sampleSettings,
+          newSessionAgent: null,
+          onlyHere: [],
+          agentPreferences: { future: { hidden } },
+          onlyModels: {},
+        };
+        let seq = 1;
+        async function publish(change: Partial<MachineSettings>) {
+          data = { ...data, ...change };
+          const entity = { kind: "settings", id: "machine", seq: seq + 1, data } as Entity;
+          await act(async () => {
+            fake.changed(1, "e", seq, ++seq, [entity]);
+            await fakeTurn(100);
+          });
+        }
+        return {
+          publish,
+          async save() {
+            const request = fake.requests.find((r) => r.method === "settings.update")!;
+            await publish(request.params as Partial<MachineSettings>);
+            await act(async () => fake.replyTo("settings.update", result({})));
+          },
+          choices: () => ({
+            hidden: data.agentPreferences?.future?.hidden ?? [],
+            only: data.onlyModels?.future,
+          }),
+        };
       };
-      await act(async () => b.replyTo("agents.setupStart", refusal));
-      expect(pending()).toEqual({ agent: "other", action: "install" });
-      await act(async () => b.replyTo("agents.setupStart", refusal));
-      if (returnEarly) expect(b.waiting()).toContain("agents.setupRuns");
-      expect(a.waiting()).not.toContain("agents.setupStart");
-    },
-  );
+      const desk = computer(a, []);
+      const forge = computer(b, hidden);
+      for (const each of [desk, forge]) await each.publish({});
+      async function press(...names: string[]) {
+        for (const name of names) {
+          await user.click(await screen.findByRole("button", { name }));
+          for (const each of [desk, forge]) await each.save();
+        }
+      }
+      return { desk, forge, press };
+    }
 
-  test("each has a tab that says whether it is connected, and the chosen one stays when returning to Settings", async () => {
-    const { user, a, b, answer } = await start();
-    await answer(a, [target]);
-    act(() => openSettings("agents"));
-    await waitFor(() => expect(chosen()).toEqual([true, false]));
-    expect(await screen.findByRole("tab", { name: /^desk, Connected$/ })).toBeTruthy();
-    expect(tab(/much too long/).title).toBe(long);
-    await user.click(tab(/much too long/));
-    await answer(b, [{ ...target, state: "missing" }]);
-    expect(await screen.findByRole("heading", { name: `No agents on ${long} yet` })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Install Future" }).textContent).toBe("Install");
+    test("gives each computer back the models it had", async () => {
+      const { desk, forge, press } = await detail(["small"]);
+      await press("Hide all, OpenRouter", "Undo");
+      expect(desk.choices()).toEqual({ hidden: [], only: undefined });
+      expect(forge.choices()).toEqual({ hidden: ["small"], only: undefined });
+    });
+
+    test.each(["Hide", "Show"])(
+      "after %s all keeps a later choice of the other computer and what new models do",
+      async (action) => {
+        const { desk, forge, press } = await detail([]);
+        await press("Hide all, OpenAI", "Hide all, OpenRouter");
+        if (action === "Show") await press("Show all, OpenAI", "Show all, OpenRouter");
+        await forge.publish(
+          action === "Hide"
+            ? {
+                agentPreferences: { future: { hidden: ["small", "kimi", "glm"] } },
+                onlyModels: { future: ["large"] },
+              }
+            : { agentPreferences: { future: { hidden: ["large"] } } },
+        );
+        await press("Undo");
+        if (action === "Hide") {
+          expect(desk.choices()).toEqual({ hidden: ["large", "small"], only: undefined });
+          expect(forge.choices()).toEqual({ hidden: ["small"], only: undefined });
+        } else {
+          expect(desk.choices().only).toEqual(["large", "small"]);
+          expect(forge.choices().only).toEqual(["small"]);
+        }
+      },
+    );
+  });
+
+  test.each([
+    [1920, 1080],
+    [2560, 1440],
+    [3840, 2160],
+  ])("Agents stays beside the Settings list at %i × %i", async (width, height) => {
+    const measure = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+    onTestFinished(() => measure.mockRestore());
+    const { user, listed } = await start({ size: { width, height } });
+    await listed([target]);
+    const page = within(screen.getByRole("group", { name: "Agents" }));
+    expect(page.getByRole("navigation", { name: "Settings pages" })).toBeTruthy();
+    await user.click(page.getByRole("button", { name: /Future Signed out on 2/ }));
+    for (const name of ["desk", long]) {
+      expect(
+        within(page.getByRole("region", { name })).getByRole("button", {
+          name: "Sign in to Future on " + name,
+        }),
+      ).toBeTruthy();
+    }
+  });
+
+  test("returning to Settings reopens the combined agents page", async () => {
+    const { listed } = await start();
+    await listed([target]);
     act(() => openSettings("general"));
     act(() => openSettings("agents"));
-    expect(chosen()).toEqual([false, true]);
+    expect(await screen.findByText("Signed out on 2")).toBeTruthy();
     act(() => closeSettings());
     await waitFor(() => expect(screen.queryByRole("group", { name: "Agents" })).toBeNull());
     act(() => openSettings());
-    await waitFor(() => expect(chosen()).toEqual([false, true]));
+    expect(await screen.findByText("Signed out on 2")).toBeTruthy();
   });
 
-  test("a link to an agent opens its page on its computer, and the way back leads to that computer's list", async () => {
-    const { user, b, answer } = await start();
-    act(() => openAgentSettings("future", forgeId));
-    await answer(b, [target]);
-    expect(await screen.findByRole("heading", { name: "Future" })).toBeTruthy();
-    expect(screen.queryByRole("tab")).toBeNull();
-    await user.click(screen.getByRole("button", { name: `Agents on ${long}` }));
-    expect(chosen()).toEqual([false, true]);
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Future" })),
+  test("quick replies are changed only on the named computer", async () => {
+    const { user, a, b, listed } = await start({ both: true });
+    await listed(
+      [{ ...target, capabilities: { ...noCapabilities, steer: true, sideChat: true } }],
+      true,
     );
-    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("switch", { name: /Quick replies while it works on desk/ }));
+    expect(a.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
+      quickReplies: { future: expect.any(Boolean) },
+    });
+    expect(b.waiting()).not.toContain("settings.update");
+    await act(async () =>
+      a.replyTo("settings.update", { outcome: "error", code: "session_busy", message: "Busy" }),
+    );
+    expect(
+      within(screen.getByRole("region", { name: "desk" })).getByRole("alert").textContent,
+    ).toContain("desk");
+  });
+
+  test("losing another connection keeps a variable being typed on desk", async () => {
+    const { user, b, listed } = await start({ both: true });
+    await listed([target], true);
+    await user.click(screen.getByText("Advanced on desk"));
+    await user.click(
+      within(screen.getByRole("region", { name: "desk" })).getByRole("button", {
+        name: "Add variable",
+      }),
+    );
+    const field = () =>
+      within(screen.getByRole("form", { name: "New variable" })).getByRole<HTMLInputElement>(
+        "textbox",
+        { name: "Name" },
+      );
+    await user.type(field(), "ZONE");
+    act(() =>
+      b.setState({ ...onLocal, state: "not-running", connectedBefore: true, machine: forgeId }),
+    );
+    await screen.findByText(`Connect to ${long} to see its agents.`);
+    expect(field().value).toBe("ZONE");
+  });
+
+  test("a starting agent can still be turned on everywhere when only one computer has it on", async () => {
+    const { user, b, listed } = await start({ both: true, different: true });
+    await listed([target], true);
+    const toggle = screen.getByRole("checkbox", { name: /Turned on/ });
+    expect(toggle.getAttribute("aria-checked")).toBe("mixed");
+    await user.click(toggle);
+    expect(b.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
+      agentPreferences: { future: { env: [{ name: "ZONE", value: "south" }] } },
+    });
+    expect(b.requests.find((r) => r.method === "settings.update")?.params).not.toHaveProperty(
+      "agentPreferences.future.off",
+    );
+  });
+
+  test("checking desk refreshes its models and agents together", async () => {
+    const { user, a, b, listed } = await start({ both: true });
+    await listed([capable], true);
+    while (a.waiting().includes("agents.models"))
+      await act(async () => a.replyTo("agents.models", result({ models: [] })));
+    await user.click(button("Check again on desk"));
+    expect(a.waiting()).toContain("agents.list");
+    expect(a.requests.find((r) => r.method === "agents.models")?.params).toEqual({
+      agent: "future",
+      refresh: "now",
+    });
+    expect(b.waiting()).not.toContain("agents.models");
+  });
+
+  test("a refused individual setting names its computer", async () => {
+    const { user, b, listed } = await start({ both: true, own: true });
+    await listed([target], true);
+    await user.click(screen.getByRole("switch", { name: "Turned on · " + long }));
+    await act(async () =>
+      b.replyTo("settings.update", { outcome: "error", code: "session_busy", message: "Busy" }),
+    );
+    expect(
+      within(screen.getByRole("region", { name: long })).getByRole("alert").textContent,
+    ).toContain(long);
+  });
+
+  test("updates each eligible agent on the supported server while keeping both lists visible", async () => {
+    const { user, a, b, listed } = await start({ updates: true });
+    const old = { ...target, state: "outdated" as const, setup: sampleSetup };
+    const agents = [old, { ...old, id: "other", name: "Other" }];
+    await listed(agents);
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getAllByText("Update on 2")).toHaveLength(2);
+    await user.click(button("Update all"));
+    for (const agent of ["future", "other"]) {
+      expect(b.requests.find((r) => r.method === "agents.setupStart")?.params).toEqual({
+        agent,
+        action: "install",
+      });
+      expect(screen.getByText(/much too long.*Updating/)).toBeTruthy();
+      await act(async () =>
+        b.replyTo("agents.setupStart", { outcome: "error", code: "session_busy", message: "Busy" }),
+      );
+    }
+    expect(a.waiting()).not.toContain("agents.setupStart");
+    await user.click(button("Check again"));
+    expect(screen.getAllByText("Update on 2")).toHaveLength(2);
+  });
+
+  test("an agent link opens the shared page and install uses only checked computers", async () => {
+    const { user, a, b, listed } = await start();
+    const missing = { ...target, state: "missing" as const, setup: sampleSetup };
+    await listed([missing], true);
+    expect(await screen.findByRole("heading", { name: "Future" })).toBeTruthy();
+    await user.click(button("Install"));
+    const desk = screen.getByRole<HTMLInputElement>("checkbox", { name: "desk" });
+    expect(desk.checked).toBe(true);
+    await user.click(desk);
+    await user.click(button("Install selected"));
+    expect(a.waiting()).not.toContain("agents.setupStart");
+    expect(b.waiting()).toContain("agents.setupStart");
+    await user.click(button("Back to agents"));
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: `Agents on ${long}` }),
+        screen.getByRole("button", { name: /Future.*Not installed/ }),
       ),
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(button("Back to agents")));
+  });
+
+  test("one mixed switch and one shared choice write to both computers, sign-in stays on one", async () => {
+    const { user, a, b, listed } = await start({ both: true });
+    await listed([target]);
+    const toggle = screen.getByRole("checkbox", { name: /Update agents/ });
+    expect(screen.getByText("On for 1 of 2")).toBeTruthy();
+    await user.click(toggle);
+    for (const fake of [a, b]) {
+      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toEqual({
+        updateAgents: true,
+      });
+      await act(async () => fake.replyTo("settings.update", result({})));
+    }
+    await user.click(button(/Future.*Signed out on 2/));
+    await user.click(screen.getByRole("switch", { name: "Turned on" }));
+    for (const fake of [a, b]) {
+      expect(fake.requests.find((r) => r.method === "settings.update")?.params).toMatchObject({
+        agentPreferences: { future: { off: true } },
+        scope: "everywhere",
+      });
+    }
+    await user.click(button("Sign in to Future on desk"));
+    expect(await screen.findByRole("dialog", { name: "Sign in to Future on desk" })).toBeTruthy();
+    await user.click(button("Start on desk"));
+    expect(a.waiting()).toContain("agents.setupStart");
+    expect(b.waiting()).not.toContain("agents.setupStart");
+    await act(async () =>
+      a.replyTo("agents.setupStart", { outcome: "error", code: "session_busy", message: "Busy" }),
+    );
+    expect(screen.getByText("desk · Busy")).toBeTruthy();
+  });
+
+  test("one update per computer runs on both and shared changes leave an own choice alone", async () => {
+    const { user, a, b, listed } = await start({ both: true, own: true });
+    await listed([
+      { ...target, state: "outdated", setup: sampleSetup },
+      { ...target, id: "ready", name: "Ready agent", state: "ready", message: null },
+    ]);
+    expect(screen.getByText("Ready on 2 computers")).toBeTruthy();
+    await user.click(button("Update all"));
+    for (const fake of [a, b])
+      expect(fake.requests.find((r) => r.method === "agents.setupStart")?.params).toEqual({
+        agent: "future",
+        action: "install",
+      });
+    await user.click(button(/Ready agent.*Ready on 2/));
+    await user.click(screen.getByRole("switch", { name: "Turned on" }));
+    expect(a.waiting()).toContain("settings.update");
+    expect(b.waiting()).not.toContain("settings.update");
+    expect(button("Use the shared value on " + long)).toBeTruthy();
+  });
+
+  test("one connected computer stays simple and the other gets the last choice after reconnect", async () => {
+    const { user, b, listed } = await start({ both: true, away: true });
+    await listed([target]);
+    expect(button("Future")).toBeTruthy();
+    expect(screen.queryByText(/Signed out on/)).toBeNull();
+    await user.click(screen.getByRole("switch", { name: /Update agents/ }));
+    expect(screen.getByText(/much too long.*will get the change/)).toBeTruthy();
+    expect(b.waiting()).not.toContain("settings.update");
+    act(() => closeSettings());
+    act(() => b.setState(connectedState(2, "1", ["agent-updates"], forgeId)));
+    await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+    await act(async () => b.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+    await waitFor(() =>
+      expect(b.requests.find((r) => r.method === "settings.update")?.params).toEqual({
+        updateAgents: false,
+      }),
     );
   });
 
@@ -1534,7 +1946,7 @@ test("automatic updates can be changed before any agent is installed", async () 
   const save = vi.spyOn(source, "updateSettings");
   const { user } = renderApp({ source });
   act(() => openSettings("agents"));
-  await screen.findByRole("heading", { name: /No agents on/ });
+  await screen.findByRole("heading", { name: "No agents installed yet" });
   await user.click(screen.getByRole("switch", { name: /Update agents/ }));
   expect(save.mock.calls[0]?.[0]).toMatchObject({ updateAgents: true });
 });

@@ -192,6 +192,7 @@ test("Ctrl+Enter from any field ignores composition, and the pending form locks 
       { keyCode: 229 },
       { shiftKey: true },
       { altKey: true },
+      { metaKey: true },
       { ctrlKey: false },
     ])
       send(item, extra);

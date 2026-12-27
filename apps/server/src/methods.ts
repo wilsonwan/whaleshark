@@ -7,6 +7,7 @@ import { PortForwards } from "./port-forwards.ts";
 import {
   errorCode,
   runningJob,
+  deleteSessionFeature,
   fileViewsFeature,
   answerAttachmentsFeature,
   grownItemsFeature,
@@ -14,6 +15,7 @@ import {
   quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
+  privateFilesFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
   noFolderFeature,
@@ -61,7 +63,10 @@ import { Folders, type FolderReader } from "./folders.ts";
 import {
   cleanPrivateFolders,
   movePrivateFolder,
-  removeEmptyPrivateFolder,
+  privateProject,
+  privateFiles,
+  checkFileDeletion,
+  clearPrivateFolder,
   startWithoutFolder,
   restorePrivateFolder,
   privateRoot,
@@ -133,6 +138,7 @@ import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
+import { WebhookWay } from "./webhooks/way/index.ts";
 import { Webhooks } from "./webhooks/index.ts";
 import { Schedules } from "./schedules/schedules.ts";
 import { SavedSettings } from "./saved-settings/index.ts";
@@ -291,6 +297,7 @@ export interface HandlerOptions {
   phones?: Pick<PhonesOptions, "home" | "program" | "ssh" | "user">;
   /** How the program that serves guests is started. Under the service manager when absent. */
   guestLauncher?: Launcher;
+  webhookLocalPort?: number;
   /** The devices that the server shows. The Android ones of this computer unless a test gives a fake. */
   devices?: DevicePlatform;
   /** The memory for emulators. That of this computer unless a test gives its own. */
@@ -496,6 +503,7 @@ function serverHandlers(
     parts.log,
     (notice) => hub.made(notice),
     (session) => sessions.restsAfterOwnTurn(session),
+    (session, request) => hub.answered(session, request),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
@@ -679,6 +687,7 @@ function serverHandlers(
       modeChanged: (id) => linkedWork.awaySessions.modeChanged(id),
     },
     workerCeiling: (id) => missions.workerCeiling(id),
+    checkWorkerStart: (id) => missions.checkWorkerStart(id),
     mission: (id, parent) => missions.of(id, parent),
     beforePullChange: (id) => missions.beforePullChange(id),
     brief: (id, isNew) => missions.brief(id, isNew),
@@ -790,13 +799,30 @@ function serverHandlers(
   });
   const logs = new ForgeLogs(forges, sessionClock, parts.dataDir, parts.uid);
   const reads = { ...forgeReads(forges, parts.db), ...logs.handlers };
-  const gitSlots = new GitWriteSlots();
   const git = new GitReader({
+    async comparison(session, run, repository, hidden) {
+      const source = sessions.links.pullSource(session);
+      const pull = sessions.links
+        .pulls(session)
+        .find((link) => link.pullRequest.linkedBy === "started");
+      if (pull || source) {
+        const branch = pull?.pullRequest.base ?? source!.base;
+        const wanted = pull
+          ? { forge: pull.forge, ...pull.repository, remote: source?.remote }
+          : { forge: "github", ...source! };
+        const { remote, matches } = await forges.forFetch(run, repository.root, hidden, wanted);
+        return { remote, branch, alternatives: matches.map((match) => match.remote) };
+      }
+      const base = sessions.givenBase(session);
+      return base?.kind === "remote" ? { remote: base.remote } : undefined;
+    },
     runGit,
     clock: sessionClock,
     targets: gitTargets,
     log: parts.log,
   });
+  const gitSlots = new GitWriteSlots((dir) => git.clearStatus(dir));
+  parts.onStop(async () => git.clearStatus());
   const publication = { github: gitHub, dataDir: parts.dataDir, request: () => forges.request() };
   const gitWriter = new GitWriter({
     forges,
@@ -1056,7 +1082,22 @@ function serverHandlers(
     const delivery = scheduled(params);
     if (delivery?.validateFolder) await delivery.validateFolder();
     activeSender(params);
-    const { worktree } = params;
+    let { worktree } = params;
+    const source = params.from?.source;
+    if (source) {
+      const location = await forges.locate({ project: params.project }, forges.request());
+      const { remote } = await forges.forFetch(location.run, location.repository.root, location, {
+        forge: "github",
+        ...source,
+      });
+      if (
+        worktree?.base.kind === "remote" &&
+        worktree.base.remote === source.remote &&
+        worktree.base.branch === source.branch
+      )
+        worktree = { ...worktree, base: { ...worktree.base, remote } };
+      params = { ...params, from: { ...params.from!, source: { ...source, remote } } };
+    }
     if (params.project === noFolderFeature) {
       if (worktree || params.from || delivery || activeSender(params))
         throw new MethodError(errorCode.invalidParams, "Choose a folder for this session.");
@@ -1247,26 +1288,6 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
-  const webhooks = new Webhooks({
-    ...parts,
-    start,
-    send,
-    now: () => sessionClock.now(),
-    isHub: () => hub.isHub,
-    checkFolder: (project) => worktrees.bases({ project }),
-    checkSession: (id, hook) => {
-      const record = sessions.scheduleTarget(id);
-      return (
-        record.project === hook.project &&
-        record.agent === hook.agent &&
-        record.worktree?.state === "ready" &&
-        record.mode === hook.mode &&
-        record.model === hook.model &&
-        record.thinkingLevel === hook.thinkingLevel
-      );
-    },
-  });
-  parts.onStop(() => webhooks.stop());
   missions.start();
   parts.onStop(async () => {
     if (transfers) await transfers.close();
@@ -1426,6 +1447,18 @@ function serverHandlers(
     { ...parts, keys: keys.readAloud },
     { clock: sessionClock, ...options.readAloud },
   );
+  const wayOptions = {
+    launcher:
+      options.guestLauncher ??
+      unitLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
+    outside: options.guestsOutside ?? {
+      launcher: wayLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
+    },
+    clock: sessionClock,
+    home: parts.home,
+    dataDir: parts.dataDir,
+    log: parts.log,
+  };
   const guestLinks = new Guests({
     checkComputerMove: (id) => sessions.checkComputerMove(id),
     db: parts.db,
@@ -1447,19 +1480,42 @@ function serverHandlers(
       given: (text, options) => sessions.hideGiven(text, options),
       isToken: (text) => parts.tools.containsToken(text),
     }),
-    launcher:
-      options.guestLauncher ??
-      unitLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
-    outside: options.guestsOutside ?? {
-      launcher: wayLauncher({ serviceManager: options.serviceManager ?? false, env: process.env }),
-    },
-    clock: sessionClock,
-    home: parts.home,
-    dataDir: parts.dataDir,
-    log: parts.log,
+    ...wayOptions,
+    forgetDevice: () => webhooks.forgetDevice(),
     hub: hub.forGuests,
     notify: (notice) => notifications.say(notice),
   });
+  const webhooks = new Webhooks({
+    ...parts,
+    connect: (hooks) =>
+      new WebhookWay({
+        ...wayOptions,
+        ...hooks,
+        device: guestLinks.device,
+        changed: () => {
+          hooks.changed();
+          guestLinks.deviceChanged();
+        },
+        ...(options.webhookLocalPort !== undefined && { localPort: options.webhookLocalPort }),
+      }),
+    start,
+    send,
+    now: () => sessionClock.now(),
+    isHub: () => hub.isHub,
+    checkFolder: (project) => worktrees.bases({ project }),
+    checkSession: (id, hook) => {
+      const record = sessions.scheduleTarget(id);
+      return (
+        record.project === hook.project &&
+        record.agent === hook.agent &&
+        record.worktree?.state === "ready" &&
+        record.mode === hook.mode &&
+        record.model === hook.model &&
+        record.thinkingLevel === hook.thinkingLevel
+      );
+    },
+  });
+  parts.onStop(() => webhooks.stop());
   guests = guestLinks;
   hub.useGuests(guestLinks);
   parts.onStop(() => guestLinks.stop());
@@ -1669,7 +1725,11 @@ function serverHandlers(
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
-    "sessions.delete": async ({ session }) => {
+    "sessions.privateFiles": ({ session }) => {
+      const id = sessions.archivedProject(session);
+      return privateFiles(parts.db, privateProject(parts.dataDir, projects.get(id)));
+    },
+    "sessions.delete": async ({ session, deleteFiles }, call) => {
       await terminals.settled();
       await folderFiles?.settled(session);
       if (terminals.opening(session) || terminals.list({ session }).length)
@@ -1677,12 +1737,26 @@ function serverHandlers(
           errorCode.sessionBusy,
           "Close the session’s terminals before deleting it.",
         );
+      if (deleteFiles)
+        checkFileDeletion(
+          parts.db,
+          privateProject(parts.dataDir, projects.get(sessions.archivedProject(session))),
+        );
       const release = folderFiles?.releaseFiles(session);
       const { project, ...deleted } = sessions.deleteArchived(session);
       search.refresh();
       removals.removeFiles(deleted);
       await release?.();
-      if (removeEmptyPrivateFolder(parts.db, projects.get(project))) await removals.remove(project);
+      const place = privateProject(parts.dataDir, projects.get(project));
+      if (place) {
+        if (
+          await sessions.whileClearingFolder(project, () =>
+            clearPrivateFolder(parts.db, place, deleteFiles === true),
+          )
+        )
+          await removals.remove(project, 0);
+        else if (call.features?.includes(privateFilesFeature)) return { keptPath: place.path };
+      }
       return {};
     },
     "sessions.archive": async (params) => {
@@ -2066,9 +2140,17 @@ export function directoryHandlers(
     ping: () => ({}),
     "directory.subscribe": (params, call) => {
       const checks = call.features?.includes("schedule-checks");
-      const subscription = directory.subscribe(params.cursor, (change) =>
-        call.sendEvent("directory.changed", checks ? change : legacyEvent(change)),
-      );
+      const deletes = call.features?.includes(deleteSessionFeature);
+      const subscription = directory.subscribe(params.cursor, (change) => {
+        const event = checks ? change : legacyEvent(change);
+        if (
+          !deletes &&
+          event.entities.some((entity) => entity.kind === "machine" && entity.data.deletedSession)
+        ) {
+          // Older clients resubscribe on a gap and get a reset from their pre-deletion cursor.
+          call.sendEvent("directory.changed", { ...event, previous: 0 });
+        } else call.sendEvent("directory.changed", event);
+      });
       call.subscribe("directory", subscription.unsubscribe);
       const { result } = subscription;
       return checks ? result : { ...result, entities: result.entities.map(legacyOutcome) };

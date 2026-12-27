@@ -248,6 +248,8 @@ test("when the hub is off, a session starts without its servers and says so in o
 
 test("a hub that does not answer holds a session up for a moment only", async () => {
   await session();
+  started[0]!.emit("close", 255);
+  await expect.poll(() => here.state?.state).toBe("unreachable");
   here.joined();
   greet = () => {};
   const late = session();
@@ -559,4 +561,15 @@ test("only a hub that takes it hears what a call is a part of", async () => {
   });
   expect(await asked({})).not.toHaveProperty("trace");
   await record.close();
+});
+
+test("joining the same hub keeps a tool call in progress", async () => {
+  const client = await connect(await session(), "hub-tickets");
+  const ssh = started[0]!;
+  ssh.answer = () => {};
+  const call = client.callTool({ name: "look_up" });
+  await expect.poll(() => ssh.asked.length).toBe(1);
+  here.joined();
+  ssh.say({ is: "result", id: ssh.asked[0]!.id, result: { content: [] } });
+  expect(await call).toMatchObject({ content: [] });
 });

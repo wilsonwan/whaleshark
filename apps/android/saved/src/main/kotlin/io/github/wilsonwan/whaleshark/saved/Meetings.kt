@@ -26,14 +26,14 @@ data class Met(
     override fun toString() = "Met($computer, ${had.keys})"
 }
 
-private val server = Regex("server-[0-9a-f-]{36}")
+internal val serverStamp = Regex("server-[0-9a-f-]{36}")
 
 /** Whether every setting of a computer was made there, so that no device brought it others yet. */
 internal fun isUnmet(settings: List<SavedSetting>): Boolean {
     val makers =
         settings
             .filter { ServerSettingName.of(it.name) != null }
-            .map { server.matchAt(it.stamp.by, 0)?.value }
+            .map { serverStamp.matchAt(it.stamp.by, 0)?.value }
     return makers.firstOrNull() != null && makers.distinct().size == 1
 }
 

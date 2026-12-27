@@ -26,6 +26,7 @@ import {
 } from "./draft-store";
 import {
   Draft,
+  unsentReporters,
   draftFor,
   dropMissingDrafts,
   followDrafts,
@@ -34,6 +35,7 @@ import {
   keepEdit,
   newSessionKey,
   resetDrafts,
+  moveDraft,
 } from "./drafts";
 import { blockedBy } from "./attachments";
 import { editSent, stopEditingSent } from "./put-back";
@@ -114,6 +116,57 @@ test.each(["count", "characters"])(
 describe("paste recovery", () => {
   const paste = (text: string) => ({ id: "paste", text, lines: 1, start: 0, end: 0, into: "" });
   const quote = { kind: "quote", source: "You", text: "a quote" } as const;
+  test.each(["follow", "merge", "finish", "masked"])(
+    "a removed pending paste stays removed with %s",
+    (action) => {
+      vi.useFakeTimers();
+      onTestFinished(restoreRealTimers);
+      const chip = {
+        state: "uploading",
+        file: { name: file.name, kind: file.kind, size: 5001 },
+        controller: new AbortController(),
+        paste: paste("a".repeat(5001)),
+      } as const;
+      const local = { state: "uploading", file, controller: new AbortController() } as const;
+      a().update({
+        text: action === "masked" ? "ghp_" + "a1B2".repeat(9) : "",
+        chips: [chip, local],
+      });
+      const other = new Draft({ machine, session: "a" });
+      other.remove(other.read().chips[0]!);
+      if (action === "follow") a().follow();
+      if (action === "merge") a().update({ text: "Keep" });
+      a().finish(chip, { state: "ready", file });
+      other.follow();
+      expect(other.read().chips).toEqual([]);
+      expect(chip.controller.signal.aborted).toBe(true);
+      expect(a().read().chips).toEqual([local]);
+    },
+  );
+
+  test("after storage cleanup and a second window edit only the removed paste stops", () => {
+    const upload = (id: string, size: number) =>
+      ({
+        state: "uploading",
+        file: { name: file.name, kind: file.kind, size },
+        controller: new AbortController(),
+        paste: { ...paste("x".repeat(size)), id },
+      }) as const;
+    const removed = upload("removed", 5001);
+    const kept = upload("kept", mostSavedCharacters - 6000);
+    a().update({ text: "Explain", chips: [removed, kept] });
+    draftFor("c", machine).update({ text: "y".repeat(2000) });
+    const other = new Draft({ machine, session: "a" });
+    expect(other.read().chips.map((chip) => chip.paste?.id)).toEqual(["removed"]);
+    other.update({ text: "Explain this" });
+    other.remove(other.read().chips[0]!);
+    a().follow();
+    expect(kept.controller.signal.aborted).toBe(false);
+    expect(removed.controller.signal.aborted).toBe(true);
+    a().finish(kept, { state: "ready", file });
+    expect(a().read().chips).toMatchObject([{ state: "ready", paste: { id: "kept" } }]);
+  });
+
   test.each(["uploading", "failed"] as const)(
     "a paste survives restart when its upload state is %s",
     (state) => {
@@ -491,6 +544,15 @@ describe("after the app starts again", () => {
     expect(a().read().replaces).toBeUndefined();
   });
 
+  test("stopping an edit after restarting keeps a retyped first line", () => {
+    editSent(a(), "first", { text: "Continue" });
+    a().update({ text: "" });
+    a().update({ text: "Continue\nOnly run tests" });
+    reload();
+    stopEditingSent(a());
+    expect(a().read().text).toBe("Continue\nOnly run tests");
+  });
+
   test("stopping a second edit keeps an earlier attachment after a restart", () => {
     editSent(a(), "first", { text: "First", attachments: [file] });
     a().update({ text: "Changed" });
@@ -502,12 +564,12 @@ describe("after the app starts again", () => {
     expect(a().read()).toMatchObject({ text: "Changed", chips: [{ file }] });
   });
 
-  test("a manually removed copy leaves the earlier file alone after a restart", () => {
+  test("removing a different file keeps the reused attachment after a restart", () => {
     const message = { text: "First", attachments: [file] };
     editSent(a(), "first", message);
     a().update({ text: "Changed" });
     stopEditingSent(a());
-    editSent(a(), "first", message);
+    editSent(a(), "second", { ...message, attachments: [file, { ...file, id: "two" }] });
     expect(a().read().chips).toHaveLength(2);
     a().remove(a().read().chips[0]!);
     reload();
@@ -788,23 +850,28 @@ describe("two windows", () => {
     expect(a().read().text).toBe("");
   });
 
-  test.each(["follow", "merge"])("restored copies stay separate when windows %s", (action) => {
-    const message = { text: "First", attachments: [file] };
-    editSent(a(), "first", message);
-    a().update({ text: "Changed" });
-    stopEditingSent(a());
-    const earlier = a().read().chips[0]!;
-    const notify = fromAnotherWindow("a", (other) => editSent(other, "first", message));
-    if (action === "follow") notify();
-    else a().update({ text: "Change" });
-    const copies = a().read().chips;
-    expect(copies).toHaveLength(2);
-    const restored = copies.find((chip) => chip !== earlier);
-    expect(restored).toBeDefined();
-    a().remove(restored!);
-    stopEditingSent(a());
-    expect(a().read().chips).toEqual([earlier]);
-  });
+  test.each(["follow", "merge"])(
+    "a reused file stays separate from a new one when windows %s",
+    (action) => {
+      const message = { text: "First", attachments: [file] };
+      editSent(a(), "first", message);
+      a().update({ text: "Changed" });
+      stopEditingSent(a());
+      const earlier = a().read().chips[0]!;
+      const notify = fromAnotherWindow("a", (other) =>
+        editSent(other, "second", { ...message, attachments: [file, { ...file, id: "two" }] }),
+      );
+      if (action === "follow") notify();
+      else a().update({ text: "Change" });
+      const copies = a().read().chips;
+      expect(copies).toHaveLength(2);
+      const restored = copies.find((chip) => chip !== earlier);
+      expect(restored).toMatchObject({ file: { id: "two" } });
+      a().remove(restored!);
+      stopEditingSent(a());
+      expect(a().read().chips).toEqual([earlier]);
+    },
+  );
 
   test("neither loses the other's text when both write at once", () => {
     a().update({ text: "Hello" });
@@ -1225,3 +1292,47 @@ test.each(["count", "size"])(
     expect(blockedBy(a().read().chips)).toBeUndefined();
   },
 );
+
+test("comments alone tell the server the draft has unsent work", () => {
+  const report = vi.fn();
+  unsentReporters.add(report);
+  onTestFinished(() => {
+    unsentReporters.delete(report);
+  });
+  expect(a().saveExcerpt({ kind: "comments", source: "review", text: "Keep this" })).toBe(true);
+  expect(report).toHaveBeenCalledExactlyOnceWith(machine);
+});
+
+test("a move cannot evict its own source when storage is full", () => {
+  const from = draftFor("original", "a");
+  from.update({ text: "Follow up" });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    moveDraft(from, draftFor("destination", "b"), "p");
+  } finally {
+    write.mockRestore();
+  }
+  resetDrafts();
+  expect(draftFor("original", "a").read().text).toBe("Follow up");
+});
+
+test("a retried move does not append the same draft again after restart", () => {
+  vi.useFakeTimers();
+  onTestFinished(restoreRealTimers);
+  const from = () => draftFor("original", "a");
+  const to = () => draftFor("destination", "b");
+  from().update({ text: "Follow up" });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("Full");
+  });
+  moveDraft(from(), to(), "p");
+  write.mockRestore();
+  expect(to().savingFailed).toBe(true);
+  vi.advanceTimersByTime(2500);
+  expect(to().savingFailed).toBe(false);
+  resetDrafts();
+  moveDraft(from(), to(), "p");
+  expect(to().read().text).toBe("Follow up");
+});

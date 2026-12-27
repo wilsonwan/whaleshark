@@ -910,13 +910,10 @@ shell/overlays.ts <- projects/ProjectIcon.dom.test.tsx
 shell/overlays.ts <- read-aloud/ReadAloudButton.tsx
 shell/overlays.ts <- sessions/ProjectGroupHeading.tsx
 shell/overlays.ts <- settings/AboutPage.dom.test.tsx
-shell/overlays.ts <- settings/AboutPage.tsx
 shell/overlays.ts <- settings/Agents.dom.test.tsx
-shell/overlays.ts <- settings/DictationPage.tsx
 shell/overlays.ts <- settings/MachineCaption.tsx
 shell/overlays.ts <- settings/ProjectsPage.tsx
 shell/overlays.ts <- settings/SettingsWindow.dom.test.tsx
-shell/overlays.ts <- settings/SettingsWindow.tsx
 shell/overlays.ts <- settings/Voice.dom.test.tsx
 shell/overlays.ts <- settings/WordListPage.tsx
 shell/overlays.ts <- settings/Workspace.dom.test.tsx

@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -329,6 +330,24 @@ test("switching Git ranges reads files added elsewhere", async () => {
   await within(panel).findByRole("region", { name: "fresh, New" });
 });
 
+test("Show more keeps a staged deletion beside its replacement", async () => {
+  const { user, git } = start();
+  const read = git.status;
+  vi.spyOn(git, "status").mockImplementation(async (id, after) => {
+    const file = after ? { path: "foo", worktree: "new" } : { path: "foo", head: "old" };
+    replaceRepository(git, id, { files: [file] });
+    const result = await read(id);
+    if (!result.ok || after) return result;
+    return { ok: true, value: { ...result.value, next: { group: 1, path: "foo" } } };
+  });
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  await within(panel).findByRole("region", { name: "foo, Staged" });
+  await user.click(await within(panel).findByText("Show more"));
+  await within(panel).findByRole("region", { name: "foo, New" });
+  expect(within(panel).getByRole("region", { name: "foo, Staged" })).toBeTruthy();
+});
+
 test("Show more appends the next Changes page", async () => {
   const { user, git } = start();
   const read = git.status;
@@ -354,7 +373,9 @@ test("Changes never offers Git inside a Git directory", async () => {
   });
   const panel = await showChanges();
   await chooseRange(user, panel, "Not committed");
-  await screen.findByText("This folder holds Git data.");
+  await screen.findByText(
+    "This is Git’s own folder. Choose the folder that contains your project files.",
+  );
   expect(screen.queryByText("Start Git here")).toBeNull();
 });
 
@@ -866,6 +887,8 @@ test("Find opens folded files in order, wraps both ways and gives focus back", a
   expect(current()?.textContent).toBe("ONE");
   expect(current()?.closest("section")?.dataset.path).toBe("src/second.ts");
   await within(panel).findByText("2 of 3");
+  handledShortcut(input, "Enter", { ctrlKey: true, shiftKey: true });
+  expect(current()?.textContent).toBe("ONE");
   await user.keyboard("{Enter}{Enter}{Shift>}{Enter}{/Shift}");
   await within(panel).findByText("3 of 3");
   expect(current()?.textContent).toBe("one");
@@ -1090,4 +1113,72 @@ test.each([
   const panel = await showChanges();
   await chooseRange(user, panel, name);
   expect(await within(panel).findByRole("button", { name: "Choose another place" })).toBeTruthy();
+});
+
+test.each(["src/app.ts, Staged", "src/app.ts"])(
+  "shared lines show one editor and one comment in %s",
+  async (name) => {
+    const { user, git } = start();
+    const panel = await showChanges();
+    await chooseRange(user, panel, "Not committed");
+    const section = await within(panel).findByRole("region", { name });
+    await user.click(await within(section).findByRole("button", { name: "Comment on line 1" }));
+    expect(within(panel).getAllByRole("textbox", { name: "Comment" })).toHaveLength(1);
+    await user.keyboard("Check this{Enter}");
+    within(section).getByText("Check this");
+    expect(within(panel).getAllByText("Check this")).toHaveLength(1);
+    replaceRepository(git, "s1", {
+      files: [{ path: "src/app.ts", head: "1\n2\n", index: "1\n2\n", worktree: "1\nnew\n" }],
+    });
+    await showTab("git");
+    await showTab("changes");
+    const again = screen.getByRole("tabpanel");
+    await chooseRange(user, again, "Not committed");
+    const remaining = await within(again).findByRole("region", { name: "src/app.ts" });
+    await within(remaining).findByText("Check this");
+  },
+);
+
+test("a saved comment without a section appears once on shared lines", async () => {
+  const { user } = start();
+  const comment = {
+    id: 1,
+    path: "src/app.ts",
+    side: "new",
+    line: 1,
+    code: "1",
+    at: "0:0:0",
+    text: "Earlier",
+  };
+  localStorage.setItem("whaleshark.comments", JSON.stringify({ s1: [comment] }));
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  const staged = await within(panel).findByRole("region", { name: "src/app.ts, Staged" });
+  await within(staged).findByRole("button", { name: "Comment on line 1" });
+  const unstaged = await within(panel).findByRole("region", { name: "src/app.ts" });
+  await within(unstaged).findByText("Earlier");
+  await waitFor(() => expect(within(panel).getAllByText("Earlier")).toHaveLength(1));
+});
+
+test("a draft can be cancelled after its file leaves Not committed", async () => {
+  const { user, git } = start();
+  const panel = await showChanges();
+  await chooseRange(user, panel, "Not committed");
+  const section = await within(panel).findByRole("region", { name: "src/app.ts" });
+  await user.click(await within(section).findByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Ready{Enter}");
+  await user.click(within(section).getByRole("button", { name: "Comment on line 2" }));
+  await user.keyboard("Draft");
+  replaceRepository(git, "s1", { files: [] });
+  await showTab("git");
+  await showTab("changes");
+  const again = screen.getByRole("tabpanel");
+  await chooseRange(user, again, "Not committed");
+  await within(again).findByText("No changes to commit");
+  expect(within(again).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" }).value).toBe(
+    "Draft",
+  );
+  await user.click(within(again).getByRole("button", { name: "Cancel" }));
+  for (const name of ["Send 1 comment", "Add to message"])
+    expect(within(again).getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(false);
 });

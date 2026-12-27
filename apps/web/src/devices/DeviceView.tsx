@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  agentDesktopsFeature,
   devicePairFeature,
   devicePhonesFeature,
   deviceToolsFeature,
@@ -9,15 +10,25 @@ import { Button } from "@base-ui/react/button";
 import { ChevronDown } from "lucide-react";
 import { localMachine } from "../desktop";
 import { useMachines } from "../machines";
-import { connectionId, hasFeature, useConnection, type Outcome, type Session } from "../sessions";
+import {
+  connectionId,
+  hasFeature,
+  useConnection,
+  useSource,
+  type Outcome,
+  type Session,
+} from "../sessions";
+import { Button as Action } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { Bar } from "./Bar";
-import { chooseDevice, useChosenDevice, wholeList } from "./chosen";
+import { chooseDevice, sessionDesktop, useChosenDevice, wholeList } from "./chosen";
 import { useDeviceSource } from "./context";
+import { DesktopRow } from "./DesktopRow";
 import { DeviceRows } from "./DeviceList";
 import { DevicePane } from "./DevicePane";
 import { useShowsDevices } from "./offered";
 import type { DevicePort } from "./source";
+import { desktopOf } from "./port";
 import { useDeviceUser } from "./use";
 import { systemOf } from "./words";
 
@@ -45,7 +56,9 @@ function Words({ isWindow = false, end, children }: Place & { children: ReactNod
 
 export function DeviceView({ session, ...place }: Place & { session: Session | null }) {
   const source = useDeviceSource();
+  const sessions = useSource();
   const connection = connectionId(useConnection());
+  const desktop = useChosenDevice(session) === sessionDesktop;
   const isShown = useShowsDevices();
   const machine = useMachines().machines.find(({ id }) => id === session?.machine);
   const port = useMemo(
@@ -56,7 +69,16 @@ export function DeviceView({ session, ...place }: Place & { session: Session | n
   if (!port)
     return (
       <Words {...place}>
-        <p className="m-auto p-4 text-muted">Devices show again once connected</p>
+        {desktop ? (
+          <div className="m-auto max-w-80 space-y-3 p-4 text-center">
+            <p role="status" className="text-muted">
+              Connection lost. If the computer is asleep, wake it first.
+            </p>
+            <Action onClick={() => sessions.retryConnection()}>Reconnect</Action>
+          </div>
+        ) : (
+          <p className="m-auto p-4 text-muted">Devices show again once connected</p>
+        )}
       </Words>
     );
   return (
@@ -89,7 +111,45 @@ function Devices({
   const [outcome, setOutcome] = useState<Outcome<DeviceList>>();
   const choice = useChosenDevice(session);
   useEffect(() => port.watch(setOutcome), [port]);
+  const desktops = hasFeature(connection, agentDesktopsFeature);
+  const desktop =
+    desktops && outcome?.ok && session.archivedAt === null
+      ? desktopOf(outcome.value, session)
+      : undefined;
+  useEffect(() => {
+    if (choice === undefined && desktop) chooseDevice(session, sessionDesktop);
+  }, [choice, desktop, session]);
   const choose = (next: Parameters<typeof chooseDevice>[1]) => chooseDevice(session, next);
+  const [waiting, setWaiting] = useState<{ id: string; name: string; list: DeviceList }>();
+  const current = outcome?.ok ? outcome.value : undefined;
+  const selected = current?.devices.find(
+    (device) => device.id === choice || (choice !== undefined && device.offId === choice),
+  );
+  if (current && selected?.waitsFor && waiting?.id !== selected.id)
+    setWaiting({ id: selected.id, name: selected.name, list: current });
+  const candidates =
+    !selected && waiting && waiting.id === choice
+      ? current?.devices.filter(
+          (device) =>
+            device.kind === "emulator" &&
+            !device.offId &&
+            device.state !== "off" &&
+            device.name === waiting.name &&
+            !waiting.list.devices.some((old) => old.id === device.id && old.name === device.name),
+        )
+      : undefined;
+  const chosen = selected ?? (candidates?.length === 1 ? candidates[0] : undefined);
+  const cancelled =
+    waiting &&
+    waiting.id === choice &&
+    chosen?.state === "off" &&
+    !chosen.waitsFor &&
+    !chosen.isStopping;
+  useEffect(() => {
+    if (cancelled) chooseDevice(session, wholeList);
+    else if (chosen && chosen.id !== choice) chooseDevice(session, chosen.id);
+  }, [choice, chosen, session, cancelled]);
+  if (waiting && waiting.id !== choice) setWaiting(undefined);
   if (!outcome) return <Words {...place}>{null}</Words>;
   if (!outcome.ok)
     return (
@@ -99,16 +159,52 @@ function Devices({
         </p>
       </Words>
     );
-  const list = outcome.value;
+  const list = {
+    ...outcome.value,
+    devices: outcome.value.devices.filter((d) => d.kind !== "desktop"),
+  };
+  if (desktops && session.archivedAt != null && choice === sessionDesktop)
+    return (
+      <Words {...place}>
+        <p role="status" className="m-auto p-4">
+          This session ended. Open another session to see its desktop.
+        </p>
+      </Words>
+    );
+  if (desktops && choice === sessionDesktop && !desktop)
+    return (
+      <Words {...place}>
+        <div className="m-auto max-w-full p-4">
+          <p role="status" className="p-2">
+            The desktop stopped.
+          </p>
+          <DesktopRow port={port} session={session} setup={list.desktopSetup} choose={choose} />
+          <Action variant="quiet" size="small" onClick={() => choose(wholeList)}>
+            Show all devices
+          </Action>
+        </div>
+      </Words>
+    );
   const ready = list.devices.filter(({ state }) => state === "ready");
   const shown = ready.filter(({ kind, use }) => kind === "emulator" || (use && userOf(use).isOwn));
-  const isOnItsWay = list.devices.some(({ id, state }) => id === choice && state !== "ready");
+  const isOnItsWay = chosen && chosen.state !== "ready";
   const device =
-    ready.find(({ id }) => id === choice) ??
+    (choice === sessionDesktop || choice === undefined
+      ? desktop
+      : ready.find(({ id }) => id === chosen?.id)) ??
     (choice !== wholeList && !isOnItsWay && shown.length === 1 ? shown[0] : undefined);
   if (!device)
     return (
       <Words {...place}>
+        {desktops && session.archivedAt === null && (
+          <DesktopRow
+            port={port}
+            session={session}
+            desktop={desktop}
+            setup={list.desktopSetup}
+            choose={choose}
+          />
+        )}
         <DeviceRows {...{ port, list, session, computer, hasPhones, canPair, canSetUp, choose }} />
       </Words>
     );

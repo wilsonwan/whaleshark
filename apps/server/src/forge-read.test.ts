@@ -52,6 +52,7 @@ function fixture() {
       next: start + limit < total ? String(start + limit) : null,
       total,
       unreadable: 1,
+      capped: false,
     };
   });
   const forge: Forge = {
@@ -85,7 +86,7 @@ function fixture() {
     merge: async () => ({ merged: true, commit: null }),
     setAutoMerge: async () => ({ enabled: false, method: null }),
     setPullRequestState: async () => pull,
-    runBranch: async () => "topic",
+    runBranch: async () => ({ branch: "topic" }),
     listRuns,
     downloadLog: async (_repo, job, sink, request) => {
       expect(request.folders).toContain(folder);
@@ -141,6 +142,22 @@ function fixture() {
     listIssues,
   };
 }
+
+test("browsing follows the tracked parent while publishing still targets the fork", async () => {
+  const { db, env, read, forges } = fixture();
+  try {
+    git(env, folder, "remote", "add", "upstream", "parent");
+    git(env, folder, "config", "branch.main.remote", "upstream");
+    git(env, folder, "config", "remote.pushDefault", "origin");
+    expect((await read["forge.pullRequests"]({ target })).repository.name).toBe("parent");
+    expect((await read["forge.pullRequest"]({ target, number: 42 })).repository.name).toBe(
+      "parent",
+    );
+    expect((await forges.forTarget(target, forges.request())).remote).toBe("origin");
+  } finally {
+    db.close();
+  }
+});
 
 test("a changed owner stops before the sign-in read", async () => {
   const { db, forge, forges } = fixture();
@@ -428,12 +445,12 @@ test("run caches distinguish ids and effective filters and refresh both the list
     expect(branch).toHaveBeenCalledTimes(2);
     await list({ target, filter: { pullRequest: 42, event: "push" } });
     expect(listRuns).toHaveBeenCalledTimes(3);
-    branch.mockResolvedValue("moved");
+    branch.mockResolvedValue({ branch: "moved" });
     await expect(list({ ...params, cursor: fresh.next! })).rejects.toMatchObject({
       code: "invalid_params",
     });
-    expect((await list(params)).total).toBe(1001);
-    expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved" });
+    expect((await list(params)).total).toBe(29);
+    expect(listRuns.mock.calls.at(-1)![1]).toEqual({ branch: "moved", pullRequest: 42 });
   } finally {
     branch.mockRestore();
     db.close();

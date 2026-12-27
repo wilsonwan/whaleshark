@@ -1,14 +1,14 @@
 import { reviewOf, resetReviews } from "../proofs";
 import { markWords } from "../test/selection";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { createMockSource, project, session, useFakeClock } from "../test/sessions";
 import { showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
-import { agentWith } from "../test/agents";
+import { agentWith, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
-import { friendsSource, missionId } from "../test/missions";
+import { friends, friendsSource, missionId } from "../test/missions";
 
 beforeEach(() => useFakeClock());
 afterEach(restoreRealTimers);
@@ -26,6 +26,30 @@ async function open(options: Parameters<typeof renderApp>[0] = {}) {
 }
 const tab = async ({ user }: Awaited<ReturnType<typeof open>>, name: RegExp) =>
   user.click(await screen.findByRole("tab", { name }));
+
+test("a pending approval behind Settings lets Escape return to the project", async () => {
+  const { user } = await open();
+  await screen.findByRole("button", { name: "Allow" });
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await user.keyboard("{Escape}");
+  expect(view().kind).toBe("mission");
+  expect(button("Allow")).toBeTruthy();
+});
+
+test("unfinished rules survive a visit to Settings", async () => {
+  const app = await open();
+  const { user } = app;
+  await tab(app, /^Rules/);
+  await user.click(button("Change Rules"));
+  const field = () => screen.getByRole("textbox", { name: "Rules" });
+  await user.clear(field());
+  await user.paste("Ask first.");
+  await user.keyboard("{Control>},{/Control}");
+  expect(screen.queryByRole("textbox", { name: "Rules" })).toBeNull();
+  await user.keyboard("{Escape}");
+  expect(field()).toHaveProperty("value", "Ask first.");
+});
 
 test("the sessions of a project are only inside it, and it says when it needs the person", async () => {
   const { user } = renderApp({ source: friendsSource() });
@@ -62,12 +86,20 @@ test("a permission of any session is answered beside the chat", async () => {
 });
 
 test("finished work opens in the review that its session has", async () => {
-  const { user, source } = await open();
+  const { mission } = friends();
+  mission.asks![0]!.blocks = true;
+  const source = friendsSource({ missions: [mission] });
+  const { user } = await open({ source });
+  const call = vi.spyOn(source.missions!, "call");
   expect(await screen.findByText(/^Before and after · Pairing a phone · waiting/)).toBeTruthy();
   await user.click(button("Look"));
   const review = within(await screen.findByRole("dialog", { name: "Pairing a phone" }));
   await user.click(review.getByRole("button", { name: "Take it" }));
   await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
+  expect(call).toHaveBeenCalledWith(
+    "missions.answer",
+    expect.objectContaining({ text: "Looks good" }),
+  );
   expect((await source.fetchTimeline("pairing")).items.at(-1)).toMatchObject({ kind: "user" });
 });
 
@@ -102,6 +134,85 @@ test("a decision that the person sees differently begins a message to the coordi
   );
   await app.user.click(differing.getByRole("button", { name: "Keep" }));
   expect(await screen.findByRole("button", { name: "3 small decisions" })).toBeTruthy();
+});
+
+test("the sample rejects a memory write based on an old timestamp", async () => {
+  const store = friendsSource().missions!;
+  const file = { id: missionId, name: "index.md" };
+  const { updatedAt } = await store.call("missions.readFile", file);
+  const edit = { ...file, ifUpdatedAt: updatedAt, text: "One" };
+  await store.call("missions.writeFile", edit);
+  await expect(store.call("missions.writeFile", { ...edit, text: "Two" })).rejects.toMatchObject({
+    code: "conflict",
+  });
+});
+
+test("another memory save waits for the timestamp of the first", async () => {
+  const app = await open();
+  await tab(app, /^Rules/);
+  await app.user.click(await screen.findByRole("button", { name: "Change Memory" }));
+  const field = screen.getByRole("textbox", { name: "Memory" });
+  const store = app.source.missions!;
+  const read = { id: missionId, name: "index.md" };
+  const { updatedAt } = await store.call("missions.readFile", read);
+  const refresh = deferred<{ name: string; text: string; updatedAt: number }>();
+  const call = store.call;
+  const sent = vi
+    .spyOn(store, "call")
+    .mockImplementationOnce(call)
+    .mockReturnValueOnce(refresh.promise);
+  fireEvent.change(field, { target: { value: "One" } });
+  await act(async () => {
+    fireEvent.click(button("Save"));
+    fireEvent.change(field, { target: { value: "One more" } });
+  });
+  expect(sent).toHaveBeenCalledWith("missions.readFile", read);
+  expect(button("Save").hasAttribute("disabled")).toBe(true);
+  const saved = await call("missions.readFile", read);
+  expect(saved.updatedAt).not.toBe(updatedAt);
+  await act(async () => refresh.resolve(saved));
+  await app.user.click(button("Save"));
+  expect(sent).toHaveBeenCalledWith("missions.writeFile", {
+    ...read,
+    text: "One more",
+    ifUpdatedAt: saved.updatedAt,
+  });
+});
+
+test.each(["Rules", "Memory"])("saving %s keeps later typing", async (name) => {
+  const app = await open();
+  const { user, source } = app;
+  await tab(app, /^Rules/);
+  await user.click(await screen.findByRole("button", { name: `Change ${name}` }));
+  const field = screen.getByRole("textbox", { name });
+  fireEvent.change(field, { target: { value: "One" } });
+  await act(async () => {
+    fireEvent.click(button("Save"));
+    fireEvent.change(field, { target: { value: "One more" } });
+  });
+  expect(screen.getByDisplayValue("One more")).toBeTruthy();
+  await user.click(button("Save"));
+  const store = source.missions!;
+  if (name === "Rules")
+    expect((await store.call("missions.get", { id: missionId })).mission.rules).toBe("One more");
+  else
+    expect((await store.call("missions.readFile", { id: missionId, name: "index.md" })).text).toBe(
+      "One more",
+    );
+});
+
+test("a failed memory read keeps the server’s reason and explains how to retry", async () => {
+  const { mission } = friends();
+  const source = friendsSource({ missions: [mission] });
+  const app = await open({ source });
+  await screen.findByText("14 of 19 parts done");
+  delete mission.files!["index.md"];
+  await tab(app, /^Rules/);
+  expect(
+    await screen.findByText(
+      "Could not open this project’s memory file. Close and reopen the project to try again. No such project",
+    ),
+  ).toBeTruthy();
 });
 
 test("the rules and the memory can be read and changed", async () => {
@@ -182,6 +293,23 @@ test("a new project cannot use the only folder when it belongs to a private sess
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
   expect(dialog.getByRole("button", { name: "Add a folder" })).toBeTruthy();
+});
+
+test("a new project survives a visit to Settings", async () => {
+  const { user } = renderApp({ source: friendsSource() });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "Kite");
+  await user.type(screen.getByRole("textbox", { name: "Goal" }), "Fly");
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await user.keyboard("{Control>}k{/Control}");
+  await screen.findByRole("dialog", { name: "Command palette" });
+  await user.keyboard("{Escape}");
+  await user.keyboard("{Escape}");
+  await screen.findByRole("dialog", { name: "New project" });
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Kite");
+  expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty("value", "Fly");
 });
 
 test("a new project survives losing the connection before the first project starts", async () => {
@@ -307,6 +435,31 @@ test.each(["Ask about this", "Ask in side chat"])(
   },
 );
 
+test.each(["Start", "Save"])("%s prevents edits until the project is saved", async (action) => {
+  const source =
+    action === "Save"
+      ? friendsSource()
+      : createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  if (action === "Save") {
+    await user.click(sidebar().getByRole("button", { name: title }));
+    await user.click(await screen.findByRole("button", { name: "Project menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  } else {
+    await user.click(sidebar().getByRole("button", { name: "Projects" }));
+    await user.click(await screen.findByRole("button", { name: "New project" }));
+    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Kite school");
+  }
+  const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
+  await user.clear(goal);
+  await user.type(goal, "Book a lesson");
+  vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
+  await user.click(button(action));
+  expect(button(action).hasAttribute("disabled")).toBe(true);
+  await user.type(goal, " later");
+  expect(goal.value).toBe("Book a lesson");
+});
+
 test("renaming a project keeps the goal saved on another device", async () => {
   const { user, source } = await open();
   await user.click(await screen.findByRole("button", { name: "Project menu" }));
@@ -361,4 +514,36 @@ test.each(["Goal", "Rules"])("a stale %s edit stays open and shows a conflict", 
   );
   expect(await screen.findByText(/changed elsewhere/)).toBeTruthy();
   expect(screen.getByDisplayValue("Desktop")).toBeTruthy();
+});
+
+test.each([true, false])("approval answers only blocking work, blocks %s", async (blocks) => {
+  const { mission } = friends();
+  const ask = mission.asks![0]!;
+  ask.blocks = blocks;
+  const source = friendsSource({ missions: [mission] });
+  const call = vi.spyOn(source.missions!, "call");
+  const { user } = await open({ source });
+  await user.click(await screen.findByRole("button", { name: "Looks good" }));
+  expect(call).toHaveBeenCalledWith("missions.answer", {
+    id: missionId,
+    ask: ask.id,
+    ...(blocks && { text: "Looks good" }),
+  });
+});
+
+test.each(["Goal", "Rules", "Memory"])("the %s stays locked until save finishes", async (name) => {
+  const app = await open();
+  const { user, source } = app;
+  if (name === "Goal") {
+    await user.click(await screen.findByRole("button", { name: "Project menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  } else {
+    await tab(app, /^Rules/);
+    await user.click(await screen.findByRole("button", { name: "Change " + name }));
+  }
+  const field = await screen.findByRole("textbox", { name });
+  await user.type(field, " More");
+  vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
+  await user.click(button("Save"));
+  expect(field.matches(":disabled")).toBe(true);
 });

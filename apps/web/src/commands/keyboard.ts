@@ -10,6 +10,8 @@ import { commandForKey, runCommand } from "./registry";
   consumed even when its command cannot run, so the browser does not act on it.
 */
 export function handleShortcut(event: KeyboardEvent) {
+  if (event.target instanceof HTMLElement && event.target.hasAttribute("data-desktop-input"))
+    return;
   if (getOverlays().settings === "shortcuts" && document.querySelector("[data-record-shortcut]"))
     return;
   const terminal =

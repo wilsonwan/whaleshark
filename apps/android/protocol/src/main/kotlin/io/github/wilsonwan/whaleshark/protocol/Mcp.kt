@@ -9,6 +9,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
+const val MCP_EDITS = "mcp-edits"
 const val MAX_MCP_SERVERS = 50
 const val MAX_MCP_ARGUMENTS = 64
 const val MAX_MCP_VARIABLES = 64
@@ -305,6 +306,7 @@ fun updateMcpServer(
     name: String? = null,
     enabled: Boolean? = null,
     transport: McpTransport? = null,
+    original: McpDefinition? = null,
 ) =
     SessionCall(
         McpMethods.update,
@@ -313,6 +315,12 @@ fun updateMcpServer(
             name?.let { name(it) }
             enabled?.let { put("enabled", it) }
             transport?.let { transport(it) }
+            if (original != null)
+                putJsonObject("ifUnchanged") {
+                    if (name != null) name(original.name)
+                    if (enabled != null) put("enabled", original.enabled)
+                    if (transport != null) transport(original.transport)
+                }
         },
     )
 

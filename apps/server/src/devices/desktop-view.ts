@@ -8,6 +8,8 @@ export class DesktopView {
   readonly #worker: Worker;
   readonly #keys = new Set<number>();
   #buttons = 0;
+  clipboard = "";
+  controls = false;
   #stopped = false;
   readonly #closed: Promise<void>;
 
@@ -22,13 +24,20 @@ export class DesktopView {
       workerData: { path, quality },
     });
     this.#worker = worker;
-    worker.on("message", (message: string | (ScreenSize & { bytes: Uint8Array })) => {
-      if (typeof message === "string") return keepClipboard(message);
-      const { width, height, bytes } = message;
-      if (this.#stopped) return;
-      line.size({ width, height });
-      line.picture({ isFull: true, isImage: true, time: performance.now() >>> 0, bytes });
-    });
+    worker.on(
+      "message",
+      (message: string | { clipboard: string } | (ScreenSize & { bytes: Uint8Array })) => {
+        if (typeof message === "string") return keepClipboard(message);
+        if ("clipboard" in message) {
+          this.clipboard = message.clipboard;
+          return;
+        }
+        const { width, height, bytes } = message;
+        if (this.#stopped) return;
+        line.size({ width, height });
+        line.picture({ isFull: true, isImage: true, time: performance.now() >>> 0, bytes });
+      },
+    );
     worker.on("error", () => {
       if (!this.#stopped) failed();
     });
@@ -53,6 +62,13 @@ export class DesktopView {
     if (input.type === "touch")
       this.#buttons = input.phase === "up" || input.phase === "cancel" ? 0 : 1;
     this.#worker.postMessage(input);
+  }
+
+  giveBack() {
+    this.controls = false;
+    this.#keys.clear();
+    this.#buttons = 0;
+    this.#worker.postMessage("release");
   }
 
   lower() {

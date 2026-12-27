@@ -5,7 +5,7 @@ import { forgeJobIdSchema, forgeRunIdSchema } from "./forge-ids.ts";
 import { gitTargetSchema } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { forgeResultSchema, pullRequestMethods, pullRequestSchema } from "./pull-requests.ts";
-import { byteLength, codePointsUpTo } from "./worktrees.ts";
+import { byteLength, codePointsUpTo, refPartSchema } from "./worktrees.ts";
 
 const repository = pullRequestMethods["pullRequests.get"].result.shape.repository.unwrap();
 const number = z
@@ -574,8 +574,15 @@ export const forgeMethods = {
     result: forgeFileDiffSchema,
   },
   "forge.startText": {
-    params: z.object({ target, number, kind: z.enum(["issue", "pullRequest"]) }),
-    result: z.object({ text: boundedText(16_384) }),
+    params: z
+      .object({
+        target,
+        number,
+        kind: z.enum(["issue", "pullRequest"]),
+        repository: repository.optional(),
+      })
+      .refine(({ kind, repository }) => !repository || kind === "pullRequest"),
+    result: z.object({ text: boundedText(16_384), remote: refPartSchema.optional() }),
   },
   "forge.comments": {
     params: z.object({ target, number, cursor: cursor.optional() }),

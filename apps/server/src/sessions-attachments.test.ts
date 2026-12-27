@@ -356,7 +356,8 @@ describe("attachments on messages", () => {
       } finally {
         unreadable = undefined;
       }
-      context.sessions.sendQueued({ session, entry: entries()[0]!.id });
+      const [queued] = entries();
+      context.sessions.sendQueued({ session, entry: queued!.id, revision: queued!.revision });
       await tick();
       expect(context.last().turnAttachments.at(-1)).toEqual([context.handed(file)]);
     },
@@ -519,7 +520,7 @@ describe("attachments on messages", () => {
       if (action === "keep")
         sessions.editQueued({ session, entry, text: "still here", attachments: [file.id] });
       if (action === "edit") sessions.editQueued({ session, entry, text: "without" });
-      else sessions.unqueue({ session, entry });
+      else sessions.unqueue({ session, entry, revision: action === "keep" ? 1 : 0 });
       if (action === "undo") {
         sessions.restoreQueued({ session, entry });
         sessions.unqueue({ session, entry });

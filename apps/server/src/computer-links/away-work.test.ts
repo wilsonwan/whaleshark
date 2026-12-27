@@ -739,3 +739,11 @@ test.each([
     });
   },
 );
+
+test("a visiting worktree needs a known remote on the destination computer", async () => {
+  const h = world();
+  h.link.repository = repository();
+  expect(
+    await h.lamp.call("session_start", { ...there, baseBranch: "main", worktree: true }),
+  ).toMatchObject(refusal("which remote to fetch example.com/api"));
+});

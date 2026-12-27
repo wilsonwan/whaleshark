@@ -74,6 +74,25 @@ class BrowserScreenTest : ShellFixture() {
         get() = pages.made.last()
 
     @Test
+    fun aShortWindowKeepsThePageMenu() = runTest {
+        enter()
+        go("3000")
+        for (width in listOf(600, 320)) {
+            org.robolectric.RuntimeEnvironment.setQualifiers("w${width}dp-h420dp")
+            compose.activityRule.scenario.recreate()
+            settle()
+            tag("menu-Browser").assertWidthIsEqualTo(touchTarget).assertIsDisplayed()
+        }
+        tag("browser-picture").assertDoesNotExist()
+        tap("menu-Browser")
+        tag("browser-width").assertExists()
+        tag("browser-picture").assertExists()
+        tap("browser-close")
+        settle()
+        tag("browser-page").assertDoesNotExist()
+    }
+
+    @Test
     fun aProgramOfTheSessionOpensWithATapAndOnlyThroughItsPort() = runTest {
         enter()
         assertControls()
@@ -182,6 +201,28 @@ class BrowserScreenTest : ShellFixture() {
         assertEquals(PageOrigin("localhost", 4000), page.origin)
         compose.runOnIdle { first.leaving("https://example.com/late") }
         tag("browser-leave").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFullMessageKeepsThePageOpenWhenThePictureDoesNotFit() = runTest {
+        enter()
+        go("5173/cart")
+        compose.runOnIdle {
+            val input = shell.machines.value!!.single().sessions!!.composer!!.input
+            val images =
+                List(10) { PickedFile("$it.png", 1, true) { byteArrayOf(42).inputStream() } }
+            input.attach(checkNotNull(input.attachmentTarget()), images, emptyList())
+            assertEquals(10, input.draft.chips.size)
+        }
+        tap("browser-picture")
+        settle()
+        compose.waitUntil(5000) {
+            flush()
+            compose.onAllNodesWithTag("browser-notice").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithTag("browser").fetchSemanticsNodes().isEmpty()
+        }
+        tag("browser-page").assertIsDisplayed()
+        tag("browser-notice").assertTextContains("Only 10 attachments", substring = true)
     }
 
     @Test

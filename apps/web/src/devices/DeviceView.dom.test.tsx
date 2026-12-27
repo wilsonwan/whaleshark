@@ -6,9 +6,10 @@ import {
   type Device,
   type Params,
 } from "@whaleshark/protocol";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { moveDevicesOut } from "./moved-out";
+import { handledShortcut } from "../test/keys";
 import { resetToolTabs } from "../test/app";
 import { agentWith } from "../test/agents";
 import { showView } from "../history";
@@ -231,6 +232,10 @@ function secondWindow() {
   const frame = document.body.appendChild(document.createElement("iframe"));
   const own = frame.contentWindow!;
   const page = own.document;
+  vi.spyOn(
+    page.createElement("canvas").constructor.prototype as HTMLCanvasElement,
+    "getContext",
+  ).mockReturnValue({ drawImage } as never);
   const close = vi.fn(() => void own.dispatchEvent(new Event("pagehide")));
   own.close = close;
   const open = vi.spyOn(window, "open").mockReturnValue(own);
@@ -385,6 +390,59 @@ test("emulators start, wait and stop from the list", async () => {
   expect(screen.queryByRole("button", { name: /^(Start|Stop) / })).toBeNull();
 });
 
+test.each([true, false])(
+  "a queued start opens the selected emulator with stopped id %s",
+  async (hasId) => {
+    const at = await startApp(["devices", "device-start"]);
+    await openDeviceTab(at.user);
+    const off: Device = { ...tablet, id: "avd:Tablet", state: "off" };
+    const emulators = { atOnce: 1, memory: 0 };
+    const other = { ...pixel, id: hasId ? "emulator-5562" : "emulator-5564", name: "Other" };
+    await at.list({ tools: "ready", devices: [pixel, off, other], emulators });
+    await at.user.click(screen.getByRole("button", { name: "Start Pixel Tablet" }));
+    await act(async () => {
+      at.fake.replyTo("devices.start", result({ device: off.id }));
+      await flush();
+    });
+    await at.changed({
+      tools: "ready",
+      devices: [pixel, other, { ...off, waitsFor: other.id }],
+      emulators,
+    });
+    const running = { ...tablet, id: other.id, ...(hasId && { offId: off.id }) };
+    await at.changed({
+      tools: "ready",
+      devices: [pixel, { ...running, state: "starting" }],
+      emulators,
+    });
+    screen.getByRole("list", { name: "Devices" });
+    await at.changed({ tools: "ready", devices: [pixel, running], emulators });
+    screen.getByRole("img", { name: "Screen of Pixel Tablet" });
+  },
+);
+
+test("a cancelled selection stays on the list when someone else starts it", async () => {
+  const at = await startApp(["devices", "device-start"]);
+  await openDeviceTab(at.user);
+  const off = { ...tablet, id: "avd:Tablet", state: "off" } as const;
+  const emulators = { atOnce: 1, memory: 0 };
+  await at.list({ tools: "ready", devices: [off], emulators });
+  await at.user.click(screen.getByRole("button", { name: "Start Pixel Tablet" }));
+  await act(async () => {
+    at.fake.replyTo("devices.start", result({ device: off.id }));
+    await flush();
+  });
+  await at.changed({ tools: "ready", devices: [pixel, { ...off, waitsFor: pixel.id }], emulators });
+  await at.user.click(screen.getByRole("button", { name: "Cancel Pixel Tablet" }));
+  await at.changed({ tools: "ready", devices: [pixel, off], emulators });
+  await act(async () => {
+    at.fake.replyTo("devices.stop", result({}));
+    await flush();
+  });
+  await at.changed({ tools: "ready", devices: [pixel, { ...tablet, offId: off.id }], emulators });
+  screen.getByRole("list", { name: "Devices" });
+});
+
 test("a start that is refused says why", async () => {
   const at = await startApp(["devices", "device-start"]);
   await openDeviceTab(at.user);
@@ -422,6 +480,80 @@ test("a computer that cannot run emulators says what helps", async () => {
   screen.getByText("There is no emulator on this computer yet");
 });
 
+test("retrying after creation starts the same emulator", async () => {
+  const at = await startApp(["devices", "device-use", "device-start", "device-make"]);
+  await openDeviceTab(at.user);
+  await at.list({
+    tools: "ready",
+    devices: [],
+    emulators: { atOnce: 1, memory: 0, versions: ["17"] },
+  });
+  const press = async (name: string) => at.user.click(await screen.findByRole("button", { name }));
+  await press("New emulator");
+  await press("Create and start");
+  const device = "avd:New";
+  await act(async () => {
+    at.fake.replyTo("devices.create", result({ device }));
+    await flush();
+    at.fake.replyTo("devices.start", {
+      outcome: "error",
+      connection: 1,
+      code: "failed",
+      message: "Too little memory.",
+    } as never);
+    await flush();
+  });
+  screen.getByText("Too little memory.");
+  screen.getByText("Emulator created.");
+  await press("Start again");
+  expect(at.requests("devices.create")).toHaveLength(0);
+  expect(at.requests("devices.start").map((call) => call.params)).toEqual([{ device }]);
+});
+
+test.each([true, false])(
+  "a failed change keeps the edits after the emulator stops with stopped id %s",
+  async (hasId) => {
+    const at = await startApp(["devices", "device-use", "device-start", "device-make"]);
+    await openDeviceTab(at.user);
+    const emulators = { atOnce: 2, memory: 0, versions: ["17", "16"] };
+    const settings = { size: "tablet", version: "16" } as const;
+    const offId = "avd:Whaleshark_1234abcd";
+    const running = {
+      ...tablet,
+      id: "emulator-5560:Whaleshark_1234abcd",
+      ...(hasId && { offId }),
+      settings,
+    };
+    await at.list({ tools: "ready", devices: [running, pixel], emulators });
+    const press = async (name: string) =>
+      at.user.click(await screen.findByRole("button", { name }));
+    await press("Settings of Pixel Tablet");
+    await press("4 GB");
+    await press("Save");
+    await at.changed({
+      tools: "ready",
+      devices: [{ ...tablet, id: offId, settings, state: "off" }],
+      emulators,
+    });
+    await act(async () => {
+      at.fake.replyTo("devices.change", {
+        outcome: "error",
+        connection: 1,
+        code: "failed",
+        message: "Disk full.",
+      } as never);
+      await flush();
+    });
+    screen.getByText("Disk full.");
+    await press("Save");
+    expect(at.requests("devices.change")[0]?.params).toEqual({
+      device: offId,
+      expected: settings,
+      settings: { ...settings, memory: 4 },
+    });
+  },
+);
+
 test("an emulator of our own is made, changed and deleted from the list", async () => {
   const at = await startApp(["devices", "device-use", "device-start", "device-make"]);
   await openDeviceTab(at.user);
@@ -453,6 +585,12 @@ test("an emulator of our own is made, changed and deleted from the list", async 
   expect(screen.queryByRole("button", { name: "Settings of Pixel 9" })).toBeNull();
   await press("Settings of Tablet");
   await screen.findByRole("dialog", { name: "Tablet" });
+  await press("Automatic");
+  await show({ ...own, settings: { ...settings, version: "17" } });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await show(own);
+  await press("Settings of Tablet");
+  await screen.findByRole("dialog", { name: "Tablet" });
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
   await press("Automatic");
   screen.getByText("Tablet starts again with the new settings.");
@@ -461,6 +599,7 @@ test("an emulator of our own is made, changed and deleted from the list", async 
   screen.getByText(/With another Android it starts empty/);
   await press("Save");
   expect(last("devices.change")).toEqual({
+    expected: settings,
     device: tablet.id,
     settings: { size: "tablet", version: "17" },
   });
@@ -472,6 +611,12 @@ test("an emulator of our own is made, changed and deleted from the list", async 
   await screen.findByRole("dialog", { name: "Tablet" });
   await press("Delete");
   screen.getByText("Delete Tablet with the apps and data on it?");
+  await show({ ...own, state: "off", id: "avd:Another" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await show({ ...own, state: "off", id: "avd:Own" });
+  await press("Settings of Tablet");
+  await screen.findByRole("dialog", { name: "Tablet" });
+  await press("Delete");
   expect(at.requests("devices.delete")).toEqual([]);
   await press("Delete");
   expect(last("devices.delete")).toEqual({ device: "avd:Own" });
@@ -581,4 +726,71 @@ test("the phone that the agent of the session uses is shown, and says when it sl
   expect(screen.queryByText("The screen is off")).toBeNull();
   await at.changed({ tools: "ready", devices: [{ ...used, isAsleep: true }] });
   screen.getByText("The screen is off");
+});
+
+test("the tools menu opens the session desktop in one press and its own window starts wide", async () => {
+  const second = secondWindow();
+  const at = await startApp(["devices", "agent-desktops", "desktop-control"]);
+  await at.user.click(screen.getByRole("button", { name: "Tools pane" }));
+  await at.list({
+    tools: "missing",
+    devices: [
+      {
+        kind: "desktop",
+        name: "Work",
+        id: "desktop/1",
+        session: "s1",
+        platform: "linux",
+        state: "ready",
+      },
+      pixel,
+    ],
+  });
+  await at.user.click(await screen.findByRole("button", { name: /Device · Linux desktop/ }));
+  expect((await at.attached()).device).toBe("desktop/1");
+  vi.spyOn(window.screen, "availWidth", "get").mockReturnValue(1920);
+  await at.user.click(screen.getByRole("button", { name: "Open in a window of its own" }));
+  await second.inside.findByRole("img", { name: "Screen of Work" });
+  const { transfer } = await at.attached();
+  const image = { isFull: true, isImage: true, time: 1, bytes: new Uint8Array(8) };
+  await at.frames(transfer, encodeDeviceSize(1080, 2400), ...encodeDevicePicture(image, 99));
+  const clipboard = { readText: vi.fn(async () => "paste here"), writeText: vi.fn() };
+  Object.defineProperty(second.own.navigator, "clipboard", {
+    value: clipboard,
+    configurable: true,
+  });
+  const click = (name: string) => at.user.click(second.inside.getByRole("button", { name }));
+  const answer = async (value: object) =>
+    act(async () => {
+      at.fake.replyTo("devices.control", result(value));
+      await flush();
+    });
+  await click("Take over");
+  await answer({});
+  await click("Paste text on desktop");
+  expect(clipboard.readText).toHaveBeenCalledOnce();
+  await click("Copy text from desktop clipboard");
+  await answer({ text: "from Linux" });
+  expect(clipboard.writeText).toHaveBeenCalledWith("from Linux");
+  const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+  const field = second.inside.getByRole("textbox", { name: /F8/ });
+  fireEvent.keyDown(field, { key: "k", ctrlKey: true });
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  fireEvent.keyDown(field, { key: "F8" });
+  handledShortcut(second.page.activeElement!, "k", { ctrlKey: true });
+  expect(focus).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  fireEvent.keyDown(second.page.activeElement!, { key: "k", ctrlKey: true });
+  await screen.findByRole("dialog", { name: "Command palette" });
+  expect(focus).toHaveBeenCalled();
+  await at.user.keyboard("{Escape}");
+  await click("Give back");
+  expect(second.open.mock.calls[0]?.[2]).toContain("width=1280");
+  await at.user.click(second.inside.getByRole("button", { name: /Show all devices/ }));
+  expect(second.open).toHaveBeenCalledOnce();
+  await at.user.click(second.inside.getByRole("button", { name: "Stop Work" }));
+  expect(at.requests("devices.stop")[0]?.params).toEqual({ device: "desktop/1" });
+  await at.user.click(screen.getByRole("button", { name: /^Linux desktop/ }));
+  expect(second.close).toHaveBeenCalledOnce();
+  await screen.findByRole("img", { name: "Screen of Work" });
 });

@@ -1,5 +1,6 @@
 import type { DesktopBrowser } from "../browser/desktop";
 import { closeMachineDrafts, deleteMachineDrafts } from "../composer/drafts";
+import { dropMissingCommitDrafts } from "../git";
 import { followServerIds } from "./computer";
 import type { DesktopMachines, MachineSummary } from "./interface";
 
@@ -29,6 +30,7 @@ export function createMachinesStore(desktop: DesktopMachines): MachinesStore {
         if (!next) {
           deleteMachineDrafts(id);
         } else if (serverId && next.serverId && serverId !== next.serverId) {
+          dropMissingCommitDrafts((session) => !session.startsWith(id + "/"));
           closeMachineDrafts(id);
         } else if (active && !next.active) {
           closeMachineDrafts(id, true);

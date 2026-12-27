@@ -259,7 +259,8 @@ private fun ConversationBody(
         subagentsShown(directory, id, it, connection, agent?.stopSubagent == true)
     }
     val doors = LocalProjectDoors.current
-    var subagentsView by remember { mutableStateOf<SubagentsView?>(null) }
+    var subagentsView by
+        rememberSaveable(stateSaver = SubagentsView.saver) { mutableStateOf<SubagentsView?>(null) }
     val background =
         if (sessions == null || row == null || subagents == null) null
         else
@@ -284,7 +285,9 @@ private fun ConversationBody(
         else links.openAll(row)
     }
     val device = openPage?.let { open ->
-        sessions?.devices?.way(id, connection) { open(DEVICE) }
+        sessions?.devices?.way(id, connection, row != null && row.session.archivedAt == null) {
+            open(DEVICE)
+        }
     }
     val box: @Composable (Dp) -> Unit = { room ->
         Column {
@@ -296,6 +299,7 @@ private fun ConversationBody(
                 row != null &&
                     controls != null &&
                     !move.blocksWriting &&
+                    row.session.completedMove == null &&
                     !sessions.moving.starting(id)
             )
                 key(controls) {
@@ -415,6 +419,14 @@ private fun ConversationBody(
                     )
             }
         }
+        if (device?.desktop != null)
+            SlimLine(
+                "Desktop",
+                "Watch",
+                "watch-desktop",
+                LineIcons.monitor,
+                onClick = device.desktop,
+            )
         row?.session?.hold?.let {
             val time = rememberTimeWords().clock(it.until)
             Column(
@@ -504,7 +516,7 @@ private fun ConversationBody(
                         subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)
                     }
                 },
-            device?.takeIf { it.runs }?.open,
+            device?.watch,
         )
     }
 }

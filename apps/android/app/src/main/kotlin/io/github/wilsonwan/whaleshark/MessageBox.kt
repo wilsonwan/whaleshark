@@ -244,9 +244,9 @@ private fun Plus(
     unattachable: String?,
     focus: FocusRequester,
 ) {
-    var open by remember(input) { mutableStateOf(false) }
-    var kept by remember(input) { mutableStateOf(false) }
-    var prompts by remember(input) { mutableStateOf(false) }
+    var open by input::showAdd
+    var kept by input::showKept
+    var prompts by input::showPrompts
     val keyboard = LocalSoftwareKeyboardController.current
     fun write(act: MessageInput.() -> Unit) {
         expand()
@@ -294,6 +294,7 @@ private fun Plus(
             target.agent.images,
             target.agent.files,
             target,
+            input.photoDestination(target),
             { input.current(target) },
             open,
             { open = it },

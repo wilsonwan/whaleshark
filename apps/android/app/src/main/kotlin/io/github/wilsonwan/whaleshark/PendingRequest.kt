@@ -87,6 +87,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     var responses by mutableStateOf(emptyList<Response>())
         private set
 
+    var addingTo by mutableStateOf<Int?>(null)
     val picking = mutableStateSetOf<Int>()
     val waitingForFiles
         get() =
@@ -100,6 +101,17 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     val instead = InsteadBox(composer, this)
     private val saved =
         AnswerKey(machine.machineId, composer.id, checkNotNull(composer.epoch), summary)
+
+    fun photoDestination(index: Int) =
+        listOf(
+            saved.machine,
+            saved.session,
+            saved.request,
+            saved.epoch,
+            saved.at.toString(),
+            index.toString(),
+        )
+
     var sheet by mutableStateOf<RequestDetails.Secret?>(null)
         private set
 
@@ -215,6 +227,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         if (ended) end()
         if (ended && !busy && (sheet != null || failure == ENDED_REQUEST))
             composer.failure = ENDED_REQUEST
+        addingTo = null
         dismiss()
         connect(null)
         responses = emptyList()

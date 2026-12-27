@@ -20,6 +20,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -401,13 +402,12 @@ internal class VoiceConversation(
         before: Long,
         started: Boolean = false,
     ) {
-        val announce =
-            machine.scope.launch {
+        coroutineScope {
+            val announce = launch {
                 delay(LONG_WORK_MS)
                 speaker.say(STARTED_LINE)
             }
-        val requests =
-            machine.scope.launch {
+            val requests = launch {
                 sessions(composer)
                     .map { it?.request?.id }
                     .filterNotNull()
@@ -417,14 +417,18 @@ internal class VoiceConversation(
                         speaker.say(REQUEST_LINE)
                     }
             }
-        merge(
-                sessions(composer).map { it?.running != true },
-                machine.link.state.map { it !== connection },
-            )
-            .first { it }
-        requests.cancel()
-        announce.cancel()
-        speaker.stop()
+            try {
+                merge(
+                        sessions(composer).map { it?.running != true },
+                        machine.link.state.map { it !== connection },
+                    )
+                    .first { it }
+            } finally {
+                requests.cancel()
+                announce.cancel()
+                speaker.stop()
+            }
+        }
         if (machine.connection !== connection) return
         val state = composer.session()?.state
         phase = TalkPhase.SPEAKING
@@ -516,15 +520,19 @@ internal class VoiceConversation(
             note = owner.failure ?: "Dictation could not start."
             return false
         }
-        val stopping =
-            machine.scope.launch {
+        coroutineScope {
+            val stopping = launch {
                 heard.await()
                 phase = TalkPhase.WRITING
                 asked = true
                 dictation.stop(owner)
             }
-        snapshotFlow { dictation.current(owner) }.first { it == null }
-        stopping.cancel()
+            try {
+                snapshotFlow { dictation.current(owner) }.first { it == null }
+            } finally {
+                stopping.cancel()
+            }
+        }
         level = 0f
         owner.failure?.let {
             note = it

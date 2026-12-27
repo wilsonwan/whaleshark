@@ -191,6 +191,7 @@ sealed interface EntityData {
          * Null for an older server, whose settings all stay with it.
          */
         val onlyHere: Set<FollowedSetting>? = null,
+        val quickReplies: Map<String, Boolean>? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -418,6 +419,12 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data
                             .optional("agentPreferences", ::readAgentPreferences)
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
+                    quickReplies =
+                        data.optional("quickReplies") { value, path ->
+                            readObject(value, path).mapValues { (agent, enabled) ->
+                                readBoolean(enabled, "$path.$agent")
+                            }
+                        },
                     onlyHere =
                         data.optional("onlyHere") { value, path ->
                             readArray(value, path)

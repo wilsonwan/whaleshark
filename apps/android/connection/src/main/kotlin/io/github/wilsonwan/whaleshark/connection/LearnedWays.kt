@@ -22,6 +22,7 @@ data class Learned(
     val addresses: List<Address> = emptyList(),
     /** The address that led there last. */
     val last: Address? = null,
+    val fromHub: List<Address> = emptyList(),
 )
 
 /**
@@ -32,20 +33,27 @@ class LearnedWays(private val folder: File) {
     private val lock = Any()
     private val file = folder.resolve("learned-ways.json")
 
-    fun of(connectionId: String): Learned =
-        synchronized(lock) { load()[connectionId] }
-            ?.let { saved ->
-                try {
-                    read(saved.jsonObject)
-                } catch (_: IllegalArgumentException) {
-                    null
-                } catch (_: NoSuchElementException) {
-                    null
-                }
-            } ?: Learned()
+    fun of(connectionId: String): Learned = synchronized(lock) { read(load()[connectionId]) }
+
+    fun hubRoutes(): Map<String, List<Address>> =
+        synchronized(lock) { load().mapValues { read(it.value).fromHub } }
+
+    fun keepHub(connectionId: String, server: String, addresses: List<Address>) {
+        synchronized(lock) {
+            val all = load()
+            val old = read(all[connectionId])
+            val before = if (old.server == server) old else Learned(server)
+            save(all + (connectionId to write(before, addresses.take(MAX_LEARNED))))
+        }
+    }
 
     fun keep(connectionId: String, learned: Learned) {
-        synchronized(lock) { save(load() + (connectionId to write(learned))) }
+        synchronized(lock) {
+            val all = load()
+            val old = read(all[connectionId])
+            val hub = if (old.server == learned.server) old.fromHub else emptyList()
+            save(all + (connectionId to write(learned, hub)))
+        }
     }
 
     fun forget(connectionId: String) {
@@ -74,18 +82,31 @@ class LearnedWays(private val folder: File) {
         writePrivateFile(file, bytes)
     }
 
-    private fun write(learned: Learned) = buildJsonObject {
+    private fun write(learned: Learned, hub: List<Address>) = buildJsonObject {
         learned.server?.let { put("server", it) }
-        put("addresses", JsonArray(learned.addresses.map { it.json() }))
+        val told = learned.addresses - learned.fromHub.toSet()
+        put("addresses", JsonArray(told.map { it.json() }))
+        if (hub.isNotEmpty()) put("hub", JsonArray(hub.map { it.json() }))
         learned.last?.let { put("last", it.json()) }
     }
 
-    private fun read(saved: JsonObject) =
-        Learned(
-            saved["server"]?.jsonPrimitive?.content,
-            saved.getValue("addresses").jsonArray.take(MAX_LEARNED).map(::address),
-            saved["last"]?.let(::address),
-        )
+    private fun read(value: JsonElement?): Learned {
+        val saved = value as? JsonObject ?: return Learned()
+        return try {
+            val hub = saved["hub"]?.jsonArray.orEmpty().take(MAX_LEARNED).map(::address)
+            val told = saved.getValue("addresses").jsonArray.take(MAX_LEARNED).map(::address)
+            Learned(
+                saved["server"]?.jsonPrimitive?.content,
+                (hub + told).distinct().take(MAX_LEARNED),
+                saved["last"]?.let(::address),
+                hub,
+            )
+        } catch (_: IllegalArgumentException) {
+            Learned()
+        } catch (_: NoSuchElementException) {
+            Learned()
+        }
+    }
 
     private fun Address.json() = buildJsonObject {
         put("host", JsonPrimitive(host))

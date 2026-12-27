@@ -153,6 +153,24 @@ class NoticeAnswersTest {
     }
 
     @Test
+    fun aFailedReadRetriesOnTheSameConnectionUntilDismissedOrAnswered() = runTest {
+        open(2)
+        fake.failNext("timeline.fetch", "internal", "try later")
+        ask()
+        assertTrue(notice().actions.isNullOrEmpty())
+        refresh()
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("timeline.fetch").size)
+        kotlinx.coroutines.delay(1001)
+        assertEquals(2, notice().actions?.size)
+        fake.failNext("timeline.fetch", "internal", "try later")
+        ask(id = "s2")
+        notices.dismiss(notice("s2").extras.getString("token"))
+        kotlinx.coroutines.delay(31000)
+        assertEquals(3, fake.params("timeline.fetch").size)
+    }
+
+    @Test
     fun privateOneShotActionsRejectAlterationsReplayAndSiblings() = runTest {
         open(2)
         ask()
@@ -368,6 +386,7 @@ class NoticeAnswersTest {
     @Test
     fun anAnsweredNoticeShowsTheWorkAndThenTheResultInOnePlace() = runTest {
         allow()
+        notices.ended("computer", "m", NoticeSubject("s1"))
         val working = notice()
         assertEquals("Working", text())
         assertTrue(working.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
@@ -399,6 +418,7 @@ class NoticeAnswersTest {
             testScheduler.runCurrent()
             refresh()
         }
+        notices.ended("computer", "m", NoticeSubject("s1"))
         assertEquals("Sending…", text())
         reply.complete(Unit)
         testScheduler.runCurrent()
@@ -649,6 +669,9 @@ class NoticeAnswersTest {
         testScheduler.runCurrent()
         assertEquals("Needs you: Approval", text("s3"))
         assertTrue(notice("s3").actions.isNullOrEmpty())
+        assertEquals(1, answers.size)
+        kotlinx.coroutines.delay(1001)
+        assertEquals(2, notice("s3").actions?.size)
         assertEquals(1, answers.size)
     }
 

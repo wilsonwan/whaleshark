@@ -109,19 +109,25 @@ function ShowField(props: { tab: Tab; fields: Fields; change: (fields: Fields) =
   );
 }
 
+function Unreadable({ count }: { count: number }) {
+  return count > 0 && <p className="col-span-2 text-small text-muted">{count} unreadable</p>;
+}
+
 /** The filters that apply to the lists of all projects. */
 export function SharedFilters({
   projects,
+  unreadable,
   ...props
 }: {
   projects: Project[];
+  unreadable: number;
   tab: Tab;
   fields: Fields;
   change: (fields: Fields) => void;
 }) {
   const [open, setOpen] = useState(false);
   const source = useSource();
-  if (props.tab === "runs")
+  if (props.tab === "runs" && !unreadable)
     return (
       <IconButton
         label="Filters"
@@ -142,13 +148,22 @@ export function SharedFilters({
       open={open}
       onOpenChange={setOpen}
     >
-      <ShowField {...props} />
+      <Unreadable count={unreadable} />
+      {props.tab !== "runs" && <ShowField {...props} />}
       <p className="col-span-2 text-small text-muted">Choose a folder for more filters.</p>
     </FilterPopover>
   );
 }
 
-export function Filters({ fields, change }: { fields: Fields; change: (fields: Fields) => void }) {
+export function Filters({
+  fields,
+  change,
+  unreadable,
+}: {
+  unreadable: number;
+  fields: Fields;
+  change: (fields: Fields) => void;
+}) {
   const [open, setOpen] = useState(false);
   const { view, forge } = useForge();
   const canKeep = hasFeature(useConnection(), keptFiltersFeature);
@@ -215,6 +230,7 @@ export function Filters({ fields, change }: { fields: Fields; change: (fields: F
       open={open}
       onOpenChange={setOpen}
     >
+      <Unreadable count={unreadable} />
       {!runs && <ShowField tab={view.tab} fields={fields} change={change} />}
       {runs ? (
         <>

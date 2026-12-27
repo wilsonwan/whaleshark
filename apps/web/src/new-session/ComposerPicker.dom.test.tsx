@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -140,6 +141,9 @@ test("Ultracode is a Claude Code session choice", async () => {
   expect(toggle.getAttribute("aria-pressed")).toBe("true");
   await user.keyboard("{Escape}");
   await user.type(screen.getByRole("textbox", { name: "Message" }), "Hello");
+  await user.keyboard("{Control>},{/Control}");
+  await screen.findByRole("group", { name: "General" });
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Send" }));
   expect(start).toHaveBeenCalledWith(
     expect.objectContaining({ agent: "claudecode", ultracode: true, fast: true }),
@@ -306,6 +310,7 @@ test("models of several providers are in sections, only the selected model's is 
   expect(rowNames()).toEqual(["Step 5 First", "Step 5 Second Default"]);
   await app.user.clear(screen.getByRole("searchbox"));
   await app.user.type(screen.getByRole("searchbox"), "third");
+  handledShortcut(screen.getByRole("searchbox"), "Enter", { ctrlKey: true, shiftKey: true });
   expect(rowNames()).toEqual(["Mini 1 Third", "Mini 2 Third"]);
   await app.user.keyboard("{Enter}");
   expect(await sent(app)).toMatchObject({ model: "Third/Mini 1" });

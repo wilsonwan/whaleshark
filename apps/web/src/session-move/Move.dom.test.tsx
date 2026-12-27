@@ -101,6 +101,7 @@ test("the receiving computer invites the original session and the draft follows 
     within(screen.getByRole("main")).getByRole("button", { name: "Moved from workstation" }),
   );
   expect(currentView(getHistory())).toMatchObject({ id });
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
   await user.click(
     within(screen.getByRole("main")).getByRole("button", { name: "Moved to build-linux" }),
   );
@@ -255,7 +256,7 @@ test("Link them opens Hub and does not invite the other computer", async () => {
   workspace.store.sample = false;
   const panel = await dialog();
   await user.click(panel.getByRole("button", { name: /Link them/ }));
-  expect(getOverlays().settings).toBe("hub");
+  expect(getOverlays().settings).toBe("hub-computers");
   expect(invite).not.toHaveBeenCalled();
 });
 test("the missing folder action opens Add folder on the receiving computer", async () => {
@@ -508,6 +509,49 @@ test.each([true, false])(
     expect(middle.read().text).toBe("");
   },
 );
+
+test("reconnecting after missing all move progress transfers the current draft once", () => {
+  const { source, middle, last } = movedSessions();
+  source.showReference(forgeId + "/chat")();
+  const rows = source.getState()!.sessions;
+  const original = forgeId + "/chat";
+  source.put({
+    sessions: rows.map((row) =>
+      row.id === original ? session(original, { machine: forgeId }) : row,
+    ),
+  });
+  renderApp({ source });
+  act(() => middle.update({ text: "While offline" }));
+  act(() => source.put({ sessions: rows }));
+  expect(last.read().text).toBe("While offline");
+  expect(middle.read().text).toBe("");
+  act(() => middle.update({ text: "Keep here" }));
+  act(() => source.put({}));
+  expect(middle.read().text).toBe("Keep here");
+});
+
+test("reconnecting looks up an unlisted original with a new draft", () => {
+  const { source, machines, middle, last } = movedSessions();
+  renderApp({ source });
+  const [away] = machines.splice(1, 1);
+  act(() => source.put({}));
+  act(() => middle.update({ text: "While away" }));
+  machines.splice(1, 0, away!);
+  act(() => source.put({}));
+  expect(last.read().text).toBe("While away");
+});
+
+test("a restored original ignores an older server's completed move", () => {
+  const { source, middle, last } = movedSessions();
+  const original = forgeId + "/chat";
+  source.showReference(original)();
+  const row = source.getState()!.sessions.find((s) => s.id === original)!;
+  source.put({ sessions: [{ ...row, archivedAt: null }] });
+  middle.update({ text: "Stay here" });
+  renderApp({ source });
+  expect(middle.read().text).toBe("Stay here");
+  expect(last.read().text).toBe("");
+});
 
 test("reconnecting never follows an old upload away from the archived original", async () => {
   const { source, machines, middle, last } = movedSessions();

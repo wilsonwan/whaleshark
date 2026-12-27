@@ -214,6 +214,7 @@ export function claudeCodeAdapter(options: ClaudeCodeOptions): AgentAdapter {
       signIn: { program: options.locate, args: ["auth", "login"] },
     },
     ownMcpServers,
+    agentDesktops: true,
     tools: "http",
     copies: true,
     onlyTools: true,
@@ -1129,8 +1130,14 @@ class ClaudeCodeSession implements AdapterSession {
   /** By its first main-thread stream event or reply, Claude Code has written the user's message to its transcript. */
   #reportReference(message: SDKMessage): void {
     if (this.#referenceReported) return;
-    if (message.type !== "stream_event" && message.type !== "assistant") return;
-    if (message.parent_tool_use_id != null || message.session_id !== this.#conversation) return;
+    if (message.session_id !== this.#conversation) return;
+    if (message.type === "system" && message.subtype === "compact_boundary") {
+      if (!this.#open.copyOf || message.compact_metadata?.trigger !== "manual") return;
+    } else if (
+      (message.type !== "stream_event" && message.type !== "assistant") ||
+      message.parent_tool_use_id != null
+    )
+      return;
     this.#referenceReported = true;
     this.#report({ type: "reference", reference: this.#conversation });
   }

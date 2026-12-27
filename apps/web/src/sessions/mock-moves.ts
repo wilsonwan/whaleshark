@@ -1,3 +1,4 @@
+import { translateSenders } from "./whole-id";
 import { startingMode } from "../permissions";
 import { newKey } from "./message-key";
 import { maxSessionMoves, sessionMoveTicketMs, type Result } from "@whaleshark/protocol";
@@ -115,6 +116,20 @@ export function mockMoves(
         return failed("The invitation expired.");
       const check = inspect(row);
       if (check.state === "refused") return failed(check.message);
+      if (code) {
+        const separate = families(here.sessions())
+          .descendants.get(session)
+          ?.find(
+            (child) =>
+              child.worktree &&
+              child.worktree.state !== "removed" &&
+              child.worktree.branch !== row.worktree?.branch,
+          );
+        if (separate)
+          return failed(
+            `${separate.title || separate.id} has a separate worktree. Move without code.`,
+          );
+      }
       network.tickets.delete(ticket);
       const {
         to,
@@ -150,6 +165,7 @@ export function mockMoves(
           const rows = [current, ...(families(here.sessions()).descendants.get(session) ?? [])];
           for (const child of rows.slice(1)) keys.set(child.id, newKey());
           const branch = code && row.worktree ? row.worktree.branch : "session-" + next.slice(0, 8);
+          const { item, sender } = translateSenders((key) => keys.get(key) ?? key);
           const received = rows.map((original) => {
             const copy = here.copy(original);
             const moved = {
@@ -157,7 +173,6 @@ export function mockMoves(
               id: keys.get(original.id)!,
               project,
               move: undefined,
-              archivedAt: null,
               automation: undefined,
               schedule: undefined,
               wentBack: undefined,
@@ -176,7 +191,12 @@ export function mockMoves(
                     worktree: { branch, state: "ready" },
                   }
                 : moved;
-            to.receive({ ...copy, row: arrived });
+            to.receive({
+              ...copy,
+              row: arrived,
+              items: copy.items.map(item),
+              queue: copy.queue.map(sender),
+            });
             return arrived;
           });
           const line = {

@@ -162,7 +162,7 @@ function Ask({
   const work = useShownWork(session?.id, ask.item);
   const kept = work?.state === "ready" && session ? { item: work, session } : undefined;
   const state = work && (kept ? proofKinds[work.shows.kind] : "Not kept any more");
-  const answer = (text?: string) =>
+  const answer = (text = looks && ask.blocks ? "Looks good" : undefined) =>
     void call("missions.answer", { id: mission, ask: ask.id, ...(text && { text }) });
   const off = disabled || busy;
   return (

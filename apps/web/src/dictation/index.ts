@@ -1,3 +1,4 @@
+export { speechWarning, useSpeechComputer } from "./speech-computer";
 export {
   dictationMessage,
   dictationShortcut,
@@ -29,6 +30,7 @@ export {
   type SpeechTarget,
   useSessionSpeechTarget,
   useSpeechMachines,
+  useSpeechStatuses,
   useSpeechTarget,
 } from "./place";
 export { createSoundFeed, useUnheard } from "./sound";
@@ -43,3 +45,4 @@ export {
   useDictationOf,
   useDictationSource,
 } from "./source";
+export { dictationParams } from "./record";

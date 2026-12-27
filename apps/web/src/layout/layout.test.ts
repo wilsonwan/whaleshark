@@ -49,17 +49,18 @@ describe("pane sizes", () => {
     expect(sidebarHidden.toolsWidth).toBe(1040);
   });
 
-  test("the bottom pane leaves 200px above it and is at least 120px", () => {
+  test("the bottom pane leaves 400px above it and is at least 120px", () => {
+    expect(paneSizes(layout({ bottom: true }), { width: 960, height: 540 }).bottomHeight).toBe(140);
     const tall = paneSizes(layout({ bottomHeight: 2000 }), wide);
-    expect(tall.bottom).toEqual({ min: 120, max: 700 });
-    expect(tall.bottomHeight).toBe(700);
+    expect(tall.bottom).toEqual({ min: 120, max: 500 });
+    expect(tall.bottomHeight).toBe(500);
     expect(paneSizes(layout({ bottomHeight: 10 }), wide).bottomHeight).toBe(120);
   });
 
   test("the stored size comes back when the window grows again", () => {
     const state = layout({ sidebar: false, tools: true, toolsWidth: 900, bottomHeight: 500 });
     const small = paneSizes(state, { width: 800, height: 600 });
-    expect([small.toolsWidth, small.bottomHeight]).toEqual([400, 400]);
+    expect([small.toolsWidth, small.bottomHeight]).toEqual([400, 200]);
     const large = paneSizes(state, wide);
     expect([large.toolsWidth, large.bottomHeight]).toEqual([900, 500]);
   });
@@ -94,9 +95,20 @@ describe("the sidebar and the tools pane in a narrow window", () => {
     expect(withSidebar(both, true, wide)).toMatchObject({ sidebar: true, tools: true });
   });
 
-  test("both show in a window where their default sizes leave the conversation 400px", () => {
-    expect(sidebarShown(both, { width: 296 + 400 + 480, height: 900 })).toBe(true);
-    expect(sidebarShown(both, { width: 296 + 400 + 479, height: 900 })).toBe(false);
+  test("widening the sidebar borrows room from Tools up to the resize limit", () => {
+    const window = { width: 1100, height: 720 };
+    const max = paneSizes(both, window).sidebar.max;
+    expect(sidebarShown({ ...both, sidebarWidth: 220 }, { ...window, width: 960 })).toBe(false);
+    for (const sidebarWidth of [220, 249, max]) {
+      const state = { ...both, sidebarWidth };
+      expect(sidebarShown(state, window)).toBe(true);
+      expect(paneSizes(state, window).toolsWidth).toBe(Math.min(480, 700 - sidebarWidth));
+    }
+  });
+
+  test("both show when the default sidebar and minimum Tools width leave the conversation 400px", () => {
+    expect(sidebarShown(both, { width: 296 + 400 + 320, height: 900 })).toBe(true);
+    expect(sidebarShown(both, { width: 296 + 400 + 319, height: 900 })).toBe(false);
   });
 
   test("without the sidebar the tools pane leaves the conversation 560px", () => {

@@ -13,6 +13,7 @@ async function openLinks() {
   const opened = await openPage("hub", "Hub", ["Kiln", "Lamp", "Attic"]);
   const { user, page, computers, list } = opened;
   await user.click(page.getByRole("button", { name: "Choose Kiln" }));
+  await user.click(await page.findByRole("button", { name: "Computers on the hub" }));
   const group = within(await page.findByRole("region", { name: "Work on other computers" }));
   const row = (name: string) => within(group.getByRole("region", { name }));
   const control = (name: string, label: string) =>
@@ -52,13 +53,15 @@ test("shows both switches for each computer, the hub first and all off, and link
   expect(attic.links().from).toHaveLength(1);
   expect(group.queryByText(/another device/)).toBeNull();
   expect(row("Lamp").queryByText(/Whoever controls the hub/)).toBeNull();
-  expect(page.getByText(/^When your computers work for each other: which two/)).toBeTruthy();
   await user.click(control("Kiln", uses));
   expect(
     await row("Kiln").findByText(
       "Whoever controls the hub can then start work on your other computers.",
     ),
   ).toBeTruthy();
+  await user.click(page.getByRole("button", { name: "Back to Hub" }));
+  await user.click(page.getByRole("button", { name: "What the hub can see" }));
+  expect(page.getByText(/^When your computers work for each other: which two/)).toBeTruthy();
 });
 
 test("asks before it links what another device switched on", async () => {

@@ -85,10 +85,6 @@ private fun ShareSheet(
         dismiss()
         page(to)
     }
-    fun seekSettings() {
-        desk.seeksSettings = true
-        leave("hub")
-    }
     Sheet(if (made == null) "Let someone watch" else "Link for ${made.name}", dismiss) {
         Column(
             Modifier.weight(1f, fill = false)
@@ -115,7 +111,7 @@ private fun ShareSheet(
                         desk.names.used - picture.guests.map { it.name }.toSet(),
                         picture.atHub?.outside?.to,
                         picture.hub?.let(owner::nameOf) ?: "your hub",
-                        ::seekSettings,
+                        { leave("hub-guests") },
                     )
             }
             form.problem?.let { GuestProblem(it) }
@@ -133,7 +129,7 @@ private fun ShareSheet(
                         when (obstacle.help) {
                             GuestHelp.SWITCH_ON -> form.switchOn()
                             GuestHelp.CONNECT -> leave("connections")
-                            GuestHelp.GO_ON -> seekSettings()
+                            GuestHelp.GO_ON -> leave("hub-guests")
                             GuestHelp.CHOOSE_HUB,
                             GuestHelp.SEE_HUB -> leave("hub")
                         }
@@ -160,7 +156,6 @@ private fun ShareFields(
     hub: String,
     change: () -> Unit,
 ) {
-    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedTextField(
@@ -233,7 +228,7 @@ private fun ShareFields(
         "They can read along in a browser: what you write, the answers, and a line for each step. They cannot write, answer or open files."
     )
     Quietly(Guests.HIDING)
-    Chip("More about guests", "share-guide") { context.openPage(GuidePage.GUESTS.url) }
+    Chip("More about guests", "share-guide", onClick = guideLink(GuidePage.GUESTS))
 }
 
 @Composable

@@ -117,6 +117,7 @@ export interface MovePacking {
     code: boolean,
     have: readonly string[],
     signal?: AbortSignal,
+    familyDetails?: boolean,
   ): Promise<{
     bytes: number;
     stream: AsyncIterable<Uint8Array>;

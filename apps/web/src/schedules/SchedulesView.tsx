@@ -1,6 +1,7 @@
 import { ChevronDown, Plus, Sparkles } from "lucide-react";
 import { savedSettings, type ScheduleRun } from "@whaleshark/protocol";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { WebhooksView } from "../webhooks";
+import { Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getHistory, goBack, replaceView, showView, type View } from "../history/history";
 import { MachineRecovery, PageMachine } from "../machines/MachineChoice";
 import { useMachineName } from "../machines/name";
@@ -67,12 +68,10 @@ function showList({ machine }: AutomationsView) {
   else showView({ kind: "schedules", machine });
 }
 
-function Header() {
+function Header({ kind = "schedules" }: { kind?: "schedules" | "webhooks" }) {
   return (
     <>
-      <PageHeader
-        belongsTo={<PageMachine onChoose={(machine) => showView({ kind: "schedules", machine })} />}
-      />
+      <PageHeader belongsTo={<PageMachine onChoose={(machine) => showView({ kind, machine })} />} />
       <div className="flex flex-col gap-2 px-4 empty:hidden">
         <MachineRecovery />
       </div>
@@ -380,10 +379,31 @@ function Automations({ store, view }: { store: Schedules; view: AutomationsView 
   );
 }
 
-export function SchedulesView({ view }: { view: AutomationsView }) {
+export function SchedulesView({
+  view,
+}: {
+  view: AutomationsView | Extract<View, { kind: "webhooks" }>;
+}) {
   const source = useSource();
+  if (view.kind === "webhooks")
+    return (
+      <>
+        <Header kind="webhooks" />
+        <Suspense fallback={null}>
+          <WebhooksView view={view} />
+        </Suspense>
+      </>
+    );
   return (
     <section aria-label="Automations" className="flex min-h-0 flex-1 flex-col wrap-anywhere">
+      <Button
+        variant="quiet"
+        size="small"
+        className="mx-2 mb-1 self-start text-muted"
+        onClick={() => showView({ kind: "webhooks", machine: view.machine })}
+      >
+        Start a session when something happens elsewhere
+      </Button>
       {source.schedules ? (
         <Automations store={source.schedules} view={view} />
       ) : (

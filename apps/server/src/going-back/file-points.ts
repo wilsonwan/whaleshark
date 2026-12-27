@@ -223,11 +223,24 @@ export class FilePoints {
       }
       const lines = [...trees].map(([name, tree]) => `040000 tree ${tree}\t${name}\0`);
       const input = Buffer.from(lines.join(""));
-      const all = await this.#oid(folder, ["mktree", "-z"], { input, bare: true });
-      await this.#run(folder, ["update-ref", ref, all], { bare: true });
-      if (await this.#areHeld(folder, [all, ...trees.values()], "tree")) return;
-      // A broken ref makes Git's own cleaning fail.
-      await this.#run(folder, ["update-ref", "-d", ref], { bare: true });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let all: string | undefined;
+        try {
+          all = await this.#oid(folder, ["mktree", "-z"], { input, bare: true });
+          await this.#run(folder, ["update-ref", ref, all], { bare: true });
+        } catch (error) {
+          if (
+            attempt === 0 &&
+            error instanceof PointsError &&
+            !(await this.#areHeld(folder, all ? [all] : [...trees.values()], "tree"))
+          )
+            continue;
+          throw error;
+        }
+        if (await this.#areHeld(folder, [all, ...trees.values()], "tree")) return;
+        // A broken ref makes Git's own cleaning fail.
+        await this.#run(folder, ["update-ref", "-d", ref], { bare: true });
+      }
       throw new PointsError("Git cleaned the files while they were kept.");
     });
   }

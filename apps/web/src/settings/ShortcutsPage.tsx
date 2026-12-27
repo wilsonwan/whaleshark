@@ -21,7 +21,12 @@ export function ShortcutsPage() {
   const groups = shortcutGroups(commands, "", true);
   const rows = groups.flatMap((group) => group.shortcuts);
   const conflicts = (id: string, keys: string) =>
-    rows.filter((row) => row.command.id !== id && keys === row.keys && overlap(id, row.command.id));
+    rows.filter(
+      ({ command }) =>
+        command.id !== id &&
+        keys === (choices[command.id] === undefined ? command.normalShortcut : command.shortcut) &&
+        overlap(id, command.id),
+    );
   function conflictNames(id: string, keys: string) {
     const taken = conflicts(id, keys);
     const names = taken.map((row) => row.name);

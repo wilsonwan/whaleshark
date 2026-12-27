@@ -12,23 +12,28 @@ export function AddModel({
   agent: Agent;
   models: readonly Model[];
   locked: boolean;
-  add: (id: string, name: string) => string | null;
+  add: (id: string, name: string) => string | Promise<boolean>;
 }) {
   const [id, setId] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    const problem = add(id, name);
-    setError(problem);
-    if (problem === null) {
+    const result = add(id, name);
+    if (typeof result === "string") return setError(result);
+    setError(null);
+    if (await result) {
       setId("");
       setName("");
     }
   }
   return (
-    <form className="flex flex-col gap-1 pt-1" onSubmit={submit} aria-label="Add a model">
+    <form
+      className="flex flex-col gap-1 pt-1"
+      onSubmit={(event) => void submit(event)}
+      aria-label="Add a model"
+    >
       <span className="text-small font-medium">Add a model</span>
       <div className="flex flex-wrap items-center gap-2">
         <Input

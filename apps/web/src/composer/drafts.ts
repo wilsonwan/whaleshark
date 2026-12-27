@@ -23,6 +23,7 @@ import {
   onlyPasteCopiesChanged,
   mostSavedCharacters,
   readDraft,
+  parseStored,
   savedPlaces,
   watchDrafts,
   writeDraft,
@@ -43,6 +44,7 @@ export const newSessionKey = "";
 
 /** A recording made in this app, kept to play it and to turn it into text. */
 export interface Clip {
+  id: string;
   durationMs: number;
   /** The loudness of equal parts of it, from 0 to 1. */
   levels: readonly number[];
@@ -89,13 +91,27 @@ const gone = (file: Attachment, paste?: PastedText): Chip => ({
 export function uploaded(
   files: readonly (DraftFile & { pasted?: string })[] = [],
   failure?: Failure,
+  originals: readonly Chip[] = [],
 ): Chip[] {
   return files.map(({ pasted, ...file }) => {
     const paste = pasted ? restoredPaste(pasted) : undefined;
-    return failure?.message === expiredAttachmentText &&
+    const original = originals.find(
+      (chip) => chip.state === "ready" && chip.file.id === file.id && chip.clip,
+    );
+    if (
+      failure?.message === expiredAttachmentText &&
       (!failure.attachment || failure.attachment === file.id)
-      ? gone(file, paste)
-      : { state: "ready", file, since: Date.now(), paste };
+    ) {
+      return original?.clip
+        ? {
+            state: "failed",
+            file,
+            clip: original.clip,
+            message: "The recording expired. Try again.",
+          }
+        : gone(file, paste);
+    }
+    return original ?? { state: "ready", file, since: Date.now(), paste };
   });
 }
 
@@ -127,6 +143,7 @@ export function usableChips(chips: readonly Chip[]) {
 }
 
 export interface Insertion {
+  recording?: { chip: Chip; index: number };
   original: string;
   originalSpans: readonly Span[];
   start: number;
@@ -139,6 +156,7 @@ export interface Insertion {
 export type Replaced = NonNullable<SavedDraft["replaces"]>;
 
 interface DraftState {
+  question?: Pick<DraftState, "text" | "excerpts">;
   kept: readonly SavedMessage[];
   excerpts: readonly Excerpt[];
   issue?: { project: string; number: number };
@@ -147,6 +165,7 @@ interface DraftState {
   /** What the worktree of the new session starts from. */
   base?: SavedDraft["base"];
   replaces?: Replaced;
+  restored?: SavedDraft["restored"];
   spans: readonly Span[];
   copied?: Copied;
   dictation?: Bar;
@@ -162,7 +181,15 @@ interface DraftState {
 
 type SavedPart = Pick<
   DraftState,
-  "text" | "excerpts" | "issue" | "from" | "base" | "chips" | "replaces" | "uncertainRemoval"
+  | "text"
+  | "excerpts"
+  | "issue"
+  | "from"
+  | "base"
+  | "chips"
+  | "replaces"
+  | "restored"
+  | "uncertainRemoval"
 >;
 
 function restoredPaste(text: string, id = newKey()): PastedText {
@@ -187,7 +214,16 @@ function pendingPaste(text: string, id?: string): Chip {
 }
 
 function reopened(saved: SavedDraft | null): SavedPart {
-  const { text = "", excerpts = [], issue, from, base, replaces, files = [] } = saved ?? {};
+  const {
+    text = "",
+    excerpts = [],
+    issue,
+    from,
+    base,
+    replaces,
+    restored,
+    files = [],
+  } = saved ?? {};
   const oldest = Date.now() - pendingAttachmentKeepMs;
   const chips = files.map(({ file, since, again, pasted, pasteId }): Chip => {
     if (again) return { state: "ready", file, again };
@@ -198,13 +234,25 @@ function reopened(saved: SavedDraft | null): SavedPart {
   });
   for (const row of saved?.pending ?? []) chips.push(pendingPaste(row.pasted, row.id));
   const uncertainRemoval = saved?.uncertainRemoval;
-  return { text, excerpts, issue, from, base, replaces, chips, uncertainRemoval };
+  return { text, excerpts, issue, from, base, replaces, restored, chips, uncertainRemoval };
 }
+
+export const hasOriginal = (text: string, original: string) =>
+  text === original || text.startsWith(original + "\n");
 
 const joined = (...texts: (string | undefined)[]) => texts.filter(Boolean).join("\n");
 
 function toSave(state: DraftState, project: string | undefined) {
-  const body = messageToSave(state);
+  const { question } = state;
+  const body = messageToSave(
+    question
+      ? {
+          ...state,
+          text: joined(question.text, state.text),
+          excerpts: joinExcerpts(question.excerpts, state.excerpts),
+        }
+      : state,
+  );
   if (!state.kept.length) return body && { ...body, project };
   return { text: "", ...body, project, kept: state.kept };
 }
@@ -237,6 +285,7 @@ function messageToSave(state: DraftState) {
     from,
     base,
     replaces,
+    restored: state.restored,
     uncertainRemoval: state.uncertainRemoval,
     ...(state.failure === hiddenKeyText && { hidden: true as const }),
     ...(pending.length && { pending }),
@@ -357,6 +406,7 @@ export class Draft {
   }
 
   saveExcerpt(excerpt: Excerpt) {
+    const hadUnsent = this.hasUnsent;
     const before = this.#state;
     const stored = this.#stored;
     const excerpts = joinExcerpts(before.excerpts, [excerpt]);
@@ -366,7 +416,7 @@ export class Draft {
       this.#stored = stored;
       return false;
     }
-    for (const listener of this.#listeners) listener();
+    this.#notify(hadUnsent);
     return true;
   }
 
@@ -405,12 +455,36 @@ export class Draft {
       this.#stored = current.raw;
     }
     const next = toSave(this.#state, this.#project);
-    const written = writeDraft(this.#place, next, how === "retry" ? "retry" : undefined);
+    const written = writeDraft(
+      this.#place,
+      next,
+      how === "retry" ? "retry" : undefined,
+      current.saved,
+    );
     this.#recordSave(next, written);
     return written.raw !== undefined;
   }
 
+  #discardRemovedPastes(saved: SavedDraft | null) {
+    if (!this.#stored || !this.#state.chips.some((chip) => chip.paste)) return;
+    const pending = parseStored(this.#stored)?.pending ?? [];
+    const chips = this.#state.chips.filter((chip) => {
+      const id = chip.paste?.id;
+      if (
+        !id ||
+        !pending.some((row) => row.id === id) ||
+        saved?.evictedPastes?.includes(id) ||
+        saved?.pending?.some((row) => row.id === id)
+      )
+        return true;
+      if (chip.state === "uploading") chip.controller.abort();
+      return chip.state === "ready" || chip.state === "gone";
+    });
+    if (chips.length !== this.#state.chips.length) this.#state = { ...this.#state, chips };
+  }
+
   #join(saved: SavedDraft | null) {
+    this.#discardRemovedPastes(saved);
     this.#state = { ...this.#state, kept: saved?.kept ?? [] };
     if (!saved) return;
     const theirs = reopened(saved);
@@ -459,8 +533,14 @@ export class Draft {
       this.#discardPasteDraft();
       return this.#publish(false, hadUnsent);
     }
+    if (!this.#changed({ raw, saved })) return;
+    const before = this.#state;
+    this.#discardRemovedPastes(saved);
     const mine = this.#state;
-    if (!this.#changed({ raw, saved }) || hideKeys(mine.text) !== mine.text) return;
+    if (hideKeys(mine.text) !== mine.text) {
+      if (before !== mine) this.#notify(hadUnsent);
+      return;
+    }
     this.#stored = raw;
     this.#omitted = false;
     this.#project = saved?.project ?? this.#project;
@@ -496,7 +576,7 @@ export class Draft {
   read = () => this.#state;
 
   get hasUnsent() {
-    return this.occupied || this.#state.kept.length > 0;
+    return this.occupied || !!this.#state.question || this.#state.kept.length > 0;
   }
 
   get occupied() {
@@ -519,12 +599,23 @@ export class Draft {
     };
   };
 
-  update(change: Partial<DraftState>) {
+  update(change: Partial<DraftState>, start = Infinity, movedTo?: string) {
+    const { restored, replaces } = this.#state;
+    const changed = (words: string) =>
+      change.text !== undefined &&
+      words !== "" &&
+      (start < words.length || !hasOriginal(change.text, words));
     const hadUnsent = this.hasUnsent;
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
         ...(!change.text && { issue: undefined, from: undefined, base: undefined }),
+        ...(restored && !change.replaces && changed(restored.text) && { restored: undefined }),
+        ...(replaces &&
+          !replaces.changed &&
+          changed(replaces.text) && {
+            replaces: { ...replaces, changed: true as const },
+          }),
         insertion: undefined,
         uncertainRemoval: undefined,
         spans: change.spans ?? editSpans(this.#state.spans, this.#state.text, change.text),
@@ -532,12 +623,13 @@ export class Draft {
       ...(change.failure !== undefined && { note: undefined }),
       ...change,
     };
-    this.#publish(false, hadUnsent);
+    if (movedTo !== undefined) this.#project = movedTo;
+    this.#publish(false, hadUnsent, movedTo !== undefined);
   }
 
-  #publish(retry: boolean, hadUnsent = this.hasUnsent) {
+  #publish(retry: boolean, hadUnsent = this.hasUnsent, moving = false) {
     const before = this.#state;
-    this.#save(retry ? "retry" : undefined);
+    this.#save(retry || moving ? "retry" : undefined);
     if (!retry || this.#state !== before) this.#revision = {};
     else if (this.savingFailed) return;
     if (this.#omitted) this.#state = { ...this.#state, note: omittedPaste };
@@ -609,7 +701,7 @@ export class Draft {
       return false;
     }
     const next = toSave({ ...this.#state, ...change, kept }, this.#project);
-    const written = writeDraft(place, next, undo && this.#removed.get(undo));
+    const written = writeDraft(place, next, undo && this.#removed.get(undo), current.saved);
     if (written.raw === undefined) {
       this.update({ failure: "Could not save kept messages on this device." });
       return false;
@@ -635,6 +727,7 @@ export class Draft {
   }
 
   finish(chip: Chip, result: Exclude<Chip, { state: "uploading" }>) {
+    if (chip.paste) this.follow();
     if (!this.#state.chips.includes(chip)) {
       this.#uploadsTo?.finish(chip, result);
       return;
@@ -681,6 +774,18 @@ export function draftSessions(machine: string) {
 }
 
 const drafts = new Map<string, Map<string, Draft>>();
+
+export function hasUnsavedRecording() {
+  for (const sessions of drafts.values())
+    for (const draft of sessions.values())
+      if (
+        draft
+          .read()
+          .chips.some((chip) => chip.clip && (chip.state !== "ready" || draft.savingFailed))
+      )
+        return true;
+  return false;
+}
 
 /** Keeps the open drafts in step with the other windows of the app. */
 export function followDrafts() {
@@ -817,10 +922,12 @@ function savedOn(machine: string) {
   return savedPlaces().filter((place) => place.machine === machine);
 }
 
-/**
- * Drops the drafts of deleted sessions. A session goes only with its project, so one that is
- * unlisted while its project is listed is an archived one.
- */
+export function dropSessionDrafts(machine: string, session: string) {
+  dropDraft({ machine, session });
+  dropDraft({ machine, session: sideChatPrefix + session });
+  writeUnsent({ machine, session }, []);
+}
+
 export function dropMissingDrafts(
   machine: string,
   sessions: ReadonlySet<string>,
@@ -913,19 +1020,31 @@ export function moveDraft(from: Draft, to: Draft, project: string) {
   const quotes = joinExcerpts(current.excerpts, excerpts);
   const words = joined(current.text, text, ...pasted);
   const separate = tooLong(words, quotes);
-  to.belongsTo(project);
-  to.update({
-    text: separate ? joined(current.text, text) : words,
-    excerpts: quotes,
-    chips: separate
-      ? [...current.chips, ...pasted.map((value) => pendingPaste(value))]
-      : current.chips,
-    note: files.length
-      ? (files.length === 1 ? files[0]!.file.name : files.length + " files") +
-        " stayed in the draft on the other computer."
-      : current.note,
+  to.update(
+    {
+      text: separate ? joined(current.text, text) : words,
+      excerpts: quotes,
+      chips: separate
+        ? [...current.chips, ...pasted.map((value) => pendingPaste(value))]
+        : current.chips,
+      note: files.length
+        ? (files.length === 1 ? files[0]!.file.name : files.length + " files") +
+          " stayed in the draft on the other computer."
+        : current.note,
+    },
+    undefined,
+    project,
+  );
+  function finish() {
+    for (const chip of chips) if (chip.paste && chip.state === "uploading") chip.controller.abort();
+    from.update({ text: "", excerpts: [], chips: files, replaces: undefined });
+  }
+  if (!to.savingFailed) return finish();
+  const source = from.revision;
+  const destination = to.revision;
+  const stop = to.subscribe(() => {
+    if (to.savingFailed) return;
+    stop();
+    if (from.revision === source && to.revision === destination) finish();
   });
-  if (to.savingFailed || to.pasteOmitted) return;
-  for (const chip of chips) if (chip.paste && chip.state === "uploading") chip.controller.abort();
-  from.update({ text: "", excerpts: [], chips: files, replaces: undefined });
 }

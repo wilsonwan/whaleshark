@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -11,16 +13,13 @@ import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal class CommandEdit(val original: FolderCommand?) {
+    var failure by mutableStateOf<String?>(null)
     var name by mutableStateOf(original?.name.orEmpty())
     var line by mutableStateOf(original?.line.orEmpty())
 }
 
 @Composable
-internal fun FolderCommands(
-    one: StartPlace,
-    several: Boolean,
-    save: (List<FolderCommand>) -> Unit,
-) {
+internal fun FolderCommands(one: StartPlace, several: Boolean) {
     val commands = one.project.data.commands.orEmpty()
     val enabled = !one.projects.busy(one.project.id)
     val edits = one.projects.commandEdits
@@ -46,6 +45,12 @@ internal fun FolderCommands(
             }
     }
     edits[id]?.let { edit ->
+        fun save(next: List<FolderCommand>) {
+            edit.failure = null
+            one.projects.setCommands(id, next, commands, { edit.failure = it }) {
+                if (edits[id] === edit) close()
+            }
+        }
         val index = commands.indexOf(edit.original).takeIf { it >= 0 } ?: commands.size
         val old = commands.getOrNull(index)
         val name = edit.name
@@ -53,7 +58,10 @@ internal fun FolderCommands(
         val others = commands.filterIndexed { i, _ -> i != index }
         val taken = others.any { it.name == name.trim() }
         Sheet(if (old == null) "Add command" else "Edit command", ::close) {
-            Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
                 OutlinedTextField(
                     name,
                     { if (it.length <= 32 && it.none(Char::isISOControl)) edit.name = it },
@@ -61,6 +69,7 @@ internal fun FolderCommands(
                     label = { Text("Name") },
                     isError = taken,
                     supportingText = if (taken) ({ Text("Choose a different name.") }) else null,
+                    enabled = enabled,
                     singleLine = true,
                 )
                 OutlinedTextField(
@@ -68,15 +77,14 @@ internal fun FolderCommands(
                     { if (it.length <= 1024 && it.none(Char::isISOControl)) edit.line = it },
                     Modifier.fillMaxWidth().testTag("command-line"),
                     label = { Text("Command") },
+                    enabled = enabled,
                     singleLine = true,
                 )
+                edit.failure?.let { MessageLine(it) }
                 Row {
                     if (old != null)
                         TextButton(
-                            onClick = {
-                                save(others)
-                                close()
-                            },
+                            onClick = { save(others) },
                             enabled = enabled,
                         ) {
                             Text("Remove")
@@ -87,7 +95,6 @@ internal fun FolderCommands(
                             val next = others.toMutableList()
                             next.add(index, FolderCommand(name.trim(), line))
                             save(next)
-                            close()
                         },
                         modifier = Modifier.testTag("save-command"),
                         enabled =

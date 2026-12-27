@@ -18,7 +18,7 @@ import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { forgetBoxes, OfferedPrompt, sendUnsent, useFinishBeforeClosing } from "./composer";
-import { dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
+import { dropSessionDrafts, dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
 import { SetupProvider } from "./connection";
 import { startupDesktop, type Desktop } from "./desktop/desktop";
 import { dropMissingCommitDrafts } from "./git/drafts";
@@ -45,7 +45,7 @@ import { createMachinesStore } from "./machines/store";
 import { Notifications } from "./notifications";
 import { GuestsProvider, ShareDialogs } from "./guests";
 import { HubProvider, LinkedProvider } from "./hub";
-import { AccessCards, OtherComputersProvider } from "./other-computers";
+import { AccessCards, ChangedKey, OtherComputersProvider } from "./other-computers";
 import { PhonesAfterUpdate } from "./phones";
 import { CommandPalette } from "./palette/CommandPalette";
 import { useNewMachine } from "./new-session/memory";
@@ -88,6 +88,12 @@ function useAppNotice(
     const sessionsOf = new Map<string, ReadonlySet<string>>();
     const drop = (change?: SourceChange) => {
       const state = source.getState();
+      for (const session of change?.deletedSessions ?? []) {
+        const machine = source.forMachine
+          ? splitId(session)?.machine
+          : machineOf(source.getConnection());
+        if (machine) dropSessionDrafts(machine, session);
+      }
       const ids = new Set(state?.sessions.map((session) => session.id));
       const view = currentView(getHistory());
       const shown = view.kind === "session" ? view.id : undefined;
@@ -100,6 +106,7 @@ function useAppNotice(
         if (machine && change?.retired?.includes(machine.id))
           setNotice(machine.name + " was disconnected");
       }
+      const previous = before;
       before = state;
       const projects = new Set(
         state?.projects.filter((p) => !change?.retired?.includes(p.machine)).map((p) => p.id),
@@ -116,13 +123,24 @@ function useAppNotice(
               )
             : !view.project || projects.has(view.project),
       );
+      if (!state) return;
       if (source.forMachine) {
-        for (const row of state?.machines ?? [])
+        for (const row of state.machines)
           if (ready(row.connection)) dropMissingDrafts(row.id, ids, projects);
-        dropMissingCommitDrafts((id) => ids.has(id));
+        dropMissingCommitDrafts((id) => {
+          if (ids.has(id)) return true;
+          const machine = splitId(id)?.machine;
+          const row = state.machines.find((row) => row.id === machine);
+          if (!row || change?.deletedSessions?.includes(id)) return false;
+          if (row.connection.source === "sample") return !ready(row.connection);
+          const prior = previous?.machines.find((row) => row.id === machine);
+          if (ready(row.connection) && (!prior || !ready(prior.connection))) {
+            const release = source.showReference(id, () => release());
+          }
+          return true;
+        });
         return;
       }
-      if (!state) return;
       const status = source.getConnection();
       if (status.source === "server" && status.state.machine === null) return;
       sessionsOf.set(machineOf(status), ids);
@@ -194,7 +212,10 @@ function AppContent({
   const target = defaultMachine(state?.filter, state?.machines);
   const newTarget = useNewMachine();
   const open =
-    view.kind === "schedules" || view.kind === "mission" || (view.kind === "forge" && view.machine)
+    view.kind === "webhooks" ||
+    view.kind === "schedules" ||
+    view.kind === "mission" ||
+    (view.kind === "forge" && view.machine)
       ? view.machine
       : (view.kind === "session" && splitId(view.id)?.machine) || newTarget;
   const notice = useAppNotice(source, forge, desktop, open);
@@ -321,6 +342,7 @@ function AppContent({
                           </SetupProvider>
                           {notice}
                           <AccessCards />
+                          <ChangedKey />
                           {desktop.notifications && (
                             <Notifications desktop={desktop.notifications} machines={machines} />
                           )}

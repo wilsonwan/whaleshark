@@ -17,12 +17,9 @@ export function HeaderTitle({ session }: { session: Session }) {
     <span className="flex w-80 max-w-full">
       <TitleField
         title={session.title}
-        onCancel={close}
-        onSave={(text, left) => {
-          if (left) renameInHeader(null);
-          else close();
-          giveTitle(session.id, text);
-        }}
+        id={session.id}
+        onClose={(left) => (left ? renameInHeader(null) : close())}
+        onSave={(text, expected) => giveTitle(session.id, text, expected)}
       />
     </span>
   );

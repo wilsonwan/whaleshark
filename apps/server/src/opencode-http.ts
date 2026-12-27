@@ -7,7 +7,7 @@ import type { SessionClock } from "./timeline.ts";
 import { readBody } from "./tools/endpoint.ts";
 
 export const maxEventBytes = 16 * 1024 * 1024;
-const requestMs = 30_000;
+export const requestMs = 30_000;
 export const lostTouch = "Whaleshark lost touch with OpenCode's server.";
 
 export function fields(value: unknown): value is Record<string, unknown> {

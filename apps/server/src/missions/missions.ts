@@ -18,13 +18,20 @@ import {
   type TimelineItem,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import { requireDurableWrite } from "../full-disk.ts";
 import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
-import type { SessionStore } from "../session-store.ts";
+import { inTransaction, type SessionStore } from "../session-store.ts";
 import { ActionError, SessionLimitError, sender, type SentBy, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import { startMode } from "../tools/session-tools.ts";
-import { missionLink, missionNews, type MissionLink, type NewsDelivery } from "./link.ts";
+import {
+  missionAnswer,
+  missionLink,
+  missionNews,
+  type MissionLink,
+  type NewsDelivery,
+} from "./link.ts";
 import {
   MissionStore,
   newId,
@@ -76,7 +83,10 @@ interface Options {
     params: ParsedParams<"sessions.start"> & { [missionLink]: MissionLink },
   ) => Promise<Result<"sessions.start">>;
   send: (
-    params: ParsedParams<"sessions.send"> & { [missionNews]?: NewsDelivery },
+    params: ParsedParams<"sessions.send"> & {
+      [missionNews]?: NewsDelivery;
+      [missionAnswer]?: () => void;
+    },
   ) => Result<"sessions.send"> | Promise<Result<"sessions.send">>;
   /** Tells the person that work stands still because of them, or that the goal is reached. */
   notify: (session: string, news: MissionNotice) => void;
@@ -107,6 +117,7 @@ export class Missions {
   #starting = new Map<string, Map<string, string | undefined>>();
   #answering = new Set<string>();
   #failures = new Map<string, number>();
+  #delivered = new Map<string, { last: number; at: number }>();
   /** Not before then is a coordinator woken that could not be woken. */
   #retryAt = new Map<string, number>();
   #noticed = new Set<string>();
@@ -210,6 +221,7 @@ export class Missions {
     const member = this.#members.get(session);
     if (!member) return;
     this.#members.delete(session);
+    this.#delivered.delete(session);
     this.#touch(member.mission);
     if (member.part === null) this.#arm(member.mission);
   }
@@ -302,6 +314,9 @@ export class Missions {
   }
 
   #rested({ session, mission }: Member, data: Session): void {
+    const batch = this.#delivered.get(session);
+    this.#delivered.delete(session);
+    if (batch && data.state === "done") this.#store.toldNews(mission, batch.last, batch.at);
     if (data.state === "done") this.#failures.delete(mission);
     if (data.state === "error") this.#failures.set(mission, (this.#failures.get(mission) ?? 0) + 1);
     this.#remember(this.#members.get(session)!, data.state);
@@ -425,9 +440,13 @@ export class Missions {
     }
     if (to.part !== null && !this.#holdsPlace(to)) {
       const { check } = source;
+      const part = to.part;
       source.check = () => {
         check?.();
-        if (!runs(this.#data(to.session)?.state)) this.#checkRoom(to.mission);
+        if (!runs(this.#data(to.session)?.state)) {
+          this.#checkPart(to.mission, part);
+          this.#checkRoom(to.mission);
+        }
       };
       source.check();
     }
@@ -465,6 +484,25 @@ export class Missions {
     if (mission.archivedAt !== null || this.#archiving.has(id))
       throw new ActionError(errorCode.sessionArchived, "The project is archived");
     return mission;
+  }
+
+  checkWorkerStart(session: string): void {
+    const member = this.#members.get(session);
+    if (member && member.part !== null && !this.#holdsPlace(member))
+      this.#checkPart(member.mission, member.part);
+  }
+
+  #checkPart(id: string, part: string): void {
+    if (
+      this.#starting.get(id)?.has(part) ||
+      this.#membersOf(id).some(
+        (member) => member.part === part && runs(this.#data(member.session)?.state),
+      )
+    )
+      throw new ActionError(
+        errorCode.sessionBusy,
+        "A session works on this part already. Write to it with session_send",
+      );
   }
 
   #checkRoom(id: string): void {
@@ -533,11 +571,7 @@ export class Missions {
     const part = this.#store.parts(mission.id).find(({ id }) => id === partId);
     if (!part) throw new ActionError(errorCode.notFound, "The project has no part with that id");
     const places = this.#starting.get(mission.id) ?? new Map<string, string | undefined>();
-    if (places.has(part.id) || (part.session && runs(this.#data(part.session)?.state)))
-      throw new ActionError(
-        errorCode.sessionBusy,
-        "A session works on this part already. Write to it with session_send",
-      );
+    this.#checkPart(mission.id, part.id);
     const folders = this.#folders(mission);
     const at = folder === undefined ? folders[0] : folders.find(({ id }) => id === folder);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
@@ -555,8 +589,16 @@ export class Missions {
       },
       release: (started: boolean) => {
         places.delete(part.id);
-        const now = this.#store.parts(mission.id).find(({ id }) => id === part.id);
-        if (started && now) this.changePart(mission.id, { ...now, state: "working" });
+        if (started)
+          this.changeParts(mission.id, (parts) => {
+            const now = parts.get(part.id);
+            if (now)
+              parts.set(part.id, {
+                ...now,
+                state: "working",
+                updatedAt: this.#options.clock.now(),
+              });
+          });
         else this.#touch(mission.id);
       },
     };
@@ -569,29 +611,37 @@ export class Missions {
     this.#members.set(session, member);
   }
 
-  changePart(id: string, part: Omit<StoredPart, "session">): void {
-    const now = this.#options.clock.now();
+  changeParts<T>(id: string, change: (parts: Map<string, Omit<StoredPart, "session">>) => T): T {
     const mission = this.#store.get(id);
-    const known = this.#store.parts(id);
-    if (known.length >= missionLimits.parts && !known.some((other) => other.id === part.id))
+    const before = new Map(this.#store.parts(id).map((part) => [part.id, part]));
+    const parts = new Map<string, Omit<StoredPart, "session">>(before);
+    const result = change(parts);
+    if (parts.size > missionLimits.parts)
       throw new ActionError(
         errorCode.limitReached,
         `A project has at most ${missionLimits.parts} parts`,
       );
-    this.#store.savePart(id, { ...part, updatedAt: now });
-    if (mission.state === "reached" && part.state !== "done")
-      this.#store.save({ ...mission, state: "working", reached: null });
-    this.#touch(id);
-  }
-
-  removePart(id: string, part: string): void {
-    this.#store.removePart(id, part);
-    this.#touch(id);
+    this.#durable(() => {
+      for (const key of before.keys()) if (!parts.has(key)) this.#store.removePart(id, key);
+      let reopen = false;
+      for (const [key, part] of parts) {
+        if (before.get(key) === part) continue;
+        this.#store.savePart(id, part);
+        if (part.state !== "done") reopen = true;
+      }
+      this.#markChanged(
+        reopen && mission.state === "reached"
+          ? { ...mission, state: "working", reached: null }
+          : mission,
+      );
+    });
+    this.#publish(id);
+    return result;
   }
 
   decide(id: string, decision: Omit<Parameters<MissionStore["addDecision"]>[1], "id" | "at">) {
     const made = { ...decision, id: newId(), at: this.#options.clock.now() };
-    this.#store.addDecision(id, made);
+    this.#durable(() => this.#store.addDecision(id, made));
     this.#touch(id);
     return made.id;
   }
@@ -607,7 +657,7 @@ export class Missions {
     if (ask.item !== null && (!ask.session || !this.#options.items.itemKind(ask.session, ask.item)))
       throw new ActionError(errorCode.notFound, "The session has no item with that id");
     const made = { ...ask, id: newId(), at: this.#options.clock.now() };
-    this.#store.addAsk(id, made);
+    this.#durable(() => this.#store.addAsk(id, made));
     this.#touch(id);
     return made.id;
   }
@@ -619,11 +669,15 @@ export class Missions {
 
   closeAsk(id: string, ask: string): MissionAsk {
     this.#checkAnswer(ask);
-    const closed = this.#store.removeAsk(id, ask);
+    const closed = this.#durable(() => this.#store.removeAsk(id, ask));
+    this.#answered(id, ask);
+    return closed;
+  }
+
+  #answered(id: string, ask: string) {
     const coordinator = this.#coordinator(id);
     if (coordinator) this.#options.answered(coordinator.session, ask);
     this.#touch(id);
-    return closed;
   }
 
   reach(id: string, how: string, next: string[]): void {
@@ -649,9 +703,19 @@ export class Missions {
           : "The project has no parts yet",
       );
     const at = this.#options.clock.now();
-    this.#store.save({ ...mission, state: "reached", reached: { at, how, next } });
+    this.#durable(() =>
+      this.#store.save({ ...mission, state: "reached", reached: { at, how, next } }),
+    );
     this.#justReached.add(id);
     this.#touch(id);
+  }
+
+  #durable<T>(write: () => T): T {
+    const { db } = this.#options;
+    return inTransaction(db, () => {
+      requireDurableWrite(db);
+      return write();
+    });
   }
 
   writeFile(id: string, name: string, text: string | null): void {
@@ -668,7 +732,7 @@ export class Missions {
         errorCode.limitReached,
         `The index has at most ${missionLimits.index} characters. Move something to another file`,
       );
-    this.#store.writeFile(id, name, text, this.#options.clock.now());
+    this.#durable(() => this.#store.writeFile(id, name, text, this.#options.clock.now()));
     this.#touch(id);
   }
 
@@ -750,9 +814,13 @@ export class Missions {
   #touch(id: string): void {
     const mission = this.#store.find(id);
     if (!mission) return;
+    this.#markChanged(mission);
+    this.#publish(id);
+  }
+
+  #markChanged(mission: StoredMission): void {
     const updatedAt = Math.max(this.#options.clock.now(), mission.updatedAt + 1);
     this.#store.save({ ...mission, updatedAt });
-    this.#publish(id);
   }
 
   #publish(id: string): void {
@@ -817,9 +885,10 @@ export class Missions {
     const coordinator = this.#coordinator(mission.id);
     if (!coordinator) return this.#folders(mission).length ? Math.max(quietMs, again) : undefined;
     const data = this.#data(coordinator.session);
-    if (!data || data.archivedAt != null || data.queue?.count || runs(data.state)) return undefined;
+    if (!data || data.archivedAt != null || runs(data.state)) return undefined;
     if (data.state === "stopped") return undefined;
     const news = this.#store.news(mission.id);
+    if (data.queue?.count && (data.state !== "error" || !news.length)) return undefined;
     if (!news.length) return this.#isFull(data) ? Math.max(quietMs, again) : undefined;
     const quiet = Math.min(news.at(-1)!.at + quietMs, news[0]!.at + longestQuietMs) - now;
     if (data.state !== "error") return Math.max(quiet, again);
@@ -875,7 +944,9 @@ export class Missions {
       merged: entries.filter(({ kind }) => kind === "merged").length,
       decided: this.#store.decisions(id).filter(({ at }) => at > this.#store.get(id).toldAt).length,
     };
-    await this.#send(session, text, counts, () => this.#store.toldNews(id, last, clock.now()));
+    await this.#send(session, text, counts, () => {
+      this.#delivered.set(session, { last, at: clock.now() });
+    });
     log(`Told the coordinator ${session} ${entries.length} news`);
   }
 
@@ -885,7 +956,10 @@ export class Missions {
       text,
       [missionNews]: {
         news,
-        accepted,
+        accepted: () => {
+          requireDurableWrite(this.#options.db);
+          accepted();
+        },
       },
     });
   }
@@ -899,6 +973,7 @@ export class Missions {
       ...(mission.mode && { mode: mission.mode }),
       [missionLink]: {
         created: (id: string) => {
+          requireDurableWrite(this.#options.db);
           created();
           if (this.#folders(this.#store.get(mission.id))[0]?.id !== folder.id)
             throw new MethodError(
@@ -965,7 +1040,7 @@ export class Missions {
     };
     const session = await this.#startCoordinator(mission, () => this.#store.save(mission));
     const started = this.#options.sessions.scheduleTarget(session).mode;
-    this.#store.save({ ...this.#store.get(mission.id), mode: started });
+    this.#durable(() => this.#store.save({ ...this.#store.get(mission.id), mode: started }));
     await this.#send(session, beginText, { reported: 0, merged: 0, decided: 0 });
     return { mission: this.#read(mission.id) };
   }
@@ -1027,7 +1102,7 @@ export class Missions {
     const next = { ...current, ...changes };
     if (next.endless || next.goal !== current.goal)
       Object.assign(next, { state: "working", reached: null });
-    this.#store.save(next);
+    this.#durable(() => this.#store.save(next));
     if (changes.title !== undefined && coordinator)
       this.#options.sessions.rename({ session: coordinator.session, title: changes.title });
     this.#touch(id);
@@ -1062,6 +1137,7 @@ export class Missions {
       (!archived || this.#membersOf(id).every(({ session }) => sessions.isArchived(session)))
     )
       return { mission: this.#read(id) };
+    requireDurableWrite(this.#options.db);
     this.#archiving.add(id);
     this.#arm(id);
     try {
@@ -1069,9 +1145,10 @@ export class Missions {
         for (const { session } of this.#membersOf(id)) {
           if (sessions.isArchived(session)) continue;
           await sessions.stop({ session });
-          await sessions.archive({ session, archived: true }, () =>
-            this.#store.setPutAway(session, true),
-          );
+          await sessions.archive({ session, archived: true }, () => {
+            requireDurableWrite(this.#options.db);
+            this.#store.setPutAway(session, true);
+          });
         }
         if (this.#membersOf(id).some(({ session }) => !sessions.isArchived(session)))
           throw new MethodError(
@@ -1080,12 +1157,16 @@ export class Missions {
           );
       } else {
         for (const session of this.#store.putAway(id)) {
-          if (sessions.isArchived(session)) await sessions.archive({ session, archived: false });
-          this.#store.setPutAway(session, false);
+          if (sessions.isArchived(session))
+            await sessions.archive({ session, archived: false }, () => {
+              requireDurableWrite(this.#options.db);
+              this.#store.setPutAway(session, false);
+            });
+          else this.#durable(() => this.#store.setPutAway(session, false));
         }
       }
       const archivedAt = archived ? (mission.archivedAt ?? clock.now()) : null;
-      this.#store.save({ ...this.#store.get(id), archivedAt });
+      this.#durable(() => this.#store.save({ ...this.#store.get(id), archivedAt }));
     } finally {
       this.#archiving.delete(id);
       this.#touch(id);
@@ -1097,6 +1178,16 @@ export class Missions {
   async answer({ id, ask, text }: ParsedParams<"missions.answer">) {
     const coordinator = this.#coordinator(id);
     const open = this.#store.asks(id).find((other) => other.id === ask);
+    if (
+      text === undefined &&
+      open?.kind === "look" &&
+      open.blocks &&
+      (!open.choices.length ||
+        (open.session &&
+          open.item &&
+          this.#options.items.itemKind(open.session, open.item) === "proof"))
+    )
+      text = "Looks good";
     if (open && text !== undefined) {
       if (!coordinator)
         throw new MethodError(
@@ -1110,17 +1201,21 @@ export class Missions {
           session: coordinator.session,
           text: `“${open.text}”\n\n${text}`,
           delivery: "queue",
+          [missionAnswer]: () => {
+            requireDurableWrite(this.#options.db);
+            this.#store.removeAsk(id, ask);
+          },
         });
       } finally {
         this.#answering.delete(ask);
       }
-    }
-    this.closeAsk(id, ask);
+      this.#answered(id, ask);
+    } else this.closeAsk(id, ask);
     return {};
   }
 
   keepDecision({ id, decision }: ParsedParams<"missions.keepDecision">) {
-    if (!this.#store.keepDecision(id, decision))
+    if (!this.#durable(() => this.#store.keepDecision(id, decision)))
       throw new MethodError(errorCode.notFound, "There is no such decision.");
     this.#touch(id);
     return {};

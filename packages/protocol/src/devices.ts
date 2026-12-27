@@ -12,6 +12,7 @@ import { boundedText } from "./messages.ts";
 
 /** The server shows devices with the `devices.*` methods. */
 export const devicesFeature = "devices";
+export const desktopControlFeature = "desktop-control";
 export const agentDesktopsFeature = "agent-desktops";
 /** The server says in `Device.use` which agent acts on a device, and takes `devices.giveBack`. */
 export const deviceUseFeature = "device-use";
@@ -136,6 +137,8 @@ export const deviceSchema = z.object({
   /** Only on a phone whose screen is shown: it is off, and the next input turns it on. */
   isAsleep: z.literal(true).optional().catch(undefined),
   use: deviceUseSchema.optional(),
+  /** The stopped id of a running emulator. */
+  offId: deviceIdSchema.optional(),
   /**
    * Only on an emulator that is off and starts as soon as there is room: the device that it waits
    * for to stop.
@@ -216,6 +219,10 @@ export const deviceMethods = {
     }),
     result: z.object({}),
   },
+  "devices.control": {
+    params: z.object({ transfer: transferSchema, action: z.enum(["take", "copy"]) }),
+    result: z.object({ text: z.string().optional() }),
+  },
   /** Lets the agent go on that waits because a person used the device. */
   "devices.giveBack": { params: z.object({ device: deviceIdSchema }), result: z.object({}) },
   /**
@@ -242,7 +249,11 @@ export const deviceMethods = {
    * version of Android removes what is on it.
    */
   "devices.change": {
-    params: z.object({ device: deviceIdSchema, settings: emulatorSettingsSchema }),
+    params: z.object({
+      device: deviceIdSchema,
+      settings: emulatorSettingsSchema,
+      expected: emulatorSettingsSchema.optional(),
+    }),
     result: z.object({ device: deviceIdSchema }),
   },
   /** Deletes an emulator of this server with all that is on it, and stops it first. */

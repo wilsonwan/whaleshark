@@ -42,6 +42,19 @@ test("forge files and start text validate paths, kinds, item numbers and cursors
   expect(start.result.safeParse({ text: text + "x" }).success).toBe(false);
 });
 
+test("only a pull request can ask for a worktree remote, and older replies still parse", () => {
+  const start = methods["forge.startText"];
+  const repository = { forge: "github", owner: "acme", name: "widget" };
+  const params = { target, number, kind: "pullRequest", repository };
+  expect(start.params.parse(params)).toEqual(params);
+  expect(start.params.safeParse({ ...params, kind: "issue" }).success).toBe(false);
+  const text = "Review";
+  expect(start.result.parse({ text })).toEqual({ text });
+  expect(start.result.parse({ text, remote: "team/up" }).remote).toBe("team/up");
+  for (const remote of ["", "-bad", "a..b", "a".repeat(256)])
+    expect(start.result.safeParse({ text, remote }).success).toBe(false);
+});
+
 test("a changed file page counts skipped rows and requires both paths exactly on renames", () => {
   const { result } = methods["forge.changedFiles"];
   const file = {

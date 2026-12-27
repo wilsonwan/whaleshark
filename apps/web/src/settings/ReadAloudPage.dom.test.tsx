@@ -2,8 +2,9 @@ import type { KeySharing } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import type { ReadAloudSource } from "../read-aloud";
-import { readSavedSetting } from "../saved-settings";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { failed } from "../sessions";
+import { machinesConnected } from "../test/connections";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 
 beforeEach(() => localStorage.clear());
@@ -189,4 +190,25 @@ test("a sample that fails says why", async () => {
   await press("Play a sample");
   expect(await within(page).findByText("xAI failed: Overloaded")).toBeTruthy();
   vi.unstubAllGlobals();
+});
+
+test("a missing reading computer offers the one ready voice without choosing it", async () => {
+  writeSavedSetting("readAloud.with", "cloud");
+  writeSavedSetting("readAloud.cloudComputer", "elsewhere");
+  const workspace = createWorkspace({});
+  const { user } = renderApp({ workspace });
+  await machinesConnected(workspace.source, 2);
+  await workspace.tools
+    .get("000000000001")!
+    .readAloud.consent({ service: "elevenlabs", given: false });
+  act(() => openSettings("read-aloud"));
+  const page = within(await screen.findByRole("group", { name: "Read aloud" }));
+  expect(
+    page.getByText(
+      "The chosen computer is not connected. It holds the key for the speech service.",
+    ),
+  ).toBeTruthy();
+  expect(readSavedSetting("readAloud.cloudComputer")).toBe("elsewhere");
+  await user.click(page.getByRole("button", { name: "Use workstation" }));
+  expect(await page.findByText(/Text goes to workstation/)).toBeTruthy();
 });

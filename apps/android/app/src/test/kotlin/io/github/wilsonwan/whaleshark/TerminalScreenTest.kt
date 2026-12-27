@@ -17,6 +17,17 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.annotation.Config
 
+internal fun ShellFixture.showKeyboardInsets(height: Int, statusBar: Int = 0) {
+    compose.runOnIdle {
+        val keyboard =
+            WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, statusBar, 0, 0))
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, height))
+                .build()
+        compose.activity.window.decorView.dispatchApplyWindowInsets(keyboard)
+    }
+}
+
 private val shownLines =
     listOf("$ pnpm dev", "starting", "", "Error: port in use", "  at server.ts", "")
 private const val FORGET = "\u0018\u001b[?1049l\u001bc\u001b[3J"
@@ -97,6 +108,14 @@ class TerminalScreenTest : ShellFixture() {
         tap("terminal-start-again")
         settle()
         assertEquals(command, fake.params("terminals.create").last()["command"])
+        fake.failNext("terminals.create", "terminals_unavailable", "Timed out")
+        choose("menu-Build")
+        settle()
+        tag("terminal-start-again").assertExists()
+        terminals.add("late", "Build")
+        terminals.exited("late", 0, command)
+        settle()
+        tag("terminal-start-again").assertDoesNotExist()
     }
 
     @Test
@@ -133,14 +152,7 @@ class TerminalScreenTest : ShellFixture() {
 
     private fun TestScope.showKeyboard(statusBar: Int = 0) {
         val before = tag("terminal-screen").getBoundsInRoot().bottom
-        compose.runOnIdle {
-            val keyboard =
-                WindowInsets.Builder()
-                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, statusBar, 0, 0))
-                    .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 144))
-                    .build()
-            compose.activity.window.decorView.dispatchApplyWindowInsets(keyboard)
-        }
+        showKeyboardInsets(144, statusBar)
         settle()
         assertTrue(tag("terminal-screen").getBoundsInRoot().bottom < before)
     }

@@ -226,7 +226,11 @@ describe("which repository a project is in", () => {
               code: errorCode.notARepository,
               message: notARepositoryMessage,
             }
-          : { code: errorCode.gitFailed, message: "This folder holds Git data." },
+          : {
+              code: errorCode.gitFailed,
+              message:
+                "This is Git’s own folder. Choose the folder that contains your project files.",
+            },
       );
       expect(await failure(create(scene, { project }))).toEqual({
         code: errorCode.notARepository,
@@ -457,6 +461,12 @@ describe("worktrees.bases", () => {
       branch: "trunk",
       fetch: true,
     });
+    git(env, repo, "config", "branch.main.remote", "upstream");
+    expect((await scene.worktrees.bases({ project: scene.project })).default).toMatchObject({
+      remote: "upstream",
+      branch: "main",
+    });
+    git(env, repo, "config", "branch.main.remote", "origin");
     git(env, repo, "branch", "develop");
     scene.projects.setWorktreeSettings({
       project: scene.project,
@@ -1169,6 +1179,13 @@ esac`,
     git(env, other, "worktree", "add", "-q", "-b", "elsewhere", otherWorktree);
     const scene = open();
     const made = await create(scene, { hint: "real" });
+    await expect(
+      scene.worktrees.check(scene.project, { ...record(made), repository: join(other, ".git") }),
+    ).rejects.toMatchObject({
+      code: errorCode.notFound,
+      message:
+        "This worktree belongs to a different Git repository. Check that you chose the right folder.",
+    });
     for (const fake of [
       { ...record(made), folder: repo, branch: "main" },
       { ...record(made), folder: otherWorktree },

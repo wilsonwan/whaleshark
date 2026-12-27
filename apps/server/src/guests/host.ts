@@ -62,6 +62,7 @@ export type GuestAnswer = Extract<
 >;
 
 export interface Delivery {
+  overflow?: { stream: AbortSignal; more: boolean };
   hook: string;
   body: Buffer;
   headers: Record<string, string>;
@@ -445,11 +446,11 @@ class Run {
       clock.clearTimeout(this.#timer);
       this.phase = "up";
       this.#upAt = clock.now();
-      this.#options.up();
       door.attach({
         send: (order) => this.send(order),
         data: (connection, bytes) => this.#write(dataFrame(connection, bytes)),
       });
+      this.#options.up();
       this.#watch();
     } else throw new Violation("a message out of turn");
   }
@@ -463,12 +464,14 @@ class Run {
   }
 
   async #deliver(
-    { connection, hook, headers, body }: Extract<Answer, { kind: "delivery" }>,
+    { connection, hook, headers, body, more }: Extract<Answer, { kind: "delivery" }>,
     receive: NonNullable<HostOptions["receive"]>,
+    stream: AbortSignal | undefined,
   ): Promise<void> {
     let status = 503;
     try {
       const result = await receive({
+        ...(stream && { overflow: { stream, more: !!more } }),
         hook,
         headers,
         body: Buffer.from(body, "base64"),
@@ -478,15 +481,20 @@ class Run {
     } catch {
       status = 503;
     }
+    if (stream?.aborted) return;
     this.send({ kind: "result", connection, status });
+    if (more) this.#options.door.checked(connection);
   }
 
   #serve(answer: Answer): void {
     switch (answer.kind) {
       case "delivery":
         if (!this.#options.receive) throw new Violation("a delivery to the guest page");
-        this.#options.door.delivery(answer.connection);
-        void this.#deliver(answer, this.#options.receive);
+        void this.#deliver(
+          answer,
+          this.#options.receive,
+          this.#options.door.delivery(answer.connection, answer.more),
+        );
         return;
       case "opened":
       case "watching":

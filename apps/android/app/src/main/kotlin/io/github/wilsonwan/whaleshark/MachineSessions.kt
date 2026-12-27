@@ -105,6 +105,10 @@ internal class MachineSessions(
                 gitHub.running ||
                 mcp.signIn.running
 
+    var missingSpeech: (Boolean, String?) -> SpeechProblem = { cloud, name ->
+        SpeechProblem(null, name, cloud, false)
+    }
+
     var dictationMachine: (cloud: Boolean) -> MachineSessions? = { this }
 
     /** The engine the person chose for dictation on this connection. */
@@ -278,6 +282,7 @@ internal class MachineSessions(
                 archives.observe()
                 moving.observe(snapshot)
                 agents.observe(id, snapshot, state as? Connected)
+                serverSettings.applyPendingUpdates()
                 projects.observe()
                 val epoch = snapshot.cursor?.epoch
                 val shown = last?.until(snapshot) ?: snapshot
@@ -321,6 +326,7 @@ internal class MachineSessions(
                     newSession.lastProject = row.project
                     drafts.belongsTo(DraftKey(machineId, id), Origin(row.project))
                 }
+                rowActions.dismissReplacedSnooze(snapshot)
                 drafts.dropDeleted(machineId, snapshot)
                 if (id != null && row != null) selectedProject = id to row.project
                 else if (id != null && selectedProject?.first == id)
@@ -342,7 +348,7 @@ internal class MachineSessions(
                 if (composer !== controls) {
                     composer?.request?.leave()
                     composer?.forgetAnswered()
-                    composer?.input?.focus(false)
+                    composer?.input?.leave()
                     composer?.modelSheet?.close()
                 }
                 if (controls != null && controls.contextFor != row?.agent)
@@ -424,6 +430,12 @@ internal class AgentList(private val machine: MachineSessions, private val clock
     fun name(id: String) = cached.find { it.id == id }?.displayName ?: id
 
     private var kept by mutableStateOf<List<Agent>?>(null)
+    private var openedOn: Connected? = null
+
+    fun openPage(connection: Connected) {
+        refresh(connection, fresh = openedOn === connection && current(connection) != null)
+        openedOn = connection
+    }
 
     fun current(connection: Connected?) = result.takeIf { connection === source }
 

@@ -553,8 +553,8 @@ describe("sending", () => {
 
   test("a first message without an answer goes again with its key, and not back into a box", async () => {
     const { user, source } = start();
-    const startSession = vi.spyOn(source, "startSession").mockImplementation(async () => {
-      source.put({ sessions: [session("new")] });
+    const startSession = vi.spyOn(source, "startSession").mockImplementation(async ({ agent }) => {
+      source.put({ sessions: [session("new", { agent })] });
       return {
         outcome: "not-sent",
         session: "new",
@@ -973,6 +973,17 @@ describe("choosing a worktree", () => {
     await user.click(await screen.findByRole("option", { name: "p2" }));
     await waitFor(() => expect(place().textContent).toBe("In the folder"));
   });
+  test("a worktree can start at the current commit without a branch", async () => {
+    const commit = "a".repeat(40);
+    const source = setup({
+      ...enabled(),
+      current: { branch: null, commit },
+      default: { kind: "current" },
+    });
+    renderApp({ source });
+    const base = await screen.findByRole("combobox", { name: "Base" });
+    expect(base.textContent).toContain(`No branch · ${commit}`);
+  });
   test("a new repository starts in the folder until the first commit", async () => {
     const source = setup({
       ...sampleBases(),
@@ -1011,38 +1022,54 @@ describe("choosing a worktree", () => {
     await user.click(await screen.findByRole("option", { name: "In a new worktree" }));
     expect(picker()).toBeTruthy();
   });
-  test("a pull request to work on keeps its project and branch after the app starts again", async () => {
-    const source = setup();
-    const base = { kind: "remote", remote: "origin", branch: "main" } as const;
-    const kept = draftFor(newSessionKey, "local");
-    kept.belongsTo("p1");
-    kept.update({
-      text: "Work on it",
-      from: { project: "p1", kind: "pullRequest", number: 7 },
-      base,
-    });
-    resetDrafts();
-    const start = vi.spyOn(source, "startSession").mockResolvedValue({
-      outcome: "not-started",
-      failure: { message: "Later" },
-    });
-    renderApp({ source });
-    expect((await screen.findByRole("combobox", { name: "Base" })).textContent).toContain(
-      "origin/main",
-    );
-    act(() => remember({ draft: "Work on it" }));
-    await waitFor(() => expect(send().disabled).toBe(false));
-    fireEvent.click(send());
-    await waitFor(() =>
-      expect(start).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          project: "p1",
-          from: { kind: "pullRequest", number: 7 },
-          worktree: { base: expect.objectContaining(base) },
-        }),
-      ),
-    );
-  });
+  test.each([
+    ["origin", 1440, 900],
+    ["upstream", 1920, 1080],
+    ["upstream", 2560, 1440],
+    ["upstream", 3840, 2160],
+  ] as const)(
+    "a pull request keeps its project and branch on %s after restart at %i × %i before the first fetch",
+    async (remote, width, height) => {
+      const source = setup();
+      const base = { kind: "remote", remote, branch: "main" } as const;
+      const sourceInfo =
+        remote === "upstream"
+          ? { source: { owner: "acme", name: "widget", remote, branch: "main", base: "release" } }
+          : {};
+      const kept = draftFor(newSessionKey, "local");
+      kept.belongsTo("p1");
+      kept.update({
+        text: "Work on it",
+        from: { project: "p1", kind: "pullRequest", number: 7, ...sourceInfo },
+        base,
+      });
+      resetDrafts();
+      const start = vi.spyOn(source, "startSession").mockResolvedValue({
+        outcome: "not-started",
+        failure: { message: "Later" },
+      });
+      renderApp({ source, width, height });
+      expect((await screen.findByRole("combobox", { name: "Base" })).textContent).toContain(
+        remote + "/main",
+      );
+      act(() => remember({ draft: "Work on it" }));
+      await waitFor(() => expect(send().disabled).toBe(false));
+      expect((message() as HTMLTextAreaElement).value).toBe("Work on it");
+      expect(pickerName()).toContain("Agent and model");
+      expect(effortButton()).toBeTruthy();
+      expect(shownMode()).toBeTruthy();
+      fireEvent.click(send());
+      await waitFor(() =>
+        expect(start).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            project: "p1",
+            from: { kind: "pullRequest", number: 7, ...sourceInfo },
+            worktree: { base: expect.objectContaining(base) },
+          }),
+        ),
+      );
+    },
+  );
   test("fetch retry preserves every input except fetch, needs a press and goes away on edit", async () => {
     const source = setup(enabled());
     const start = vi.spyOn(source, "startSession").mockResolvedValue({

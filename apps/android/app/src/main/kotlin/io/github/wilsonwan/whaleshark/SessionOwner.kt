@@ -75,5 +75,8 @@ internal data class SessionsAcross(
 internal fun List<HomeSource>.across() =
     SessionsAcross(
         associate { it.id to it.directory },
-        buildMap { for (source in this@across) source.computer?.let { put(source.id, it) } },
+        buildMap {
+            for (source in this@across.sortedByDescending { it.connected != null }) source.computer
+                ?.let { put(source.id, it) }
+        },
     )

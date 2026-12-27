@@ -139,6 +139,21 @@ test("a saved value and the switches reach only their files, including across a 
   expect(await snapshot(again)).toEqual({ servers: [], switches: [] });
 });
 
+test("a delayed rename cannot overwrite a newer name", async () => {
+  const a = await connect();
+  const b = await connect();
+  const {
+    server: { id },
+  } = await a.client.call("mcp.add", { ...notes, name: "first" });
+  await b.client.call("mcp.update", { id, name: "second" });
+  await a.client.call("mcp.update", { id, enabled: true, ifUnchanged: { enabled: false } });
+  const stale = { id, name: "third", ifUnchanged: { name: "first" } };
+  const reply = await refusal(a.client.call("mcp.update", stale));
+  expect(reply.code).toBe("changed");
+  expect((await snapshot(b)).servers.find((row) => row.id === id)?.name).toBe("second");
+  await a.client.call("mcp.remove", { id });
+});
+
 test("two clients change, rename and remove the same server without losing a switch or resurrecting it", async () => {
   const a = await connect();
   const b = await connect();

@@ -146,6 +146,21 @@ test("a finger that rests on the screen keeps the agent waiting", async () => {
   await expect(waiting).rejects.toMatchObject({ session: undefined });
 });
 
+test("a desktop call resumes after a person keeps control for more than a minute", async () => {
+  const { uses, pass } = setup();
+  const desktop = "desktop/one";
+  uses.touched(desktop);
+  const waiting = uses.run(desktop, "one", "tap", new AbortController().signal, async () => "done");
+  waiting.catch(() => {});
+  for (let i = 0; i < 5; i++) {
+    await pass(15);
+    uses.touched(desktop);
+  }
+  expect(uses.of(desktop)).toMatchObject({ person: {} });
+  uses.giveBack(desktop);
+  await expect(waiting).resolves.toBe("done");
+});
+
 test("the agent goes on when the person gives the device back", async () => {
   const { uses, act, done } = setup();
   uses.touched(phone);

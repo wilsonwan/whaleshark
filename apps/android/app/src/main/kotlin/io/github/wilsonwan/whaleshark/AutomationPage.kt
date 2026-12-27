@@ -250,7 +250,7 @@ private fun AutomationFacts(
         if (detail?.script?.approved == false) Notice(OLD_SCRIPT, "automation-old-script")
         val next = automation.data.nextDueAt.takeIf { automation.enabled }
         SwitchRow(
-            "On",
+            onOff(automation.enabled),
             "automation-on",
             automation.enabled,
             when {
@@ -275,7 +275,7 @@ private fun AutomationFacts(
         if (detail != null) Facts(source, detail, words, openSession)
         else if (automation.failure != null)
             Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                Revealed("Could not be read. ${automation.failure}")
+                Revealed("Could not load the details of this automation. ${automation.failure}")
                 Action("Try again", "automation-retry", enabled = online) { book.retry(id) }
             }
         else

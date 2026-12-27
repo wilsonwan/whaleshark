@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextRange
 import io.github.wilsonwan.whaleshark.sessions.*
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
@@ -354,11 +355,11 @@ class GoingBackTest : ConversationFixture() {
     }
 
     @Test
-    fun filesTheAgentDidNotChangeAreNamedFirst() = runTest {
+    fun filesWithUncertainAuthorshipAreNamedFirst() = runTest {
         val fake = show { lostFiles = lost }
         hold("message 3")
         choose("message-go-back")
-        text("Some changes are not from the agent").assertIsDisplayed()
+        text("Whaleshark cannot tell who made these changes").assertIsDisplayed()
         text("notes/plan.md").assertIsDisplayed()
         text("and 2 more").assertIsDisplayed()
         tag("went-back").assertDoesNotExist()
@@ -471,6 +472,18 @@ class GoingBackTest : ConversationFixture() {
         box.performTextReplacement("message 4")
         choose("undo-went-back")
         assertEquals("message 4", controls.draft.text)
+    }
+
+    @Test
+    fun undoKeepsAPasteThatReplacedTheReturnedParagraph() = runTest {
+        show()
+        hold("message 4")
+        choose("message-go-back")
+        box.performTextInputSelection(TextRange(0, "message 4".length))
+        box.performTextInput("Only run tests\n\nmessage 4")
+        assertEquals("Only run tests\n\nmessage 4", controls.draft.text)
+        choose("undo-went-back")
+        assertEquals("Only run tests\n\nmessage 4", controls.draft.text)
     }
 
     @Test

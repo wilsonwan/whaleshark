@@ -25,15 +25,15 @@ internal fun InstallPage(
 ) {
     val offer = view.offer
     val installing = view.installing
-    val installed = view.progress.result is Outcome.Installed
+    val installed = !view.repair && view.progress.result is Outcome.Installed
     val next = view.installNext()
     var replacing by remember(panel) { mutableStateOf<ServerView?>(null) }
     fun install() {
-        if (offer?.replaces == true) replacing = view
+        if (offer?.replaces == true && !view.repair) replacing = view
         else panel.sendIfCurrent(ServerCommand.INSTALL, view)
     }
     StepPage(
-        "Put Whaleshark on your computer",
+        if (view.repair) "Repair the server on $name" else "Put Whaleshark on your computer",
         AnnotatedString(
             when {
                 installing -> "You can look around meanwhile. Keep the app open until it is done."

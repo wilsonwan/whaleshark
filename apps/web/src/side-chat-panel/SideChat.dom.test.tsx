@@ -1,3 +1,4 @@
+import { Draft, draftFor, savedPlaces } from "../composer";
 import { writeSavedSetting } from "../saved-settings";
 import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { markWords } from "../test/selection";
@@ -10,6 +11,7 @@ import {
   createMockSource,
   renderApp,
   resetToolTabs,
+  setWindowSize,
   showView,
   sideReply,
   type MockSource,
@@ -83,6 +85,16 @@ test("the shortcut opens a side chat that answers without a word to the session"
   await waitFor(() => expect(document.activeElement).toBe(field));
   expect(send).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
+});
+
+test("typing continues in side chat when Tools covers the session", async () => {
+  const { user } = await start();
+  await shortcut();
+  const field = await box();
+  await user.type(field, "My");
+  await act(async () => setWindowSize(900));
+  await user.keyboard(" question");
+  expect(field.value).toBe("My question");
 });
 
 test("a side chat keeps a large paste in its text-only box", async () => {
@@ -505,4 +517,76 @@ test("a plan keeps the usual Ask action when this agent has no side chat", async
   markWords(await screen.findByText("Find the port"));
   expect(screen.getByRole("button", { name: "Ask about this" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
+});
+
+test("loading the first visible question from an earlier page keeps the reading position", async () => {
+  const { source, user } = await start();
+  const chat = await source.openSideChat("a");
+  if (!chat.ok) throw new Error(chat.failure.message);
+  const { id } = chat.value;
+  await source.askSideChat(id, "Earlier question");
+  await source.stopSideChat(id);
+  for (let i = 0; i < 60; i++) source.write(id, { ...reply, id: "part" + i, text: "Part " + i });
+  await shortcut();
+  const side = await panel();
+  const list = await within(side).findByRole("region", { name: "Side chat messages" });
+  list.scrollTop = -300;
+  await user.click(await within(list).findByText("Show earlier messages"));
+  await within(list).findByText("Earlier question");
+  expect(list.scrollTop).toBe(-300);
+});
+
+test("a side chat restored on another device reappears while the panel stays open", async () => {
+  const { source, user } = await start();
+  await shortcut();
+  const side = await panel();
+  await user.type(await box(), "Why?{Enter}");
+  await within(side).findByText(sideReply);
+  const chat = await source.openSideChat("a");
+  if (!chat.ok) throw new Error(chat.failure.message);
+  await act(async () => {
+    await source.deleteSideChat(chat.value.id);
+  });
+  await within(side).findByText("Side chat deleted");
+  await act(async () => {
+    await source.restoreSideChat(chat.value.id);
+  });
+  expect(await within(side).findByText(sideReply)).toBeTruthy();
+});
+
+test("a pending question survives a reload with the next words until accepted", async () => {
+  const { user, source } = await start();
+  const pending = deferred<void>();
+  const ask = vi.spyOn(source, "askSideChat").mockImplementation(async () => {
+    await pending.promise;
+    return ok(undefined);
+  });
+  await shortcut();
+  await user.type(await box(), "Why?");
+  const place = savedPlaces().find((row) => row.session === "side-chat:a")!;
+  expect(new Draft(place).read().text).toBe("Why?");
+  await user.keyboard("{Enter}");
+  expect(draftFor(place.session, place.machine).hasUnsent).toBe(true);
+  await user.keyboard("Next");
+  expect(ask).toHaveBeenCalledOnce();
+  expect(new Draft(place).read().text).toBe("Why?\nNext");
+  await act(async () => pending.resolve());
+  expect(new Draft(place).read().text).toBe("Next");
+});
+
+test("a question stays in the box if storage will not take it", async () => {
+  const { user, source } = await start();
+  const ask = vi.spyOn(source, "askSideChat");
+  await shortcut();
+  const field = await box();
+  const writes = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    await user.type(field, "Why?{Enter}");
+    expect(ask).not.toHaveBeenCalled();
+    expect(field.value).toBe("Why?");
+  } finally {
+    writes.mockRestore();
+  }
 });

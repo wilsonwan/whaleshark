@@ -94,6 +94,8 @@ export function ResizeHandle({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey)
+      return;
     if (!(keys[orientation] as readonly string[]).includes(event.key)) return;
     event.preventDefault();
     const delta = back[event.key] ? -handleStep : handleStep;

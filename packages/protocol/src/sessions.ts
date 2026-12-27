@@ -1,3 +1,4 @@
+import { realPathSchema } from "./paths.ts";
 import { z } from "zod";
 import {
   agentIdSchema,
@@ -26,7 +27,13 @@ import {
 } from "./attachments.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { permissionModeSchema } from "./permissions.ts";
-import { listedPathsSchema, copyResultSchema, sessionWorktreeStartSchema } from "./worktrees.ts";
+import { listedRepositorySchema } from "./github-repositories.ts";
+import {
+  refPartSchema,
+  listedPathsSchema,
+  copyResultSchema,
+  sessionWorktreeStartSchema,
+} from "./worktrees.ts";
 
 /** The longest message a user sends a session, in characters. */
 export const maxMessageLength = 100_000;
@@ -71,6 +78,13 @@ export const sessionSchema = z.object({
 
 export type Session = z.output<typeof sessionSchema>;
 
+export const pullSourceSchema = listedRepositorySchema.pick({ owner: true, name: true }).extend({
+  remote: refPartSchema,
+  branch: refPartSchema,
+  base: refPartSchema,
+});
+export type PullSource = z.output<typeof pullSourceSchema>;
+
 export const sessionsStartParamsSchema = z.object({
   /** With no-folder, "no-folder" asks for a new empty folder just for this session. */
   project: entityIdSchema,
@@ -89,17 +103,18 @@ export const sessionsStartParamsSchema = z.object({
    */
   worktree: sessionWorktreeStartSchema.optional(),
   /**
-   * The forge issue or pull request the session is started from, in the push repository of the
-   * project. The server keeps the link and lists the session under that item's `sessions`.
+   * The forge issue or pull request the session is started from, with its original repository when known. The server keeps the link and lists the session under that item's `sessions`.
    */
   from: z
     .object({
       kind: z.enum(["issue", "pullRequest"]),
+      source: pullSourceSchema.optional(),
       number: z
         .int()
         .positive()
         .max(2 ** 31 - 1),
     })
+    .refine(({ kind, source }) => !source || kind === "pullRequest")
     .optional(),
 });
 
@@ -462,7 +477,7 @@ export const sessionsSuggestNameParamsSchema = z.object({
 export const sessionsSuggestNameResultSchema = z.object({ title: sessionTitleSchema });
 
 export const sessionsRenameParamsSchema = z.object({
-  expected: sessionTitleSchema.optional(),
+  expected: z.union([z.literal(""), sessionTitleSchema]).optional(),
   session: entityIdSchema,
   title: sessionTitleSchema,
 });
@@ -492,6 +507,7 @@ export const sessionsKeepParamsSchema = z.object({
 
 export const sessionsKeepResultSchema = z.object({});
 
+export const checkedSessionActionsFeature = "checked-session-actions";
 export const manualWakeFeature = "manual-wake";
 
 /** The largest valid JavaScript date. Older clients read this as a future snooze. */
@@ -501,6 +517,7 @@ export const untilWoken = 8_640_000_000_000_000;
 export const maxSnoozeMs = 366 * 24 * 60 * 60 * 1000;
 
 export const sessionsSnoozeParamsSchema = z.object({
+  expected: safeCount().nullable().optional(),
   session: entityIdSchema,
   /**
    * When the session wakes, in milliseconds since the epoch: after now and at most 366 days
@@ -534,8 +551,16 @@ export const sessionsMarkReadParamsSchema = z.object({
 
 export const sessionsMarkReadResultSchema = z.object({});
 
-export const sessionsDeleteParamsSchema = oneSessionSchema;
-export const sessionsDeleteResultSchema = z.object({});
+export const privateFilesFeature = "delete-session-files";
+export const privateFilesResultSchema = z.object({
+  folder: z
+    .object({ path: realPathSchema, bytes: safeCount().optional(), shared: z.boolean() })
+    .optional(),
+});
+export const sessionsDeleteParamsSchema = oneSessionSchema.extend({
+  deleteFiles: z.literal(true).optional(),
+});
+export const sessionsDeleteResultSchema = z.object({ keptPath: realPathSchema.optional() });
 
 export const sessionsMarkUnreadParamsSchema = z.object({
   session: entityIdSchema,

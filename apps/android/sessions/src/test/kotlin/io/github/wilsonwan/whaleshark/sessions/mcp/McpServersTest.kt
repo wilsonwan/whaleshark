@@ -32,8 +32,9 @@ class McpServersTest {
     private val docs =
         McpDefinition("docs", true, McpTransport.Remote("https://docs.example.com/mcp"))
 
-    private suspend fun TestScope.prepared() {
+    private suspend fun TestScope.prepared(features: List<String> = emptyList()) {
         fake = FakeMachine(backgroundScope).apply { mcpServers(scripted) }
+        fake.features = features
         fake.connect()
         servers = McpServers(fake, testActions(fake))
     }
@@ -76,6 +77,37 @@ class McpServersTest {
         fake.holdDirectory = false
         fake.connect()
         return result.await()
+    }
+
+    @Test
+    fun aRenameChecksTheOriginalNameOnSupportingServers() = runTest {
+        prepared(listOf("mcp-edits"))
+        val first = servers.add(source, docs).success()
+        servers.replace(source, first, docs.copy(name = "papers")).success()
+        val params = fake.calls("mcp.update").single()
+        assertEquals("""{"name":"docs"}""", params["ifUnchanged"].toString())
+    }
+
+    @Test
+    fun aRenameKeepsChangesToOtherFields() = runTest {
+        prepared()
+        val first = servers.add(source, docs).success()
+        val program = McpTransport.Program("npx")
+        servers.replace(source, first, docs.copy(enabled = false, transport = program)).success()
+        val renamed = servers.replace(source, first, docs.copy(name = "papers")).success()
+        assertFalse(renamed.enabled)
+        assertEquals(program, renamed.transport)
+    }
+
+    @Test
+    fun aSecondRenameNeedsAFreshDraft() = runTest {
+        prepared()
+        val first = servers.add(source, docs).success()
+        servers.replace(source, first, docs.copy(name = "papers")).success()
+        assertTrue(
+            servers.replace(source, first, docs.copy(name = "books")) is SessionResult.Failure
+        )
+        assertEquals("papers", list().servers.single().name)
     }
 
     @Test

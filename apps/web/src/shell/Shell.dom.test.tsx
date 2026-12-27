@@ -1,3 +1,4 @@
+import { handledShortcut } from "../test/keys";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { openSettings } from "./overlays";
@@ -266,7 +267,7 @@ describe("panes", () => {
     fireEvent.pointerMove(handle, { pointerId: 1, clientY: 600 });
     expect(handle.getAttribute("aria-valuenow")).toBe("300");
     fireEvent.pointerMove(handle, { pointerId: 1, clientY: 0 });
-    expect(handle.getAttribute("aria-valuenow")).toBe("700");
+    expect(handle.getAttribute("aria-valuenow")).toBe("500");
     fireEvent.pointerMove(handle, { pointerId: 1, clientY: 900 });
     expect(handle.getAttribute("aria-valuenow")).toBe("120");
     fireEvent.pointerUp(handle, { pointerId: 1 });
@@ -274,7 +275,7 @@ describe("panes", () => {
     expect(getLayout().state.bottomHeight).toBe(120);
     expect(handle.getAttribute("aria-orientation")).toBe("horizontal");
     expect(handle.getAttribute("aria-valuemin")).toBe("120");
-    expect(handle.getAttribute("aria-valuemax")).toBe("700");
+    expect(handle.getAttribute("aria-valuemax")).toBe("500");
     fireEvent.keyDown(handle, { key: "ArrowUp" });
     expect(handle.getAttribute("aria-valuenow")).toBe("136");
     await user.dblClick(handle);
@@ -372,6 +373,18 @@ describe("dragging a resize handle", () => {
     fireEvent.doubleClick(handle);
     expect(shown()).toBe("376");
     expect(readSavedSetting("sidebar.width")).toBe(296);
+  });
+
+  test("modified and handled arrows leave the sidebar width alone", () => {
+    renderApp();
+    const handle = screen.getByRole("separator", { name: "Resize sidebar" });
+    const width = handle.getAttribute("aria-valuenow");
+    for (const modifier of ["altKey", "ctrlKey", "shiftKey", "metaKey"]) {
+      fireEvent.keyDown(handle, { key: "ArrowLeft", [modifier]: true });
+      expect(handle.getAttribute("aria-valuenow")).toBe(width);
+    }
+    handledShortcut(handle, "ArrowLeft");
+    expect(handle.getAttribute("aria-valuenow")).toBe(width);
   });
 
   test("the sidebar follows its right edge, remembers the width and resets on double click", () => {
@@ -635,11 +648,12 @@ describe("tool tabs", () => {
   test("a tab opens from + with its letter, and each session keeps its own tabs and width", async () => {
     const { user } = await start();
     const tools = () => screen.getByRole("complementary", { name: "Tools" });
-    const resize = (key: string) =>
-      fireEvent.keyDown(screen.getByRole("separator", { name: "Resize tools pane" }), { key });
+    const handle = () => screen.getByRole("separator", { name: "Resize tools pane" });
+    const resize = (key: string) => fireEvent.keyDown(handle(), { key });
+    const initial = tools().style.width;
     resize("ArrowLeft");
     const widened = tools().style.width;
-    expect(widened).not.toBe("480px");
+    expect(widened).not.toBe(initial);
     expect(tabs()).toEqual(["Git"]);
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
     await screen.findByRole("menuitem", { name: /Changes/ });
@@ -653,6 +667,13 @@ describe("tool tabs", () => {
     expect(tabs()).toEqual(["Git", "Changes"]);
     expect(selected()).toBe("Changes");
     expect(tools().style.width).toBe(widened);
+    fireEvent.doubleClick(handle());
+    expect(handle().getAttribute("aria-valuenow")).toBe("480");
+    expect(tools().style.width).toBe(initial);
+    await openSession("s2");
+    await openSession("s1");
+    expect(handle().getAttribute("aria-valuenow")).toBe("480");
+    expect(tools().style.width).toBe(initial);
   });
 
   test("a tab opens by a command, and closing the one that shows leads to another", async () => {
@@ -685,6 +706,7 @@ describe("tool tabs", () => {
     await openSession("s1");
     await user.click(screen.getByRole("button", { name: "Tools pane" }));
     const list = () => screen.queryByRole("group", { name: "Open beside the session" });
+    expect(list()!.classList.contains("overflow-y-auto")).toBe(true);
     expect(
       within(list()!)
         .getAllByRole("button")
@@ -723,7 +745,14 @@ describe("tool tabs", () => {
   test("in a narrow window the pane lies over the conversation: Escape closes a menu first, then the pane, and focus returns to its button", async () => {
     const { user } = await start();
     const width = window.innerWidth;
+    const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    await user.type(editor, "Keep this draft");
+    expect(document.activeElement).toBe(editor);
     await setWidth(900);
+    expect(document.activeElement?.getAttribute("role")).toBe("tab");
+    expect(screen.getByRole("main").hasAttribute("inert")).toBe(true);
+    await user.keyboard("{Enter}");
+    expect(editor.value).toBe("Keep this draft");
     const pane = () => screen.queryByRole("complementary", { name: "Tools" });
     expect(
       pane()!.parentElement!.contains(screen.getByRole("separator", { name: "Resize tools pane" })),

@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.AgentPreferenceLimits
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.SettingsChange
+import io.github.wilsonwan.whaleshark.protocol.SettingsScope
 import io.github.wilsonwan.whaleshark.protocol.changedEntries
 import io.github.wilsonwan.whaleshark.protocol.checkAgentPreferences
 import io.github.wilsonwan.whaleshark.protocol.checkOnlyModels
@@ -220,11 +221,23 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
 
     fun of(agent: String) = current?.get(agent) ?: AgentPreference()
 
-    fun change(agent: String, change: (AgentPreference) -> AgentPreference?) {
+    val name
+        get() = machine.name
+
+    val saving: Boolean
+        get() = pending != null
+
+    fun change(
+        agent: String,
+        scope: SettingsScope? = null,
+        onSaved: () -> Unit = {},
+        onFailure: (String) -> Unit = { failure = it },
+        change: (AgentPreference) -> AgentPreference?,
+    ) {
         val all = current ?: return
         val connection = machine.connection
         if (connection == null) {
-            failure = "Not connected to ${machine.name}."
+            onFailure("Not connected to ${machine.name}.")
             return
         }
         val before = all[agent] ?: AgentPreference()
@@ -234,7 +247,7 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
             checkAgentPreferences(preferences)
             checkOnlyModels(onlyModels(preferences))
         } catch (_: IllegalArgumentException) {
-            failure = "This is more than the server keeps for its agents."
+            onFailure("This is more than the server keeps for its agents.")
             return
         }
         failure = null
@@ -246,6 +259,8 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
                 machine.actions.write(connection) {
                     changeSettings(
                         SettingsChange(
+                            scope =
+                                scope.takeIf { machine.serverSettings.current?.onlyHere != null },
                             agentPreferences = preferences,
                             onlyModels = lists,
                             changed =
@@ -256,10 +271,12 @@ internal class AgentPreferenceStore(private val machine: MachineSessions) {
                     )
                 }
             if (result !is SessionResult.Success)
-                failure =
+                onFailure(
                     (result as? SessionResult.Failure)?.displayMessage()
                         ?: "Not connected to ${machine.name}."
+                )
             if (mine == sent) pending = null
+            if (result is SessionResult.Success) onSaved()
         }
     }
 }

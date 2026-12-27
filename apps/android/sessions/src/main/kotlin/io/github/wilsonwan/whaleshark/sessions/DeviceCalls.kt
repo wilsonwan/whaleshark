@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.listMoreVersions
 import io.github.wilsonwan.whaleshark.protocol.offerDeviceTools
 import io.github.wilsonwan.whaleshark.protocol.pairPhone
 import io.github.wilsonwan.whaleshark.protocol.setEmulatorsAtOnce
+import io.github.wilsonwan.whaleshark.protocol.startDesktop
 import io.github.wilsonwan.whaleshark.protocol.startEmulator
 import io.github.wilsonwan.whaleshark.protocol.stopEmulator
 import io.github.wilsonwan.whaleshark.protocol.unwatchDevices
@@ -49,6 +50,8 @@ internal constructor(
     /** Gives the id that the emulator has from then on. */
     suspend fun start(source: Connected, id: String) = on(source, startEmulator(id))
 
+    suspend fun desktop(source: Connected, session: String) = on(source, startDesktop(session))
+
     suspend fun stop(source: Connected, id: String) = on(source, stopEmulator(id))
 
     /** Gives the id of the new emulator, which is off. */
@@ -56,8 +59,12 @@ internal constructor(
         on(source, createEmulator(settings))
 
     /** Gives the id that the emulator has from then on. */
-    suspend fun change(source: Connected, id: String, settings: EmulatorSettings) =
-        on(source, changeEmulator(id, settings))
+    suspend fun change(
+        source: Connected,
+        id: String,
+        settings: EmulatorSettings,
+        expected: EmulatorSettings?,
+    ) = on(source, changeEmulator(id, settings, expected))
 
     suspend fun delete(source: Connected, id: String) = on(source, deleteEmulator(id))
 

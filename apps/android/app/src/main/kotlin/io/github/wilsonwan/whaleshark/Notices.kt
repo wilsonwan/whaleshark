@@ -600,9 +600,11 @@ internal class Notices(
         }
     }
 
-    /** Takes down what the hub said of a session, however it is shown now. */
     fun ended(computer: String, machine: String, subject: NoticeSubject) = remove { key, child ->
-        key.subject == subject && (child.hub?.computer == computer || key.machine == machine)
+        key.subject == subject &&
+            (child.hub?.computer == computer || key.machine == machine) &&
+            child.actions?.sent != true &&
+            !child.works
     }
 
     /** Leaves out what was asked and how answers start, as the person wants from now on. */

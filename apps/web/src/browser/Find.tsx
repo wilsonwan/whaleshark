@@ -45,7 +45,8 @@ export function Find({
         maxLength={4096}
         onChange={(event) => void search(event.target.value, "start")}
         onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          if (event.defaultPrevented || event.key !== "Enter" || event.nativeEvent.isComposing)
+            return;
           event.preventDefault();
           if (text) void search(text, event.shiftKey ? "previous" : "next");
         }}

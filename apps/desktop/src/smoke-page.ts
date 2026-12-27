@@ -163,12 +163,13 @@ function optionNamed(root: ParentNode, label: string): HTMLElement | null {
   return [...options].find((option) => option.textContent?.startsWith(label)) ?? null;
 }
 
-const requestCard = 'main[aria-label="Main"] [data-view="session"] [data-request-card]';
+const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
+const requestCard = `${sessionViewSelector} [data-request-card]`;
 
-function requestTitle(root: ParentNode): string | null {
+export function requestTitle(root: ParentNode): string | null {
   const card = root.querySelector(requestCard);
   if (!card) return null;
-  const heading = card.ownerDocument.getElementById(card.getAttribute("aria-labelledby")!);
+  const heading = card.querySelector(`[id="${card.getAttribute("aria-labelledby")}"]`);
   return heading?.textContent ?? null;
 }
 
@@ -333,14 +334,12 @@ function stopButton(root: ParentNode): HTMLButtonElement | null {
   return root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]');
 }
 
-const sessionViewSelector = 'main[aria-label="Main"] [data-view="session"]';
-
 const modelReply = "Running the model fake-large at the thinking level high.";
 
 /** The first row of the waiting messages above the composer of the kind. */
-function queueRow(root: ParentNode, kind: "steer" | "follow-up"): HTMLElement | null {
+export function queueRow(root: ParentNode, kind: "steer" | "follow-up"): HTMLElement | null {
   return root.querySelector<HTMLElement>(
-    `${sessionViewSelector} ul[aria-label="Queued messages"] li[data-kind="${kind}"]`,
+    `${sessionViewSelector} ul[aria-label="Queued messages"] li[data-kind="${kind}"]:not([hidden] *)`,
   );
 }
 
@@ -468,6 +467,17 @@ async function openSettingsPage(title: string) {
   settingsPageButton(document, title)!.click();
 }
 
+/** Opens a page of speech, which the page "Dictation and voice" leads to. */
+async function openSpeechPage(title: string) {
+  await openSettingsPage("Dictation and voice");
+  const row = () =>
+    settingsPage(document, "Dictation and voice")?.querySelector<HTMLButtonElement>(
+      `[data-setting-name="${title}"] button`,
+    );
+  await until(() => !!row(), `the ${title} row of Dictation and voice`);
+  row()!.click();
+}
+
 function untilStill() {
   return until(
     () =>
@@ -566,7 +576,7 @@ function engineShown(root: ParentNode): boolean {
 }
 
 async function checkDictation() {
-  await openSettingsPage("Dictation");
+  await openSpeechPage("Dictation");
   await until(
     () => engineShown(document) && dictationModels(document).length > 0,
     "the Dictation page to show how the server turns speech into text, and its models",
@@ -574,7 +584,7 @@ async function checkDictation() {
 }
 
 async function checkWordList() {
-  await openSettingsPage("Word list");
+  await openSpeechPage("Word list");
   const page = () => settingsPage(document, "Word list");
   const term = "WhalesharkSmoke";
   const remove = () =>
@@ -1132,6 +1142,14 @@ async function checkSecretAnswer(action: "Provide" | "Decline") {
   } else await untilDone("the declined secret request to finish");
 }
 
+export function backgroundHoldShown(root: ParentNode) {
+  return (
+    root
+      .querySelector(`${sessionViewSelector} [data-activity]`)
+      ?.textContent?.includes("In the background: pnpm build in the background until ") ?? false
+  );
+}
+
 async function checkAgentTools() {
   await sendFromComposer("tools-message");
   await until(
@@ -1151,6 +1169,7 @@ async function checkAgentTools() {
     () =>
       smokeSessionState(document) === "Working" &&
       marked() === true &&
+      backgroundHoldShown(document) &&
       agentReplyShown(document, "keep_working gave"),
     "the background mark and the hold reply",
     turnTimeoutMs,
@@ -1162,6 +1181,7 @@ async function checkAgentTools() {
     () =>
       smokeSessionState(document) === "Done" &&
       marked() === false &&
+      !backgroundHoldShown(document) &&
       userMessageCount(document, "tools-release") === 1,
     "the background mark to go",
     turnTimeoutMs,
@@ -1486,6 +1506,59 @@ async function checkTerminal() {
   pane.querySelector<HTMLButtonElement>('button[aria-label="Close bottom pane"]')!.click();
 }
 
+export const smokeGitFile = "long-filename-".repeat(9) + "notes.txt";
+
+async function checkGitButtons() {
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "G",
+      code: "KeyG",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+    }),
+  );
+  const action = (verb: string) =>
+    document.querySelector<HTMLButtonElement>(
+      `aside[aria-label="Tools"] button[aria-label="${verb} ${smokeGitFile}"]`,
+    );
+  await until(() => !!action("Stage"), "the long file in Git");
+  await untilStill();
+  const viewport = action("Stage")!.closest<HTMLElement>('[data-viewport][aria-label="Files"]')!;
+  const pane = viewport.closest<HTMLElement>("aside")!;
+  const inner = pane.firstElementChild as HTMLElement;
+  const width = pane.style.width;
+  const innerWidth = inner.style.width;
+  try {
+    pane.style.width = inner.style.width = `${inner.offsetWidth + 375 - viewport.clientWidth}px`;
+    for (const verb of ["Stage", "Unstage"]) {
+      await until(() => !!action(verb) && !action(verb)!.disabled, `${verb} to be available`);
+      const button = action(verb)!;
+      const area = viewport.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      if (
+        viewport.clientWidth !== 375 ||
+        viewport.scrollWidth > 375 ||
+        rect.left < area.left ||
+        rect.right > area.right ||
+        getComputedStyle(button).opacity === "0" ||
+        !button.contains(
+          document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+        )
+      )
+        throw new Error(`${verb} is not visible and clickable in the 375px Git list`);
+      button.click();
+    }
+    await until(() => !!action("Stage"), "the file to return to Changes");
+  } finally {
+    pane.style.width = width;
+    inner.style.width = innerWidth;
+    document
+      .querySelector<HTMLButtonElement>('button[aria-label="Tools pane"][aria-pressed="true"]')
+      ?.click();
+  }
+}
+
 async function checkSession(step: SmokeChannel["step"]) {
   step("New session");
   await until(() => newSessionButton(document) !== null, "the sidebar's New session button");
@@ -1548,6 +1621,8 @@ async function checkSession(step: SmokeChannel["step"]) {
   await withSummary(checkCompaction);
   step("Agent tools");
   await checkAgentTools();
+  step("Git");
+  await checkGitButtons();
   step("Terminal");
   await checkTerminal();
 }

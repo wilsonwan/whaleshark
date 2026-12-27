@@ -68,6 +68,7 @@ internal class ShellFixture(private val root: File, private val server: TestSshS
             $$"""
             case "$*" in
                 "--user show --property=Version") exit 0 ;;
+                "--user show --property=ActiveState,Job whaleshark-update.service") echo ActiveState=inactive ;;
                 "--user is-active whaleshark-server.service") echo "$STATE"; exit "$STATUS" ;;
                 *) exit 91 ;;
             esac

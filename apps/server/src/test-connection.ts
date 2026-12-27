@@ -44,6 +44,8 @@ export interface HandlerSetupOptions {
   maxSessions?: number;
   maxQueued?: number;
   sessionClock?: HandlerOptions["sessionClock"];
+  guestLauncher?: HandlerOptions["guestLauncher"];
+  guestsOutside?: HandlerOptions["guestsOutside"];
   environment?: HandlerOptions["environment"];
   gitHubTool?: HandlerOptions["gitHubTool"];
   presenceFiles?: HandlerOptions["presenceFiles"];
@@ -97,6 +99,9 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
     },
     {
       forwardSocket: options.forwardSocket,
+      webhookLocalPort: 0,
+      ...(options.guestLauncher && { guestLauncher: options.guestLauncher }),
+      ...(options.guestsOutside && { guestsOutside: options.guestsOutside }),
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions: options.maxSessions ?? maxSessions,
       maxQueued: options.maxQueued,

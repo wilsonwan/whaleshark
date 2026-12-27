@@ -140,10 +140,9 @@ class HelpResultTest {
                 )
                 .contains("not installed")
         )
-        assertTrue(
-            advice(AddressCheck(home, CheckStep.Server, AttachResult.NotRunning))
-                .contains("not running")
-        )
+        val stopped = advice(AddressCheck(home, CheckStep.Server, AttachResult.NotRunning))
+        assertTrue(stopped.contains("not running"))
+        assertTrue(stopped.contains("Repair server"))
         assertEquals("Every step works.", advice(AddressCheck(home, null)))
     }
 

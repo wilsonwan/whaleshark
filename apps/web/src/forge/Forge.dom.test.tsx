@@ -136,6 +136,14 @@ describe("lists, search and items", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await change("Search", "is:");
     await change("Search", "is:private");
+    await act(async () => {
+      writeSavedSetting("keyboard.shortcuts", { "layout.sidebar": "Ctrl+Shift+Enter" });
+      fireEvent.keyDown(within(region()).getByLabelText("Search"), {
+        key: "Enter",
+        ctrlKey: true,
+        shiftKey: true,
+      });
+    });
     await act(() => vi.advanceTimersByTimeAsync(399));
     expect(list).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTimeAsync(1));
@@ -312,7 +320,9 @@ describe("lists, search and items", () => {
       ok({ ...first.value, unreadable: 966, capped: true, next: null }),
     );
     await command("issues");
-    expect(region().textContent).toContain("966 unreadable");
+    expect(region().textContent).not.toContain("966 unreadable");
+    await click(button("Filters"));
+    expect(document.body.textContent).toContain("966 unreadable");
     expect(region().textContent).toContain("Only the first 1,000 results");
     expect(within(region()).queryByText("Load more")).toBeNull();
   });
@@ -357,6 +367,54 @@ describe("lists, search and items", () => {
     await click(button("Fix with an agent"));
     await click(within(screen.getByRole("dialog")).getByText("Replace"));
     expect(message()).toMatch(/^Fix the failing checks on this pull request\./);
+    expect(send).not.toHaveBeenCalled();
+  });
+  test.each([
+    { fromFork: false, remote: "team" },
+    { fromFork: true, remote: "team" },
+    { fromFork: undefined, remote: "team" },
+    { fromFork: true, remote: "team$west" },
+  ])("Work on this uses $remote with fromFork $fromFork", async ({ fromFork, remote }) => {
+    const { forge } = setup();
+    const reply = await forge.pullRequest({ number: 101 });
+    if (!reply.ok) throw Error();
+    const { repository, pullRequest } = reply.value;
+    vi.spyOn(forge, "pullRequest").mockResolvedValue(
+      ok({ repository, pullRequest: { ...pullRequest, fromFork } }),
+    );
+    const start = vi.spyOn(forge, "startText").mockResolvedValue(ok({ text: "Review", remote }));
+    await command("pullRequests");
+    await click(row(101));
+    await workOnThis("Review this pull request");
+    expect(start).toHaveBeenCalledWith({ kind: "pullRequest", number: 101, repository });
+    expect(draftFor(newSessionKey, "local").read().from?.source).toMatchObject({
+      owner: repository.owner,
+      name: repository.name,
+      remote,
+      base: pullRequest.base,
+    });
+    expect(getMemory().choice?.base).toMatchObject({
+      remote,
+      branch: fromFork === false ? pullRequest.head : pullRequest.base,
+    });
+    const text = newSessionView()?.querySelector("textarea")?.value;
+    if (fromFork === false) expect(text).not.toContain("git fetch");
+    else if (remote === "team") expect(text).toContain("git fetch team pull/101/head");
+    else expect(text).toContain('from remote "team$west" using ref refs/pull/101/head');
+  });
+  test("a missing pull remote leaves the draft and worktree choice alone", async () => {
+    const { forge, send } = setup();
+    const message = "No Git remote in this folder fetches from example/p1.";
+    vi.spyOn(forge, "startText").mockResolvedValue(failed(message, "no_remote"));
+    await command("pullRequests");
+    await click(row(101));
+    const before = getMemory().choice;
+    const draft = draftFor(newSessionKey, "local");
+    const revision = draft.revision;
+    await workOnThis("Review this pull request");
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(getMemory().choice).toBe(before);
+    expect(draft.revision).toBe(revision);
     expect(send).not.toHaveBeenCalled();
   });
   test("Work on this skips fixing checks that only need approval", async () => {
@@ -469,6 +527,23 @@ describe("lists, search and items", () => {
     await press("f", true);
     expect(document.activeElement).toBe(within(region()).getByLabelText("Search"));
   });
+  test("a pull filter looks past an empty branch page for matches", async () => {
+    const { forge } = setup();
+    const runs = await forge.runs({ limit: 1 });
+    if (!runs.ok) throw Error();
+    await command("runs");
+    await click(button("Filters"));
+    const list = vi
+      .spyOn(forge, "runs")
+      .mockResolvedValueOnce(ok({ ...runs.value, items: [], next: "more", total: 0 }))
+      .mockResolvedValueOnce(ok({ ...runs.value, next: null, total: 1 }));
+    await change("Pull request number", "100");
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    expect(screen.queryByText("No matching runs.")).toBeNull();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "more" }));
+    expect(row(1001)).toBeTruthy();
+  });
+
   test("run filters cannot be kept", async () => {
     setup();
     await command("issues");
@@ -707,6 +782,27 @@ describe("machines and routes", () => {
   };
   const issue = () => region().querySelector<HTMLElement>('[data-row="1"]')!;
 
+  test("opening the same pull on two machines marks it seen once on each", async () => {
+    const { here, there } = await start();
+    const a = vi.spyOn(here.forge, "markSeen");
+    const b = vi.spyOn(there.forge, "markSeen");
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    cleanup.push(() => focus.mockRestore());
+    const view = {
+      kind: "forge",
+      project: whole,
+      machine: forgeId,
+      tab: "pullRequests",
+      item: "123",
+    } as const;
+    await act(async () => showView(view));
+    expect(b).toHaveBeenCalledTimes(1);
+    await act(async () => showView({ ...view, project: "local/" + raw, machine: "local" }));
+    expect(a.mock.calls).toEqual(b.mock.calls);
+    await act(async () => showView(view));
+    expect(b).toHaveBeenCalledTimes(1);
+  });
+
   test("a server without kept filters still offers the usual filters", async () => {
     const { there } = await start();
     await act(async () =>
@@ -896,6 +992,161 @@ describe("All folders", () => {
     renderApp({ source });
     return { source, forge: (id: string) => source.forge(id) };
   }
+
+  function twoComputers() {
+    const source = createMockSource({
+      projects: ["alpha", "beta"].map((id) => ({ ...project(id), machine: id })),
+      sessions: [],
+    });
+    const alpha = createMockForgeSource("alpha");
+    const beta = createMockForgeSource("beta");
+    source.forge = (id) => (id === "alpha" ? alpha : beta);
+    renderApp({ source });
+    return { alpha, beta };
+  }
+
+  test("Runs reopens both cached pages while the accounts are checked", async () => {
+    const { alpha, beta } = twoComputers();
+    const runs = { ...allView, tab: "runs" } as const;
+    await act(async () => showView(runs));
+    await settle();
+    const rows = () => region().querySelectorAll("[data-row]");
+    expect(rows()).toHaveLength(60);
+    await act(async () => showView({ kind: "usage" }));
+    await settle();
+    const account = deferred<Outcome<Reply<"account">>>();
+    for (const forge of [alpha, beta]) vi.spyOn(forge, "account").mockReturnValue(account.promise);
+    const read = vi
+      .spyOn(alpha, "runs")
+      .mockResolvedValue(failed("Signed out", "forge_signed_out"));
+    await act(async () => showView(runs));
+    await settle();
+    expect(rows()).toHaveLength(60);
+    expect(region().textContent).toContain("Showing previous data");
+    await act(async () => account.resolve(ok({ state: "signed-in", login: "changed" })));
+    expect(read).toHaveBeenCalledOnce();
+    expect(rows()).toHaveLength(30);
+    expect(region().textContent).not.toContain("Showing previous data");
+  });
+
+  test("Runs says that a shared repository shows previous data until every folder has answered", async () => {
+    const { alpha, beta } = twoComputers();
+    const page = await createMockForgeSource("alpha").runs({});
+    vi.spyOn(alpha, "runs").mockResolvedValue(page);
+    vi.spyOn(beta, "runs").mockResolvedValue(page);
+    const runs = { ...allView, tab: "runs" } as const;
+    await act(async () => showView(runs));
+    await settle();
+    await act(async () => showView({ kind: "usage" }));
+    await settle();
+    const account = deferred<Outcome<Reply<"account">>>();
+    vi.spyOn(beta, "account").mockReturnValue(account.promise);
+    await act(async () => showView(runs));
+    await settle();
+    expect(region().querySelectorAll("[data-row]")).toHaveLength(30);
+    expect(region().textContent).toContain("Showing previous data");
+    await act(async () => account.resolve(ok({ state: "signed-in", login: "changed" })));
+    await settle();
+    expect(region().textContent).not.toContain("Showing previous data");
+  });
+
+  test("Runs pages the fast computer and still accepts the late first page", async () => {
+    const { alpha } = twoComputers();
+    const slow = deferred<Outcome<Reply<"runs">>>();
+    vi.spyOn(alpha, "runs").mockReturnValueOnce(slow.promise);
+    await act(async () => showView({ ...allView, tab: "runs" }));
+    await settle();
+    const rows = () => region().querySelectorAll("[data-row]");
+    expect(rows()).toHaveLength(30);
+    await act(async () =>
+      fireEvent.click(within(region()).getByRole("button", { name: "Load more" })),
+    );
+    expect(rows()).toHaveLength(60);
+    const page = await createMockForgeSource("alpha").runs({});
+    await act(async () => slow.resolve(page));
+    expect(rows()).toHaveLength(90);
+  });
+
+  test("Runs shows the first page before the account and holds it through a press", async () => {
+    const account = deferred<Outcome<Reply<"account">>>();
+    const slow = deferred<Outcome<Reply<"runs">>>();
+    setup(["alpha", "beta"], {
+      alpha: { account: () => account.promise, runs: () => slow.promise },
+      beta: { account: () => account.promise },
+    });
+    await act(async () => showView({ ...allView, tab: "runs" }));
+    await settle();
+    const rows = () => region().querySelectorAll("[data-row]");
+    const first = rows().length;
+    expect(first).toBeGreaterThan(0);
+    fireEvent.pointerDown(rows()[0]!);
+    const page = await createMockForgeSource("alpha").runs({});
+    await act(async () => slow.resolve(page));
+    expect(rows()).toHaveLength(first);
+    fireEvent.pointerUp(window);
+    expect(rows()).toHaveLength(first * 2);
+    await act(async () => account.resolve(ok({ state: "signed-in", login: "ada" })));
+  });
+
+  test("four slow reads leave room for runs on another computer", async () => {
+    const slow = deferred<Outcome<Reply<"runs">>>();
+    const runs = vi.fn(() => slow.promise);
+    const ids = ["one", "two", "three", "four", "five"];
+    const source = createMockSource({ projects: [], sessions: [] });
+    const quick = createMockForgeSource("fast");
+    const delayed = { ...createMockForgeSource("slow"), runs };
+    source.forge = (id) => (id === "fast" ? quick : delayed);
+    const filter = filterFor("runs", {})!;
+    const pending = ids.map((id) => readProjectPage(source, project(id), filter));
+    const fast = vi.spyOn(source.forge("fast"), "runs");
+    const other = readProjectPage(source, { ...project("fast"), machine: "remote" }, filter);
+    expect(runs).toHaveBeenCalledTimes(4);
+    expect(fast).toHaveBeenCalledOnce();
+    expect((await other).ok).toBe(true);
+    slow.resolve(failed("Offline"));
+    await Promise.all(pending);
+    expect(runs).toHaveBeenCalledTimes(5);
+  });
+
+  test.each(["default", "chosen"])(
+    "the %s all-folder list combines copies and overlapping pages",
+    async (mode) => {
+      rememberShow("pullRequests", "needs-review");
+      const reply = await createMockForgeSource("alpha").pullRequests({ limit: 3 });
+      if (!reply.ok) throw Error();
+      const first = reply.value.items[0]!;
+      const second = reply.value.items[1]!;
+      const third = reply.value.items[2]!;
+      setup(["alpha", "beta"], {
+        alpha: { pullRequests: async () => ok({ ...reply.value, items: [first], next: null }) },
+        beta: {
+          pullRequests: async ({ cursor }) =>
+            ok({
+              ...reply.value,
+              repository: { ...reply.value.repository, owner: "EXAMPLE", name: "ALPHA" },
+              items: cursor ? [second, third] : [first, second],
+              unreadable: cursor ? 2 : 5,
+              next: cursor ? null : "more",
+            }),
+        },
+      });
+      if (mode === "default") await act(async () => openForge());
+      else await act(async () => showView(allView));
+      await settle();
+      const rows = () => forgeColumn("list").querySelectorAll("[data-row]");
+      expect(rows()).toHaveLength(2);
+      expect(forgeColumn("list").textContent).toContain(first.author!.login);
+      expect(forgeColumn("list").querySelector(".line-clamp-2")).toBeTruthy();
+      await act(async () => fireEvent.click(within(region()).getByText("Load more")));
+      await settle();
+      expect(rows()).toHaveLength(3);
+      expect(region().textContent).not.toContain("7 unreadable");
+      await act(async () =>
+        fireEvent.click(within(region()).getByRole("button", { name: "Filters" })),
+      );
+      expect(screen.getByText("7 unreadable")).toBeTruthy();
+    },
+  );
 
   test("All folders applies the kept label and order to both repositories", async () => {
     const filter = { sort: "created", state: "open", labels: ["missing"] } as const;

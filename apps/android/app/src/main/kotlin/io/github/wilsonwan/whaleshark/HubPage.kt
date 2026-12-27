@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -100,12 +102,12 @@ internal fun hubPlaces(
     hub: String,
     known: List<NamedComputer>,
     picture: HubPicture,
-    ago: (Long) -> String,
+    now: Long,
 ): List<HubPlace> {
     val hubState = picture.states[hub]
     val members = hubState?.members.orEmpty().associateBy { it.computer }
     return hubNames(hub, known, hubState).map {
-        place(it, hubState, members[it.computer], picture, ago)
+        place(it, hubState, members[it.computer], picture, now)
     }
 }
 
@@ -124,14 +126,15 @@ private fun place(
     hub: HubState?,
     member: HubMember?,
     picture: HubPicture,
-    ago: (Long) -> String,
+    now: Long,
 ): HubPlace {
     val id = computer.computer
     val state = picture.states[id]
-    val link = state?.link
+    val link = state?.link?.takeIf { state.hub == hub?.hub }
     val problem = picture.problems[id]
     val isMember = member != null
     return when {
+        hub?.members == null -> HubPlace(computer, "Checking")
         id in picture.joining -> HubPlace(computer, "Joining…", member = isMember)
         problem != null ->
             HubPlace(computer, "Could not join", problem, retry = true, member = isMember)
@@ -142,27 +145,43 @@ private fun place(
         link != null && link.state != HubLink.NEW && link.state != HubLink.REACHED ->
             HubPlace(
                 computer,
-                "Cannot reach the hub",
+                when {
+                    member == null -> JOIN
+                    member.lastAt == null -> "Member · Cannot reach the hub"
+                    else -> member.lastHeard(now, failed = true)
+                },
                 link.message?.let { JoinProblem(it, link.command) },
-                retry = hub != null,
+                retry = true,
                 member = isMember,
             )
-        member != null && (link?.state == HubLink.REACHED || state == null) ->
-            HubPlace(
-                computer,
-                if (link?.state == HubLink.REACHED) "Reaches the hub"
-                else member.lastAt?.let { "Last heard ${ago(it)}" } ?: "Joined",
-                member = true,
-            )
-        state == null -> HubPlace(computer, "Joins when it is connected")
-        hub == null -> HubPlace(computer, "Joins when the hub is connected")
-        else -> HubPlace(computer, "Joining…", member = isMember)
+        member == null -> HubPlace(computer, JOIN)
+        link?.state == HubLink.REACHED && link.key == member.key ||
+            id in hub.reach?.computers.orEmpty() ->
+            HubPlace(computer, "Member · Reached", member = true)
+        else -> HubPlace(computer, member.lastHeard(now), member = true)
     }
 }
+
+internal const val JOIN = "Not a member · Connect it and the hub to join"
+
+internal fun HubMember.lastHeard(now: Long, failed: Boolean = false): String {
+    val at = lastAt ?: return "Member · Checking"
+    if (!failed && now - at < MINUTE) return "Member · Reached"
+    return "Member · Not reached now · Last heard ${since(at, now)}"
+}
+
+internal fun HubPicture.reportedHub(): String? =
+    states.entries.firstOrNull { (id, state) -> state.hub == id && state.members != null }?.key
+        ?: states.values.firstNotNullOfOrNull { state ->
+            state.hub?.takeIf {
+                state.link?.state in listOf(HubLink.REACHED, "failed") && it !in states
+            }
+        }
 
 @Composable
 internal fun HubPage(
     owner: HubOwner,
+    page: String,
     machines: List<Machine>,
     back: (() -> Unit)?,
     open: (String) -> Unit,
@@ -180,7 +199,12 @@ internal fun HubPage(
     var turningOff by rememberSaveable { mutableStateOf(false) }
     var replacing by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     val switches = remember(owner) { DeviceSwitches(owner) }
-    val hub = chosen.computer
+    val hub = chosen.computer ?: picture.reportedHub()?.takeUnless { it == owner.choice.earlier }
+    val machine = machines.find { hub != null && it.serverId == hub }
+    val activity = LocalActivity.current as? MainActivity
+    val permissions = activity?.notifications
+    var stopping by rememberSaveable { mutableStateOf(false) }
+    var accepting by rememberSaveable { mutableStateOf(false) }
     val name = hub?.let { owner.nameOf(it, listed) } ?: ANOTHER
     val states = machines.associate { it.entry.id to key(it.entry.id) { it.state() } }
     val led = throughHub(machines)
@@ -190,46 +214,96 @@ internal fun HubPage(
             machines.mapNotNull { m -> m.serverId?.let { NamedComputer(it, m.name) } }
     fun choose(computer: String?) {
         changing = false
+        if (computer != null && !chosen.here && permissions?.readyForHub == false)
+            owner.choice.stay(false)
         scope.launch {
-            val members = picture.withDevices.keys.filter { it != hub }
-            val leaving = if (hub == computer) emptyList() else members + listOfNotNull(hub)
-            switches.change(hub, leaving, false) { owner.computers.choose(computer) }
+            val current = chosen.computer
+            val members = picture.withDevices.keys.filter { it != current }
+            val leaving = if (current == computer) emptyList() else members + listOfNotNull(current)
+            switches.change(current, leaving, false) { owner.computers.choose(computer) }
         }
     }
-    Page("Hub", back, Modifier.testTag("hub")) {
+    val title = settingsEntries.first { it.id == page }.title
+    Page(title, back, Modifier.testTag(page)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-            HubWords(
-                "A hub is one of your computers that is always on. It collects the notices of the others, so that this phone gets them also when the app is closed and nothing is working. It can also lead this phone to a computer that it cannot reach directly."
-            )
+            if (page == "hub-privacy") {
+                var explaining by rememberSaveable { mutableStateOf(false) }
+                NavRow("How this works", "hub-how", LineIcons.info) { explaining = !explaining }
+                if (explaining)
+                    HubWords(
+                        "Choose a computer that stays on. It collects notices while the app is closed and can help you connect to other computers."
+                    )
+                HubWords(
+                    if (owner.devices == null)
+                        "The hub sees the title, short text and sender of each notice. It cannot open your other computers or answer for you."
+                    else "The hub sees the title, short text and sender of each notice."
+                )
+                HubWords(
+                    "If you run MCP servers on the hub, the hub can see what your agents send to those servers and what the servers send back."
+                )
+                HubWords(
+                    "When it leads to your computers: which device reaches which computer, when, and how much goes through. Never what it is, because only the two of them can read it."
+                )
+                HubWords(
+                    "When your computers work for each other: which two are connected, when, and how much goes through. It cannot start, read or change anything there."
+                )
+
+                return@Column
+            }
             if (!sharing) {
-                HubWords("Your computers hear which one is the hub through your shared settings.")
+                HubWords("Your computers share the hub choice through shared settings.")
                 ShareSwitch()
             } else {
-                if (hub != null && !chosen.here)
-                    ChosenElsewhere(
-                        name,
-                        machines.any { it.serverId == hub },
-                        chosen.reach.on,
-                        open,
-                    ) {
-                        owner.choice.confirm()
+                val main = page == "hub"
+                if (main && hub != null) {
+                    HubOverview(owner, hub, name, machine, picture, permissions, open) { on ->
+                        if (!on) stopping = true
+                        else if (chosen.reach.on) accepting = true else choose(hub)
                     }
-                if (hub != null && chosen.here)
-                    Used(owner, name, machines.find { it.serverId == hub }, connect)
-                if (hub != null && chosen.here) {
-                    val devices = owner.devices
-                    val machine = machines.find { it.serverId == hub }
-                    if (devices?.hub == hub && machine != null)
-                        key(devices) {
-                            HubDeviceRows(devices, machine, picture, switches)
+                }
+                if (main) HubRow("hub-privacy", open)
+                if (main && hub != null) return@Column
+                if (hub != null && !chosen.here) {
+                    if (machine == null)
+                        NavRow("Add a connection to $name", "hub-connections", LineIcons.server) {
+                            open("connections")
                         }
-                    Computers(owner, hub, machines, picture, known, switches)
-                    Reaching(owner, hub, machines, picture, known)
-                    WorkOnOthers(owner, NamedComputer(hub, name), picture, known)
-                    GuestSettings(owner, name, machines)
+                    else
+                        NavRow("Use $name on this phone", "hub-confirm", LineIcons.router) {
+                            if (chosen.reach.on) accepting = true else choose(hub)
+                        }
+                }
+                if (hub != null && chosen.here) {
+                    when (page) {
+                        "hub-notices" -> {
+                            NoticesSetup(owner, name, machine, connect)
+                            Computers(owner, hub, machines, picture, known, switches)
+                        }
+                        "hub-computers" -> {
+                            val devices = owner.devices
+                            if (devices?.hub == hub && machine != null)
+                                key(devices) { HubDeviceRows(devices, machine, picture, switches) }
+                            if (machine != null && hub in picture.withMcp)
+                                NavRow(
+                                    "MCP servers on the hub",
+                                    "hub-mcp-current",
+                                    LineIcons.server,
+                                ) {
+                                    showMcp(machine)
+                                }
+                            Computers(owner, hub, machines, picture, known, switches)
+                            Reaching(owner, hub, machines, picture, known)
+                            WorkOnOthers(owner, NamedComputer(hub, name), picture, known)
+                        }
+                        else -> GuestSettings(owner, name, machines, page == "hub-tailscale", open)
+                    }
+                    if (page != "hub-computers") {
+                        switches.problem?.let { HubProblem(it) }
+                        return@Column
+                    }
                 }
                 if (hub == null || changing || !chosen.here)
-                    Candidates(hubCandidates(machines, states, picture), hub) {
+                    Candidates(hubCandidates(machines, states, picture), chosen.computer) {
                         if (replaced == null) choose(it) else replacing = it to replaced
                     }
                 else
@@ -247,22 +321,7 @@ internal fun HubPage(
             if (left.isNotEmpty())
                 Left(left.map { it.name.ifEmpty { owner.nameOf(it.computer, listed) ?: EARLIER } })
             McpBefore(owner, hub.takeIf { chosen.here }, picture.states, machines, showMcp)
-            Group("What the hub can see")
-            HubWords(
-                if (owner.devices == null)
-                    "The titles and short texts of these notices, and which computer sent them. It cannot open your other computers or answer for you."
-                else "The titles and short texts of notices, and which computer sent them."
-            )
-            HubWords(
-                "When MCP servers run on it: also what the agents on your computers send to these servers, and what the servers return."
-            )
-            HubWords(
-                "When it leads to your computers: which device reaches which computer, when, and how much goes through. Never what it is, because only the two of them can read it."
-            )
-            HubWords(
-                "When your computers work for each other: which two are connected, when, and how much goes through. It cannot start, read or change anything there."
-            )
-            if (hub != null)
+            if (chosen.computer != null)
                 Action(
                     "Turn off the hub",
                     "hub-off",
@@ -274,6 +333,25 @@ internal fun HubPage(
         }
     }
     switches.preview?.let { KeepDevices(it) }
+
+    if (stopping)
+        Confirm(
+            "Stop using $name on this phone?" + ending(endsWay(led), chosen.reach.used),
+            "Stop using",
+            { stopping = false },
+        ) {
+            stopping = false
+            owner.choice.stopUsing()
+        }
+    if (accepting)
+        Confirm(
+            "Use $name and let this phone reach your computers through it?",
+            "Use it",
+            { accepting = false },
+        ) {
+            accepting = false
+            choose(hub)
+        }
     if (turningOff)
         Confirm(
             "Turn off the hub on all your devices?\n\nYour computers forget the way to $name, and $name lets them in no more. One that is not connected now does so when it is next connected." +
@@ -290,6 +368,67 @@ internal fun HubPage(
             choose(computer)
         }
     }
+}
+
+@Composable
+private fun HubOverview(
+    owner: HubOwner,
+    hub: String,
+    name: String,
+    machine: Machine?,
+    picture: HubPicture,
+    permissions: NotificationState?,
+    open: (String) -> Unit,
+    change: (Boolean) -> Unit,
+) {
+    val chosen by owner.choice.state.collectAsState()
+    val guests by owner.desk.links.picture.collectAsState()
+    val guest = guests.atHub
+    val from = chosen.source?.let { owner.nameOf(it) ?: "another device" }
+    val status =
+        when {
+            picture.states[hub]?.members != null || owner.following is HubFollowing.Connected ->
+                "Reached"
+            machine == null -> "No connection"
+            machine.state() is MachineState.Connected -> "Checking"
+            else -> "Not reached"
+        }
+    Group("$name · $status")
+    SwitchRow(
+        "Use on this phone",
+        "hub-use",
+        chosen.here,
+        from?.let { "From $it · " + if (chosen.here) "Using $name" else "Off here" },
+        enabled = chosen.here || machine != null,
+    ) { on ->
+        change(on)
+    }
+    val count = picture.states[hub]?.members?.size
+    val notices =
+        when {
+            !chosen.here || !chosen.stay -> "Off"
+            owner.stopped != null -> "Stopped"
+            permissions?.readyForHub == false -> "Needs permission"
+            owner.following is HubFollowing.Connected -> "On"
+            else -> "Connecting"
+        }
+    val missing =
+        when {
+            !chosen.here -> "Off here"
+            hub in guests.old -> "Update server"
+            guest == null -> "Checking"
+            else -> null
+        }
+    HubRow("hub-notices", open, notices)
+    HubRow("hub-computers", open, count?.let { "$it joined" } ?: "Checking")
+    HubRow("hub-guests", open, missing ?: if (guest?.on == true) "On" else "Off")
+    HubRow("hub-tailscale", open, missing ?: guest?.outside?.status() ?: "Update server")
+}
+
+@Composable
+private fun HubRow(page: String, open: (String) -> Unit, value: String? = null) {
+    val entry = settingsEntries.first { it.id == page }
+    NavRow(entry.title, "${entry.parent}-$page", entry.icon, value) { open(page) }
 }
 
 private fun ending(here: String?, reached: Boolean) =
@@ -320,51 +459,66 @@ internal fun HubProblem(text: String, tag: String = "hub-problem") =
         style = MaterialTheme.typography.bodyMedium,
     )
 
-@Composable
-private fun ChosenElsewhere(
-    name: String,
-    reachable: Boolean,
-    leads: Boolean,
-    open: (String) -> Unit,
-    confirm: () -> Unit,
-) {
-    Group("$name is chosen as the hub")
-    HubWords(
-        if (reachable) "It was chosen on another of your devices. This phone does not use it yet."
-        else
-            "It was chosen on another of your devices. This phone has no connection to it. Add one to use it here."
-    )
-    if (leads)
-        HubWords(
-            "It also leads your devices to your computers: the SSH server of each can then be reached from the hub."
-        )
-    if (reachable)
-        Action(
-            "Use it on this phone",
-            "hub-confirm",
-            Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            look = Look.FILLED,
-            onClick = confirm,
-        )
-    else NavRow("Connections", "hub-connections", LineIcons.server) { open("connections") }
-}
+private val NotificationState.readyForHub
+    get() = allowed && exempt
 
 @Composable
-private fun Used(owner: HubOwner, name: String, machine: Machine?, connect: (Machine) -> Unit) {
+private fun NoticesSetup(
+    owner: HubOwner,
+    name: String,
+    machine: Machine?,
+    connect: (Machine) -> Unit,
+) {
     val stay = owner.choice.state.collectAsState().value.stay
-    Group("$name is the hub")
+    val activity = LocalActivity.current as? MainActivity ?: return
+    val state = activity.notifications
+    var continuing by rememberSaveable { mutableStateOf(false) }
+    val request =
+        rememberLauncherForActivityResult(RequestPermission()) {
+            activity.refreshNotifications()
+            if (!activity.notifications.allowed) continuing = false
+        }
+    fun ask() {
+        if (!state.allowed) {
+            if (activity.watch.flags == null) return
+            continuing = !state.exempt
+            if (state.granted || !state.rationale && activity.watch.flags?.asked == true)
+                SettingsPage.Notifications.open(activity.packageName, activity.launchSettings)
+            else {
+                activity.watch.requested()
+                request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else if (!state.exempt)
+            SettingsPage.Battery.open(activity.packageName, activity.launchSettings)
+    }
+    LaunchedEffect(continuing, state.allowed, stay) {
+        if (continuing && state.allowed && stay) {
+            continuing = false
+            ask()
+        }
+    }
+    val missing = !state.readyForHub
     SwitchRow(
         "Get notices on this phone",
         "hub-stay",
         stay,
-        "Keeps one quiet connection to $name. Android shows a small lasting notification for it.",
-    ) {
-        owner.choice.stay(it)
+        if (missing)
+            "Android needs permission to show notices and stay connected while this phone sleeps."
+        else "Android shows a quiet notification while connected.",
+    ) { on ->
+        owner.choice.stay(on)
+        continuing = false
+        if (on) ask()
     }
     if (!stay) return
+    if (missing) {
+        if (!state.allowed)
+            NavRow("Allow notifications", "hub-notifications", LineIcons.bell) { ask() }
+        else NavRow("Allow background use", "hub-background", LineIcons.bell) { ask() }
+        return
+    }
     if (machine == null)
         return HubProblem("This phone has no connection to $name any more.", "hub-standing")
-    if (showsMissing()) return
     val stopped = owner.stopped
     if (stopped != null) {
         HubProblem(stopped.why.words(name), "hub-standing")
@@ -384,43 +538,6 @@ private fun Used(owner: HubOwner, name: String, machine: Machine?, connect: (Mac
             },
             "hub-standing",
         )
-}
-
-/** Says what Android does not allow yet, with the way there. True when something is missing. */
-@Composable
-private fun showsMissing(): Boolean {
-    val activity = LocalActivity.current as? MainActivity ?: return false
-    val state = activity.notifications
-    if (!state.allowed) {
-        HubProblem("Notifications are off for Whaleshark.", "hub-standing")
-        Action(
-            "Allow notifications",
-            "hub-notifications",
-            Modifier.padding(horizontal = 20.dp),
-            look = Look.FILLED,
-        ) {
-            if (state.granted || !state.rationale && activity.watch.flags?.asked == true)
-                SettingsPage.Notifications.open(activity.packageName, activity.launchSettings)
-            else activity.watch.explain.value = true
-        }
-        return true
-    }
-    if (!state.exempt) {
-        HubProblem(
-            "Android cuts connections while the phone sleeps. Allow background use to get notices then.",
-            "hub-standing",
-        )
-        Action(
-            "Allow background use",
-            "hub-background",
-            Modifier.padding(horizontal = 20.dp),
-            look = Look.FILLED,
-        ) {
-            SettingsPage.Battery.open(activity.packageName, activity.launchSettings)
-        }
-        return true
-    }
-    return false
 }
 
 @Composable
@@ -468,7 +585,7 @@ private fun Computers(
     val now = clock(MINUTE)
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf<NamedComputer?>(null) }
-    val places = hubPlaces(hub, known, picture) { since(it, now) }
+    val places = hubPlaces(hub, known, picture, now)
     val connected = picture.states[hub] != null
     picture.states[hub]?.closed?.let { HubProblem(it, "hub-closed") }
     picture.states[hub]?.problem?.let { HubProblem(it) }
@@ -549,16 +666,8 @@ internal fun HubSide(
 private fun PlaceRow(place: HubPlace, retry: () -> Unit, remove: (() -> Unit)?) {
     val id = place.computer.computer
     Column(Modifier.testTag("hub-place-$id")) {
-        HubSide(place.computer.name, place.text) {
-            if (remove != null)
-                IconAction(
-                    LineIcons.x,
-                    "Remove ${place.computer.name} from the hub",
-                    "hub-remove-$id",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onClick = remove,
-                )
-        }
+        if (remove == null) HubSide(place.computer.name, place.text) {}
+        else NavRow(place.computer.name, "hub-remove-$id", detail = place.text, onClick = remove)
         if (place.old) UpdateHere({ it.serverId == id }, Modifier.padding(horizontal = 20.dp))
         place.problem?.let { problem ->
             HubProblem(problem.message, "hub-problem-$id")
@@ -625,20 +734,35 @@ private fun Left(names: List<String>) {
     )
 }
 
-/** Asks on the start page about a hub that another device chose. */
 @Composable
 internal fun HubLine(owner: HubOwner, open: () -> Unit) {
     val chosen by owner.choice.state.collectAsState()
-    val computer = chosen.computer ?: return
-    if (chosen.here || chosen.setAside) return
-    val listed by LocalSharers.current.settings.computers.entries.collectAsState()
-    SlimLine(
-        "${owner.nameOf(computer, listed) ?: ANOTHER} is chosen as the hub on another device.",
-        "Details",
-        "hub-question",
-        LineIcons.router,
-        dismiss = owner.choice::setAside,
-        dismissTag = "hub-question-dismiss",
-        onClick = open,
+    val picture by owner.computers.picture.collectAsState()
+    val shared = LocalSharers.current.settings
+    val sharing by shared.sharing.collectAsState()
+    val reported = picture.reportedHub()
+    val computer = chosen.computer ?: reported ?: return
+    if (
+        !(chosen.replacement || reported == computer) ||
+            chosen.here ||
+            chosen.setAside ||
+            chosen.dismissed == computer ||
+            owner.choice.earlier == computer
     )
+        return
+    val listed by shared.computers.entries.collectAsState()
+    val name = owner.nameOf(computer, listed) ?: ANOTHER
+    val scope = rememberCoroutineScope()
+    val permissions = (LocalActivity.current as? MainActivity)?.notifications
+    val from = chosen.source?.let { owner.nameOf(it, listed) ?: "another device" }
+    HubSide("$name is the hub", from?.let { "From $it · Off here" }) {
+        Chip("Use it", "hub-question") {
+            if (!sharing || !owner.hasConnection(computer) || chosen.reach.on) open()
+            else {
+                if (permissions?.readyForHub == false) owner.choice.stay(false)
+                scope.launch { owner.computers.choose(computer) }
+            }
+        }
+        Chip("Not now", "hub-question-dismiss") { owner.choice.setAside(computer) }
+    }
 }

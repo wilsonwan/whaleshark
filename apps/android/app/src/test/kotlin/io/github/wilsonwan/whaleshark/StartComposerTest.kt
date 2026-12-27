@@ -20,6 +20,23 @@ import org.robolectric.annotation.Config
 
 class StartComposerTest : ShellFixture() {
     @Test
+    @Config(qualifiers = "w800dp-h400dp")
+    fun addStaysOpenWhenTheUnfocusedBoxBecomesCompact() = runTest {
+        openList()
+        flush()
+        inBox("message").assertIsNotFocused()
+        inBox("attach").performClick()
+        tag("add-prompt").assertExists()
+        RuntimeEnvironment.setQualifiers("w400dp-h800dp")
+        compose.activityRule.scenario.recreate()
+        loaded("new-session")
+        tag("add-prompt").assertExists()
+        tap("close-sheet")
+        tag("new-session").assertIsNotFocused()
+        tag("add-prompt").assertDoesNotExist()
+    }
+
+    @Test
     fun olderComputerOffersOnlyItsFolders() = runTest {
         openList()
         tap("new-session")
@@ -857,6 +874,47 @@ class StartComposerTest : ShellFixture() {
         flush()
         awaitTag("download")
         return fake
+    }
+
+    @Test
+    fun backFromChoosingASpeechModelReturnsToTheOpenComposer() = runTest {
+        offerModel()
+        tap("choose-speech-model")
+        flush()
+        tag("dictation-settings").assertIsDisplayed()
+        systemBack()
+        flush()
+        tag("start-composer").assertIsDisplayed()
+        tag("download").assertDoesNotExist()
+    }
+
+    @Test
+    fun connectingTheChosenSpeechComputerKeepsTheOpenComposer() = runTest {
+        val fake = openList()
+        fake.drop()
+        fake.features = listOf("dictation")
+        fake.connect()
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        app.voice.chooseModel()
+        app.voice.chooseComputer(false, "away")
+        shell.machines.value!!.single().sessions!!.apply {
+            microphone = TestMicrophone()
+            dictationMachine = { null }
+            missingSpeech = { cloud, name -> SpeechProblem("away", name, cloud, false) }
+        }
+        tap("new-session")
+        flush()
+        loaded("dictate")
+        tap("dictate")
+        flush()
+        awaitTag("dictation-computer-connect")
+        tap("dictation-computer-connect")
+        flush()
+        tag("connections").assertIsDisplayed()
+        systemBack()
+        systemBack()
+        flush()
+        tag("start-composer").assertIsDisplayed()
     }
 
     @Test

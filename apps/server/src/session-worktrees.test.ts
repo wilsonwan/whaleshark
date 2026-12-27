@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { errorCode, type WorktreeBase } from "@whaleshark/protocol";
-import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import {
   commitAll,
   git,
@@ -27,6 +27,9 @@ import {
   uncheckedRemovalMessage,
   worktreeStartsBusyMessage,
 } from "./session-worktrees.ts";
+import { PatientDatabase, roomFrom } from "./full-disk.ts";
+import { SessionStore } from "./session-store.ts";
+import { migrations } from "./migrations.ts";
 import { piAdapter } from "./pi.ts";
 import { defaultSettings } from "./settings.ts";
 import { memoryDatabase } from "./test-connection.ts";
@@ -321,6 +324,18 @@ describe("starting a session in a new worktree", () => {
     expectNothingLeft(scene, ["main"]);
   });
 
+  test("a full disk after checkout prevents publishing the session", async () => {
+    const db = new PatientDatabase(":memory:");
+    onTestFinished(() => db.close());
+    for (const migration of migrations) migration.run(db);
+    const scene = await open({ db });
+    const marker = join(root, "checked-out");
+    hook("post-checkout", `touch '${marker}'`);
+    db.watchDisk({ free: () => (existsSync(marker) ? 0 : roomFrom), log: vi.fn(), fail: vi.fn() });
+    await expect(scene.start()).rejects.toMatchObject({ code: errorCode.storageFull });
+    expect(rows(scene, "sessions")).toEqual([]);
+  });
+
   test("a session that cannot be inserted rolls back the worktree, and the error escalates", async () => {
     const scene = await open();
     scene.db.exec(
@@ -588,6 +603,107 @@ describe("the working folder of a session in a worktree", () => {
 });
 
 describe("worktrees at start-up", () => {
+  test.each([true, false])(
+    "startup preserves files inside an uninitialized submodule (interrupted: %s)",
+    async (interrupted) => {
+      const first = await open();
+      git(env, repo, "update-index", "--add", "--cacheinfo", `160000,${head(repo)},vendor`);
+      git(env, repo, "commit", "-m", "vendor");
+      const folder = join(root, "made");
+      makeCreating(
+        first,
+        { folder, branch: "topic", commit: head(repo) },
+        interrupted ? "before the mark" : "after the mark",
+      );
+      if (interrupted) interruptCheckout();
+      write(folder, "vendor/new.txt", "personal");
+      const next = await open({ db: first.db });
+      await next.recovered;
+      expect(readFileSync(join(folder, "vendor/new.txt"), "utf8")).toBe("personal");
+      rmSync(join(folder, "vendor/new.txt"));
+      const retried = await open({ db: first.db });
+      await retried.recovered;
+      expectNothingLeft(retried, ["main"]);
+    },
+  );
+
+  function interruptCheckout() {
+    const admin = join(repo, ".git", "worktrees", "made");
+    rmSync(join(admin, "index"));
+    writeFileSync(join(admin, "index.lock"), "");
+  }
+
+  test("startup recovers a rename saved by an older server", async () => {
+    const first = await open();
+    const folder = join(root, "whaleshark-original");
+    const id = makeCreating(first, { folder, branch: "whaleshark/original", commit: head(repo) });
+    first.db.prepare("UPDATE worktrees SET branch=? WHERE id=?").run("suggested", id);
+    const next = await open({ db: first.db });
+    await next.recovered;
+    expectNothingLeft(next, ["main"]);
+  });
+
+  test.each(["before", "after"])(
+    "startup rolls back a worktree %s Git renames its branch",
+    async (when) => {
+      const first = await open();
+      const folder = join(root, "made");
+      const id = makeCreating(first, { folder, branch: "original", commit: head(repo) });
+      write(folder, ".env", readFileSync(join(repo, ".env"), "utf8"));
+      new SessionStore(first.db).setWorktreeBranch(id, "suggested");
+      if (when === "after") {
+        git(env, repo, "branch", "-m", "original", "suggested");
+        write(folder, "personal", "edited");
+        commitAll(env, folder, "later work");
+        const moved = await open({ db: first.db });
+        await moved.recovered;
+        expect(readFileSync(join(folder, "personal"), "utf8")).toBe("edited");
+        git(env, folder, "reset", "--hard", head(repo));
+      }
+      const other = when === "after" ? "original" : "suggested";
+      git(env, repo, "branch", other);
+      const next = await open({ db: first.db });
+      await next.recovered;
+      expectNothingLeft(next, ["main", other]);
+    },
+  );
+
+  test.each([null, "a.txt", "new.txt", ".env"])(
+    "startup checks an interrupted initial checkout for personal files (%s)",
+    async (file) => {
+      const first = await open();
+      const folder = join(root, "made");
+      makeCreating(first, { folder, branch: "topic", commit: head(repo) }, "before the mark");
+      interruptCheckout();
+      rmSync(join(folder, ".gitignore"));
+      if (file) write(folder, file, "personal");
+      const next = await open({ db: first.db });
+      await next.recovered;
+      if (file) {
+        expect(readFileSync(join(folder, file), "utf8")).toBe("personal");
+        expect(rows(next, "worktrees")).toHaveLength(1);
+        rmSync(join(folder, file));
+        const retried = await open({ db: first.db });
+        await retried.recovered;
+        expectNothingLeft(retried, ["main"]);
+      } else expectNothingLeft(next, ["main"]);
+    },
+  );
+
+  test.each(["a.txt", "new.txt", ".env"])(
+    "startup preserves changes to %s in an unfinished worktree",
+    async (file) => {
+      const first = await open();
+      const folder = join(root, "made");
+      makeCreating(first, { folder, branch: "topic", commit: head(repo) });
+      write(folder, file, "personal");
+      const scene = await open({ db: first.db });
+      await scene.recovered;
+      expect(readFileSync(join(folder, file), "utf8")).toBe("personal");
+      expect(rows(scene, "worktrees")).toHaveLength(1);
+    },
+  );
+
   test("a start cut off after its record was written is rolled back at the next start-up", async () => {
     const first = await open();
     const base = head(repo);

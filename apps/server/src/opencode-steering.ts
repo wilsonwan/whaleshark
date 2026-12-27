@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { maxSessionQueue } from "@whaleshark/protocol";
+import { maxSessionQueue, startsWithCommand } from "@whaleshark/protocol";
 import type { AdapterAttachment, AdapterOpenOptions } from "./adapter.ts";
 import { fields, OpenCodeError, type OpenCodeHttp } from "./opencode-http.ts";
 import { openCodeInput } from "./opencode-input.ts";
@@ -115,13 +115,13 @@ export class OpenCodeSteering {
           return;
         }
         if (this.#closed) return;
-        if (text.startsWith("/")) {
+        if (startsWithCommand(text)) {
           let refresh;
           while ((refresh = this.#refresh())) await refresh;
-          if (this.#closed || this.#command(text)) {
-            this.#waiting--;
-            return;
-          }
+        }
+        if (this.#closed || this.#command(text)) {
+          this.#waiting--;
+          return;
         }
         this.#waiting--;
         const entry = { key, delivered: false, accepted: false };

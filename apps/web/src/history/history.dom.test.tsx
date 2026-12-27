@@ -46,7 +46,8 @@ describe("back and forward", () => {
   test("Escape clears the word filter before leaving settings", async () => {
     const { user } = start();
     await user.keyboard("{Control>},{/Control}");
-    await user.click(await screen.findByRole("button", { name: "Word list" }));
+    await user.click(await screen.findByRole("button", { name: "Dictation and voice" }));
+    await user.click(within(main()).getByRole("button", { name: /^Word list/ }));
     const words = await screen.findByPlaceholderText("Search 12 words");
     await user.type(words, "partly{Escape}");
     expect(screen.getByRole("searchbox", { name: "Search words" })).toHaveProperty("value", "");
@@ -78,7 +79,8 @@ describe("back and forward", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(sessionStorage.getItem(openPlaceKey)).toBe(stored);
     const pages = within(main()).getByRole("navigation", { name: "Settings pages" });
-    await user.click(within(pages).getByRole("button", { name: "Word list" }));
+    await user.click(within(pages).getByRole("button", { name: "Dictation and voice" }));
+    await user.click(within(main()).getByRole("button", { name: /^Word list/ }));
     const words = await screen.findByPlaceholderText("Search 12 words");
     await user.type(words, "partly");
     const scroller = main().querySelector(".overflow-y-auto.flex-1")!;
@@ -100,6 +102,8 @@ describe("back and forward", () => {
       "partly",
     );
     expect(main().querySelector(".overflow-y-auto.flex-1")?.scrollTop).toBe(123);
+    await user.click(within(main()).getByRole("button", { name: "Back to Dictation and voice" }));
+    expect(within(main()).getByRole("group", { name: "Dictation and voice" })).toBeTruthy();
   });
 
   test("opening views adds them, the buttons move through them without adding, and opening a view after going back drops the views ahead", async () => {

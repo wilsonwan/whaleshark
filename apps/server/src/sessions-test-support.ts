@@ -35,6 +35,7 @@ export const tick = () => new Promise((resolve) => setImmediate(resolve));
 export function setup(
   options: {
     db?: DatabaseSync;
+    agent?: string;
     clock?: TestClock;
     limit?: number;
     maxQueued?: number;
@@ -70,7 +71,7 @@ export function setup(
   const failed: unknown[] = [];
   const environmentReads = { count: 0 };
   const defaults = { mode: options.defaultMode ?? ("full-access" as PermissionMode) };
-  const test = testAdapter("test", options.offered, options.capabilities);
+  const test = testAdapter(options.agent, options.offered, options.capabilities);
   const modes = new AgentModes([test.adapter], (line) => logs.push(line));
   const projects = new Projects({
     db,
@@ -132,7 +133,7 @@ export function setup(
   const items = (id: string): KnownItem[] => sessions.fetch({ session: id }).items as KnownItem[];
   const state = (id: string): SessionState | undefined => directory.get("session", id)?.data.state;
   const running = async (text = "go") => {
-    const { id } = sessions.start({ project: projectId, agent: "test" }).session;
+    const { id } = sessions.start({ project: projectId, agent: test.adapter.id }).session;
     sessions.send({ session: id, text });
     await tick();
     return id;

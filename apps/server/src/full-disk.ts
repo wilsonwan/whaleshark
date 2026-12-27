@@ -47,20 +47,41 @@ export class PatientDatabase extends MeasuredDatabase {
   #disk: DiskWatch | undefined;
   #timer: NodeJS.Timeout | undefined;
   #waiting = false;
+  readonly #spaceChanges = new Set<() => void>();
   #nested = false;
   #stops?: PendingStops;
+  #receipts?: PendingStops;
 
-  recoverStops(limit: number, recover: (ids: Set<string>) => void): void {
+  recoverStops(
+    limit: number,
+    recover: (ids: Set<string>, receipts: Set<string>) => void,
+    queueLimit = 0,
+  ): void {
     const path = this.location();
-    if (!this.#disk || !path) return recover(new Set());
+    if (!this.#disk || !path) return recover(new Set(), new Set());
     const stops = new PendingStops(join(dirname(path), "pending-stops"), this.#disk.log);
-    recover(stops.load(limit));
+    const receipts = new PendingStops(join(dirname(path), "pending-receipts"), this.#disk.log);
+    recover(stops.load(limit), receipts.load(queueLimit * 3));
     this.#stops = stops;
-    if (!this.#waiting) stops.clear();
+    this.#receipts = receipts;
+    if (!this.#waiting) {
+      stops.clear();
+      receipts.clear();
+    }
+  }
+
+  saveReceipt(session: string, entry: string) {
+    if (this.#waiting && this.#receipts && !this.#receipts.save([session + ":" + entry]))
+      throw storageFull();
   }
 
   saveStops(ids: string[]): boolean {
     return !this.#waiting || (this.#stops?.save(ids) ?? false);
+  }
+
+  onSpaceChange(changed: () => void) {
+    this.#spaceChanges.add(changed);
+    return () => this.#spaceChanges.delete(changed);
   }
 
   watchDisk(disk: DiskWatch): void {
@@ -133,11 +154,13 @@ export class PatientDatabase extends MeasuredDatabase {
     this.#waiting = true;
     this.#timer = setInterval(() => this.#look(), lookIntervalMs).unref();
     this.#disk?.log("The disk is full, so the server keeps what it would write in memory");
+    for (const changed of this.#spaceChanges) changed();
   }
 
   #commitWaiting(): void {
     super.exec("COMMIT");
     this.#stops?.clear();
+    this.#receipts?.clear();
   }
 
   #writeWaiting(): void {
@@ -151,12 +174,19 @@ export class PatientDatabase extends MeasuredDatabase {
     }
     super.exec("PRAGMA cache_spill = ON");
     this.#disk?.log("The disk has room again, and what waited is written");
+    for (const changed of this.#spaceChanges) changed();
   }
 }
 
 /** The methods that bring something new, which a full disk could lose. */
 const bringing = [
   "agents.setSecret",
+  "missions.create",
+  "missions.update",
+  "missions.archive",
+  "missions.answer",
+  "missions.keepDecision",
+  "missions.writeFile",
   "pages.restore",
   "projects.add",
   "projects.clone",
@@ -173,6 +203,9 @@ const bringing = [
   "schedules.update",
   "sessions.compact",
   "sessions.editQueued",
+  "sessions.moveQueued",
+  "sessions.restoreQueued",
+  "sessions.unqueue",
   "sessions.moveToWorktree",
   "sessions.startMove",
   "sessions.expectMove",
@@ -180,6 +213,7 @@ const bringing = [
   "sessions.suggestName",
   "sessions.rename",
   "sessions.send",
+  "sessions.sendQueued",
   "sessions.start",
   "sessions.switchAgent",
   "settings.update",

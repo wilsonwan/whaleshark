@@ -3288,7 +3288,14 @@ const sessionsMarkRead = {
   result: [{}],
 };
 
-const sessionsDelete = { params: [{ session: otherSessionId }], result: [{}] };
+const privateFiles = {
+  params: [{ session: otherSessionId }],
+  result: [{ folder: { path: "/data/without-folder/work", bytes: 125, shared: false } }],
+};
+const sessionsDelete = {
+  params: [{ session: otherSessionId }, { session: otherSessionId, deleteFiles: true as const }],
+  result: [{}, { keptPath: "/data/without-folder/work" }],
+};
 const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
 
 const archivedSession = (seq: number, id: string, title: string, at: number) =>
@@ -5775,7 +5782,11 @@ const terminalRefusals = [
 ];
 
 const attachmentRefusals = [
-  refusal(850, "too_many_uploads", "This connection already has 4 uploads open, its most"),
+  refusal(
+    850,
+    "too_many_uploads",
+    "This connection is at its limit of 4 uploads. Wait for one to finish, then try again.",
+  ),
   refusal(851, "too_many_uploads", "The server already has 16 uploads open, its most"),
   refusal(
     852,
@@ -6003,6 +6014,7 @@ const portExamples = {
 const shownDevices = [
   {
     id: "emulator-5554",
+    offId: "avd:Pixel_9",
     name: "Pixel 9",
     kind: "emulator",
     platform: "android",
@@ -6162,6 +6174,13 @@ const deviceExamples = {
     ],
     result: [{}],
   },
+  "devices.control": {
+    params: [
+      { transfer: 1, action: "take" },
+      { transfer: 1, action: "copy" },
+    ],
+    result: [{}, { text: "Hello" }],
+  },
   "devices.giveBack": { params: [{ device: "emulator-5554" }], result: [{}] },
   "devices.start": {
     params: [{ device: "avd:Pixel_9" }, { device: "avd:Tall_phone" }],
@@ -6176,7 +6195,14 @@ const deviceExamples = {
     result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
   },
   "devices.change": {
-    params: [{ device: "avd:Whaleshark_1a2b3c4d", settings: { size: "small", version: "17" } }],
+    params: [
+      { device: "avd:Whaleshark_1a2b3c4d", settings: { size: "small", version: "17" } },
+      {
+        device: "avd:Whaleshark_1a2b3c4d",
+        settings: { size: "phone", version: "17", memory: 4 },
+        expected: { size: "phone", version: "17" },
+      },
+    ],
     result: [{ device: "avd:Whaleshark_1a2b3c4d" }],
   },
   "devices.delete": { params: [{ device: "avd:Whaleshark_1a2b3c4d" }], result: [{}] },
@@ -7229,6 +7255,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.delete", 1035, sessionsDelete.params),
+    ...requests("sessions.privateFiles", 1038, privateFiles.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -7452,6 +7479,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
     ...replies(1035, sessionsDelete.result),
+    ...replies(1038, privateFiles.result),
     ...replies(1050, sessionsMarkUnread.result),
     ...replies(1060, sessionsArchived.result),
     ...Object.values(moveExamples).flatMap((examples, index) =>
@@ -8640,6 +8668,7 @@ export const methodExamples: Record<
   "sessions.snooze": sessionsSnooze,
   "sessions.goOn": sessionsGoOn,
   "sessions.delete": sessionsDelete,
+  "sessions.privateFiles": privateFiles,
   "sessions.archive": sessionsArchive,
   "sessions.markRead": sessionsMarkRead,
   "sessions.markUnread": sessionsMarkUnread,

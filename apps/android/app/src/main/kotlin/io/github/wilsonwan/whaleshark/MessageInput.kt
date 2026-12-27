@@ -29,6 +29,17 @@ internal class MessageInput(
     val draft
         get() = machine.drafts[key]
 
+    var showAdd by mutableStateOf(false)
+    var showKept by mutableStateOf(false)
+    var showPrompts by mutableStateOf(false)
+
+    fun leave() {
+        focus(false)
+        showAdd = false
+        showKept = false
+        showPrompts = false
+    }
+
     val offersLater
         get() = editable() && machine.drafts.offersLater(key)
 
@@ -91,19 +102,22 @@ internal class MessageInput(
         return AttachmentTarget(this, connection, location, agent, draft, revision)
     }
 
+    fun photoDestination(target: AttachmentTarget) =
+        listOf(key.machine, key.session, key.request, target.location.epoch, project())
+
     fun current(shown: AttachmentTarget) =
         machine.connection === shown.connection && shown == attachmentTarget()
 
-    fun attach(shown: AttachmentTarget, files: List<PickedFile>, errors: List<String>) {
+    fun attach(shown: AttachmentTarget, files: List<PickedFile>, errors: List<String>): Boolean {
         if (!current(shown)) {
             files.forEach { it.release() }
-            return
+            return false
         }
         invalidatePicker()
         if (machine.closing()) {
             files.forEach { it.release() }
             attachmentErrors = listOf(CLOSING)
-            return
+            return false
         }
         val accepted = draft.chips.toMutableList()
         val messages = errors.toMutableList()
@@ -137,6 +151,7 @@ internal class MessageInput(
             }
         }
         attachmentErrors = messages
+        return added.any { it in draft.chips }
     }
 
     fun retry(shown: AttachmentTarget, chip: UploadChip) {
@@ -301,7 +316,7 @@ internal class MessageInput(
     fun edit(text: String, puttingBack: Boolean = false, replaced: TextRange? = null) {
         if (!editable()) return
         invalidatePicker()
-        val next = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack)
+        val next = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced)
         machine.drafts.replace(key, next, replaced?.takeIf { next.text == text })
     }
 

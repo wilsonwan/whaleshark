@@ -24,6 +24,16 @@ class ProbeTest {
     private fun parse(text: String) = parseProbe(text, "box", boundaryRelease)
 
     @Test
+    fun onlyASelectedVersionCanBeIncomplete() {
+        assertFalse(checkNotNull(parse(FACTS)).incomplete)
+        val broken = FACTS + "incomplete=yes\n"
+        assertTrue(checkNotNull(parse(broken)).incomplete)
+        assertNull(parse(broken.replace("1.2.3", "none")))
+        assertNull(parse(broken + "incomplete=yes\n"))
+        assertNull(parse(FACTS + "incomplete=no\n"))
+    }
+
+    @Test
     fun versionsAgreeWithProtocol() {
         for (line in resource("versions.txt").decodeToString().lines()) {
             val (a, b, expected) = line.split(" ")

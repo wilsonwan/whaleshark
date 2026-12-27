@@ -65,7 +65,10 @@ class SecretFieldTest {
         field.text.append(" ")
         assertTrue(field.valid)
         field.text.append("\u0000")
-        assertEquals("The secret cannot hold a NUL character", field.feedback)
+        assertEquals(
+            "The secret contains a hidden null character. Clear the field and type the secret again.",
+            field.feedback,
+        )
         assertFalse(field.valid)
         field.erase()
         field.paste("é".repeat(4096))

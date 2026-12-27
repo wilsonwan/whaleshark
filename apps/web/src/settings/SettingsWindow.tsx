@@ -12,12 +12,13 @@ import { revealSetting, settingControl } from "./reveal";
 import {
   closeSettings,
   overlayOpen,
-  openSettings,
+  backToSettings,
   showSettingsPage,
   useOverlays,
   type SettingsPage,
-} from "../shell/overlays";
+} from "../shell";
 import { leaveAgent, useAgentsPlace } from "../agents";
+import { layerVisible } from "../ui/dialog-open";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Mark, Marked } from "../ui/Mark";
@@ -25,7 +26,7 @@ import { useWaitingUpdate } from "../update";
 import { HelpDialogs } from "../help/HelpMenu";
 import { addProjectButtonMark } from "./ProjectsPage";
 import { LeftOut, MachineScope } from "./MachineCaption";
-import { categoriesOn, innerPages, pagesOn } from "./pages";
+import { categoriesOn, innerPages, pagesOn, speechPages } from "./pages";
 
 /** The least width that shows the list beside the page, in pixels. Below it the page picker folds up. */
 const listBesideFrom = 760;
@@ -44,12 +45,13 @@ export function SettingsWindow({ inUse }: { inUse: string }) {
 }
 
 function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string }) {
-  const { setting, focusAddProject } = useOverlays();
+  const { setting, focusAddProject, settingsParents } = useOverlays();
   const source = useSource();
   const hub = useHubNow();
   const inner = innerPages.find((entry) => entry.id === shown);
   const pages = pagesOn(useDesktop().platform);
   const page = inner ?? pages.find((entry) => entry.id === shown) ?? pages[0]!;
+  const parent = inner?.parent ?? pages.find((item) => item.id === settingsParents?.at(-1));
   const root = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -92,10 +94,7 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
           ...document.querySelectorAll<HTMLElement>(
             '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-request-card]',
           ),
-        ].some(
-          (layer) =>
-            layer.style.display !== "none" && !layer.closest("[data-closed],[hidden],[inert]"),
-        )
+        ].some(layerVisible)
       )
         return;
       event.preventDefault();
@@ -130,7 +129,13 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
     >
       {(beside || choosing) && (
         <SettingsSidebar
-          page={inner?.parent.id ?? page.id}
+          page={
+            settingsParents?.[0] ??
+            parent?.id ??
+            (!query.trim() && speechPages.some((child) => child.id === page.id)
+              ? "speech"
+              : page.id)
+          }
           compact={!beside}
           query={query}
           setQuery={setQuery}
@@ -141,12 +146,12 @@ function SettingsPageView({ shown, inUse }: { shown: SettingsPage; inUse: string
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="mx-auto flex h-14 w-full shrink-0 items-center gap-1.5 px-3 sm:px-5.5 min-[1920px]:max-w-[calc(920px+11*var(--spacing))]">
           <div className={cx(pageColumn, "flex min-w-0 items-center gap-1.5")}>
-            {inner && (
+            {parent && (
               <IconButton
                 autoFocus
-                label={`Back to ${inner.parent.title}`}
+                label={`Back to ${parent.title}`}
                 icon={<ArrowLeft aria-hidden />}
-                onClick={() => openSettings(inner.parent.id, inner.title)}
+                onClick={() => backToSettings(parent.id, page.title)}
               />
             )}
             <h2 aria-label={page.title} className="min-w-0 truncate text-heading">
@@ -258,6 +263,7 @@ function SettingsSidebar({
     .map((category) => ({
       ...category,
       pages: category.pages.filter((entry) => {
+        if (!query.trim() && speechPages.some((child) => child.id === entry.id)) return false;
         const text = [category.title, entry.title, entry.terms].join(" ").toLowerCase();
         return (
           terms.every((term) => text.includes(term)) || items.some((item) => item.page === entry.id)

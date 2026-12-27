@@ -4,12 +4,15 @@ import {
   deliverySchema,
   maxWebhookDeliveries,
   webhookDays,
+  webhookPort,
   webhookMethods,
   webhookSchema,
   type ParsedParams,
   type Webhook,
   type WebhookDelivery,
 } from "@whaleshark/protocol";
+
+import type { OutsideChoice } from "../guests/way/store.ts";
 
 export type Switch = ParsedParams<"webhooks.set">;
 export type Receipt = Pick<
@@ -41,6 +44,7 @@ export class Store {
     this.#db = db;
     db.exec(`
       CREATE TABLE IF NOT EXISTS webhook_switch (singleton INTEGER PRIMARY KEY CHECK(singleton=1), setting TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS webhook_sign_in (singleton INTEGER PRIMARY KEY CHECK(singleton=1)) STRICT;
       CREATE TABLE IF NOT EXISTS webhooks (
         id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         definition TEXT NOT NULL, wrong INTEGER NOT NULL DEFAULT 0
@@ -70,6 +74,22 @@ export class Store {
         "DELETE FROM webhooks WHERE project IN (SELECT id FROM projects WHERE removed_at IS NOT NULL)",
       )
       .run();
+  }
+  deferSignIn(defer: boolean) {
+    this.#db.exec(
+      defer ? "INSERT OR IGNORE INTO webhook_sign_in VALUES(1)" : "DELETE FROM webhook_sign_in",
+    );
+  }
+  signInPending() {
+    return !!this.#db.prepare("SELECT 1 FROM webhook_sign_in").get();
+  }
+  get choice(): OutsideChoice {
+    const { to, name } = this.setting();
+    return { to, name: name ?? null, port: webhookPort, isLeaving: false };
+  }
+  change(values: Partial<OutsideChoice>) {
+    const { to, name } = { ...this.choice, ...values };
+    this.set({ on: true, to, ...(to !== "here" && name && { name }) });
   }
   setting(): Switch {
     const row = this.#db.prepare("SELECT setting FROM webhook_switch").get();

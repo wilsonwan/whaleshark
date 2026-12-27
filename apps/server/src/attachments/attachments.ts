@@ -313,7 +313,7 @@ export class Attachments implements SessionAttachments {
     if ((this.#perConnection.get(transfers) ?? 0) >= limits.connectionUploads) {
       throw new MethodError(
         errorCode.tooManyUploads,
-        `This connection already has ${limits.connectionUploads} uploads open, its most`,
+        `This connection is at its limit of ${limits.connectionUploads} uploads. Wait for one to finish, then try again.`,
       );
     }
     this.#checkSlot();

@@ -19,7 +19,7 @@ internal data class IdleReading(
     val revision: Long,
     val foreground: AppVisibility?,
     val interrupt: Set<String>,
-    val hurried: Boolean = false,
+    val stopOtherWork: Boolean = false,
 )
 
 internal class IdleChecks(private val machine: MachineConnection) {
@@ -84,7 +84,7 @@ internal class IdleChecks(private val machine: MachineConnection) {
     suspend fun await(
         target: VerifiedTarget,
         wake: MutableStateFlow<IdleReading?>,
-        serverIdle: suspend () -> Boolean = machine::serverIdle,
+        serverIdle: suspend () -> Boolean = { machine.serverIdle() },
     ): IdleReading? {
         val signals =
             combine(
@@ -112,7 +112,7 @@ internal class IdleChecks(private val machine: MachineConnection) {
             }
             if (changedTarget()) return null
             wake.value?.let { requested ->
-                if (current(requested)) return requested.copy(hurried = true)
+                if (current(requested)) return requested
                 wake.compareAndSet(requested, null)
             }
             if (needsBaseline()) {

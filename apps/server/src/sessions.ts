@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
-import { linkOf, newsOf } from "./missions/link.ts";
+import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -129,6 +129,7 @@ import {
 } from "./requests.ts";
 import {
   folderOwner,
+  inDurableTransaction,
   inTransaction,
   SessionStore,
   type ArchivedRow,
@@ -400,6 +401,7 @@ export interface SessionsOptions {
   shared?: (id: string) => { links: number; watching: number } | undefined;
   away?: AwayWork;
   workerCeiling?: (id: string) => PermissionMode | undefined;
+  checkWorkerStart?: (id: string) => void;
   /** The mission of a session, or of the parent it is a subagent of. */
   mission?: (id: string, parent: string | null | undefined) => Session["data"]["mission"];
   beforePullChange?: (session: string) => (() => void) | undefined;
@@ -471,6 +473,7 @@ export class Sessions implements ToolSessions {
   readonly #points: PointStore;
   readonly #cutOff: CutOffStore;
   #goOnTimer: unknown;
+  #waitingDrains = new Map<Live, unknown>();
   /** The holds that show the sessions as working until they go on after a restart. */
   #goOnHolds = new Map<string, Live["hold"]>();
   readonly usage: UsageHistory;
@@ -831,13 +834,17 @@ export class Sessions implements ToolSessions {
    */
   recover(): void {
     const { db } = this.#options;
-    if (db instanceof PatientDatabase) db.recoverStops(maxSessions, (ids) => this.#recover(ids));
-    else this.#recover(new Set());
+    if (db instanceof PatientDatabase)
+      db.recoverStops(maxSessions, (ids, receipts) => this.#recover(ids, receipts), maxQueued);
+    else this.#recover(new Set(), new Set());
   }
 
-  #recover(stops: Set<string>): void {
+  #recover(stops: Set<string>, receipts: Set<string>): void {
     this.#cutOff.load();
-    for (const id of stops) this.#cutOff.recoverStop(id);
+    for (const id of stops) {
+      this.#cutOff.recoverStop(id);
+      this.#store.clearDelay(id);
+    }
     for (const { id: sessionId } of this.#store.interrupted()) {
       const record = this.#store.session(sessionId)!;
       const now = this.#clock.now();
@@ -896,6 +903,12 @@ export class Sessions implements ToolSessions {
           else {
             const text = `Subagent "${title}" (${record.id}) was interrupted. Use subagent_read to read its result.`;
             this.#recoverNotice(parent, text, now);
+          }
+        }
+        if (receipts.size) {
+          for (const entry of this.#store.queue(record.id)) {
+            if (receipts.has(record.id + ":" + entry.id))
+              this.#store.holdEntry(record.id, entry.id);
           }
         }
         returned = this.#store.steersToFront(record.id);
@@ -1064,7 +1077,7 @@ export class Sessions implements ToolSessions {
       pullRequest: null,
       worktree: worktree === undefined ? null : { ...worktree, state: "ready" },
     };
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
       if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
@@ -1557,6 +1570,7 @@ export class Sessions implements ToolSessions {
    */
   send(
     params: ParsedParams<"sessions.send"> & {
+      [missionAnswer]?: () => void;
       [jobDelivery]?: JobDelivery;
       [watchDelivery]?: WatchDelivery;
       [cutting]?: () => Cut;
@@ -1665,6 +1679,7 @@ export class Sessions implements ToolSessions {
       archivedAt: null,
     };
     if (live.turn === undefined && !waiting) {
+      this.#options.checkWorkerStart?.(params.session);
       this.#options.attachments.requireFiles(attachments);
       const automatic =
         (live.record.state === "idle" || cut?.start === true) && !live.record.titleByUser;
@@ -1683,6 +1698,7 @@ export class Sessions implements ToolSessions {
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
+          ...(params[missionAnswer] && { accepted: params[missionAnswer] }),
           ...(told && { automatic: "mission", ...told }),
         },
         {
@@ -1729,13 +1745,14 @@ export class Sessions implements ToolSessions {
       job: job?.id,
       watch: watch?.number,
     };
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
       if (params.quotes?.length)
         this.#store.saveQueueLinks(live.record.id, entry.id, params.quotes);
       this.#store.finishReport(source?.push?.id);
+      params[missionAnswer]?.();
       schedule?.accepted();
       job?.accepted();
       watch?.accepted(entry.id);
@@ -1816,9 +1833,9 @@ export class Sessions implements ToolSessions {
       entry: { ...entry, text: this.#text(live, entry) },
       attachments: ids(this.#entryAttachments(live, entry)),
     };
-    const { quotes, reused } = inTransaction(this.#options.db, () =>
-      this.#removeQueuedEntry(live, entry, now),
-    );
+    const { quotes, reused } = inDurableTransaction(this.#options.db, () => {
+      return this.#removeQueuedEntry(live, entry, now);
+    });
     const removals = this.#removed.get(params.session) ?? new RemovedEntries(this.#clock);
     removals.add({ ...removed, quotes, reused }, live.queue, now);
     this.#removed.set(params.session, removals);
@@ -1836,11 +1853,11 @@ export class Sessions implements ToolSessions {
       throw new MethodError(errorCode.notAllowed, "You may change only messages you queued");
     this.#refuseHanded(entry, "changed");
     const revision = entry.revision ?? 0;
-    this.#checkRevision(entry, params.revision ?? 0);
+    this.#checkRevision(entry, params.revision);
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
     const now = this.#clock.now();
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       const reused = attachments.returnEntry(live.record.id, entry.id, now);
       const kept = attachments.check(
         params.attachments ?? [],
@@ -1867,7 +1884,9 @@ export class Sessions implements ToolSessions {
     if (params.before === entry.id) return {};
     const after = params.before === null ? [] : [this.#queued(live, params.before).id];
     const order = live.queue.map(({ id }) => id);
-    this.#store.orderEntries(live.record.id, placedBefore(order, entry.id, after));
+    inDurableTransaction(this.#options.db, () => {
+      this.#store.orderEntries(live.record.id, placedBefore(order, entry.id, after));
+    });
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`Moved the queued message ${entry.id} in session ${live.record.id}`);
@@ -1888,7 +1907,7 @@ export class Sessions implements ToolSessions {
     const { entry } = removed;
     const adapter = this.adapter(live.record.agent);
     const { attachments } = this.#options;
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       const kept = attachments.check(
         removed.attachments,
         adapter.id,
@@ -1958,7 +1977,7 @@ export class Sessions implements ToolSessions {
         `The agent ${quote(live.record.agent, 64)} cannot take a message during a turn`,
       );
     const cancelled = live.record.continueAt !== null;
-    inTransaction(this.#options.db, () => {
+    inDurableTransaction(this.#options.db, () => {
       this.#store.steerEntry(live.record.id, entry.id);
       this.#store.updateSession({ ...live.record, ...written });
     });
@@ -1985,8 +2004,8 @@ export class Sessions implements ToolSessions {
     return entry;
   }
 
-  #checkRevision(entry: QueuedEntry, expected: number | undefined) {
-    if (expected !== undefined && expected !== (entry.revision ?? 0))
+  #checkRevision(entry: QueuedEntry, expected = 0) {
+    if (expected !== (entry.revision ?? 0))
       throw new MethodError(errorCode.conflict, "This queued message has changed.");
   }
 
@@ -2086,6 +2105,8 @@ export class Sessions implements ToolSessions {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const { until } = params;
+    if (params.expected !== undefined && params.expected !== live.record.snoozedUntil)
+      throw new MethodError(errorCode.sessionBusy, "The snooze has changed.");
     if (until === null) {
       if (live.record.snoozedUntil !== null) this.#change(live, { snoozedUntil: null });
       return {};
@@ -2207,8 +2228,7 @@ export class Sessions implements ToolSessions {
         if (live.record.archivedAt !== null) this.#put(live);
       }
       root.record.seq = root.timeline.seq;
-      const { name, computer, session } = moved;
-      this.#computerMoves.set(params.session, { name, computer, session, step: "done" });
+      this.#computerMoves.delete(params.session);
     } else publish = inTransaction(this.#options.db, save);
     publish?.();
     if (!archived) this.#computerMoves.delete(params.session);
@@ -2382,7 +2402,10 @@ export class Sessions implements ToolSessions {
       const record = this.#find(session)?.record ?? this.#store.session(session);
       const saved = record && this.#options.projects.get(record.project)?.choices?.commands;
       if (!saved?.some((c) => c.name === command.name && c.line === command.line))
-        throw new MethodError(errorCode.notFound, "This command has changed or was removed.");
+        throw new MethodError(
+          errorCode.notFound,
+          "This command changed or was removed, so it didn’t run. Check the folder’s saved commands and choose one again.",
+        );
     }
     if ((job || command) && this.isArchived(session))
       throw new MethodError(errorCode.sessionArchived, "The session is archived");
@@ -2538,7 +2561,8 @@ export class Sessions implements ToolSessions {
         this.#cutOff.clearInstead(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
-        if (!live || !worksOrRuns(live)) continue;
+        const delayed = this.#store.clearDelay(id);
+        if (!live || (!delayed && !worksOrRuns(live))) continue;
         stopping.add(id);
         if (live.record.parent) stopping.add(root ?? live.record.parent);
       }
@@ -2660,6 +2684,23 @@ export class Sessions implements ToolSessions {
     this.releaseProject(project, deleted.sessions);
   }
 
+  async whileClearingFolder<T>(project: string, clear: () => Promise<T>) {
+    this.#refuseProjectRemoval(project);
+    this.#removing.add(project);
+    try {
+      return await clear();
+    } finally {
+      this.#removing.delete(project);
+    }
+  }
+
+  archivedProject(id: string) {
+    const { record } = this.#get(id);
+    if (record.archivedAt === null)
+      throw new MethodError(errorCode.notAllowed, "Archive the session before deleting it.");
+    return record.project;
+  }
+
   deleteArchived(id: string) {
     this.#refuseClaim(id);
     const root = this.#get(id);
@@ -2686,8 +2727,7 @@ export class Sessions implements ToolSessions {
     for (const start of this.#starting)
       if (tree.has(start.parent) || start.child === id)
         throw new MethodError(errorCode.sessionBusy, "A subagent is still starting.");
-    if (root.record.archivedAt === null)
-      throw new MethodError(errorCode.notAllowed, "Archive the session before deleting it.");
+    this.archivedProject(id);
     const owner = this.#owner(id);
     if (this.#removing.has(root.record.project) || this.#removals.has(owner.record.id))
       throw changeInProgress();
@@ -3339,8 +3379,7 @@ export class Sessions implements ToolSessions {
   }
 
   #readAgain(live: Live): void {
-    const { fast, ultracode, id } = live.record;
-    live.record = { ...this.#store.session(id)!, fast, ultracode };
+    live.record = this.#store.session(live.record.id)!;
     this.#forgetShown(live);
     this.#put(live);
   }
@@ -3397,8 +3436,7 @@ export class Sessions implements ToolSessions {
       this.#points.setHead(next, false);
       this.#store.endWorktreeTurn(this.#store.session(id)!, now);
     });
-    const { fast, ultracode } = record;
-    const copied = this.#live({ ...this.#store.session(id)!, fast, ultracode });
+    const copied = this.#live(this.#store.session(id)!);
     this.#sessions.set(id, copied);
     this.#put(copied);
     this.#options.log(`Copied session ${session} to ${id}`);
@@ -3499,7 +3537,7 @@ export class Sessions implements ToolSessions {
     if (this.#closed) return;
     this.#closed = true;
     this.#guard(() => {
-      const cut = [...this.#sessions].filter(([id, { turn }]) => turn || this.#cutOff.has(id));
+      const cut = [...this.#sessions].filter(([id, { turn }]) => turn || this.#cutOff.running(id));
       this.#cutOff.stops(cut.map(([id]) => id));
     });
     for (const claim of this.#claims.values()) claim.cancel();
@@ -3508,6 +3546,8 @@ export class Sessions implements ToolSessions {
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     this.#clock.clearTimeout(this.#goOnTimer);
+    for (const timer of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
+    this.#waitingDrains.clear();
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
       for (const request of live.turn?.requests.values() ?? [])
@@ -3666,6 +3706,16 @@ export class Sessions implements ToolSessions {
 
   /** Lets the sessions go on whose turn, or what ran in the background, the restart cut off. */
   goOnAfterRestart(): void {
+    for (const id of this.#store.delayedQueues()) {
+      const live = this.#sessions.get(id);
+      if (
+        live &&
+        live.record.state === "done" &&
+        live.record.archivedAt === null &&
+        !this.#goesOn(live.record)
+      )
+        this.#drain(live);
+    }
     const ids = this.#cutOff.sessions.filter((id) => this.#goesOn(this.#sessions.get(id)?.record));
     if (!ids.length) return;
     for (const id of ids) {
@@ -4112,7 +4162,8 @@ export class Sessions implements ToolSessions {
       changing = true;
     }
     return {
-      changing: changing || !!live.replacing || live.record.archivedAt !== null,
+      changing:
+        changing || !!live.replacing || (!live.record.parent && live.record.archivedAt !== null),
       question: openRequests(live).length > 0,
       turn: !!(live.turn || live.hold),
       background: live.background.running.length,
@@ -4499,6 +4550,8 @@ export class Sessions implements ToolSessions {
       const changes = this.#modeChanges(latest, mode);
       const model = startAnew ? latest.record.model : null;
       const thinkingLevel = startAnew ? latest.record.thinkingLevel : null;
+      const ultracode = startAnew ? latest.record.ultracode : undefined;
+      const fast = startAnew ? latest.record.fast : undefined;
       const { handover, leftOut, kept } = record;
       const earlierAgents = [from, ...(latest.record.earlierAgents ?? [])]
         .filter(
@@ -4519,6 +4572,8 @@ export class Sessions implements ToolSessions {
           earlierAgents,
           model,
           thinkingLevel,
+          fast,
+          ultracode,
           mode,
           seq: item.seq,
           pendingHandover: giveSummary === false ? undefined : item.seq,
@@ -4540,8 +4595,8 @@ export class Sessions implements ToolSessions {
         wentBack: undefined,
         model,
         thinkingLevel,
-        ultracode: startAnew ? latest.record.ultracode : undefined,
-        fast: startAnew ? latest.record.fast : undefined,
+        ultracode,
+        fast,
         context: null,
         plan: undefined,
         limit: undefined,
@@ -4746,16 +4801,15 @@ export class Sessions implements ToolSessions {
     ultracode?: boolean,
     fast?: boolean,
   ): void {
-    inTransaction(this.#options.db, () =>
-      this.#store.setModel(live.record.id, model, thinkingLevel),
-    );
-    live.record = {
+    const next = {
       ...live.record,
       model,
       thinkingLevel,
       ultracode,
       fast: fast ?? live.record.fast,
     };
+    inTransaction(this.#options.db, () => this.#store.setModel(next));
+    live.record = next;
     live.suggestion = undefined;
     this.#put(live);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
@@ -4870,6 +4924,7 @@ export class Sessions implements ToolSessions {
                     }
                   : undefined,
                 adapter.tools === "http-after-proof",
+                adapter.agentDesktops,
               );
         let granted = grantTools();
         const release = () => {
@@ -6184,14 +6239,16 @@ export class Sessions implements ToolSessions {
       limit: undefined,
       guidedFromAway: this.#staysGuided(live, input),
     };
-    this.#cancelIdle(live);
     const parent = next.parent ? this.#get(next.parent) : undefined;
-    live.timeline.beginTurn();
     let run: Turn["run"];
     let removed: string[] = [];
     let cutOff: Turn["cutOff"];
     let messageSeq: number | undefined;
-    Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
+    const timelines = parent ? [live.timeline, parent.timeline] : [live.timeline];
+    const save = () => {
+      this.#cancelIdle(live);
+      live.timeline.beginTurn();
+      this.#store.clearDelay(next.id);
       if (cut) {
         const result = this.#cut(
           live,
@@ -6313,7 +6370,8 @@ export class Sessions implements ToolSessions {
         this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);
       if (this.#keepsPoints(live)) this.#points.begin(next.id, firstSeq, now);
-    });
+    };
+    Timeline.commitAll(timelines, save, entry !== undefined);
     live.record = next;
     if (cut) {
       this.#options.attachments.removeFiles(removed);
@@ -6455,6 +6513,27 @@ export class Sessions implements ToolSessions {
       return;
     const deferred = (error: unknown) => {
       if (!(error instanceof MethodError)) throw error;
+      if (error.code === errorCode.storageFull && !this.#closed && !this.#waitingDrains.has(live)) {
+        this.#store.delayQueue(live.record.id);
+        const version = live.stopVersion;
+        const timer = this.#clock.setTimeout(
+          () =>
+            this.#guard(() => {
+              this.#waitingDrains.delete(live);
+              if (
+                !this.#closed &&
+                this.#sessions.get(live.record.id) === live &&
+                version === live.stopVersion &&
+                live.record.state === "done" &&
+                !live.turn &&
+                live.record.archivedAt === null
+              )
+                this.#drain(live);
+            }),
+          1000,
+        );
+        this.#waitingDrains.set(live, timer);
+      }
       this.#options.log(`Deferred queue drain for session ${live.record.id}: ${error.code}`);
     };
     try {
@@ -6625,6 +6704,8 @@ export class Sessions implements ToolSessions {
     const now = this.#clock.now();
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
+      const { db } = this.#options;
+      if (db instanceof PatientDatabase) db.saveReceipt(live.record.id, entry.id);
       const links = this.#store.removeEntry(live.record.id, entry.id);
       if (entry.watch) this.#releaseWatch(live, entry.id, turn.firstSeq);
       this.pages.told(turn.told.get(entry.id));

@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.CloudProvider
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -29,12 +28,14 @@ private fun dictateWays(model: String?, cloud: String?) =
         PickEntry(
             DictateWith.MODEL.word,
             "A model on a computer",
-            model?.let { "Sound goes to $it and no further." } ?: NOT_HERE,
+            model?.let { "Sound goes to $it and no further." }
+                ?: "The model computer is not connected.",
         ),
         PickEntry(
             DictateWith.CLOUD.word,
             "A cloud service",
-            cloud?.let { "Sound goes to $it, and from there to the service." } ?: NOT_HERE,
+            cloud?.let { "Sound goes to $it, and from there to the service." }
+                ?: "The service computer is not connected.",
         ),
     )
 
@@ -55,20 +56,11 @@ private fun CloudProvider.missingWords(name: String, machine: String, fallback: 
 internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (() -> Unit)?) {
     val voice = LocalVoice.current
     val sessionId = machine?.let { retain { it.entry.id } }
-    val states = machines.map { it.state() }
-    val able = machines.filterIndexed { index, _ ->
-        (states[index] as? Connected)?.features?.contains("dictation") == true
-    }
+    val states = machines.associateWith { it.state() }
+    val computers = oncePerComputer(machines)
+    val able = computers.thatDictate(computers.map(states::get))
     Page("Dictation", back, Modifier.testTag("dictation-settings")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            if (able.isEmpty()) {
-                Quiet(
-                    LineIcons.mic,
-                    if (states.any(::loads)) CONNECTING
-                    else "Connect to a server that dictates to choose how it does.",
-                )
-                return@Column
-            }
             val several = able.size > 1
             val session = machines.find { it.entry.id == sessionId }
             val speeches = able.associateWith { key(it.entry.id) { rememberSpeech(it) } }
@@ -86,18 +78,74 @@ internal fun DictationPage(machine: Machine?, machines: List<Machine>, back: (()
                         service.state?.let { dictationEngine(chosen, it, true) == LOCAL_ENGINE } ==
                             true
             val tried = if (useModel) model else cloud
-            speeches[tried]?.let {
-                if (it.engines || tried == session)
-                    TryDictation(
-                        it,
-                        if (useModel) LOCAL_ENGINE else chosen,
-                        tried?.name?.takeIf { several },
-                    )
+            val trial = speeches[tried]?.takeIf { it.engines || tried == session }
+            val source = voice.source(chosen != LOCAL_ENGINE) ?: voice.source(!useModel)
+            source?.let { id ->
+                val listed by LocalSharers.current.settings.computers.entries.collectAsState()
+                val from =
+                    machines.find { it.serverId == id }?.name
+                        ?: listed.find { it.id == id }?.name
+                        ?: "another device"
+                val here =
+                    when {
+                        tried == null || tried !in able -> "Not connected here"
+                        trial == null -> "Update the server on ${tried.name}"
+                        else -> "Using ${tried.name}"
+                    }
+                Caption("From $from · $here", rowRoom)
+            }
+            trial?.let {
+                TryDictation(
+                    it,
+                    if (useModel) LOCAL_ENGINE else chosen,
+                    tried?.name?.takeIf { several },
+                )
             }
             fun description(cloud: Boolean) =
                 if (voice.computer(cloud) == null) "the computer of the session"
                 else destination(cloud)?.name
-            DictateWithRows(able, voice, dictateWays(description(false), description(true)))
+            val wantsCloud = chosen != LOCAL_ENGINE
+            DictateWithRows(
+                able,
+                voice,
+                dictateWays(description(false), description(true)),
+                voice.computer(wantsCloud) != null && destination(wantsCloud)?.connected() == null,
+            )
+            fun reasons(forCloud: Boolean) = computers.associateWith { one ->
+                speeches[one].reason(forCloud, chosen)
+            }
+            SpeechComputer(
+                computers,
+                voice.computer(wantsCloud),
+                wantsCloud,
+                false,
+                reasons(wantsCloud),
+                engine = chosen,
+            )
+            if (
+                wantsCloud &&
+                    useModel &&
+                    voice.computer(false) != null &&
+                    model?.connected() == null
+            ) {
+                Group("Fallback model")
+                SpeechComputer(
+                    computers,
+                    voice.computer(false),
+                    false,
+                    false,
+                    reasons(false),
+                    tag = "fallback-computer",
+                )
+            }
+            if (able.isEmpty() && voice.computer(wantsCloud) == null) {
+                Quiet(
+                    LineIcons.mic,
+                    if (states.values.any(::loads)) CONNECTING
+                    else "Connect to a server that dictates to choose how it does.",
+                )
+                return@Column
+            }
             val perSession = voice.computer(false) == null && voice.computer(true) == null
             for (one in able) key(one.entry.id) {
                 if (several) Group("On ${one.name}")
@@ -120,9 +168,10 @@ private fun DictateWithRows(
     machines: List<Machine>,
     voice: VoiceSettings,
     dictateWays: List<PickEntry>,
+    missing: Boolean,
 ) {
-    val used = machines.map { voice.engine(it.computer) }.distinct()
-    val engine = used.singleOrNull()
+    val used = machines.dictationEngines(voice)
+    val engine = if (used.isEmpty()) voice.engine("") else used.singleOrNull()
     val service = voice.service ?: used.find { it in cloudProviders } ?: cloudProviders.first()
     val way =
         when (engine) {
@@ -135,8 +184,10 @@ private fun DictateWithRows(
         "dictate-with",
         dictateWays,
         way,
-        dictateWays.find { it.id == way }?.detail
-            ?: "Until you choose, each computer keeps what was chosen for it before.",
+        if (missing) null
+        else
+            dictateWays.find { it.id == way }?.detail
+                ?: "Until you choose, each computer keeps what was chosen for it before.",
     ) {
         if (it == DictateWith.MODEL.word) voice.chooseModel() else voice.chooseCloud(service)
     }
@@ -177,7 +228,7 @@ private fun MachineDictation(
             !engines -> "The server on ${machine.name} is too old to choose here how it dictates."
             chosen == LOCAL_ENGINE -> null
             provider?.usable() == true -> null
-            fallback == null -> NOT_HERE
+            fallback == null -> null
             provider == null && chosen == FIRST_PROVIDER ->
                 "This server has no key for a service. $modelUsed is used."
             provider == null -> "This server has no $name. $modelUsed is used."

@@ -27,6 +27,7 @@ const utf8 = 1;
 export class DesktopControl {
   readonly #write: (bytes: Buffer) => void;
   readonly #held = new Set<number>();
+  extendedButtons = false;
   #buttons = 0;
   #x = 0;
   #y = 0;
@@ -34,7 +35,8 @@ export class DesktopControl {
   #down = 0;
   #clipboard = "";
   #paste: string | undefined;
-  readonly #pending: string[] = [];
+  #pasting = false;
+  readonly #pending: { input: DesktopInput | DeviceInput; size: ScreenSize }[] = [];
   #restore: NodeJS.Timeout | undefined;
   #extended = false;
   #ownsClipboard = false;
@@ -58,7 +60,11 @@ export class DesktopControl {
   }
 
   #pointer(buttons: number) {
-    const bytes = Buffer.of(5, buttons, 0, 0, 0, 0);
+    // ExtendedPointerEvent reserves bit seven for an extra byte after the coordinates.
+    const extra = buttons >> 7;
+    const bytes = Buffer.alloc(extra ? 7 : 6);
+    bytes.set([5, (buttons & 127) | (extra ? 128 : 0)]);
+    if (extra) bytes[6] = extra;
     bytes.writeUInt16BE(this.#x, 2);
     bytes.writeUInt16BE(this.#y, 4);
     this.#write(bytes);
@@ -73,6 +79,10 @@ export class DesktopControl {
   }
 
   act(input: DesktopInput | DeviceInput, size: ScreenSize) {
+    if (this.#pasting) {
+      this.#pending.push({ input, size });
+      return;
+    }
     if ("x" in input) {
       this.#x = Math.min(size.width - 1, Math.floor(size.width * input.x));
       this.#y = Math.min(size.height - 1, Math.floor(size.height * input.y));
@@ -92,7 +102,9 @@ export class DesktopControl {
         this.#right = this.#wheel(this.#right + input.right, 32, 64);
         return;
       case "pointer":
-        this.#buttons = input.buttons;
+        // RFB buttons 4–7 are wheels. The side buttons are 8 and 9.
+        this.#buttons =
+          (input.buttons & 7) | (this.extendedButtons ? (input.buttons & 24) << 4 : 0);
         break;
       case "touch":
         if (input.finger !== 0 || (input.phase !== "down" && !this.#buttons)) return;
@@ -100,7 +112,7 @@ export class DesktopControl {
         break;
       case "text":
         if (this.#extended && (this.#paste !== undefined || /[^ -~\n\t]/.test(input.text))) {
-          if (this.#pending.push(input.text) === 1) this.#triggerPaste(input.text);
+          this.#triggerPaste(input.text);
         } else
           for (const char of input.text) {
             const code = char.codePointAt(0)!;
@@ -128,6 +140,10 @@ export class DesktopControl {
     this.#send(provide | utf8, deflateSync(Buffer.concat([length, value])));
   }
 
+  get clipboard() {
+    return this.#clipboard;
+  }
+
   cut(bytes: Buffer, extended: boolean) {
     if (!extended) {
       this.#clipboard = bytes.toString("latin1");
@@ -141,7 +157,7 @@ export class DesktopControl {
     } else if (flags & notify) {
       if (flags & utf8) {
         this.#ownsClipboard = false;
-        if (!this.#pending.length) {
+        if (!this.#pasting) {
           this.#paste = undefined;
           clearTimeout(this.#restore);
         }
@@ -159,11 +175,12 @@ export class DesktopControl {
         .replaceAll("\r\n", "\n");
     } else if (flags & request && flags & utf8) {
       this.#offer(this.#paste ?? this.#clipboard);
-      if (this.#pending.length) this.#nextPaste();
+      if (this.#pasting) this.#nextPaste();
     }
   }
 
   #triggerPaste(text: string) {
+    this.#pasting = true;
     this.#ownsClipboard = true;
     this.#paste = text;
     this.#send(notify | utf8);
@@ -178,10 +195,12 @@ export class DesktopControl {
 
   #nextPaste() {
     clearTimeout(this.#restore);
-    this.#pending.shift();
-    const next = this.#pending[0];
-    if (next !== undefined) this.#triggerPaste(next);
-    else this.#restore = setTimeout(() => this.#restoreClipboard(), 500);
+    this.#pasting = false;
+    while (!this.#pasting && this.#pending.length) {
+      const { input, size } = this.#pending.shift()!;
+      this.act(input, size);
+    }
+    if (!this.#pasting) this.#restore = setTimeout(() => this.#restoreClipboard(), 500);
   }
 
   #restoreClipboard() {
@@ -191,10 +210,13 @@ export class DesktopControl {
   }
 
   release() {
+    this.#pending.length = 0;
+    this.#pasting = false;
     clearTimeout(this.#restore);
     this.#restoreClipboard();
     for (const symbol of this.#held) this.#key(symbol, false);
     if (this.#buttons) this.#pointer(0);
+    this.#buttons = this.#down = this.#right = 0;
     return this.#ownsClipboard ? this.#clipboard : undefined;
   }
 }

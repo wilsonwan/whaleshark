@@ -40,6 +40,7 @@ internal class NotingPhone : AppInstalls {
     val abandoned = CopyOnWriteArrayList<Int>()
     val stored = ByteArrayOutputStream()
     @Volatile var full = false
+    @Volatile var closeFailure: IOException? = null
     @Volatile var installed: Long? = null
     private var sessions = 0
 
@@ -52,6 +53,10 @@ internal class NotingPhone : AppInstalls {
     override fun write(session: Int, size: Long): OutputStream {
         stored.reset()
         return object : OutputStream() {
+            override fun close() {
+                closeFailure?.let { throw it }
+            }
+
             override fun write(byte: Int) = stored.write(byte)
 
             override fun write(bytes: ByteArray, from: Int, count: Int) {
@@ -96,7 +101,11 @@ class BuildCardTest : ShellFixture() {
         put("state", state)
     }
 
-    private suspend fun TestScope.enter(state: String = "ready", builds: Boolean = true) {
+    private suspend fun TestScope.enter(
+        state: String = "ready",
+        builds: Boolean = true,
+        desktop: Boolean = false,
+    ) {
         fake =
             FakeMachine(
                 backgroundScope,
@@ -104,6 +113,7 @@ class BuildCardTest : ShellFixture() {
                 mapOf("s1" to listOf(item(state))),
             )
         fake.devices.offer()
+        if (desktop) fake.features = fake.features + "agent-desktops"
         fake.devices.add(PIXEL, "Pixel 9", "off")
         if (builds) fake.builds.offer(mapOf("b1" to file))
         fake.connect()
@@ -166,6 +176,15 @@ class BuildCardTest : ShellFixture() {
             .isNotEmpty()
 
     private fun line(text: String) = tag("build-line").assertTextEquals(text)
+
+    @Test
+    fun aDesktopDoesNotTakeAnAndroidBuild() = runTest {
+        enter(desktop = true)
+        fake.devices.add("desktop/one", "Editor", kind = "desktop")
+        fake.devices.removed(PIXEL)
+        settle()
+        tag("open-build").assertDoesNotExist()
+    }
 
     @Test
     fun aBuildOpensOnADeviceAndTheCardSaysHowItGoes() = runTest {
@@ -351,6 +370,31 @@ class BuildCardTest : ShellFixture() {
         assertEquals("open", shadowOf(compose.activity).nextStartedActivity.action)
         phone.installed = 78
         assertEquals(null, installs.installed(build(size = file.size.toLong())))
+    }
+
+    @Test
+    fun aRetiredConnectionStopsWaitingForABuild() = runTest {
+        enter()
+        val gate = fake.hold("builds.read")
+        tap("install-build")
+        until { count("cancel-install") == 1 }
+        fake.drop()
+        gate.complete(Unit)
+        until { words().startsWith("Goes on once") }
+        shell.machines.value!!.single().sessions!!.cancel()
+        until { phone.abandoned.size == 1 }
+        assertTrue(phone.committed.isEmpty())
+    }
+
+    @Test
+    fun aFullDiskAtCloseAbandonsTheInstallation() = runTest {
+        enter()
+        phone.closeFailure =
+            IOException(android.system.ErrnoException("fsync", android.system.OsConstants.ENOSPC))
+        tap("install-build")
+        until { words() == NO_ROOM }
+        assertEquals(listOf(1), phone.abandoned)
+        assertTrue(phone.committed.isEmpty())
     }
 
     @Test

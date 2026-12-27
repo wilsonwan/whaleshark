@@ -1,11 +1,12 @@
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { CleanupWindow } from "./cleanup-window.ts";
-import { remoteHead } from "./git-remote.ts";
+import { baseRemote, remoteHead, remoteNames } from "./git-remote.ts";
 import { createHash, type Hash } from "node:crypto";
 import { constants } from "node:fs";
 import {
   lstat,
   mkdir,
+  mkdtemp,
   open,
   opendir,
   readlink,
@@ -13,6 +14,7 @@ import {
   rmdir,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   errorCode,
@@ -107,6 +109,12 @@ export interface WorktreeRecord {
   repository: string;
 }
 
+interface RollBackPlan extends WorktreeRecord {
+  commit: string;
+  recoveryProject?: string;
+  rename?: { original: string | undefined; resolve: (branch: string) => void };
+}
+
 export interface PlannedWorktree extends WorktreeRecord {
   sessionFolder: string;
   commit: string;
@@ -117,6 +125,7 @@ export interface WorktreeCreation {
   check?: () => void;
   project: string;
   base: WorktreeBase;
+  comparison?: { remote: string; base: string };
   /** A given name, used as it is. Without it, the name is formed from `hint`. */
   branch?: string;
   hint?: string;
@@ -351,7 +360,13 @@ export class Worktrees {
         current,
         local: local.bases,
         remote: remote.bases,
-        default: await this.#defaultBase(budget, located, remotes, defaults.defaultBase),
+        default: await this.#defaultBase(
+          budget,
+          located,
+          remotes,
+          current.branch,
+          defaults.defaultBase,
+        ),
         truncated: local.truncated || remote.truncated || names.omitted > 0,
         omitted: names.omitted,
         defaults,
@@ -394,6 +409,15 @@ export class Worktrees {
     params: WorktreeCreation,
     moving = false,
   ) {
+    const { base, comparison } = params;
+    if (
+      comparison &&
+      base.kind === "remote" &&
+      base.fetch !== false &&
+      (comparison.remote !== base.remote || comparison.base !== base.branch)
+    ) {
+      await this.#fetch(budget, located, comparison.remote, comparison.base);
+    }
     const commit = await this.#baseCommit(budget, located, params.base);
     const branch =
       params.branch === undefined
@@ -543,13 +567,13 @@ export class Worktrees {
    * worktree uses it; a branch kept is logged. Running it again changes nothing more. It throws when a step could not run, or
    * something it had to remove is still there.
    */
-  rollBack(project: string, plan: WorktreeRecord & { commit: string }): Promise<void> {
+  rollBack(project: string, plan: RollBackPlan): Promise<void> {
     return this.#logged("roll-back", project, async () => {
       const located = await this.#locate(this.#budget(readTimeLimitMs, readLimitMessage), project);
       if (located.common !== plan.repository) {
         throw new MethodError(
           errorCode.notFound,
-          "This worktree is not of this folder's repository.",
+          "This worktree belongs to a different Git repository. Check that you chose the right folder.",
         );
       }
       const budget = this.#cleanUpBudget();
@@ -637,7 +661,10 @@ export class Worktrees {
     const folder = await targets.folder({ project });
     const repository = await targets.discover(budget.run, folder);
     if (repository === "git-directory" && forMethod === "bases")
-      throw new MethodError(errorCode.gitFailed, "This folder holds Git data.");
+      throw new MethodError(
+        errorCode.gitFailed,
+        "This is Git’s own folder. Choose the folder that contains your project files.",
+      );
     if (repository === null || repository === "git-directory")
       throw new MethodError(errorCode.notARepository, notARepositoryMessage);
     const folders = hiddenFolders(folder, repository.root);
@@ -775,29 +802,22 @@ export class Worktrees {
   }
 
   async #remoteNames(budget: Budget, located: Located): Promise<string[]> {
-    const output = await budget.git({
-      cwd: located.root,
-      args: ["remote"],
-      maxStdout: maxSmallOutputBytes,
-      overflow: "fail",
-    });
-    checkExit(output, { folders: located.folders });
-    return output.stdout
-      .toString("utf8")
-      .split("\n")
-      .filter((name) => name !== "");
+    return remoteNames((command) => budget.git(command), located.root, located);
   }
 
   async #defaultBase(
     budget: Budget,
     located: Located,
     remotes: readonly string[],
+    current: string | null,
     stored: WorktreeBase | null,
   ): Promise<WorktreeBase> {
     if (stored !== null && (await this.#baseExists(budget, located, stored))) return stored;
-    const usable = remotes.filter((name) => !name.startsWith("-"));
-    const [only] = usable;
-    const remote = usable.includes("origin") ? "origin" : usable.length === 1 ? only : undefined;
+    const remote = await baseRemote(
+      { run: (command) => budget.git(command), repository: located },
+      remotes,
+      current,
+    );
     if (remote !== undefined) {
       const branch = await remoteHead((command) => budget.git(command), located.root, remote);
       if (branch !== "" && fitsName(branch) && fitsName(remote)) {
@@ -1119,16 +1139,86 @@ export class Worktrees {
   async #undo(
     budget: Budget,
     located: Located,
-    plan: WorktreeRecord & { commit: string },
+    plan: RollBackPlan,
     confirm?: (admin?: string) => Promise<void>,
   ): Promise<void> {
+    if (plan.rename && (await linkedRecord(plan))) {
+      const head = await budget.git({
+        cwd: plan.folder,
+        args: ["symbolic-ref", "-q", "--no-recurse", "HEAD"],
+        maxStdout: maxSmallOutputBytes,
+        overflow: "fail",
+      });
+      const ref = head.code === 0 ? outputLines(head.stdout, 1)[0] : undefined;
+      const branch = ref?.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : undefined;
+      const { original } = plan.rename;
+      if (original !== undefined || (branch && branch !== plan.branch)) {
+        if (!branch || (await commitAt(budget, plan.folder, "HEAD")) !== plan.commit)
+          throw folderLeft();
+        if (original !== undefined) {
+          if (branch !== original && branch !== plan.branch) throw folderLeft();
+        } else if (
+          ![...suffixed(branchFolderName(branch))].includes(basename(plan.folder)) ||
+          (await branchTip(budget, located, plan.branch)) !== null ||
+          !(await directBranch(budget.run, located.root, branch))
+        )
+          throw folderLeft();
+        plan.rename.resolve(branch);
+        plan = { ...plan, branch };
+      }
+    } else if (plan.rename?.original !== undefined) throw folderLeft();
     const { folder, branch, commit } = plan;
     if (confirm && (await exists(folder))) throw folderLeft();
     const canRemove = async () => {
       const record = await findRecord(plan);
       if (record === null || !(await linksTo(folder, record))) return false;
-      if ((await checkRecord(budget, located.root, record, branch, commit)) !== null)
+      const interrupted =
+        plan.recoveryProject !== undefined &&
+        !(await exists(join(record, "index"))) &&
+        (await exists(join(record, "index.lock"))) &&
+        !(await exists(join(record, markFile))) &&
+        (await readLock(record))?.reason.trim() === lockReason(plan.id);
+      if ((await checkRecord(budget, located.root, record, branch, commit, interrupted)) !== null)
         throw folderLeft();
+      if (plan.recoveryProject !== undefined) {
+        if (await exists(join(record, "modules"))) throw folderLeft();
+        const tree = await budget.git({
+          cwd: folder,
+          args: ["ls-tree", "-rz", "HEAD"],
+          maxStdout: maxStatusOutputBytes,
+          overflow: "fail",
+        });
+        if (tree.code !== 0) throw folderLeft();
+        for (const line of nulRecords(tree.stdout)) {
+          if (!line.toString("ascii", 0, 7).startsWith("160000 ")) continue;
+          const path = decodePath(line.subarray(line.indexOf(9) + 1));
+          if (!path) throw folderLeft();
+          const sub = join(folder, path);
+          if ((await exists(sub)) && !(await isEmptyFolder(sub))) throw folderLeft();
+        }
+      }
+      if (interrupted) await checkInitialCheckout(budget, folder, commit);
+      else if (plan.recoveryProject !== undefined) {
+        const { output, tracked } = await this.#readStatus(budget, folder, located.folders, true);
+        if (tracked.stdout.length) throw folderLeft();
+        const ignored = new Set<string>();
+        for (const line of nulRecords(output.stdout)) {
+          if (line[0] !== 0x21) throw folderLeft();
+          ignored.add(line.subarray(2).toString("latin1"));
+        }
+        if (ignored.size) {
+          await this.#ignoredChanged(
+            budget,
+            located,
+            plan.recoveryProject,
+            plan,
+            located.folders,
+            createHash("sha256"),
+            ignored,
+          );
+          if (ignored.size) throw folderLeft();
+        }
+      }
       return true;
     };
     if (!confirm && (await canRemove())) {
@@ -1272,7 +1362,7 @@ export class Worktrees {
     if (located.common !== worktree.repository) {
       throw new MethodError(
         errorCode.notFound,
-        "This worktree is not of this folder's repository.",
+        "This worktree belongs to a different Git repository. Check that you chose the right folder.",
       );
     }
     const budget = outer.within(
@@ -1341,12 +1431,12 @@ export class Worktrees {
     return { ...fields, fingerprint: hash.digest("hex") };
   }
 
-  async #status(
+  async #readStatus(
     budget: Budget,
     folder: string,
     folders: readonly string[],
-    hash: Hash,
-  ): Promise<{ changed: ListedPaths; untracked: ListedPaths }> {
+    includeIgnored: boolean,
+  ) {
     const output = await budget.git({
       cwd: folder,
       args: [
@@ -1354,6 +1444,7 @@ export class Worktrees {
         "--porcelain=v2",
         "-z",
         "--untracked-files=all",
+        ...(includeIgnored ? ["--ignored"] : []),
         "--no-renames",
         "--ignore-submodules=none",
       ],
@@ -1371,6 +1462,16 @@ export class Worktrees {
     });
     if (tracked.cut) throw new MethodError(errorCode.tooLarge, tooManyChangesMessage);
     checkExit(tracked, { folders });
+    return { output, tracked };
+  }
+
+  async #status(
+    budget: Budget,
+    folder: string,
+    folders: readonly string[],
+    hash: Hash,
+  ): Promise<{ changed: ListedPaths; untracked: ListedPaths }> {
+    const { output, tracked } = await this.#readStatus(budget, folder, folders, false);
     const hidden = new Map<string, Buffer>();
     for (const record of nulRecords(tracked.stdout)) {
       const path = record.subarray(2);
@@ -1476,6 +1577,7 @@ export class Worktrees {
     worktree: WorktreeRecord,
     folders: readonly string[],
     hash: Hash,
+    unmatched?: Set<string>,
   ): Promise<ListedPaths> {
     const { files, clock, projects } = this.#options;
     const session = join(worktree.folder, located.sessionPath);
@@ -1489,6 +1591,8 @@ export class Worktrees {
       project: located.folder,
       entries: projects.worktreeSettings(project).copyIgnored,
       ignored: ignoredIn(budget.run, session, folders),
+      matched: (path) =>
+        unmatched?.delete(Buffer.from(prefix).toString("latin1") + path.toString("latin1")),
       visit: (path) => visited.push(path),
     });
     if (!result.complete) throw new MethodError(errorCode.tooLarge, tooManyIgnoredMessage);
@@ -2077,12 +2181,46 @@ async function removalRecord(worktree: WorktreeRecord): Promise<string | null> {
   }
 }
 
+async function checkInitialCheckout(budget: Budget, folder: string, commit: string) {
+  const temp = await mkdtemp(join(tmpdir(), "whaleshark-checkout-"));
+  try {
+    const git = async (...args: string[]) => {
+      const result = await budget.git({
+        cwd: folder,
+        indexFile: join(temp, "index"),
+        localOnly: true,
+        args: ["-c", "core.hooksPath=" + temp, "-c", "core.splitIndex=false", ...args],
+        maxStdout: maxStatusOutputBytes,
+        overflow: "fail",
+      });
+      if (result.code !== 0) throw folderLeft();
+      return result.stdout;
+    };
+    await git("read-tree", commit);
+    const status = await git(
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--ignored",
+      "--untracked-files=all",
+      "--ignore-submodules=none",
+      "--no-renames",
+    );
+    // Git lists files that checkout had not yet written as unstaged deletions.
+    if (nulRecords(status).some((line) => line.toString("ascii", 0, 3) !== " D "))
+      throw folderLeft();
+  } finally {
+    await removeFolderTree(temp);
+  }
+}
+
 async function checkRecord(
   budget: Budget,
   root: string,
   record: string,
   branch: string,
   originalCommit?: string,
+  interrupted = false,
 ): Promise<GitOperation | null> {
   for (const [file, operation] of operationFiles) {
     if (await exists(join(record, file))) return operation;
@@ -2098,6 +2236,15 @@ async function checkRecord(
   // Git follows a branch that stands for another branch, also in what it says of HEAD.
   const alias = await git("symbolic-ref", "-q", `refs/heads/${branch}`);
   const target = alias.code === 0 ? alias.stdout.toString("utf8") : `refs/heads/${branch}\n`;
+  if (interrupted) {
+    if (
+      head.code !== 0 ||
+      head.stdout.toString("utf8") !== `refs/heads/${branch}\n` ||
+      commitIn(await git("rev-parse", "--verify", "HEAD")) !== originalCommit
+    )
+      throw folderLeft();
+    return null;
+  }
   const expectedHead =
     (head.code === 0 && head.stdout.toString("utf8") === target) ||
     (head.code === 1 &&

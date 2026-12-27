@@ -68,6 +68,7 @@ internal data class ServerView(
     /** True while the computer is to get a server by itself. */
     val adding: Boolean = false,
 ) {
+    val repair = offer?.status == ServerStatus.REPAIR && offer.install
     val running = progress.action != null && progress.result == null && failure == null
     val busy = running || checking
     val installing = running && progress.action == Operation.INSTALL
@@ -226,7 +227,7 @@ internal class MachineServerPanel(
     override fun send(command: ServerCommand, shown: ServerView) {
         val offer = shown.offer?.source
         refused = null
-        if (command == ServerCommand.INSTALL && offer?.replaces == false) want()
+        if (command == ServerCommand.INSTALL && !shown.repair && offer?.replaces == false) want()
         val before = setup.progress.value
         scope.launch {
             val result =

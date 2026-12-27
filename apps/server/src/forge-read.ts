@@ -1,4 +1,10 @@
-import { errorCode, type GitTarget, type ParsedParams, type Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  sameRepository,
+  type GitTarget,
+  type ParsedParams,
+  type Result,
+} from "@whaleshark/protocol";
 import { stat } from "node:fs/promises";
 import { refCommit } from "./git-write.ts";
 import type { DatabaseSync } from "node:sqlite";
@@ -20,7 +26,14 @@ type Reader = {
 };
 type List = "forge.issues" | "forge.pullRequests";
 
-export async function resolveForge(forges: Forges, target: GitTarget, request = forges.request()) {
+type ReadSource = "pullRequest" | ForgeDestination["repository"];
+
+export async function resolveForge(
+  forges: Forges,
+  target: GitTarget,
+  request = forges.request(),
+  source?: ReadSource,
+) {
   request.signal.throwIfAborted();
   const location = await forges.locate(target, request);
   request.signal.throwIfAborted();
@@ -30,7 +43,9 @@ export async function resolveForge(forges: Forges, target: GitTarget, request = 
     forge,
     repository: repo,
     remote,
-  } = await forges.forTarget({ ...location, branch }, request);
+  } = typeof source === "object"
+    ? await forges.forFetch(location.run, location.repository.root, location, source)
+    : await forges.forTarget({ ...location, branch }, request, source === "pullRequest");
   request.signal.throwIfAborted();
   return { forge, repo, request, location, branch, remote };
 }
@@ -63,11 +78,7 @@ export function checkCheckout(
 }
 
 function matchesRepository({ forge, repo }: Resolved, repository: ForgeDestination["repository"]) {
-  return (
-    forge.id === repository.forge &&
-    repo.owner.toLowerCase() === repository.owner.toLowerCase() &&
-    repo.name.toLowerCase() === repository.name.toLowerCase()
-  );
+  return forge.id === repository.forge && sameRepository(repo, repository);
 }
 
 export async function checkDestination(
@@ -148,17 +159,20 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
   const items = itemSessions(db);
   const seen = seenPulls(db);
 
-  async function resolve({
-    target,
-    refresh = false,
-    signal,
-    expected,
-    scrub,
-  }: Reader & { target: GitTarget; refresh?: boolean }) {
+  async function resolve(
+    {
+      target,
+      refresh = false,
+      signal,
+      expected,
+      scrub,
+    }: Reader & { target: GitTarget; refresh?: boolean },
+    source?: ReadSource,
+  ) {
     const own = forges.request();
     const stop = own.signal;
     if (signal) own.signal = AbortSignal.any([stop, signal]);
-    const resolved = await resolveForge(forges, target, own);
+    const resolved = await resolveForge(forges, target, own, expected ? undefined : source);
     if (expected) {
       await checkDestination(resolved, expected.repository, expected.checkout);
       own.scrub = scrub;
@@ -258,6 +272,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     return {
       forge,
       repo,
+      remote: resolved.remote,
       repository,
       request,
       read,
@@ -286,7 +301,10 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       size: number,
     ) => Promise<ForgePage<T>>,
   ) {
-    const context = await resolve(params);
+    const context = await resolve(
+      params,
+      method === "forge.pullRequests" ? "pullRequest" : undefined,
+    );
     const { repository, read, binding, withSessions, withIssueSessions } = context;
     const { limit = 30, cursor } = params;
     const filter = { state: "open", sort: "updated", ...params.filter };
@@ -306,9 +324,9 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
     "forge.runs": async (params: ParsedParams<"forge.runs">) => {
       const { forge, repo, request, repository, binding, withAccount } = await resolve(params);
       const { filter = {}, limit = 30, cursor } = params;
-      const { pullRequest, ...fields } = filter;
+      const { pullRequest } = filter;
       return withAccount(async (login, force) => {
-        const effective = { ...fields };
+        let effective = filter;
         if (pullRequest !== undefined) {
           const branch = await forge.cache.read(
             repo,
@@ -318,19 +336,22 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
             () => forge.runBranch(repo, pullRequest, request),
           );
           if (branch === undefined) return;
-          effective.branch = branch;
+          effective = { ...filter, ...branch };
         }
-        const key = binding("forge.runs", pullRequest, effective, limit);
+        const key = binding("forge.runs", effective, limit);
         const { after, position } = cursors.open(key, cursor);
         const page = await forge.cache.read(
           repo,
           login,
-          ["forge.runs", pullRequest, effective, limit, after, position],
+          ["forge.runs", effective, limit, after, position],
           force,
           () => forge.listRuns(repo, effective, after, limit, request),
         );
         if (!page) return;
-        return { ...page, repository, ...continuation(key, position, page) };
+        if (pullRequest === undefined)
+          return { ...page, repository, ...continuation(key, position, page) };
+        const total = position + page.items.length;
+        return { ...page, repository, total, next: cursors.issue(key, page.next, total) };
       });
     },
     "forge.run": async (params: ParsedParams<"forge.run"> & Reader) => {
@@ -370,7 +391,10 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       };
     },
     "forge.pullRequest": async (params: ParsedParams<"forge.pullRequest"> & Reader) => {
-      const { forge, repo, repository, read, comments, withSessions } = await resolve(params);
+      const { forge, repo, repository, read, comments, withSessions } = await resolve(
+        params,
+        "pullRequest",
+      );
       const { number } = params;
       const pull = await read(["forge.pullRequest", number], (request) =>
         forge.readPullRequestFull(repo, number, request),
@@ -381,7 +405,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       };
     },
     "forge.changedFiles": async (params: ParsedParams<"forge.changedFiles"> & Reader) => {
-      const { forge, repo, filesFor, binding } = await resolve(params);
+      const { forge, repo, filesFor, binding } = await resolve(params, "pullRequest");
       const { number, cursor } = params;
       const { identity, load } = filesFor(params);
       const key = binding("forge.changedFiles", ...identity, 100);
@@ -392,7 +416,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       return { ...page, next: cursors.issue(key, page.next) };
     },
     "forge.fileDiff": async (params: ParsedParams<"forge.fileDiff"> & Reader) => {
-      const { forge, repo, filesFor } = await resolve(params);
+      const { forge, repo, filesFor } = await resolve(params, "pullRequest");
       const { number, path, since, comparison } = params;
       const range = since && comparison ? { since, head: comparison.headCommit } : undefined;
       return filesFor(params).load("forge.fileDiff", JSON.stringify([path, since]), (request) =>
@@ -400,14 +424,18 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       );
     },
     "forge.startText": async (params: ParsedParams<"forge.startText">) => {
-      const { forge, repo, read } = await resolve(params);
+      const { forge, repo, read, remote } = await resolve(
+        params,
+        params.repository ?? (params.kind === "pullRequest" ? "pullRequest" : undefined),
+      );
       const { number, kind } = params;
-      return read(["forge.startText", kind, number], async (request) =>
+      const proposal = await read(["forge.startText", kind, number], async (request) =>
         startText(repo, await forge.readStartItem(repo, kind, number, request)),
       );
+      return params.repository ? { ...proposal, remote } : proposal;
     },
     "forge.comments": async (params: ParsedParams<"forge.comments"> & Reader) => {
-      const { forge, repo, read, comments, binding } = await resolve(params);
+      const { forge, repo, read, comments, binding } = await resolve(params, "pullRequest");
       const { number, cursor } = params;
       const { after } = cursors.open(binding("forge.comments", number), cursor);
       return comments(
@@ -418,7 +446,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       );
     },
     "forge.comment": async (params: ParsedParams<"forge.comment"> & Reader) => {
-      const { forge, repo, read } = await resolve(params);
+      const { forge, repo, read } = await resolve(params, "pullRequest");
       return {
         comment: await read(["forge.comment", params.id], (request) =>
           forge.readComment(repo, params.id, request),
@@ -426,7 +454,7 @@ export function forgeReads(forges: Forges, db: DatabaseSync) {
       };
     },
     "forge.markSeen": async (params: ParsedParams<"forge.markSeen">) => {
-      const { forge, repo } = await resolveForge(forges, params.target);
+      const { forge, repo } = await resolveForge(forges, params.target, undefined, "pullRequest");
       seen.mark(forge.id, repo, params.number, params.updatedAt);
       return {};
     },

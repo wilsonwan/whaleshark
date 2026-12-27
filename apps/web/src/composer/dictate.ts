@@ -1,10 +1,16 @@
 import { begin } from "../update/current";
 import { cloudProviders } from "@whaleshark/protocol";
 import { dictationMessage, providerNames, unavailableLines } from "../dictation/display";
-import { busyMessage, record, type Recording, type SetupCode } from "../dictation/record";
+import {
+  busyMessage,
+  dictationParams,
+  record,
+  type Recording,
+  type SetupCode,
+} from "../dictation/record";
 import type { SpeechTarget } from "../dictation/place";
 import type { Microphone } from "../dictation/microphone";
-import type { DictationSource, WordList } from "../dictation/source";
+import type { DictationSource } from "../dictation/source";
 import { localMachine } from "../machines";
 import { type SessionSource, splitId } from "../sessions";
 import { openFirstTalk } from "../shell";
@@ -42,8 +48,7 @@ export type Bar =
       message: string;
       code?: SetupCode;
       cleanUp?: string;
-      /** Connects the connection that dictation runs on. */
-      connect?: () => void;
+      retrySession?: string;
       outdated?: string;
       /** Offers to choose another place for dictation. */
       choose?: boolean;
@@ -88,24 +93,6 @@ function error(draft: Draft, message: string, code?: SetupCode) {
   draft.update({ dictation: { kind: "error", message: dictationMessage(message), code } });
 }
 
-/** The terms of a project's word list, or none when they cannot be read. */
-export function readTerms(list: WordList): Promise<{ term: string; heardAs: string[] }[]> {
-  return new Promise((resolve) => {
-    let stop: (() => void) | undefined;
-    let done = false;
-    const check = () => {
-      const reply = list.snapshot();
-      if (!reply || done) return;
-      done = true;
-      stop?.();
-      resolve(reply.ok ? reply.value.terms.map(({ term, heardAs }) => ({ term, heardAs })) : []);
-    };
-    stop = list.subscribe(check);
-    check();
-    if (done) stop();
-  });
-}
-
 /** Sound to dictate from instead of the microphone, and what to do once it became text. */
 export interface Replay {
   microphone: Microphone;
@@ -139,7 +126,7 @@ export function dictate(
       dictation: {
         kind: "error",
         message: target.message,
-        ...(target.connect && { connect: target.connect }),
+        ...(target.session !== undefined && { retrySession: target.session }),
         ...(target.outdated !== undefined && { outdated: target.outdated }),
         choose: true,
       },
@@ -277,7 +264,6 @@ export function dictate(
   };
 
   const projectId = project && (sessions.forMachine ? splitId(project)!.id : project);
-  const engine = target.engine && { engine: target.engine };
   const ongoing = startInBox({
     draft,
     sessions,
@@ -290,18 +276,7 @@ export function dictate(
     ...(ongoing.ready && { ready: ongoing.ready }),
     ...(!replay && { sound: ongoing.sound }),
     ...(replay && { microphone: replay.microphone }),
-    params:
-      elsewhere && projectId && engine
-        ? readTerms(home.wordList(projectId)).then((terms) => ({
-            ...(agent && { agent }),
-            ...engine,
-            ...(terms.length && { terms }),
-          }))
-        : {
-            ...(agent && { agent }),
-            ...(projectId && !elsewhere && { project: projectId }),
-            ...engine,
-          },
+    params: dictationParams(home, target, projectId, agent),
     started: (id) => {
       const actual = cloudProviders.find((p) => id === `cloud.${p}`);
       update({

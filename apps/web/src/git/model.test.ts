@@ -51,7 +51,7 @@ describe("branchLine", () => {
   test("names a branch, a detached HEAD by its first 7 characters, and a branch with no commit", () => {
     expect(branchLine(repository())).toEqual({ name: "main", note: null });
     expect(branchLine(repository({ branch: null }))).toEqual({
-      name: "Detached at 0123456",
+      name: "No branch · 0123456",
       note: null,
     });
     expect(branchLine(repository({ head: null }))).toEqual({

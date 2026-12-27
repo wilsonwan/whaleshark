@@ -38,6 +38,7 @@ import {
   type GitEnvironment,
 } from "./git-test-support.ts";
 import { MethodError } from "./method-error.ts";
+import { TestClock } from "./test-sessions.ts";
 import { systemSessionClock } from "./timeline.ts";
 import { memoryDatabase } from "./test-connection.ts";
 
@@ -59,6 +60,7 @@ afterEach(() => {
 });
 
 interface HarnessOptions {
+  clock?: TestClock;
   environment?: GitEnvironment;
   wrap?: (run: RunGit) => RunGit;
 }
@@ -83,12 +85,15 @@ function open(path = repo, options: HarnessOptions = {}) {
   const logs: string[] = [];
   const { environment } = options;
   const run =
-    environment === undefined
+    environment === undefined && options.clock === undefined
       ? sharedRun
-      : gitRunner({ environment: () => Promise.resolve(environment), clock: systemSessionClock });
+      : gitRunner({
+          environment: () => Promise.resolve(environment ?? env),
+          clock: options.clock ?? systemSessionClock,
+        });
   const reader = new GitReader({
     runGit: options.wrap?.(run) ?? run,
-    clock: systemSessionClock,
+    clock: options.clock ?? systemSessionClock,
     targets: new GitTargets({
       db,
       projects: {
@@ -1286,6 +1291,71 @@ describe("a failing diff", () => {
 });
 
 describe("the folder and the repository", () => {
+  test("a commit outside the server replaces the status behind the next page", async () => {
+    for (let i = 0; i < 1002; i++) write(repo, String(i), "original");
+    commitAll(env, repo);
+    for (let i = 0; i < 1002; i++) write(repo, String(i), "changed");
+    const { reader, project, status } = open();
+    const first = await status();
+    expect(first.next).toBeDefined();
+    commitAll(env, repo);
+    const last = await reader.status({ target: { project }, after: first.next });
+    expect(last.repository?.head).not.toBe(first.repository?.head);
+    expect(last.repository?.entries).toEqual([]);
+  });
+
+  test("another repository can read status between pages", async () => {
+    const other = join(root, "other");
+    initRepository(env, other);
+    let listings = 0;
+    const { reader, project, projectFor, status } = open(repo, {
+      wrap: (run) => (command) => {
+        if (command.args[0] === "status" && command.cwd === repo) listings++;
+        return run(command);
+      },
+    });
+    for (const folder of [repo, other])
+      for (let i = 0; i < 1001; i++) write(folder, String(i), "file");
+    const first = await status();
+    await status({ project: projectFor(other) });
+    const last = await reader.status({ target: { project }, after: first.next });
+    expect(last.repository?.entries).toHaveLength(1);
+    expect(listings).toBe(1);
+  });
+
+  test("successive status pages reuse one listing until a refresh or expiry", async () => {
+    const clock = new TestClock();
+    let listings = 0;
+    const stdout = Buffer.from(
+      Array.from(
+        { length: 100_000 },
+        (_, i) => `1 .M N... 100644 100644 100644 a b file${String(i).padStart(5, "0")}\0`,
+      ).join(""),
+    );
+    const { reader, project, status } = open(repo, {
+      clock,
+      wrap: (run) => (command) => {
+        if (command.args[0] !== "status") return run(command);
+        listings++;
+        return Promise.resolve({ code: 0, stdout, stderr: "", cut: false });
+      },
+    });
+    const target = { project };
+    let page = await status();
+    for (let i = 1; i < 100; i++) {
+      page = await reader.status({ target, after: page.next });
+      expect(page.repository?.entries[0]?.path).toBe(`file${String(i * 1000).padStart(5, "0")}`);
+      expect(listings).toBe(1);
+    }
+    expect(page.next).toBeUndefined();
+    await status();
+    const first = await status();
+    expect(listings).toBe(3);
+    clock.advance(60_000);
+    await reader.status({ target, after: first.next });
+    expect(listings).toBe(4);
+  });
+
   test("status pages list all new files before the first commit", async () => {
     for (let i = 0; i < 1001; i++) write(repo, "new" + String(i).padStart(4, "0"), "new");
     const { reader, project, status } = open();
@@ -1609,6 +1679,25 @@ test("a mode change survives without line edits", async () => {
 });
 
 describe("changes against the base branch", () => {
+  test("the comparison follows the fetch remote, even with a fork called origin", async () => {
+    const { work } = remoteWithClone();
+    const { reader, project } = open(work);
+    const target = { project };
+    const base = async () => (await reader.baseFiles({ target })).base;
+    git(env, work, "remote", "rename", "origin", "team");
+    expect(await base()).toBe("team/main");
+    git(env, work, "update-ref", "refs/remotes/team/trunk", "HEAD");
+    git(env, work, "remote", "set-head", "team", "trunk");
+    git(env, work, "remote", "add", "origin", "fork");
+    git(env, work, "update-ref", "refs/remotes/origin/main", "HEAD");
+    git(env, work, "config", "branch.main.pushRemote", "origin");
+    expect(await base()).toBe("team/trunk");
+    expect((await reader.commits({ target, offset: 0 })).base).toBe("team/trunk");
+    git(env, work, "remote", "rename", "origin", "fork");
+    git(env, work, "switch", "--detach");
+    expect(await base()).toBeNull();
+  });
+
   test("a large message body leaves the first line and neighbouring commits readable", async () => {
     const { work } = remoteWithClone();
     const { reader, project } = open(work);
@@ -1825,4 +1914,88 @@ describe("changes against the base branch", () => {
     expect(spaced.added).toBe(1);
     expect(spaced.removed).toBe(0);
   });
+});
+
+test("blank context keeps the following edits even when Git suppresses its space", async () => {
+  write(repo, "a", "one\n\nbefore\n");
+  commitAll(env, repo);
+  git(env, repo, "config", "diff.suppressBlankEmpty", "true");
+  write(repo, "a", "one\n\nafter\n");
+  const { diff } = await open().diff("a", "unstaged");
+  expect(diff.hunks?.[0]?.lines).toEqual([
+    context("one"),
+    context(""),
+    removed("before"),
+    added("after"),
+  ]);
+});
+
+test("a directory replacing a file keeps the parent deletion separate from its children", async () => {
+  const { work } = remoteWithClone();
+  git(env, work, "rm", "a.txt");
+  write(work, "a.txt/index", "child\n");
+  git(env, work, "add", ".");
+  const { reader, project } = open(work);
+  for (const side of ["base", "staged"] as const) {
+    const read = (path: string) => reader.diff({ target: { project }, path, side });
+    expect(await read("a.txt")).toMatchObject({
+      added: 0,
+      removed: 1,
+      diff: { change: "deleted", hunks: [{ lines: [removed("one")] }] },
+    });
+    expect(await read("a.txt/index")).toMatchObject({
+      added: 1,
+      removed: 0,
+      diff: { change: "added", hunks: [{ lines: [added("child")] }] },
+    });
+  }
+});
+
+test("a commit replacing a directory with a file shows only the new file at its literal path", async () => {
+  const path = "config[1]";
+  write(repo, path + "/index", "old\n");
+  commitAll(env, repo);
+  git(env, repo, "rm", "-r", "--", path);
+  write(repo, path, "new\n");
+  commitAll(env, repo);
+  const commit = git(env, repo, "rev-parse", "HEAD").trim();
+  const { reader, project } = open();
+  expect(await reader.diff({ target: { project }, path, side: "commit", commit })).toMatchObject({
+    added: 1,
+    removed: 0,
+    diff: { change: "added", hunks: [{ lines: [added("new")] }] },
+  });
+});
+
+test("a staged rename can leave a directory behind at the old path", async () => {
+  write(repo, "config", "original\n");
+  commitAll(env, repo);
+  git(env, repo, "mv", "config", "settings");
+  write(repo, "config/index", "child\n");
+  git(env, repo, "add", ".");
+  expect(await open().diff("settings", "staged", "config")).toMatchObject({
+    added: 0,
+    removed: 0,
+    diff: { change: "renamed", oldPath: "config", hunks: [] },
+  });
+});
+
+test("a staged file and directory swap keeps each rename separate", async () => {
+  write(repo, "settings", "settings\n");
+  write(repo, "config/index", "index\n");
+  commitAll(env, repo);
+  git(env, repo, "mv", "settings", "temp");
+  git(env, repo, "mv", "config", "settings");
+  git(env, repo, "mv", "temp", "config");
+  const scene = open();
+  for (const [path, oldPath] of [
+    ["config", "settings"],
+    ["settings/index", "config/index"],
+  ] as const) {
+    expect(await scene.diff(path, "staged", oldPath)).toMatchObject({
+      added: 0,
+      removed: 0,
+      diff: { change: "renamed", oldPath, path, hunks: [] },
+    });
+  }
 });

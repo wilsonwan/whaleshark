@@ -32,6 +32,13 @@ export const operationFiles: readonly [string, (typeof gitOperations)[number]][]
   ["BISECT_LOG", "bisect"],
 ];
 
+type Status = Result<"git.status"> & { repository: GitRepository };
+type Cursor = NonNullable<Status["next"]>;
+export type KeepStatusPage = (head: string | null, next: Cursor, page: StatusPage) => void;
+export type StatusPage = (keep: KeepStatusPage) => Promise<Status>;
+
+const maxSnapshotEntries = 100_000;
+
 /**
  * `visitPath` is given each path of the status, old paths of renames included, listed or not.
  */
@@ -40,8 +47,9 @@ export async function readStatus(
   folder: string,
   repository: Repository,
   visitPath?: (path: Buffer) => void,
-  after?: Result<"git.status">["next"],
-): Promise<Result<"git.status"> & { repository: GitRepository }> {
+  after?: Cursor,
+  keep?: KeepStatusPage,
+): Promise<Status> {
   const output = await run({
     cwd: repository.root,
     args: [
@@ -57,20 +65,14 @@ export async function readStatus(
   });
   const folders = hiddenFolders(folder, repository.root);
   checkExit(output, { folders });
-  const { status, next } = await parseStatus(
+  const { status, candidates } = await parseStatus(
     repository.root,
     output.stdout,
     output.cut,
     visitPath,
     after,
+    keep ? maxSnapshotEntries : maxGitStatusEntries,
   );
-  const untracked = status.entries.filter((entry) => entry.kind === "untracked");
-  const secrets = await likelySecrets(
-    repository.root,
-    untracked.filter((entry) => !entry.leftOut).map((entry) => Buffer.from(entry.path)),
-  );
-  const left = new Set(secrets.map(String));
-  for (const entry of untracked) if (left.has(entry.path)) entry.leftOut = true;
   const operation = await readOperation(run, repository.root, folders);
   const remotes = await run({
     cwd: repository.root,
@@ -79,11 +81,31 @@ export async function readStatus(
     overflow: "cut",
   });
   const noRemote = remotes.code === 0 && !remotes.cut && !remotes.stdout.length;
-  return {
-    folder,
-    repository: { root: repository.root, operation, ...status, ...(noRemote ? { noRemote } : {}) },
-    ...(next && { next }),
-  };
+  async function page(start: number, save?: KeepStatusPage): Promise<Status> {
+    const { entries, next } = statusPage(candidates, start, status.truncated);
+    const untracked = entries.filter((entry) => entry.kind === "untracked");
+    const secrets = await likelySecrets(
+      repository.root,
+      untracked.filter((entry) => !entry.leftOut).map((entry) => Buffer.from(entry.path)),
+    );
+    const left = new Set(secrets.map(String));
+    for (const entry of untracked) if (left.has(entry.path)) entry.leftOut = true;
+    const end = start + entries.length;
+    if (next && end < candidates.length) save?.(status.head, next, (more) => page(end, more));
+    return {
+      folder,
+      repository: {
+        root: repository.root,
+        operation,
+        ...status,
+        entries,
+        truncated: next !== undefined,
+        ...(noRemote ? { noRemote } : {}),
+      },
+      ...(next && { next }),
+    };
+  }
+  return page(0, keep);
 }
 
 export async function readOperation(
@@ -194,15 +216,15 @@ function afterFields(record: Buffer, count: number): Buffer | undefined {
 
 /**
  * Reads the output of `git status --porcelain=v2 --branch -z`. When `cut` is true the output was
- * ended early: its last, unfinished record is left out and `complete` is false. Work is linear in
- * the output's size, and at most twice `maxGitStatusEntries` entries are held at once.
+ * ended early: its last, unfinished record is left out and `complete` is false.
  */
 async function parseStatus(
   root: string,
   output: Buffer,
   cut: boolean,
   visitPath: (path: Buffer) => void = () => {},
-  after?: Result<"git.status">["next"],
+  after: Cursor | undefined,
+  limit: number,
 ) {
   const cursor = after && { group: after.group, path: Buffer.from(after.path) };
   let start = 0;
@@ -249,6 +271,10 @@ async function parseStatus(
     intent.length = 0;
     if (cursor) candidates = candidates.filter((item) => byGroupThenPath(item, cursor) > 0);
     candidates.sort(byGroupThenPath);
+    if (candidates.length > limit) {
+      candidates.length = limit;
+      status.truncated = true;
+    }
   };
   const keep = (
     rank: number,
@@ -266,13 +292,7 @@ async function parseStatus(
     if (intentToAdd) intent.push(candidate);
   };
   for (let record = nextRecord(); record !== undefined; record = nextRecord()) {
-    if (candidates.length >= 2 * maxGitStatusEntries) {
-      await order();
-      if (candidates.length > maxGitStatusEntries) {
-        candidates.length = maxGitStatusEntries;
-        status.truncated = true;
-      }
-    }
+    if (candidates.length >= 2 * limit) await order();
     const type = String.fromCharCode(record[0] ?? 0);
     if (type === "#") {
       const header = record.subarray(2);
@@ -355,21 +375,24 @@ async function parseStatus(
       : { name: upstream, gone: true, ahead: null, behind: null };
   }
   await order();
+  return { status, candidates };
+}
+
+function statusPage(candidates: Candidate[], start: number, truncated: boolean) {
+  const entries: GitStatusEntry[] = [];
   let bytes = 2;
-  for (const candidate of candidates) {
-    if (status.entries.length === maxGitStatusEntries) {
-      status.truncated = true;
-      break;
-    }
-    const size = Buffer.byteLength(JSON.stringify(candidate.entry)) + 1;
-    if (bytes + size > maxGitStatusEntriesBytes) {
-      status.truncated = true;
-      break;
-    }
+  for (let i = start; i < candidates.length && entries.length < maxGitStatusEntries; i++) {
+    const entry = candidates[i]!.entry;
+    const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
+    if (bytes + size > maxGitStatusEntriesBytes) break;
     bytes += size;
-    status.entries.push(candidate.entry);
+    entries.push(entry);
   }
-  const last = candidates[status.entries.length - 1];
-  const next = status.truncated && last ? { group: last.group, path: last.entry.path } : undefined;
-  return { status, next };
+  const end = start + entries.length;
+  const last = candidates[end - 1];
+  const next =
+    (truncated || end < candidates.length) && last
+      ? { group: last.group, path: last.entry.path }
+      : undefined;
+  return { entries, next };
 }

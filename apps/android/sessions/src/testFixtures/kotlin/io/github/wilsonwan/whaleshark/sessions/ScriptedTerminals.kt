@@ -99,7 +99,8 @@ class ScriptedTerminals(private val machine: FakeMachine) {
         tell(id)
     }
 
-    suspend fun exited(id: String, code: Int) {
+    suspend fun exited(id: String, code: Int, command: JsonObject? = null) {
+        if (command != null) change(id, "command" to command)
         change(
             id,
             "state" to JsonPrimitive("exited"),

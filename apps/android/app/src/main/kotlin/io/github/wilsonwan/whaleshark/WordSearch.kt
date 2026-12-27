@@ -139,8 +139,7 @@ internal class WordSearch {
         val actions = computer.sessions.actions
         val found =
             when (part) {
-                Part.ARCHIVED ->
-                    actions.archived(computer.connection, null, words).found { Found(it.sessions) }
+                Part.ARCHIVED -> computer.searchArchive(words)
                 Part.INSIDE ->
                     actions.searchConversations(computer.connection, words).found {
                         Found(it.sessions, it.places, complete = it.complete)
@@ -150,6 +149,24 @@ internal class WordSearch {
         answers[computer.id to part] = found
         computer.hold()
         return found
+    }
+
+    private suspend fun SearchedComputer.searchArchive(words: String): Found {
+        val matches = mutableListOf<Entity>()
+        var before: ArchivePlace? = null
+        do {
+            val result = sessions.actions.archived(connection, before, words)
+            if (result !is SessionResult.Success) return Found(failed = true)
+            val page = result.value
+            if (
+                page.epoch != sessions.link.directory.snapshot.value.cursor?.epoch ||
+                    page.next != null && page.next == before
+            )
+                return Found(failed = true)
+            matches += page.sessions
+            before = page.next
+        } while (before != null && matches.size < ProtocolLimits.MAX_ARCHIVED_PAGE_SESSIONS)
+        return Found(matches.take(ProtocolLimits.MAX_ARCHIVED_PAGE_SESSIONS))
     }
 
     private fun <T> SessionResult<T>.found(read: (T) -> Found) =

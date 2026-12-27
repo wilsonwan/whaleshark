@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { beforeAll, expect, test } from "vite-plus/test";
 import { claudeCodeId } from "./claude-code.ts";
 import { maxHeldArchived } from "./sessions.ts";
@@ -181,6 +182,34 @@ test("a message that was refused is taken when it comes again, and a key counts 
     code: "invalid_params",
   });
 });
+
+test.each(["unqueue", "sendQueued"] as const)(
+  "a refresh still in transit cannot authorize %s of an edit",
+  async (action) => {
+    const older = await connect();
+    const editor = await connect();
+    const session = await startSession(editor, "fake", project);
+    const entry = randomUUID();
+    await send(editor, session, "late-steer");
+    await waitForAgentItem(editor, session);
+    await send(editor, session, "old", entry, "queue");
+    await queued(older, session);
+    await editor.client.call("sessions.editQueued", { session, entry, text: "use the helper" });
+    await queued(editor, session);
+    const act = () => older.client.call(`sessions.${action}`, { session, entry });
+    expect(await refusal(act())).toMatchObject({ code: "conflict" });
+    older.socket.pause();
+    const refreshed = older.client.call("sessions.queue", { session });
+    await once(older.socket, "readable");
+    const stale = refusal(act());
+    older.socket.resume();
+    expect((await refreshed).entries).toMatchObject([{ id: entry, revision: 1 }]);
+    expect(await stale).toMatchObject({ code: "conflict" });
+    expect(await refusal(act())).toMatchObject({ code: "conflict" });
+    await editor.client.call(`sessions.${action}`, { session, entry, revision: 1 });
+    await editor.client.call("sessions.stop", { session });
+  },
+);
 
 test("Undo and Send now keep the key of a message", async () => {
   const client = await connect();

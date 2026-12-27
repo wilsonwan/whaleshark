@@ -1141,3 +1141,38 @@ test("the first start after an update of an earlier version removes only the fil
     "Whaleshark-1.2.3-x86_64.AppImage",
   ]);
 });
+
+test("a managed login entry that cannot be rewritten keeps its previous image", async () => {
+  const { previous } = managedLauncher();
+  const login = join(root, ".config/autostart/whaleshark.desktop");
+  mkdirSync(join(root, ".config/autostart"), { recursive: true });
+  writeFileSync(login, previous);
+  const { updates } = await start();
+  await updates.download(version, 1);
+  const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+  vi.mocked(renameSync).mockImplementation((from, to) => {
+    if (to === login) throw Error("read only");
+    fs.renameSync(from, to);
+  });
+  await launch(next, version);
+  expect(readFileSync(login, "utf8")).toBe(previous);
+  expect(existsSync(old)).toBe(true);
+});
+
+test("an inaccessible login directory keeps the image that its entry starts", async () => {
+  const { previous } = managedLauncher();
+  const folder = join(root, ".config/autostart");
+  const login = join(folder, "whaleshark.desktop");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(login, previous);
+  const { updates } = await start();
+  await updates.download(version, 1);
+  chmodSync(folder, 0o400);
+  try {
+    await launch(next, version);
+  } finally {
+    chmodSync(folder, 0o700);
+  }
+  expect(readFileSync(login, "utf8")).toBe(previous);
+  expect(existsSync(old)).toBe(true);
+});

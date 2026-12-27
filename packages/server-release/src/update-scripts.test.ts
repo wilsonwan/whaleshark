@@ -190,6 +190,23 @@ if [ "$3" = "${program()}/.update" ]; then probe > "$HOME/probe"; fi`,
     expect(lines()[0]).toContain(first);
   });
 
+  test("only an abandoned install gives way to repair", () => {
+    expect(handOver(first).status).toBe(0);
+    writeFileSync(join(job(first), "state"), "install");
+    symlinkSync(version, join(program(), "current"));
+    for (const reply of ["ActiveState=active", "ActiveState=inactive\nJob=42", ""]) {
+      script("systemctl", `echo "${reply}"`);
+      expect(lines()[0]).toBe(`update=${first} person install ${version}`);
+    }
+    script("systemctl", "echo ActiveState=inactive");
+    expect(run(probeScript).stdout).toContain("incomplete=yes");
+    expect(lines()).toEqual([
+      "update=none",
+      `result=failed ${version} The update stopped during installation.`,
+    ]);
+    expect(existsSync(job(first))).toBe(true);
+  });
+
   test("a service file left disabled and inactive cannot keep a job waiting", () => {
     expect(handOver(first).status).toBe(0);
     script(

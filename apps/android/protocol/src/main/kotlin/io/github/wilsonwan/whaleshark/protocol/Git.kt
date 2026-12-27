@@ -10,6 +10,7 @@ import kotlinx.serialization.json.putJsonObject
 
 const val GIT_STATUS_PAGES = "git-status-pages"
 const val GIT_INIT = "git-init"
+const val GIT_PUSH_CHECKOUT = "git-push-checkout"
 const val GIT_PUSH_EXPECTED = "git-push-expected"
 const val GIT_COMMITS = "git-commits"
 const val PULL_PUBLISH_EXPECTED = "pull-publish-expected"
@@ -420,9 +421,10 @@ fun gitPull(target: FileTarget, run: String? = null) = remote(GitWrites.pull, ta
 internal fun JsonObjectBuilder.expectedCheckout(
     expected: GitRepository?,
     repository: ForgeRepository? = null,
+    key: String = "expected",
 ) {
     if (expected == null) return
-    putJsonObject("expected") {
+    putJsonObject(key) {
         put("root", expected.root)
         put("branch", requireNotNull(expected.branch))
         put("head", expected.head)
@@ -435,7 +437,12 @@ internal fun JsonObjectBuilder.expectedCheckout(
     }
 }
 
-fun gitPush(target: FileTarget, run: String? = null, expected: GitRepository? = null) =
+fun gitPush(
+    target: FileTarget,
+    run: String? = null,
+    expected: GitRepository? = null,
+    checkout: GitRepository? = null,
+) =
     SessionCall(
         GitWrites.push,
         buildJsonObject {
@@ -443,6 +450,7 @@ fun gitPush(target: FileTarget, run: String? = null, expected: GitRepository? = 
             if (run != null) put("run", run)
             if (expected != null) requireNotNull(expected.head)
             expectedCheckout(expected)
+            expectedCheckout(checkout, key = "checkout")
         },
     )
 
@@ -488,7 +496,13 @@ fun gitBranchChanges(session: String, commit: String? = null) =
 fun repositoryOwners(target: FileTarget) =
     SessionCall(GitWrites.owners, buildJsonObject { fileTarget(target) })
 
-fun putOnGitHub(target: FileTarget, owner: String, name: String, private: Boolean) =
+fun putOnGitHub(
+    target: FileTarget,
+    owner: String,
+    name: String,
+    private: Boolean,
+    checkout: GitRepository? = null,
+) =
     SessionCall(
         GitWrites.putOnGitHub,
         buildJsonObject {
@@ -496,5 +510,6 @@ fun putOnGitHub(target: FileTarget, owner: String, name: String, private: Boolea
             put("owner", owner)
             put("name", name)
             put("private", private)
+            expectedCheckout(checkout, key = "checkout")
         },
     )

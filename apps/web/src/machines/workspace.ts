@@ -1,4 +1,5 @@
 import {
+  webhooksFeature,
   sessionMoveFeature,
   moveHistoryFeature,
   fileViewsFeature,
@@ -21,6 +22,7 @@ import {
   manualWakeFeature,
   suggestNameFeature,
   deleteSessionFeature,
+  privateFilesFeature,
   sayInsteadFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
@@ -82,12 +84,14 @@ function sampleConnection(id: string, name: string): MachineState {
     connection: 1,
     server: { name, version: "" },
     features: [
+      webhooksFeature,
       fileViewsFeature,
       goOnFeature,
       keepRunsFeature,
       manualWakeFeature,
       suggestNameFeature,
       deleteSessionFeature,
+      privateFilesFeature,
       sessionMoveFeature,
       moveHistoryFeature,
       sayInsteadFeature,
@@ -189,6 +193,7 @@ function samplePart(
   const source = createMockSource(
     { ...sample, sessions, projects, scripts, timelines, queues },
     {
+      webhookHub: index === 0,
       computer: { network, id: row.serverId!, name: row.name },
       filePaths: sampleFilePaths(folder),
       forgeLinksByNumber: true,
@@ -308,7 +313,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       commit: (id, text) => call(id, (key) => git.commit(key, text)),
       fetch: (id, run) => call(id, (key) => git.fetch(key, run)),
       pull: (id, run) => call(id, (key) => git.pull(key, run)),
-      push: (id, run) => call(id, (key) => git.push(key, run)),
+      push: (id, ...args) => call(id, (key) => git.push(key, ...args)),
       owners: (id) => call(id, (key) => git.owners(key)),
       putOnGitHub: (id, fields) => call(id, (key) => git.putOnGitHub(key, fields)),
       getPullRequest: (id) => call(id, (key) => git.getPullRequest(key)),
@@ -364,6 +369,8 @@ export function createWorkspace(desktop: Desktop) {
   const hub = machines
     ? createHubComputers({
         choice: createHubChoice(ownKept),
+        desktop: machines,
+        discover: (listed) => others?.fromHub(listed),
         machines: () => store.get().machines,
         onMachines: (listener) => store.subscribe(listener),
         trustedWay: async (id) => machines.trustedWay?.(id),

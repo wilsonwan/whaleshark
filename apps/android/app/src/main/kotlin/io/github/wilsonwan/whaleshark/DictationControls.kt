@@ -311,6 +311,11 @@ internal fun DictationNotes(owner: Dictated) {
     val controller = owner.machine.dictation
     val attempt = controller.current(owner)
     RetainedEffect(owner) { onRetire { controller.closeFirstTalk(owner) } }
+    controller.missing
+        ?.takeIf { it.words == owner.failure }
+        ?.let { problem ->
+            SpeechRecovery(problem, owner.machine.dictationEngine()) { owner.failure = null }
+        }
     attempt?.notice?.let { MessageLine(it) }
     attempt?.moved?.let {
         val open = LocalOpenSettings.current

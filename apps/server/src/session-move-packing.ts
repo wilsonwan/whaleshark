@@ -155,9 +155,29 @@ export class SessionMovePacking implements MovePacking {
     }
   }
 
-  async pack(id: string, code: boolean, have: readonly string[], signal?: AbortSignal) {
+  async pack(
+    id: string,
+    code: boolean,
+    have: readonly string[],
+    signal?: AbortSignal,
+    familyDetails = true,
+  ) {
     const found = family(this.#options, id);
     if (found.state === "refused") throw new MoveProblem(found.message);
+    if (!familyDetails && found.records.some((record) => record.archivedAt !== null))
+      throw new MoveProblem("Update the receiving computer to keep archived children archived.");
+    if (code) {
+      const separate = found.records.find(
+        (record) =>
+          record.worktree &&
+          record.worktree.state !== "removed" &&
+          record.worktree.id !== found.root.worktree?.id,
+      );
+      if (separate)
+        throw new MoveProblem(
+          `${separate.title || separate.id} has a separate worktree. Move without code.`,
+        );
+    }
     check(!this.#busy() && !this.#sending.has(id));
     this.#sending.add(id);
     const dir = join(this.#base, randomUUID());
@@ -175,7 +195,7 @@ export class SessionMovePacking implements MovePacking {
       const writer = new Writer(path, signal);
       try {
         const { root, records } = found;
-        await conversation(this.#options, records, writer);
+        await conversation(this.#options, records, writer, code, familyDetails);
         if (code || have.length) {
           const place = await locate(
             this.#options,

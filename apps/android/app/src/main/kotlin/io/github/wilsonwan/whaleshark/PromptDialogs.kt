@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.wilsonwan.whaleshark.connection.HostKeyQuestion
 import io.github.wilsonwan.whaleshark.connection.SignInQuestion
@@ -106,9 +107,13 @@ internal fun PromptDialogs(
                         Column(Modifier.verticalScroll(rememberScrollState())) {
                             Text(question.text)
                             Link(question.link)
+                            if (question.isPassword())
+                                Text(
+                                    "Enter your password for ${question.connectionName}. Whaleshark does not store it."
+                                )
                             PasswordField(
                                 answer,
-                                question.label(),
+                                if (question.isPassword()) "Password" else "Answer",
                                 Modifier.testTag("answer"),
                                 visible = shown,
                                 inputTransformation = {
@@ -159,36 +164,53 @@ private fun OtherComputerDialog(question: HostKeyQuestion, close: () -> Unit) {
         onDismissRequest = close,
         title = { Text("This is not the $name on your list") },
         text = {
-            Text(
-                "The key that this computer shows at ${question.address.host} is not the one on your list for $name. Whaleshark does not connect to it.\n\n${question.keyType.oneLine()}\n${question.fingerprint}",
-                Modifier.verticalScroll(rememberScrollState()),
-            )
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "The key that this computer shows at ${question.address.host} is not the one on your list for $name. Whaleshark does not connect to it."
+                )
+                Fingerprint(question)
+            }
         },
         confirmButton = { Action("Close", "not-listed", onClick = close) },
     )
 }
 
 @Composable
-private fun FirstConnection(question: HostKeyQuestion) {
+internal fun FirstConnection(question: HostKeyQuestion) {
     var checking by remember { mutableStateOf(false) }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
         Text(
             "This phone remembers the computer from now on, and warns you if it ever changes.\n\n" +
                 "Is it your own computer, on your own network? Then it is fine to go on."
         )
         DetailsToggle("How to check", "trust-check", checking) { checking = !checking }
         if (!checking) return@Column
+        val file = hostKeyFile(question.keyType)
         Text(
-            "The computer shows this phone a fingerprint. It is the right computer when the same " +
-                "fingerprint is on ${question.connectionName} itself:\n\n" +
-                "${question.keyType.oneLine()}\n${question.fingerprint}" +
-                hostKeyFile(question.keyType)
-                    ?.let { "\n\nTo see it there, run this in a terminal:\nssh-keygen -lf $it" }
-                    .orEmpty(),
-            Modifier.testTag("trust-fingerprint"),
+            if (file == null)
+                "Check this fingerprint on ${question.connectionName} itself. Cancel if it differs."
+            else
+                "Run the command on ${question.connectionName} itself. Cancel if the fingerprints differ."
         )
+        Fingerprint(question)
+        if (file != null)
+            CodeBlock(
+                MarkdownBlock.Code("Terminal", "ssh-keygen -lf $file"),
+                wrap = true,
+                copyLabel = "Copy fingerprint command",
+                tag = "trust-command",
+            )
     }
 }
+
+@Composable
+private fun Fingerprint(question: HostKeyQuestion) =
+    CodeBlock(
+        MarkdownBlock.Code(question.keyType.oneLine(), question.fingerprint),
+        wrap = true,
+        copyLabel = "Copy host key fingerprint",
+        tag = "trust-fingerprint",
+    )
 
 /** Where OpenSSH keeps the host key of this type, or null for a type it has no usual file for. */
 private fun hostKeyFile(type: String): String? {
@@ -202,8 +224,7 @@ private fun hostKeyFile(type: String): String? {
     return "/etc/ssh/ssh_host_${name}_key.pub"
 }
 
-private fun SignInQuestion.label() =
-    if (!echo && text.contains("password", ignoreCase = true)) "Password" else "Answer"
+private fun SignInQuestion.isPassword() = !echo && text.contains("password", ignoreCase = true)
 
 @Composable
 private fun Message(text: String, link: String?) {

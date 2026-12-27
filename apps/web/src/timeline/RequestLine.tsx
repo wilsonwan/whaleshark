@@ -1,4 +1,4 @@
-import { Check, CircleMinus, Hand } from "lucide-react";
+import { Check, CircleMinus } from "lucide-react";
 import {
   allowedOf,
   endedTogetherWords,
@@ -11,7 +11,7 @@ import {
 } from "../requests";
 import { SentFiles } from "../pictures";
 import { OriginLine, useOrigin } from "../sessions";
-import { Badge } from "../ui/Badge";
+import { RequestButton } from "./RequestButton";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
 import { DisclosureButton, useDisclosure } from "./Disclosure";
@@ -83,10 +83,6 @@ function Files({ asked }: { asked: readonly PlacedApproval[] }) {
 const lineClass =
   "flex w-fit max-w-full min-w-0 items-center gap-2 rounded-row py-0.5 text-small text-muted";
 
-/**
-  A request that is not the one shown as a card: one that ended, or one that waits its turn. An
-  answered or dismissed question opens to show its answers, and several requests asked as one to show each.
-*/
 export function RequestLine({ item }: { item: RequestItem }) {
   const { open, trigger, panel } = useDisclosure();
   const agent = useSessionAgent()?.name ?? "The agent";
@@ -99,23 +95,18 @@ export function RequestLine({ item }: { item: RequestItem }) {
     opensQuestion && "answeredBy" in item ? item.answeredBy?.session : undefined,
   );
   if (item.outcome === "open")
-    return (
-      <article className={lineClass}>
-        <Hand aria-hidden className="size-3.5 shrink-0 text-appr-badge-fg" />
-        <span className="min-w-0 truncate">
-          <Revealed text={requestTitle(item.details, agent)} />
-        </span>
-        <Badge variant="approval">Waiting for you</Badge>
-      </article>
-    );
+    return <RequestButton id={item.request} title={requestTitle(item.details, agent)} />;
+  const answer = "answers" in item ? item.answers.map(answerText).filter(Boolean).join(" · ") : "";
   const words = joined.length ? endedTogetherWords(joined) : endedWords(item);
-  const state = joined.some(allowedOf) ? "answered" : mark(item);
+  const state = mark(item);
   const Mark = state === "answered" ? Check : CircleMinus;
   const row = (
     <>
       <Mark aria-hidden data-mark={state} className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate" title={words}>
-        <Revealed text={words} />
+        <Revealed
+          text={joined.length ? endedWords(item) : answer ? words + " · " + answer : words}
+        />
       </span>
     </>
   );
@@ -127,6 +118,7 @@ export function RequestLine({ item }: { item: RequestItem }) {
           {...trigger}
           arrow={false}
           aria-label={words}
+          aria-description={joined.length ? endedWords(item) : undefined}
           className={cx(lineClass, "px-1.5")}
         >
           {row}

@@ -164,9 +164,27 @@ internal class VoiceSettings(
             else -> modelComputer
         }?.takeUnless { it in noComputer }
 
+    fun source(cloud: Boolean): String? =
+        shared.source(
+            when {
+                kind == null -> Settings.dictationComputer
+                cloud -> Settings.dictationCloudComputer
+                else -> Settings.dictationModelComputer
+            }
+        )
+
     private fun earlierOnDesktop(computer: String) =
         if (shared.of(Settings.dictationCloud, computer) != true) LOCAL_ENGINE
         else shared.of(Settings.dictationProvider, computer) ?: FIRST_PROVIDER
+
+    fun chooseComputer(cloud: Boolean, computer: String, engine: String = FIRST_PROVIDER) {
+        if (kind == null) {
+            if (cloud && engine in cloudProviders) chooseCloud(engine)
+            else choose(if (cloud) DictateWith.CLOUD else DictateWith.MODEL)
+        }
+        shared[if (cloud) Settings.dictationCloudComputer else Settings.dictationModelComputer] =
+            computer
+    }
 
     fun chooseModel() = choose(DictateWith.MODEL)
 
@@ -198,7 +216,9 @@ internal class VoiceSettings(
         if (!moved) return null
         val to =
             if (engine == LOCAL_ENGINE) name else "${providerNames[engine] ?: engine} through $name"
-        return "Speech now goes to $to, as chosen on another device."
+        val from = source(engine != LOCAL_ENGINE)
+        val device = shared.computers.entries.value.find { it.id == from }?.name ?: "another device"
+        return "Speech now goes to $to, as chosen on $device."
     }
 
     /**

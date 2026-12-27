@@ -45,7 +45,7 @@ export function Elapsed({ start, step }: { start?: number; step?: number }) {
   return <span className="shrink-0 tabular-nums">{formatDuration(now - from)}</span>;
 }
 
-export function Jobs({ session }: { session: string }) {
+export function useJobs(session: string) {
   const context = useTerminals();
   const status = useConnection();
   const connection = connectionId(status);
@@ -60,33 +60,36 @@ export function Jobs({ session }: { session: string }) {
   const { records, notice, port } = list.state;
   const jobs = records.filter((t) => t.job && t.state === "running");
   if (!port || !jobs.length) return null;
-  return (
-    <div className="text-meta text-muted">
-      {jobs.map((t) => (
-        <div key={t.id} className="flex min-h-7 items-center gap-2">
-          <TerminalIcon className="size-3.5 shrink-0" />
-          <code className="min-w-0 flex-1 truncate" title={t.job}>
-            <Revealed text={t.job!} />
-          </code>
-          <ClockAhead value={clockAhead(status)}>
-            <Elapsed start={t.createdAt} />
-          </ClockAhead>
-          <button
-            type="button"
-            className="flex items-center gap-1 rounded-mark px-1.5 py-1 hover:bg-hover hover:text-error"
-            aria-label={"Stop " + t.job}
-            onClick={() => void list.close(t, true)}
-          >
-            <Square className="size-3" />
-            Stop
-          </button>
-        </div>
-      ))}
-      {notice && (
-        <p role="alert" className="text-error">
-          <Revealed text={notice.message} />
-        </p>
-      )}
-    </div>
-  );
+  return {
+    count: jobs.length,
+    list: (
+      <div className="text-meta text-muted">
+        {jobs.map((t) => (
+          <div key={t.id} className="flex min-h-7 items-center gap-2">
+            <TerminalIcon className="size-3.5 shrink-0" />
+            <code className="min-w-0 flex-1 truncate" title={t.job}>
+              <Revealed text={t.job!} />
+            </code>
+            <ClockAhead value={clockAhead(status)}>
+              <Elapsed start={t.createdAt} />
+            </ClockAhead>
+            <button
+              type="button"
+              className="flex items-center gap-1 rounded-mark px-1.5 py-1 hover:bg-hover hover:text-error"
+              aria-label={"Stop " + t.job}
+              onClick={() => void list.close(t, true)}
+            >
+              <Square className="size-3" />
+              Stop
+            </button>
+          </div>
+        ))}
+        {notice && (
+          <p role="alert" className="text-error">
+            <Revealed text={notice.message} />
+          </p>
+        )}
+      </div>
+    ),
+  };
 }

@@ -148,6 +148,7 @@ data class SettingsChange(
     val agentPreferences: Map<String, AgentPreference>? = null,
     /** Replaces every agent's list. Only for a server that gives one. */
     val onlyModels: Map<String, List<String>>? = null,
+    val quickReplies: Map<String, Boolean>? = null,
     val scope: SettingsScope? = null,
     /**
      * The entries that this changes or removes, by the setting whose list they are in. The server
@@ -206,6 +207,9 @@ data class SettingsChange(
         worktreeIdleDays?.let { put("worktreeIdleDays", it) }
         allowPortForwardStreams?.let { put("allowPortForwardStreams", it) }
         agentPreferences?.let { put("agentPreferences", agentPreferencesJson(it)) }
+        quickReplies?.let { replies ->
+            put("quickReplies", JsonObject(replies.mapValues { JsonPrimitive(it.value) }))
+        }
         onlyModels?.let { put("onlyModels", onlyModelsJson(it)) }
     }
 

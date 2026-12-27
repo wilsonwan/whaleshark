@@ -18,7 +18,7 @@ export function useHeaderRename() {
   }, headerRename);
 }
 
-type GiveTitle = (id: string, text: string) => void;
+export type GiveTitle = (id: string, text: string, expected: string) => Promise<boolean>;
 
 let give: GiveTitle | null = null;
 
@@ -31,6 +31,6 @@ export function provideGiveTitle(next: GiveTitle) {
 }
 
 /** Gives a session a title as renaming its row does: an empty or unchanged one is left out. */
-export function giveTitle(id: string, text: string) {
-  give?.(id, text);
+export function giveTitle(id: string, text: string, expected: string) {
+  return give?.(id, text, expected) ?? Promise.resolve(true);
 }

@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
@@ -76,7 +77,120 @@ class SameSettingsTest : ShellFixture() {
         )
 
     @Test
-    fun onlyTheChosenComputerThatOffersAgentUpdatesGetsTheSetting() = runTest {
+    @org.robolectric.annotation.Config(
+        qualifiers = "w412dp-h890dp-mdpi",
+        shadows = [org.robolectric.shadows.ShadowNativeHardwareRenderer::class],
+    )
+    fun fiveComputers() = runTest {
+        val hosts =
+            listOf("forge", "moon", "kiln", "desk", "lake").mapIndexed { i, name ->
+                name to
+                    computer(
+                            "updateAgents" to JsonPrimitive(i < 3),
+                            "agentPreferences" to buildJsonObject {},
+                        )
+                        .apply {
+                            features += "agent-updates"
+                            agents = buildJsonObject {
+                                putJsonArray("agents") {
+                                    for ((id, state) in
+                                        listOf(
+                                            "codex" to "ready",
+                                            "claude" to if (i == 1) "signed-out" else "ready",
+                                            "gemini" to if (i < 2) "missing" else "ready",
+                                            "opencode" to if (i < 3) "outdated" else "ready",
+                                        )) add(
+                                        setupAgents(state, unattended = true, id = id)["agents"]!!
+                                            .jsonArray
+                                            .single()
+                                            .jsonObject
+                                            .changed {
+                                                put("name", id.replaceFirstChar(Char::uppercase))
+                                                put("message", JsonNull)
+                                            }
+                                    )
+                                }
+                            }
+                        }
+            }
+        open(*hosts.toTypedArray())
+        openSettings("agents")
+        flush()
+        loaded("agent-gemini")
+        fun picture(name: String) {
+            val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+            java.io.File("build/$name.png").outputStream().use {
+                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        tag("choose-connection").assertDoesNotExist()
+        for (text in
+            listOf(
+                "Ready on 5 computers",
+                "Signed out on Moon",
+                "Update on 3",
+                "Not installed on 2",
+                "On for 3 of 5",
+            )) compose.onNodeWithText(text).assertExists()
+        picture("agents")
+        tag("update-agents").assertIsOff().performClick()
+        flush()
+        for ((i, host) in hosts.withIndex()) assertEquals(
+            if (i < 3) emptyList() else listOf(change("updateAgents" to true)),
+            host.second.updates(),
+        )
+        tag("update-agents").assertIsOn()
+        val gate = hosts.first().second.hold("agents.list")
+        tap("agents-refresh")
+        flush()
+        compose.onNodeWithText("Ready on 5 computers").assertExists()
+        gate.complete(Unit)
+        flush()
+        tap("agent-gemini")
+        flush()
+        loaded("agent-page")
+        picture("detail")
+        tag("agent-on").assertIsOn().performClick()
+        flush()
+        for ((_, fake) in hosts) {
+            val write = fake.updates().last()
+            assertEquals(JsonPrimitive("everywhere"), write["scope"])
+            assertEquals(
+                JsonPrimitive(true),
+                write["agentPreferences"]!!.jsonObject["gemini"]!!.jsonObject["off"],
+            )
+        }
+        tap("install-across")
+        tag("install-on-moon").assertIsOn().performClick()
+        tag("install-on-forge").assertIsOn()
+        tag("install-on-kiln").assertDoesNotExist()
+        tap("install-selected")
+        flush()
+        for ((i, host) in hosts.withIndex()) assertEquals(
+            if (i == 0) 1 else 0,
+            host.second.params("agents.setupStart").size,
+        )
+        tap("back")
+        val gates = hosts.take(3).map { it.second.hold("agents.setupStart") }
+        tap("agents-update-all")
+        flush()
+        for ((i, host) in hosts.withIndex()) {
+            val updates =
+                host.second.params("agents.setupStart").filter {
+                    it["agent"] == JsonPrimitive("opencode")
+                }
+            assertEquals(if (i < 3) 1 else 0, updates.size)
+            if (i < 3)
+                compose
+                    .onNodeWithText(host.first.replaceFirstChar(Char::uppercase) + " · Updating…")
+                    .assertExists()
+        }
+        gates.forEach { it.complete(Unit) }
+        flush()
+    }
+
+    @Test
+    fun anOlderComputerIsNamedAndLeftOutOfUpdates() = runTest {
         val agents = buildJsonObject {
             putJsonArray("agents") {
                 for (id in listOf("first", "second")) add(
@@ -95,15 +209,7 @@ class SameSettingsTest : ShellFixture() {
         open("forge" to forge, "kiln" to kiln)
         openSettings("agents")
         flush()
-        tap("choose-connection")
-        tap("connection-forge")
-        flush()
-        loaded("agent-first")
-        tag("agents-update-all").assertDoesNotExist()
-        tag("update-agents").assertDoesNotExist()
-        tap("choose-connection")
-        tap("connection-kiln")
-        flush()
+        compose.onNodeWithText("Forge was left out of automatic updates.").assertExists()
         loaded("agents-update-all")
         tag("update-agents").assertIsOff().performClick()
         flush()
@@ -116,6 +222,220 @@ class SameSettingsTest : ShellFixture() {
         )
         assertTrue(forge.params("agents.setupStart").isEmpty())
         assertTrue(forge.updates().isEmpty())
+    }
+
+    @Test
+    fun aFailedChangeNamesTheComputerAndLeavesTheOtherOneOn() = runTest {
+        val forge = computer("updateAgents" to JsonPrimitive(false))
+        val moon = computer("updateAgents" to JsonPrimitive(false))
+        for (fake in listOf(forge, moon)) fake.features += "agent-updates"
+        open("forge" to forge, "moon" to moon)
+        openSettings("agents")
+        flush()
+        loaded("update-agents")
+        moon.failNext("settings.update", "invalid_params", "Could not save")
+        tap("update-agents")
+        flush()
+        compose.onNodeWithText("Moon · Could not save", substring = true).assertExists()
+        compose.onNodeWithText("On for 1 of 2").assertExists()
+        tap("update-agents")
+        flush()
+        tag("update-agents").assertIsOn()
+        assertEquals(1, forge.updates().size)
+        assertEquals(2, moon.updates().size)
+    }
+
+    @Test
+    fun automaticUpdatesReachAComputerThatComesBackAfterLeavingAgents() = runTest {
+        val forge = computer("updateAgents" to JsonPrimitive(false))
+        val moon = computer("updateAgents" to JsonPrimitive(false))
+        for (fake in listOf(forge, moon)) fake.features += "agent-updates"
+        open("forge" to forge, "moon" to moon)
+        moon.drop()
+        flush()
+        openSettings("agents")
+        flush()
+        loaded("update-agents")
+        tap("update-agents")
+        flush()
+        compose.onNodeWithText("Moon will get the change", substring = true).assertExists()
+        assertTrue(moon.updates().isEmpty())
+        tap("back")
+        moon.connect()
+        flush()
+        assertEquals(listOf(change("updateAgents" to true)), moon.updates())
+        moon.drop()
+        flush()
+        moon.connect()
+        flush()
+        assertEquals(1, moon.updates().size)
+    }
+
+    @Test
+    fun aPrivateChoiceStaysOnItsComputerAndSignInNamesItsComputer() = runTest {
+        val preferences = "agentPreferences" to buildJsonObject {}
+        val forge = computer(preferences)
+        val moon = computer(preferences, "onlyHere" to buildJsonArray { add("agentPreferences") })
+        for (fake in listOf(forge, moon)) fake.agents = setupAgents("signed-out")
+        open("forge" to forge, "moon" to moon)
+        openSettings("agents")
+        flush()
+        loaded("agent-future7")
+        tap("agent-future7")
+        flush()
+        tap("agent-on")
+        flush()
+        assertEquals(1, forge.updates().size)
+        assertTrue(moon.updates().isEmpty())
+        tag("agent-page-list").performScrollToNode(hasText("Sign in on Moon"))
+        compose.onNodeWithText("Sign in on Moon").performClick()
+        flush()
+        tag("agent-setup").assertExists()
+        compose
+            .onAllNodesWithText("Sign in to Fixture on Moon", useUnmergedTree = true)
+            .onFirst()
+            .assertExists()
+        tap("setup-start")
+        flush()
+        assertTrue(forge.params("agents.setupStart").isEmpty())
+        assertEquals(1, moon.params("agents.setupStart").size)
+    }
+
+    @Test
+    fun quickRepliesStayOnTheNamedComputer() = runTest {
+        val computers =
+            listOf("forge", "moon").map { name ->
+                name to
+                    computer("quickReplies" to buildJsonObject {}).apply {
+                        features += "quick-replies"
+                        agents = catalogue(capable("fake", "steer", "sideChat"))
+                    }
+            }
+        open(*computers.toTypedArray())
+        openSettings("agents")
+        flush()
+        loaded("agent-fake")
+        tap("agent-fake")
+        flush()
+        val label = "Quick replies while it works on Moon"
+        tag("agent-page-list").performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).performClick()
+        flush()
+        assertTrue(computers.first().second.updates().isEmpty())
+        assertEquals(
+            buildJsonObject { put("fake", true) },
+            computers.last().second.updates().single()["quickReplies"],
+        )
+    }
+
+    @Test
+    fun aSharedModelRefusedOnOneComputerKeepsTheFormForRetry() = runTest {
+        val computers =
+            listOf("forge", "moon").map { name ->
+                name to
+                    computer("agentPreferences" to buildJsonObject {}).apply {
+                        agents = catalogue(capable("fake", "models"))
+                        models["fake"] = fullList
+                    }
+            }
+        open(*computers.toTypedArray())
+        openSettings("agents")
+        flush()
+        loaded("agent-fake")
+        tap("agent-fake")
+        flush()
+        tag("agent-page-list").performScrollToNode(hasTestTag("agent-add"))
+        tap("agent-add")
+        tag("add-model-id").performTextInput("mine/two")
+        computers.last().second.failNext("settings.update", "permission_denied", "Busy")
+        tap("added-save")
+        flush()
+        tag("add-model-id").assertTextContains("mine/two")
+        compose.onNodeWithText("Moon · Busy").assertExists()
+        tap("added-save")
+        flush()
+        tag("add-model-id").assertDoesNotExist()
+        for ((_, fake) in computers) {
+            val preference =
+                fake.updates().last()["agentPreferences"]!!.jsonObject["fake"]!!.jsonObject
+            assertEquals(
+                JsonPrimitive("mine/two"),
+                preference["added"]!!.jsonArray.single().jsonObject["id"],
+            )
+        }
+    }
+
+    @Test
+    fun aModelTypedForOneComputerStaysWhileThatComputerReconnects() = runTest {
+        val (forge, moon) =
+            listOf(emptyList(), listOf("agentPreferences")).map { own ->
+                computer(
+                        "agentPreferences" to buildJsonObject {},
+                        "onlyHere" to buildJsonArray { own.forEach { add(it) } },
+                    )
+                    .apply {
+                        agents = catalogue(capable("fake", "models"))
+                        models["fake"] = fullList
+                    }
+            }
+        open("forge" to forge, "moon" to moon)
+        openSettings("agents")
+        flush()
+        loaded("agent-fake")
+        tap("agent-fake")
+        flush()
+        tag("agent-page-list").performScrollToNode(hasTestTag("edit-models-moon"))
+        tap("edit-models-moon")
+        flush()
+        tag("agent-page-list").performScrollToNode(hasTestTag("agent-add"))
+        tap("agent-add")
+        tag("add-model-id").performTextInput("mine/two")
+        moon.drop()
+        flush()
+        tag("add-model-id").assertDoesNotExist()
+        moon.connect()
+        flush()
+        tag("add-model-id").assertTextContains("mine/two")
+        tap("added-save")
+        flush()
+        tag("add-model-id").assertDoesNotExist()
+        assertEquals(1, moon.updates().size)
+        assertEquals(0, forge.updates().size)
+    }
+
+    @Test
+    fun sharedModelsStartingChoiceAndStarsAreEditedOnce() = runTest {
+        val computers =
+            listOf("forge", "kiln").map { name ->
+                name to
+                    computer("agentPreferences" to buildJsonObject {}).apply {
+                        agents = catalogue(capable("fake", "models"))
+                        models["fake"] = fullList
+                        favorites()
+                    }
+            }
+        open(*computers.toTypedArray())
+        openSettings("agents")
+        flush()
+        loaded("agent-fake")
+        tap("agent-fake")
+        flush()
+        loaded("agent-show-b")
+        tap("agent-show-b")
+        flush()
+        tap("agent-start-with")
+        flush()
+        tap("start-with-c")
+        flush()
+        compose.onNodeWithContentDescription("Star Name a").performClick()
+        flush()
+        for ((_, fake) in computers) {
+            val preference =
+                fake.updates().last()["agentPreferences"]!!.jsonObject["fake"]!!.jsonObject
+            assertEquals(JsonPrimitive("c"), preference["startWith"])
+            assertEquals(buildJsonArray { add("b") }, preference["hidden"])
+            assertEquals(JsonPrimitive("a"), fake.params("favorites.add").single()["model"])
+        }
     }
 
     @Test
@@ -333,11 +653,6 @@ class SameSettingsTest : ShellFixture() {
         open("forge" to forge, "kiln" to computer())
         openSettings("agents")
         flush()
-        if (compose.onAllNodesWithTag("choose-connection").fetchSemanticsNodes().isNotEmpty()) {
-            tap("choose-connection")
-            tap("connection-forge")
-            flush()
-        }
         loaded("agent-fake")
         tap("agent-fake")
         flush()

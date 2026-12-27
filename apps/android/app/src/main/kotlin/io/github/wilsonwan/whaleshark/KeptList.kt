@@ -74,7 +74,7 @@ private fun EntityData.forTheList() =
 internal class KeptLists(folder: () -> File) {
     private val folder by lazy { folder().resolve("lists") }
 
-    private fun file(machine: String) =
+    fun file(machine: String) =
         folder.resolve(UUID.nameUUIDFromBytes(machine.toByteArray()).toString())
 
     /** Null when there is none. A file that cannot be read is removed. */

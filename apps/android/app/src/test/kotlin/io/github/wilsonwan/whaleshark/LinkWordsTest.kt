@@ -129,10 +129,12 @@ class LinkWordsTest {
         fun links(pulls: Int, issues: Int, state: String?): String = label {
             putJsonObject("links") {
                 put("pulls", pulls)
+                if (state == "open") put("ready", true)
                 put("issues", issues)
                 put("state", state)
             }
         }
+        assertTrue(links(1, 0, "open").endsWith("1 pull request, ready to merge"))
         assertTrue(links(3, 2, "failed").endsWith(", 3 pull requests, failed"))
         assertTrue(links(50, 0, "attention").endsWith(", 50 pull requests, needs you"))
         assertTrue(links(2, 0, "later").endsWith(", 2 pull requests"))

@@ -12,6 +12,29 @@ import org.junit.Test
 
 class HubChoiceTest {
     @Test
+    fun onlyAChangeFromAKnownHubIsAnnounced() = runTest {
+        val storage = MemoryStorage()
+        val kept = MemoryStorage()
+        val (choice, shared) = choice(storage, kept)
+        shared[Settings.hub] = KILN
+        assertFalse(choice.state.value.replacement)
+        val (later, settings) = choice(storage, kept)
+        assertFalse(later.state.value.replacement)
+        settings[Settings.hubReach] = true
+        assertFalse(later.state.value.replacement)
+        settings[Settings.hub] = LAMP
+        assertTrue(later.state.value.replacement)
+        val (again) = choice(storage, kept)
+        assertTrue(again.state.value.replacement)
+        again.setAside()
+        assertTrue(choice(storage, kept).first.state.value.setAside)
+        again.choose(DESK)
+        assertFalse(again.state.value.replacement)
+        again.choose(null)
+        assertFalse(again.state.value.replacement)
+    }
+
+    @Test
     fun aHubThatAnotherDeviceChoseIsOnlyAQuestion() = runTest {
         val storage = MemoryStorage()
         val (choice, shared) = choice(storage)
@@ -24,7 +47,7 @@ class HubChoiceTest {
         choice.confirm()
         assertEquals(KILN, choice.state.value.used)
         shared[Settings.hub] = LAMP
-        assertEquals(ChosenHub(LAMP), choice.state.value)
+        assertEquals(ChosenHub(LAMP, replacement = true), choice.state.value)
         shared[Settings.hub] = KILN
         assertNull("an earlier answer does not come back", choice.state.value.used)
     }
@@ -90,6 +113,25 @@ class HubChoiceTest {
         shared[Settings.hub] = KILN
         assertEquals(emptyList<NamedComputer>(), choice.left.value)
         assertNull(choice.earlier)
+    }
+
+    @Test
+    fun dismissingAReportSurvivesRestartAndLaterSharing() = runTest {
+        val storage = MemoryStorage()
+        choice(storage).first.setAside(KILN)
+        val (choice, shared) = choice(storage)
+        assertEquals(KILN, choice.state.value.dismissed)
+        shared[Settings.hub] = KILN
+        assertTrue(choice.state.value.setAside)
+        choice.confirm()
+        choice.letReach(true)
+        choice.stopUsing()
+        assertNull(choice.state.value.used)
+        assertFalse(choice.state.value.reach.used)
+        assertTrue(shared[Settings.hubReach])
+        assertEquals(KILN, shared[Settings.hub])
+        shared[Settings.hub] = LAMP
+        assertFalse(choice.state.value.setAside)
     }
 
     @Test

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 
 /** Feature of servers that show the devices of their computer. */
 const val DEVICES = "devices"
+const val AGENT_DESKTOPS = "agent-desktops"
 
 /** Feature of servers that say which agent acts on a device. */
 const val DEVICE_USE = "device-use"
@@ -14,11 +15,13 @@ const val DEVICE_USE = "device-use"
 enum class DeviceKind {
     EMULATOR,
     PHONE,
+    DESKTOP,
 }
 
 enum class DevicePlatform {
     ANDROID,
     IOS,
+    LINUX,
 }
 
 enum class DeviceState {
@@ -113,6 +116,8 @@ data class Device(
     val isStopping: Boolean = false,
     val settings: EmulatorSettings? = null,
     val needsUsbRules: Boolean = false,
+    val offId: String? = null,
+    val session: String? = null,
 )
 
 /**
@@ -125,6 +130,7 @@ data class DeviceList(
     val devices: List<Device>,
     val emulators: Emulators? = null,
     val setup: DeviceSetup? = null,
+    val desktopSetup: DesktopSetup? = null,
 )
 
 /** What an event says of the devices. */
@@ -189,6 +195,8 @@ private fun readDevice(f: Fields): Device {
         f.isTrue("isStopping"),
         readEmulatorSettings(f),
         f.textOrNull("problem") == "usb-rules",
+        f.textOrNull("offId"),
+        f.textOrNull("session"),
     )
 }
 
@@ -203,6 +211,13 @@ private fun readDevices(f: Fields) =
         },
         f.optional("setup") { value, path ->
             readDeviceSetup(Fields(readObject(value, path), path))
+        },
+        f.optional("desktopSetup") { value, path ->
+            val setup = Fields(readObject(value, path), path)
+            DesktopSetup(
+                setup.texts("missing", 12, 80),
+                setup.optional("command") { text, at -> readText(text, at, 400) },
+            )
         },
     )
 
@@ -350,3 +365,8 @@ object DeviceAnswers {
     /** Asks for a full picture, as the app lost its place. */
     fun renew() = byteArrayOf(RENEW)
 }
+
+data class DesktopSetup(val missing: List<String>, val command: String?)
+
+fun startDesktop(session: String) =
+    SessionCall(DeviceMethods.start, buildJsonObject { put("session", session) })

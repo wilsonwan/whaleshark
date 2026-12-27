@@ -22,15 +22,15 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
 internal fun SignInStart(setups: AgentSetups, target: SetupView, review: SetupReview) {
     val offer = checkNotNull(review.signIn)
     if (!review.provider) {
-        Action("Try again", "setup-start", look = Look.FILLED) {
+        Action("Try again" + LocalSetupComputer.current, "setup-start", look = Look.FILLED) {
             setups.start(target, "") { true }
         }
         Action("Close", "setup-cancel", onClick = setups::back)
         return
     }
-    Text("Which provider do you use?")
+    Text("Which provider do you use${LocalSetupComputer.current}?")
     for (provider in offer.commonProviders) Action(
-        provider.name.oneLine(),
+        provider.name.oneLine() + LocalSetupComputer.current,
         "setup-provider-${provider.id}",
         Modifier.fillMaxWidth(),
         look = Look.TONAL,
@@ -70,7 +70,7 @@ internal fun SignInStart(setups: AgentSetups, target: SetupView, review: SetupRe
     if (refused) Text(INVALID_ENTRY)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Action(
-            "Continue",
+            "Continue" + LocalSetupComputer.current,
             "setup-start",
             enabled = review.accepts(typed),
         ) {
@@ -100,8 +100,12 @@ private fun ProviderSheet(
             null -> LinearProgressIndicator(Modifier.fillMaxWidth().testTag("providers-loading"))
             is Failure ->
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    MessageLine(providers.message.oneLine())
-                    Action("Try again", "providers-again", onClick = read)
+                    MessageLine(providers.message.oneLine() + LocalSetupComputer.current)
+                    Action(
+                        "Try again" + LocalSetupComputer.current,
+                        "providers-again",
+                        onClick = read,
+                    )
                 }
             is Success -> {
                 SheetSearch(search, "Search providers", "provider-search")
@@ -149,7 +153,7 @@ internal fun SignInSteps(setups: AgentSetups, target: SetupView, id: String, age
             Text(ask.question.oneLine())
             ask.options.forEachIndexed { at, option ->
                 Action(
-                    option.oneLine(),
+                    option.oneLine() + LocalSetupComputer.current,
                     "setup-choice-$at",
                     Modifier.fillMaxWidth(),
                     enabled = !setups.sending(id),
@@ -164,7 +168,7 @@ internal fun SignInSteps(setups: AgentSetups, target: SetupView, id: String, age
     }
     Details(setups, target, id, agent)
     Action(
-        if (setups.stopping(id)) "Stopping…" else "Cancel",
+        if (setups.stopping(id)) "Stopping…" else "Cancel" + LocalSetupComputer.current,
         "setup-stop",
         enabled = !setups.stopping(id),
     ) {
@@ -229,7 +233,7 @@ private fun LineField(
     if (refused) Text(INVALID_ENTRY)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Action(
-            "Continue",
+            "Continue" + LocalSetupComputer.current,
             "setup-continue",
             enabled =
                 !setups.sending(id) && if (line.isEmpty()) ask.optional else validSetupInput(line),
@@ -266,5 +270,5 @@ internal fun SignInFailed(target: SetupView, run: SetupRun, agent: String) {
         }
     )
     if (target.apiKey) Text("Check the provider and the key.")
-    target.problem?.let { MessageLine(it.oneLine()) }
+    target.problem?.let { MessageLine(it.oneLine() + LocalSetupComputer.current) }
 }

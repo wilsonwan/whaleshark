@@ -1,6 +1,5 @@
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
-import { BackgroundPill } from "../background";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
@@ -101,14 +100,8 @@ function Conversation({ session, coordinates }: { session: Session; coordinates:
   return (
     <Page session={session}>
       <>
-        <Timeline
-          key={session.id}
-          session={session}
-          handle={timeline}
-          foldsEarlier={coordinates}
-          beside={<BackgroundPill session={session} />}
-        />
-        <div className="flex shrink-0 flex-col overflow-hidden [scrollbar-gutter:stable_both-edges]">
+        <Timeline key={session.id} session={session} handle={timeline} foldsEarlier={coordinates} />
+        <div className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <NextPill session={session} />
             <Fragment key={session.id}>

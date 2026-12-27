@@ -19,6 +19,45 @@ import org.robolectric.annotation.Config
 
 class SessionMenuTest : ShellFixture() {
     @Test
+    fun subagentsStayOpenAcrossTheSplitLayout() = runTest {
+        val fake = openList()
+        fake.change(FakeMachine.session("s2").sessionData { put("parent", "s1") })
+        flush()
+        tap("session-s1")
+        loaded("message")
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tag("menu-subagents").performScrollTo().performClick()
+        tag("subagent-s2").assertExists()
+        RuntimeEnvironment.setQualifiers("w800dp-h400dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("message")
+        tag("session-list-grip").assertExists()
+        tag("subagent-s2").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h800dp")
+    fun addStaysOpenAcrossTheSplitLayout() = runTest {
+        openList()
+        tap("session-s1")
+        loaded("message")
+        tap("attach")
+        tag("add-prompt").assertExists()
+        RuntimeEnvironment.setQualifiers("w800dp-h400dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("message")
+        tag("session-list-grip").assertExists()
+        tag("add-prompt").assertExists()
+        RuntimeEnvironment.setQualifiers("w400dp-h800dp")
+        compose.activityRule.scenario.recreate()
+        awaitTag("message")
+        tag("session-list-grip").assertDoesNotExist()
+        tag("add-prompt").assertExists()
+        tap("close-sheet")
+        tag("add-prompt").assertDoesNotExist()
+    }
+
+    @Test
     fun makeFolderMovesTheSessionOnItsComputer() = runTest {
         val folder = FakeMachine.project().sessionData { put("withoutFolder", true) }
         val row = FakeMachine.session("s1").sessionData { put("pinnedAt", 1) }
@@ -107,6 +146,49 @@ class SessionMenuTest : ShellFixture() {
         assertEquals(JsonNull, fake.params("sessions.snooze").last()["until"])
     }
 
+    @Test fun keepPrivateFiles() = deletePrivateFiles(false)
+
+    @Test fun removePrivateFiles() = deletePrivateFiles(true)
+
+    @Test fun partialFileDeletion() = deletePrivateFiles(true, partial = true)
+
+    private fun deletePrivateFiles(remove: Boolean, partial: Boolean = false) = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project().sessionData { put("withoutFolder", true) },
+                    FakeMachine.session("s1"),
+                ),
+            )
+        fake.features = listOf("delete-session", "delete-session-files")
+        if (partial)
+            fake.answers("sessions.delete") { buildJsonObject { put("keptPath", "/private/work") } }
+        openList(fake)
+        more("s1")
+        choose("Archive")
+        tap("side-sheet-open")
+        tap("manage-archives")
+        flush()
+        more("s1")
+        choose("Delete")
+        flush()
+        text("Private folder (123 B)\n/private/work").assertExists()
+        tag("delete-files").assertIsOff()
+        if (remove) tap("delete-files")
+        tap("confirm-delete")
+        flush()
+        assertEquals(
+            if (remove) JsonPrimitive(true) else null,
+            fake.params("sessions.delete").single()["deleteFiles"],
+        )
+        if (partial)
+            text("Could not delete all files. Some may already be gone. Check /private/work")
+                .assertExists()
+        if (remove) text("Files kept at /private/work").assertDoesNotExist()
+        else text("Files kept at /private/work").assertExists()
+    }
+
     @Test
     fun deleteOnlyFromArchiveAfterConfirmation() = runTest {
         val fake =
@@ -130,6 +212,7 @@ class SessionMenuTest : ShellFixture() {
         text("Delete “\u2068First draft\u2069”? This cannot be undone. Files in the folder stay.")
             .assertExists()
         tap("cancel-delete")
+        assertTrue(fake.params("sessions.privateFiles").isEmpty())
         assertTrue(fake.params("sessions.delete").isEmpty())
         choose("Delete")
         tap("confirm-delete")
@@ -202,6 +285,30 @@ class SessionMenuTest : ShellFixture() {
         tag("session-title").assertTextContains("New name")
         choose("Save")
         assertEquals(JsonPrimitive(id), fake.params("sessions.rename").single()["session"])
+    }
+
+    @Test
+    fun renameKeepsTheDraftWhenTheTitleChangesElsewhere() = runTest {
+        val fake = openList()
+        more("s1")
+        choose("Rename")
+        tag("session-title").performTextReplacement("Mine")
+        fake.change(FakeMachine.session("s1").sessionData { put("title", "Theirs") })
+        flush()
+        tag("session-title").assertTextContains("Mine")
+        text("Save").assertIsNotEnabled()
+    }
+
+    @Test
+    fun renameKeepsTheDraftWhenTheServerRejectsTheOldTitle() = runTest {
+        val fake = openList()
+        more("s1")
+        choose("Rename")
+        tag("session-title").performTextReplacement("Mine")
+        fake.failNext("sessions.rename", "session_busy", "The session name has changed.")
+        choose("Save")
+        tag("session-title").assertTextContains("Mine")
+        text("Save").assertIsNotEnabled()
     }
 
     @Test

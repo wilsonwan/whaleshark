@@ -161,6 +161,8 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         if (!opened && pending == null) return
         if (fresh && connection != null && project != null) worktree.load(connection, project)
         else worktree.observe(connection, project)
+        val source = proposedFrom?.source?.takeIf { proposal != null }
+        worktree.propose(source?.let { Base.Remote(it.remote, it.branch) })
     }
 
     private var proposal: Pair<String, Entity>? by mutableStateOf(null)
@@ -348,14 +350,23 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
         val moved = to.draft.edit(from.draft.text, limit, puttingBack = true)
         val freesSlot = source === destination && rest.empty
         if (to.draft.empty && !moved.empty && !freesSlot && !destination.canReserve(to.key)) return
-        from.input.invalidatePicker()
-        to.input.invalidatePicker()
-        from.draft = rest
-        to.draft = moved
+        from.acceptExchange(rest)
+        to.acceptExchange(moved)
         waiting.add(other.waiting.release(), other.waiting.problems)
         other.waiting.clear()
         if (other.input.draft.chips.isNotEmpty())
             input.report("The attachments stay on ${name.oneLine()}. Add them here again.")
+    }
+
+    private fun acceptExchange(next: Draft) {
+        input.invalidatePicker()
+        proposal = null
+        proposedFrom = null
+        worktree.propose(null)
+        machine.drafts.settle(key)
+        val project = projectId ?: machine.drafts.origin(key)?.project
+        if (project != null) machine.drafts.belongsTo(key, Origin(project))
+        draft = next
     }
 
     /** Opens in place of the form of another connection, on that [project] of its own. */
@@ -377,7 +388,7 @@ internal class NewSessionState(override val machine: MachineSessions) : Dictated
     fun close() {
         conversation?.left()
         modelSheet.close()
-        input.focus(false)
+        input.leave()
         opened = false
         machine.models.observe()
     }

@@ -7,14 +7,30 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 const val START_ANEW = "start-anew"
+const val CHECKED_SESSION_ACTIONS = "checked-session-actions"
 const val MANUAL_WAKE = "manual-wake"
 const val UNTIL_WOKEN = 8_640_000_000_000_000L
 const val SUGGEST_NAME = "suggest-name"
 const val ARCHIVE_AFTER_MERGE = "archive-after-merge"
 const val DELETE_SESSION = "delete-session"
 
-fun deleteSession(session: String) =
-    SessionCall(SessionMethods.delete, buildJsonObject { put("session", entityId(session)) })
+const val PRIVATE_FILES = "delete-session-files"
+
+data class PrivateFiles(val path: String, val bytes: Long?, val shared: Boolean)
+
+data class DeleteResult(val keptPath: String?)
+
+fun privateFiles(session: String) =
+    SessionCall(SessionMethods.privateFiles, buildJsonObject { put("session", entityId(session)) })
+
+fun deleteSession(session: String, deleteFiles: Boolean = false) =
+    SessionCall(
+        SessionMethods.delete,
+        buildJsonObject {
+            put("session", entityId(session))
+            if (deleteFiles) put("deleteFiles", true)
+        },
+    )
 
 const val KEEP_RUNS = "keep-runs"
 
@@ -53,7 +69,9 @@ fun renameSession(session: String, title: String, expected: String? = null) =
     SessionCall(
         SessionMethods.rename,
         buildJsonObject {
-            expected?.let { put("expected", requireNotNull(sessionTitle(it))) }
+            expected?.let {
+                put("expected", if (it.isEmpty()) it else requireNotNull(sessionTitle(it)))
+            }
             put("session", entityId(session))
             put("title", requireNotNull(sessionTitle(title)))
         },
@@ -88,10 +106,16 @@ fun goOnAfterLimit(session: String, on: Boolean) =
         },
     )
 
-fun snoozeSession(session: String, until: Long?) =
+fun snoozeSession(
+    session: String,
+    until: Long?,
+    expected: Long? = null,
+    checking: Boolean = expected != null,
+) =
     SessionCall(
         SessionMethods.snooze,
         buildJsonObject {
+            if (checking) put("expected", expected)
             require(until == null || until in 0..MAX_SAFE_INTEGER)
             put("session", entityId(session))
             put("until", until)

@@ -651,7 +651,7 @@ class ForgeStore(
             return
         }
         if (work.pending.value.any { it.conflicts(form.place) } || view.question != null) return
-        val request =
+        fun submission() =
             Submission(
                 form,
                 captured,
@@ -662,7 +662,19 @@ class ForgeStore(
                 view.visit,
                 selected.pull,
             )
-        if (!eligible(request)) return
+        val request = submission()
+        if (!eligible(request, beforeCheck = true)) return
+        if (form.action == ForgeOperation.MERGE) {
+            selected = selected.copy(retryMerge = false)
+            loadItem(true) {
+                if (view.visit != request.visit || view.version != request.version) return@loadItem
+                val refreshed = submission()
+                if (eligible(refreshed)) view = view.copy(question = refreshed)
+                else if (selected.pull?.summary?.mergeable == "unknown" && view.form === form)
+                    selected = selected.copy(retryMerge = true)
+            }
+            return
+        }
         if (form.action.question) view = view.copy(question = request) else dispatch(request)
     }
 
@@ -674,7 +686,11 @@ class ForgeStore(
             view = view.copy(notice = "The confirmation expired. Nothing was sent.", tooOld = false)
     }
 
-    internal fun eligible(request: Submission, shown: Browser = view): Boolean {
+    internal fun eligible(
+        request: Submission,
+        shown: Browser = view,
+        beforeCheck: Boolean = false,
+    ): Boolean {
         val form = request.form
         return request.foreground === foreground &&
             request.foreground() &&
@@ -689,6 +705,9 @@ class ForgeStore(
             !shown.leaving &&
             (form.place.tab == ForgeTab.PULLS || shown.offers(form.action)) &&
             (!form.needsDraft || shown.form === form && work.drafts.value[form.key] === form) &&
+            (beforeCheck ||
+                form.action != ForgeOperation.MERGE ||
+                request.pull?.summary?.mergeable in setOf("clean", "unstable")) &&
             form.problem(shown) == null
     }
 
@@ -1366,12 +1385,32 @@ class ForgeStore(
                 selected.runId != null
         )
             return
+        val pull = selected.pull?.summary
+        val repo =
+            view.repository?.takeIf {
+                pull != null && "forge-start-remote" in connection?.features.orEmpty()
+            }
         read(
             Part.START,
-            forgeStartText(target, number, if (selected.pull != null) "pullRequest" else "issue"),
+            forgeStartText(target, number, if (pull != null) "pullRequest" else "issue", repo),
             { prepare(ready) },
         ) {
-            ready(it.text, StartedFrom(selected.pull != null, number))
+            if (repo == null || pull == null) {
+                ready(it.text, StartedFrom(pull != null, number))
+                return@read
+            }
+            val remote = it.remote
+            if (remote.isNullOrBlank()) {
+                problem(Part.START, "No remote for ${repo.owner}/${repo.name}.") { prepare(ready) }
+                return@read
+            }
+            val branch = if (pull.fromFork) pull.base else pull.head
+            val source = PullSource(repo.owner, repo.name, remote, branch, pull.base)
+            val lead =
+                if (pull.fromFork)
+                    "Fetch refs/pull/$number/head from remote $remote and check commit ${pull.headCommit} before changing anything.\n\n"
+                else ""
+            ready(lead + it.text, StartedFrom(true, number, source))
         }
     }
 
@@ -1405,7 +1444,7 @@ class ForgeStore(
         reload(false)
     }
 
-    private fun loadItem(refresh: Boolean) {
+    private fun loadItem(refresh: Boolean, afterPull: (() -> Unit)? = null) {
         val id = view.item ?: return
         when (view.tab) {
             ForgeTab.ISSUES -> issue(id.toInt(), refresh)
@@ -1425,7 +1464,7 @@ class ForgeStore(
                 read(
                     Part.DETAIL,
                     forgePullRequest(target, id.toInt(), true.takeIf { refresh }),
-                    { loadItem(refresh) },
+                    { loadItem(refresh, afterPull) },
                 ) { result ->
                     if (repository(result.repository) ?: return@read) {
                         page()
@@ -1485,6 +1524,7 @@ class ForgeStore(
                             overflow = false,
                             staleSummary = null,
                         )
+                    afterPull?.invoke()
                     if (selected.section == PullTab.Files) files(refresh = refresh)
                     selected.path?.let { diff(it) }
                     selected.runId?.let { run(it, refresh) }

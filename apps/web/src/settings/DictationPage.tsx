@@ -31,7 +31,7 @@ import { ModelList } from "./ModelList";
 import { Transcription } from "./Transcription";
 import { SpeechRows, useSpeechPlaces, type SpeechPlaces } from "./SpeechPlace";
 import { localMachine } from "../desktop/server";
-import { openSettings } from "../shell/overlays";
+import { showSettingsPage } from "../shell";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { computerOf } from "../machines";
 import { useSavedSetting } from "../saved-settings/store";
@@ -49,7 +49,12 @@ export function DictationPage() {
   const own = useDictationSource();
   const places = useSpeechPlaces();
   const { machine, value } = places.choice.cloud ? places.cloud : places.model;
-  if (value === null)
+  if (
+    value === null ||
+    (machine?.connected === false &&
+      value === machine.id &&
+      (places.choice.cloud ? places.choice.cloudComputer : places.choice.modelComputer))
+  )
     return (
       <SettingsPageBody>
         <SettingsGroup label="Dictate with">
@@ -128,7 +133,9 @@ function OptionsGroup({ children }: { children?: ReactNode }) {
       <SettingsRow
         name="Word list"
         description="Words to spell right, yours and each folder's"
-        control={() => <Button onClick={() => openSettings("word-list")}>Edit…</Button>}
+        control={() => (
+          <Button onClick={() => showSettingsPage("word-list", "dictation")}>Edit…</Button>
+        )}
       />
       {children}
       <SendRecordingsRow />

@@ -1,3 +1,5 @@
+import { resetDrafts, sessionDraft } from "../composer";
+import { undoGoBack } from "./store";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { failed, ok } from "../sessions";
@@ -125,7 +127,7 @@ test("an edit that did not go out waits in the box and still takes the message's
 });
 
 test.each([false, true])(
-  "undoing Go back keeps an earlier attachment when the restored copy was removed (%s)",
+  "Go back reuses an edited attachment and Undo respects its removal (%s)",
   async (remove) => {
     const app = await start();
     await choose(app, 1, "Edit and send again");
@@ -134,12 +136,13 @@ test.each([false, true])(
     expect(files()).toHaveLength(2);
     await choose(app, 1, "Go back to here");
     const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(files()).toHaveLength(1);
     if (remove)
       await app.user.click(screen.getAllByRole("button", { name: "Remove plan.txt" })[0]!);
     await app.user.click(undo);
     await waitFor(() => expect(shown("Fixed.")).toBe(true));
     expect((await box()).value).toBe("Fix that!");
-    expect(files()).toHaveLength(2);
+    expect(files()).toHaveLength(remove ? 1 : 2);
   },
 );
 
@@ -165,13 +168,14 @@ test("going back to the first message can be undone, until a new message is sent
   expect(shown("Why does it close? Say why.")).toBe(true);
 });
 
-test("asks only when files change that the agent did not change", async () => {
+test("asks before losing changes whose author is uncertain", async () => {
   const lost = { paths: ["notes.md"], more: 2, token: "t" };
   const app = await start();
   const real = app.source.goBack;
   const goBack = vi.spyOn(app.source, "goBack").mockResolvedValueOnce(ok(lost));
   await choose(app, 1, "Go back to here");
   const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Whaleshark cannot tell who made these changes")).toBeTruthy();
   expect(within(dialog).getByText("notes.md")).toBeTruthy();
   expect(within(dialog).getByText("and 2 more")).toBeTruthy();
   expect(shown("Fixed.")).toBe(true);
@@ -260,3 +264,129 @@ test.each(["here", "on the phone"])(
     expect(shown("Fixed.")).toBe(true);
   },
 );
+
+test.each(["send", "clear"])("undo keeps a retyped first line after %s", async (action) => {
+  const app = await start(undefined, "Continue");
+  await choose(app, 1, "Go back to here");
+  const field = await box();
+  if (action === "send") await app.user.type(field, "{Enter}");
+  else await app.user.clear(field);
+  await waitFor(() => expect(field.value).toBe(""));
+  await app.user.type(field, "Continue{Shift>}{Enter}{/Shift}Only run tests");
+  await choose(app, 0, "Go back to here");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(field.value).toBe("Continue\nOnly run tests"));
+});
+
+test("going back past an edit keeps its words and file for a new message", async () => {
+  const app = await start();
+  const send = vi.spyOn(app.source, "send");
+  await choose(app, 1, "Edit and send again");
+  await app.user.type(await box(), " please");
+  await choose(app, 0, "Go back to here");
+  await app.user.type(await box(), "{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    "a",
+    "Why does it close?\nFix that please",
+    "start",
+    [sheet.id],
+    true,
+    undefined,
+  );
+});
+
+test("undo removes a restored file without a caption and keeps the new words", async () => {
+  const app = await start(undefined, "");
+  const field = await box();
+  await app.user.type(field, "New words{Enter}");
+  await choose(app, 2, "Go back to here");
+  await app.user.type(field, "{Enter}");
+  await waitFor(() => expect(field.value).toBe(""));
+  await app.user.type(field, "New words");
+  await choose(app, 1, "Go back to here");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("New words");
+  expect(files()).toHaveLength(1);
+});
+
+test("undo keeps pasted words that replace the whole restoration", async () => {
+  const app = await start(undefined, "Continue");
+  await choose(app, 1, "Go back to here");
+  const field = await box();
+  field.select();
+  await app.user.paste("Continue\nOnly run tests");
+  expect(field.value).toBe("Continue\nOnly run tests");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect(field.value).toBe("Continue\nOnly run tests");
+});
+
+test.each(["type", "paste"])("Stop editing keeps a replaced first line (%s)", async (how) => {
+  const app = await start(undefined, "Continue");
+  await choose(app, 1, "Edit and send again");
+  const field = await box();
+  if (how === "type") {
+    await app.user.clear(field);
+    await app.user.type(field, "Continue{Shift>}{Enter}{/Shift}Only run tests");
+  } else {
+    field.select();
+    await app.user.paste("Continue\nOnly run tests");
+  }
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect(field.value).toBe("Continue\nOnly run tests");
+  expect(files()).toHaveLength(2);
+});
+
+test("cancelling another edit leaves Undo in charge of the restored words and file", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await choose(app, 0, "Edit and send again");
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect((await box()).value).toBe("Fix that");
+  await app.user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("");
+  expect(files()).toHaveLength(1);
+});
+
+test("undo after reopening removes the returned words and files", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await screen.findByText("Went back");
+  app.unmount();
+  resetDrafts();
+  const source = { ...app.source };
+  const draft = sessionDraft(source, "a");
+  expect(draft.read().text).toBe("Fix that");
+  expect(draft.read().chips).toHaveLength(1);
+  await undoGoBack(source, "a");
+  expect(draft.read().text).toBe("");
+  expect(draft.read().chips).toHaveLength(0);
+});
+
+test("undoing a different device's Go back keeps the earlier draft", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await screen.findByText("Went back");
+  app.unmount();
+  resetDrafts();
+  const source = { ...app.source };
+  await source.undoGoBack("a");
+  await source.goBack("a", "one");
+  await undoGoBack(source, "a");
+  expect(sessionDraft(source, "a").read().text).toBe("Fix that");
+});
+
+test("cancelling an earlier edit still lets Undo take back the returned message", async () => {
+  const app = await start();
+  await choose(app, 1, "Go back to here");
+  await screen.findByText("Went back");
+  await choose(app, 0, "Edit and send again");
+  await app.user.click(screen.getByRole("button", { name: "Stop editing" }));
+  expect((await box()).value).toBe("Fix that");
+  await app.user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(shown("Fixed.")).toBe(true));
+  expect((await box()).value).toBe("");
+  expect(sessionDraft(app.source, "a").read().chips).toHaveLength(0);
+});

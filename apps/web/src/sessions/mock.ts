@@ -3,6 +3,7 @@ import { mockMoves } from "./mock-moves";
 import { mockNetwork, type MockComputer } from "./mock-network";
 import { createMockForgeSource } from "../forge/mock-source";
 import { mockMissions, type MockMission } from "./mock-missions";
+import { mockWebhooks } from "../webhooks";
 import { mockSchedules } from "../schedules/mock";
 import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
@@ -216,6 +217,7 @@ export interface MockSource extends SessionSource {
 }
 
 export interface MockOptions {
+  webhookHub?: boolean;
   computer?: MockComputer;
   /** The missions there are at first. */
   missions?: readonly MockMission[];
@@ -549,6 +551,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       sessions: shown,
       removedProjects: change.removedProjects ?? [],
       removedSessions: change.removedSessions ?? [],
+      ...(change.deletedSessions && { deletedSessions: change.deletedSessions }),
       ...(change.removedOnServer && { removedOnServer: change.removedOnServer }),
       ...(change.mcp && { mcp: change.mcp }),
       ...(change.settings !== undefined && { settings: change.settings }),
@@ -1014,7 +1017,13 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     const attachments = checked.value;
     if (entry.archivedAt !== null && atCap()) return capRefusal();
     const now = Date.now();
-    const fresh = { lastActivity: now, unread: false, snoozedUntil: null, archivedAt: null };
+    const fresh = {
+      lastActivity: now,
+      unread: false,
+      snoozedUntil: null,
+      archivedAt: null,
+      move: undefined,
+    };
     if (betweenTurns(entry) || (entry.state !== "working" && entry.state !== "needs-you")) {
       beginTurn(entry, text, fresh, attachments, undefined, quotes);
       return done;
@@ -1088,8 +1097,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     });
   }
 
-  function snooze(id: string, until: number | null) {
+  function snooze(id: string, until: number | null, expected?: number | null) {
     return gated(until === null ? "wake" : "snooze", id, (entry) => {
+      if (expected !== undefined && entry.snoozedUntil !== expected)
+        return Promise.resolve(failed<void>("The snooze has changed.", "session_busy"));
       if (until === null) return change(entry, { snoozedUntil: null });
       const now = Date.now();
       if (until !== untilWoken && (until <= now || until > now + maxSnoozeMs)) {
@@ -1137,7 +1148,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         return capRefusal();
       const fields = archived
         ? { archivedAt: Date.now(), pinnedAt: null, snoozedUntil: null }
-        : { archivedAt: null };
+        : { archivedAt: null, move: undefined };
       for (const row of affected) {
         if (archived && group) groups.set(row.id, group);
         else groups.delete(row.id);
@@ -1150,7 +1161,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   function rename(id: string, title: string, expected?: string) {
     return gated("rename", id, (entry) => {
       if (expected !== undefined && expected !== entry.title)
-        return Promise.resolve(failed<void>("The session name has changed."));
+        return Promise.resolve(failed<void>("The session name has changed.", "session_busy"));
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
       return change(entry, { title: checked.title });
@@ -1977,6 +1988,22 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...clones,
     ...sideChats,
     ...goingBack,
+    webhooks: mockWebhooks(
+      sample.projects.find((p) => !p.withoutFolder)?.id,
+      async (hook, text) => {
+        const reply = await startSession({
+          ...hook,
+          text,
+          worktree: { base: { kind: "local", branch: "main" } },
+        });
+        if (reply.outcome !== "started") throw new Error(reply.failure.message);
+        const session = find(reply.session);
+        if (session) publish({ sessions: [{ ...session, webhook: hook.id }] });
+        return reply.session;
+      },
+      newKey,
+      options.webhookHub,
+    ),
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
     missions: mockMissions(options.missions),
     canSignInMcp: true,
@@ -2028,17 +2055,20 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return result.ok ? ok(next) : result;
     },
     rename,
-    snooze: (id, until) => snooze(id, until),
-    wake: (id) => snooze(id, null),
+    snooze,
+    wake: (id, expected) => snooze(id, null, expected),
     goOn,
     archive: (id) => archive(id, true),
-    deleteSession: (id) =>
-      gated("delete", id, (entry) => {
+    privateFiles: () => Promise.resolve(ok({})),
+    deleteSession: async (id) => {
+      const result = await gated("delete", id, (entry) => {
         if (entry.archivedAt === null)
           return refusal("Archive the session before deleting it.", errorCode.notAllowed);
-        publish({ removedSessions: [id] });
+        publish({ removedSessions: [id], deletedSessions: [id] });
         return done;
-      }),
+      });
+      return result.ok ? ok({}) : result;
+    },
     unarchive: (id) => archive(id, false),
     markRead: (id) => gated("mark as read", id, (entry) => change(entry, { unread: false })),
     markUnread,

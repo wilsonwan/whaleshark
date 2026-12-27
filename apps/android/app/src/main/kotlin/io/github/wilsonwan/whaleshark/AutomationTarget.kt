@@ -138,6 +138,7 @@ internal fun rememberAutomationTarget(
     sessions: MachineSessions,
     values: AutomationValues,
     enabled: Boolean,
+    webhook: Boolean = false,
     change: (TargetDraft) -> Unit,
 ): AutomationTarget {
     val draft = values.target
@@ -176,7 +177,8 @@ internal fun rememberAutomationTarget(
         val leave = agentId.takeUnless { draft.continues }?.let(sessions.models::hold)
         onDispose { leave?.invoke() }
     }
-    val choice = start?.second ?: draft.choice
+    val selected = start?.second ?: draft.choice
+    val choice = if (webhook) ModelChoice(selected.model, selected.level) else selected
     fun choose(id: String, next: ModelChoice) =
         change(
             draft.copy(
@@ -208,7 +210,8 @@ internal fun rememberAutomationTarget(
             starting = true,
             stars = sessions.stars.on(connection),
             chooseOther = { choose(it.agent, ModelChoice(it.model)) },
-            ultracode = choice.ultracode,
+            speed = !webhook,
+            ultracode = !webhook && choice.ultracode,
             preferences = sessions.agentPreferences.current,
         ),
         FormPlace(offers, draft, sessions.fetchFirst, change),

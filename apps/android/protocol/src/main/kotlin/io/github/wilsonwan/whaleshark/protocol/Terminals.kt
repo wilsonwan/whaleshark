@@ -38,6 +38,7 @@ data class TerminalRecord(
     val state: TerminalState,
     val exit: TerminalExit?,
     val createdAt: Long,
+    val commandLine: String? = null,
 ) {
     fun sameAs(other: TerminalRecord) = id == other.id && createdAt == other.createdAt
 }
@@ -131,6 +132,7 @@ private fun readTerminal(f: Fields): TerminalRecord {
         TerminalState.valueOf(state.uppercase()),
         exit,
         f.count("createdAt"),
+        f.optional("command") { _, _ -> f.fields("command").text("line", 1024) },
     )
 }
 

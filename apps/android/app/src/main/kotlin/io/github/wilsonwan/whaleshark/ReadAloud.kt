@@ -18,8 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val NO_VOICE = "No voice is ready to read aloud. Choose one in the settings."
-internal const val NOT_HERE =
-    "The computer you chose is not connected here. Connect it, or choose another."
 internal const val CANNOT_READ = "The server is too old to read aloud with its voice."
 private const val NOTHING_TO_READ = "There is nothing to read."
 private const val DICTATING = "Finish dictating first."
@@ -105,12 +103,13 @@ internal class ReadAloud(
         if (choice.with == ReadWith.DEVICE) return ReadyVoice(phoneVoice(), null)
         val session = all.find { it.entry.id == computer }
         val machine = choice.machine(all, session)
-        val sessions = machine?.sessions ?: throw ReadingFailed(NOT_HERE)
-        val connected = machine.connected()
-        when {
-            connected == null -> throw ReadingFailed("${machine.name} is not connected.")
-            READ_ALOUD !in connected.features -> throw ReadingFailed(CANNOT_READ)
+        val sessions = machine?.sessions
+        val connected = machine?.connected()
+        if (sessions == null || connected == null) {
+            val problem = settings.missing(machine)
+            throw ReadingFailed(problem.words, problem)
         }
+        if (READ_ALOUD !in connected.features) throw ReadingFailed(CANNOT_READ)
         val voice = readyVoice(choice, state(sessions, connected)) ?: return null
         return ReadyVoice(ServerVoice(sessions, voice), machine.connection)
     }

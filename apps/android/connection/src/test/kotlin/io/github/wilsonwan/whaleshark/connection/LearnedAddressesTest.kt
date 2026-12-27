@@ -189,6 +189,63 @@ class LearnedAddressesTest {
     }
 
     @Test
+    fun aHubRouteStartsTheCheckAfterAChangedKey() = phoneTest { phone ->
+        val machine = phone.machine(HOME)
+        machine.start()
+        val changed = HostKeyChanged(HOME, "SHA256:old", "SHA256:new")
+        phone.next().end(AttachResult.NeedsPerson(changed))
+        assertEquals(changed, machine.reaches<MachineState.NeedsPerson>().reason)
+        phone.tells(TAILNET)
+        ways.keepHub(entry.id, SERVER, listOf(TAILNET))
+        machine.hubRoutesChanged()
+        phone.attemptAfter(30.seconds).end(AttachResult.NeedsPerson(changed))
+        phone.connect(machine, TAILNET)
+    }
+
+    @Test
+    fun aHubCanGiveAForwardedAddressThatAServerCannot() = phoneTest { phone ->
+        val forwarded = Address("forward.example", 2222)
+        val public = Address("203.0.113.2", 2200)
+        val machine = phone.machine(HOME)
+        ways.keepHub(entry.id, SERVER, listOf(forwarded, public))
+        machine.hubRoutesChanged()
+        phone.settle()
+        assertEquals(listOf(forwarded, public), machine.learned)
+        machine.start()
+        phone.next().isUnreachable()
+        val second = phone.next()
+        assertEquals(forwarded, second.address)
+        second.isUnreachable()
+        phone.connect(machine, public)
+    }
+
+    @Test
+    fun onlyAllowedLearnedRoutesAreTriedWithoutLanPermission() = phoneTest { phone ->
+        ways.keepHub(entry.id, SERVER, listOf(MOVED, TAILNET))
+        val machine = phone.machine(entry.copy(onlyLearned = setOf(TAILNET)), phone.scope)
+        machine.start()
+        phone.connect(machine, TAILNET)
+        phone.noAttempt()
+    }
+
+    @Test
+    fun closeSuspendsTheCheckForOtherWaysUntilStart() = phoneTest { phone ->
+        ways.keep(entry.id, Learned(SERVER, listOf(TAILNET), HOME))
+        val changed = HostKeyChanged(HOME, "SHA256:old", "SHA256:new")
+        val machine = phone.machine(HOME)
+        machine.start()
+        phone.next().end(AttachResult.NeedsPerson(changed))
+        phone.next().isUnreachable()
+        val stopped = machine.reaches<MachineState.NeedsPerson>()
+        machine.close()
+        delay(31.seconds)
+        phone.noAttempt()
+        assertEquals(stopped, machine.state.value)
+        machine.start()
+        assertEquals(HOME, phone.attemptAfter(30.seconds).address)
+    }
+
+    @Test
     fun anotherComputerAtTheGivenAddressEndsTheWarningOnceThereIsAWay() = phoneTest { phone ->
         ways.keep(entry.id, Learned(SERVER, listOf(TAILNET), HOME))
         val changed = HostKeyChanged(HOME, "SHA256:old", "SHA256:new")

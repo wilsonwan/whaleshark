@@ -586,3 +586,37 @@ test("publish checks follow the connected server", async () => {
   fake.setState(connectedState(3, "1", []));
   expect(source.checksPublish?.()).toBe(false);
 });
+
+test("ordinary push checks status on older servers and sends checkout to newer ones", async () => {
+  const { fake, source } = await connected();
+  const checkout = { root: "/work/whale", branch: "topic", head: "a".repeat(40) };
+  fake.setState(connectedState(1, "1", ["git-push-expected"]));
+  const old = source.push("s1", undefined, undefined, checkout);
+  fake.replyTo("git.status", result<"git.status">(status));
+  expect(await old).toMatchObject({ ok: false });
+  expect(fake.requests).toHaveLength(0);
+  fake.setState(connectedState(2, "1", ["git-push-checkout"]));
+  void source.push("s1", undefined, undefined, checkout);
+  expect(fake.requests.at(-1)).toMatchObject({ method: "git.push", params: { target, checkout } });
+});
+
+test("GitHub creation checks the checkout before sending to an older server", async () => {
+  const { fake, source } = await connected();
+  fake.setState(connectedState(1, "1", ["put-on-github"]));
+  const fields = {
+    owner: "team",
+    name: "garden",
+    private: true,
+    checkout: { root: "/work/whale", branch: "topic", head: "a".repeat(40) },
+  };
+  const old = source.putOnGitHub("s1", fields);
+  fake.replyTo("git.status", result<"git.status">(status));
+  expect(await old).toMatchObject({ ok: false });
+  expect(fake.requests).toHaveLength(0);
+  fake.setState(connectedState(2, "1", ["put-on-github", "git-push-checkout"]));
+  void source.putOnGitHub("s1", fields);
+  expect(fake.requests[0]).toMatchObject({
+    method: "git.putOnGitHub",
+    params: { target, ...fields },
+  });
+});

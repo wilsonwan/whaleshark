@@ -58,7 +58,21 @@ internal fun typing(): Boolean {
 }
 
 /** What the person types on the phone, as frames for a device that get to [send]. */
-internal class DeviceTyping(private val send: (ByteArray) -> Unit) {
+internal class DeviceTyping(
+    val modifiers: HeldKeys? = null,
+    private val transmit: (ByteArray) -> Unit,
+) {
+    private fun send(frame: ByteArray) {
+        val ctrl = modifiers?.ctrl == true
+        val alt = modifiers?.alt == true
+        if (ctrl) transmit(DeviceInputs.keysym(0xffe3, true))
+        if (alt) transmit(DeviceInputs.keysym(0xffe9, true))
+        transmit(frame)
+        if (alt) transmit(DeviceInputs.keysym(0xffe9, false))
+        if (ctrl) transmit(DeviceInputs.keysym(0xffe3, false))
+        modifiers?.clearTransients()
+    }
+
     var field: DeviceField? = null
 
     /** Sends something other than text, after which the cursor of the device may be anywhere. */
@@ -79,7 +93,13 @@ internal class DeviceTyping(private val send: (ByteArray) -> Unit) {
     /** False for a key that stays with the app: Tab, Back and shortcuts. */
     fun press(event: AndroidKeyEvent): Boolean {
         if (event.isCtrlPressed || event.isMetaPressed) return false
-        val key = keys[event.keyCode]
+        val key =
+            when {
+                modifiers != null && event.keyCode == AndroidKeyEvent.KEYCODE_ESCAPE ->
+                    DeviceKey.ESCAPE
+                modifiers != null && event.keyCode == AndroidKeyEvent.KEYCODE_TAB -> DeviceKey.TAB
+                else -> keys[event.keyCode]
+            }
         val character = event.unicodeChar.takeIf { it >= ' '.code }
         if (event.action == AndroidKeyEvent.ACTION_DOWN)
             when {

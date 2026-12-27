@@ -51,8 +51,29 @@ internal val GitEntry.sides
             GitEntryKind.CONFLICTED -> emptyList()
         }
 
+internal fun List<GitEntry>.readablePaths() = filter {
+    it.sides.isNotEmpty()
+}
+    .map { it.path }
+    .toSet()
+
 internal val GitEntry.isNew
-    get() = kind == GitEntryKind.UNTRACKED || staged == "added" || unstaged == "added"
+    get() =
+        kind == GitEntryKind.UNTRACKED ||
+            staged == "added" ||
+            (unstaged == "added" && staged != "deleted")
+
+private fun GitStatus.byPath(): GitStatus {
+    val repo = repository ?: return this
+    val files = linkedMapOf<String, GitEntry>()
+    for (entry in repo.entries) {
+        val previous = files.putIfAbsent(entry.path, entry)
+        if (previous?.staged == "deleted" && entry.kind == GitEntryKind.UNTRACKED)
+            files[entry.path] = previous.copy(unstaged = "added", leftOut = entry.leftOut)
+    }
+    if (files.size == repo.entries.size) return this
+    return copy(repository = repo.copy(entries = files.values.toList()))
+}
 
 internal class SessionChanges(private val machine: MachineSessions, val session: String) {
     private val before = machine.drafts.work.of(machine.machineId, session) ?: WrittenWork()
@@ -354,27 +375,43 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
         if (showing && !history) work.wantMessage()
         task =
             machine.scope.launch {
-                val result = machine.actions.gitStatus(connection, session, previous?.next)
-                if (machine.connection !== connection) return@launch
-                loading = false
-                when (result) {
-                    is SessionResult.Failure -> failure = result.displayMessage()
-                    is SessionResult.Success -> {
-                        val page = result.value
-                        val before = previous?.repository
-                        val now = page.repository
-                        if (before == null || now == null) show(page)
-                        else if (before.root != now.root || before.head != now.head) load()
-                        else {
-                            val entries = (before.entries + now.entries).distinctBy { it.path }
-                            show(page.copy(repository = now.copy(entries = entries)))
-                        }
+                var read = previous
+                val entries = previous?.repository?.entries.orEmpty().toMutableList()
+                do {
+                    val result = machine.actions.gitStatus(connection, session, read?.next)
+                    if (machine.connection !== connection) return@launch
+                    if (result is SessionResult.Failure) {
+                        loading = false
+                        failure = result.displayMessage()
+                        return@launch
                     }
+                    val page = (result as SessionResult.Success).value
+                    val before = read?.repository
+                    val now = page.repository
+                    if (
+                        before != null &&
+                            now != null &&
+                            (before.root != now.root || before.head != now.head)
+                    ) {
+                        load()
+                        return@launch
+                    }
+                    if (now != null) entries.addAll(now.entries)
+                    val more = work.needsAllPages && page.next != null && page.next != read?.next
+                    read = page
+                } while (more)
+                loading = false
+                val repo = read.repository
+                if (repo == null || entries.size == repo.entries.size) show(read)
+                else {
+                    val merged = repo.copy(entries = entries)
+                    show(read.copy(repository = merged))
                 }
             }
     }
 
-    private fun show(read: GitStatus) {
+    private fun show(page: GitStatus) {
+        val read = page.byPath()
         status = read
         if (history) {
             val connection = source ?: return
@@ -389,7 +426,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
             return
         }
         filesTask?.cancel()
-        val paths = entries.map { it.path }.toSet()
+        val paths = entries.readablePaths()
         files.keys.retainAll(paths)
         failures.clear()
         current.clear()
@@ -406,6 +443,7 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     /** Shows the status that came with a change, or reads it again when none did. */
     fun take(read: GitStatus?) {
         if (read == null) return load()
+        if (work.needsAllPages && read.next != null) return loadStatus(read)
         task?.cancel()
         loading = false
         failure = null

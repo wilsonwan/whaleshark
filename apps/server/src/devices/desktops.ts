@@ -8,6 +8,8 @@ import {
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { SessionClock } from "../timeline.ts";
+import { DesktopDriver } from "./desktop-driver.ts";
+import { DesktopInstall, type AskInstall } from "./desktop-install.ts";
 import { desktopSetup, launchDesktop, recoverDesktops, type DesktopHost } from "./desktop-host.ts";
 import type { DeviceUses } from "./device-use.ts";
 import type { ComputerMemory } from "./emulator-starts.ts";
@@ -36,8 +38,11 @@ interface Running {
   session: string;
   ready: Promise<DesktopHost>;
   host?: DesktopHost;
+  driver?: DesktopDriver;
   closing?: Promise<void>;
   users: number;
+  provisional: boolean;
+  stopped: AbortController;
   timer?: unknown;
 }
 
@@ -51,6 +56,7 @@ export class Desktops {
   readonly #recovered: Promise<void>;
   #problem: DeviceList["desktopSetup"];
   #closed = false;
+  #install?: DesktopInstall;
 
   constructor(options: Options) {
     this.#options = options;
@@ -109,7 +115,7 @@ export class Desktops {
     };
   }
 
-  async start(session: string) {
+  async start(session: string, provisional = false) {
     await this.#recovered;
     const options = this.#options;
     if (this.#closed || this.#title(session) === undefined)
@@ -117,6 +123,7 @@ export class Desktops {
     const running = this.#running.get(session);
     if (running) {
       if (running.closing) throw new DeviceRefused("The desktop is still stopping.");
+      if (!provisional) running.provisional = false;
       await running.ready;
       if (running.closing) throw new DeviceRefused("The desktop was stopped.");
       this.#idle(running);
@@ -128,10 +135,22 @@ export class Desktops {
       throw new DeviceRefused("There is too little free memory to start a desktop.");
     this.check();
     if (this.#problem)
-      throw new DeviceRefused("The desktop needs " + this.#problem.missing.join(", ") + ".");
+      throw new DeviceRefused(
+        "The desktop needs " +
+          this.#problem.missing.join(", ") +
+          "." +
+          (this.#problem.command ? " Run " + this.#problem.command : ""),
+      );
     const id = "desktop/" + randomUUID();
     const ready = (options.launch ?? launchDesktop)(options.dataDir, () => this.#withdraw(session));
-    const desk: Running = { session, id, ready, users: 0 };
+    const desk: Running = {
+      session,
+      id,
+      ready,
+      users: 0,
+      provisional,
+      stopped: new AbortController(),
+    };
     this.#running.set(session, desk);
     try {
       desk.host = await ready;
@@ -163,6 +182,11 @@ export class Desktops {
 
   watch(id: string) {
     const desk = this.#get(id);
+    desk.provisional = false;
+    return this.#hold(desk);
+  }
+
+  #hold(desk: Running) {
     desk.users++;
     this.#idle(desk);
     return {
@@ -183,14 +207,68 @@ export class Desktops {
   ) {
     signal.throwIfAborted();
     const id = await this.start(session);
-    const { leave } = this.watch(id);
+    return this.#use(id, session, act, signal, async () => {
+      const { socket, env } = this.#get(id).host!;
+      return work({ socket, env: { ...env } });
+    });
+  }
+
+  get installing() {
+    return this.#install?.busy ?? false;
+  }
+
+  async drive<T>(
+    session: string,
+    act: DeviceAct,
+    signal: AbortSignal,
+    ask: AskInstall,
+    work: (driver: DesktopDriver) => Promise<T>,
+  ) {
+    signal.throwIfAborted();
+    const id = await this.start(session, true);
+    const desk = this.#get(id);
+    signal = AbortSignal.any([signal, desk.stopped.signal]);
+    const driver = (desk.driver ??= new DesktopDriver(desk.host!));
+    const install = (this.#install ??= new DesktopInstall(this.#options.dataDir, (line) =>
+      this.#options.log(line),
+    ));
+    return this.#use(
+      id,
+      session,
+      act,
+      signal,
+      () => work(driver),
+      async () => {
+        const program = await install.program(ask, signal);
+        signal.throwIfAborted();
+        desk.provisional = false;
+        this.#get(id).host!.enableControls?.();
+        await driver.ready(program, signal);
+      },
+    );
+  }
+
+  async #use<T>(
+    id: string,
+    session: string,
+    act: DeviceAct,
+    signal: AbortSignal,
+    work: () => Promise<T>,
+    prepare?: () => Promise<void>,
+  ) {
+    const desk = this.#get(id);
+    const { leave } = this.#hold(desk);
     try {
-      return await this.#options.uses.run(id, session, act, signal, () => {
-        const { socket, env } = this.#get(id).host!;
-        return work({ socket, env: { ...env } });
-      });
+      await prepare?.();
+      signal.throwIfAborted();
+      this.#get(id);
+      const { uses } = this.#options;
+      return await (act === "look"
+        ? uses.look(id, session, act, work)
+        : uses.run(id, session, act, signal, work));
     } finally {
       leave();
+      if (desk.provisional && !desk.users && !desk.closing) await this.#end(desk);
     }
   }
 
@@ -207,9 +285,14 @@ export class Desktops {
   #end(desk: Running) {
     if (!desk.closing) {
       this.#options.clock.clearTimeout(desk.timer);
+      desk.stopped.abort();
+      const stopped = desk.driver?.close();
       desk.closing = desk.ready
         .then(
-          (host) => host.close(),
+          async (host) => {
+            await stopped;
+            await host.close();
+          },
           () => {},
         )
         .finally(() => this.#running.delete(desk.session));
@@ -221,6 +304,9 @@ export class Desktops {
   async close() {
     this.#closed = true;
     await this.#recovered;
-    await Promise.all([...this.#running.values()].map((desk) => this.#end(desk)));
+    await Promise.all([
+      this.#install?.close(),
+      ...[...this.#running.values()].map((desk) => this.#end(desk)),
+    ]);
   }
 }

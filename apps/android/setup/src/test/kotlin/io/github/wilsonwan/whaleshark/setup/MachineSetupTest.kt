@@ -178,6 +178,19 @@ class MachineSetupTest : SetupFixture() {
         assertEquals(Status.CURRENT, status(facts("1.2.3+other")))
         assertEquals(Status.NEWER, status(facts("1.2.4")))
         assertNull(status(FACTS, version = null))
+        val stopped = MachineState.NotRunning(1)
+        val damaged = FACTS + "incomplete=yes\n"
+        assertEquals(Status.REPAIR, status(FACTS, stopped))
+        assertEquals(Status.REPAIR, status(FACTS.replace("service=yes", "service=no"), stopped))
+        assertEquals(Status.OLDER, status(damaged, old))
+        assertEquals(Status.NEWER, status(damaged, newer))
+        assertEquals(Status.NEWER, status(facts("3.0.0"), stopped))
+        assertEquals(Status.MISSING_TOOLS, status(damaged.replace("curl", "none"), stopped))
+        assertNull(status(damaged, stopped, null))
+        assertEquals(
+            Status.CURRENT,
+            status(damaged, MachineState.NeedsPerson(NeedsPersonReason.AuthRejected)),
+        )
         fun connected(v: String) =
             MachineState.Connected(AppInfo("server", v), emptyList(), emptyList())
         val max = "9.0.0+" + "a".repeat(58)
@@ -211,6 +224,135 @@ class MachineSetupTest : SetupFixture() {
         assertEquals(Outcome.Installed("1.2.3"), setup.install())
         machine.state.first { it is MachineState.Connected }
         assertEquals(listOf("probe", "probe", "stage", "stopped", "probe"), scripts.calls)
+    }
+
+    private suspend fun broken(
+        text: String = FACTS + "incomplete=yes\n",
+        line: String = MISSING,
+    ): SetupState.Ready {
+        scripts.probe = text
+        server.behaviour = scripted(line = line)
+        machine.start()
+        setup.finished(Action.PROBE)
+        return setup.ready().also {
+            assertEquals(Status.REPAIR, it.status)
+            assertTrue(it.canInstall)
+            assertFalse(it.canUpdate)
+        }
+    }
+
+    @Test
+    fun damagedFilesUseTheStoppedInstallerAndReconnect() = loopback {
+        val offer = broken()
+        assertTrue(offer.message!!.contains("missing or damaged"))
+        server.behaviour = peer.behind()
+        assertEquals(Outcome.Installed("1.2.3"), setup.install(offer))
+        machine.state.first { it is MachineState.Connected }
+        assertEquals(listOf("probe", "probe", "stage", "probe", "stopped", "probe"), scripts.calls)
+    }
+
+    @Test
+    fun aStoppedOlderServerAfterAnInterruptedUpdateCanBeRepaired() = loopback {
+        val offer =
+            broken(
+                facts().replace("result=none", "result=failed 1.2.3 Could not start"),
+                "WHALESHARK-ATTACH 1 not-running",
+            )
+        assertTrue(offer.message!!.contains("update"))
+        server.behaviour = peer.behind()
+        assertEquals(Outcome.Installed("1.2.3"), setup.install(offer))
+        machine.state.first { it is MachineState.Connected }
+        assertTrue("stopped" in scripts.calls)
+    }
+
+    @Test
+    fun aRunningServiceBlocksRepair() = loopback {
+        val offer = broken()
+        scripts.failure = "stopped" to 5
+        assertEquals(5, setup.install(offer).refusal().step?.exit)
+        assertFalse("install" in scripts.calls)
+    }
+
+    @Test
+    fun aRepairCannotOverwriteANewerServerOrRaceAnUpdate() = loopback {
+        val offer = broken()
+        scripts.before = { command, _ -> if (command == "stage") scripts.probe = facts("5.0.0") }
+        setup.install(offer).refusal()
+        assertEquals(Status.NEWER, setup.ready().status)
+        assertFalse("stopped" in scripts.calls)
+        scripts.probe = FACTS
+        scripts.told("0123456789ab person install 1.2.3")
+        setup.probe()
+        assertFalse(setup.ready().canInstall)
+    }
+
+    @Test
+    fun aProgramThatExitsWithAnErrorCanBeRepairedEvenWhenReadable() = loopback {
+        scripts.probe = FACTS
+        server.behaviour = scripted(line = null, exit = 1)
+        machine.start()
+        setup.finished(Action.PROBE)
+        val offer = setup.ready()
+        assertEquals(Status.REPAIR, offer.status)
+        server.behaviour = peer.behind()
+        assertEquals(Outcome.Installed("1.2.3"), setup.install(offer))
+    }
+
+    @Test
+    fun aFailedReconnectChecksAgainAfterAHealthyProbe() = loopback {
+        scripts.probe = FACTS
+        live()
+        scripts.probe = FACTS + "incomplete=yes\n"
+        server.behaviour = scripted(line = null, exit = 0)
+        machine.retryAfterChange(machine.currentAttach)
+        setup.setupState.first { it is SetupState.Ready && it.facts.incomplete }
+        setup.finished(Action.PROBE)
+        assertEquals(Status.REPAIR, setup.ready().status)
+    }
+
+    @Test
+    fun anAttachWithoutAnExitErrorNeedsEvidenceFromTheProbe() = loopback {
+        scripts.probe = FACTS + "incomplete=yes\n"
+        server.behaviour = scripted(line = null, exit = 0)
+        machine.start()
+        setup.finished(Action.PROBE)
+        assertTrue(machine.state.value is MachineState.Failed)
+        val offer = setup.ready()
+        assertEquals(Status.REPAIR, offer.status)
+        scripts.probe = FACTS
+        setup.install(offer).refusal()
+        assertFalse(setup.ready().canInstall)
+        assertFalse("stage" in scripts.calls)
+    }
+
+    @Test
+    fun aChangedKeyDuringRepairStopsBeforeInstallation() = loopback {
+        val offer = broken()
+        scripts.before = { command, _ ->
+            if (command == "stage")
+                phone.knownHosts.trust(machine.entry.id, server.address, hostKeyOf(ed25519Pair()))
+        }
+        assertTrue(setup.install(offer).refusal().reason is NeedsPersonReason.HostKeyChanged)
+        assertFalse("stopped" in scripts.calls)
+        assertEquals(SetupState.Unknown, setup.setupState.value)
+    }
+
+    @Test
+    fun aRefusedSignInNeverStartsARepairProbe() = loopback {
+        TestSshServer(auth = ServerAuth(password = "correct"), setup = scripts::respond).use {
+            phone.pin(it)
+            val owner = MachineConnection(phone.entry(it.address), phone.parts(), phone.scope)
+            val engine = MachineSetup(owner, phone.scope, fixtureRelease)
+            phone.prompts.onQuestion = { "wrong" }
+            owner.connect()
+            owner.state.first { state -> state is MachineState.NeedsPerson }
+            assertNull(owner.currentAttach)
+            engine.install().refusal()
+            assertTrue(scripts.calls.isEmpty())
+            phone.prompts.questions.clear()
+            engine.cancel()
+            owner.close()
+        }
     }
 
     private suspend fun startsSlowly() {

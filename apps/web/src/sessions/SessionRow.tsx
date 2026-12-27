@@ -512,7 +512,7 @@ export function RenamingRow({
   SessionRowProps,
   "tabbable" | "selected" | "facts" | "worktree" | "onOpen" | "onSelect" | "onContextMenu" | "keys"
 > & {
-  onSave: (text: string) => void;
+  onSave: (text: string, expected: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const waiting = subagents?.waiting;
@@ -528,7 +528,7 @@ export function RenamingRow({
   return (
     <div data-row-id={session.id} className={cx(rowBase, waiting && "min-h-12", rowLook(current))}>
       <TitleLine {...look}>
-        <TitleField title={session.title} onSave={onSave} onCancel={onCancel} />
+        <TitleField id={session.id} title={session.title} onSave={onSave} onClose={onCancel} />
       </TitleLine>
       {((!compact && !waiting) || session.request) && <SentenceLine {...look} />}
       {waiting && (

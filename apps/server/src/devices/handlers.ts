@@ -1,4 +1,4 @@
-import { agentDesktopsFeature, errorCode } from "@whaleshark/protocol";
+import { agentDesktopsFeature, desktopControlFeature, errorCode } from "@whaleshark/protocol";
 import type { Builds } from "../builds/builds.ts";
 import { MethodError } from "../method-error.ts";
 import type { Handlers, Call } from "../methods.ts";
@@ -10,6 +10,7 @@ export type DeviceHandlers = Pick<
   Handlers,
   | "devices.list"
   | "devices.unwatch"
+  | "devices.control"
   | "devices.attach"
   | "devices.giveBack"
   | "devices.start"
@@ -77,9 +78,15 @@ export function createDeviceHandlers(
       await devices.attach(params, call);
       return {};
     },
+    "devices.control": ({ transfer, action }, call) => {
+      requireDesktop(call);
+      if (!call.features?.includes(desktopControlFeature))
+        throw new MethodError(errorCode.unsupported, "Desktop control is unavailable.");
+      return devices.control(call.transfers, transfer, action);
+    },
     "devices.giveBack": ({ device }, call) => {
       if (desktopId(device)) requireDesktop(call);
-      devices.uses.giveBack(device);
+      devices.giveBack(call.transfers, device);
       return {};
     },
     "devices.start": async (params, call) => {
@@ -114,9 +121,9 @@ export function createDeviceHandlers(
         );
       return { device: await answered(devices.starts.create(settings)) };
     },
-    "devices.change": async ({ device, settings }) => {
+    "devices.change": async ({ device, settings, expected }) => {
       android(device);
-      return { device: await answered(devices.starts.change(device, settings)) };
+      return { device: await answered(devices.starts.change(device, settings, expected)) };
     },
     "devices.delete": async ({ device }) => {
       android(device);

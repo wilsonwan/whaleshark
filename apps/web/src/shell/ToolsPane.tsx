@@ -1,7 +1,7 @@
 import { Button } from "@base-ui/react/button";
 import { Browser, useBrowserTab } from "../browser/Browser";
 import { ChangesView } from "../changes";
-import { DeviceTab, useShowsDevices } from "../devices";
+import { DeviceTab, useShowsDevices, useSessionDesktop, chooseDesktopHere } from "../devices";
 import { FilesView } from "../files";
 import { SelectionArea } from "../composer";
 import { FilePicture } from "../pictures";
@@ -159,6 +159,7 @@ const noSnapshot = () => null;
 
 interface OpenableTab {
   tab: ToolTab;
+  label: string;
   /** Why it cannot be opened now. */
   unavailable: string | undefined;
 }
@@ -186,12 +187,12 @@ function TabList({ tabs, open }: OpenableTabs) {
       role="group"
       aria-labelledby={heading}
       data-tab-list
-      className="m-auto flex w-65 max-w-full flex-col gap-0.5 p-2"
+      className="m-auto flex min-h-0 w-65 max-w-full flex-col gap-0.5 overflow-y-auto p-2"
     >
       <h2 id={heading} className="px-2 pb-2 text-ui font-semibold">
         Open beside the session
       </h2>
-      {tabs.map(({ tab, unavailable }) => (
+      {tabs.map(({ tab, unavailable, label }) => (
         <Button
           key={tab}
           disabled={!!unavailable}
@@ -206,7 +207,7 @@ function TabList({ tabs, open }: OpenableTabs) {
           )}
         >
           <TabIcon tab={tab} />
-          <span className="min-w-0 flex-1 truncate">{toolTabLabels[tab]}</span>
+          <span className="min-w-0 flex-1 truncate">{label}</span>
           <KeyHint>{toolTabKeys[tab]}</KeyHint>
         </Button>
       ))}
@@ -245,7 +246,7 @@ function AddTab({ tabs, open }: OpenableTabs) {
       finalFocus={() => false}
       trigger={<IconButton label="Open a tab" icon={<Plus />} className="shrink-0" />}
     >
-      {tabs.map(({ tab, unavailable }) => (
+      {tabs.map(({ tab, unavailable, label }) => (
         <MenuItem
           key={tab}
           icon={<TabIcon tab={tab} />}
@@ -254,7 +255,7 @@ function AddTab({ tabs, open }: OpenableTabs) {
           title={unavailable}
           onClick={() => choose(tab)}
         >
-          {toolTabLabels[tab]}
+          {label}
         </MenuItem>
       ))}
     </Menu>
@@ -315,6 +316,9 @@ export function ToolsPane({
   const capabilities = useCapabilities(useSource(), session?.agent ?? "");
   const sideChats = session !== null && canHaveSideChat(session, capabilities);
   const devices = useShowsDevices();
+  const desktopReady = useSessionDesktop(session);
+  const labelFor = (tab: ToolTab) =>
+    tab === "device" && desktopReady ? "Device · Linux desktop" : toolTabLabels[tab];
   const offered = (entry: ToolTab, isOpen: boolean) => {
     if (withoutFolder && (entry === "git" || entry === "pull-request" || entry === "changes"))
       return false;
@@ -329,7 +333,7 @@ export function ToolsPane({
     noRepository && (entry === "git" || entry === "pull-request") ? noRepositoryReason : undefined;
   const closedTabs = toolTabs
     .filter((entry) => !openTabs.includes(entry) && offered(entry, false))
-    .map((entry) => ({ tab: entry, unavailable: unavailable(entry) }));
+    .map((entry) => ({ tab: entry, label: labelFor(entry), unavailable: unavailable(entry) }));
   const wide = useToolsWide();
   const dragged = useRef<ToolTab | null>(null);
   const open = session !== null;
@@ -362,9 +366,13 @@ export function ToolsPane({
     closeTab(entry);
     if (values.length === 1) hideToolsPane();
   };
+  const selectTab = (entry: ToolsTab) => {
+    if (entry === "device" && desktopReady && session) chooseDesktopHere(session);
+    showToolsTab(entry);
+  };
   const openTab = (entry: ToolTab) => {
     if (entry === "side-chat") return openSideChat();
-    showToolsTab(entry);
+    selectTab(entry);
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLElement>('[aria-label="Tool tabs"] [aria-selected="true"]')
@@ -377,7 +385,7 @@ export function ToolsPane({
     return {
       value,
       icon: <TabIcon tab={value} />,
-      label: value === "browser" ? browser.label : toolTabLabels[value],
+      label: value === "browser" ? browser.label : labelFor(value),
       disabled: !!reason,
       title: reason,
       drag: {
@@ -447,7 +455,7 @@ export function ToolsPane({
         aria-label="Tool tabs"
         tabs={items}
         value={selected}
-        onValueChange={showToolsTab}
+        onValueChange={selectTab}
         bar={{
           drags: desktop,
           className: barWithTabsOnTheirOwnLineWhenNarrow,

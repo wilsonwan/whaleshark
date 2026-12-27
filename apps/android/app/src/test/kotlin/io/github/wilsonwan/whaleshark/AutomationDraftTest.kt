@@ -43,6 +43,21 @@ class AutomationDraftTest {
         good.copy(time = TimeDraft(TimeKind.EVERY, "UTC", minutes = minutes))
 
     @Test
+    fun keepingDaysTakesTheLatestZoneAndClockUnlessChosen() {
+        val old = saved.copy(time = ScheduleTime.Daily(listOf("09:00"), listOf("mon"), zone.id))
+        val latest = saved.copy(time = ScheduleTime.Daily(listOf("14:00"), listOf("mon"), "UTC"))
+        val values = AutomationValues(AutomationDraft(), old)
+        val mine = values.time.copy(days = listOf("mon", "tue"))
+        val forms = load()
+        forms[edit] = chooseTime(values, mine).copy(typed = true)
+        saveUntil(forms) { file.exists() }
+        val kept = checkNotNull(load()[edit]).keepChanges(latest)
+        assertEquals(mine.copy(zone = "UTC", times = listOf("14:00")), kept.time)
+        val chosen = chooseTime(values, mine.copy(zone = "Asia/Tokyo"))
+        assertEquals("Asia/Tokyo", chosen.keepChanges(latest).time?.zone)
+    }
+
+    @Test
     fun retriesAfterStorageRecoversWithoutAnotherEdit() = runBlocking {
         val forms = load()
         val draft = AutomationDraft("Name", "Unsent", typed = true)

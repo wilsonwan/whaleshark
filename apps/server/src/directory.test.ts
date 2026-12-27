@@ -198,6 +198,36 @@ describe("directory.subscribe on a connection", () => {
     return client;
   }
 
+  test.each([[], ["schedule-checks"], ["delete-session"]].map((features) => ({ features })))(
+    "deletion tells clients with $features to reset only if needed",
+    ({ features }) => {
+      const directory = new Directory();
+      directory.put(machine("m1", "workstation"));
+      const client = setupConnection({ directory, handlers: handlersOn(directory) });
+      client.hello(features);
+      client.request(1, "directory.subscribe", {});
+      const cursor = { epoch: directory.epoch, seq: directory.seq };
+      directory.put({
+        kind: "machine",
+        id: "m1",
+        data: { name: "workstation", archivedSessions: 1, deletedSession: "gone" },
+      });
+      const event = events(client.sent)[0]!;
+      const change = directoryChangedSchema.parse(event.type === "event" && event.data);
+      if (features.includes("delete-session")) {
+        expect(change.previous).toBe(cursor.seq);
+        expect(change.entities[0]?.data).toMatchObject({ deletedSession: "gone" });
+      } else {
+        expect(change.previous).not.toBe(cursor.seq);
+        client.request(2, "directory.subscribe", { cursor });
+        expect(client.sent.at(-1)).toMatchObject({
+          type: "reply",
+          result: { reset: true, seq: directory.seq },
+        });
+      }
+    },
+  );
+
   test("a reply, then every later change as a directory.changed event", () => {
     const client = subscribed();
     const { directory, sent } = client;

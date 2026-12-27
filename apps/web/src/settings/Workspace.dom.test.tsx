@@ -165,6 +165,23 @@ describe("Projects page", () => {
       return { source, user, panel, press, save };
     }
 
+    test("a refused command save keeps the draft for retry with the updated list", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Build");
+      await user.type(panel.getByLabelText("Command"), "make");
+      save.mockResolvedValueOnce(failed("Commands changed."));
+      await press("Save");
+      expect(panel.getByRole("alert").textContent).toBe("Commands changed.");
+      const test = { name: "Test", line: "make test" };
+      act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [test] }] }));
+      await press("Save");
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [test],
+        commands: [test, { name: "Build", line: "make" }],
+      });
+    });
+
     test("a command being added survives losing the connection", async () => {
       const { source, user, panel, press, save } = await openCommands();
       await press("Add command");
@@ -183,7 +200,10 @@ describe("Projects page", () => {
       connection.mockRestore();
       refresh();
       await press("Save");
-      expect(save).toHaveBeenCalledWith("a", { commands: [{ name: "Build", line: "make" }] });
+      expect(save).toHaveBeenCalledWith("a", {
+        expectedCommands: [],
+        commands: [{ name: "Build", line: "make" }],
+      });
     });
 
     test("saving an edit keeps the command that replaced the original elsewhere", async () => {
@@ -201,6 +221,7 @@ describe("Projects page", () => {
       change("Test", "make test");
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
+        expectedCommands: [{ name: "Test", line: "make test" }],
         commands: [
           { name: "Test", line: "make test" },
           { name: "Build", line: "make all" },
@@ -214,13 +235,19 @@ describe("Projects page", () => {
       await user.type(panel.getByLabelText("Name"), "Build");
       await user.type(panel.getByLabelText("Command"), "make");
       await press("Save");
-      expect(save).toHaveBeenCalledWith("a", { commands: [{ name: "Build", line: "make" }] });
+      expect(save).toHaveBeenCalledWith("a", {
+        expectedCommands: [],
+        commands: [{ name: "Build", line: "make" }],
+      });
       await press("Edit Build");
       await user.type(panel.getByLabelText("Command"), " all");
       await press("Save");
       expect(await panel.findByText("make all")).toBeTruthy();
       await press("Remove Build");
-      expect(save).toHaveBeenLastCalledWith("a", { commands: [] });
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [{ name: "Build", line: "make all" }],
+        commands: [],
+      });
     });
     test("Variables changes the project's variables through the source", async () => {
       const { user, source, dialog, open } = await openAlpha();
@@ -606,6 +633,26 @@ describe("Worktrees", () => {
       await screen.findByText("This folder is inside another Git repository.");
       expect(screen.queryByText("Start Git here")).toBeNull();
       expect(base()).toBeTruthy();
+    });
+
+    test.each([
+      [1920, 1080],
+      [2560, 1440],
+      [3840, 2160],
+    ])("the selected base shows the branch status first at %d × %d", async (width, height) => {
+      const bases = sampleBases();
+      bases.current = { branch: null, commit: "abc1234" };
+      const source = createMockSource({
+        projects: [project("p1")],
+        sessions: [],
+        bases: { p1: bases },
+      });
+      const { user } = renderApp({ source, width, height });
+      await open("projects");
+      await toggleWorktrees(user);
+      await user.click(await screen.findByRole("combobox", { name: "Default base" }));
+      await user.click(await screen.findByRole("option", { name: "No branch · abc1234" }));
+      expect(base().textContent).toBe("No branch · abc1234");
     });
 
     test("a project loads its saved base on demand, offers automatic and reflects saved defaults in New session", async () => {

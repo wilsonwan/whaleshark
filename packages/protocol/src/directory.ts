@@ -580,6 +580,7 @@ export const entityKinds = {
         startedBy: entityIdSchema.nullable().optional(),
         /** The automation whose run started it. It stays after the automation was deleted. */
         schedule: scheduleIdSchema.optional(),
+        webhook: webhookIdSchema.optional(),
         /** The person put it among their sessions, though a run started it. Absent from older servers. */
         kept: z.literal(true).optional(),
         /**

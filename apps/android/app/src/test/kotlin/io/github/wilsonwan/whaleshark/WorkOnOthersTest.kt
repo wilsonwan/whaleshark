@@ -155,7 +155,9 @@ class WorkOnOthersTest : ComputersFixture() {
         }
         compose.runOnIdle { app.hub.choice.choose(KILN) }
         settle()
-        if (move == null) openSettings("hub")
+        if (move == null) {
+            openSettings("hub-computers")
+        }
         settle()
         return fakes
     }
@@ -597,7 +599,8 @@ class WorkOnOthersTest : ComputersFixture() {
         settle()
         tag("session-s").assertDoesNotExist()
         tag("session-new").assertExists()
-        assertTrue(app.drafts[before].empty)
+        // The old draft goes only once the new one is on the disk.
+        compose.waitUntil(10_000) { app.drafts[before].empty }
         assertEquals("still writing", app.drafts[after].text)
     }
 
@@ -659,9 +662,6 @@ class WorkOnOthersTest : ComputersFixture() {
             .assertIsOff()
             .assertIsEnabled()
         row("links-uses-$KILN").assertTextContains(CONTROLS_ALL)
-        compose
-            .onNodeWithText("It cannot start, read or change anything there.", substring = true)
-            .assertExists()
         assertControls()
         row("links-takes-$LAMP").performClick()
         settle()
@@ -672,6 +672,11 @@ class WorkOnOthersTest : ComputersFixture() {
             listOf("""{"hub":"$KILN","takes":true}"""),
             fakes.getValue("Lamp").switches(),
         )
+        tap("back")
+        tap("hub-hub-privacy")
+        compose
+            .onNodeWithText("It cannot start, read or change anything there.", substring = true)
+            .assertExists()
     }
 
     @Test

@@ -44,7 +44,7 @@ const lostText = (machine: string) => `Lost the connection to ${machine}.`;
 export function dictationTranscriber(
   source: DictationSource,
   machine: string,
-  params: () => Params<"dictation.begin">,
+  params: () => Params<"dictation.begin"> | Promise<Params<"dictation.begin">>,
 ): Transcriber {
   const problem = ({ code, message }: Failure) =>
     code === "connection_lost" ? lostText(machine) : message;
@@ -101,8 +101,13 @@ export function dictationTranscriber(
         if (!inFlight && !waiting.length) drained?.();
       }
 
-      const options = voiceReply ? { ...params(), voiceReply } : params();
-      const started = source.begin(onEvent, options).then((reply) => {
+      async function start() {
+        const options = await params();
+        if (cancelled) return;
+        const reply = await source.begin(
+          onEvent,
+          voiceReply ? { ...options, voiceReply } : options,
+        );
         if (!reply.ok) {
           const { code, message } = reply.failure;
           failure = code === errorCode.dictationBusy ? busyMessage(machine) : message;
@@ -113,7 +118,8 @@ export function dictationTranscriber(
         if (cancelled) return void source.cancel(dictation);
         pump();
         for (const event of early.splice(0)) onEvent(event);
-      });
+      }
+      const started = start();
 
       return {
         audio(pcm) {

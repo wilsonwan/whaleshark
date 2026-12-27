@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
@@ -8,8 +9,10 @@ import io.github.wilsonwan.whaleshark.protocol.AUTOMATION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.AppRecord
 import io.github.wilsonwan.whaleshark.protocol.BUILDS
 import io.github.wilsonwan.whaleshark.protocol.BUILD_FILES
+import io.github.wilsonwan.whaleshark.protocol.CANCEL_UPLOAD
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
+import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CallException
@@ -43,6 +46,7 @@ import io.github.wilsonwan.whaleshark.protocol.GIT_AUTO_STAGE
 import io.github.wilsonwan.whaleshark.protocol.GIT_COMMITS
 import io.github.wilsonwan.whaleshark.protocol.GIT_CREATE_BRANCH
 import io.github.wilsonwan.whaleshark.protocol.GIT_INIT
+import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
@@ -61,6 +65,7 @@ import io.github.wilsonwan.whaleshark.protocol.KEEP_RUNS
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
 import io.github.wilsonwan.whaleshark.protocol.MANUAL_WAKE
 import io.github.wilsonwan.whaleshark.protocol.MAX_WAITING_CALLS
+import io.github.wilsonwan.whaleshark.protocol.MCP_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
@@ -70,6 +75,7 @@ import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
@@ -86,6 +92,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_EDITS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_REVISIONS
+import io.github.wilsonwan.whaleshark.protocol.QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
@@ -110,6 +117,7 @@ import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.VisualCheck
 import io.github.wilsonwan.whaleshark.protocol.VisualChecks
+import io.github.wilsonwan.whaleshark.protocol.Webhooks
 import io.github.wilsonwan.whaleshark.protocol.readPage
 import io.github.wilsonwan.whaleshark.protocol.uploadAttachment
 import java.io.IOException
@@ -183,6 +191,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GIT_STATUS_PAGES,
         PUT_ON_GITHUB,
         GIT_PUSH_EXPECTED,
+        GIT_PUSH_CHECKOUT,
         IMAGE_READ,
         SESSION_PORTS,
         PORT_STREAMS,
@@ -191,6 +200,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         AUTOMATION_NOTICES,
         MISSIONS,
         MISSION_EDITS,
+        MCP_EDITS,
         START_ANEW,
         COMPUTER_USE,
         AGENT_UPDATES,
@@ -199,6 +209,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         Guests.FEATURE,
         GUEST_NOTICES,
         Guests.LOANS,
+        Webhooks.FEATURE,
         CHANGE_NOTICES,
         CONVERSATION_SEARCH,
         SESSION_SEARCH,
@@ -206,6 +217,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         ANSWER_ATTACHMENTS,
         SAY_INSTEAD,
         SIDE_CHATS,
+        QUICK_REPLIES,
         REPLACE_SIDE_CHAT,
         FILE_NAMES,
         FILE_VIEWS,
@@ -216,11 +228,13 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         GUARDED_EDITS,
         QUOTE_PLACES,
         KEEP_RUNS,
+        CHECKED_SESSION_ACTIONS,
         MANUAL_WAKE,
         SUGGEST_NAME,
         DELETE_SESSION,
         SESSION_MOVE,
         SESSION_MOVE_HISTORY,
+        PRIVATE_FILES,
         AGENT_FIELDS,
         CHANGED_SETTINGS,
         GITHUB_SIGN_IN,
@@ -231,6 +245,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "review-requests",
         "pull-chains",
         "forge-since-look",
+        "forge-start-remote",
         NO_FOLDER,
         GITHUB_REPOSITORIES,
         "github-run-approval",
@@ -260,6 +275,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DEVICES,
         DEVICE_INPUT,
         DEVICE_USE,
+        AGENT_DESKTOPS,
         BUILDS,
         BUILD_FILES,
         PROOFS,
@@ -268,6 +284,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         DEVICE_PHONES,
         DEVICE_PAIR,
         DEVICE_TOOLS,
+        CANCEL_UPLOAD,
         MESSAGE_KEYS,
         SKILLS,
         visuals?.let { VisualChecks.FEATURE },
@@ -438,8 +455,13 @@ internal class ProtocolSession(
                             if (!lastStarted.get()) throw IOException()
                             received
                         }
-                    upload.stream(source, transfer.toInt()) { frame, last ->
-                        carrier.writeFrame(frame, if (last) ({ lastStarted.set(true) }) else null)
+                    try {
+                        upload.stream(source, transfer.toInt()) { frame, last ->
+                            val started = if (last) ({ lastStarted.set(true) }) else null
+                            carrier.writeFrame(frame, started)
+                        }
+                    } finally {
+                        if (!lastStarted.get()) client.cancelUpload(transfer.toInt())
                     }
                     result
                 }

@@ -146,6 +146,19 @@ test("prices, shown models, favorites and words merge, and a removed one stays a
   }
 });
 
+test("deleting the older of two offline renames leaves the other word on both computers", () => {
+  const [one, two] = [computer(), computer()];
+  const { id } = one.words.write({ project: null, term: "Mercury", heardAs: [] });
+  carry(one, two);
+  const mars = one.words.write({ id, term: "Mars" });
+  const venus = two.words.write({ id, term: "Venus" });
+  carry(one, two);
+  expect(one.words.merged()).toEqual([venus, mars]);
+  one.words.remove(mars.id);
+  carry(one, two);
+  for (const { words } of [one, two]) expect(words.merged()).toEqual([venus]);
+});
+
 test("a term is the same whoever adds it, and a spelling two terms share goes to the newest", () => {
   const [one, two] = [computer(), computer()];
   one.words.write({ project: null, term: "whaleshark", heardAs: ["shark"] });

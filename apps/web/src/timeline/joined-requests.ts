@@ -24,24 +24,9 @@ function lineFor(group: ReadonlyArray<RequestItem & PlacedApproval>): TimelineIt
   return line;
 }
 
-/**
-  The items with one line for requests that were asked as one, where the last of them was. `asked`
-  are those the open card shows, which has the place of the first.
-*/
-export function joinRequests(
-  items: readonly TimelineItem[],
-  asked: readonly PlacedApproval[],
-): readonly TimelineItem[] {
+export function joinRequests(items: readonly TimelineItem[]): readonly TimelineItem[] {
   const groups = closedTogether(items.filter(isRequest));
-  if (groups.length === 0 && asked.length === 0) return items;
-  const left = new Set(asked.slice(1).map(({ request }) => request));
-  const lines = new Map<string, TimelineItem>();
-  for (const group of groups) {
-    for (const { request } of group.slice(0, -1)) left.add(request);
-    lines.set(group.at(-1)!.request, lineFor(group));
-  }
-  return items.flatMap((item) => {
-    if (!isRequest(item)) return [item];
-    return left.has(item.request) ? [] : [lines.get(item.request) ?? item];
-  });
+  if (!groups.length) return items;
+  const lines = new Map(groups.map((group) => [group.at(-1)!.id, lineFor(group)]));
+  return items.map((item) => lines.get(item.id) ?? item);
 }

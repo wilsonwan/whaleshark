@@ -1,6 +1,9 @@
 import { expect, test } from "vite-plus/test";
 import {
   aboutVersion,
+  backgroundHoldShown,
+  queueRow,
+  requestTitle,
   completedWorktreeRow,
   defaultTurnMissing,
   onlySmokeSessionShown,
@@ -111,4 +114,20 @@ test("the smoke check takes a popup for open while its closing animation still w
   expect(shown("data-open")).not.toBeNull();
   expect(shown("data-open data-ending-style")).not.toBeNull();
   expect(shown("data-closed data-ending-style")).toBeNull();
+});
+
+test("the session shows the request heading, background hold and only expanded queue rows", () => {
+  const root = page(`<main aria-label="Main"><div data-view="session">
+    ${conversation("<button>Show request</button>")}
+    <div data-activity>In the background: pnpm build in the background until 10:30</div>
+    <section data-request-card aria-labelledby="title"><h2><span id="title">Trust this folder?</span><button>Next</button></h2></section>
+    <div hidden><ul aria-label="Queued messages"><li data-kind="follow-up">default</li></ul></div>
+  </div></main>`);
+  expect(requestTitle(root)).toBe("Trust this folder?");
+  expect(backgroundHoldShown(root)).toBe(true);
+  expect(queueRow(root, "follow-up")).toBeNull();
+  root.querySelector("[hidden]")!.removeAttribute("hidden");
+  expect(queueRow(root, "follow-up")?.textContent).toBe("default");
+  root.querySelector("[data-activity]")!.remove();
+  expect(backgroundHoldShown(root)).toBe(false);
 });

@@ -24,7 +24,11 @@ export function switchBlock(session: Session, startAnew = false) {
       message: "Send or remove the queued messages before switching",
     };
   if (session.worktree?.state === "missing")
-    return { code: errorCode.worktreeMissing, message: "The worktree is missing." };
+    return {
+      code: errorCode.worktreeMissing,
+      message:
+        "Whaleshark can’t find this session’s worktree. Check its folder or start a new session.",
+    };
   if (session.worktree?.state === "removed")
     return { code: errorCode.worktreeRemoved, message: "The worktree was removed." };
 }

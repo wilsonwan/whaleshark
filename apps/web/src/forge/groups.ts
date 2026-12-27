@@ -220,6 +220,16 @@ export const inOrder =
   (a: Found, b: Found): number =>
     sortKey(b.row, sort) - sortKey(a.row, sort);
 
+export function distinctRows(rows: readonly Found[]): Found[] {
+  const seen = new Set<string>();
+  return rows.filter(({ repository, row }) => {
+    const key = repository + "#" + rowId(row);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /**
   The rows of an open list with those read beside it, each once and in the list's order. What the
   list itself says of a row goes first, and `read` is what an item's own page said last.
@@ -231,14 +241,13 @@ export function withAround(
   sort: string | undefined,
   read?: ReadItem,
 ): Found[] {
-  const kept = new Map<string, Found>();
-  for (const each of [...rows, ...people.asked, ...around.mine, ...around.ended]) {
-    const name = each.repository + "#" + each.row.number;
-    if (kept.has(name)) continue;
-    const row = read?.repository === each.repository ? withRead([each.row], read)[0]! : each.row;
-    kept.set(name, { ...each, row });
-  }
-  const all = [...kept.values()].sort(inOrder(sort));
+  const all = distinctRows([...rows, ...people.asked, ...around.mine, ...around.ended])
+    .map((each) =>
+      read?.repository === each.repository
+        ? { ...each, row: withRead([each.row], read)[0]! }
+        : each,
+    )
+    .sort(inOrder(sort));
   const done = all.filter(({ row }) => isDone(row));
   return [...all.filter(({ row }) => !isDone(row)), ...done.slice(0, endedShown)];
 }

@@ -532,6 +532,8 @@ function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
   switch (view.kind) {
     case "forge":
       return "Forge";
+    case "webhooks":
+      return "Webhooks";
     case "schedules":
       return "Automations";
     case "missions":
@@ -644,9 +646,9 @@ export function Shell({
   useLayoutEffect(() => {
     const opened = tools && !toolsOpened.current;
     toolsOpened.current = tools;
-    if (!opened || !toolsOver) return;
+    if (!toolsOver) return;
     const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
-    if (!pane) return;
+    if (!pane || (!opened && pane.contains(document.activeElement))) return;
     const focusTab = () =>
       pane
         .querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [data-tab-list] button')
@@ -681,6 +683,10 @@ export function Shell({
     if (width !== undefined && width !== getLayout().state.toolsWidth)
       setToolsWidth(width, { persist: false });
   }, [sessionKey]);
+  function resizeTools(width: number, done: boolean) {
+    setToolsWidth(width, { persist: done });
+    if (done && sessionKey) setToolsWidthFor(sessionKey, width);
+  }
   const header = useHeaderPlaces(ViewMenu);
   const shifted = window.width >= 1920 && header.layout === "shifted-session";
   const column =
@@ -696,6 +702,21 @@ export function Shell({
       desktopWindow={desktopWindow}
     />
   );
+  const keptPage = client ? (
+    loaded && <FirstConnection />
+  ) : workspace.kind === "webhooks" || workspace.kind === "schedules" ? (
+    <SchedulesView key={scope.routeKey ?? workspace.machine} view={workspace} />
+  ) : workspace.kind === "missions" ? (
+    <SourceProvider source={directory ?? scope}>
+      <MissionsPage />
+    </SourceProvider>
+  ) : workspace.kind === "mission" ? (
+    <MissionView
+      key={`${workspace.machine}/${workspace.id}`}
+      view={workspace}
+      chat={(session) => <SessionView key={session.id} session={session} coordinates />}
+    />
+  ) : null;
   const layout = (
     <div
       ref={root}
@@ -750,7 +771,7 @@ export function Shell({
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
-            inert={toolsWide || sidebarOver}
+            inert={toolsWide || toolsOver || sidebarOver}
             className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
           >
             <TopBar
@@ -779,6 +800,21 @@ export function Shell({
                         title={<HeaderTitle session={shown.session} />}
                         belongsTo={
                           <span className="flex min-w-0 items-baseline gap-2.5">
+                            {shown.session.webhook && (
+                              <button
+                                type="button"
+                                className="rounded-row hover:text-primary"
+                                onClick={() =>
+                                  showView({
+                                    kind: "webhooks",
+                                    machine: shown.session.machine,
+                                    id: shown.session.webhook!,
+                                  })
+                                }
+                              >
+                                Webhook
+                              </button>
+                            )}
                             {shown.owner?.kind === "automation" && (
                               <AutomationOf
                                 machine={shown.owner.session.machine}
@@ -843,15 +879,11 @@ export function Shell({
             </TopBar>
             <header.Provider value={header.places}>
               {settings}
-              {workspace.kind === "schedules" && !client ? (
+              {keptPage !== null ? (
                 <Activity mode={view.kind === "settings" ? "hidden" : "visible"}>
-                  <SchedulesView key={scope.routeKey ?? workspace.machine} view={workspace} />
+                  {keptPage}
                 </Activity>
-              ) : view.kind === "settings" ? null : client ? (
-                loaded ? (
-                  <FirstConnection />
-                ) : null
-              ) : view.kind === "usage" ? (
+              ) : view.kind === "settings" ? null : view.kind === "usage" ? (
                 <SourceProvider source={directory ?? scope}>
                   <UsageWorkspace />
                 </SourceProvider>
@@ -866,16 +898,6 @@ export function Shell({
                 <Bots />
               ) : view.kind === "forge" && forge ? (
                 <Forge view={view} navigation={forge} directory={directory} />
-              ) : view.kind === "missions" ? (
-                <SourceProvider source={directory ?? scope}>
-                  <MissionsPage />
-                </SourceProvider>
-              ) : view.kind === "mission" ? (
-                <MissionView
-                  key={`${view.machine}/${view.id}`}
-                  view={view}
-                  chat={(session) => <SessionView key={session.id} session={session} coordinates />}
-                />
               ) : shown ? (
                 <SessionView session={shown.session} />
               ) : (
@@ -901,11 +923,8 @@ export function Shell({
                 value={sizes.toolsWidth}
                 min={sizes.tools.min}
                 max={sizes.tools.max}
-                onResize={(width, done) => {
-                  setToolsWidth(width, { persist: done });
-                  if (done && sessionKey) setToolsWidthFor(sessionKey, width);
-                }}
-                onReset={() => setToolsWidth(toolsWidths.default)}
+                onResize={resizeTools}
+                onReset={() => resizeTools(toolsWidths.default, true)}
               />
             ) : null}
             <Region

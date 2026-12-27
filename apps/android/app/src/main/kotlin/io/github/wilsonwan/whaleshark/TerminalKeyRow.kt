@@ -37,6 +37,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.DeviceInputs
+import io.github.wilsonwan.whaleshark.protocol.DeviceKey
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 private val keyShape = RoundedCornerShape(10.dp)
@@ -65,15 +67,19 @@ private val upAndDown =
         NamedKey(TerminalKey.DOWN, "Down", "", LineIcons.arrowDown),
     )
 
-private val others =
+private val horizontal =
     listOf(
         NamedKey(TerminalKey.LEFT, "Left", "", LineIcons.arrowLeft),
         NamedKey(TerminalKey.RIGHT, "Right", "", LineIcons.arrowRight),
-        NamedKey(TerminalKey.HOME, "Line start", "Line start"),
-        NamedKey(TerminalKey.END, "Line end", "Line end"),
-        NamedKey(TerminalKey.PAGE_UP, "Page up", "Page up"),
-        NamedKey(TerminalKey.PAGE_DOWN, "Page down", "Page down"),
     )
+private val others =
+    horizontal +
+        listOf(
+            NamedKey(TerminalKey.HOME, "Line start", "Line start"),
+            NamedKey(TerminalKey.END, "Line end", "Line end"),
+            NamedKey(TerminalKey.PAGE_UP, "Page up", "Page up"),
+            NamedKey(TerminalKey.PAGE_DOWN, "Page down", "Page down"),
+        )
 
 private val stop = CommandKey('c', "Stop")
 private val commands =
@@ -225,5 +231,33 @@ private fun KeyFace(
     ) {
         if (icon != null) Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = shown)
         else Text(text, color = shown, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DesktopKeyRow(typing: DeviceTyping) {
+    val held = checkNotNull(typing.modifiers)
+    @Composable
+    fun Keys(keys: List<NamedKey>) {
+        for (key in keys) PressKey(key.text, key.name, key.icon, true) {
+            typing.act(DeviceInputs.key(DeviceKey.valueOf(key.key.name)))
+        }
+    }
+    FlowRow(
+        Modifier.padding(4.dp).testTag("desktop-keys"),
+        Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        Arrangement.spacedBy(4.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Keys(leading)
+            HoldKey("ctrl", "Control", held.ctrl, true) { held.ctrl = it }
+            HoldKey("alt", "Alt", held.alt, true) { held.alt = it }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Keys(horizontal.take(1))
+            Keys(upAndDown)
+            Keys(horizontal.takeLast(1))
+        }
     }
 }

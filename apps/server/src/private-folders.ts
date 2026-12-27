@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams } from "@whaleshark/protocol";
 import { bestEffort } from "./best-effort.ts";
 import type { Folders } from "./folders.ts";
-import { isSystemError } from "./exit.ts";
+import { folderBytes, removeFolderTree } from "./folder-removal.ts";
 import { MethodError } from "./method-error.ts";
 import { projectSessionIds } from "./project-records.ts";
 import type { Projects, StoredProject } from "./projects.ts";
@@ -82,14 +82,43 @@ export function restorePrivateFolder(project: StoredProject | undefined) {
   if (project?.withoutFolder) mkdirSync(project.path, { recursive: true, mode: 0o700 });
 }
 
-/** Whether `project` was a private folder that no session uses and that held no files. */
-export function removeEmptyPrivateFolder(db: DatabaseSync, project: StoredProject | undefined) {
-  if (!project?.withoutFolder || projectSessionIds(db, project.id).length) return false;
+export function privateProject(dataDir: string, project: StoredProject | undefined) {
+  if (
+    !project?.withoutFolder ||
+    !/^[a-f0-9-]{36}$/.test(project.id) ||
+    project.path !== join(privateRoot(dataDir), project.id)
+  )
+    return undefined;
+  return project;
+}
+
+export async function privateFiles(db: DatabaseSync, project: StoredProject | undefined) {
+  if (!project) return {};
+  const bytes = await folderBytes(project.path).catch(() => undefined);
+  return {
+    folder: { path: project.path, bytes, shared: projectSessionIds(db, project.id).length > 1 },
+  };
+}
+
+export function checkFileDeletion(db: DatabaseSync, project: StoredProject | undefined) {
+  if (!project || projectSessionIds(db, project.id).length !== 1)
+    throw new MethodError(
+      errorCode.notAllowed,
+      "Only the last session in a private folder can delete its files.",
+    );
+}
+
+export async function clearPrivateFolder(
+  db: DatabaseSync,
+  project: StoredProject,
+  deleteFiles: boolean,
+) {
+  if (projectSessionIds(db, project.id).length) return false;
   try {
-    rmdirSync(project.path);
+    await removeFolderTree(project.path, deleteFiles ? "delete" : "keep");
     return true;
-  } catch (error) {
-    return isSystemError(error) && error.code === "ENOENT";
+  } catch {
+    return false;
   }
 }
 

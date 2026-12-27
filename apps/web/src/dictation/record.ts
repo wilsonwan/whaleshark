@@ -7,7 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { appFailures, type Failure } from "../sessions";
 import type { Microphone } from "./microphone";
-import type { DictationEvent, DictationSource } from "./source";
+import type { DictationEvent, DictationSource, WordList } from "./source";
 import { readSavedSetting } from "../saved-settings/store";
 
 export interface Recording {
@@ -36,6 +36,40 @@ interface Capture {
     code?: SetupCode,
     cleanUp?: string,
   ) => void;
+}
+
+/** The terms of a project's word list, or none when they cannot be read. */
+function readTerms(list: WordList): Promise<{ term: string; heardAs: string[] }[]> {
+  return new Promise((resolve) => {
+    let stop: (() => void) | undefined;
+    let done = false;
+    const check = () => {
+      const reply = list.snapshot();
+      if (!reply || done) return;
+      done = true;
+      stop?.();
+      resolve(reply.ok ? reply.value.terms.map(({ term, heardAs }) => ({ term, heardAs })) : []);
+    };
+    stop = list.subscribe(check);
+    check();
+    if (done) stop();
+  });
+}
+
+export function dictationParams(
+  home: DictationSource,
+  target: { source: DictationSource; engine?: Params<"dictation.begin">["engine"] },
+  project: string | null | undefined,
+  agent: string | null | undefined,
+): Capture["params"] {
+  const { source, engine } = target;
+  const params = { ...(agent && { agent }), ...(engine && { engine }) };
+  if (project && source !== home && engine)
+    return readTerms(home.wordList(project)).then((terms) => ({
+      ...params,
+      ...(terms.length && { terms }),
+    }));
+  return { ...params, ...(project && source === home && { project }) };
 }
 
 const blocked =

@@ -3,6 +3,7 @@ import { writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen } from "@testing-library/react";
 import {
   deviceChange,
+  missionsFeature,
   type Entity,
   type Notification,
   type ScheduleRun,
@@ -16,6 +17,7 @@ import { createMachinesStore } from "../machines/store";
 import { mergedSource } from "../sessions/merged-source";
 import { openSettings } from "../shell/overlays";
 import { createServerSource } from "../sessions/server-source";
+import { friends } from "../test/missions";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
@@ -79,8 +81,8 @@ function bridge(initial = false, supported = true) {
   };
 }
 
-function server(machineId = "local") {
-  const fake = fakeServer(connectedState(1, "0.0.0", [], machineId));
+function server(machineId = "local", features: string[] = []) {
+  const fake = fakeServer(connectedState(1, "0.0.0", features, machineId));
   const source = createServerSource(fake.server);
   return { fake, source };
 }
@@ -122,10 +124,10 @@ afterEach(() => {
   restoreRealTimers();
 });
 
-async function page(badgeSupported = false) {
+async function page(badgeSupported = false, features: string[] = []) {
   const { part, focus, click } = bridge();
   part.setBadge.mockResolvedValue(badgeSupported);
-  const { fake, source } = server();
+  const { fake, source } = server("local", features);
   const machines = fakeMachines([local, remote]);
   const view = renderApp({
     desktop: {
@@ -829,7 +831,7 @@ test("a guest link that was made is shown unless all notifications are off, and 
     urgency: "normal",
   });
   await act(async () => click(guestKey));
-  expect(screen.getByRole("group", { name: "Hub" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Guest links" })).toBeTruthy();
   writeSavedSetting("notify.on", false);
   send(fake, { ...guest, id: "again", guest: "BBBBBBBBBBBBBBBB" });
   expect(part.show).toHaveBeenCalledOnce();
@@ -1182,6 +1184,22 @@ test("a hub that each computer learns of is told once, also by a computer that l
   close();
 });
 
+test("turning off the hub names the computer when the notice has no explanation", async () => {
+  const { b, part, close } = await twoComputers();
+  send(b, {
+    ...letIn,
+    id: "hub-off",
+    change: "hub",
+    cause: "hub-changed",
+    title: "The hub was turned off",
+  });
+  await gathered();
+  expect(part.show).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "The hub was turned off", body: "Remote" }),
+  );
+  close();
+});
+
 test("a change that was told is not told again after the app starts again", async () => {
   const first = await twoComputers();
   send(first.a, letIn);
@@ -1208,7 +1226,7 @@ test("a change is not told while all notifications are off, and a click goes now
   expect(part.show).toHaveBeenCalledOnce();
 });
 
-test("a project counts what waits for the person, and a click on its notice opens the project", async () => {
+async function projectAsking(count = 3) {
   const missionId = "A".repeat(22);
   const mission = (needsYou: number, seq: number): Entity => ({
     kind: "mission",
@@ -1230,11 +1248,16 @@ test("a project counts what waits for the person, and a click on its notice open
   });
   const chat = sessionEntity(id, 1, { ...done, mission: { id: missionId } });
   const part = sessionEntity("part", 1, { ...needs, mission: { id: missionId, part: "p" } });
-  const { fake, part: shown, click } = await page();
+  const { fake, part: shown, click } = await page(false, [missionsFeature]);
   await act(async () => {
-    fake.changed(1, "e", 1, 2, [mission(3, 2), { ...chat, seq: 2 }, { ...part, seq: 2 }]);
+    fake.changed(1, "e", 1, 2, [mission(count, 2), { ...chat, seq: 2 }, { ...part, seq: 2 }]);
     await settle();
   });
+  return { fake, shown, click, mission, missionId };
+}
+
+test("a project counts what waits for the person, and a click on its notice opens the project", async () => {
+  const { fake, shown, click, mission, missionId } = await projectAsking();
   expect(shown.setBadge).toHaveBeenLastCalledWith(3);
   send(fake, { ...waiting, request: { id: "ask", kind: "question" } });
   expect(shown.show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key }));
@@ -1243,6 +1266,89 @@ test("a project counts what waits for the person, and a click on its notice open
     await settle();
   });
   expect(shown.setBadge).toHaveBeenLastCalledWith(1);
+  expect(shown.close).not.toHaveBeenCalled();
   act(() => click(key));
   expect(currentView(getHistory())).toEqual({ kind: "mission", machine: "local", id: missionId });
+});
+
+test("answering the last project question closes its notice even while the chat is unread", async () => {
+  const { fake, shown, mission } = await projectAsking();
+  send(fake, { ...waiting, request: { id: "ask", kind: "question" } });
+  expect(shown.show).toHaveBeenCalledOnce();
+  await act(async () => {
+    fake.changed(1, "e", 2, 3, [mission(0, 3)]);
+    await settle();
+  });
+  expect(shown.close).toHaveBeenCalledExactlyOnceWith(key);
+  send(fake, { ...waiting, id: "late", request: { id: "ask", kind: "question" } });
+  expect(shown.show).toHaveBeenCalledOnce();
+});
+
+test("an answered project question closes while another session still needs approval", async () => {
+  const { fake, shown, mission, missionId } = await projectAsking(2);
+  const detail = friends().mission;
+  const ask = detail.asks![0]!;
+  const reply = (updatedAt: number, open: boolean) =>
+    fake.replyTo(
+      "missions.get",
+      result({
+        ...detail,
+        mission: { ...detail.mission, id: missionId, updatedAt },
+        asks: open ? [ask] : [],
+        files: [],
+      }),
+    );
+  send(fake, { ...waiting, request: { id: ask.id, kind: "question" } });
+  await act(async () => {
+    reply(2, true);
+    await settle();
+    fake.changed(1, "e", 2, 3, [mission(1, 3)]);
+    await settle();
+  });
+  expect(shown.close).not.toHaveBeenCalled();
+  await act(async () => {
+    reply(3, false);
+    await settle();
+  });
+  expect(shown.close).toHaveBeenCalledExactlyOnceWith(key);
+  expect(shown.setBadge).toHaveBeenLastCalledWith(1);
+});
+
+test.each([true, false])(
+  "a failed lookup retries while the notice stays open (%s)",
+  async (dismiss) => {
+    const { fake, part, close } = await asking();
+    const held = deferred<void>();
+    part.show.mockReturnValueOnce(held.promise);
+    fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, needs)]);
+    send(fake, waiting);
+    fake.replyTo("timeline.fetch", result({ items: [], older: false }));
+    await settle();
+    expect(part.show.mock.calls[0]![0].answer).toBeUndefined();
+    if (dismiss) held.resolve();
+    await vi.advanceTimersByTimeAsync(1000);
+    if (dismiss) expect(fake.waiting()).not.toContain("timeline.fetch");
+    else {
+      expect(fake.waiting()).toContain("timeline.fetch");
+      commandRead(fake);
+      await settle();
+      expect(part.show.mock.calls[1]![0].answer?.buttons).toEqual(["Allow once", "Deny"]);
+      expect(part.show.mock.calls[1]![0].silent).toBe(true);
+    }
+    close();
+  },
+);
+
+test("a coordinator stops retrying when its own request ends unread", async () => {
+  const { fake, source, close } = await asking();
+  const reads = vi.spyOn(source, "requestDetails");
+  const mission = { id: "A".repeat(22) };
+  fake.changed(1, "e", 1, 2, [sessionEntity(id, 2, { ...needs, mission })]);
+  send(fake, waiting);
+  fake.replyTo("timeline.fetch", result({ items: [], older: false }));
+  await settle();
+  fake.changed(1, "e", 2, 3, [sessionEntity(id, 3, { ...done, mission })]);
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(reads).toHaveBeenCalledOnce();
+  close();
 });

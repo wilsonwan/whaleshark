@@ -81,6 +81,7 @@ class DeviceScreenTest : ShellFixture() {
         state: String = "idle",
         vararg names: String,
         control: Boolean = true,
+        desktop: Boolean = false,
     ) {
         fake =
             FakeMachine(
@@ -89,6 +90,7 @@ class DeviceScreenTest : ShellFixture() {
                 mapOf("s1" to listOf(runningTests)),
             )
         devices.offer(control)
+        if (desktop) fake.features = fake.features + "agent-desktops"
         for ((id, name) in listOf(PIXEL, SMALL).zip(names)) devices.add(id, name)
         openList(fake)
         tap("session-s1")
@@ -195,6 +197,23 @@ class DeviceScreenTest : ShellFixture() {
         tag("device").assertIsDisplayed()
         tag("device-note").assertIsDisplayed()
         compose.onNodeWithText("Running pnpm test").assertIsDisplayed()
+    }
+
+    @Test
+    fun aWorkingEmulatorKeepsItsShortcutBesideTheDesktop() = runTest {
+        enter("working", "Pixel", desktop = true)
+        devices.add("desktop/one", "Editor", kind = "desktop")
+        devices.has(
+            "desktop/one",
+            "session" to JsonPrimitive("s1"),
+            "platform" to JsonPrimitive("linux"),
+        )
+        devices.used(PIXEL, use("s1"))
+        settle()
+        tag("watch-desktop").assertIsDisplayed()
+        tap("watch-device")
+        settle()
+        assertEquals(PIXEL, fake.params("devices.attach").single().text("device"))
     }
 
     @Test

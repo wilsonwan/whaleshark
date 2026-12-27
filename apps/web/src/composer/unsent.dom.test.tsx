@@ -25,7 +25,7 @@ import {
   queueEntry,
   startApp,
 } from "../test/agents";
-import { session } from "../test/sessions";
+import { needing, session } from "../test/sessions";
 import { renderApp } from "../test/app";
 import {
   changeLeftText,
@@ -1277,3 +1277,120 @@ test.each(["remove", "archive"])(
     expect(field().readOnly).toBe(false);
   },
 );
+
+test("a message for another agent returns to the draft after restart", async () => {
+  const first = start();
+  await openSession();
+  act(() => first.source.disconnect());
+  await write(first.user, "Keep this");
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const { source } = start([session("a", { agent: "sample-careful" })]);
+  await openSession();
+  expect(source.send).not.toHaveBeenCalled();
+  expect(field().value).toBe("Keep this");
+});
+
+async function offlineRecording() {
+  const { user, source } = startApp({
+    sessions: [session("a")],
+    agents: [agentWith("sample-ready", { ...allCapabilities, audio: true })],
+  });
+  await openSession();
+  const clip = { id: "one", wav: new Uint8Array(2), durationMs: 1, levels: [1] };
+  const draft = sessionDraft(source, "a");
+  act(() =>
+    draft.update({
+      chips: [
+        {
+          state: "ready",
+          clip,
+          file: {
+            id: "one",
+            kind: "audio",
+            name: "Recording.wav",
+            size: 2,
+            mediaType: "audio/wav",
+          },
+        },
+      ],
+    }),
+  );
+  act(() => source.disconnect());
+  await write(user, "Keep this");
+  expect(field().value).toBe("");
+  return { user, source, draft, clip };
+}
+
+test("an edited offline recording can be retried after expiry", async () => {
+  const { user, source, draft, clip } = await offlineRecording();
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Edit" }));
+  await user.type(editField(), " too");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  source.send.mockResolvedValueOnce(failed(expiredAttachmentText, "not_found"));
+  await act(async () => source.reconnect());
+  expect(field().value).toBe("Keep this too");
+  expect(draft.read().chips[0]).toMatchObject({ state: "failed", clip });
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+test("a switch while offline returns the local recording with the message", async () => {
+  const { source, draft, clip } = await offlineRecording();
+  act(() => source.put({ sessions: [session("a", { agent: "sample-careful" })] }));
+  await act(async () => source.reconnect());
+  expect(field().value).toBe("Keep this");
+  expect(draft.read().chips[0]?.clip).toBe(clip);
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("a changed agent does not return a delivered message after a lost reply", async () => {
+  const { source, user } = start();
+  await openSession();
+  source.send.mockReturnValueOnce(deferred<Outcome<void>>().promise);
+  await write(user, "Only once");
+  const key = source.send.mock.calls[0]![5]!;
+  cleanup();
+  resetDrafts();
+  resetUnsent();
+  const later = createAgentSource({
+    sessions: [session("a", { agent: "sample-careful" })],
+    agents: [steers],
+    features: [messageKeysFeature],
+    timelines: {
+      a: [{ id: key, kind: "user", time: Date.now(), text: "Only once" }],
+    },
+  });
+  renderApp({ source: later });
+  await openSession();
+  expect(field().value).toBe("");
+  expect(later.send).not.toHaveBeenCalled();
+  expect(waiting()).toBeNull();
+  expect(readUnsent({ machine: "local", session: "a" }).messages).toEqual([]);
+});
+
+test("a changed agent returns offline instructions in their original order", async () => {
+  const { user, source } = start();
+  await openSession();
+  act(() => source.disconnect());
+  await write(user, "First");
+  await write(user, "Second");
+  await user.type(field(), "Third");
+  act(() => source.put({ sessions: [session("a", { agent: "sample-careful" })] }));
+  await act(async () => source.reconnect());
+  expect(field().value).toBe("First\nSecond\nThird");
+  expect(source.send).not.toHaveBeenCalled();
+});
+
+test("an approval leaves uncertain delivery and manual resend visible on an older server", async () => {
+  const { source, user } = start(undefined, []);
+  await openSession();
+  source.send.mockResolvedValueOnce(noAnswer);
+  await write(user, "Lost");
+  await act(() => vi.advanceTimersByTimeAsync(2500));
+  act(() => source.put({ sessions: [needing("a")] }));
+  expect(screen.queryByText(/waiting for the connection/i)).toBeNull();
+  expect(rows()[0]?.textContent).toContain("May not have arrived");
+  await user.click(within(rows()[0]!).getByRole("button", { name: "Send again" }));
+  expect(source.send).toHaveBeenCalledTimes(2);
+});

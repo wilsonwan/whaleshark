@@ -37,6 +37,7 @@ const events = (): HostEvents => ({
   hello: () => {},
   output: () => {},
   changed: () => {},
+  lateCommand: () => {},
   closed: () => {},
 });
 
@@ -91,4 +92,43 @@ describe("a request to the terminal host", () => {
     expect(log).toEqual(["A request to the terminal host (close) timed out after 5 seconds"]);
     probe.connection.close();
   });
+});
+
+test("only the unanswered command waits, and a late refusal permits another try", async () => {
+  const clock = new TestClock();
+  const probe = await HostConnection.probe(await silentHost(), events(), clock, () => {});
+  if (probe.kind !== "answered") throw new Error(`The host was ${probe.kind}`);
+  const run = (session: string) =>
+    probe.connection.request({
+      op: "create",
+      target: { session },
+      name: "Build",
+      command: { name: "Build", line: "make" },
+      startedBy: "user",
+      shell: "/bin/sh",
+      folder: "/",
+      env: {},
+      cols: 80,
+      rows: 24,
+    });
+  const refuse = (id: number) =>
+    sockets[0]!.write(
+      encodeHostMessage({
+        type: "reply",
+        id,
+        error: { code: "not_allowed", message: "Refused" },
+      }),
+    );
+  const first = run("a");
+  clock.advance(5000);
+  await expect(first).rejects.toMatchObject({ code: errorCode.terminalsUnavailable });
+  await expect(run("a")).rejects.toThrow("Still waiting");
+  const other = run("b");
+  refuse(1);
+  refuse(2);
+  await expect(other).rejects.toThrow("Refused");
+  const retry = run("a");
+  refuse(3);
+  await expect(retry).rejects.toThrow("Refused");
+  probe.connection.close();
 });

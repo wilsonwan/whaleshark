@@ -195,8 +195,9 @@ function MoveDialog({
         The same session continues in a new worktree on a new branch starting at the current commit.
       </p>
       <p>
-        Staged and unstaged changes stay separate. Untracked files that are not ignored stay
-        untracked. Verified changes are cleared from the original folder where safe.
+        Staged changes stay staged. Other changes stay unstaged. Untracked files that Git doesn’t
+        ignore move too and stay untracked. Whaleshark checks the changes in the new worktree before
+        removing them from the original folder where it’s safe to do so.
       </p>
       <p>
         Ignored files stay. Those on the folder's copy list are copied subject to the usual checks

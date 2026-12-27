@@ -45,12 +45,13 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function start(shell = writeTestShell(join(root, "bin"))): Terminals {
+function start(shell = writeTestShell(join(root, "bin")), clock = systemSessionClock): Terminals {
   const dataDir = join(root, "data");
   terminals = new Terminals({
     dataDir,
     log: (line) => log.push(line),
-    clock: systemSessionClock,
+    clock,
+    checkCreate: () => {},
     folder: async () => root,
     environment: async () => ({ HOME: join(root, "home"), PATH: "/usr/bin:/bin" }),
     shell: () => shell,
@@ -578,4 +579,30 @@ test("an adopted shell without a reported pid is identified by its terminal mark
   } finally {
     spy.mockRestore();
   }
+});
+
+test("a saved command that answers late is announced and reused on retry", async () => {
+  const clock = { ...systemSessionClock };
+  const module = start(undefined, clock);
+  const size = { cols: 80, rows: 24 };
+  await module.create({ project: "p" }, size, "user");
+  const command = { name: "Watch", line: "watch" };
+  const run = () => module.create({ session: "s" }, size, "user", undefined, undefined, command);
+  const changes: EventData<"terminals.changed">[] = [];
+  module.watch((name, data) => {
+    if (name === "terminals.changed") changes.push(data as EventData<"terminals.changed">);
+  });
+  vi.spyOn(clock, "setTimeout").mockImplementationOnce((fn) => {
+    queueMicrotask(fn);
+    return undefined;
+  });
+  await expect(run()).rejects.toMatchObject({ code: errorCode.terminalsUnavailable });
+  await expect(run()).rejects.toMatchObject({ code: errorCode.terminalsUnavailable });
+  const change = await until(() => changes.find((c) => c.terminal.command), "the late command");
+  expect((await run()).id).toBe(change.terminal.id);
+  expect(module.list({ session: "s" })).toHaveLength(1);
+  module.stop();
+  const next = start(join(root, "bin", "test-shell"));
+  await next.settled();
+  expect(next.list({ session: "s" })).toMatchObject([{ id: change.terminal.id, command }]);
 });

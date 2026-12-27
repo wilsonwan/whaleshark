@@ -1,3 +1,4 @@
+import { matchesShortcut } from "../commands";
 import { GitPullRequest } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button } from "../ui/Button";
@@ -68,11 +69,9 @@ export function PublishForm({ store, snapshot, repository, moment }: PullRequest
       onSubmit={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         if (
-          event.key !== "Enter" ||
+          event.defaultPrevented ||
+          !matchesShortcut(event, "Ctrl+Enter") ||
           !event.currentTarget.contains(event.target as Node) ||
-          !event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey ||
           event.nativeEvent.isComposing ||
           event.keyCode === 229
         )

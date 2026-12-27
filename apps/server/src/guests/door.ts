@@ -70,6 +70,7 @@ interface Connection {
   /** The program said that a right key came on it. */
   isGuest: boolean;
   delivered?: true;
+  overflow?: { controller: AbortController; checking: boolean; incoming: Allowance };
 }
 
 function boundsOf({ one, wide }: Pick<Connection, "one" | "wide">): Bound[] {
@@ -198,10 +199,32 @@ export class Door {
     this.#move(one, this.#guests);
   }
 
-  delivery(id: number): void {
+  delivery(id: number, more?: boolean): AbortSignal | undefined {
     const connection = this.#get(id);
-    if (connection.delivered) throw new Violation("two deliveries on one connection");
-    connection.delivered = true;
+    if (
+      connection.delivered ||
+      connection.overflow?.checking ||
+      (connection.overflow && more === undefined) ||
+      (!connection.overflow && more === false)
+    )
+      throw new Violation("unexpected delivery on this connection");
+    if (!more) connection.delivered = true;
+    if (more === undefined) return;
+    const stream = (connection.overflow ??= {
+      controller: new AbortController(),
+      checking: false,
+      incoming: new Allowance(this.#clock, 2 * 1024 * 1024, 256 * 1024),
+    });
+    stream.checking = true;
+    this.#pauseFull();
+    return stream.controller.signal;
+  }
+
+  checked(id: number) {
+    const stream = this.#connections.get(id)?.overflow;
+    if (!stream) return;
+    stream.checking = false;
+    this.#turn();
   }
 
   #move(source: Source | undefined, lane: Bound): void {
@@ -268,6 +291,7 @@ export class Door {
   }
 
   #forget(connection: Connection): void {
+    connection.overflow?.controller.abort();
     if (this.#connections.delete(connection.id))
       for (const bound of boundsOf(connection)) bound.held--;
   }
@@ -376,7 +400,8 @@ export class Door {
   #read(connection: Connection, bytes: Buffer, line: ProgramLine): void {
     if (line !== this.#line) return;
     const bounds = boundsOf(connection);
-    for (const { bytesIn } of bounds) bytesIn.spend(bytes.length);
+    if (connection.overflow) connection.overflow.incoming.spend(bytes.length);
+    else for (const { bytesIn } of bounds) bytesIn.spend(bytes.length);
     if (this.#connections.has(connection.id)) {
       this.#served(connection);
       connection.askedAt ??= this.#clock.now();
@@ -384,11 +409,17 @@ export class Door {
         for (let at = 0; at < bytes.length; at += maxPieceBytes)
           if (!line.data(connection.id, bytes.subarray(at, at + maxPieceBytes))) this.#full = true;
     } else if (this.#full || !mayPass(connection, "bytesIn")) connection.socket.pause();
-    const isBusy = !bounds.every(({ bytesIn }) => bytesIn.open) || this.#full;
+    const isBusy =
+      this.#full ||
+      (connection.overflow
+        ? !connection.overflow.incoming.open
+        : !bounds.every(({ bytesIn }) => bytesIn.open));
     if (isBusy || this.#asking().size >= mostAsking) this.#pauseFull();
   }
 
   #mayRead(connection: Connection, asking: Set<Connection>): boolean {
+    if (connection.overflow)
+      return !this.#full && !connection.overflow.checking && connection.overflow.incoming.open;
     return !this.#full && mayPass(connection, "bytesIn") && this.#mayAsk(connection, asking);
   }
 

@@ -74,7 +74,28 @@ class AgentsScreenTest : ShellFixture() {
     }
 
     @Test
-    fun refreshRetryAndReconnectNeverPresentAnOldSuccess() = runTest {
+    fun reopeningKeepsTheListWhileReadingItAgain() = runTest {
+        val fake = openList()
+        testScheduler.runCurrent()
+        openSettings("agents")
+        flush()
+        loaded("agent-fake")
+        tap("back")
+        awaitTag("home")
+        fake.agents = agents(1)
+        val gate = fake.hold("agents.list")
+        openSettings("agents")
+        flush()
+        tag("agent-fake").assertExists()
+        tag("agents-loading").assertDoesNotExist()
+        gate.complete(Unit)
+        flush()
+        loaded("agent-a0")
+        tag("agent-fake").assertDoesNotExist()
+    }
+
+    @Test
+    fun refreshKeepsTheListUntilFailureAndReconnectDropsTheOldList() = runTest {
         val fake = openList()
         testScheduler.runCurrent()
         openSettings("agents")
@@ -83,13 +104,15 @@ class AgentsScreenTest : ShellFixture() {
         tag("agent-fake").assertExists()
         fake.failNext("agents.list", "later", "Bad\ncheck")
         tap("agents-refresh")
-        tag("agent-fake").assertDoesNotExist()
+        tag("agent-fake").assertExists()
+        tag("agents-loading").assertDoesNotExist()
         testScheduler.runCurrent()
+        tag("agent-fake").assertDoesNotExist()
         compose.onNodeWithText("Bad check").assertExists()
         fake.agents = agents(0)
         tap("agents-retry")
         testScheduler.runCurrent()
-        compose.onNodeWithText("No agents on office.").assertExists()
+        compose.onNodeWithText("No agents.").assertExists()
         fake.agents = agents(2)
         val gate = fake.hold("agents.list")
         tap("agents-refresh")

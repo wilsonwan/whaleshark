@@ -152,6 +152,8 @@ internal constructor(
     private sealed interface Command {
         data object Connect : Command
 
+        data object FromHub : Command
+
         data object Admitted : Command
 
         data object Start : Command
@@ -316,7 +318,12 @@ internal constructor(
                 }
             }
             val failure =
-                changed.firstOrNull()?.let { AttachResult.NeedsPerson(it) } ?: checkNotNull(last)
+                changed.firstOrNull()?.let { AttachResult.NeedsPerson(it) }
+                    ?: last
+                    ?: AttachResult.Unreachable(
+                        entry.addresses.first(),
+                        UnreachableKind.Unreachable,
+                    )
             SetupResult.Failed(
                 failure,
                 (failure as? AttachResult.Unreachable)?.let { unreachableMessage(it, parts.vpn) },
@@ -381,6 +388,8 @@ internal constructor(
 
     /** Retries a missing first key or a refused sign-in quietly. Never retries a changed key. */
     fun admitted() = tell(Command.Admitted)
+
+    fun hubRoutesChanged() = tell(Command.FromHub)
 
     /**
      * Says that a change started the server, or is about to. For a minute from the last call, or
@@ -545,19 +554,39 @@ internal constructor(
     private suspend fun rest(rest: Step.Rest): Step = coroutineScope {
         if (rest.state == MachineState.Idle) attacher.forgetSignIn()
         publish(rest.state, rest.target)
-        val wait = launch { delay(rest.wait) }
+        val changedKey =
+            (rest.state as? MachineState.NeedsPerson)?.reason is NeedsPersonReason.HostKeyChanged
+        val checkWays = changedKey && learned.addresses.isNotEmpty()
+        val wait = launch { delay(if (checkWays) OTHER_WAYS_CHECK else rest.wait) }
         val pause = launch { delay(FOREGROUND_PAUSE) }
         val hub = launch {
             if (!rest.waitsForNetwork) awaitCancellation()
             if (!isHubMissed) lead.awaitNoLead()
             lead.awaitLead()
         }
+        var paused = false
         var foreground = false
         var next: Step? = null
         while (next == null) {
             next = select {
                 commands.onReceive { command ->
+                    if (
+                        paused &&
+                            command != Command.Start &&
+                            command != Command.Connect &&
+                            command != Command.FromHub
+                    )
+                        return@onReceive null
                     when (command) {
+                        Command.FromHub -> {
+                            readLearned()
+                            rest.takeIf {
+                                !paused &&
+                                    changedKey &&
+                                    !checkWays &&
+                                    learned.addresses.isNotEmpty()
+                            }
+                        }
                         is Command.Retry ->
                             Step.Attempt(false).takeIf {
                                 retry(command) && (command.expected != null || rest.waitsForNetwork)
@@ -577,8 +606,15 @@ internal constructor(
                         }
                         Command.Connect -> personAttempt()
                         Command.Start ->
-                            Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
-                        Command.Close -> idle().takeUnless { rest.waitsForPerson }
+                            if (paused) rest
+                            else
+                                Step.Attempt(person = false).takeIf {
+                                    rest.state == MachineState.Idle
+                                }
+                        Command.Close -> {
+                            paused = rest.waitsForPerson
+                            if (paused) null else idle()
+                        }
                         Command.NetworkChanged -> {
                             isHubInDoubt = false
                             val mayGoOn =
@@ -592,7 +628,7 @@ internal constructor(
                         }
                     }
                 }
-                wait.onJoin { Step.Attempt(person = false) }
+                if (!paused) wait.onJoin { Step.Attempt(person = false) }
                 hub.onJoin { Step.Attempt(person = false) }
                 if (foreground) pause.onJoin { freshAttempt() }
             }
@@ -633,6 +669,10 @@ internal constructor(
                 }
                 commands.onReceive { command ->
                     when (command) {
+                        Command.FromHub -> {
+                            readLearned()
+                            null
+                        }
                         is Command.Retry ->
                             if (session != null && command.expected != null && retry(command))
                                 stopFor(Step.Attempt(false))
@@ -695,10 +735,13 @@ internal constructor(
     }
 
     private fun after(outcome: Outcome, retryAtOnce: Boolean): Step {
-        fun retry(state: (nextAttemptAt: Long) -> MachineState): Step {
+        fun retry(
+            target: VerifiedTarget? = null,
+            state: (nextAttemptAt: Long) -> MachineState,
+        ): Step {
             val wait = backOff.nextWait()
             return if (retryAtOnce) Step.Attempt(person = false)
-            else Step.Rest(state(timeAfter(wait)), wait, waitsForNetwork = true)
+            else Step.Rest(state(timeAfter(wait)), wait, waitsForNetwork = true, target = target)
         }
         fun awaitStart(): Step? =
             Step.Rest(connecting(false), START_RETRY, waitsForNetwork = true).takeIf {
@@ -708,16 +751,8 @@ internal constructor(
             Outcome.OtherServer -> Step.Attempt(person = false)
             is Outcome.Refused ->
                 when (val failure = outcome.failure) {
-                    is AttachResult.NeedsPerson -> {
-                        val mayLeadThereLater =
-                            failure.reason is NeedsPersonReason.HostKeyChanged &&
-                                learned.addresses.isNotEmpty()
-                        Step.Rest(
-                            MachineState.NeedsPerson(failure.reason),
-                            if (mayLeadThereLater) OTHER_WAYS_CHECK else Duration.INFINITE,
-                            waitsForPerson = true,
-                        )
-                    }
+                    is AttachResult.NeedsPerson ->
+                        Step.Rest(MachineState.NeedsPerson(failure.reason), waitsForPerson = true)
                     is AttachResult.NotInstalled ->
                         Step.Rest(
                             MachineState.NotInstalled(
@@ -727,10 +762,14 @@ internal constructor(
                             NOT_INSTALLED_CHECK,
                             target = outcome.target,
                         )
-                    AttachResult.NotRunning -> awaitStart() ?: retry { MachineState.NotRunning(it) }
+                    AttachResult.NotRunning ->
+                        awaitStart() ?: retry(outcome.target) { MachineState.NotRunning(it) }
                     is AttachResult.Unreachable ->
                         retry { MachineState.Failed(unreachableMessage(failure, parts.vpn), it) }
-                    is AttachResult.Failed -> retry { MachineState.Failed(failure.message, it) }
+                    is AttachResult.Failed ->
+                        retry(outcome.target) {
+                            MachineState.Failed(failure.message, it, failure.programExited)
+                        }
                 }
             is Outcome.Ended -> {
                 if (outcome.lasted) backOff.reset()
@@ -801,6 +840,8 @@ internal constructor(
         val road = directRoad()
         while (true) {
             val routes = routes(road)
+            if (routes.isEmpty())
+                return withoutAnswer(emptyList(), person, changed, connected, connecting)
             val asksAtOnce = person && routes.size == 1
             val tried =
                 race(routes, person) { route, isFirst ->
@@ -1086,7 +1127,9 @@ internal constructor(
                 }
             }
         val usable = told.filter { parts.acceptsWay(it) && entry.addresses.none(it::same) }
-        return copy(addresses = keptWays(usable, addresses))
+        return copy(
+            addresses = (fromHub + keptWays(usable, addresses)).distinct().take(MAX_LEARNED)
+        )
     }
 
     private suspend fun handOver(session: ProtocolSession) {

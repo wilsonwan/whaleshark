@@ -97,6 +97,32 @@ internal fun ForgeDetailPane(
         )
     val now = remember(view.version, view.visit) { System.currentTimeMillis() }
     @Composable
+    fun DiscussionText(id: String, version: Long, text: String) {
+        val end =
+            remember(text) {
+                var lines = 0
+                val sixth = text.indexOfFirst { it == '\n' && ++lines == 6 }
+                val limit = if (sixth < 0) text.length else sixth
+                if (text.codePointCount(0, limit) > 400) text.offsetByCodePoints(0, 400) else limit
+            }
+        val open = folded[id] == true
+        val short = end < text.length && !open
+        Column(Modifier.padding(start = 30.dp)) {
+            Markdown(
+                source("$id/$short", version, if (short) text.take(end) + "…" else text),
+                cache,
+            ) {}
+            if (end < text.length)
+                Action(
+                    if (open) "Show less" else "Show more",
+                    "fold-$id",
+                    Modifier.foldable(open) { folded[id] = !open },
+                ) {
+                    folded[id] = !open
+                }
+        }
+    }
+    @Composable
     fun Comment(original: ForgeComment, inThread: Boolean = false) {
         val expanded = view.expanded?.takeIf { it.id == original.id }
         val note = expanded ?: original
@@ -119,16 +145,7 @@ internal fun ForgeDetailPane(
                 now,
                 "Sent from Whaleshark".takeIf { note.fromApp == true },
             )
-            Box(Modifier.padding(start = 30.dp)) {
-                Markdown(
-                    source(
-                        "comment/${note.id}/${expanded!=null}",
-                        note.updatedAt,
-                        note.body,
-                    ),
-                    cache,
-                ) {}
-            }
+            DiscussionText("comment/${note.id}/${expanded != null}", note.updatedAt, note.body)
             if (note.cut) {
                 Text("Comment shortened", Modifier.padding(start = 30.dp))
                 if (expanded == null)
@@ -389,9 +406,9 @@ internal fun ForgeDetailPane(
                                         now,
                                         entry.key,
                                     )
-                                is ActivityEntry.Reviewed ->
+                                is ActivityEntry.Reviewed -> {
                                     QuietLine(
-                                        if (entry.state == "approved") LineIcons.circleCheck
+                                        if (entry.review.state == "approved") LineIcons.circleCheck
                                         else LineIcons.messagesSquare,
                                         entry.login,
                                         entry.words(),
@@ -399,6 +416,18 @@ internal fun ForgeDetailPane(
                                         now,
                                         entry.key,
                                     )
+                                    val text = entry.review.body
+                                    if (!text.isNullOrBlank())
+                                        DiscussionText(entry.key, entry.at, text)
+                                    if (entry.review.cut || text == null)
+                                        Text(
+                                            if (entry.review.cut) "Review shortened on the server"
+                                            else "Review text unavailable",
+                                            Modifier.padding(start = 30.dp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 13.sp,
+                                        )
+                                }
                                 is ActivityEntry.Said -> Comment(entry.comment)
                                 is ActivityEntry.Discussed -> ThreadCard(entry.thread)
                                 is ActivityEntry.Asked ->

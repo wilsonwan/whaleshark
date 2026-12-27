@@ -52,7 +52,7 @@ class ForgeTypingTest private constructor(private val between: Between) :
         supply(fake)
         openSavedMachine()
         flush()
-        openForgeProject("a/b")
+        openForgeList()
         flush()
         awaitTag("forge-row-42")
         tap("forge-row-42")

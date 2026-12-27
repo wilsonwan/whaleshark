@@ -7,11 +7,12 @@ import { ReadingSession, ReadingFollower } from "../read-aloud";
 import { useModelList } from "../new-session/models";
 import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
-import { machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
+import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
 import { joinRequests } from "./joined-requests";
 import { readerRows, turnNames, withRequest } from "./reader";
 import { useSavedSetting } from "../saved-settings";
-import { Jobs } from "./Jobs";
+import { DockedLimit } from "./FailedEnd";
+import { ActivityLine } from "./ActivityLine";
 import { ClockAhead, clockAhead } from "./Jobs";
 import { SendAgainProvider, sendAgain } from "./send-again";
 import { createMotion } from "./motion";
@@ -28,20 +29,19 @@ import {
   useReducer,
   useRef,
   useState,
-  type ReactNode,
   type Ref,
 } from "react";
 import { flushSync } from "react-dom";
-import { waitingTogether } from "../requests";
+import { separateApproval, waitingTogether } from "../requests";
 import { connectionId, useConnection, useShownPlace, useSource, type Session } from "../sessions";
 import { SubagentStopContext } from "./SubagentLine";
 import { distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
-import { WorkingIndicator } from "./Items";
 import { createRowKeeper } from "./keep-rows";
 import { MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
-import { RequestButton } from "./RequestButton";
+import { ShowRequest } from "./RequestButton";
+import { RequestDock } from "./RequestDock";
 import { SendingMessages, useSendingMessages } from "./SendingMessages";
 import { openedPulls, withPulls } from "./opened-pulls";
 import { PullsReader } from "./OpenedPulls";
@@ -65,7 +65,6 @@ import type { TimelineItem } from "./model";
 
 const intentWindow = 250;
 const targetMargin = 48;
-const requestMargin = 16;
 const screensAhead = 5;
 
 function useToday() {
@@ -118,20 +117,6 @@ function seqShown(column: HTMLElement | null, seq: number) {
 const writingIn = (target: EventTarget | null) =>
   target instanceof Element && target.closest("input, textarea, [role=radio]") !== null;
 
-const requestCardIn = (scroller: HTMLElement) =>
-  scroller.querySelector<HTMLElement>("[data-request-card]");
-
-/** Which way the request is answered, when its choices are not in view. */
-function wayToRequest(scroller: HTMLElement): "up" | "down" | null {
-  const card = requestCardIn(scroller);
-  if (!card) return null;
-  const actions = card.querySelector("[data-card-actions]")?.getBoundingClientRect();
-  const choices = actions?.height ? actions : card.getBoundingClientRect();
-  const view = scroller.getBoundingClientRect();
-  if (choices.top < view.top - 1) return "up";
-  return choices.bottom > view.bottom + 1 ? "down" : null;
-}
-
 const awayKeys = new Set(["ArrowUp", "PageUp", "Home"]);
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
@@ -143,13 +128,10 @@ export interface TimelineHandle {
 export function Timeline({
   session,
   handle,
-  beside,
   foldsEarlier = false,
 }: {
   session: Session;
   handle?: Ref<TimelineHandle>;
-  /** Stands over the end of the conversation. */
-  beside?: ReactNode;
   /** Shows the days before today as one line that opens. */
   foldsEarlier?: boolean;
 }) {
@@ -184,6 +166,7 @@ export function Timeline({
     [session.id, source],
   );
   const connection = useConnection();
+  const connected = connectionId(connection);
   const { ask, askAside } = useWordActions(session);
   const canGoOn =
     connection.source === "sample" ||
@@ -215,30 +198,90 @@ export function Timeline({
       canGoOn,
     ],
   );
+  const lastTurn =
+    session.state === "error" || session.limitWait
+      ? items.findLast((item) => item.kind === "turn-end" || item.kind === "user")
+      : null;
+  const stopped =
+    lastTurn?.kind === "turn-end" && lastTurn.outcome === "failed" && lastTurn.limit
+      ? lastTurn
+      : null;
+  const limit =
+    session.limitWait ?? (stopped?.limit ? { ...stopped.limit, action: "none" as const } : null);
   const active = session.state === "working" || session.state === "needs-you";
   const { list: models } = useModelList(source, session.agent, false);
   const names = useMemo(() => turnNames(models), [models]);
   const request = session.state === "needs-you" ? session.request : null;
   const requestSeq = request?.seq;
   const requestId = request?.id;
+  const from = view.timeline.from;
+  useEffect(() => {
+    if (connected !== null && loaded && requestSeq !== undefined && from > requestSeq)
+      loadTo(requestSeq);
+  }, [connected, loaded, from, requestSeq, loadTo, view.reloads]);
+  const [selection, select] = useState<{ id: string } | null>(null);
+  const showRequest = useCallback((id: string) => select({ id }), []);
+  const requests = useMemo(() => all.filter((item) => item.kind === "request"), [all]);
+  useEffect(() => {
+    if (
+      selection &&
+      selection.id !== requestId &&
+      !requests.some((item) => item.outcome === "open" && item.request === selection.id)
+    )
+      select(null);
+  }, [selection, requestId, requests]);
+  const placeKey = JSON.stringify([source.routeKey, machineOf(connection), session.id]);
   const together = useMemo(
     () =>
-      requestId === undefined
+      !request
         ? undefined
         : waitingTogether(
-            items.filter((item) => item.kind === "request"),
-            requestId,
+            requests.filter(
+              (item) =>
+                !separateApproval(source, placeKey, request, { id: item.request, seq: item.seq }),
+            ),
+            request.id,
           ),
-    [items, requestId],
+    [requests, request, source, placeKey],
   );
-  const { revealed, quoteAction } = useQuoteAction(session.id, view);
+  const { quoteAction } = useQuoteAction(session.id, view);
+  const place = useShownPlace(session.id);
+  const [lastRevealed, setLastRevealed] = useState<string>();
+  const match = place && items.find((item) => item.seq === place.seq && item.kind === "agent");
+  const revealed = place?.answer ?? match?.id ?? lastRevealed;
+  const waiting = useWaitingStepsOf(items);
+  const running = useMemo(
+    () =>
+      new Set(
+        items.filter(
+          (item) =>
+            active &&
+            ((item.kind === "tool" && item.status === "running" && !waiting.has(item.id)) ||
+              (item.kind === "thinking" && item.streaming)),
+        ),
+      ),
+    [items, active, waiting],
+  );
+  const steps = useMemo(
+    () =>
+      readerRows([...running], "Full", true, names).filter(
+        (row): row is StepRow => row.kind !== "changes",
+      ),
+    [running, names],
+  );
   const rows = useMemo(
     () =>
       withRequest(
-        readerRows(joinRequests(items, together ?? []), mode, active, names, revealed),
+        readerRows(
+          joinRequests(running.size ? items.filter((item) => !running.has(item)) : items),
+          mode,
+          active,
+          names,
+          revealed,
+        ),
         requestSeq,
       ),
-    [items, together, mode, active, names, requestSeq, revealed],
+    [items, running, mode, active, names, requestSeq, revealed],
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
@@ -250,10 +293,6 @@ export function Timeline({
   const [links, setLinks] = useState<SessionLinks | null>(null);
   const [groupRows] = useState(createRowGrouper);
   const groups = useMemo(() => groupRows(withPulls(shown, pulls)), [groupRows, shown, pulls]);
-  const waiting = useWaitingStepsOf(items);
-  const asking = rows.find((row) => row.kind === "request")?.item;
-  const known =
-    asking?.kind === "request" && asking.request === request?.id ? asking.details : undefined;
   const working = session.state === "working" || session.hold !== null;
   const sending = useSendingMessages(session.id, machineOf(connection), items);
   const empty = loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0;
@@ -273,18 +312,12 @@ export function Timeline({
   const [followingShown, setFollowingShown] = useState(true);
   const [endInView, setEndInView] = useState(true);
   const endShown = useRef(true);
-  const [requestWay, setRequestWay] = useState<"up" | "down" | null>(null);
-  const asks = requestSeq !== undefined;
-  const noteView = useCallback(
-    (element: HTMLElement) => {
-      setRequestWay(asks ? wayToRequest(element) : null);
-      const inView = distanceFromEnd(element) < 1;
-      if (inView === endShown.current) return;
-      endShown.current = inView;
-      setEndInView(inView);
-    },
-    [asks],
-  );
+  const noteView = useCallback((element: HTMLElement) => {
+    const inView = distanceFromEnd(element) < 1;
+    if (inView === endShown.current) return;
+    endShown.current = inView;
+    setEndInView(inView);
+  }, []);
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newest = items.at(-1)?.seq ?? 0;
   const newestRef = useRef(newest);
@@ -356,7 +389,6 @@ export function Timeline({
     anchor.current = first ? { seq: Number(first.dataset.seq), offset: topOf(first) - top } : null;
   }, [topOf]);
 
-  const connected = connectionId(connection);
   const askedFrom = useRef<number | null>(null);
   useLayoutEffect(() => {
     askedFrom.current = null;
@@ -580,26 +612,6 @@ export function Timeline({
     scrollTo(seq, targetMargin);
     setTarget(seq);
   };
-  const goToRequest = () => {
-    const element = scroller.current;
-    const card = element && requestCardIn(element);
-    if (requestSeq === undefined || !card) return;
-    const spare = element.getBoundingClientRect().height - card.getBoundingClientRect().height;
-    scrollTo(requestSeq, Math.min(requestMargin, spare));
-  };
-  const showRequest = () => {
-    goToRequest();
-    if (scroller.current) requestCardIn(scroller.current)?.focus({ preventScroll: true });
-  };
-  const place = useShownPlace(session.id);
-  const opened = useRef(false);
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!loaded || opened.current || !element) return;
-    opened.current = true;
-    if (!place && wayToRequest(element)) goToRequest();
-  });
-
   const isPlaceFolded = !!place && !!fold && !!items[0] && place.seq < items[0].seq;
   useLayoutEffect(() => {
     if (isPlaceFolded) setEarlierShown(true);
@@ -610,7 +622,10 @@ export function Timeline({
         ? seq
         : undefined
       : seqShown(content.current, seq);
-    if (shownAt !== undefined) goTo(shownAt);
+    if (shownAt !== undefined) {
+      setLastRevealed(revealed);
+      goTo(shownAt);
+    }
   });
 
   const seekingFrom = useRef<number | null>(null);
@@ -681,25 +696,11 @@ export function Timeline({
       item.tool.kind === "other" &&
       item.tool.name.endsWith(installDeviceToolsName),
   );
-  const endsInWork = shown.at(-1)?.kind === "work";
-  const endsInNews = shown.at(-1)?.kind === "news";
-  const busy =
-    mode !== "Minimal" &&
-    items.some(
-      (item) =>
-        (item.kind === "tool" && item.status === "running") ||
-        ((item.kind === "agent" || item.kind === "thinking") && item.streaming),
-    );
-  const indicator =
-    session.hold || (working && (endsInNews || (!busy && !endsInWork))) ? (
-      <WorkingIndicator hold={session.hold} now={now} since={since} />
-    ) : null;
   const dot = newestAtStop !== null && newest > newestAtStop;
 
   const look = { mode, reasoning, now };
 
-  const last = shown.at(-1) ?? null;
-  const cards = { session, links, known, waiting: together };
+  const cards = { session, links };
   const holds = (group: RowGroup, match: (item: TimelineItem) => boolean) =>
     group.rows.some((row) => row.kind === "entry" && match(row.item));
 
@@ -710,7 +711,6 @@ export function Timeline({
         group={group}
         {...look}
         cards={hasCard(group) ? cards : null}
-        newest={last && group.rows.includes(last) ? last : null}
         target={target !== null && holds(group, (item) => item.seq === target) ? target : null}
         written={
           lastWritten !== undefined && holds(group, (item) => item.id === lastWritten)
@@ -719,8 +719,6 @@ export function Timeline({
         }
         session={session.id}
         machine={machine}
-        working={session.state === "working" && !session.hold}
-        since={since}
         toggled={toggled}
         onToggle={toggleWork}
       />
@@ -728,111 +726,150 @@ export function Timeline({
   }
 
   return (
-    <div className="group relative flex min-h-0 flex-1 flex-col">
-      <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
-        <MessageList
-          open={messagesOpen}
-          setOpen={setMessagesOpen}
-          timeline={view.timeline}
-          loading={view.loadingOlder}
-          loadOlder={loadOlder}
-          now={now}
-          onOpen={goTo}
+    <>
+      <div className="group relative flex min-h-0 flex-1 flex-col">
+        <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
+          <MessageList
+            open={messagesOpen}
+            setOpen={setMessagesOpen}
+            timeline={view.timeline}
+            loading={view.loadingOlder}
+            loadOlder={loadOlder}
+            now={now}
+            onOpen={goTo}
+          />
+          <GuestEye session={session} />
+        </PageHeader>
+        {pulls.length > 0 && <PullsReader session={session} onRead={setLinks} />}
+        <WayButtons
+          toMessage={
+            ownAbove === null
+              ? null
+              : () => (ownAbove === "not-loaded" ? seekOwn() : goTo(ownAbove))
+          }
+          toEnd={followingShown || endInView ? null : jumpToLatest}
+          fresh={dot}
         />
-        <GuestEye session={session} />
-      </PageHeader>
-      {pulls.length > 0 && <PullsReader session={session} onRead={setLinks} />}
-      <WayButtons
-        toMessage={
-          ownAbove === null ? null : () => (ownAbove === "not-loaded" ? seekOwn() : goTo(ownAbove))
-        }
-        toEnd={followingShown || endInView ? null : jumpToLatest}
-        fresh={dot}
-      />
-      <section
-        ref={scrollerRef}
-        aria-label="Conversation"
-        tabIndex={0}
-        className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
-      >
-        {empty ? (
-          <div
-            key="empty"
-            className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
-          >
-            <p className="text-muted">No messages yet</p>
-            <WentBack session={session} />
-            {indicator}
-          </div>
-        ) : (
-          <div
-            key="column"
-            ref={content}
-            data-column
-            className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6 group-has-data-background:pb-12"
-          >
-            {fold ? (
-              <button
-                type="button"
-                className="-mx-1.5 min-h-7 w-fit rounded-row px-1.5 text-left text-small text-muted hover:bg-hover hover:text-primary"
-                onClick={() => keepInPlace(() => setEarlierShown(true))}
-              >
-                {fold.words}
-              </button>
-            ) : view.loadingOlder ? (
-              <p className="flex items-center justify-center gap-1.5 text-small text-muted">
-                <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
-                Loading earlier messages
-              </p>
-            ) : null}
-            <ClockAhead value={clockAhead(connection)}>
-              <SessionAgentProvider value={agent}>
-                <SessionFolderProvider value={folder}>
-                  <KeepInPlaceContext.Provider value={keepInPlace}>
-                    <ScrollRootContext.Provider value={scrollRoot}>
-                      <QuoteAction.Provider value={quoteAction}>
-                        <AskContext.Provider value={ask}>
-                          <ReadingSession.Provider value={reading}>
-                            <PicturesSession.Provider value={session.id}>
-                              <SubagentStopContext.Provider value={stop}>
-                                <SendAgainProvider value={again}>
-                                  <WaitingStepsProvider value={waiting}>
-                                    <MessageActionsContext.Provider value={actions}>
-                                      <CitationIcons.Provider value={citations}>
-                                        {groups.map(showGroup)}
-                                      </CitationIcons.Provider>
-                                    </MessageActionsContext.Provider>
-                                  </WaitingStepsProvider>
-                                </SendAgainProvider>
-                              </SubagentStopContext.Provider>
-                            </PicturesSession.Provider>
-                          </ReadingSession.Provider>
-                        </AskContext.Provider>
-                      </QuoteAction.Provider>
-                    </ScrollRootContext.Provider>
-                  </KeepInPlaceContext.Provider>
-                </SessionFolderProvider>
-              </SessionAgentProvider>
-            </ClockAhead>
-            <SendingMessages messages={sending} />
-            <WentBack session={session} />
-            {isInstallingTools && <AgentToolsProgress />}
-            {indicator}
-            <Jobs session={session.id} />
-          </div>
-        )}
-      </section>
-      <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
-      {request && requestWay ? (
-        <RequestButton session={session} details={known} way={requestWay} onClick={showRequest} />
-      ) : null}
-      {beside}
-      <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
-      <div aria-live="polite" className="sr-only">
-        {said.map((entry) => (
-          <p key={entry.key}>{entry.text}</p>
-        ))}
+        <section
+          ref={scrollerRef}
+          aria-label="Conversation"
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto outline-offset-[-2px] select-text [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
+        >
+          {empty ? (
+            <div
+              key="empty"
+              className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
+            >
+              <p className="text-muted">No messages yet</p>
+              <WentBack session={session} />
+            </div>
+          ) : (
+            <div
+              key="column"
+              ref={content}
+              data-column
+              className="conversation-column mx-auto flex min-h-full w-full min-w-0 flex-col gap-[16px] overflow-y-clip px-[16px] pt-4 pb-6"
+            >
+              {fold ? (
+                <button
+                  type="button"
+                  className="-mx-1.5 min-h-7 w-fit rounded-row px-1.5 text-left text-small text-muted hover:bg-hover hover:text-primary"
+                  onClick={() => keepInPlace(() => setEarlierShown(true))}
+                >
+                  {fold.words}
+                </button>
+              ) : view.loadingOlder ? (
+                <p className="flex items-center justify-center gap-1.5 text-small text-muted">
+                  <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
+                  Loading earlier messages
+                </p>
+              ) : null}
+              <ClockAhead value={clockAhead(connection)}>
+                <SessionAgentProvider value={agent}>
+                  <SessionFolderProvider value={folder}>
+                    <KeepInPlaceContext.Provider value={keepInPlace}>
+                      <ScrollRootContext.Provider value={scrollRoot}>
+                        <QuoteAction.Provider value={quoteAction}>
+                          <AskContext.Provider value={ask}>
+                            <ReadingSession.Provider value={reading}>
+                              <PicturesSession.Provider value={session.id}>
+                                <SubagentStopContext.Provider value={stop}>
+                                  <DockedLimit
+                                    value={
+                                      connection.source === "server" && !connection.live
+                                        ? null
+                                        : (stopped?.id ?? null)
+                                    }
+                                  >
+                                    <SendAgainProvider value={again}>
+                                      <WaitingStepsProvider value={waiting}>
+                                        <MessageActionsContext.Provider value={actions}>
+                                          <CitationIcons.Provider value={citations}>
+                                            <ShowRequest.Provider
+                                              value={request ? showRequest : null}
+                                            >
+                                              {groups.map(showGroup)}
+                                            </ShowRequest.Provider>
+                                          </CitationIcons.Provider>
+                                        </MessageActionsContext.Provider>
+                                      </WaitingStepsProvider>
+                                    </SendAgainProvider>
+                                  </DockedLimit>
+                                </SubagentStopContext.Provider>
+                              </PicturesSession.Provider>
+                            </ReadingSession.Provider>
+                          </AskContext.Provider>
+                        </QuoteAction.Provider>
+                      </ScrollRootContext.Provider>
+                    </KeepInPlaceContext.Provider>
+                  </SessionFolderProvider>
+                </SessionAgentProvider>
+              </ClockAhead>
+              <SendingMessages messages={sending} />
+              <WentBack session={session} />
+              {isInstallingTools && <AgentToolsProgress />}
+            </div>
+          )}
+        </section>
+        <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
+        <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />
+        <div aria-live="polite" className="sr-only">
+          {said.map((entry) => (
+            <p key={entry.key}>{entry.text}</p>
+          ))}
+        </div>
       </div>
-    </div>
+      <div className="shrink-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
+        <div className={`${composerColumn} flex max-h-[50cqh] flex-col`}>
+          <SessionFolderProvider value={folder}>
+            <PicturesSession.Provider value={session.id}>
+              <ClockAhead value={clockAhead(connection)}>
+                <SessionAgentProvider value={agent}>
+                  <ActivityLine
+                    limit={limit}
+                    session={session}
+                    items={all}
+                    steps={steps}
+                    stop={stop}
+                    since={since}
+                    onShow={toggleWork}
+                  />
+                </SessionAgentProvider>
+              </ClockAhead>
+              {request && (
+                <RequestDock
+                  session={session}
+                  items={requests}
+                  waiting={together ?? []}
+                  selection={selection}
+                  onNext={showRequest}
+                />
+              )}
+            </PicturesSession.Provider>
+          </SessionFolderProvider>
+        </div>
+      </div>
+    </>
   );
 }

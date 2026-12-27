@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,6 +72,16 @@ internal fun ArchivePane(
     ) {
         choose()
         RowFailure(machine.rowActions)
+        machine.rowActions.fileNotice?.let { notice ->
+            Row(Modifier.padding(start = 16.dp)) {
+                SelectionContainer(Modifier.weight(1f)) {
+                    Text(notice)
+                }
+                IconAction(LineIcons.x, "Dismiss", "dismiss-kept") {
+                    machine.rowActions.fileNotice = null
+                }
+            }
+        }
         if (connection == null)
             Text("Not connected to $name.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         LazyColumn(

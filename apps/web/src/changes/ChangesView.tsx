@@ -39,6 +39,7 @@ import {
   type DiffRequest,
   type GitDiff,
   type GitStatus,
+  type GitStatusEntry,
 } from "../git/source";
 import { shownHunks } from "../requests/model";
 import { useSavedSetting } from "../saved-settings";
@@ -60,7 +61,7 @@ import { IconButton } from "../ui/IconButton";
 import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
 import { CommentBar } from "./CommentBar";
-import { commentsOf, type SessionComments } from "./comments";
+import { commentsOf, type Section, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
 import { CurrentMatch, useFind, useFindFile } from "./Find";
 import { Filling, useDrawn } from "./filling";
@@ -317,7 +318,7 @@ function Failure({ text, retry }: { text: string; retry: () => void }) {
   );
 }
 
-type DiffLook = Pick<Look, "wrap" | "split" | "comments">;
+type DiffLook = Pick<Look, "wrap" | "split" | "comments"> & { section?: Section };
 
 function shownFromChanges(
   path: string,
@@ -521,6 +522,7 @@ function LinesOfFile({
     <CommentedDiffs
       path={path}
       file={plainText(path)}
+      section={look.section}
       changes={changes}
       comments={look.comments}
       wrap={look.wrap}
@@ -665,7 +667,14 @@ function DiffSection({
     filling.start(sectionKey);
     return () => filling.done(sectionKey);
   }, [filling, sectionKey, busy]);
-  const shown = read.kind === "read" ? contentOf(read.result, request.path, look) : null;
+  const section =
+    request.side === "staged" || request.side === "unstaged" ? request.side : undefined;
+  const hunks = changes?.[0]?.hunks;
+  useLayoutEffect(() => {
+    if (section && hunks) return look.comments.showSection(request.path, section, hunks);
+  }, [look.comments, request.path, section, hunks]);
+  const shown =
+    read.kind === "read" ? contentOf(read.result, request.path, { ...look, section }) : null;
   const file: Shown = {
     key: sectionKey,
     path: request.path,
@@ -727,7 +736,11 @@ function GitChanges({
     wasPlain.current = plain;
   }, [plain, last, showUncommitted]);
   if (last?.gitDirectory)
-    return <p className="px-3 py-2 text-muted">This folder holds Git data.</p>;
+    return (
+      <p className="px-3 py-2 text-muted">
+        This is Git’s own folder. Choose the folder that contains your project files.
+      </p>
+    );
   if (plain)
     return (
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-muted">
@@ -780,6 +793,11 @@ function GitChanges({
   );
 }
 
+function statusKey(entry: GitStatusEntry) {
+  const group = entry.kind === "changed" && entry.staged ? "staged" : entry.kind;
+  return `${group}:${entry.path}`;
+}
+
 function Uncommitted({
   session,
   look,
@@ -822,8 +840,8 @@ function Uncommitted({
       refresh();
       return;
     }
-    const entries = new Map(listed.entries.map((entry) => [entry.path, entry]));
-    for (const entry of next.entries) entries.set(entry.path, entry);
+    const entries = new Map(listed.entries.map((entry) => [statusKey(entry), entry]));
+    for (const entry of next.entries) entries.set(statusKey(entry), entry);
     setLoaded({
       first,
       repository: { ...next, entries: [...entries.values()] },

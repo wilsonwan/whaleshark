@@ -133,6 +133,18 @@ describe("reading the server part", () => {
     }
   });
 
+  test("webhook replies cross the bridge only with the right fields", async () => {
+    const { raw, pushState } = rawServer();
+    const server = readServer(raw)!;
+    pushState({ ...connected, features: ["webhooks"] });
+    for (const on of [true, "yes"]) {
+      raw.request.mockResolvedValueOnce({ outcome: "result", connection: 2, result: { on } });
+      const reply = await server.request("webhooks.status", {});
+      if (on === true) expect(reply).toMatchObject({ outcome: "result", result: { on } });
+      else expect(reply).toMatchObject({ outcome: "failure", reason: "invalid" });
+    }
+  });
+
   test("checks a result against the method's schema, and treats anything malformed as a failure", async () => {
     const { raw, pushState } = rawServer();
     const server = readServer(raw)!;

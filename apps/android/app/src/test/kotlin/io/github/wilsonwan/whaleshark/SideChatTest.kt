@@ -65,6 +65,94 @@ class SideChatTest : ConversationFixture() {
         repeat(3) { settle() }
     }
 
+    private suspend fun TestScope.history(count: Int): FakeMachine {
+        val fake = show { publish("side-1", *(1..count).map { row(it) }.toTypedArray()) }
+        openFromMenu()
+        askAside("Recent question")
+        fake.answerAside("side-1", "Recent answer")
+        repeat(3) { settle() }
+        await(hasText("Recent answer"))
+        return fake
+    }
+
+    @Test
+    fun earlierSideQuestionsKeepTheReadingPosition() = runTest {
+        val fake = history(100)
+        val gate = fake.hold("timeline.fetch")
+        val list = tag("side-timeline")
+        list.performScrollToKey("u51")
+        settle()
+        val first = text("message 51")
+        val before = first.assertIsDisplayed().getUnclippedBoundsInRoot().top
+        gate.complete(Unit)
+        repeat(3) { settle() }
+        assertFalse(sessions.sideChat("s").timeline!!.snapshot.value.older)
+        assertEquals(before, first.assertIsDisplayed().getUnclippedBoundsInRoot().top)
+        askAside("New question")
+        await(hasText("New question"))
+    }
+
+    private suspend fun TestScope.detachedChat(): FakeMachine {
+        val fake = history(1050)
+        val store = sessions.sideChat("s").timeline!!
+        repeat(20) {
+            store.loadOlder()
+            testScheduler.runCurrent()
+        }
+        assertTrue(store.snapshot.value.detached)
+        settle()
+        return fake
+    }
+
+    @Test
+    fun detachedSideChatOffersLatest() = runTest {
+        detachedChat()
+        val latest = hasContentDescription("Jump to latest") and inSheet
+        await(latest)
+        compose.onNode(latest).assertIsDisplayed().performClick()
+        settle()
+        await(hasText("Recent answer"))
+        assertFalse(sessions.sideChat("s").timeline!!.snapshot.value.detached)
+    }
+
+    @Test
+    fun detachedSideChatFollowsAnswersWhenSending() = runTest {
+        val fake = detachedChat()
+        askAside("Another question")
+        assertFalse(sessions.sideChat("s").timeline!!.snapshot.value.detached)
+        fake.answerAside("side-1", "Another answer")
+        repeat(3) { settle() }
+        await(hasText("Another answer"))
+    }
+
+    @Test
+    fun reopeningADeletedChatFollowsUndoOnAnotherDevice() = runTest {
+        val fake = history(1)
+        fake.deleteAside("side-1")
+        settle()
+        text("Side chat deleted").assertIsDisplayed()
+        tag("close-side-chat").performClick()
+        settle()
+        openFromMenu()
+        text("Side chat deleted").assertIsDisplayed()
+        fake.restoreAside("side-1")
+        repeat(3) { settle() }
+        text("Side chat deleted").assertDoesNotExist()
+        await(hasText("Recent answer"))
+    }
+
+    @Test
+    fun detachedSideChatCanBeDeletedAndRestored() = runTest {
+        detachedChat()
+        tag("side-chat-menu").performClick()
+        tag("delete-side-chat").performClick()
+        repeat(3) { settle() }
+        text("Side chat deleted").assertIsDisplayed()
+        tag("undo-side-chat").performClick()
+        repeat(3) { settle() }
+        await(hasText("Recent answer"))
+    }
+
     private fun box() = compose.onNode(hasTestTag("message") and inSheet)
 
     private val inSheet = hasAnyAncestor(hasTestTag("side-chat"))

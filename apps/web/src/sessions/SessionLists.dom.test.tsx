@@ -1,8 +1,9 @@
+import { draftFor, machineOf, closeMachineDrafts, unsentMessageCount } from "../composer";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { getLayout, layoutStorageKey } from "../layout/layout";
-import { maxTitleLength, untilWoken, manualWakeFeature } from "@whaleshark/protocol";
+import { maxTitleLength, untilWoken, manualWakeFeature, type Result } from "@whaleshark/protocol";
 import { newSessionView, renderApp } from "../test/app";
 import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
@@ -790,6 +791,27 @@ describe("session cards", () => {
     expect(snoozeChoices(root, [first, other]).at(-1)?.label).toBe("Until I wake it");
   });
 
+  test("leaving an untitled session after another device names it sends no rename", async () => {
+    const fake = fakeServer(connectedState(1));
+    const source = sourceOf(fake);
+    await flush();
+    fake.subscribed(1, {
+      epoch: "e",
+      seq: 1,
+      reset: true,
+      entities: [sessionEntity("s1", 1, { title: "" })],
+    });
+    await flush();
+    const { user } = renderApp({ source });
+    row("New session").focus();
+    await user.keyboard("{F2}Mine");
+    expect(screen.getByDisplayValue("Mine")).toBeTruthy();
+    await act(async () => fake.changed(1, "e", 1, 2, [sessionEntity("s1", 2, { title: "New" })]));
+    await user.tab();
+    expect(fake.requests.filter((r) => r.method === "sessions.rename")).toEqual([]);
+    expect(row("New")).toBeTruthy();
+  });
+
   test.each([false, true])("the server advertises manual wake: %s", async (supported) => {
     const fake = fakeServer(connectedState(1, "1", supported ? [manualWakeFeature] : []));
     const source = sourceOf(fake);
@@ -834,6 +856,19 @@ describe("session cards", () => {
     fireEvent.contextMenu(card("Restore"));
     await user.click(await screen.findByRole("menuitem", { name: "Wake now" }));
     await waitFor(() => expect(titles("Sessions")).toContain("Restore"));
+  });
+
+  test("a replacement snooze cancels the old Undo", async () => {
+    const { source, user } = startCards();
+    const item = card("Restore");
+    await user.hover(item);
+    await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
+    await user.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
+    await screen.findByRole("button", { name: "Undo" });
+    await act(async () => {
+      await source.snooze("plain", Date.now() + 3 * hour);
+    });
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
   test("session card actions snooze and archive without opening the session", async () => {
@@ -927,6 +962,68 @@ describe("row actions", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   }
+
+  test("undoing Archive restores a timed subagent snooze and skips an expired one", async () => {
+    writeSavedSetting("ask.archive", false);
+    const { user, source } = start([
+      session("a", { title: "Parent" }),
+      session("b", { parent: "a", snoozedUntil: T0 + hour }),
+      session("c", { parent: "b", snoozedUntil: T0 + minute }),
+    ]);
+    fireEvent.contextMenu(row("Parent"));
+    await user.click(await screen.findByRole("menuitem", { name: "Archive" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    expect(
+      source.getState()!.sessions.every((s) => s.archivedAt !== null && s.snoozedUntil === null),
+    ).toBe(true);
+    const snooze = vi.spyOn(source, "snooze");
+    vi.setSystemTime(T0 + minute);
+    await user.click(undo);
+    expect(snooze).toHaveBeenCalledExactlyOnceWith("b", T0 + hour, null);
+    expect(source.getState()!.sessions.every((s) => s.archivedAt === null)).toBe(true);
+  });
+
+  test("archive Undo leaves a newer snooze alone", async () => {
+    const { source, user } = start([session("a", { snoozedUntil: T0 + hour })]);
+    await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+    await openMenu("Session a");
+    await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+    await act(async () => {
+      await source.unarchive("a");
+      await source.snooze("a", T0 + 3 * hour);
+    });
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(source.getState()?.sessions[0]?.snoozedUntil).toBe(T0 + 3 * hour);
+  });
+
+  test("archive Undo restores snoozed subagents", async () => {
+    const { source, user } = start([
+      session("a"),
+      session("b", { parent: "a", snoozedUntil: T0 + hour }),
+    ]);
+    await openMenu("Session a");
+    await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(source.getState()?.sessions.find((row) => row.id === "b")?.snoozedUntil).toBe(T0 + hour);
+  });
+
+  test.each([T0 + hour, untilWoken, T0 + 1000])(
+    "undoing archive restores a still valid snooze (%s)",
+    async (until) => {
+      const { source, user } = start([session("a", { snoozedUntil: until })]);
+      await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+      await openMenu("Session a");
+      await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+      const snooze = vi.spyOn(source, "snooze");
+      vi.setSystemTime(T0 + 2000);
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      if (until <= Date.now()) expect(snooze).not.toHaveBeenCalled();
+      expect(source.getState()?.sessions[0]?.snoozedUntil).toBe(until > Date.now() ? until : null);
+    },
+  );
 
   describe("opening a session", () => {
     test("a click or Enter opens the session view and sets aria-current, and only an unread session is marked read", async () => {
@@ -1050,19 +1147,109 @@ describe("row actions", () => {
       }
     });
 
-    test("deleting from the archive names the session and waits for confirmation", async () => {
+    test.each([
+      { remove: false, notice: "Files kept" },
+      { remove: true, notice: null },
+      { remove: true, notice: "Could not delete all the files" },
+    ])("private file deletion and remaining files %o", async ({ remove, notice }) => {
+      const path = "/data/without-folder/project";
+      const { user, remove: send } = await openDelete({
+        folder: { path, bytes: 123, shared: false },
+      });
+      send.mockResolvedValue({ ok: true, value: notice ? { keptPath: path } : {} });
+      const choice = await screen.findByRole("checkbox", { name: "Also delete the files" });
+      expect(choice.getAttribute("aria-checked")).toBe("false");
+      expect(screen.getByText("Private folder (123 bytes)")).toBeTruthy();
+      expect(screen.getByText(path)).toBeTruthy();
+      if (remove) await user.click(choice);
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      expect(send.mock.calls).toEqual([remove ? ["a", true] : ["a"]]);
+      if (notice)
+        expect((await screen.findByRole("dialog", { name: notice })).textContent).toContain(path);
+      else expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    test.each([true, false])(
+      "no file deletion for shared or unmeasurable private folders (shared %s)",
+      async (shared) => {
+        const { dialog } = await openDelete({
+          folder: { path: "/data/without-folder/shared", shared, ...(shared && { bytes: 450 }) },
+        });
+        expect(dialog.textContent).toContain(
+          shared ? "Another session uses this folder" : "size unavailable",
+        );
+        expect(within(dialog).queryByRole("checkbox")).toBeNull();
+        expect(
+          within(dialog).getByRole("button", { name: "Delete" }).hasAttribute("disabled"),
+        ).toBe(false);
+      },
+    );
+
+    async function openDelete(preview: Result<"sessions.privateFiles"> | "legacy" = {}) {
       const { user, source } = start([session("a", { title: "Old work", archivedAt: T0 - hour })]);
       const remove = vi.spyOn(source, "deleteSession");
+      const check = vi.spyOn(source, "privateFiles");
+      if (preview !== "legacy") check.mockResolvedValue({ ok: true, value: preview });
+      else
+        vi.spyOn(source, "getConnection").mockReturnValue({
+          source: "server",
+          state: connectedState(1, "0.0.0", ["delete-session"]),
+          machine: "studio",
+          live: true,
+          tooOld: false,
+        });
       await user.click(screen.getByRole("button", { name: /^Archived/ }));
       await openMenu("Old work");
       await user.click(screen.getByRole("menuitem", { name: "Delete" }));
       const dialog = await screen.findByRole("dialog", { name: "Delete “Old work”?" });
+      return { user, source, dialog, remove, check };
+    }
+
+    test.each([
+      { title: "New title", archivedAt: T0 - hour },
+      { title: "Old work", archivedAt: T0 },
+    ])("Delete closes when the archived row changes to %o", async (change) => {
+      const { source, user, remove } = await openDelete({
+        folder: { path: "/data/without-folder/project", bytes: 123, shared: false },
+      });
+      await user.click(await screen.findByRole("checkbox", { name: "Also delete the files" }));
+      act(() => source.put({ sessions: [session("a", change)] }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    test("restoring a session permanently closes Delete", async () => {
+      const { source } = await openDelete();
+      act(() => source.put({ sessions: [session("a")] }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      act(() =>
+        source.put({ sessions: [session("a", { title: "Old work", archivedAt: T0 - hour })] }),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    test("permanent deletion clears only its own saved draft", async () => {
+      const { source } = start([session("a", { archivedAt: T0 }), session("b")]);
+      const machine = machineOf(source.getConnection());
+      for (const id of ["a", "b"]) draftFor(id, machine).update({ text: id });
+      closeMachineDrafts(machine);
+      await act(async () => {
+        await source.deleteSession("a");
+      });
+      closeMachineDrafts(machine);
+      expect(draftFor("a", machine).read().text).toBe("");
+      expect(unsentMessageCount(machine)).toBe(1);
+    });
+
+    test("deleting from the archive names the session and waits for confirmation", async () => {
+      const { user, remove, dialog, check } = await openDelete("legacy");
       expect(dialog.textContent).toContain("This cannot be undone. Files in the folder stay.");
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
       expect(remove).not.toHaveBeenCalled();
       await openMenu("Old work");
       await user.click(screen.getByRole("menuitem", { name: "Delete" }));
       await user.click(await screen.findByRole("button", { name: "Delete" }));
+      expect(check).not.toHaveBeenCalled();
       expect(remove).toHaveBeenCalledExactlyOnceWith("a");
       expect(screen.queryByText("Old work")).toBeNull();
     });
@@ -1094,6 +1281,25 @@ describe("row actions", () => {
   });
 
   describe("rename", () => {
+    test.each(["", "Mine"])("another device changes the title while editing '%s'", async (text) => {
+      const { user, source } = start([session("a", { title: "Old" })]);
+      row("Old").focus();
+      await user.keyboard("{F2}" + text);
+      await act(async () => {
+        await source.rename("a", "New");
+      });
+      const rename = vi.spyOn(source, "rename");
+      await user.tab();
+      if (!text) expect(rename).not.toHaveBeenCalled();
+      else expect(rename).toHaveBeenCalledExactlyOnceWith("a", "Mine", "Old");
+      expect(row("New")).toBeTruthy();
+      if (text) {
+        row("New").focus();
+        await user.keyboard("{F2}");
+        expect(screen.getByDisplayValue("Mine")).toBeTruthy();
+      }
+    });
+
     test("repeating the same character cannot extend a full title", async () => {
       const { user, source } = start([session("a", { title: "Old name" })]);
       const rename = vi.spyOn(source, "rename");
@@ -1102,7 +1308,7 @@ describe("row actions", () => {
       const full = "a".repeat(maxTitleLength);
       await user.paste(full);
       await user.keyboard("xx{Enter}");
-      expect(rename).toHaveBeenCalledExactlyOnceWith("a", full);
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", full, "Old name");
     });
 
     test("pasting a title counts each whale as one character", async () => {
@@ -1113,16 +1319,28 @@ describe("row actions", () => {
       const title = "🐋".repeat(60);
       await user.paste(title);
       await user.keyboard("{Enter}");
-      expect(rename).toHaveBeenCalledExactlyOnceWith("a", title);
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", title, "Old name");
       await user.keyboard("{F2}{Home}");
       await user.paste("a".repeat(39) + "🐋extra");
       await user.keyboard("{Enter}");
-      expect(rename).toHaveBeenLastCalledWith("a", "a".repeat(39) + "🐋" + title);
+      expect(rename).toHaveBeenLastCalledWith("a", "a".repeat(39) + "🐋" + title, title);
       await user.keyboard("{F2}");
       const full = "🐋".repeat(maxTitleLength);
       await user.paste(" " + full);
       await user.keyboard("{Enter}");
-      expect(rename).toHaveBeenLastCalledWith("a", full);
+      expect(rename).toHaveBeenLastCalledWith("a", full, "a".repeat(39) + "🐋" + title);
+    });
+
+    test("a concurrent rename keeps the newer name and the typed replacement", async () => {
+      const { user, source } = start([session("a")]);
+      row("Session a").focus();
+      await user.keyboard("{F2}Mine");
+      act(() => source.put({ sessions: [session("a", { title: "Theirs" })] }));
+      await user.keyboard("{Enter}");
+      expect(source.getState()?.sessions[0]?.title).toBe("Theirs");
+      expect(screen.getByDisplayValue("Mine")).toBeTruthy();
+      await user.keyboard("{Escape}");
+      expect(row("Theirs")).toBeTruthy();
     });
 
     test("the input method can accept and cancel candidates before saving a title", async () => {
@@ -1139,7 +1357,7 @@ describe("row actions", () => {
         }
       }
       await user.keyboard("駅{Enter}");
-      expect(rename).toHaveBeenCalledExactlyOnceWith("a", "東京駅");
+      expect(rename).toHaveBeenCalledExactlyOnceWith("a", "東京駅", "Old name");
     });
 
     test("Escape, empty or unchanged text call no action and the row keeps focus, F2 starts it with the title selected, Enter saves the trimmed text, and moving focus away saves no more than the longest title a session can have", async () => {
@@ -1159,13 +1377,13 @@ describe("row actions", () => {
       expect(field.value).toBe("Old name");
       expect([field.selectionStart, field.selectionEnd]).toEqual([0, 8]);
       await user.keyboard("  New name  {Enter}");
-      expect(rename).toHaveBeenCalledWith("a", "New name");
+      expect(rename).toHaveBeenCalledWith("a", "New name", "Old name");
       expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
       expect(document.activeElement).toBe(row("New name"));
       await user.keyboard("{F2}");
       await user.paste("x".repeat(maxTitleLength + 20));
       await user.click(screen.getByRole("button", { name: "Search" }));
-      expect(rename).toHaveBeenLastCalledWith("a", "x".repeat(maxTitleLength));
+      expect(rename).toHaveBeenLastCalledWith("a", "x".repeat(maxTitleLength), "New name");
       expect(screen.queryByRole("textbox", { name: "Session title" })).toBeNull();
     });
   });
@@ -1248,6 +1466,26 @@ describe("row actions", () => {
       fireEvent.keyDown(field, { key: "Enter" });
       await act(async () => {});
     }
+
+    test("Undo restores an indefinite snooze only after unarchive succeeds", async () => {
+      const { user, source } = startGated(
+        [
+          session("a", { title: "Sleeping", snoozedUntil: untilWoken }),
+          session("b", { title: "Resting", snoozedUntil: untilWoken }),
+        ],
+        (action, id) => (action === "unarchive" && id === "a" ? { message: "No" } : undefined),
+      );
+      const snooze = vi.spyOn(source, "snooze");
+      await user.click(screen.getByRole("button", { name: /^Snoozed/ }));
+      await choose("Resting", "Archive", user);
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      expect(snooze).toHaveBeenCalledExactlyOnceWith("b", untilWoken, null);
+      snooze.mockClear();
+      await choose("Sleeping", "Archive", user);
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(notice()?.textContent).toContain("Could not unarchive"));
+      expect(snooze).not.toHaveBeenCalled();
+    });
 
     test("a failed archive of a working session and a failed rename say so", async () => {
       const { user } = startGated(
@@ -1447,6 +1685,18 @@ test("working shows active sessions including folded descendants and background 
   expect(screen.getByRole("button", { name: "1 working" }).getAttribute("aria-pressed")).toBe(
     "false",
   );
+});
+
+test("the last working subagent keeps its edit when it finishes", async () => {
+  const { user, source } = start([session("a"), session("b", { parent: "a", state: "working" })]);
+  await user.click(screen.getByRole("button", { name: "1 working" }));
+  act(() => row("Session b").focus());
+  await user.keyboard("{F2}Revised");
+  const input = screen.getByRole("textbox", { name: "Session title" });
+  act(() => source.put({ sessions: [session("b", { parent: "a", state: "done" })] }));
+  expect(document.activeElement).toBe(input);
+  await user.keyboard("{Enter}");
+  expect(source.getState()?.sessions.find((row) => row.id === "b")?.title).toBe("Revised");
 });
 
 test("a working session that finishes keeps its rename field until the edit ends", async () => {

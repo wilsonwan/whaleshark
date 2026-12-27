@@ -427,8 +427,13 @@ internal class MachineProjects(private val machine: MachineSessions) {
     fun setAgent(id: String, agent: NewSessionAgent?, failed: (String) -> Unit) =
         send(id, setProjectAgent(id, agent), failed)
 
-    fun setCommands(id: String, commands: List<FolderCommand>, failed: (String) -> Unit) =
-        send(id, setFolderCommands(id, commands), failed)
+    fun setCommands(
+        id: String,
+        commands: List<FolderCommand>,
+        expected: List<FolderCommand>,
+        failed: (String) -> Unit,
+        done: () -> Unit,
+    ) = send(id, setFolderCommands(id, commands, expected), failed, done)
 
     fun setMode(id: String, mode: PermissionMode?, failed: (String) -> Unit) =
         send(id, setProjectMode(id, mode), failed)

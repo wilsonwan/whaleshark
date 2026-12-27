@@ -27,6 +27,8 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
+import io.github.wilsonwan.whaleshark.protocol.PrivateFiles
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
@@ -34,6 +36,7 @@ import io.github.wilsonwan.whaleshark.protocol.TitleWriter
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.folderName
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
+import io.github.wilsonwan.whaleshark.protocol.privateFiles
 import io.github.wilsonwan.whaleshark.protocol.sessionTitle
 import io.github.wilsonwan.whaleshark.protocol.validClientPath
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -218,18 +221,78 @@ internal fun SessionMenu(
             MenuStep.FOLDER -> if (sessions != null) MakeFolder(sessions, row.id, dismiss)
             MenuStep.DELETE ->
                 Rows {
-                    Text(
-                        "Delete “${original.isolatedTitle}”? This cannot be undone. Files in the folder stay."
-                    )
+                    val preview by
+                        produceState<SessionResult<PrivateFiles?>?>(null, target) {
+                            value =
+                                if (target == null || PRIVATE_FILES !in target.connection.features)
+                                    SessionResult.Success(null)
+                                else
+                                    target.machine.actions.write(target.connection) {
+                                        send(privateFiles(original.id))
+                                    } ?: SessionResult.Failure("Not connected")
+                        }
+                    var remove by remember(target) { mutableStateOf(false) }
+                    val files = (preview as? SessionResult.Success)?.value
+                    val question = "Delete “${original.isolatedTitle}”? This cannot be undone."
+                    when {
+                        preview == null -> Text("Checking the session’s files…")
+                        preview is SessionResult.Failure ->
+                            Text("Could not check the files. Close this menu and try again.")
+                        files == null -> Text("$question Files in the folder stay.")
+                        else -> {
+                            Text(question)
+                            val size = files.bytes?.let(::fileSize) ?: "Size unavailable"
+                            Text("Private folder ($size)\n${files.path}")
+                            if (files.shared)
+                                Text("Another session uses this folder. Its files stay.")
+                            else if (files.bytes == null) Text("Files in the folder stay.")
+                            else {
+                                Text("Files stay here unless you delete them too.")
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .toggleable(remove, role = Role.Checkbox) { remove = it }
+                                        .testTag("delete-files"),
+                                    Arrangement.spacedBy(12.dp),
+                                    Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(remove, null)
+                                    Text("Also delete the files")
+                                }
+                            }
+                        }
+                    }
                     Row(Modifier.align(Alignment.End), Arrangement.spacedBy(8.dp)) {
                         Action("Cancel", "cancel-delete") { back() }
-                        Action("Delete", "confirm-delete", enabled = enabled, look = Look.FILLED) {
-                            submit(RowAction.DELETE)
+                        Action(
+                            "Delete",
+                            "confirm-delete",
+                            enabled = enabled && preview is SessionResult.Success,
+                            look = Look.FILLED,
+                        ) {
+                            dismiss()
+                            if (target != null)
+                                actions?.choose(target, RowAction.DELETE, deleteFiles = remove)
                         }
                     }
                 }
-            MenuStep.RENAME ->
-                Rename(original.session.title, enabled) { submit(RowAction.RENAME, it) }
+            MenuStep.RENAME -> {
+                val before = rememberSaveable { original.session.title }
+                var conflict by rememberSaveable { mutableStateOf(false) }
+                val changed = conflict || before != row.session.title
+                if (changed) Text("The session name has changed.")
+                Rename(before, enabled && !changed) { title ->
+                    if (target != null)
+                        actions?.choose(
+                            target,
+                            RowAction.RENAME,
+                            title,
+                            inside = inside != null,
+                            expected = before,
+                        ) {
+                            if (target.renameConflict) conflict = true else dismiss()
+                        }
+                }
+            }
             MenuStep.SNOOZE ->
                 Rows {
                     val time = rememberTimeWords()

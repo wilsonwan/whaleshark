@@ -1,8 +1,10 @@
 import { z } from "zod";
+import { requireDurableWrite } from "./full-disk.ts";
 import { bestEffort } from "./best-effort.ts";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   type SessionSearch,
+  type PullSource,
   type LinksSummary,
   quoteLinksSchema,
   maxQuoteLinks,
@@ -238,6 +240,13 @@ export function inTransaction<T>(db: DatabaseSync, change: () => T): T {
   }
 }
 
+export function inDurableTransaction<T>(db: DatabaseSync, change: () => T): T {
+  return inTransaction(db, () => {
+    requireDurableWrite(db);
+    return change();
+  });
+}
+
 export function folderOwner(db: DatabaseSync, id: string) {
   const row = db
     .prepare(`WITH RECURSIVE owners(id,parent_id,worktree_id,depth) AS (
@@ -270,12 +279,13 @@ const sessionAndWorktreeColumns = `${sessionColumns
     "went_back",
   )
   .map((column) => `s.${column}`)
-  .join(", ")}, CASE WHEN s.state = 'error' THEN
+  .join(", ")}, choices.fast, choices.ultracode, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
     END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
-const sessionsAndWorktrees = "sessions s LEFT JOIN worktrees w ON w.id = s.worktree_id";
+const sessionsAndWorktrees =
+  "sessions s LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
@@ -337,6 +347,8 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     }),
     mode: storedMode(row.mode),
     queueVersion: Number(row.queue_version),
+    ...(row.fast === 1 && { fast: true }),
+    ...(row.ultracode === 1 && { ultracode: true }),
     model: typeof row.model === "string" ? row.model : null,
     thinkingLevel:
       typeof row.model === "string" && typeof row.thinking_level === "string"
@@ -434,6 +446,19 @@ export function archivedSessionCount(db: DatabaseSync): number {
   );
 }
 
+const ranCommand =
+  "json_extract(body, '$.tool.kind') = 'command' AND json_extract(body, '$.status') <> 'declined'";
+export const commandsRanQuery = `SELECT EXISTS (
+  SELECT 1 FROM timeline_items WHERE session_id = ? AND seq < ? AND ${ranCommand}
+) AS ran`;
+
+export function prepareRetainUsageReference(db: DatabaseSync) {
+  return db.prepare(`INSERT OR IGNORE INTO side_chat_copies (agent, agent_reference)
+      SELECT agent, agent_reference FROM sessions s
+      WHERE id = ? AND agent_reference IS NOT NULL
+      AND EXISTS (SELECT 1 FROM usage WHERE session_id = s.id AND agent = s.agent)`);
+}
+
 export class SessionStore {
   readonly db: DatabaseSync;
   readonly links: LinkStore;
@@ -470,6 +495,20 @@ export class SessionStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.links = new LinkStore(db);
+    db.exec(`CREATE INDEX IF NOT EXISTS timeline_commands ON timeline_items (session_id, seq)
+      WHERE ${ranCommand}`);
+    db.exec(`CREATE TABLE IF NOT EXISTS session_model_choices (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      fast INTEGER NOT NULL,
+      ultracode INTEGER NOT NULL
+    ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS delayed_queues (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE
+    ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS worktree_renames (
+      worktree_id TEXT PRIMARY KEY REFERENCES worktrees(id) ON DELETE CASCADE,
+      original TEXT NOT NULL
+    ) STRICT`);
     this.#insertSession = db.prepare(
       "INSERT INTO sessions (id, project_id, agent, title, state, created, last_activity, seq, mode, model, thinking_level, started_by, started_away, started_away_depth, parent_id, schedule_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
@@ -487,11 +526,7 @@ export class SessionStore {
       "SELECT 1 FROM sessions WHERE archived_at IS NOT NULL AND (archived_at, id) < (?, ?) LIMIT 1",
     );
     this.#queueLength = db.prepare("SELECT count(*) AS n FROM queue_entries WHERE session_id = ?");
-    this.#retainUsageReference =
-      db.prepare(`INSERT OR IGNORE INTO side_chat_copies (agent, agent_reference)
-      SELECT agent, agent_reference FROM sessions s
-      WHERE id = ? AND agent_reference IS NOT NULL
-      AND EXISTS (SELECT 1 FROM usage WHERE session_id = s.id AND agent = s.agent)`);
+    this.#retainUsageReference = prepareRetainUsageReference(db);
     this.#setReference = db.prepare(`UPDATE sessions SET agent_reference = :reference,
       usage_so_far = CASE WHEN agent = 'claudecode' AND agent_reference IS NULL
         AND copy_of IS NULL AND :reference IS NOT NULL THEN NULL ELSE usage_so_far END
@@ -514,9 +549,7 @@ export class SessionStore {
     this.#edits = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND seq < ? AND json_extract(body, '$.tool.kind') = 'edit' ORDER BY seq DESC",
     );
-    this.#commandsRan = db.prepare(
-      "SELECT EXISTS (SELECT 1 FROM timeline_items WHERE session_id = ? AND seq < ? AND json_extract(body, '$.tool.kind') = 'command' AND json_extract(body, '$.status') <> 'declined') AS ran",
-    );
+    this.#commandsRan = db.prepare(commandsRanQuery);
     this.#changed = db.prepare(
       "SELECT body FROM timeline_items WHERE session_id = ? AND rev > ? ORDER BY rev",
     );
@@ -713,6 +746,7 @@ export class SessionStore {
       session.parent ?? null,
       session.schedule ?? null,
     );
+    if (session.fast || session.ultracode) this.#setChoices(session.id, session);
   }
 
   hasForgeItem(session: string): boolean {
@@ -723,7 +757,7 @@ export class SessionStore {
 
   setForgeItem(
     session: string,
-    item: { kind: "issue" | "pullRequest"; number: number },
+    item: { kind: "issue" | "pullRequest"; number: number; source?: PullSource },
     created: number,
   ): void {
     this.db
@@ -731,6 +765,10 @@ export class SessionStore {
         "INSERT OR REPLACE INTO session_forge_items (session_id, kind, number, created) VALUES (?, ?, ?, ?)",
       )
       .run(session, item.kind, item.number, created);
+    if (item.source)
+      this.db
+        .prepare("INSERT OR REPLACE INTO session_pull_sources(session_id,source) VALUES (?,?)")
+        .run(session, JSON.stringify(item.source));
   }
 
   updateSession(session: SessionRecord): void {
@@ -791,6 +829,7 @@ export class SessionStore {
   }
 
   attachWorktree(sessionId: string, worktreeId: string): void {
+    this.#clearRename(worktreeId);
     this.db
       .prepare("UPDATE sessions SET worktree_id = ?, checkout = NULL WHERE id = ?")
       .run(worktreeId, sessionId);
@@ -799,7 +838,47 @@ export class SessionStore {
       .run(sessionId, worktreeId);
   }
 
+  delayQueue(id: string) {
+    this.db.prepare("INSERT OR IGNORE INTO delayed_queues VALUES (?)").run(id);
+  }
+
+  clearDelay(id: string) {
+    return this.db.prepare("DELETE FROM delayed_queues WHERE session_id=?").run(id).changes !== 0;
+  }
+
+  delayedQueues() {
+    return this.db
+      .prepare("SELECT session_id FROM delayed_queues")
+      .all()
+      .map((row) => String(row.session_id));
+  }
+
+  pendingRename(id: string) {
+    const row = this.db
+      .prepare("SELECT original FROM worktree_renames WHERE worktree_id=?")
+      .get(id);
+    return {
+      original: row && String(row.original),
+      resolve: (branch: string) =>
+        inDurableTransaction(this.db, () => {
+          this.#updateBranch(id, branch);
+          this.#clearRename(id);
+        }),
+    };
+  }
+
+  #clearRename(id: string) {
+    this.db.prepare("DELETE FROM worktree_renames WHERE worktree_id=?").run(id);
+  }
+
   setWorktreeBranch(id: string, branch: string): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO worktree_renames SELECT id,branch FROM worktrees WHERE id=?")
+      .run(id);
+    this.#updateBranch(id, branch);
+  }
+
+  #updateBranch(id: string, branch: string) {
     this.db.prepare("UPDATE worktrees SET branch = ? WHERE id = ?").run(branch, id);
     this.db.prepare("UPDATE sessions SET checkout = NULL WHERE worktree_id = ?").run(id);
   }
@@ -860,8 +939,21 @@ export class SessionStore {
     this.#setMode.run(mode, sessionId);
   }
 
-  setModel(sessionId: string, model: string | null, thinkingLevel: string | null): void {
-    this.#setModel.run(model, thinkingLevel, sessionId);
+  #setChoices(id: string, { fast, ultracode }: Pick<SessionRecord, "fast" | "ultracode">) {
+    if (!fast && !ultracode) {
+      this.db.prepare("DELETE FROM session_model_choices WHERE session_id = ?").run(id);
+      return;
+    }
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO session_model_choices (session_id, fast, ultracode) VALUES (?, ?, ?)",
+      )
+      .run(id, Number(!!fast), Number(!!ultracode));
+  }
+
+  setModel(record: SessionRecord): void {
+    this.#setModel.run(record.model, record.thinkingLevel, record.id);
+    this.#setChoices(record.id, record);
   }
 
   setPlan(sessionId: string, plan: readonly PlanStep[]): void {
@@ -1160,15 +1252,26 @@ export class SessionStore {
       earlierAgents,
       model,
       thinkingLevel,
+      fast,
+      ultracode,
       pendingHandover,
       mode,
       seq,
     }: Pick<
       SessionRecord,
-      "agent" | "earlierAgents" | "model" | "thinkingLevel" | "pendingHandover" | "mode" | "seq"
+      | "agent"
+      | "earlierAgents"
+      | "model"
+      | "thinkingLevel"
+      | "fast"
+      | "ultracode"
+      | "pendingHandover"
+      | "mode"
+      | "seq"
     >,
   ) {
     this.#retainUsageReference.run(session);
+    this.#setChoices(session, { fast, ultracode });
     this.db
       .prepare(`UPDATE sessions SET agent = ?, earlier_agents = ?, mode = ?, pending_handover = ?, seq = ?,
       agent_reference = NULL, model = ?, thinking_level = ?, context_used = NULL,

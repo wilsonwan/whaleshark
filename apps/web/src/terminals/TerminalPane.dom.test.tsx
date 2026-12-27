@@ -8,7 +8,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { openSession } from "../test/git";
-import { renderApp } from "../test/app";
+import { renderApp, setWindowSize } from "../test/app";
 import { project, session } from "../test/sessions";
 import { createMockTerminalSource } from "./mock-source";
 import type { TerminalPort } from "./source";
@@ -75,6 +75,27 @@ async function start(commands?: { name: string; line: string }[]) {
   await openSession("s1");
   return { ...app, source, terminals, port: terminals("local", 0, "s1") };
 }
+test("editing the first line of a long draft keeps Send with the editor above the terminal", async () => {
+  const { user } = await start();
+  await act(async () => setWindowSize(960, 540));
+  await user.click(toggle());
+  await ready();
+  const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  await user.click(editor);
+  const draft = "line\n".repeat(9) + "last";
+  await user.paste(draft);
+  await user.keyboard("{Control>}{Home}{/Control}Edit {Control>}{End}{/Control}");
+  expect(editor.value).toBe("Edit " + draft);
+  expect(editor.selectionStart).toBe(editor.value.length);
+  const surface = editor.parentElement!.parentElement!;
+  expect(surface.className).toContain("var(--composer-height)");
+  expect(surface.contains(button("Send"))).toBe(true);
+  const column = editor.closest("[data-column]")!;
+  expect(column.parentElement!.className).toContain("overflow-y-auto");
+  expect(column.parentElement!.className).toContain("[--composer-height:45cqh]");
+  expect(column.parentElement!.className).toContain("flex-col-reverse");
+});
+
 test("the terminal menu and palette open the same command without an extra shell", async () => {
   const command = { name: "Build site", line: "make site" };
   const { user, port } = await start([command]);
@@ -840,3 +861,22 @@ test.each([
     );
   },
 );
+
+test("a late command exit removes the offer to run it again", async () => {
+  const command = { name: "Build", line: "make" };
+  const { user, port, terminals } = await start([command]);
+  const size = { cols: 80, rows: 24 };
+  const exited = { state: "exited" as const, exit: { code: 0, signal: null } };
+  await port.create(size, command);
+  terminals.change("sample-1", exited);
+  terminals.fail("create", { code: "terminals_unavailable", message: "Timed out" });
+  await user.click(button("Terminal commands"));
+  await user.click(await screen.findByRole("menuitem", { name: /Build/ }));
+  await screen.findByRole("button", { name: "Try again" });
+  await act(async () => {
+    await port.create(size, command);
+    terminals.change("sample-2", exited);
+  });
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByText(/Timed out/)).toBeNull();
+});

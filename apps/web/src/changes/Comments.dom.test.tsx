@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { startWithEdits } from "../test/git";
-import { commentsOf } from "./comments";
+import { commentsOf, SessionComments } from "./comments";
 import { resetComments } from "./index";
 
 test("comments on lines wait, can be changed, removed and brought back, and go to the session in one message", async () => {
@@ -198,4 +198,96 @@ test("a warning lets the writer save waiting comments again before reopening", a
   const again = await show();
   within(again.file).getByText("First");
   within(again.file).getByText("Second");
+});
+
+test("tabs merge new comments and keep edits and removals made in the other tab", () => {
+  const first = new SessionComments("shared");
+  const second = new SessionComments("shared");
+  for (const [tab, text] of [
+    [first, "One"],
+    [second, "Two"],
+  ] as const) {
+    tab.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+    tab.write(text);
+    tab.save();
+  }
+  const reopened = () => new SessionComments("shared").waiting();
+  expect(reopened().map((row) => row.text)).toEqual(["One", "Two"]);
+  first.edit(first.waiting()[0]!);
+  first.write("Updated");
+  first.save();
+  second.remove(second.waiting()[1]!);
+  expect(reopened().map((row) => row.text)).toEqual(["Updated"]);
+  first.sent(first.waiting().slice(0, 1));
+  expect(reopened()).toEqual([]);
+});
+
+test("a hidden draft blocks sending and adding comments to a message", async () => {
+  const { user, show } = await startWithEdits();
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+  await user.keyboard("Ready{Enter}");
+  await user.click(within(file).getByRole("button", { name: "Comment on removed line 1" }));
+  await user.keyboard("Draft");
+  await user.click(within(file).getByRole("button", { expanded: true }));
+  for (const name of ["Send 1 comment", "Add to message"])
+    expect(within(panel).getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+});
+
+test("sending an older copy leaves another tab's newer wording waiting", () => {
+  const first = new SessionComments("sending");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("Original");
+  first.save();
+  const second = new SessionComments("sending");
+  second.edit(second.waiting()[0]!);
+  second.write("New wording");
+  second.save();
+  first.sent(first.waiting());
+  expect(new SessionComments("sending").waiting()).toMatchObject([{ text: "New wording" }]);
+});
+
+test("undo in a stale tab keeps another tab's newer wording", () => {
+  const first = new SessionComments("undo");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("Original");
+  first.save();
+  const second = new SessionComments("undo");
+  first.edit(first.waiting()[0]!);
+  first.write("Updated");
+  first.save();
+  second.remove(second.waiting()[0]!);
+  second.undoRemove();
+  expect(new SessionComments("undo").waiting()).toMatchObject([{ text: "Updated" }]);
+});
+
+test.each(["Send 1 comment", "Add to message"])(
+  "%s checks for comments already sent in another tab",
+  async (name) => {
+    const { user, send, show } = await startWithEdits();
+    const { panel, file } = await show();
+    await user.click(within(file).getByRole("button", { name: "Comment on line 1" }));
+    await user.keyboard("Ready{Enter}");
+    const other = new SessionComments("s1");
+    other.sent(other.waiting());
+    await user.click(within(panel).getByRole("button", { name }));
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Words from 1 comment" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name })).toBeNull();
+  },
+);
+
+test("a changed list is shown before sending the remaining comments", async () => {
+  const { user, send, show } = await startWithEdits();
+  const { panel, file } = await show();
+  for (const line of [1, 2]) {
+    await user.click(within(file).getByRole("button", { name: "Comment on line " + line }));
+    await user.keyboard("Note " + line + "{Enter}");
+  }
+  const other = new SessionComments("s1");
+  other.remove(other.waiting()[0]!);
+  await user.click(within(panel).getByRole("button", { name: "Send 2 comments" }));
+  expect(send).not.toHaveBeenCalled();
+  await user.click(within(panel).getByRole("button", { name: "Send 1 comment" }));
+  expect(send.mock.lastCall?.[1]).toBe("src/a.ts, line 2\n> new two\n\nNote 2");
 });

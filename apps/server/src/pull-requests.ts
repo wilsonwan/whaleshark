@@ -523,7 +523,11 @@ export class PullRequests {
       branch: head,
       request,
     } = await writeResolver(this.#options.forges)(params);
-    if (!head) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
+    if (!head)
+      throw new MethodError(
+        errorCode.noBranch,
+        "This session is on a commit without a branch. Create a branch here or switch to an existing branch, then try again.",
+      );
     const base =
       input.base ??
       (await this.#suggest(
@@ -650,7 +654,17 @@ export class PullRequests {
         .filter((issue) => wants(issue, issue.state === "open"))
         .map((issue) => ({ ...issue, kind: "issue" as const })),
     ];
-    const started = target && links.startedFrom(session);
+    const started = links.startedFrom(session);
+    const base = started?.kind === "pullRequest" && sessions.givenBase(session);
+    const original = started && links.pullSource(session);
+    const source = original
+      ? await forges.forFetch(location.run, location.repository.root, location, {
+          forge: "github",
+          ...original,
+        })
+      : base && base.kind === "remote"
+        ? await forges.forRemote(location, base.remote, "fetch")
+        : target;
     const known = wanted.length;
     if (found)
       wanted.push({
@@ -660,14 +674,15 @@ export class PullRequests {
         linkedAt: found.linkedAt,
         fallback: found,
       });
-    const from = started && {
-      forge: target.forge.id,
-      repository: target.repository,
-      number: started.number,
-      kind: started.kind,
-      linkedBy: "started",
-      linkedAt: started.created,
-    };
+    const from = started &&
+      source && {
+        forge: source.forge.id,
+        repository: source.repository,
+        number: started.number,
+        kind: started.kind,
+        linkedBy: "started",
+        linkedAt: started.created,
+      };
     if (from) wanted.push(from);
     if (!wanted.length) {
       if (problems[0]) throw problems[0].error;
@@ -705,7 +720,7 @@ export class PullRequests {
     }
   }
 
-  /** Looks for the pull request of the checked out branch when none is linked. */
+  /** Looks for the pull request of the checked out branch when no open one is linked. */
   async #find(
     session: string,
     { reason, recovery }: Refresh,
@@ -726,7 +741,7 @@ export class PullRequests {
     if (!lookup) return undefined;
     if (!recovery) {
       const checkout = { branch, forge: lookup.forge.id, repository: lookup.repository };
-      if (pulls.some((pull) => ofBranch(pull, checkout))) return undefined;
+      if (pulls.some((pull) => isOpen(pull) && ofBranch(pull, checkout))) return undefined;
       if (
         pulls.length &&
         branch === (await remoteHead(location.run, location.repository.root, target!.remote))
@@ -759,7 +774,11 @@ export class PullRequests {
     const { forges } = this.#options;
     const location = await forges.locate({ session }, request);
     const branch = await forges.branch(location);
-    if (!branch) throw new MethodError(errorCode.noBranch, "HEAD is not on a branch.");
+    if (!branch)
+      throw new MethodError(
+        errorCode.noBranch,
+        "This session is on a commit without a branch. Create a branch here or switch to an existing branch, then try again.",
+      );
     return { location, branch, head: await refCommit(location, "HEAD") };
   }
 

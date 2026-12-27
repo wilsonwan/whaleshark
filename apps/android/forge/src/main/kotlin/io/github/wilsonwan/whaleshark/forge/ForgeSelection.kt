@@ -12,6 +12,7 @@ data class Selection(
     val redirected: Boolean = false,
     val outsideList: Boolean = false,
     val pull: PullDetail? = null,
+    val retryMerge: Boolean = false,
     val section: PullTab = PullTab.Overview,
     val files: ChangedFiles? = null,
     val path: String? = null,

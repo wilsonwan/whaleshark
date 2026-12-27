@@ -155,3 +155,28 @@ export function outputLines(output: Buffer, count: number): string[] {
   const lines = text.slice(0, -1).split("\n");
   return lines.length === count ? lines : [];
 }
+
+export async function refCommit(
+  scene: { run: Run; repository: Repository },
+  ref: string,
+  lookup: "revision" | "exact" = "revision",
+): Promise<string | null> {
+  const output = await scene.run({
+    cwd: scene.repository.root,
+    args:
+      lookup === "exact"
+        ? ["show-ref", "--verify", "--hash", ref]
+        : ["rev-parse", "--verify", "-q", ref],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  if (output.code !== 0) return null;
+  const [id] = outputLines(output.stdout, 1);
+  if (id === undefined || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) {
+    throw new MethodError(
+      errorCode.gitFailed,
+      "Git gave the commit's id in a form the server cannot read.",
+    );
+  }
+  return id;
+}

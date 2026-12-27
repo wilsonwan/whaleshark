@@ -14,7 +14,7 @@ export interface Message extends SentWords {
   id: string;
 }
 
-/** Files that the agent did not change, which the person decides on. */
+/** Files with changes of uncertain origin that the person decides on. */
 export interface Question {
   kind: "back" | "undo";
   lost: LostFiles;
@@ -30,7 +30,6 @@ interface Going {
 
 const still: Going = { busy: false };
 const states = new WeakMap<SessionSource, Map<string, Going>>();
-const restored = new WeakMap<SessionSource, Map<string, ReturnType<typeof putBack>>>();
 const listeners = new Set<() => void>();
 
 const read = (source: SessionSource, session: string) => states.get(source)?.get(session) ?? still;
@@ -76,35 +75,55 @@ async function run(
 }
 
 /** Takes a message and all after it out of the conversation, and puts its words into the box. */
-export const goBack = (source: SessionSource, session: string, message: Message) =>
-  run(
+export const goBack = (
+  source: SessionSource,
+  session: string,
+  message: Message,
+  items: readonly string[],
+) => {
+  const alreadyBack = source.getState()?.sessions.find((row) => row.id === session)?.wentBack;
+  return run(
     source,
     session,
     "back",
     (files) => source.goBack(session, message.id, files),
     () => {
       const draft = sessionDraft(source, session);
-      const earlier = restored.get(source)?.get(session);
-      if (earlier !== undefined) takeOut(draft, earlier);
-      const of = restored.get(source) ?? new Map<string, ReturnType<typeof putBack>>();
-      restored.set(source, of.set(session, putBack(draft, message)));
+      const { restored, replaces } = draft.read();
+      const index = items.indexOf(message.id);
+      if (replaces && items.slice(index).includes(replaces.item))
+        draft.update({ replaces: undefined });
+      if (alreadyBack && restored && restored.previous === items.at(-1)) takeOut(draft, restored);
+      putBack(draft, message, message.id, { previous: index > 0 ? items[index - 1] : undefined });
       focusComposer(session, "end");
     },
   );
+};
 
-export const undoGoBack = (source: SessionSource, session: string) =>
-  run(
+export const undoGoBack = (source: SessionSource, session: string) => {
+  const draft = sessionDraft(source, session);
+  const put = draft.read().restored;
+  let matches = false;
+  return run(
     source,
     session,
     "undo",
-    (files) => source.undoGoBack(session, files),
+    async (files) => {
+      if (put) {
+        const points = await source.sessionPoints(session);
+        matches = points.ok && points.value.at(-1)?.item === put.previous;
+      }
+      return source.undoGoBack(session, files);
+    },
     () => {
-      const put = restored.get(source)?.get(session);
-      restored.get(source)?.delete(session);
-      if (put !== undefined) takeOut(sessionDraft(source, session), put);
+      if (put && draft.read().restored === put) {
+        if (matches) takeOut(draft, put);
+        draft.update({ restored: undefined });
+      }
       focusComposer(session);
     },
   );
+};
 
 /** Makes a session that goes on from the answer to a message, and opens it. */
 export async function copyFrom(source: SessionSource, session: string, item: string) {

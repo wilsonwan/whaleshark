@@ -27,6 +27,22 @@ class SharedSettingsTest {
     private val dark = text("dark")
 
     @Test
+    fun onlyKnownRemoteWritersHaveAComputerId() = runTest {
+        val phone = phone()
+        val kiln = computer()
+        val id = "11111111-1111-4111-8111-111111111111"
+        kiln.savedSettings.keep(Settings.hub.name, text(id), NOW, by = "server-$id-process")
+        kiln.savedSettings.keep(Settings.dictationCloudComputer.name, text(id), NOW, by = "other")
+        meet(phone, "kiln", kiln)
+        quiet()
+        assertEquals(id, phone.source(Settings.hub))
+        assertEquals("", phone.source(Settings.dictationCloudComputer))
+        assertNull(phone.source(Settings.dictationModelComputer))
+        phone[Settings.hub] = null
+        assertNull(phone.source(Settings.hub))
+    }
+
+    @Test
     fun thePinOrderMustFitOneSetting() {
         assertTrue(Settings.canPin(listOf("shared:folder:" + "a".repeat(100))))
         assertFalse(Settings.canPin(List(200) { "shared:" + "a".repeat(200) + it }))

@@ -13,7 +13,11 @@ import {
 } from "react";
 import { currentView, useHistory } from "../history/history";
 import { drawers as allDrawers, toggleDrawer, useLayout, type Drawer } from "../layout/layout";
-import { ready } from "./ready";
+import { privateFilesFeature, type Result } from "@whaleshark/protocol";
+import { Checkbox } from "../ui/Checkbox";
+import { fileSize } from "../files";
+import { ok, type Outcome } from "./project-actions";
+import { hasFeature, ready } from "./ready";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { cut } from "../ui/cut";
@@ -69,7 +73,7 @@ import { applicable, countSessions, rowsBetween, type SelectionAction } from "./
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
 import { forwarding, indentOf, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
-import { provideGiveTitle } from "./header-rename";
+import { type GiveTitle, provideGiveTitle } from "./header-rename";
 import { provideOpenSessionActions, showingFailure } from "./open-actions";
 import { useSavedSetting } from "../saved-settings";
 import { directorySummary } from "../connection";
@@ -77,6 +81,7 @@ import { directorySummary } from "../connection";
 type Anchor = Element | { getBoundingClientRect: () => DOMRect };
 
 interface MenuState {
+  snoozed?: readonly Session[];
   source: SessionSource;
   connection: ReturnType<SessionSource["getConnection"]>;
   id: string;
@@ -86,6 +91,83 @@ interface MenuState {
   index: number;
   open: boolean;
   renaming: boolean;
+}
+
+function DeleteSession({
+  target,
+  cancel,
+  confirm,
+}: {
+  target: MenuState;
+  cancel: () => void;
+  confirm: (remove: boolean) => void;
+}) {
+  const [preview, setPreview] = useState<Outcome<Result<"sessions.privateFiles">>>();
+  const [remove, setRemove] = useState(false);
+  const check = hasFeature(target.connection, privateFilesFeature);
+  useEffect(() => {
+    if (!check) return;
+    let current = true;
+    void target.source.privateFiles(target.id).then((result) => {
+      if (current) setPreview(result);
+    });
+    return () => {
+      current = false;
+    };
+  }, [target, check]);
+  const folder = preview?.ok && preview.value.folder;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) cancel();
+      }}
+      title={
+        <span className="block text-balance wrap-anywhere whitespace-normal">
+          Delete “{sessionTitle(target.session)}”?
+        </span>
+      }
+      description={
+        check && !preview
+          ? "Checking the session’s files…"
+          : preview && !preview.ok
+            ? preview.failure.message
+            : folder
+              ? "This cannot be undone. " +
+                (folder.shared
+                  ? "Another session uses this folder. Its files stay."
+                  : folder.bytes === undefined
+                    ? "Files in the folder stay."
+                    : "Files stay here unless you delete them too.")
+              : "This cannot be undone. Files in the folder stay."
+      }
+      footer={
+        <>
+          <Button onClick={cancel}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={check && !preview?.ok}
+            onClick={() => confirm(remove)}
+          >
+            Delete
+          </Button>
+        </>
+      }
+    >
+      {folder && (
+        <>
+          <p>
+            Private folder (
+            {folder.bytes === undefined ? "size unavailable" : fileSize(folder.bytes)})
+          </p>
+          <p className="font-code wrap-anywhere select-text">{folder.path}</p>
+          {!folder.shared && folder.bytes !== undefined && (
+            <Checkbox label="Also delete the files" checked={remove} onCheckedChange={setRemove} />
+          )}
+        </>
+      )}
+    </Dialog>
+  );
 }
 
 interface RenameState {
@@ -370,7 +452,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     null,
   );
   const workingOnly = workingExpansion !== null;
-  if (workingOnly && !working.length) setWorkingExpansion(null);
+  if (workingOnly && !working.length && !rename) setWorkingExpansion(null);
   const listed = useMemo(() => {
     const rows = workingOnly
       ? arranged.sessions.filter((row) => row.id === rename?.id || isWorking(row))
@@ -526,7 +608,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   }, [openId, rowElement]);
 
   const rowHandlers = useRef<RowHandlers | null>(null);
-  const giveTitle = useRef<(id: string, text: string) => void>(() => {});
+  const giveTitle = useRef<GiveTitle>(() => Promise.resolve(true));
   const handlers = useMemo(() => forwarding(rowHandlers), []);
   useEffect(
     () =>
@@ -544,7 +626,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     [handlers],
   );
 
-  useEffect(() => provideGiveTitle((id, text) => giveTitle.current(id, text)), []);
+  useEffect(() => provideGiveTitle((...args) => giveTitle.current(...args)), []);
 
   const focusTarget = useCallback(
     (id: string, index: number): HTMLElement | null => {
@@ -574,6 +656,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   });
 
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [kept, setKept] = useState<{ path: string; requested: boolean }>();
   const [deleting, setDeleting] = useState<MenuState | null>(null);
   const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
     null,
@@ -584,6 +667,18 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const currentRoute = (target: MenuState) =>
     (source.forMachine?.(target.session.machine) ?? source) === target.source &&
     target.source.getConnection() === target.connection;
+  const liveRow = (target: MenuState, id = target.id) =>
+    actionState(target.source, target.connection)?.sessions.find((row) => row.id === id);
+  const canDelete = (target: MenuState) => {
+    const live = liveRow(target);
+    return (
+      currentRoute(target) &&
+      live?.archivedAt != null &&
+      live.archivedAt === target.session.archivedAt &&
+      live.title === target.session.title
+    );
+  };
+  if (deleting && !canDelete(deleting)) setDeleting(null);
   const archiveTree = (target: MenuState) => {
     const live = families(actionState(target.source, target.connection)?.sessions);
     if (live.directory.get(target.id)?.archivedAt === null) return live;
@@ -623,38 +718,71 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     targets: readonly MenuState[];
     action: UndoableAction | "suggest";
     suggested?: string;
+    until?: number;
     /** How many of the chosen sessions the action left alone. */
     left: number;
   }>();
+  const sameSnooze = (target: MenuState, until?: number) =>
+    currentRoute(target) && liveRow(target)?.snoozedUntil === until;
+  if (undo?.action === "snooze" && !undo.targets.every((target) => sameSnooze(target, undo.until)))
+    setUndo(undefined);
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(undefined), 8000);
     return () => clearTimeout(timer);
   }, [undo]);
+  function withSnoozes(target: MenuState) {
+    const live = archiveTree(target);
+    if (!live) return target;
+    const rows = [live.directory.get(target.id)!, ...(live.descendants.get(target.id) ?? [])];
+    return {
+      ...target,
+      snoozed: rows.filter((row) => row.archivedAt === null && row.snoozedUntil !== null),
+    };
+  }
   function perform(target: MenuState, action: UndoableAction, until = 0) {
     if (!currentRoute(target)) return;
     const { source: owner, session, id } = target;
     void run(session, action, async () => {
+      const saved = action === "archive" ? withSnoozes(target) : target;
       const result = await {
         archive: () => owner.archive(id),
         snooze: () => owner.snooze(id, until),
         pin: () => owner.pin(id),
         unpin: () => owner.unpin(id),
       }[action]();
-      if (result.ok) setUndo({ targets: [target], action, left: 0 });
+      if (result.ok) setUndo({ targets: [saved], action, until, left: 0 });
       return result;
     });
   }
-  async function undoLast({ targets, action, suggested }: NonNullable<typeof undo>) {
+  async function undoLast({ targets, action, suggested, until }: NonNullable<typeof undo>) {
     setUndo(undefined);
     for (const target of action === "unpin" ? targets.toReversed() : targets) {
       if (!currentRoute(target)) continue;
       const { source: owner, session, id } = target;
       if (action === "suggest")
         await run(session, "rename", () => owner.rename(id, session.title, suggested));
-      else if (action === "archive") await run(session, "unarchive", () => owner.unarchive(id));
-      else if (action === "snooze") await run(session, "wake", () => owner.wake(id));
-      else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
+      else if (action === "archive") {
+        const archivedAt = liveRow(target)?.archivedAt;
+        if (archivedAt == null) continue;
+        const restoring =
+          target.snoozed?.filter((row) => liveRow(target, row.id)?.archivedAt === archivedAt) ?? [];
+        const restored = await run(session, "unarchive", () => owner.unarchive(id));
+        if (!restored) continue;
+        for (const row of restoring) {
+          const deadline = row.snoozedUntil;
+          if (
+            deadline === null ||
+            deadline <= Date.now() ||
+            !currentRoute(target) ||
+            liveRow(target, row.id)?.snoozedUntil !== null
+          )
+            continue;
+          await run(row, "snooze", () => owner.snooze(row.id, deadline, null));
+        }
+      } else if (action === "snooze") {
+        if (sameSnooze(target, until)) await run(session, "wake", () => owner.wake(id, until));
+      } else if (action === "pin") await run(session, "unpin", () => owner.unpin(id));
       else await run(session, "pin", () => owner.pin(id));
     }
   }
@@ -707,6 +835,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       if (!currentRoute(target)) continue;
       const { source: owner, session, id } = target;
       await run(session, action, async () => {
+        const saved = action === "archive" ? withSnoozes(target) : target;
         const result = await {
           pin: () => owner.pin(id),
           unpin: () => owner.unpin(id),
@@ -714,12 +843,12 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           snooze: () => owner.snooze(id, until),
           archive: () => owner.archive(id),
         }[action]();
-        if (result.ok) done.push(target);
+        if (result.ok) done.push(saved);
         return result;
       });
     }
     setActing(false);
-    if (done.length && undoable(action)) setUndo({ targets: done, action, left });
+    if (done.length && undoable(action)) setUndo({ targets: done, action, until, left });
   }
   const actOnSelection = (action: SelectionAction, until = 0) => {
     const targets = offered[action].map((session) =>
@@ -750,27 +879,32 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     else perform(target, "archive");
   };
 
-  giveTitle.current = (id, text) => {
+  giveTitle.current = async (id, text, expected) => {
     const session = latest.current.sessions.get(id);
     const title = text.trim();
-    if (session && title && title !== session.title)
-      void run(
-        session,
-        "rename",
-        showingFailure(() => source.rename(id, title)),
-      );
+    if (!session || !title || title === expected || title === session.title) return true;
+    let conflict = false;
+    await run(
+      session,
+      "rename",
+      showingFailure(async () => {
+        const result = await source.rename(id, title, expected);
+        conflict = !result.ok && result.failure.code === "session_busy";
+        return result;
+      }),
+    );
+    return !conflict;
   };
 
   const startRename = (id: string, section: Section) => {
     if (!busy.has(id)) setRename({ id, section });
   };
 
-  const saveRename = (id: string, section: Section, text: string) => {
+  const saveRename = (id: string, section: Section, text: string, expected: string) => {
     const current = renameRef.current;
-    if (!current || current.id !== id || listOf(sectionNow(id)) !== listOf(section)) return;
-    setRename(null);
-    pendingFocus.current = id;
-    giveTitle.current(id, text);
+    if (!current || current.id !== id || listOf(sectionNow(id)) !== listOf(section))
+      return Promise.resolve(true);
+    return giveTitle.current(id, text, expected);
   };
 
   const cancelRename = (id: string) => {
@@ -879,7 +1013,8 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       clearSelection();
       return true;
     },
-    saveRename: (session, section, text) => saveRename(session.id, section, text),
+    saveRename: (session, section, text, expected) =>
+      saveRename(session.id, section, text, expected),
     cancelRename: (session) => cancelRename(session.id),
   };
   const machineRows = new Map((state?.machines ?? []).map((machine) => [machine.id, machine]));
@@ -1158,41 +1293,38 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
       )}
       {makeFolder.dialog}
       <ActionNotice notice={notice} onTimeout={dismiss} onDismiss={dismissNotice} />
-      {deleting && currentRoute(deleting) && sectionNow(deleting.id) === "archived" && (
+      {deleting && (
+        <DeleteSession
+          target={deleting}
+          cancel={() => setDeleting(null)}
+          confirm={(remove) => {
+            setDeleting(null);
+            if (!canDelete(deleting)) return;
+            if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
+            void run(deleting.session, "delete", async () => {
+              const result = await (remove
+                ? deleting.source.deleteSession(deleting.id, true)
+                : deleting.source.deleteSession(deleting.id));
+              if (!result.ok) return result;
+              if (result.value.keptPath)
+                setKept({ path: result.value.keptPath, requested: remove });
+              return ok(undefined);
+            });
+          }}
+        />
+      )}
+      {kept && (
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open) setDeleting(null);
+            if (!open) setKept(undefined);
           }}
-          title={
-            <span className="block text-balance wrap-anywhere whitespace-normal">
-              Delete “{sessionTitle(deleting.session)}”?
-            </span>
-          }
-          description={
-            <span className="block text-balance">
-              This cannot be undone. Files in the folder stay.
-            </span>
-          }
-          footer={
-            <>
-              <Button onClick={() => setDeleting(null)}>Cancel</Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setDeleting(null);
-                  if (!currentRoute(deleting)) return;
-                  if (undo?.targets.some((target) => target.id === deleting.id)) setUndo(undefined);
-                  void run(deleting.session, "delete", () =>
-                    deleting.source.deleteSession(deleting.id),
-                  );
-                }}
-              >
-                Delete
-              </Button>
-            </>
-          }
-        />
+          title={kept.requested ? "Could not delete all the files" : "Files kept"}
+          description="The session was deleted. You can find the remaining files here."
+          footer={<Button onClick={() => setKept(undefined)}>Close</Button>}
+        >
+          <p className="font-code wrap-anywhere select-text">{kept.path}</p>
+        </Dialog>
       )}
       {archive && confirming && confirming.length > 0 && (
         <Dialog
