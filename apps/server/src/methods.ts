@@ -536,6 +536,7 @@ function serverHandlers(
     (notice) => hub.made(notice),
     (session) => sessions.restsAfterOwnTurn(session),
     (session, request) => hub.answered(session, request),
+    (session, request) => sessions.personOnlyQuestion(session, request),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
