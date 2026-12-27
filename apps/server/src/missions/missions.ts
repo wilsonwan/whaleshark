@@ -251,6 +251,11 @@ export class Missions {
       this.#store.forgetStand(mission, session);
     if (runs(before.state) && !runs(data.state)) this.#ended(member, data);
     if (data.state !== member.state) this.#remember(member, data.state);
+    if (
+      runs(before.state) !== runs(data.state) &&
+      this.#membersOf(mission).findLast((other) => other.part === member.part) !== member
+    )
+      this.#touch(mission);
     const pull = data.pullRequest;
     const was = before.pullRequest;
     if (!pull || pull.number !== was?.number) return;
@@ -400,7 +405,10 @@ export class Missions {
     if (this.#archiving.has(member.mission))
       throw new ActionError(errorCode.sessionBusy, "The project is being archived");
     this.#activeMission(member.mission);
-    return member.part !== null ? this.#ceiling(member.mission) : undefined;
+    if (member.part === null) return undefined;
+    if (!this.#store.hasPart(member.mission, member.part))
+      throw new ActionError(errorCode.notAllowed, "This part was removed from the plan");
+    return this.#ceiling(member.mission);
   }
 
   /** Refuses a permission mode that a person or an agent wants for a session of a part. */
@@ -489,15 +497,26 @@ export class Missions {
 
   checkWorkerStart(session: string): void {
     const member = this.#members.get(session);
-    if (member && member.part !== null && !this.#holdsPlace(member))
-      this.#checkPart(member.mission, member.part);
+    if (!member || member.part === null || this.#holdsPlace(member)) return;
+    this.#checkPart(member.mission, member.part, session);
   }
 
-  #checkPart(id: string, part: string): void {
+  #parts(id: string): StoredPart[] {
+    const running = new Map<string, string>();
+    for (const { session, part } of this.#membersOf(id))
+      if (part !== null && runs(this.#data(session)?.state)) running.set(part, session);
+    return this.#store.parts(id).map((part) => ({
+      ...part,
+      session: running.get(part.id) ?? part.session,
+    }));
+  }
+
+  #checkPart(id: string, part: string, starting?: string): void {
     if (
       this.#starting.get(id)?.has(part) ||
       this.#membersOf(id).some(
-        (member) => member.part === part && runs(this.#data(member.session)?.state),
+        ({ session, part: key }) =>
+          key === part && session !== starting && runs(this.#data(session)?.state),
       )
     )
       throw new ActionError(
@@ -537,7 +556,7 @@ export class Missions {
       coordinates: owner.part === null,
       running: this.#running(mission.id),
       folders: this.#folders(mission),
-      parts: this.#store.parts(mission.id),
+      parts: this.#parts(mission.id),
       asks: this.#store.asks(mission.id),
       decisions: this.#store.decisions(mission.id),
       files: this.#store.files(mission.id),
@@ -622,8 +641,20 @@ export class Missions {
         errorCode.limitReached,
         `A project has at most ${missionLimits.parts} parts`,
       );
+    const dropped = new Set([...before.keys()].filter((key) => !parts.has(key)));
+    for (const key of dropped) this.#checkPart(id, key);
+    if (dropped.size) {
+      for (const { part, session } of this.#membersOf(id)) {
+        if (part === null || !dropped.has(part)) continue;
+        if (this.#options.sessions.hasRunningChildren(session))
+          throw new ActionError(
+            errorCode.sessionBusy,
+            "A child session is still working on this part",
+          );
+      }
+    }
     this.#durable(() => {
-      for (const key of before.keys()) if (!parts.has(key)) this.#store.removePart(id, key);
+      for (const key of dropped) this.#store.removePart(id, key);
       let reopen = false;
       for (const [key, part] of parts) {
         if (before.get(key) === part) continue;
@@ -755,7 +786,7 @@ export class Missions {
   }
 
   #firstBrief({ session, part }: Member, mission: StoredMission) {
-    const parts = this.#store.parts(mission.id);
+    const parts = this.#parts(mission.id);
     const around = {
       mission,
       folders: this.#folders(mission),
@@ -1115,7 +1146,7 @@ export class Missions {
     const members = this.#membersOf(id);
     return {
       mission: this.#read(id),
-      parts: this.#store.parts(id).map((part) => ({
+      parts: this.#parts(id).map((part) => ({
         ...part,
         pullRequests: members
           .filter((member) => member.part === part.id)

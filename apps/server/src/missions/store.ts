@@ -188,6 +188,12 @@ export class MissionStore {
       .run(mission, part.id, part.title, part.detail, part.state, part.note, part.updatedAt);
   }
 
+  hasPart(mission: string, part: string): boolean {
+    return !!this.#db
+      .prepare("SELECT 1 FROM mission_parts WHERE mission=? AND id=?")
+      .get(mission, part);
+  }
+
   removePart(mission: string, part: string): void {
     this.#db.prepare("DELETE FROM mission_parts WHERE mission=? AND id=?").run(mission, part);
   }
