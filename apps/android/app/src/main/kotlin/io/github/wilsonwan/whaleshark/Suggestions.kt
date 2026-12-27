@@ -152,7 +152,8 @@ internal fun String.with(word: Word, row: Suggestion): TextFieldValue {
     val after = drop(word.end)
     // Agents run a command of their own only at the start of a message.
     if (row.kind == SuggestionKind.COMMAND && before.isNotEmpty()) {
-        val rest = before + if (after.firstOrNull()?.space() == true) after.drop(1) else after
+        val rest =
+            before + if (after.startsWith(' ') || after.startsWith('\t')) after.drop(1) else after
         return TextFieldValue(row.insertion + rest, TextRange(row.insertion.length + rest.length))
     }
     return TextFieldValue(

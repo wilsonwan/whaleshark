@@ -310,7 +310,7 @@ internal class ComposerState(
                         entry,
                         sent.message,
                         sent.attachments,
-                        sent.excerpts.quoteLinks(),
+                        sent.excerpts.quoteLinks(sent.command),
                         revision,
                     )
                 }

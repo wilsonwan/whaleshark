@@ -325,10 +325,16 @@ internal class MessageInput(
         machine.drafts.replace(key, next, replaced)
     }
 
-    fun edit(text: String, puttingBack: Boolean = false, replaced: TextRange? = null) {
+    fun edit(
+        text: String,
+        puttingBack: Boolean = false,
+        replaced: TextRange? = null,
+        command: String? = draft.command,
+    ) {
         if (!editable()) return
         invalidatePicker()
-        val next = draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced)
+        val next =
+            draft.edit(text, ProtocolLimits.MAX_MESSAGE_LENGTH, puttingBack, replaced, command)
         machine.drafts.replace(key, next, replaced?.takeIf { next.text == text })
     }
 
@@ -434,13 +440,17 @@ internal class MessageInput(
         )
     }
 
-    fun change(next: TextFieldValue, puttingBack: Boolean = false) {
+    fun change(
+        next: TextFieldValue,
+        puttingBack: Boolean = false,
+        command: String? = draft.command,
+    ) {
         if (!editable()) return
         val previous = value
         if (next.text != previous.text) {
             val replaced =
                 previous.selection.takeIf { !it.collapsed && next.replacesSelectionOf(previous) }
-            edit(next.text, puttingBack, replaced)
+            edit(next.text, puttingBack, replaced, command)
             if (draft.text != next.text) return dismiss()
         }
         selection = next.selection
@@ -547,6 +557,9 @@ internal class MessageInput(
         if (shown !== suggestions || row !in shown.rows || !current(read)) return
         val word = read.word
         dismiss()
-        change(draft.text.with(word, row))
+        change(
+            draft.text.with(word, row),
+            command = if (row.kind == SuggestionKind.COMMAND) row.label else draft.command,
+        )
     }
 }

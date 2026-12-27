@@ -385,7 +385,7 @@ internal class UnsentMessages(private val machine: MachineSessions) {
                     key = message.key.takeIf { MESSAGE_KEYS in connection.features },
                     replaces = message.replaces,
                     replaceThrough = through.takeIf { guarded },
-                    quotes = message.content.excerpts.quoteLinks(),
+                    quotes = message.content.excerpts.quoteLinks(message.content.command),
                 )
             }
         }

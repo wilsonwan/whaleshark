@@ -6,7 +6,7 @@ import { moveSourceRefusals, moveDestinationRefusals, type Params } from "@whale
 import { project, session } from "../test/sessions";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
-import { draftFor, uploaded } from "../composer";
+import { draftFor, fullText, uploaded } from "../composer";
 import {
   createMockSource,
   sampleAgents,
@@ -506,7 +506,8 @@ test("quotes and pasted words follow the draft while uploads stay with the origi
   const file = { id: "file", kind: "file" as const, name: "notes.txt", mediaType: null, size: 12 };
   act(() =>
     old.update({
-      text: "Please read",
+      text: "/review Please read",
+      command: "/review",
       excerpts: [quote],
       chips: uploaded([file, { ...file, id: "paste", pasted: "Pasted words" }]),
     }),
@@ -517,7 +518,9 @@ test("quotes and pasted words follow the draft while uploads stay with the origi
   const move = source.getState()!.sessions.find((s) => s.id === id)?.move;
   if (move?.step !== "done") throw Error("Move did not finish");
   const draft = draftFor("000000000001/" + move.session, "000000000001").read();
-  expect(draft.text).toContain("Pasted words");
+  expect(fullText({ ...draft, files: [] })).toBe(
+    "/review\n\n> Check this\n\nPlease read\nPasted words",
+  );
   expect(draft.excerpts).toEqual([quote]);
   expect(draft.chips).toEqual([]);
   expect(old.read()).toMatchObject({ text: "", excerpts: [], chips: [{ file }] });
@@ -596,7 +599,7 @@ test("reopening after a move brings the saved draft to the destination once", as
   const { user, source, dialog, workspace, unmount } = await setup();
   const from = draftFor(id, "local");
   const quote = { kind: "quote" as const, source: "You", text: "Check this" };
-  act(() => from.update({ text: "Follow up", excerpts: [quote] }));
+  act(() => from.update({ text: "/review Follow up", command: "/review", excerpts: [quote] }));
   await dialog();
   await user.click(button("Move"));
   await screen.findByText(/Packing ·/);
@@ -605,10 +608,14 @@ test("reopening after a move brings the saved draft to the destination once", as
   const move = source.getState()!.sessions.find((s) => s.id === id)?.move;
   if (move?.step !== "done") throw Error("Move did not finish");
   const to = draftFor("000000000001/" + move.session, "000000000001");
-  to.update({ text: "Already here" });
+  to.update({ text: "/check Already here", command: "/check" });
   renderApp({ workspace }).unmount();
   renderApp({ workspace });
-  expect(to.read()).toMatchObject({ text: "Already here\nFollow up", excerpts: [quote] });
+  expect(to.read()).toMatchObject({
+    text: "/check Already here\n/review Follow up",
+    command: "/check",
+    excerpts: [quote],
+  });
   expect(from.read().text).toBe("");
 });
 

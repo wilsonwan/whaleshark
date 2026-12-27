@@ -35,7 +35,7 @@ import {
   type StartedFrom,
 } from "./draft-store";
 import { tooLong } from "./length";
-import { joinExcerpts, sameExcerpt, type Excerpt } from "./excerpts";
+import { joinExcerpts, pickedCommand, sameExcerpt, type Excerpt } from "./excerpts";
 import { readUnsent, unsentPlaces, writeUnsent } from "./unsent-store";
 
 export const sideChatPrefix = "side-chat:";
@@ -158,6 +158,7 @@ export interface Insertion {
 export type Replaced = NonNullable<SavedDraft["replaces"]>;
 
 interface DraftState {
+  command?: string;
   question?: Pick<DraftState, "text" | "excerpts"> & { key?: string };
   kept: readonly SavedMessage[];
   excerpts: readonly Excerpt[];
@@ -184,6 +185,7 @@ interface DraftState {
 
 type SavedPart = Pick<
   DraftState,
+  | "command"
   | "question"
   | "text"
   | "excerpts"
@@ -265,6 +267,7 @@ function reopened(saved: SavedDraft | null): SavedPart {
   };
   return {
     question,
+    command: saved?.command,
     text: pending?.length ? text.slice(pending.length + 1) : text,
     excerpts: excerpts.slice(pending?.count ?? 0),
     issue,
@@ -347,6 +350,7 @@ function messageToSave(state: DraftState) {
     return null;
   return {
     text,
+    command: state.command,
     excerpts,
     issue,
     from,
@@ -620,6 +624,7 @@ export class Draft {
       ...mine,
       question,
       text,
+      command: pickedCommand(text, mine.command) ?? pickedCommand(text, theirs.command),
       spans: editSpans(mine.spans, mine.text, text),
       excerpts: joinExcerpts(excerpts, sending.excerpts),
       issue: mine.issue ?? theirs.issue,
@@ -737,6 +742,7 @@ export class Draft {
     this.#state = {
       ...this.#state,
       ...(change.text !== undefined && {
+        command: pickedCommand(change.text, this.#state.command),
         ...(!change.text && { issue: undefined, from: undefined, base: undefined }),
         ...(restored && !change.replaces && changed(restored.text) && { restored: undefined }),
         ...(replaces &&
@@ -1149,17 +1155,19 @@ export function resetDrafts() {
 }
 
 export function moveDraft(from: Draft, to: Draft, project: string) {
-  const { text, excerpts, chips, returnedOnArchive } = from.read();
+  const { text, command: sourceCommand, excerpts, chips, returnedOnArchive } = from.read();
   if (!text && !excerpts.length && !chips.length && !returnedOnArchive) return;
   const files = chips.filter((chip) => !chip.paste);
   const pasted = chips.flatMap((chip) => (chip.paste ? [chip.paste.text] : []));
   const current = to.read();
   const quotes = joinExcerpts(current.excerpts, excerpts);
   const words = joined(current.text, text, ...pasted);
-  const separate = tooLong(words, quotes);
+  const command = current.text ? current.command : sourceCommand;
+  const separate = tooLong(words, quotes, command);
   to.update(
     {
       text: separate ? joined(current.text, text) : words,
+      command,
       excerpts: quotes,
       chips: separate
         ? [...current.chips, ...pasted.map((value) => pendingPaste(value))]

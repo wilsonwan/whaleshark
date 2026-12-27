@@ -9,7 +9,7 @@ import {
   type Attachment,
   type WorktreeBase,
 } from "@whaleshark/protocol";
-import { pictureSource, withNotes, isExcerptKind, type Excerpt } from "./excerpts";
+import { pictureSource, withNotes, isExcerptKind, pickedCommand, type Excerpt } from "./excerpts";
 
 export interface Place {
   machine: string;
@@ -33,6 +33,7 @@ export interface SavedDraft extends SavedMessage {
 }
 
 export interface SavedMessage {
+  command?: string;
   /** When it was saved, in milliseconds since the epoch. */
   at: number;
   text: string;
@@ -265,6 +266,7 @@ function messageOf(value: Record<string, unknown> | undefined): SavedMessage | n
     pending,
     at: value.at,
     text: value.text,
+    command: pickedCommand(value.text, value.command),
     excerpts: excerptsOf(value),
     issue: itemOf(value.issue),
     ...(from &&
@@ -415,6 +417,7 @@ function masked(message: SavedMessage): SavedMessage {
   };
   return {
     ...message,
+    command: pickedCommand(text, message.command),
     files: files?.length ? files : undefined,
     pending: pending?.length ? pending : undefined,
     replaces,

@@ -62,7 +62,7 @@ export function usePaste(
   draft: Draft,
   capabilities: AgentCapabilities,
   value: string,
-  change: (next: string, chips?: readonly Chip[], start?: number) => void,
+  change: (next: string, chips?: readonly Chip[], start?: number, command?: string) => void,
   disabled: boolean,
 ) {
   const source = useSource();
@@ -162,7 +162,8 @@ export function usePaste(
     return true;
   }
   return {
-    input: (next: string) => change(next, undefined, selection.current?.start),
+    input: (next: string, command?: string) =>
+      change(next, undefined, selection.current?.start, command),
     keyDown,
     keyUp: () => {
       inline.current = false;

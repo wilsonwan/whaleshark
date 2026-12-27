@@ -40,6 +40,7 @@ internal data class SavedText(
     val interrupted: List<InterruptedFile> = emptyList(),
     val uncertainRemoval: Boolean = false,
     val returned: ReturnedWords? = null,
+    val command: String? = null,
 ) {
     fun draft(queued: Boolean = false): Draft {
         val chips =
@@ -65,6 +66,7 @@ internal data class SavedText(
             chips = chips,
             excerpts = excerpts,
             returned = added,
+            command = command,
             uncertainRemoval = uncertainRemoval,
         )
     }
@@ -108,6 +110,7 @@ internal data class SavedDraft(
     val movedFrom: String? = null,
     val returnedMessage: String? = null,
     val question: SavedQuestion? = null,
+    val command: String? = null,
 ) {
     /** Whether the box has nothing. */
     val empty
@@ -223,6 +226,7 @@ internal class DraftFiles(folder: () -> File) {
         put("machine", draft.key.machine)
         put("session", draft.key.session)
         put("text", draft.text)
+        draft.text.pickedCommand(draft.command)?.let { put("command", it) }
         draft.question?.let {
             putJsonObject("question") {
                 put("key", it.key)
@@ -305,6 +309,7 @@ internal class DraftFiles(folder: () -> File) {
                 unchangedEdit = row["unchangedEdit"]?.jsonPrimitive?.booleanOrNull == true,
                 uncertainRemoval = row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
                 returned = returnedWords(row),
+                command = row.text("command"),
                 movedFrom = row.text("movedFrom"),
                 returnedMessage = row.text("returnedMessage"),
                 question =
@@ -387,6 +392,7 @@ private fun excerpts(row: JsonObject) =
 
 internal fun SavedText.encode() = buildJsonObject {
     put("text", text)
+    text.pickedCommand(command)?.let { put("command", it) }
     put("excerpts", encodeExcerpts(excerpts))
     put("files", encodeFiles(files))
     putReturned(returned)
@@ -448,6 +454,7 @@ internal fun savedText(row: JsonObject) =
         interrupted(row),
         row["uncertainRemoval"]?.jsonPrimitive?.booleanOrNull == true,
         returnedWords(row),
+        row.needed("text").pickedCommand(row.text("command")),
     )
 
 /** Leaves the old file whole when the new one cannot be written. */

@@ -134,7 +134,7 @@ function useFiles(target: GitTarget | null, query: string | undefined) {
 export function useSuggestions(
   field: Field,
   value: string,
-  change: (next: string) => void,
+  change: (next: string, command?: string) => void,
   target: GitTarget | null,
   agent: string | undefined,
   /** Whether the agent reports commands of its own. */
@@ -197,7 +197,7 @@ export function useSuggestions(
     close();
     if (field.current && next.text.length > field.current.maxLength) return;
     afterPick.current = next.caret;
-    change(next.text);
+    change(next.text, offer.kind === "command" ? "/" + offer.name : undefined);
     field.current?.focus();
   };
   /** Writes the sign that opens a list at the caret. */
