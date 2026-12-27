@@ -101,7 +101,7 @@ describe("the devices tools", () => {
     expect(await call("show_proof", shown)).toEqual({ text: "Shown." });
     const [proof] = readdirSync(join(dataDir, "proofs", caller));
     const picture = Buffer.from(answer.picture!, "base64");
-    expect(sessions.proofs.picture(caller, proof!, "before")).toEqual(picture);
+    expect((await sessions.proofs.picture(caller, proof!, "before"))?.bytes).toEqual(picture);
     const refused = { error: `not_found: There is no screenshot ${screenshot} any more.` };
     expect(await call("show_proof", { ...about, picture: screenshot }, start())).toEqual(refused);
     expect(await result("device_screenshot", {})).not.toMatchObject({ screenshot });
