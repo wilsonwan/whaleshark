@@ -14,9 +14,12 @@ export interface Summary {
 
 const failures: ReadonlySet<Refusal> = new Set(["unreachable", "stopped"]);
 
+/** Nothing is wrong: the computer is not in use now. */
+const quiet: ReadonlySet<Refusal> = new Set(["off", "offline"]);
+
 const refused = (refusal: Refusal): Summary => ({
   text: refusalWords[refusal].short,
-  tone: refusal === "off" ? "off" : failures.has(refusal) ? "failed" : "needs",
+  tone: quiet.has(refusal) ? "off" : failures.has(refusal) ? "failed" : "needs",
 });
 
 export function stateSummary(state: ServerState): Summary {
@@ -109,6 +112,7 @@ function adviceFor(
     case "not-let-in":
     case "not-listed":
     case "off":
+    case "offline":
     case "sign-in":
     case "unreachable":
       return undefined;
@@ -167,6 +171,7 @@ const severity = [
   "not-running",
   "connecting",
   "connected",
+  "offline",
 ];
 export function allSummary(machines: readonly import("../sessions").SourceMachine[]): Summary {
   let worst = severity.length;
@@ -185,7 +190,9 @@ export function allSummary(machines: readonly import("../sessions").SourceMachin
       status.source === "sample"
         ? "connected"
         : status.state.state !== "connected"
-          ? status.state.state
+          ? refusalOf(status.state) === "offline"
+            ? "offline"
+            : status.state.state
           : status.tooOld
             ? "not-installed"
             : !status.live

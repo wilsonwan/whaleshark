@@ -232,6 +232,68 @@ class MachineStateTest {
         }
     }
 
+    private val silent = AttachResult.Unreachable(HOME, UnreachableKind.TimeOut)
+    private val off = MachineState.Offline(silent.message)
+
+    @Test
+    fun aComputerThatIsOffIsNotTriedAgainByItself() = phoneTest { phone ->
+        val machine = phone.machine(HOME)
+        machine.start()
+        phone.next().end(silent)
+        phone.settle()
+        assertTrue(machine.state.value is MachineState.Failed)
+        phone.next().end(silent)
+        phone.settle()
+        assertEquals(off, machine.state.value)
+        delay(1.days)
+        phone.noAttempt()
+        for (change in listOf(machine::foreground, machine::networkChanged)) {
+            change()
+            phone.settle()
+            phone.attemptNow().end(silent)
+            phone.settle()
+            assertEquals(off, machine.state.value)
+            delay(1.days)
+            phone.noAttempt()
+        }
+        machine.connect()
+        phone.attach(phone.next())
+        machine.reaches<MachineState.Connected>()
+    }
+
+    @Test
+    fun aComputerThatRefusesIsOn() = phoneTest { phone ->
+        val machine = phone.machine(HOME)
+        machine.start()
+        for (kind in listOf(UnreachableKind.TimeOut, UnreachableKind.Refused)) {
+            repeat(3) {
+                phone.next().end(AttachResult.Unreachable(HOME, UnreachableKind.Refused))
+                phone.next().end(AttachResult.Unreachable(HOME, kind))
+            }
+            phone.settle()
+            assertTrue(machine.state.value is MachineState.Failed)
+        }
+    }
+
+    @Test
+    fun aComputerWhoseConnectionWasLostHasTimeToRestart() = phoneTest { phone ->
+        val machine = phone.machine(HOME)
+        machine.start()
+        phone.attach(phone.next())
+        machine.reaches<MachineState.Connected>()
+        phone.link.send(Bye("stopping", "The server is stopping"))
+        machine.reaches<MachineState.Reconnecting>()
+        repeat(5) {
+            phone.next().end(silent)
+            phone.settle()
+            assertTrue(machine.state.value is MachineState.Failed)
+        }
+        phone.now += RESTART_LIMIT.inWholeMilliseconds
+        phone.next().end(silent)
+        phone.settle()
+        assertEquals(off, machine.state.value)
+    }
+
     @Test
     fun aWaitIsShortenedByAtMostAFifth() = phoneTest { phone ->
         val machine = phone.machine()

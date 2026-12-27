@@ -58,6 +58,12 @@ private val LEFT_NETWORK_LIMIT = 1_500.milliseconds
 /** The wait before all ways are tried again when another computer answered at an address. */
 private val OTHER_WAYS_CHECK = 30.seconds
 
+/** So many attempts in a row without any answer tell that the computer is off. */
+private const val SILENT_ATTEMPTS = 2
+
+/** After a connection was lost, the computer may only restart, so the app tries for this long. */
+internal val RESTART_LIMIT = 2.minutes
+
 /** A server that was just installed or replaced may take this long to answer. */
 internal val START_LIMIT = 60.seconds
 
@@ -182,8 +188,12 @@ internal constructor(
     }
 
     private sealed interface Outcome {
-        class Refused(val failure: AttachResult.Failure, val target: VerifiedTarget? = null) :
-            Outcome
+        /** [looksOff] when nothing at all answered at the addresses. */
+        class Refused(
+            val failure: AttachResult.Failure,
+            val target: VerifiedTarget? = null,
+            val looksOff: Boolean = false,
+        ) : Outcome
 
         class Ended(val end: SessionEnd, val lasted: Boolean, val target: VerifiedTarget?) : Outcome
 
@@ -214,6 +224,10 @@ internal constructor(
     val ways: StateFlow<List<Way>> = mutableWays.asStateFlow()
     private var reader: Job? = null
     private var startLimit: Job? = null
+    /** Until then, a computer whose connection was lost may be restarting. */
+    private var restartUntil = 0L
+    /** How many attempts in a row found nothing that answers. */
+    private var silentAttempts = 0
     @Volatile private var session: ProtocolSession? = null
 
     private val setupSlot = Mutex()
@@ -726,6 +740,7 @@ internal constructor(
 
     private fun personAttempt(): Step {
         backOff.reset()
+        silentAttempts = 0
         return Step.Attempt(person = true)
     }
 
@@ -743,10 +758,24 @@ internal constructor(
             return if (retryAtOnce) Step.Attempt(person = false)
             else Step.Rest(state(timeAfter(wait)), wait, waitsForNetwork = true, target = target)
         }
+        fun isOffline(failure: AttachResult.Unreachable): Step? =
+            Step.Rest(
+                    MachineState.Offline(unreachableMessage(failure, parts.vpn)),
+                    waitsForNetwork = true,
+                )
+                .takeIf {
+                    silentAttempts >= SILENT_ATTEMPTS &&
+                        parts.now() >= restartUntil &&
+                        startLimit?.isActive != true &&
+                        !retryAtOnce
+                }
         fun awaitStart(): Step? =
             Step.Rest(connecting(false), START_RETRY, waitsForNetwork = true).takeIf {
                 startLimit?.isActive == true && !retryAtOnce
             }
+        if ((outcome as? Outcome.Refused)?.looksOff == true) silentAttempts++
+        else silentAttempts = 0
+        if (outcome is Outcome.Ended) restartUntil = timeAfter(RESTART_LIMIT)
         return when (outcome) {
             Outcome.OtherServer -> Step.Attempt(person = false)
             is Outcome.Refused ->
@@ -765,7 +794,10 @@ internal constructor(
                     AttachResult.NotRunning ->
                         awaitStart() ?: retry(outcome.target) { MachineState.NotRunning(it) }
                     is AttachResult.Unreachable ->
-                        retry { MachineState.Failed(unreachableMessage(failure, parts.vpn), it) }
+                        isOffline(failure)
+                            ?: retry {
+                                MachineState.Failed(unreachableMessage(failure, parts.vpn), it)
+                            }
                     is AttachResult.Failed ->
                         retry(outcome.target) {
                             MachineState.Failed(failure.message, it, failure.programExited)
@@ -921,10 +953,12 @@ internal constructor(
                 }
         }
         val last = given().last()
-        val kind = atGiven.map { it.result }.filterIsInstance<AttachResult.Unreachable>()
+        val failures =
+            atGiven.ifEmpty { tried }.map { it.result }.filterIsInstance<AttachResult.Unreachable>()
         return Outcome.Refused(
-            kind.find { it.address == last }
-                ?: AttachResult.Unreachable(last, UnreachableKind.TimeOut)
+            failures.find { it.address == last }
+                ?: AttachResult.Unreachable(last, UnreachableKind.TimeOut),
+            looksOff = !lead.leads && failures.looksOff(parts.vpn),
         )
     }
 

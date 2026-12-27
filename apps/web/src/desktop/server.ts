@@ -49,7 +49,8 @@ export type MachineState = (
     }
   | { state: "not-running"; connectedBefore: boolean }
   | { state: "incompatible"; server: ServerApp; serverProtocol: number; appProtocol: number }
-  | { state: "unavailable"; message: string; connectedBefore: boolean }
+  /** `isOffline`: nothing answered several times, so the app stopped trying by itself. */
+  | { state: "unavailable"; message: string; connectedBefore: boolean; isOffline?: true }
   | {
       state: "needs-person";
       reason: NeedsPersonReason;
@@ -229,6 +230,7 @@ export function readState(value: unknown): MachineState | undefined {
             state: "unavailable",
             message: boundText(state.message),
             connectedBefore: state.connectedBefore,
+            ...(state.isOffline === true && { isOffline: true as const }),
             socket,
             machine,
           }

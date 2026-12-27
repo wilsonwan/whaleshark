@@ -85,12 +85,14 @@ class FakePhone(
             log = fixture.log,
             appVersion = AttachFixture.APP_VERSION,
             phoneName = "Pixel 11",
-            now = { NOW },
+            now = { now },
             random = { shortening },
             hubWays = hubWays,
             learnedWays = learnedWays,
             acceptsWay = { leadsElsewhere(it) { emptySet() } },
         )
+
+    var now = NOW
 
     fun machine(vararg addresses: Address = arrayOf(HOME)) =
         machine(MachineEntry("machine-1", "Workbench", "me", addresses.toList()), scope)

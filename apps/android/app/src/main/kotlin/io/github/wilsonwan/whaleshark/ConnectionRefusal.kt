@@ -40,7 +40,7 @@ internal fun RefusalText(
         refusal.sentence(name),
         Modifier.testTag("refusal"),
         color =
-            if (refusal == ConnectionRefusal.OFF) MaterialTheme.colorScheme.onSurface
+            if (refusal.isQuiet) MaterialTheme.colorScheme.onSurface
             else LocalWhalesharkColors.current[tone],
         style = MaterialTheme.typography.bodyLarge,
     )

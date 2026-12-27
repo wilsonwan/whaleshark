@@ -82,6 +82,10 @@ export const maxTimedOutRequests = 100;
 export const notInstalledRecheckMs = 300_000;
 /** A server that was just installed or replaced may take this long to answer. */
 export const startLimitMs = 60_000;
+/** So many attempts in a row without any answer tell that the computer is off. */
+const silentAttempts = 2;
+/** After a connection was lost, the computer may only restart, so the app tries for this long. */
+export const restartLimitMs = 120_000;
 /** The wait between two attempts while such a server starts. */
 export const startRetryMs = 1_000;
 /** A connection that owes a check its answer and sends nothing for this long is dead. */
@@ -321,6 +325,10 @@ export class ServerConnection {
   #nextConnection: () => number;
   #connectedBefore = false;
   #startLimit = 0;
+  /** How many attempts in a row found nothing that answers. */
+  #silent = 0;
+  /** Until then, a computer whose connection was lost may be restarting. */
+  #restartLimit = 0;
   #started = false;
   #closed = false;
   #unacked: number[] = [];
@@ -579,7 +587,10 @@ export class ServerConnection {
     this.#failures = 0;
     clearTimeout(this.#wait);
     this.#wait = undefined;
-    if (kind === "person") this.#wake();
+    if (kind === "person") {
+      this.#silent = 0;
+      this.#wake();
+    }
     this.#connect(kind);
   }
 
@@ -601,9 +612,11 @@ export class ServerConnection {
     }
     if (attempt)
       return this.#checkOpen(attempt, fresh, ways?.isLeft ? leftNetworkMs : checkTimeoutMs);
-    if (this.#wait === undefined || waitsForChange.has(this.#state.state)) return;
+    const isOff = this.#state.state === "unavailable" && this.#state.isOffline;
+    if ((this.#wait === undefined && !isOff) || waitsForChange.has(this.#state.state)) return;
     const pause = this.#triedAt + checkGapMs - Date.now();
-    if (pause > 0) return this.#shortenWait(pause);
+    if (pause > 0)
+      return this.#wait === undefined ? this.#schedule(pause) : this.#shortenWait(pause);
     clearTimeout(this.#wait);
     this.#wait = undefined;
     this.#connect();
@@ -996,7 +1009,8 @@ export class ServerConnection {
         failed: (failure) => {
           if (this.#attempt !== attempt) return;
           this.#attempt = undefined;
-          this.#failed(attempt, connectFailureState(failure, this.#socket, this.#connectedBefore));
+          const state = connectFailureState(failure, this.#socket, this.#connectedBefore);
+          this.#failed(attempt, this.#judge(state, failure.isSilent === true));
         },
         data: (bytes) => {
           attempt.received++;
@@ -1079,6 +1093,8 @@ export class ServerConnection {
       );
       return;
     }
+    this.#silent = 0;
+    this.#restartLimit = Date.now() + restartLimitMs;
     this.#wake();
     if (end.kind === "bye" && end.bye.reason === byeReason.stopping) {
       this.#failures = 0;
@@ -1087,6 +1103,13 @@ export class ServerConnection {
     } else this.#publish(this.pageState);
     if (attempt.isDead) return this.#schedule(0);
     this.#scheduleBackoff();
+  }
+
+  #judge(state: StateBody, isSilent: boolean): StateBody {
+    this.#silent = isSilent ? this.#silent + 1 : 0;
+    if (state.state !== "unavailable" || this.#silent < silentAttempts) return state;
+    if (this.#starting || Date.now() < this.#restartLimit) return state;
+    return { ...state, connectedBefore: false, isOffline: true };
   }
 
   #awaitStart(): void {
@@ -1114,6 +1137,9 @@ export class ServerConnection {
         break;
       case "not-installed":
         this.#schedule(notInstalledRecheckMs);
+        break;
+      case "unavailable":
+        if (!next.isOffline) this.#scheduleBackoff();
         break;
       default:
         this.#scheduleBackoff();

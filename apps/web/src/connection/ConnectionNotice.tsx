@@ -222,13 +222,17 @@ function ConnectionDetails({
           )}
         </>
       );
-    case "unavailable":
+    case "unavailable": {
+      const reason = reasonOf(state);
       return (
         <>
-          <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{state.message}</p>
+          {reason && (
+            <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{reason}</p>
+          )}
           {actions && !installFailed && <Retry id={state.machine} />}
         </>
       );
+    }
     case "incompatible":
       return (
         <>

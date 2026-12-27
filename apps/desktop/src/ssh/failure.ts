@@ -11,6 +11,8 @@ export interface Classified {
   classification: string;
   outcome: FailureOutcome;
   unreachable: boolean;
+  /** Nothing at all answered, as when the computer is off. */
+  isSilent?: boolean;
 }
 
 interface Row {
@@ -43,6 +45,12 @@ function takesOnlyKeys(stderr: string): boolean {
 const unreachable = (phrase: string) => () => ({
   outcome: { state: "unavailable" as const, message: phrase },
   unreachable: true,
+});
+
+/** A computer that is on refuses at least, and one that takes the connection is only slow. */
+const silent = (phrase: string) => (_host: string, stderr: string) => ({
+  ...unreachable(phrase)(),
+  isSilent: !/banner exchange|Connection refused/.test(stderr),
 });
 
 const failureRows: readonly Row[] = [
@@ -90,6 +98,8 @@ const failureRows: readonly Row[] = [
     classify: (host) => ({
       outcome: { state: "unavailable", message: `Cannot find ${host}` },
       unreachable: true,
+      // A computer itself answers for its name under `local`.
+      isSilent: /\.local$/i.test(host),
     }),
   },
   {
@@ -100,12 +110,12 @@ const failureRows: readonly Row[] = [
   {
     classification: "connection-timed-out",
     pattern: /Connection timed out/,
-    classify: unreachable("Connection timed out"),
+    classify: silent("Connection timed out"),
   },
   {
     classification: "no-route",
     pattern: /No route to host/,
-    classify: unreachable("No route to host"),
+    classify: silent("No route to host"),
   },
   {
     classification: "network-unreachable",
@@ -115,7 +125,7 @@ const failureRows: readonly Row[] = [
   {
     classification: "operation-timed-out",
     pattern: /Operation timed out/,
-    classify: unreachable("Operation timed out"),
+    classify: silent("Operation timed out"),
   },
 ];
 

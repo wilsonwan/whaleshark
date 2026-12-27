@@ -263,7 +263,7 @@ class SshlibClientTest {
                 ConnectException("Connection refused") to UnreachableKind.Refused,
                 ConnectException("Connection timed out") to UnreachableKind.TimeOut,
                 SocketTimeoutException("connect timed out") to UnreachableKind.TimeOut,
-                NoRouteToHostException("No route to host") to UnreachableKind.Unreachable,
+                NoRouteToHostException("No route to host") to UnreachableKind.NoRoute,
                 SocketException("Network is unreachable") to UnreachableKind.Unreachable,
             )
         for ((failure, kind) in cases) assertEquals(failure.message, kind, unreachableKind(failure))

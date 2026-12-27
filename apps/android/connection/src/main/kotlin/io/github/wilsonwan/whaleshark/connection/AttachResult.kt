@@ -55,6 +55,7 @@ sealed interface AttachResult {
                 when (kind) {
                     UnreachableKind.Dns -> "${address.host} could not be found."
                     UnreachableKind.Refused -> "$address refused the connection."
+                    UnreachableKind.NoRoute,
                     UnreachableKind.Unreachable -> "$address cannot be reached."
                     UnreachableKind.TimeOut -> "$address did not answer in time."
                 }

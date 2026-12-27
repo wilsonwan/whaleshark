@@ -39,7 +39,7 @@ internal fun MachineState.status(): Status =
                 Status(
                     refusal.short,
                     when {
-                        refusal == ConnectionRefusal.OFF -> textMuted
+                        refusal.isQuiet -> textMuted
                         refusal.failed -> statusError
                         else -> statusApprBadgeFg
                     },
