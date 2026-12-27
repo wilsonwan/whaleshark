@@ -226,14 +226,16 @@ export class Forwards {
         this.#live(record, bind)
       );
     };
-    if (current())
-      return {
-        browser: client.browser,
-        preview: client.browserPreview,
-        url: parsed ?? new URL("http://127.0.0.1:" + actual),
-        current,
-        signal: target.signal,
-      };
+    if (!current()) return;
+    const url = parsed ?? new URL("http://localhost:" + actual);
+    if (!local) url.hostname = "127.0.0.1";
+    return {
+      browser: client.browser,
+      preview: client.browserPreview,
+      url,
+      current,
+      signal: target.signal,
+    };
   }
 
   async request(input: unknown) {

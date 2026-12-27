@@ -41,17 +41,17 @@ test.each([
 ])("rejects %j before loading", (value) => expect(address(value, true)).toBeUndefined());
 
 test.each([
-  ["localhost:4567", "http://127.0.0.1:4567/"],
+  ["localhost:4567", "http://localhost:4567/"],
   ["127.0.0.1:4567", "http://127.0.0.1:4567/"],
-  ["LocalHost:4567/a?b#c", "http://127.0.0.1:4567/a?b#c"],
-  ["localhost", "http://127.0.0.1/"],
+  ["LocalHost:4567/a?b#c", "http://localhost:4567/a?b#c"],
+  ["localhost", "http://localhost/"],
 ])("opens %j as it is typed", (typed, href) => {
   expect(address(typed, true)?.href).toBe(href);
   expect(address(typed)).toBeUndefined();
 });
 test("only typed input accepts shorthand and both forms have a code point limit", () => {
-  expect(address("HTTP://LOCALHOST:00080/a?b#c", true)?.href).toBe("http://127.0.0.1/a?b#c");
-  expect(address("https://localhost", true)?.href).toBe("https://127.0.0.1/");
+  expect(address("HTTP://LOCALHOST:00080/a?b#c", true)?.href).toBe("http://localhost/a?b#c");
+  expect(address("https://localhost", true)?.href).toBe("https://localhost/");
   expect(address("http://localhost")).toBeUndefined();
   expect(bounded("🌱".repeat(2048))).toBe(true);
   expect(bounded("🌱".repeat(2049))).toBe(false);
