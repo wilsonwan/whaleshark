@@ -218,6 +218,7 @@ internal class ComposerDictation(private val machine: MachineSessions) {
         if (waiting === owner) endWait()
         current(owner)?.let {
             it.send = null
+            it.preview = null
             it.recording.cancel()
         }
     }
@@ -642,10 +643,15 @@ internal class ComposerDictation(private val machine: MachineSessions) {
 
         private fun ended(message: String?, code: String?, end: DictationEvent.Ended?) {
             active = null
+            val pending = preview
             preview = null
             finishDeferred()
             end?.cleanUp?.failure?.let { owner.cleanUpFailure = it.dictationMessage() }
             val problem = problem(message, code, end)
+            if (problem != null && pending != null && valid()) {
+                val words = (pending.committed + pending.tentative).trim()
+                if (words.isNotEmpty()) apply(insertion.insert(words))
+            }
             val send = send
             when {
                 problem != null -> owner.failure = if (send == null) problem else unsent(problem)
