@@ -122,7 +122,7 @@ Press **Done** when you like, and start a session as in
 
 - **Agents:** each is ready, or has a button to install it or to sign in. **More agents** shows those
   that are not installed. After setup, you can [add an ACP agent](agents.md#add-an-acp-agent)
-  from the side menu.
+  from the side menu. If the list fails to load, press **Try again**.
 - **Permissions** is there for the first computer on the phone. It says how much agents may do there
   without asking. **Full access** means that they never ask, which is quickest, and right for a folder
   that you can restore with Git. Press it and choose **Ask for everything** when there is no copy of
