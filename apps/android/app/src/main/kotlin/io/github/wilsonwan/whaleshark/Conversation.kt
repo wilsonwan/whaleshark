@@ -277,7 +277,10 @@ internal fun Conversation(
                 SessionPlace(store.session, row.item.id, row.item.seq, above)
             }
         }
-            .collect { machine.reading = it }
+            .collect {
+                machine.reading = it
+                store.readingHistory = it != null
+            }
     }
     DisposableEffect(pulls, roomBelow, replies.value) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
@@ -323,6 +326,7 @@ internal fun Conversation(
     val canFetch =
         connected &&
             state.older &&
+            !state.restoringHistory &&
             rows.firstOrNull()?.part != RowPart.EARLIER &&
             (state.current || state.detached) &&
             state.cursor?.epoch == epoch
