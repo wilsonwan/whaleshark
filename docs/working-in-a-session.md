@@ -17,6 +17,7 @@ Choose a conversation to open it in its original folder. Whaleshark adds the fol
 If the conversation is still open in a terminal, close it there first so both windows do not write
 to it.
 
+When the conversation opens, you can type straight into the message box.
 For a long conversation, a line tells you where earlier messages were left out. Your next message
 continues the original conversation. To open it again, look in **Sessions**.
 

@@ -1153,6 +1153,48 @@ describe("choosing a worktree", () => {
   });
 });
 
+test.each(["listed", "dismissed", "removed"])(
+  "a command line conversation waits for its session: %s",
+  async (outcome) => {
+    const { user, source } = start();
+    vi.spyOn(source, "listCli").mockResolvedValue(
+      ok({
+        missing: false,
+        conversations: [
+          {
+            id: "c",
+            agent: "codex",
+            name: "Codex",
+            folder: "/code/coast",
+            title: "Coast",
+            active: false,
+            updated: 0,
+          },
+        ],
+      }),
+    );
+    vi.spyOn(source, "continueCli").mockResolvedValue(ok("late"));
+    await user.click(await screen.findByText("Continue from the command line"));
+    await user.click(await screen.findByText("Coast"));
+    act(() => source.put({ projects: [project("coast")] }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    if (outcome === "removed") {
+      act(() => source.remove({ sessions: ["late"] }));
+      expect(await screen.findByText("This session is gone.")).toBeTruthy();
+      expect(currentView(getHistory()).kind).toBe("new");
+      return;
+    }
+    if (outcome === "dismissed") await user.keyboard("{Escape}");
+    act(() => source.put({ sessions: [session("late", { project: "coast" })] }));
+    if (outcome === "dismissed") {
+      expect(currentView(getHistory()).kind).toBe("new");
+      return;
+    }
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "late" });
+    await waitFor(() => expect(document.activeElement === field()).toBe(true));
+  },
+);
+
 test.each([true, false])(
   "find a command line conversation and confirm before sharing it, existing folder: %s",
   async (existing) => {
@@ -1176,7 +1218,7 @@ test.each([true, false])(
       }),
     );
     const take = vi.spyOn(source, "continueCli").mockImplementation(async () => {
-      source.put({ sessions: [session("taken")] });
+      if (existing) source.put({ sessions: [session("taken")] });
       return ok("taken");
     });
     await user.click(await screen.findByText("Continue from the command line"));
@@ -1210,9 +1252,14 @@ test.each([true, false])(
     expect(trust).toHaveBeenCalledWith("p1", "trusted");
     expect(take).toHaveBeenCalledTimes(2);
     expect(take).toHaveBeenCalledWith("c1", true);
+    if (!existing) {
+      act(() => source.put({ projects: [project("p1")] }));
+      act(() => source.put({ sessions: [session("taken")] }));
+    }
     await waitFor(() =>
       expect(currentView(getHistory())).toMatchObject({ kind: "session", id: "taken" }),
     );
+    await waitFor(() => expect(document.activeElement === field()).toBe(true));
   },
 );
 

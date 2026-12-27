@@ -1,9 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorCode, type Result } from "@whaleshark/protocol";
-import { closeCli, focusAfterClose, getOverlays, useOverlays, type Overlays } from "../shell";
+import { composerOf, focusComposer } from "../composer";
+import {
+  closeCli,
+  closeOverlaysTo,
+  focusAfterClose,
+  getOverlays,
+  useOverlays,
+  type Overlays,
+} from "../shell";
 import { TrustStep } from "./TrustStep";
 import { shownPath } from "./git-folder-search";
-import { sinceText, showSession, SourceProvider } from "../sessions";
+import { sinceText, showSession, SourceProvider, whenListed } from "../sessions";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Checkbox } from "../ui/Checkbox";
@@ -27,6 +35,7 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
   const [confirm, setConfirm] = useState<Row>();
   const [trust, setTrust] = useState<{ project: string; row: Row }>();
   const [busy, setBusy] = useState(false);
+  const stopWaiting = useRef<() => void>(undefined);
   useEffect(() => {
     let stopped = false;
     void source.listCli().then((result) => {
@@ -36,6 +45,7 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
     });
     return () => {
       stopped = true;
+      stopWaiting.current?.();
     };
   }, [source]);
   async function take(row: Row) {
@@ -49,8 +59,20 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
     const result = await source.continueCli(row.id, confirm === row);
     if (getOverlays().cli !== target) return;
     if (result.ok) {
-      closeCli();
-      showSession(source, result.value);
+      stopWaiting.current = whenListed(
+        source,
+        result.value,
+        ({ id }) => {
+          if (getOverlays().cli !== target) return;
+          showSession(source, id, () => focusComposer(id));
+          closeOverlaysTo(() => composerOf(id));
+        },
+        () => {
+          setBusy(false);
+          setConfirm(undefined);
+          setError("This session is gone.");
+        },
+      );
     } else {
       if (result.failure.code === errorCode.trustRequired) {
         const existing = source
