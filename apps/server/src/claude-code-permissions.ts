@@ -309,7 +309,7 @@ function editSubject(
   };
 }
 
-function diffLines(kind: DiffLine["kind"], value: string): DiffLine[] {
+export function diffLines(kind: DiffLine["kind"], value: string): DiffLine[] {
   if (value === "") return [];
   const lines = value.split("\n");
   if (value.endsWith("\n")) lines.pop();
