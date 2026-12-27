@@ -490,6 +490,7 @@ describe("viewing and searching", () => {
     await act(async () =>
       source.write("s1", agentItem(1, "![A](a.png) ![B](b.png) ![C](c.png) ![D](d.png)")),
     );
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
     await shortcut("e");
     await click(item(/^map/));
     expect(read).toHaveBeenCalledTimes(3);
