@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -206,6 +207,7 @@ internal constructor(
 
     private fun wake(wait: Wait, interrupt: Set<String>, stopOtherWork: Boolean): Outcome {
         if (!running.value.waiting || wait.wake.value != null) return busy()
+        running.update { it.copy(waitingProblem = null) }
         wait.wake.value =
             idle
                 .read(wait.stage.target, waiting = true, interrupt = interrupt)
@@ -666,8 +668,7 @@ internal constructor(
                             idle.read(target, waiting = false, interrupt = interrupt)
                                 ?: throw Stop(idleFailure(target))
                         val subscription = fresh(stamp)
-                        if (!now && !machine.serverIdle(confirmingAgents = interrupt.isNotEmpty()))
-                            throw Stop(idleFailure(target))
+                        if (!now) machine.updateBlocker(interrupt.isNotEmpty())?.let { refuse(it) }
                         val check = guard {
                             checkTarget(target)
                             if (!idle.current(stamp, subscription)) throw Stop(idleFailure(target))
@@ -785,13 +786,12 @@ internal constructor(
             verify: () -> Unit,
         ): Boolean {
             val subscription = stamp?.let { fresh(it) }
-            if (
-                action == Action.UPDATE &&
-                    stamp != null &&
-                    !stamp.stopOtherWork &&
-                    !machine.serverIdle(confirmingAgents = stamp.interrupt.isNotEmpty())
-            )
-                return false
+            if (action == Action.UPDATE && stamp != null && !stamp.stopOtherWork) {
+                machine.updateBlocker(stamp.interrupt.isNotEmpty())?.let {
+                    if (stamp.foreground != null) throw Stop(Outcome.Failure(it), restart = true)
+                    return false
+                }
+            }
             install(
                     stage,
                     ifStopped,
@@ -831,11 +831,12 @@ internal constructor(
             val shown = checkNotNull(offer)
             while (true) {
                 val start = idle.await(stage.target, waiting.wake) ?: refuse(LOST)
-                synchronized(lock) {
-                    if (wait !== waiting) refuse(CHANGED)
-                    running.update { it.copy(waiting = false) }
-                    waiting.wake.value = null
-                }
+                val requested =
+                    synchronized(lock) {
+                        if (wait !== waiting) refuse(CHANGED)
+                        running.update { it.copy(waiting = false, waitingProblem = null) }
+                        waiting.wake.getAndUpdate { null } === start
+                    }
                 try {
                     val installed =
                         open(false, stage.target) {
@@ -861,6 +862,7 @@ internal constructor(
                         )
                     }
                     if (!stop.restart || changed) throw stop
+                    if (requested) running.update { it.copy(waitingProblem = stop.failure.message) }
                 }
                 running.update { it.copy(step = null, waiting = true) }
             }

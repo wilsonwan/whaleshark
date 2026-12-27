@@ -175,7 +175,17 @@ internal fun UpdateDetails(machine: Machine) {
         KeepAwake()
         Text("Keep the app open.", style = MaterialTheme.typography.bodyMedium)
     }
-    if (stage is UpdateStage.Waiting) key(stage.updateId) { WaitingUpdate(machine, stage.updateId) }
+    if (stage is UpdateStage.Waiting)
+        key(stage.updateId) {
+            stage.problem?.let {
+                Text(
+                    it,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            WaitingUpdate(machine, stage.updateId)
+        }
 }
 
 @Composable

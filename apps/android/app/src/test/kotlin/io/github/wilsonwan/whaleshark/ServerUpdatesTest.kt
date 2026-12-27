@@ -204,6 +204,12 @@ class ServerUpdatesTest : ShellFixture() {
         text("Waits for 1 agent to finish").assertExists()
         assertEquals("Waits for 2 agents to finish", waitingWords(working("a", "b")))
         connectionPicture("wait")
+        val problem = "Other work was running when you tried to update. Try again once it finishes."
+        updates.stage.value = UpdateStage.Waiting(true, false, problem = problem)
+        text(problem).assertIsDisplayed()
+        text("Waits for 1 agent to finish").assertIsDisplayed()
+        tag("server-cancel-m").assertIsDisplayed()
+        connectionPicture("refused")
         tap("server-now-m")
         tag("server-update-question")
             .assertTextEquals("This stops the work in “Paint the shed” on office.")

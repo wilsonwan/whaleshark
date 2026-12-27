@@ -98,8 +98,9 @@ You can also press **Update** next to the computer there, or on a page that need
 newer server. **Update all**, above the computers, does every one at once.
 
 - If something of your own runs there, such as a command in a terminal, a dictation or a download, the
-  update waits until that is done, and then for a minute without one. **Update now** does not wait, and
-  says first what it would stop. **Cancel** drops it.
+  update waits until that is done, and then for a minute without one. **Update now** asks before it
+  stops work. If you confirm only the sessions it names, other work can still hold up the update.
+  The phone tells you when this happens. Try again once that work finishes. **Cancel** drops the update.
 - For an agent that is in the middle of a command, it waits a minute at most.
 - A server from before this was possible still waits until its agents are done.
 - You can close the app. The computer finishes the update alone. Only where it says **Keep the app
