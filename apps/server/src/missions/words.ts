@@ -20,6 +20,7 @@ const newsWords: Record<NewsKind, string> = {
   stopped: "was stopped",
   waits: "waits",
   told: "sent a word",
+  reopened: "reopened the project",
   merged: "has a merged pull request",
   closed: "has a closed pull request",
   "checks-failed": "has a pull request with failed checks",

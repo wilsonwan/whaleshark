@@ -61,6 +61,7 @@ export const newsKinds = [
   "stopped",
   "waits",
   "told",
+  "reopened",
   "merged",
   "closed",
   "checks-failed",
@@ -350,6 +351,10 @@ export class MissionStore {
         `DELETE FROM mission_news WHERE mission=? AND session=? AND kind IN (${standKinds.map(() => "?").join(",")})`,
       )
       .run(mission, session, ...standKinds);
+  }
+
+  cancelReopening(mission: string): void {
+    this.#db.prepare("DELETE FROM mission_news WHERE mission=? AND kind='reopened'").run(mission);
   }
 
   deliverNews(session: string, last: number, at: number): void {

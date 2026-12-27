@@ -410,6 +410,7 @@ export interface SessionsOptions {
   beforePullChange?: (session: string) => (() => void) | undefined;
   brief?: (id: string, isNew: boolean) => string | undefined;
   forgetBrief?: (id: string) => void;
+  cancelReopening?: (id: string) => void;
   finishNews?: (id: string, done: boolean) => void;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
@@ -2640,6 +2641,7 @@ export class Sessions implements ToolSessions {
       for (const id of ids) {
         const live = this.#find(id);
         const turn = live?.turn;
+        if (turn || live?.hold) this.#options.cancelReopening?.(id);
         this.#cutOff.clearInstead(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
