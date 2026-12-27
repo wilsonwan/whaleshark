@@ -318,6 +318,111 @@ test.each(["original", "restored"])(
   },
 );
 
+test("switching lines leaves a restored draft unfinished until added or cancelled", () => {
+  const first = new SessionComments("later");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("One");
+  const second = new SessionComments("later");
+  second.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  second.write("Two");
+
+  const reopened = new SessionComments("later");
+  expect(reopened.waiting()).toEqual([]);
+  expect(reopened.draft()).toMatchObject({ line: 2, text: "Two" });
+  reopened.close();
+  expect(reopened.draft()).toMatchObject({ line: 1, text: "One" });
+  second.close();
+  expect(second.draft()).toEqual(first.draft());
+});
+
+test("cancelling without typing leaves another tab's live edit alone", () => {
+  const first = twoComments("live");
+  first.edit(first.waiting()[0]!);
+  first.write("Started");
+  const second = new SessionComments("live");
+  expect(second.draft()?.text).toBe("Started");
+  second.open("a", { side: "new", line: 3, code: "c", at: "0:0:2" });
+  first.write("Still editing");
+  second.edit(second.waiting()[0]!);
+  expect.soft(second.draft()?.text).toBe("Note 1");
+  second.close();
+  expect(new SessionComments("live").draft()?.text).toBe("Still editing");
+});
+
+test("saving an untouched recovered edit keeps another tab's saved correction", () => {
+  const first = twoComments("correction");
+  first.edit(first.waiting()[0]!);
+  first.write("Started");
+  const second = new SessionComments("correction");
+  expect(second.draft()?.text).toBe("Started");
+  first.write("Correction");
+  first.save();
+  second.save();
+  expect(second.draft()).toBeNull();
+  expect(second.waiting()[0]?.text).toBe("Correction");
+  expect(new SessionComments("correction").waiting()[0]?.text).toBe("Correction");
+});
+
+test("saving an edit reuses its draft slot after another draft is cancelled", () => {
+  const first = twoComments("slots");
+  const second = new SessionComments("slots");
+  first.open("a", { side: "new", line: 3, code: "c", at: "0:0:2" });
+  first.write("Other");
+  second.edit(second.waiting()[0]!);
+  second.write("Earlier");
+  expect(localStorage.getItem("whaleshark.comments.draft.slots")).toContain("Other");
+  expect(new SessionComments("slots").draft()).toEqual(second.draft());
+  first.close();
+  first.edit(first.waiting()[0]!);
+  first.write("Correction");
+  first.save();
+
+  const reopened = new SessionComments("slots");
+  expect(reopened.waiting()[0]?.text).toBe("Correction");
+  expect(reopened.draft()).toBeNull();
+});
+
+test("unfinished comments from two tabs reopen on their own lines before either is added", () => {
+  const first = new SessionComments("unfinished");
+  const second = new SessionComments("unfinished");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("One");
+  second.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  second.write("Two");
+
+  const reopened = new SessionComments("unfinished");
+  expect(reopened.waiting()).toEqual([]);
+  const one = reopened.draft();
+  reopened.save();
+  const two = reopened.draft();
+  expect([one, two]).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ line: 1, text: "One" }),
+      expect.objectContaining({ line: 2, text: "Two" }),
+    ]),
+  );
+  expect(new SessionComments("unfinished").draft()).toEqual(two);
+  reopened.close();
+  expect(new SessionComments("unfinished").draft()).toBeNull();
+});
+
+test("cancelling a detached draft shows the other tab's unfinished text", async () => {
+  const { user, show } = await startWithEdits();
+  const first = new SessionComments("s1");
+  const second = new SessionComments("s1");
+  first.open("gone", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("One");
+  second.open("gone", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  second.write("Two");
+  resetComments();
+  const { panel } = await show();
+  const field = () => within(panel).getByRole<HTMLTextAreaElement>("textbox", { name: "Comment" });
+  expect(field().value).toBe("Two");
+  await user.type(field(), " more");
+  await user.click(within(panel).getByRole("button", { name: "Cancel" }));
+  expect(field().value).toBe("One");
+});
+
 test("two tabs can add drafts on different lines", () => {
   const first = new SessionComments("lines");
   const second = new SessionComments("lines");

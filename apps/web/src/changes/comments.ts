@@ -137,13 +137,18 @@ function masked(comment: OpenComment) {
   return { ...comment, code: hideKeys(comment.code), text: hideKeys(comment.text) };
 }
 
+interface DraftSnapshot {
+  key: string;
+  raw: string;
+}
+
 function readDraft(key: string) {
   try {
     const raw = localStorage.getItem(key);
     const draft: unknown = JSON.parse(raw ?? "null");
-    if (!isComment(draft)) return null;
+    if (!raw || !isComment(draft)) return null;
     if ("isNew" in draft && draft.isNew !== true) return null;
-    return { raw, draft: draft as OpenComment };
+    return { key, raw, draft: draft as OpenComment };
   } catch {
     return null;
   }
@@ -252,11 +257,13 @@ export class SessionComments {
   #saved = true;
   #draftSaved = true;
   #draftKey: string;
-  #storedDraft: string | null;
+  #draftPrefix: string;
+  #recovery = new Map<number, DraftSnapshot>();
+  #storedDraft: DraftSnapshot | null = null;
   #baseline: readonly LineComment[];
   #waiting: readonly LineComment[];
   #inline: OpenComment | null = null;
-  #open: OpenComment | null;
+  #open: OpenComment | null = null;
   #removed: LineComment | null = null;
   #removedIndex = 0;
   #sections = new Map<string, Sections>();
@@ -271,11 +278,40 @@ export class SessionComments {
     this.#restoreKey(rows);
     this.#baseline = this.#waiting;
     this.#draftKey = `${storageKey}.draft.${session}`;
-    const restored = readDraft(this.#draftKey);
-    const draft = restored?.draft;
-    this.#open =
-      draft && (draft.isNew || this.#waiting.some((row) => row.id === draft.id)) ? draft : null;
-    this.#storedDraft = restored?.raw ?? null;
+    this.#draftPrefix = `${storageKey}.drafts.${JSON.stringify(session)}.`;
+    try {
+      const keys = Object.keys(localStorage).filter((key) => key.startsWith(this.#draftPrefix));
+      for (const key of [...keys, this.#draftKey]) {
+        const restored = readDraft(key);
+        if (restored) this.#recovery.set(restored.draft.id, restored);
+      }
+    } catch {
+      return;
+    }
+    this.#nextDraft();
+  }
+
+  #recover(id: number) {
+    const snapshot = this.#recovery.get(id);
+    if (!snapshot) return null;
+    const restored = readDraft(snapshot.key);
+    if (
+      restored?.raw === snapshot.raw &&
+      (restored.draft.isNew || this.#waiting.some((row) => row.id === id))
+    )
+      return restored;
+    this.#recovery.delete(id);
+    return null;
+  }
+
+  #nextDraft() {
+    for (const id of this.#recovery.keys()) {
+      const restored = this.#recover(id);
+      if (!restored) continue;
+      this.#open = restored.draft;
+      this.#storedDraft = restored;
+      return;
+    }
   }
 
   subscribe = (listener: () => void) => {
@@ -331,15 +367,24 @@ export class SessionComments {
     return file;
   }
 
+  #switchEditor() {
+    if (this.#open && this.#draftSaved && this.#recovery.has(this.#open.id)) {
+      this.#open = null;
+      this.#storedDraft = null;
+    } else this.#keepWritten();
+  }
+
   open(path: string, place: LinePlace) {
-    this.#keepWritten();
+    this.#switchEditor();
     this.#open = { ...place, path, text: "", id: newCommentId(), isNew: true };
     this.#announce();
   }
 
   edit(comment: LineComment) {
-    this.#keepWritten();
-    this.#open = { ...comment };
+    this.#switchEditor();
+    const draft = this.#recover(comment.id);
+    this.#open = draft?.draft ?? { ...comment };
+    this.#storedDraft = draft;
     this.#announce();
   }
 
@@ -355,11 +400,17 @@ export class SessionComments {
     try {
       if (this.#open) {
         const raw = JSON.stringify(masked(this.#open));
-        localStorage.setItem(this.#draftKey, raw);
-        this.#storedDraft = raw;
+        const id = this.#open.id;
+        const primary = readDraft(this.#draftKey);
+        const extra = this.#draftPrefix + id;
+        const useExtra = primary ? primary.draft.id !== id : localStorage.getItem(extra) !== null;
+        const key = useExtra ? extra : this.#draftKey;
+        localStorage.setItem(key, raw);
+        this.#storedDraft = { key, raw };
+        if (this.#recovery.has(id)) this.#recovery.set(id, this.#storedDraft);
       } else if (this.#storedDraft !== null) {
-        if (localStorage.getItem(this.#draftKey) === this.#storedDraft)
-          localStorage.removeItem(this.#draftKey);
+        const { key, raw } = this.#storedDraft;
+        if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
         this.#storedDraft = null;
       }
       this.#draftSaved = true;
@@ -369,23 +420,28 @@ export class SessionComments {
   }
 
   #clearDraft() {
+    if (this.#open) this.#recovery.delete(this.#open.id);
     this.#open = null;
     this.#storeDraft();
   }
 
   close() {
     this.#clearDraft();
+    this.#nextDraft();
     this.#announce();
   }
 
   /** Lets the written comment wait. An emptied one is removed. */
   save() {
     this.#keepWritten();
+    this.#nextDraft();
     this.#announce();
   }
 
   remove(comment: LineComment) {
-    if (this.#open?.id === comment.id) {
+    this.#recovery.delete(comment.id);
+    const editing = this.#open?.id === comment.id;
+    if (editing) {
       this.#open = null;
       this.#storedDraft = null;
       this.#draftSaved = true;
@@ -393,6 +449,7 @@ export class SessionComments {
     this.#removedIndex = this.#waiting.indexOf(comment);
     this.#waiting = this.#waiting.filter((other) => other.id !== comment.id);
     this.#removed = comment;
+    if (editing) this.#nextDraft();
     this.persist();
   }
 
@@ -444,6 +501,7 @@ export class SessionComments {
   sent(comments: readonly LineComment[]) {
     const edit = this.#open;
     if (edit && this.#waiting.some((row) => row.id === edit.id && comments.includes(row))) {
+      this.#storedDraft = null;
       this.#open = { ...edit, id: newCommentId(), isNew: true };
       this.#storeDraft();
     }
@@ -456,6 +514,12 @@ export class SessionComments {
   #keepWritten() {
     const written = this.#open;
     if (!written) return;
+    if (this.#draftSaved && this.#recovery.has(written.id) && !this.#recover(written.id)) {
+      this.#open = null;
+      this.#storedDraft = null;
+      this.ready();
+      return;
+    }
     this.#clearDraft();
     const text = written.text.trim();
     const { isNew, ...comment } = written;
@@ -475,11 +539,13 @@ export class SessionComments {
     this.persist();
   }
 
-  #discardRemovedEdit(saved: readonly LineComment[]) {
-    const id = readDraft(this.#draftKey)?.draft.id;
-    if (!this.#baseline.some((row) => row.id === id) || saved.some((row) => row.id === id)) return;
+  #discardRemovedEdits(saved: readonly LineComment[]) {
+    const primary = readDraft(this.#draftKey);
     try {
-      localStorage.removeItem(this.#draftKey);
+      for (const { id } of this.#baseline) {
+        if (saved.some((row) => row.id === id)) continue;
+        localStorage.removeItem(primary?.draft.id === id ? this.#draftKey : this.#draftPrefix + id);
+      }
     } catch {
       this.#draftSaved = false;
     }
@@ -492,7 +558,7 @@ export class SessionComments {
     const saved = store(all, this.#session, this.#baseline, this.#waiting, this.#pending);
     this.#saved = saved !== null;
     if (saved) {
-      this.#discardRemovedEdit(saved);
+      this.#discardRemovedEdits(saved);
       this.#baseline = saved;
       this.#waiting = saved;
     }
