@@ -36,7 +36,7 @@ import { recoverAnswers, separateApproval, waitingTogether } from "../requests";
 import {
   arrivedAt,
   clearOpeningRead,
-  markVisible,
+  watchVisible,
   connectionId,
   openSessionAt,
   useConnection,
@@ -543,13 +543,11 @@ export function Timeline({
       return;
     }
     if (!atLatest || !scrollRoot || !feed) return;
-    const see = () => {
-      if (feed.isCurrent(view.timeline) && distanceFromEnd(scrollRoot) < 1)
-        markVisible(source, session.id);
-    };
-    see();
-    window.addEventListener("focus", see);
-    return () => window.removeEventListener("focus", see);
+    return watchVisible(
+      source,
+      session.id,
+      () => feed.isCurrent(view.timeline) && distanceFromEnd(scrollRoot) < 1,
+    );
   }, [source, session.id, session.unread, atLatest, scrollRoot, feed, view.timeline]);
 
   useEffect(() => {
