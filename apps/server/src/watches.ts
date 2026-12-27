@@ -305,7 +305,7 @@ export class Watches {
       missing: false,
       retries: 0,
     };
-    w.since = clock.now();
+    if (w.cursor) w.since = clock.now();
     w.approval = approval;
     w.wakes = 0;
     this.#forget(id);
@@ -372,13 +372,18 @@ export class Watches {
         );
       const login = account.login;
       if (forge.cache.login !== login) return;
+      if (!baseline.account) saveWatch(db, id, { ...baseline, account: login });
       unsubscribe = forge.cache.onInvalidate((repo, reason) => {
         if (!repo) controller.abort(reason ?? conflict());
       });
+      const cursor =
+        baseline.account && baseline.account !== login
+          ? null
+          : (baseline.cursor ?? { at: Math.floor(baseline.since / 1000) * 1000, ids: [] });
       const read = await forge.watchState(
         link.repository,
         link.pullRequest.number,
-        baseline.account && baseline.account !== login ? null : baseline.cursor,
+        cursor,
         request,
       );
       if (signal.aborted || forge.cache.login !== login) return;
@@ -387,8 +392,8 @@ export class Watches {
         const pending = new Set(w.events.filter((e) => e.kind === "failure").map((e) => e.id));
         w.failed = w.failed.filter((id) => !pending.has(id));
         w.events = [];
-        w.cursor = null;
       }
+      w.cursor = cursor;
       w.account = login;
       const added = observe(w, read, !outstanding(old));
       if (added === "overflow") {

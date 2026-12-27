@@ -104,7 +104,9 @@ test("a failure is kept once per id and head including dropped events, and overf
   for (let i = 0; i < 59; i++) expect(observe(w, first, true)).toBe(0);
   w.events = [];
   for (let i = 1; i < 1000; i++)
-    expect(observe(w, read(sha, [{ ...failed, id: String(i) }]), true)).toBe(1);
+    expect(
+      observe(w, { ...read(sha, [{ ...failed, id: String(i) }]), incompleteChecks: true }, true),
+    ).toBe(1);
   expect(w.events).toHaveLength(50);
   expect(w.dropped).toBe(949);
   expect(observe(w, first, true)).toBe(0);
