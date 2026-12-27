@@ -5,6 +5,7 @@ import {
   type DeviceList,
   type DeviceSetup,
   type DeviceUse,
+  type EmulatorSettings,
 } from "@whaleshark/protocol";
 import { Plus, SlidersHorizontal, Smartphone, Tablet } from "lucide-react";
 import { TitleText, type Session } from "../sessions";
@@ -12,6 +13,7 @@ import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Row } from "../ui/Row";
+import { chooseDevice, wholeList } from "./chosen";
 import { EmulatorDialog } from "./EmulatorDialog";
 import { EmulatorButtons, TestingOnIt, useEmulator } from "./EmulatorRow";
 import { EmulatorLimit, EmulatorsProblem } from "./Emulators";
@@ -267,17 +269,34 @@ export function DeviceRows({
   const userOf = useDeviceUser(session);
   const [form, setForm] = useState<{
     number: number;
+    saved?: boolean;
     isOpen: boolean;
     device: Device | undefined;
   }>();
-  const edit = (device?: Device) =>
+  const edit = (device?: Device) => {
+    if (device) chooseDevice(session, wholeList);
     setForm((last) => ({ number: (last?.number ?? 0) + 1, isOpen: true, device }));
+  };
   const identity = form?.device && emulatorId(form.device);
-  const edited = list.devices.find((device) => emulatorId(device) === identity);
+  const findEdited = (rows: DeviceList) =>
+    rows.devices.find((device) => emulatorId(device) === identity);
+  const edited = findEdited(list);
+  const watchSave = (settings: EmulatorSettings) =>
+    port.watch((next) => {
+      if (!form || !next.ok) return;
+      const device = findEdited(next.value);
+      if (
+        device?.state === "off" &&
+        !device.isStopping &&
+        sameEmulatorSettings(device.settings, settings)
+      )
+        setForm((current) => (current === form ? { ...form, device, saved: true } : current));
+    });
   if (
     form?.isOpen &&
     form.device?.settings &&
-    !sameEmulatorSettings(edited?.settings, form.device.settings)
+    (!sameEmulatorSettings(edited?.settings, form.device.settings) ||
+      (form.saved && (edited?.state !== "off" || edited.isStopping)))
   )
     setForm(undefined);
   const { tools, devices, emulators, setup } = list;
@@ -344,6 +363,8 @@ export function DeviceRows({
           hasMoreVersions={canSetUp && emulators?.hasMoreVersions === true}
           computer={computer}
           device={edited ?? form.device}
+          watchSave={watchSave}
+          saved={!!form.saved}
           user={edited?.use && userOf(edited.use)}
           choose={choose}
           isOpen={form.isOpen}

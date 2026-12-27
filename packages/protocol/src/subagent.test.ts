@@ -23,6 +23,7 @@ const item = {
   description: escaped(1000),
   name: escaped(100),
   depth: 16,
+  child: escaped(200),
   duration: max,
   progress,
   result: escaped(16_000),

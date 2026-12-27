@@ -221,17 +221,23 @@ class ComposerDictationTest {
 
     @Test
     fun losingTheChosenComputerStopsRecordingWithoutSwitchingToTheSession() = runTest {
-        val other = Rig(this)
-        other.fake.features += "dictation-engines"
-        other.open()
-        with(Rig(this)) {
+        for (send in listOf(false, true)) with(Rig(this)) {
+            val other = Rig(scope)
+            other.fake.features += "dictation-engines"
+            other.open()
             open(false)
             machine.dictationMachine = { other.machine }
             press()
             assertTrue(owner.dictating)
+            other.fake.piece("keep")
+            other.preview("these", " words", 1)
+            if (send) finishAndSend()
             other.fake.drop()
             run()
             assertFalse(owner.dictating)
+            assertEquals("keep these words", owner.draft.text)
+            assertTrue(sent.isEmpty())
+            assertEquals(send, owner.failure!!.contains("Nothing was sent."))
             assertEquals(1, mic.releases)
             assertTrue(fake.params("dictation.begin").isEmpty())
         }
@@ -837,6 +843,148 @@ class ComposerDictationTest {
     private fun Rig.sentTexts() = sent.map { it.getValue("text").jsonPrimitive.content }
 
     @Test
+    fun aQueueUpdateDuringSubscriptionKeepsDictationWithTheEdit() = runTest {
+        for (cancel in listOf(false, true)) with(Rig(this)) {
+            fake.features += QUEUE_EDITS
+            open()
+            fake.setQueue("s", listOf(queued()))
+            run()
+            owner.draft = Draft("earlier")
+            owner.edit("one", Draft("next"))
+            val gate = fake.hold("dictation.subscribe")
+            press()
+            fake.setQueue("s", emptyList())
+            run()
+            assertEquals("one", owner.editing)
+            if (cancel) {
+                controller.cancel(owner)
+                assertNull(owner.editing)
+                assertEquals("earlier", owner.draft.text)
+            }
+            gate.complete(Unit)
+            run()
+            if (!cancel) {
+                fake.piece("today")
+                run()
+                finishAndSend(SendAction.SAVE)
+                fake.ended()
+                run()
+                assertTrue(sent.isEmpty())
+                assertTrue(fake.params("sessions.editQueued").isEmpty())
+                assertNull(owner.editing)
+                assertTrue(owner.draft.text.startsWith("next today"))
+                assertTrue(owner.draft.text.endsWith("earlier"))
+            }
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun aMatchingSaveWaitsForDictationBeforeClosingTheEdit() = runTest {
+        for (more in listOf(true, false)) with(Rig(this)) {
+            fake.features += listOf(QUEUE_EDITS, QUEUE_REVISIONS)
+            open()
+            fake.setQueue("s", listOf(queued()))
+            run()
+            owner.edit("one", Draft("next"))
+            owner.input.edit("mine")
+            fake.failNext("sessions.editQueued", "timeout", "Reply lost.")
+            owner.send(machine.connection, owner.draft, "fake", SendAction.SAVE)
+            run()
+            val gate = if (more) fake.hold("dictation.subscribe") else null
+            press()
+            fake.setQueue("s", listOf(queued(text = "mine").changed { put("revision", 1) }))
+            run()
+            assertEquals("one", owner.editing)
+            gate?.complete(Unit)
+            run()
+            if (more) {
+                fake.piece("today")
+                run()
+            }
+            controller.stop(owner)
+            run()
+            fake.ended()
+            run()
+            if (more) {
+                assertTrue(owner.draft.text.contains("today"))
+                assertEquals("one", owner.editing)
+            } else assertNull(owner.editing)
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun aDictatedRetryUsesTheRevisionShownWhenSaveWasPressed() = runTest {
+        with(Rig(this)) {
+            fake.features += listOf(QUEUE_EDITS, QUEUE_REVISIONS)
+            open()
+            suspend fun update(revision: Int) {
+                val entry = queued(text = "version $revision").changed { put("revision", revision) }
+                fake.setQueue("s", listOf(entry))
+                run()
+            }
+            update(1)
+            owner.edit("one", Draft("mine"), revision = 1)
+            update(2)
+            fake.failNext("sessions.editQueued", "conflict", "Message changed.")
+            owner.send(machine.connection, owner.draft, "fake", SendAction.SAVE)
+            run()
+            assertTrue(owner.editConflict)
+            press()
+            fake.piece("today")
+            run()
+            finishAndSend(SendAction.SAVE)
+            assertTrue(owner.sendsWhenWritten)
+            update(3)
+            fake.failNext("sessions.editQueued", "conflict", "Message changed.")
+            fake.ended()
+            run()
+            val edits = fake.params("sessions.editQueued")
+            assertEquals(JsonPrimitive(2), edits[1]["revision"])
+            assertTrue(owner.draft.text.contains("today"))
+            assertEquals("one", owner.editing)
+            owner.send(machine.connection, owner.draft, "fake", SendAction.SAVE)
+            run()
+            assertEquals(JsonPrimitive(3), fake.params("sessions.editQueued").last()["revision"])
+        }
+    }
+
+    @Test
+    fun aDictatedSaveNeverSendsANewMessageAfterTheEditEnds() = runTest {
+        for (late in listOf(false, true)) with(Rig(this)) {
+            fake.features += QUEUE_EDITS
+            open()
+            fake.setQueue("s", listOf(queued()))
+            run()
+            if (late) owner.draft = Draft("earlier")
+            owner.edit("one", Draft("next"))
+            press()
+            if (!late) {
+                fake.piece("today")
+                run()
+            }
+            finishAndSend(SendAction.SAVE)
+            assertTrue(owner.sendsWhenWritten)
+            fake.setQueue("s", listOf(queued(kind = "steer")))
+            run()
+            assertFalse(owner.sendsWhenWritten)
+            if (late) {
+                fake.piece("today")
+                run()
+            }
+            fake.ended()
+            run()
+            assertNull(owner.editing)
+            assertTrue(sent.isEmpty())
+            assertTrue(fake.params("sessions.editQueued").isEmpty())
+            assertTrue(owner.draft.text.contains("today"))
+            if (late) assertTrue(owner.draft.text.contains("earlier"))
+            machine.cancel()
+        }
+    }
+
+    @Test
     fun sendWritesTheLastWordsAndSendsThemOnce() = runTest {
         for (away in listOf(false, true)) with(Rig(this)) {
             open()
@@ -868,18 +1016,20 @@ class ComposerDictationTest {
 
     @Test
     fun cancelAfterSendKeepsTheWordsAndSendsNothing() = runTest {
-        with(Rig(this)) {
+        for (drop in listOf(false, true)) with(Rig(this)) {
             open()
             press()
             fake.piece("stay")
-            run()
+            preview("discard", " this", 1)
             finishAndSend()
+            if (drop) fake.drop()
             controller.cancel(owner)
-            fake.ended("cancelled")
+            if (!drop) fake.ended("cancelled")
             run()
             assertTrue(sent.isEmpty())
             assertEquals("stay", owner.draft.text)
-            assertNull(owner.failure)
+            if (drop) assertEquals("Lost the connection to desk. Dictation stopped.", owner.failure)
+            else assertNull(owner.failure)
         }
     }
 

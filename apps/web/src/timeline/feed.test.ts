@@ -236,6 +236,73 @@ describe("loading every older item", () => {
     expect(most()).toBe(8);
   });
 
+  test("returning to latest cancels the first jump before history arrives", async () => {
+    const { source, pages } = heldSource();
+    const feed = openFeed(source, "a");
+    pages[0]!.resolve({ items: [userItem(200)], hasOlder: true });
+    await settle();
+    feed.loadTo(40);
+    expect(pages[1]!.before).toBe(41);
+    feed.returnToLatest();
+    pages[1]!.resolve({ items: [userItem(40)], hasOlder: true });
+    await settle();
+    expect(ids(feed)).toEqual(["i200"]);
+    expect(feed.getView().loadingOlder).toBe(false);
+  });
+
+  test("loading older messages keeps a failed forward page available for retry", async () => {
+    const { source, pages } = heldSource();
+    const feed = openFeed(source, "a");
+    pages[0]!.resolve({ items: [userItem(200)], hasOlder: true });
+    await settle();
+    feed.loadTo(60);
+    pages[1]!.resolve({ items: [userItem(60)], hasOlder: true });
+    await settle();
+    feed.loadNewer();
+    pages[2]!.reject(new Error("Offline"));
+    await settle();
+    expect(feed.getView().retryNewer).toBeDefined();
+    feed.loadOlder();
+    pages[3]!.resolve({ items: [userItem(59)], hasOlder: true });
+    await settle();
+    feed.getView().retryNewer?.();
+    expect(pages.map((page) => page.before)).toEqual([undefined, 61, 111, 60, 111]);
+    pages[4]!.resolve({ items: [userItem(61)], hasOlder: true });
+    await settle();
+    expect(feed.getView().retryNewer).toBeUndefined();
+    expect(ids(feed)).toEqual(["i59", "i60", "i61"]);
+  });
+
+  test("opens a distant result directly and reads both ways across sparse history", async () => {
+    const seqs = Array.from({ length: 3000 }, (_, index) => index * 3 + 1);
+    const { source, asked } = storedSource(seqs, new Map([[232, 3]]));
+    const feed = openFeed(source, "a");
+    await settle();
+    feed.loadTo(181);
+    while (feed.getView().loadingOlder) await settle();
+    expect(asked.length).toBeLessThanOrEqual(3);
+    expect(feed.getView().timeline.items.some((item) => item.seq === 181)).toBe(true);
+    feed.loadOlder();
+    while (feed.getView().loadingOlder) await settle();
+    expect(feed.getView().timeline.items[0]?.seq).toBe(1);
+    for (let i = 0; feed.getView().timeline.gap && i < 300; i++) {
+      feed.loadNewer();
+      while (feed.getView().loadingOlder) await settle();
+    }
+    expect(feed.getView().timeline.items.map((item) => item.seq)).toEqual(seqs);
+  });
+
+  test("a nearby jump still reaches its item when pages are cut short", async () => {
+    const seqs = Array.from({ length: 100 }, (_, index) => index + 1);
+    const { source, asked } = storedSource(seqs, new Map(seqs.map((seq) => [seq, 1])));
+    const feed = openFeed(source, "a");
+    await settle();
+    feed.loadTo(10);
+    while (feed.getView().loadingOlder) await settle();
+    expect(asked.length).toBeLessThanOrEqual(3);
+    expect(feed.getView().timeline.items.some((item) => item.seq === 10)).toBe(true);
+  });
+
   test("loads down to one item and no further", async () => {
     const seqs = Array.from({ length: 1000 }, (_, index) => index + 1);
     const { source, asked } = storedSource(seqs);
@@ -243,9 +310,10 @@ describe("loading every older item", () => {
     await settle();
     feed.loadTo(790);
     while (feed.getView().loadingOlder) await settle();
-    expect(feed.getView().timeline.items[0]!.seq).toBe(751);
+    expect(feed.getView().timeline.items[0]!.seq).toBe(741);
+    expect(feed.getView().timeline.items.at(-1)!.seq).toBe(790);
     expect(feed.getView().timeline.hasOlder).toBe(true);
-    expect(asked).toHaveLength(5);
+    expect(asked).toEqual([undefined, 791]);
   });
 
   test("a page cut short or a gap in the numbers leaves nothing out", async () => {

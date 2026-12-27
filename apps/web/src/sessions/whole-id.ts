@@ -55,6 +55,7 @@ export function translateSenders(key: (id: string) => string) {
     return row.from ? { ...row, from: { session: key(row.from.session) } } : row;
   }
   function item(row: TimelineItem): TimelineItem {
+    if (row.kind === "subagent" && row.child) return { ...row, child: key(row.child) };
     if (row.kind === "request" && "answeredBy" in row && row.answeredBy)
       return { ...row, answeredBy: { session: key(row.answeredBy.session) } };
     return row.kind === "user" ? sender(row) : row;

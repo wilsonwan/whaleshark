@@ -148,6 +148,31 @@ class FailedEndTest : ConversationFixture() {
     }
 
     @Test
+    fun reopeningAfterResetStillLetsYouUndoTheScheduledTurn() = runTest {
+        val resetsAt = System.currentTimeMillis() - 20_000
+        val fake = limited(resetsAt, GO_ON)
+        visible.value = false
+        settle()
+        fake.change(
+            FakeMachine.session("s").sessionData {
+                putJsonObject("limitWait") {
+                    put("resetsAt", resetsAt)
+                    put("action", "continue")
+                }
+            }
+        )
+        visible.value = true
+        settle()
+        compose.onNodeWithText("This session will go on by itself.", true).assertIsDisplayed()
+        tag("go-on-undo").performClick()
+        settle()
+        assertFalse(fake.params("sessions.goOn").single().getValue("on").jsonPrimitive.boolean)
+        tag("go-on-undo").assertDoesNotExist()
+        tag("go-on").assertDoesNotExist()
+        text("The usage limit that stopped the agent has ended.").assertIsDisplayed()
+    }
+
+    @Test
     fun anOlderServerOffersOnlyToTryAgainAfterALimit() = runTest {
         limited(System.currentTimeMillis() + 3_600_000)
         tag("try-again").assertExists()

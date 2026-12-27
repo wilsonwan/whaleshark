@@ -2052,6 +2052,64 @@ class ForgeStoreTest {
     }
 
     @Test
+    fun reopenedIssueDraftCannotBeSentAgainAfterTimeout() = runTest {
+        for (change in listOf("none", "search", "labels", "space", "numbers", "undo")) with(
+            Fixture(this)
+        ) {
+            open()
+            val reply = fake.hold("forge.createIssue")
+            val draft =
+                form(ForgeOperation.CREATE) {
+                    copy(
+                        title = "Once",
+                        related = if (change == "numbers") "12" else "",
+                        milestone = if (change == "numbers") "7" else "",
+                        searches = mapOf("issue" to "parent", ForgeOperation.LABELS.name to "bug"),
+                    )
+                }
+            store.submit(draft)
+            flush()
+            when (change) {
+                "space" -> store.update(draft, draft.copy(title = "Once "))
+                "numbers" -> store.update(draft, draft.copy(related = "012", milestone = "07"))
+                "undo" -> store.update(draft, draft.copy(body = "New body"))
+                "search" ->
+                    store.update(draft, draft.copy(searches = draft.searches + ("issue" to "")))
+                "labels" ->
+                    store.update(
+                        draft,
+                        draft.copy(
+                            replacementChosen = true,
+                            searches = draft.searches - ForgeOperation.LABELS.name,
+                        ),
+                    )
+            }
+            testScheduler.advanceTimeBy(45_000)
+            flush()
+            if (change == "undo") {
+                val edited = checkNotNull(view.form)
+                assertFalse(edited.sent)
+                store.update(edited, edited.copy(body = ""))
+            }
+            store.cancelForm()
+            store.refresh()
+            testScheduler.advanceTimeBy(500)
+            flush()
+            store.begin(ForgeOperation.CREATE, view)
+            flush()
+            val restored = checkNotNull(view.form)
+            assertEquals("", restored.body)
+            assertEquals(if (change == "space") "Once " else "Once", restored.title)
+            store.submit(restored)
+            flush()
+            reply.complete(Unit)
+            flush()
+            assertEquals(change, 1, calls("createIssue").size)
+            assertTrue(restored.problem(view).orEmpty().contains("may have happened"))
+        }
+    }
+
+    @Test
     fun timeoutAndMalformedResultsDoNotReplay() = runTest {
         for (mode in
             listOf("timeout", "malformed", "lost", "unknown_method", "forge_no_permission")) with(
@@ -2522,6 +2580,7 @@ class ForgeStoreTest {
             flush()
             assertEquals(1, calls("addComment").size)
             assertTrue(view.notice.orEmpty().contains("Check first"))
+            assertTrue(view.form!!.sent)
         }
     }
 
@@ -3025,6 +3084,7 @@ class ForgeStoreTest {
             flush()
             assertEquals("forge_failed · $advice", view.notice)
             if ("may have" in advice) {
+                assertTrue(view.form!!.sent)
                 assertEquals("", view.form!!.body)
                 assertFalse(store.ready())
                 assertEquals(1, calls("issue").size)

@@ -1,7 +1,8 @@
+import { watchScrollIntent } from "./follow";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { type Excerpt, SelectionBar } from "../composer";
-import type { Session } from "../sessions";
+import { arrivedAt, useShownPlace, type Session } from "../sessions";
 import { WorkingIndicator } from "./Items";
 import { rowKey } from "./keep-rows";
 import { readerRows } from "./reader";
@@ -12,7 +13,7 @@ import { SessionAgentProvider } from "./session-agent";
 import { SessionFolderProvider, useSessionFolder } from "./session-folder";
 import { useFeed } from "./use-feed";
 import { groupWork, itemsOf, type StepRow } from "./work";
-import { EarlierError } from "./MessageList";
+import { PageError } from "./MessageList";
 import { Button } from "../ui/Button";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 
@@ -34,7 +35,7 @@ export function SideConversation({
   /** What shows in place of the messages while there are none. */
   children?: ReactNode;
 }) {
-  const { view, said, loadOlder, loadTo } = useFeed(chat);
+  const { view, feed, said, loadOlder, loadTo } = useFeed(chat);
   const { items, hasOlder } = view.timeline;
   const folder = useSessionFolder(session);
   const agent = useMemo(
@@ -70,11 +71,25 @@ export function SideConversation({
   const asked = items.findLast((item) => item.kind === "user");
   const since = asked?.time;
   const newest = items.at(-1);
+  const pending = useRef<{ before: number; height: number } | null>(null);
   const previousEnd = useRef(0);
+  const place = useShownPlace(chat);
   useLayoutEffect(() => {
+    if (view.timeline.gap || (place && previousEnd.current > 0)) {
+      if (
+        [...view.timeline.versions.values()].some(
+          (item) => item.kind === "user" && item.seq > previousEnd.current,
+        )
+      ) {
+        pending.current = null;
+        if (place) arrivedAt(place);
+        feed?.returnToLatest();
+      }
+      if (view.timeline.gap) return;
+    }
     if (scroller && asked && asked.seq > previousEnd.current) scroller.scrollTop = 0;
     previousEnd.current = newest?.seq ?? 0;
-  }, [scroller, asked, newest]);
+  }, [scroller, asked, newest, view.timeline, feed, place]);
   const [target, setTarget] = useTarget();
   const { quoteAction } = useQuoteAction(chat, view);
   const retryArrival = useArrival(chat, view, loadTo, false, (seq) => {
@@ -84,12 +99,39 @@ export function SideConversation({
       row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 48;
     setTarget(seq);
   });
+  useLayoutEffect(() => {
+    if (!scroller || view.loadingOlder) return;
+    const previous = pending.current;
+    if (!view.retryNewer) pending.current = null;
+    if (previous && previous.before !== view.timeline.gap?.before)
+      scroller.scrollTop -= scroller.scrollHeight - previous.height;
+    const gap = view.timeline.gap;
+    if (!gap) return;
+    const read = () => {
+      if (scroller.scrollTop < -scroller.clientHeight) return;
+      pending.current = { before: gap.before, height: scroller.scrollHeight };
+      feed?.loadNewer();
+    };
+    const stopIntent = watchScrollIntent(scroller, read);
+    scroller.addEventListener("scroll", read);
+    if (previous?.before !== gap.before) read();
+    return () => {
+      scroller.removeEventListener("scroll", read);
+      stopIntent();
+    };
+  }, [scroller, feed, view.timeline.gap, view.loadingOlder, view.retryNewer]);
+  const retryNewer =
+    view.retryNewer &&
+    (() => {
+      if (scroller && pending.current) pending.current.height = scroller.scrollHeight;
+      view.retryNewer?.();
+    });
   const last = rows.at(-1);
   const writing = newest?.kind === "agent" && newest.streaming;
   if (children) return children;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      {retryArrival && <EarlierError retry={retryArrival} />}
+      <PageError retry={retryArrival} retryNewer={retryNewer} />
       <section
         ref={setScroller}
         aria-label="Side chat messages"

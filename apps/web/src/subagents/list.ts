@@ -106,6 +106,11 @@ function runningFirst<Entry>(entries: readonly Entry[], running: (entry: Entry) 
   return [...entries.filter(running), ...entries.filter((entry) => !running(entry))];
 }
 
+export function independentTasks(children: readonly Session[], tasks: readonly SubagentItem[]) {
+  const ids = new Set(children.map((child) => child.id));
+  return tasks.filter((task) => task.child === undefined || !ids.has(task.child));
+}
+
 const emptyView: FeedView = { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
 
 /**
@@ -141,7 +146,10 @@ export function useSubagents(session: Session) {
     activeSubagent,
   );
   const tasks = runningFirst(
-    timeline.items.filter((item): item is SubagentItem => item.kind === "subagent").reverse(),
+    independentTasks(
+      children,
+      timeline.items.filter((item): item is SubagentItem => item.kind === "subagent"),
+    ).reverse(),
     (item) => item.status === "running",
   );
   return {

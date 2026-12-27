@@ -557,12 +557,16 @@ class QueueStateTest {
 
     @Test
     fun whatWasChangedStaysInTheBoxWhenTheMessageLeavesTheQueue() = runTest {
-        for (case in listOf("unchanged", "changed", "saving")) {
+        for (case in listOf("unchanged", "changed", "not_found", "already_sent")) {
             openEditable(listOf(queued()))
             act(QueueAction.EDIT)
             if (case != "unchanged") controls.input.edit("mine")
-            if (case == "saving") {
-                fake.failNext("sessions.editQueued", "not_found", "gone")
+            if (case == "not_found" || case == "already_sent") {
+                fake.failNext(
+                    "sessions.editQueued",
+                    case,
+                    "The message was already handed to the agent",
+                )
                 send(SendAction.SAVE)
             } else fake.setQueue("s", emptyList())
             testScheduler.runCurrent()
@@ -603,6 +607,27 @@ class QueueStateTest {
     }
 
     @Test
+    fun restoringTheOriginalTextDuringSaveKeepsItWhenTheMessageLeavesTheQueue() = runTest {
+        for (revisions in listOf(true, false)) {
+            openEditable(listOf(queued(text = "one")), revisions)
+            act(QueueAction.EDIT)
+            controls.input.edit("two")
+            val reply = fake.hold("sessions.editQueued")
+            send(SendAction.SAVE)
+            testScheduler.runCurrent()
+            controls.input.edit("one")
+            reply.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals("two", rows.single().text)
+
+            fake.setQueue("s", emptyList())
+            testScheduler.runCurrent()
+            assertNull(controls.editing)
+            assertEquals("one", controls.draft.text)
+        }
+    }
+
+    @Test
     fun staleEditKeepsTheDraftAndSendsTheOpenedRevision() = runTest {
         openEditable(listOf(JsonObject(queued() + ("revision" to JsonPrimitive(1)))))
         act(QueueAction.EDIT)
@@ -618,6 +643,107 @@ class QueueStateTest {
         assertEquals("one", controls.editing)
         assertEquals("read this", rows.single().text)
         assertEquals(2, rows.single().attachments.size)
+        val reply = fake.hold("sessions.editQueued")
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        controls.input.edit("more")
+        reply.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(2), edits.last()["revision"])
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        assertEquals(JsonPrimitive(3), edits.last()["revision"])
+        assertEquals("more", rows.single().text)
+        assertNull(controls.editing)
+    }
+
+    @Test
+    fun aDeliveredMessageLeavesOnlyLocalAdditionsAfterAnAttachmentEdit() = runTest {
+        for (add in listOf(false, true)) {
+            val original = queued(files = true)
+            openEditable(listOf(original))
+            controls.draft = Draft("earlier")
+            act(QueueAction.EDIT)
+            controls.input.remove(controls.draft, controls.draft.chips.first())
+            if (add) {
+                val file = controls.draft.attachments.single().copy(id = "new")
+                controls.draft = controls.draft.withChips(controls.draft.chips + UploadChip(file))
+            }
+            val changed = original.changed {
+                put("text", "changed")
+                put("revision", 1)
+            }
+            fake.setQueue("s", listOf(changed))
+            testScheduler.runCurrent()
+            fake.failNext("sessions.editQueued", "conflict", "Message changed.")
+            send(SendAction.SAVE)
+            testScheduler.runCurrent()
+            assertTrue(controls.editConflict)
+            fake.failNext(
+                "sessions.editQueued",
+                "already_sent",
+                "The message was already handed to the agent",
+            )
+            send(SendAction.SAVE)
+            testScheduler.runCurrent()
+            assertNull(controls.editing)
+            assertEquals("earlier", controls.draft.text)
+            assertEquals(
+                if (add) listOf("new") else emptyList(),
+                controls.draft.attachments.map { it.id },
+            )
+            machine.cancel()
+        }
+    }
+
+    @Test
+    fun aRejectedReusedAttachmentCanBeRemovedBeforeSavingAgain() = runTest {
+        val original = queued(files = true).changed { putJsonArray("reused") { add("Z") } }
+        openEditable(listOf(original))
+        act(QueueAction.EDIT)
+        controls.input.edit("mine")
+        val changed =
+            queued().changed {
+                put("revision", 1)
+                putJsonArray("attachments") {
+                    add(original.getValue("attachments").jsonArray.last())
+                }
+            }
+        fake.setQueue("s", listOf(changed))
+        testScheduler.runCurrent()
+        fake.failNext("sessions.editQueued", "conflict", "Message changed.")
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        fake.failNext(
+            "sessions.editQueued",
+            "already_sent",
+            "The attachment \"Z\" is already on a message",
+        )
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        assertEquals("one", controls.editing)
+        assertEquals("mine", controls.draft.text)
+        controls.input.remove(controls.draft, controls.draft.chips.first())
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        assertNull(controls.editing)
+        assertEquals("mine", rows.single().text)
+        assertEquals("A", rows.single().attachments.single().id)
+    }
+
+    @Test
+    fun aMatchingNewRevisionConfirmsTheSaveAfterAFailure() = runTest {
+        openEditable(listOf(queued()))
+        act(QueueAction.EDIT)
+        controls.input.edit("mine")
+        fake.failNext("sessions.editQueued", "conflict", "Message changed.")
+        send(SendAction.SAVE)
+        testScheduler.runCurrent()
+        fake.setQueue("s", listOf(queued(text = "mine").changed { put("revision", 1) }))
+        testScheduler.runCurrent()
+        assertNull(controls.editing)
+        assertNull(controls.failure)
+        assertEquals(1, edits.size)
     }
 
     @Test

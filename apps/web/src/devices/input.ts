@@ -62,13 +62,15 @@ export function listenToPerson(
   field: HTMLTextAreaElement,
   act: (input: DeviceInput) => void,
 ): () => void {
-  const fingers = new Map<number, number>();
+  const fingers = new Map<number, { finger: number; x: number; y: number }>();
   const touch = (event: PointerEvent, phase: DeviceTouchPhase) => {
     const finger = fingers.get(event.pointerId);
-    if (finger !== undefined) act({ type: "touch", phase, finger, ...placeOf(screen, event) });
+    if (!finger) return;
+    Object.assign(finger, placeOf(screen, event));
+    act({ type: "touch", phase, ...finger });
   };
   const freeFinger = () => {
-    const used = new Set(fingers.values());
+    const used = new Set(Array.from(fingers.values(), (touch) => touch.finger));
     return Array.from({ length: maxDeviceFingers }, (_, n) => n).find((n) => !used.has(n));
   };
   const listening = new AbortController();
@@ -81,8 +83,9 @@ export function listenToPerson(
       event.preventDefault();
       field.focus({ preventScroll: true });
       screen.setPointerCapture(event.pointerId);
-      fingers.set(event.pointerId, finger);
-      touch(event, "down");
+      const down = { finger, ...placeOf(screen, event) };
+      fingers.set(event.pointerId, down);
+      act({ type: "touch", phase: "down", ...down });
     },
     { signal },
   );
@@ -123,7 +126,11 @@ export function listenToPerson(
     { signal },
   );
   listenToText(field, act, signal);
-  return () => listening.abort();
+  return () => {
+    for (const finger of fingers.values()) act({ type: "touch", phase: "cancel", ...finger });
+    fingers.clear();
+    listening.abort();
+  };
 }
 
 export function listenToText(

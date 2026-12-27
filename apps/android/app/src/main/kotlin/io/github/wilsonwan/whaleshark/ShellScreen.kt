@@ -34,6 +34,7 @@ import androidx.navigation3.ui.NavDisplay
 import androidx.navigationevent.NavigationEvent
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
@@ -606,7 +607,11 @@ internal fun ShellScreen(shell: Shell) {
                     val showStart = bare() && opened == null && pending == null
                     val form = starting?.sessions?.newSession.takeIf { composing || showStart }
                     val filter = starting?.project?.collectAsState()?.value
-                    if (form != null) {
+                    var cli by retain(form) { mutableStateOf<CliPicker?>(null) }
+                    if (form != null && starting != null) {
+                        cli?.let { view ->
+                            CliSheet(view, starting, { cli = null }) { openSession(starting, it) }
+                        }
                         RetainedEffect(form, filter) {
                             if (showStart && !wide) form.open(filter, compact = true)
                             else form.restore(filter)
@@ -749,6 +754,10 @@ internal fun ShellScreen(shell: Shell) {
                                         all.filter { it.sessions != null },
                                         room,
                                         StartActions(
+                                            { folder ->
+                                                open()
+                                                cli = CliPicker(own, folder).also { it.request() }
+                                            },
                                             { other, project ->
                                                 other.sessions
                                                     ?.newSession
@@ -2050,7 +2059,9 @@ private fun startingMachine(machines: List<Machine>, only: String?, selected: St
     val able = machines.mapNotNull { machine ->
         val directory = key(machine.entry.id) { machine.directory() }
         (machine to directory).takeIf {
-            directory.entities.values.any { it.data is EntityData.Project }
+            directory.entities.values.any { it.data is EntityData.Project } ||
+                CLI_CONVERSATIONS in
+                    (machine.state() as? MachineState.Connected)?.features.orEmpty()
         }
     }
     fun find(id: String?) = able.find { it.first.entry.id == id }

@@ -40,6 +40,23 @@ beforeEach(async () => {
   [one, two] = await Promise.all([connect(), connect()]);
 });
 
+test("another app sees the title key added and removed at the same address", async () => {
+  const endpoint = { kind: "anthropic", address: "https://models.example.test/v1" } as const;
+  await change(one, { titleApi: { ...endpoint, model: "sample" } });
+  const latest = () =>
+    two.events
+      .flatMap((event) => (event.name === "directory.changed" ? event.data.entities : []))
+      .findLast((entity) => entity.kind === "settings")?.data;
+  await one.client.call("titleApi.setKey", { ...endpoint, key: "sample-key" });
+  await expect.poll(latest).toMatchObject({ titleKeySet: true });
+  await one.client.call("titleApi.removeKey", {});
+  await expect.poll(latest).toMatchObject({ titleKeySet: false });
+  expect(await two.client.call("titleApi.state", {})).toEqual({
+    keySet: false,
+    canWriteTitles: false,
+  });
+});
+
 test("quick replies changed from the same snapshot survive a restart", async () => {
   const { quickReplies } = await settings(one);
   expect(quickReplies).toEqual({});

@@ -19,7 +19,13 @@ import { SessionStore } from "../session-store.ts";
 import { systemSessionClock, Timeline } from "../timeline.ts";
 import { backgroundEndedText } from "../claude-code-stand-in-scripts.ts";
 import { claudeCodeId } from "../claude-code.ts";
-import { git, testGitEnvironment, type GitEnvironment } from "../git-test-support.ts";
+import {
+  git,
+  pathWith,
+  testGitEnvironment,
+  writeGitWrapper,
+  type GitEnvironment,
+} from "../git-test-support.ts";
 import {
   connect,
   dataDir,
@@ -171,6 +177,53 @@ describe("going back on a fresh server", () => {
     const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });
     return { server, ...(await begin(...messages)) };
   }
+
+  test("a failed timeline commit restores files before the server exits", async () => {
+    const text = "write app.ts two";
+    const { server, client, session } = await fresh(text);
+    const before = await words(client, session);
+    const db = new DatabaseSync(join(dataDir, "server.db"));
+    db.exec(
+      "CREATE TRIGGER refuse BEFORE UPDATE OF went_back ON sessions WHEN NEW.went_back IS NOT NULL BEGIN SELECT RAISE(ABORT,'cannot save'); END",
+    );
+    db.close();
+    await expect(goBack(client, session, text)).rejects.toThrow();
+    expect((await server.exited).code).toBe(1);
+    expect(read("app.ts")).toBe("two\n");
+    await start("sessions");
+    expect(await words(await connect(), session)).toEqual(before);
+  });
+
+  test.each([
+    ["Go back", "write-tree"],
+    ["Undo", "write-tree"],
+    ["Go back", "diff-tree"],
+  ])("%s rolls back when %s fails after checkout", async (action, command) => {
+    const bin = join(root, "bin");
+    writeGitWrapper(
+      bin,
+      env,
+      `case " $* " in
+        *" read-tree -m -u "*) if test -f .git/fail; then touch .git/restoring; fi ;;
+        *" ${command} "*) if test -f .git/restoring; then echo "Disk full" >&2; exit 1; fi ;;
+      esac`,
+    );
+    await start("sessions", { GIT_CONFIG_NOSYSTEM: "1", PATH: pathWith(env, bin) });
+    const text = "write app.ts two";
+    const { client, session } = await begin(text, "write new.txt three");
+    if (action === "Undo") await goBack(client, session, text);
+    const before = await words(client, session);
+    const files = [read("app.ts"), read("new.txt")];
+    write(".git/fail", "");
+    const failed = await refusal(
+      action === "Undo"
+        ? client.client.call("sessions.undoGoBack", { session })
+        : goBack(client, session, text),
+    );
+    expect(failed.message).toContain("Disk full");
+    expect(await words(client, session)).toEqual(before);
+    expect([read("app.ts"), read("new.txt")]).toEqual(files);
+  });
 
   test("after restart, go back and undo leave expired files alone and cleanup retries offline repositories", async () => {
     const server = await start("sessions", { GIT_CONFIG_NOSYSTEM: "1" });

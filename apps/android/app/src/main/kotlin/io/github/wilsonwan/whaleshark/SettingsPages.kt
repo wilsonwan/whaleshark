@@ -416,7 +416,13 @@ internal fun NewSessionsPage(
             ?.let { titleWriter ->
                 Group("Titles and branch names")
                 key(sessions) {
-                    TitleWriterRow(sessions, titleWriter, settings.titleApi, enabled) { message ->
+                    TitleWriterRow(
+                        sessions,
+                        titleWriter,
+                        settings.titleApi,
+                        settings.titleKeySet,
+                        enabled,
+                    ) { message ->
                         interrupted = "${sessions.name}: $message"
                     }
                 }

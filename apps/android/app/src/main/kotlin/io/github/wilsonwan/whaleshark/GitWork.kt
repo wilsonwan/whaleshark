@@ -189,6 +189,14 @@ internal class GitWork(
     private var typed = before.message != null
     private var edits = 0
 
+    private data class MessageSelection(
+        val head: String?,
+        val staged: Boolean,
+        val paths: List<String>,
+    )
+
+    private var messageSelection: MessageSelection? = null
+
     /** Whether the changes that are read next need a text. */
     private var textWanted = false
 
@@ -327,7 +335,7 @@ internal class GitWork(
             return
         }
         val added = choosable.filter { it.path !in before }
-        for (entry in added) choose(entry, false)
+        for (entry in added) changeChoice(entry, false)
         fresh = fresh + added.map { it.path }
         known =
             if (repository.complete && !repository.truncated) null
@@ -343,6 +351,11 @@ internal class GitWork(
         get() = !pendingExclusions && choosable.all { it.excludedByDefault || checked(it) }
 
     fun choose(entry: GitEntry, chosen: Boolean) {
+        changeChoice(entry, chosen)
+        updateSelection()
+    }
+
+    private fun changeChoice(entry: GitEntry, chosen: Boolean) {
         if (usesIndex) initialize(choosable, PageChoice.STAGED)
         explicitChoice = true
         fresh = fresh - entry.path
@@ -370,13 +383,15 @@ internal class GitWork(
             fresh = emptySet()
             initialize(choosable, PageChoice.NONE)
         }
+        updateSelection()
     }
 
     fun includeLeftOut() {
         for (entry in leftOut) {
-            choose(entry, true)
+            changeChoice(entry, true)
             included[entry.path] = Unit
         }
+        updateSelection()
     }
 
     val project: String?
@@ -522,6 +537,19 @@ internal class GitWork(
         repository?.let(::compare)
         repository?.let(::settle)
         if (repository != null) readPull()
+        updateSelection()
+    }
+
+    private fun updateSelection() {
+        val staged = usesIndex
+        val files = if (staged) chosen.filter { it.staged != null } else chosen
+        val next = MessageSelection(repository?.head, staged, files.withRenameSources())
+        if (messageSelection != next) {
+            messageSelection = next
+            writingMessage = false
+            if (!typed) message = ""
+            textWanted = true
+        }
         writeWanted()
     }
 
@@ -570,9 +598,9 @@ internal class GitWork(
     private fun writeText(asked: Boolean) {
         val connection = machine.connection ?: return
         if (writingMessage || !writesMessage || chosen.isEmpty() || typed && !asked) return
-        val paths = if (allChosen) null else chosen.withRenameSources()
+        val selection = messageSelection ?: return
+        val paths = if (allChosen) null else selection.paths
         if (paths != null && paths.size > MAX_STAGED_PATHS) return
-        val staged = usesIndex
         val before = edits
         writingMessage = true
         if (asked) problem = null
@@ -580,16 +608,17 @@ internal class GitWork(
             val result =
                 try {
                     machine.actions.write(connection) {
-                        send(gitWriteMessage(session, paths, staged))
+                        send(gitWriteMessage(session, paths, selection.staged))
                     }
                 } finally {
-                    writingMessage = false
+                    if (selection === messageSelection) writingMessage = false
                 }
+            if (selection !== messageSelection) return@launch
             when (result) {
                 is SessionResult.Success -> {
                     val text = result.value.message
                     if (before != edits || text.isEmpty()) return@launch
-                    replaced = message.takeIf { typed && it != text && it.isNotBlank() }
+                    if (typed) replaced = message.takeIf { it != text && it.isNotBlank() }
                     typed = false
                     message = text
                 }
@@ -604,10 +633,10 @@ internal class GitWork(
     private fun forgetMessage(text: String) {
         explicitChoice = false
         laterPages = PageChoice.ALL
+        replaced = null
         if (message != text) return
         typed = false
         message = ""
-        replaced = null
         textWanted = true
     }
 
@@ -883,7 +912,8 @@ internal class GitWork(
         send: suspend () -> SessionResult<T>,
     ): SessionResult<T> {
         sending = repository?.let {
-            SentCommit(it, chosen.map { file -> file.path }.toSet(), text, formMessage)
+            val paths = choosable.filter(::checked).mapTo(mutableSetOf()) { file -> file.path }
+            SentCommit(it, paths, text, formMessage)
         }
         return send()
     }

@@ -171,7 +171,7 @@ internal class SubagentsShown(
 
     /** Whether there is one, or may be one further back. */
     val found
-        get() = list.isNotEmpty() || book.hasOlder(timeline)
+        get() = timeline.detached || list.isNotEmpty() || book.hasOlder(timeline)
 
     fun childOf(run: Subagent.Task) = children.find {
         it.session.parent == book.session && run.content.tellsOf(it)
@@ -229,8 +229,8 @@ internal fun rememberRuns(
     timeline: TimelineSnapshot,
     book: SubagentBook,
 ): List<Subagent.Task> =
-    remember(timeline.items, book.older) {
-        (book.older + timeline.items.filter { it.content is ItemContent.Subagent })
+    remember(timeline.items, timeline.liveRuns, book.older) {
+        (book.older + timeline.subagents)
             .groupBy { it.id }
             .values
             .mapNotNull { same ->
@@ -279,6 +279,9 @@ private fun ColumnScope.SubagentRows(
         remember(shown, view) {
             view.among?.let { keys -> shown.runs.filter { it.key in keys } } ?: shown.list
         }
+    LaunchedEffect(shown.book, shown.connection, view.among) {
+        if (view.among == null) shown.connection?.let { shown.book.lookFromLatest(it, shown) }
+    }
     val older = view.among == null && shown.book.hasOlder(shown.timeline)
     LazyColumn(
         Modifier.weight(1f, fill = false).testTag("subagent-list"),
@@ -300,7 +303,7 @@ private fun ColumnScope.SubagentRows(
                 else view.chosen = subagent.key
             }
         }
-        if (older)
+        if (older || view.among == null && shown.book.problem != null)
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(top = 12.dp),

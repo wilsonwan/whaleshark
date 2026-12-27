@@ -1,10 +1,36 @@
 import type { TimelineItem } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
 import { checkAdapterModes } from "./agent-modes.ts";
-import { idleCloseMs } from "./sessions.ts";
+import { idleCloseMs, sender } from "./sessions.ts";
 import { batchMs } from "./timeline.ts";
 import { testAdapter } from "./test-sessions.ts";
-import { setup, message, tick } from "./sessions-test-support.ts";
+import { setup, message, projectId, tick } from "./sessions-test-support.ts";
+
+test("a child run identifies its session live, on catch-up and in history", async () => {
+  const { sessions, running, report, items, directory } = setup();
+  const session = await running();
+  const events: TimelineItem[] = [];
+  const { seq } = sessions.subscribe({ session }, (event) => events.push(...event.items)).result;
+  const start = {
+    project: projectId,
+    agent: "test",
+    [sender]: { session, signal: new AbortController().signal, childStart: { parent: session } },
+  };
+  const { id } = sessions.start(start).session;
+  sessions.send({ session: id, text: "go" });
+  await tick();
+  report({ type: "turn-ended", outcome: "done" });
+  const runs = (rows: readonly TimelineItem[]) => rows.filter((row) => row.kind === "subagent");
+  expect(runs(events)).toMatchObject([
+    { status: "running", child: id },
+    { status: "done", child: id },
+  ]);
+  expect(runs(items(session))).toMatchObject([{ child: id }]);
+  const cursor = { epoch: directory.epoch, seq };
+  expect(runs(sessions.subscribe({ session, cursor }, () => {}).result.items)).toEqual(
+    runs(items(session)),
+  );
+});
 
 describe("subagents of the open adapter session", () => {
   const capabilities = { subagents: true, stopSubagent: true };

@@ -33,7 +33,12 @@ test("each thing is there once, the oldest first, with what it does", () => {
   const rows = backgroundRows(
     [command, { ...command, id: "agent", kind: "subagent", text: "Review", since: 5, item: "t1" }],
     [session("child", { state: "working", title: "Writer", workingSince: 7 })],
-    [task("t1"), task("t2", { status: "failed", duration: 30 })],
+    [
+      task("t1"),
+      task("t2", { status: "failed", duration: 30 }),
+      task("first", { child: "child", status: "done" }),
+      task("second", { child: "child" }),
+    ],
   );
   expect(rows).toMatchObject([
     { key: "agent", name: "Review", doing: "Read", state: "running" },

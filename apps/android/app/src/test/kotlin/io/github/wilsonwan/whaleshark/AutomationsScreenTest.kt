@@ -145,6 +145,58 @@ class AutomationsScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aMessageSentToABusySessionSaysSentInTheListAndHistory() = runTest {
+        val run = ScriptedSchedules.run("r", "sent", now - hour, session = "s")
+        val fake = open {
+            automations(
+                schedules.add(
+                    "report",
+                    "Weekly report",
+                    target = ScriptedSchedules.continues("s"),
+                    runs = listOf(run),
+                )
+            )
+        }
+        fake.change(started("s", "other", now - 2 * hour, "working"))
+        fake.setQueue("s", listOf(queued(text = "Look at the open issues.")))
+        settle()
+        val row = tag("automation-${id("report")}")
+        val sent = hasText("Sent 1h ago", substring = true)
+        row.assert(sent)
+        fake.change(started("previous", "report", now - 3 * hour, "working"))
+        settle()
+        row.assert(sent).assert(hasText("Working", substring = true))
+        fake.change(started("previous", "report", now - 3 * hour, "needs-you").waiting())
+        settle()
+        text("Needs attention").assertExists()
+        row.assert(sent).assert(hasText("Needs you", substring = true)).performClick()
+        settle()
+        tag("automation-page").performScrollToNode(hasTestTag("run-${id("r")}"))
+        tag("run-${id("r")}").assert(hasText("Sent"))
+    }
+
+    @Test
+    fun earlierWorkDoesNotHideTheLatestResult() = runTest {
+        val fake = open {
+            fun runs(outcome: String) = listOf(ScriptedSchedules.run("r", outcome, now - hour))
+            automations(
+                schedules.add("check", runs = runs("failed")),
+                schedules.add("next", runs = runs("started")),
+            )
+        }
+        fake.change(started("first", "check", now - 2 * hour, "working"))
+        fake.change(started("second", "next", now - 2 * hour, "working"))
+        settle()
+        val working = hasText("Working", substring = true)
+        tag("automation-${id("check")}").assert(working).assert(hasText("Failed", substring = true))
+        val row = tag("automation-${id("next")}")
+        row.assert(working).assert(hasText("Started", substring = true))
+        fake.change(started("latest", "next", now - hour, "needs-you").waiting())
+        settle()
+        row.assert(working).assert(hasText("Needs you", substring = true))
+    }
+
+    @Test
     fun theListSaysHowTheSessionOfTheLastRunGoes() = runTest {
         val runs = listOf(ScriptedSchedules.run("r", "started", now - hour))
         val fake = open {
@@ -163,7 +215,7 @@ class AutomationsScreenTest : ShellFixture() {
             tag("automation-${id(name)}").assert(hasText(words, substring = true))
         assertSays("broken", "Failed 1h ago")
         assertSays("busy", "Working")
-        assertSays("gone", "Done 1h ago")
+        assertSays("gone", "Started 1h ago")
 
         tap("automation-search-open")
         tag("automations-FAILED").performScrollTo().performClick()
@@ -176,6 +228,10 @@ class AutomationsScreenTest : ShellFixture() {
         settle()
         fake.change(started("b", "broken", now - hour + 5, "done"))
         settle()
+        assertSays("broken", "Done 1h ago")
+        fake.change(started("a", "broken", now - 9 * hour, "needs-you").waiting())
+        settle()
+        assertSays("broken", "Needs you")
         assertSays("broken", "Done 1h ago")
     }
 

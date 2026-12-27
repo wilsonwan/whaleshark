@@ -1,6 +1,6 @@
 import type { ColourTheme } from "@whaleshark/protocol";
 import { useRef, useState } from "react";
-import { useSavedSetting } from "../saved-settings";
+import { sameValue, useSavedSetting } from "../saved-settings";
 import { newKey } from "../sessions";
 import {
   chosen,
@@ -44,17 +44,18 @@ export function ColourThemes() {
   const themes = { light, dark, own };
   const save = { light: saveLight, dark: saveDark };
   const [draft, setDraft] = useState<ColourTheme>();
-  const [editing, edit] = useState<string>();
+  const [editing, edit] = useState<{ id: string; original: ColourTheme }>();
   const [error, fail] = useState("");
   const file = useRef<HTMLInputElement>(null);
   function begin(theme: ColourTheme, existing?: string) {
     fail("");
-    edit(existing);
-    const taken = [...presets.light, ...presets.dark, ...own.values()];
-    let name = theme.name;
+    edit(existing ? { id: existing, original: theme } : undefined);
+    const taken = [...presets.light, ...presets.dark, ...customThemes().values()];
+    const base = theme.name.trim();
+    let name = base;
     for (let copy = 1; !existing && taken.some((item) => item.name === name); copy++) {
       const suffix = copy === 1 ? " copy" : " copy " + copy;
-      name = theme.name.slice(0, 64 - suffix.length) + suffix;
+      name = base.slice(0, 64 - suffix.length) + suffix;
     }
     setDraft({ ...theme, name });
   }
@@ -69,19 +70,37 @@ export function ColourThemes() {
     }
   }
   function keep(theme: ColourTheme) {
+    if (!draft) return;
+    const latest = customThemes();
+    if (editing) {
+      const saved = latest.get(editing.id);
+      if (!sameValue(saved, editing.original)) {
+        begin(draft);
+        return fail(
+          saved
+            ? "This theme changed elsewhere. Save again to keep a copy."
+            : "This theme was deleted elsewhere. Save again to keep a copy.",
+        );
+      }
+    }
     const name = theme.name.trim();
-    const rest = [...own].filter(([id]) => id !== editing).map(([, item]) => item);
+    const rest = [...latest].filter(([id]) => id !== editing?.id).map(([, item]) => item);
     if (!name || name.length > 64 || /\p{Cc}/u.test(name))
       return fail("Use a name of 1 to 64 characters.");
     if ([...presets.light, ...presets.dark, ...rest].some((item) => item.name === name))
       return fail("Choose a different name.");
     if (rest.length >= 64) return fail("Delete a theme to make room.");
-    const id = editing ?? newKey();
+    const id = editing?.id ?? newKey();
     saveCustomTheme(id, { ...theme, name });
     save[theme.scheme](id);
     setDraft(undefined);
     fail("");
   }
+  const warning = error && (
+    <p role="alert" className="text-small text-error">
+      {error}
+    </p>
+  );
   return (
     <div className="pb-1">
       {(["light", "dark"] as const).map((scheme) => {
@@ -121,7 +140,7 @@ export function ColourThemes() {
                     size="small"
                     variant="quiet"
                     onClick={() => {
-                      if (editing === selected) setDraft(undefined);
+                      if (editing?.id === selected) setDraft(undefined);
                       saveCustomTheme(selected, null);
                       save[scheme]("Original");
                     }}
@@ -184,6 +203,7 @@ export function ColourThemes() {
                         Colours adjusted for readable text.
                       </p>
                     )}
+                    {warning}
                     <div className="flex justify-end gap-2">
                       <Button
                         size="small"
@@ -216,11 +236,7 @@ export function ColourThemes() {
         <Button size="small" onClick={() => file.current?.click()}>
           Import theme
         </Button>
-        {error && (
-          <p role="alert" className="text-small text-error">
-            {error}
-          </p>
-        )}
+        {!draft && warning}
       </div>
     </div>
   );

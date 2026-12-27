@@ -126,6 +126,7 @@ data class Progress(
     val action: Action? = null,
     val step: Step? = null,
     val waiting: Boolean = false,
+    val waitingProblem: String? = null,
     val canCancel: Boolean = false,
     val result: Outcome? = null,
     val changedHostKeys: List<NeedsPersonReason.HostKeyChanged> = emptyList(),

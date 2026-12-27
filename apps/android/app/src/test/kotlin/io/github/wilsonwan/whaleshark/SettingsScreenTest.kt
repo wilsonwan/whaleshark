@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
 import io.github.wilsonwan.whaleshark.protocol.SessionMethods
 import io.github.wilsonwan.whaleshark.saved.Setting
 import io.github.wilsonwan.whaleshark.saved.Settings
@@ -494,6 +495,43 @@ class SettingsScreenTest : ShellFixture() {
         compose
             .onNode(hasText("Permission refused.") and hasAnyAncestor(isDialog()))
             .assertDoesNotExist()
+    }
+
+    private fun apiWriter(key: Boolean) =
+        FakeMachine.settings(
+            "titleWriter" to JsonPrimitive("api"),
+            "titleApi" to api("anthropic"),
+            "titleKeySet" to JsonPrimitive(key),
+        )
+
+    @Test
+    fun addingTheKeyElsewhereEnablesSuggestionsInTheOpenMenu() = runTest {
+        val row = FakeMachine.session("s1").sessionData { put("title", "Before") }
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), row, apiWriter(false)))
+        fake.features += SUGGEST_NAME
+        openList(fake)
+        more("s1")
+        settle()
+        tag("menu-Rename").assertExists()
+        tag("menu-Suggest a new name").assertDoesNotExist()
+        fake.titleKeySet = true
+        fake.change(apiWriter(true))
+        settle()
+        tag("menu-Suggest a new name").assertExists()
+    }
+
+    @Test
+    fun removingTheKeyElsewhereUpdatesTheOpenSessionsPage() = runTest {
+        val fake = connected(apiWriter(true)) { titleKeySet = true }
+        openSettings("new-sessions")
+        settle()
+        text("Key set.").assertExists()
+        fake.titleKeySet = false
+        fake.change(apiWriter(false))
+        settle()
+        text("Anthropic needs a key").assertExists()
+        text("Key not set.").assertExists()
     }
 
     @Test

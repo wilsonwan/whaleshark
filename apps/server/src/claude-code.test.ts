@@ -1344,28 +1344,41 @@ describe("a copy of a conversation", () => {
   });
 });
 
-test("only imported resumes without saved usage take the first reading as a baseline", async () => {
-  async function resume(imported: boolean) {
-    const original = await openSession("full-access");
-    await turn(original, "mode");
-    const run = await openSession("full-access", true, {
-      imported,
-      reference: ofType(original, "reference")[0]!.reference,
-    });
-    await turn(run, "usage-zero");
-    await turn(run, "usage-10");
-    await turn(run, "usage-15");
-    return ofType(run, "usage");
-  }
-  expect(await resume(false)).toMatchObject([
+test("an ordinary resume without saved usage counts the full first reading", async () => {
+  const original = await openSession("full-access");
+  await turn(original, "mode");
+  const run = await openSession("full-access", true, {
+    reference: ofType(original, "reference")[0]!.reference,
+  });
+  await turn(run, "usage-zero");
+  await turn(run, "usage-10");
+  await turn(run, "usage-15");
+  expect(ofType(run, "usage")).toMatchObject([
     { input: 10, cost: 10 },
     { input: 5, cost: 5 },
   ]);
-  expect(await resume(true)).toMatchObject([
-    { totalsOnly: true, totals: { models: [{ input: 10 }] } },
-    { input: 5, cost: 5 },
-  ]);
 });
+
+test.each(["imported", "copy"])(
+  "the first paid turn counts once without saved usage (%s)",
+  async (kind) => {
+    const original = await openSession("full-access");
+    await turn(original, "mode");
+    await turn(original, "usage-10");
+    const reference = ofType(original, "reference")[0]!.reference;
+    const run = await openSession("full-access", true, {
+      imported: true,
+      ...(kind === "copy" ? { copyOf: { reference } } : { reference }),
+    });
+    await turn(run, "usage-zero");
+    await turn(run, "usage-12");
+    await turn(run, "usage-15");
+    expect(ofType(run, "usage")).toMatchObject([
+      { input: 2, output: 2, cost: 2 },
+      { input: 3, cost: 3 },
+    ]);
+  },
+);
 
 test("a zeroed first result after a resume leaves the stored totals in place", async () => {
   const original = await openSession("full-access");

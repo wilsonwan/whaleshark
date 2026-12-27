@@ -65,7 +65,7 @@ interface Live {
   exitWhileOpening?: Extract<AdapterEvent, { type: "exited" }>;
   /** The `seq` of the session when its conversation was copied. */
   copiedAt?: number;
-  reference?: string;
+  preparedReference?: string;
   turn?: Turn;
   usageTurn?: UsageTurn;
   idle?: unknown;
@@ -518,7 +518,7 @@ export class SideChats {
     const adapter = this.#adapter(agent);
     if (!adapter || !hasSideChats(adapter)) throw new Error("This agent cannot have a side chat.");
     live.copiedAt = session.seq;
-    live.reference = undefined;
+    live.preparedReference = undefined;
     return openCopy(
       options,
       source,
@@ -552,6 +552,10 @@ export class SideChats {
       const agent = live.agent ?? (await (live.opening ?? this.#start(live)));
       if (live.turn !== turn) return;
       if (!agent) throw new Error("The agent closed before it took the question. Ask again.");
+      if (live.preparedReference !== undefined) {
+        this.#save(live, { reference: live.preparedReference });
+        live.preparedReference = undefined;
+      }
       await agent.startTurn(text, []);
     } catch (error) {
       if (live.turn !== turn) return;
@@ -577,11 +581,13 @@ export class SideChats {
         );
       case "reference":
         turn?.finishCopy?.();
-        live.reference = event.reference;
+        if (event.reference === live.record.reference) return;
+        if (turn) this.#save(live, { reference: event.reference });
+        else live.preparedReference = event.reference;
         return;
       case "conversation-gone":
         void this.#letGo(live);
-        live.reference = undefined;
+        live.preparedReference = undefined;
         this.#save(live, { reference: undefined, usageSoFar: undefined });
         return this.#settle(live, { kind: "failed", error: chatGoneText });
       case "usage":
@@ -654,11 +660,7 @@ export class SideChats {
     turn.finishCopy?.();
     const { clock, store } = this.#options;
     if (turn.stop !== undefined) clock.clearTimeout(turn.stop);
-    const record = {
-      ...live.record,
-      working: false,
-      reference: live.reference ?? live.record.reference,
-    };
+    const record = { ...live.record, working: false };
     live.timeline.commit(() => {
       live.timeline.settle(clock.now(), settlement(outcome).turnEnd);
       store.update({ ...record, seq: live.timeline.seq });

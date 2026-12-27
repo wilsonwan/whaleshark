@@ -98,8 +98,9 @@ You can also press **Update** next to the computer there, or on a page that need
 newer server. **Update all**, above the computers, does every one at once.
 
 - If something of your own runs there, such as a command in a terminal, a dictation or a download, the
-  update waits until that is done, and then for a minute without one. **Update now** does not wait, and
-  says first what it would stop. **Cancel** drops it.
+  update waits until that is done, and then for a minute without one. **Update now** asks before it
+  stops work. If you confirm only the sessions it names, other work can still hold up the update.
+  The phone tells you when this happens. Try again once that work finishes. **Cancel** drops the update.
 - For an agent that is in the middle of a command, it waits a minute at most.
 - A server from before this was possible still waits until its agents are done.
 - You can close the app. The computer finishes the update alone. Only where it says **Keep the app
@@ -265,7 +266,10 @@ Press and hold an empty place on the home screen, choose **Widgets**, then **Wha
   at the top; press it to open the next one. The microphone and the plus start a session by voice or
   by text.
 - **Usage limits** shows what is left of the limits of your agents. Make it small, and it shows only
-  the limit with the least left.
+  the limit with the least left. The time is the oldest reading among the limits you choose.
+  If a refresh fails, the widget shows **Last known** and the reading time if available. The small
+  widget says **Stale**. If a computer that supplied a balance disconnects, the widget keeps the last
+  balances until you reconnect or forget that computer. With no reading to show, it says **Unavailable**.
 
 When you place a widget, you choose what it shows. To change that later, press and hold the widget
 and press the pencil. The time in a widget says when it was last read: a widget changes while the

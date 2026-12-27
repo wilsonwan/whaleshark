@@ -14,6 +14,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGED_QUICK_REPLIES
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
+import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
@@ -25,12 +26,14 @@ import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_VIDEO
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_TOOLS
@@ -92,6 +95,7 @@ import io.github.wilsonwan.whaleshark.protocol.PageRead
 import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.PortStreams
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
+import io.github.wilsonwan.whaleshark.protocol.QUESTION_LIMITS
 import io.github.wilsonwan.whaleshark.protocol.QUEUED_FILE_REUSE
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.QUEUE_ACTION_REVISIONS
@@ -216,6 +220,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CUSTOM_ACP,
         ARCHIVE_AFTER_MERGE,
         RESET_ID,
+        CLI_CONVERSATIONS,
         Guests.FEATURE,
         GUEST_NOTICES,
         Guests.LOANS,
@@ -225,6 +230,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SESSION_SEARCH,
         SPEECH_RECOMMENDATION,
         ANSWER_ATTACHMENTS,
+        QUESTION_LIMITS,
         SAY_INSTEAD,
         SIDE_CHATS,
         QUICK_REPLIES,
@@ -290,8 +296,10 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         QUEUE_ACTIONS,
         DEVICES,
         DEVICE_INPUT,
+        DEVICE_PAUSE,
         DEVICE_USE,
         AGENT_DESKTOPS,
+        DESKTOP_CONTROL,
         DESKTOP_PASTE,
         DESKTOP_VIDEO,
         BUILDS,

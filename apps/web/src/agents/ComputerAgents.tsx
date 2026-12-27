@@ -324,7 +324,7 @@ export function ComputerAgents() {
   );
 }
 
-function ownsModels(c: Computer) {
+export function ownsModels(c: SettingsTarget) {
   return c.settings?.onlyHere?.some((id) => id === "agentPreferences" || id === "onlyModels");
 }
 
@@ -380,7 +380,6 @@ function Detail({ copies }: { copies: Copy[] }) {
       {agent.capabilities.models && (
         <SourceProvider source={host.source}>
           <AgentModels
-            key={host.machine}
             agent={agent}
             setup={setup}
             locked={preferences.disabled}

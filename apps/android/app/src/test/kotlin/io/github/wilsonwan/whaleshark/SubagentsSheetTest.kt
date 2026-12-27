@@ -282,18 +282,142 @@ class SubagentsSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun anEmptyLookupCanBeReopenedFromHistory() = runTest {
+        val machine = open(200)
+        await(hasText("message 200"))
+        assertTrue(sessions.timeline.value!!.loadTo(40))
+        settle()
+        openMenuList()
+        settle()
+        tag("look-back").assertDoesNotExist()
+        press("close-subagents")
+        machine.publish("s", subagent(201, running))
+        settle()
+        openMenuList()
+        settle()
+        tag("subagent-i201").assertExists()
+    }
+
+    @Test
+    fun retryRefreshesTheLatestRunsAfterReachingTheBeginning() = runTest {
+        val machine = open(200, { if (it == 190) subagent(it, done) else row(it) })
+        await(hasText("message 200"))
+        assertTrue(sessions.timeline.value!!.loadTo(40))
+        settle()
+        openMenuList()
+        settle()
+        press("look-back")
+        settle()
+        tag("look-back").assertDoesNotExist()
+        press("close-subagents")
+        machine.publish("s", subagent(201, running))
+        settle()
+        machine.failNext("timeline.fetch", "busy", "busy")
+        openMenuList()
+        settle()
+        tag("look-back").assertTextContains("Try again")
+        press("look-back")
+        settle()
+        tag("subagent-i201").assertExists()
+    }
+
+    @Test
+    fun aRunFoundInHistoryCanFinishWhileDetached() = runTest {
+        val machine =
+            open(300, { if (it == 140) subagent(it, running) else row(it) }) {
+                capabilities("stopSubagent")
+            }
+        await(hasText("message 300"))
+        val store = sessions.timeline.value!!
+        assertTrue(store.loadTo(40))
+        settle()
+        openMenuList()
+        settle()
+        tag("stop-i140").assertExists()
+        press("close-subagents")
+        machine.publish("s", subagent(140, done) { put("rev", 301) })
+        settle()
+        openMenuList()
+        settle()
+        tag("subagent-i140").assertExists()
+        tag("stop-i140").assertDoesNotExist()
+        assertTrue(store.snapshot.value.items.none { it.seq == 140L })
+    }
+
+    @Test
+    fun aRunBetweenRefreshesStaysVisiblePastTheNewestPage() = runTest {
+        val machine = open(300)
+        await(hasText("message 300"))
+        val store = sessions.timeline.value!!
+        assertTrue(store.loadTo(40))
+        settle()
+        openMenuList()
+        settle()
+        press("close-subagents")
+        machine.publish("s", subagent(301, running), *(302..351).map { row(it) }.toTypedArray())
+        settle()
+        openMenuList()
+        settle()
+        tag("subagent-i301").assertExists()
+        assertTrue(store.snapshot.value.items.none { it.seq >= 301L })
+    }
+
+    @Test
+    fun lookingBeforeAJumpStillShowsTheLatestRunAfterwards() = runTest {
+        val machine = open(300, { if (it == 280) subagent(it, done) else row(it) })
+        await(hasText("message 300"))
+        openMenuList()
+        tag("subagent-i280").assertExists()
+        press("look-back")
+        settle()
+        press("close-subagents")
+        val store = sessions.timeline.value!!
+        val before = machine.params("timeline.fetch").size
+        assertTrue(store.loadTo(40))
+        assertTrue(store.snapshot.value.detached)
+        assertEquals(before + 1, machine.params("timeline.fetch").size)
+        assertTrue(store.snapshot.value.items.none { it.seq == 150L })
+        machine.publish("s", subagent(301, done))
+        settle()
+        openMenuList()
+        settle()
+        tag("subagent-i280").assertExists()
+        tag("subagent-i301").assertExists()
+        press("close-subagents")
+        machine.publish("s", subagent(302, done))
+        settle()
+        openMenuList()
+        settle()
+        tag("subagent-i302").assertExists()
+        val resumed = machine.params("timeline.fetch").size
+        press("look-back")
+        settle()
+        assertEquals(
+            "252",
+            machine.params("timeline.fetch")[resumed].getValue("before").jsonPrimitive.content,
+        )
+    }
+
+    @Test
     fun returningToLatestRestartsTheLookupEvenWithoutNewMessages() = runTest {
-        open(1100, { if (it in setOf(3, 1000)) subagent(it, done) else row(it) })
+        val machine = open(1100, { if (it in setOf(3, 1000)) subagent(it, done) else row(it) })
         await(hasText("message 1100"))
         val store = sessions.timeline.value!!
         val cursor = store.snapshot.value.cursor
         assertTrue(store.loadTo(90))
         settle()
         assertTrue(store.snapshot.value.detached)
+        val before = machine.calls.count { it.method == "timeline.fetch" }
         openMenuList()
-        tag("subagent-i1000").assertExists()
-        press("look-back")
         settle()
+        tag("subagent-i1000").assertExists()
+        assertEquals(3, machine.calls.count { it.method == "timeline.fetch" } - before)
+        repeat(4) {
+            val previous = machine.calls.count { it.method == "timeline.fetch" }
+            press("look-back")
+            settle()
+            assertTrue(machine.calls.count { it.method == "timeline.fetch" } - previous in 1..5)
+        }
         tag("subagent-i3").assertExists()
         tag("look-back").assertDoesNotExist()
         press("close-subagents")

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { blockViewChange } from "../history/history";
 import type { AgentList } from "../new-session/agents";
 import { useConnection, type Agent } from "../sessions";
+import { useEditingComputer } from "../settings";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
@@ -118,6 +119,7 @@ function Progress({
 
 export function SetupDialog(props: Props) {
   const { selection, setups, select, machine, list, reload } = props;
+  useEditingComputer(setups.source);
   const { agent, action, run } = selection;
   const connection = useConnection();
   const methods = action === "signIn" ? agent.setup?.signIn?.providerMethods : undefined;

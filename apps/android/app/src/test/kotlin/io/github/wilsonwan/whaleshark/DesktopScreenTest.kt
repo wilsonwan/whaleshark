@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.DeviceImage
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.nio.ByteBuffer
@@ -62,11 +63,16 @@ class DesktopScreenTest : ShellFixture() {
         devices.has(id, "session" to JsonPrimitive(session), "platform" to JsonPrimitive("linux"))
     }
 
-    private suspend fun TestScope.enter(running: Boolean = true, modern: Boolean = true) {
+    private suspend fun TestScope.enter(
+        running: Boolean = true,
+        modern: Boolean = true,
+        control: Boolean = false,
+    ) {
         fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
         devices.offer()
         if (modern) fake.features = fake.features + AGENT_DESKTOPS
+        if (control) fake.features = fake.features + DESKTOP_CONTROL
         add("desktop/other", "other")
         if (running) add(DESKTOP, "s1")
         openList(fake)
@@ -97,14 +103,123 @@ class DesktopScreenTest : ShellFixture() {
         tag("device-screen").assertIsDisplayed()
     }
 
-    private suspend fun TestScope.watch() {
-        enter()
+    private suspend fun TestScope.watch(control: Boolean = false) {
+        enter(control = control)
         tap("watch-desktop")
         settle()
         assertEquals(JsonPrimitive(DESKTOP), fake.params("devices.attach").single()["device"])
         picture()
         tag("device-control").assertTextEquals("Watching desktop")
         assertTrue(input.isEmpty())
+    }
+
+    @Test
+    fun anotherWindowMustGiveBackBeforeThePhoneCanTakeOver() = runTest {
+        watch(control = true)
+        val conflict = "Another window controls this desktop."
+        fake.failNext("devices.control", "conflict", conflict)
+        fake.answers("devices.control") { buildJsonObject {} }
+        tap("take-control")
+        settle()
+        connectionPicture("desktop-conflict")
+        tag("device-control").assertTextEquals("Watching desktop")
+        compose.onNodeWithText(conflict).assertIsDisplayed()
+        tag("give-back").assertDoesNotExist()
+        assertTrue(input.isEmpty())
+        val granted = fake.hold("devices.control")
+        tap("take-control")
+        settle()
+        tag("device-control").assertTextEquals("Watching desktop")
+        tag("take-control").assertIsNotEnabled()
+        val take = buildJsonObject {
+            put("transfer", transfer)
+            put("action", "take")
+        }
+        assertEquals(listOf(take, take), fake.params("devices.control"))
+        granted.complete(Unit)
+        settle()
+        tag("device-control").assertTextEquals("The agent waits")
+        compose.onNodeWithText(conflict).assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(16000)
+        assertTrue(input.isEmpty())
+        tap("give-back")
+        settle()
+        assertEquals(JsonPrimitive(DESKTOP), fake.params("devices.giveBack").single()["device"])
+        tag("take-control").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-mdpi")
+    fun theConflictHidesAndReturnsWithTheLandscapeControls() = runTest {
+        watch(control = true)
+        val conflict = "Another window controls this desktop."
+        fake.failNext("devices.control", "conflict", conflict)
+        tap("take-control")
+        settle()
+        compose.onNodeWithText(conflict).assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(4000)
+        tag("take-control").assertDoesNotExist()
+        compose.onNodeWithText(conflict).assertDoesNotExist()
+        tag("device-screen").performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText(conflict).assertIsDisplayed()
+        tag("device-screen").performTouchInput { click(center) }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onNodeWithText(conflict).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPictureLeftOverFromAnOlderServerCannotGrantControl() = runTest {
+        watch()
+        val book = checkNotNull(shell.machines.value!!.single().sessions).devices
+        val screen = book.screen(DESKTOP)
+        fake.drop()
+        fake.features = fake.features + DESKTOP_CONTROL
+        fake.connect()
+        assertTrue(screen.showing)
+        assertNull(screen.control)
+        book.take(screen)
+        assertNull(book.taken)
+    }
+
+    @Test
+    fun changingPictureQualityReturnsTheDesktopToWatching() = runTest {
+        watch(control = true)
+        fake.answers("devices.control") { buildJsonObject {} }
+        tap("take-control")
+        settle()
+        tag("give-back").assertIsDisplayed()
+        val old = transfer
+        costly.value = true
+        testScheduler.runCurrent()
+        assertNotEquals(old, transfer)
+        picture()
+        tag("device-control").assertTextEquals("Watching desktop")
+        tag("take-control").assertIsDisplayed()
+        assertEquals(1, fake.params("devices.control").size)
+    }
+
+    @Test
+    fun aLateGrantCannotControlAReopenedDesktop() = runTest {
+        watch(control = true)
+        fake.answers("devices.control") { buildJsonObject {} }
+        val granted = fake.hold("devices.control")
+        tap("take-control")
+        settle()
+        val old = transfer
+        tap("leave-device")
+        settle()
+        tap("watch-desktop")
+        settle()
+        assertNotEquals(old, transfer)
+        picture()
+        granted.complete(Unit)
+        settle()
+        tag("device-control").assertTextEquals("Watching desktop")
+        tap("take-control")
+        settle()
+        assertEquals(JsonPrimitive(transfer), fake.params("devices.control").last()["transfer"])
+        tag("give-back").assertIsDisplayed()
     }
 
     @Test

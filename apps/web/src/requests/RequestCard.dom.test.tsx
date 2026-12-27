@@ -453,8 +453,8 @@ describe("a question", () => {
     },
   );
 
-  function withFiles() {
-    const { source, user } = start([asking(questionRequest())]);
+  function withFiles(request: Request = questionRequest()) {
+    const { source, user } = start([asking(request)]);
     const status = {
       source: "server",
       machine: "cellar",
@@ -475,6 +475,34 @@ describe("a question", () => {
     });
     return { source, user, attachment, file };
   }
+
+  test("folded questions exclude pending and failed uploads", async () => {
+    const request = questionRequest();
+    const [first, second] = request.questions;
+    const { source, user, attachment, file } = withFiles({
+      ...request,
+      questions: [{ ...first, multiple: true, minItems: 2, maxItems: 2 }, second],
+    });
+    const upload = deferred<Outcome<typeof attachment>>();
+    const started = vi.spyOn(source, "upload").mockReturnValue(upload.promise);
+    await open();
+    const region = within(card("Sample agent has 2 questions"));
+    for (const name of [/Loop/, /Ports/, /Tests/]) {
+      await user.click(region.getByRole("checkbox", { name }));
+    }
+    const send = region.getByRole("button", { name: "Send answers" });
+    expect(send.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.drop(region.getByRole("textbox", { name: "Your answer" }), {
+      dataTransfer: { files: [file] },
+    });
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    const heading = region.getByRole("button", { name: "Sample agent has 2 questions" });
+    await user.click(heading);
+    expect(heading.textContent).toContain("1 of 2 answered");
+    await act(async () => upload.resolve(failed("Upload failed")));
+    expect(heading.textContent).toContain("1 of 2 answered");
+  });
 
   test("an upload finishes in the message box when another device answers", async () => {
     const { source, user, attachment, file } = withFiles();
@@ -525,6 +553,35 @@ describe("a question", () => {
       expect(region.queryByText("plan.txt")).toBeNull();
     },
   );
+
+  test("exactly two choices include a written answer", async () => {
+    const question = {
+      text: "Choose exactly 2. A written answer counts as one. other",
+      header: null,
+      multiple: true,
+      written: true,
+      minItems: 2,
+      maxItems: 2,
+      options: [
+        { label: "A", description: null },
+        { label: "B", description: null },
+      ] as const,
+    };
+    const { user } = start([asking({ ...questionRequest(), questions: [question] })]);
+    await open();
+    const region = within(card("Sample agent has a question"));
+    const send = region.getByRole("button", { name: "Send answer" });
+    await user.click(region.getByRole("checkbox", { name: "A" }));
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    const written = region.getByRole("textbox", { name: "Your answer" });
+    await user.type(written, "extra");
+    expect(send.getAttribute("aria-disabled")).not.toBe("true");
+    await user.click(region.getByRole("checkbox", { name: "B" }));
+    expect(send.getAttribute("aria-disabled")).toBe("true");
+    await user.clear(written);
+    expect(send.getAttribute("aria-disabled")).not.toBe("true");
+    expect(region.getByText(question.text).parentElement?.textContent).toBe(question.text);
+  });
 
   test("Send answers is enabled only when every question is answered, and sends the answers", async () => {
     const { user, source } = start([asking(questionRequest())]);

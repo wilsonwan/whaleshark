@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  encodeDevicePause,
   encodeDevicePicture,
   encodeDeviceSize,
   type DevicePicture,
@@ -31,7 +32,7 @@ export interface PictureLineOptions {
 }
 
 interface Waiting {
-  type: "size" | "full" | "change";
+  type: "pause" | "size" | "full" | "change";
   pieces: Uint8Array[];
   since: number;
   startedAt?: number;
@@ -56,6 +57,7 @@ export class PictureLine {
   #arrived = 0;
   #total = 0;
   #confirmed = 0;
+  #pauseEnd = 0;
   #window = startWindow;
   #shortest = Infinity;
   #shortestBefore = Infinity;
@@ -87,10 +89,25 @@ export class PictureLine {
     return this.#queue.length === 0 && this.unconfirmed < this.#window;
   }
 
+  get isPaused(): boolean {
+    return this.#confirmed < this.#pauseEnd || this.#queue.some(({ type }) => type === "pause");
+  }
+
+  pause(): void {
+    if (!this.#size) return;
+    this.#size = undefined;
+    this.#dropPictures();
+    this.#needsFull = true;
+    this.#queue.push(this.#waiting("pause", [encodeDevicePause()]));
+    this.#pump();
+  }
+
   size(size: DevicePictureSize): void {
     if (isDeepStrictEqual(size, this.#size)) return;
     this.#size = size;
-    this.#queue = this.#queue.filter(({ startedAt }) => startedAt !== undefined);
+    this.#queue = this.#queue.filter(
+      ({ type, startedAt }) => type === "pause" || startedAt !== undefined,
+    );
     this.#needsFull = true;
     this.#queue.push(
       this.#waiting("size", [encodeDeviceSize(size.width, size.height, size.screen)]),
@@ -162,7 +179,7 @@ export class PictureLine {
 
   #dropPictures(): void {
     this.#queue = this.#queue.filter(
-      ({ type, startedAt }) => type === "size" || startedAt !== undefined,
+      ({ type, startedAt }) => type === "pause" || type === "size" || startedAt !== undefined,
     );
   }
 
@@ -205,6 +222,7 @@ export class PictureLine {
         next.startedAt = startedAt;
         const piece = next.pieces.shift()!;
         this.#total += piece.length;
+        if (next.type === "pause") this.#pauseEnd = this.#total;
         const filledWindow = this.unconfirmed >= this.#window;
         this.#sent.push({ end: this.#total, at: this.#now(), filledWindow });
         this.#options.write(piece);

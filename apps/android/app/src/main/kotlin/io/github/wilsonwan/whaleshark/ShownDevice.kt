@@ -7,11 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.IntSize
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAUSE_FRAME
 import io.github.wilsonwan.whaleshark.protocol.DeviceAnswers
 import io.github.wilsonwan.whaleshark.protocol.DeviceChange
 import io.github.wilsonwan.whaleshark.protocol.DeviceEnding
 import io.github.wilsonwan.whaleshark.protocol.DeviceImage
 import io.github.wilsonwan.whaleshark.protocol.DeviceImages
+import io.github.wilsonwan.whaleshark.protocol.DeviceInputs
 import io.github.wilsonwan.whaleshark.protocol.DeviceQuality
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
 import io.github.wilsonwan.whaleshark.protocol.readDeviceChange
@@ -23,6 +26,7 @@ import kotlin.time.TimeMark
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
@@ -64,6 +68,9 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     var showing by mutableStateOf(false)
         private set
 
+    var paused by mutableStateOf(false)
+        private set
+
     var gone by mutableStateOf(false)
         private set
 
@@ -76,7 +83,11 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
         private set
 
     private sealed interface Word {
-        class Frame(val bytes: ByteArray) : Word
+        class Frame(val bytes: ByteArray) : Word {
+            val suspended =
+                if (bytes.firstOrNull()?.toInt() == DEVICE_PAUSE_FRAME) CompletableDeferred<Unit>()
+                else null
+        }
 
         class Note(val note: PlayerNote) : Word
 
@@ -89,7 +100,9 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
         REFUSED,
     }
 
-    private val desktop = machine.devices.isDesktop(id)
+    private val desktop
+        get() = machine.devices.isDesktop(id)
+
     private val calls = machine.actions.devices
     private val best = MutableStateFlow(DeviceQuality.HIGH)
     private val quality: Flow<DeviceQuality> =
@@ -98,6 +111,14 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
         }
     private val troubles = ArrayDeque<TimeMark>()
     private val place = MutableStateFlow<IntSize?>(null)
+
+    class DesktopControl(val connection: Connected, val transfer: Long) {
+        var pending by mutableStateOf(false)
+        var message by mutableStateOf<String?>(null)
+    }
+
+    var control by mutableStateOf<DesktopControl?>(null)
+        private set
 
     private var followers = 0
     private var followed: Connected? = null
@@ -112,6 +133,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
     @Volatile private var input: Pair<Connected, Long>? = null
 
     fun act(frame: ByteArray) {
+        if (paused && !DeviceInputs.isTouchCancel(frame)) return
         val (connection, transfer) = input ?: return
         machine.link.sendData(connection, transfer, frame)
     }
@@ -136,7 +158,10 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
 
     /** Nothing draws on [surface] any more once this returns. */
     fun hide(surface: Surface) {
-        if (player.hide(surface) && still == null) showing = false
+        if (player.hide(surface) && still == null) {
+            if (!desktop) paused = true
+            showing = false
+        }
     }
 
     fun retry() {
@@ -218,9 +243,14 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                     if (output == TerminalOutput.Unreadable) end.complete(End.STOPPED)
                     if (output !is TerminalOutput.Bytes || output.transfer != transfer)
                         return@collect
+                    val frame = Word.Frame(output.bytes)
+                    if (frame.suspended != null) {
+                        arrived.send(frame)
+                        frame.suspended.await()
+                    }
                     received += output.bytes.size
                     machine.link.sendData(connection, transfer, DeviceAnswers.confirm(received))
-                    arrived.send(Word.Frame(output.bytes))
+                    if (frame.suspended == null) arrived.send(frame)
                 }
             }
             launch(start = CoroutineStart.UNDISPATCHED) {
@@ -232,6 +262,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                     }
                 }
             }
+            var pictures: Job? = null
             try {
                 when (val reply = calls.attach(connection, id, transfer, wanted)) {
                     is Failure -> {
@@ -239,6 +270,8 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                         End.REFUSED
                     }
                     is Success -> {
+                        if (desktop && DESKTOP_CONTROL in connection.features)
+                            control = DesktopControl(connection, transfer)
                         input = connection to transfer
                         launch {
                             place.filterNotNull().collect {
@@ -250,7 +283,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                             quality.first { it != wanted }
                             end.complete(End.QUALITY)
                         }
-                        launch {
+                        pictures = launch {
                             val images = DeviceImages()
                             fun answer(data: ByteArray) =
                                 machine.link.sendData(connection, transfer, data)
@@ -258,6 +291,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                                 is Word.Frame ->
                                     try {
                                         images.receive(word.bytes)?.let(::draw)
+                                        word.suspended?.complete(Unit)
                                     } catch (_: IllegalStateException) {
                                         end.complete(End.STOPPED)
                                     }
@@ -270,11 +304,17 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                 }
             } finally {
                 input = null
-                if (desktop) {
-                    still = null
-                    showing = false
-                }
                 coroutineContext.cancelChildren()
+                if (!desktop && size != null) paused = true
+                if (desktop) {
+                    withContext(NonCancellable) { pictures?.join() }
+                    showing = false
+                    still = null
+                    if (control != null) {
+                        control = null
+                        machine.devices.letGo(id)
+                    }
+                }
                 machine.scope.launch { calls.detach(connection, transfer) }
             }
         }
@@ -282,6 +322,11 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
 
     private fun draw(image: DeviceImage) {
         when (image) {
+            DeviceImage.Pause -> {
+                paused = true
+                showing = false
+                player.startOver()
+            }
             is DeviceImage.Size -> {
                 size = image.screen ?: image
                 player.resize(image)
@@ -291,6 +336,7 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
                 else
                     decodePicture(image.bytes, fullRoom)?.let {
                         still = it.bitmap
+                        paused = false
                         showing = true
                     }
         }
@@ -298,12 +344,17 @@ internal class ShownDevice(private val machine: MachineSessions, val id: String)
 
     private fun heed(note: PlayerNote, answer: (ByteArray) -> Unit) {
         when (note) {
-            PlayerNote.DREW -> {
-                still = null
-                showing = true
-            }
+            PlayerNote.DREW ->
+                if (player.hasDrawn) {
+                    paused = false
+                    still = null
+                    showing = true
+                }
             PlayerNote.RENEW -> answer(DeviceAnswers.renew())
-            PlayerNote.TROUBLE -> simplify()
+            PlayerNote.TROUBLE -> {
+                if (!desktop) paused = true
+                simplify()
+            }
         }
     }
 

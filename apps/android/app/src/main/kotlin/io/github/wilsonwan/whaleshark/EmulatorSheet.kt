@@ -66,7 +66,7 @@ internal fun EmulatorSheet(
                 .testTag("emulator-sheet"),
             Arrangement.spacedBy(14.dp),
         ) {
-            if (!form.isDeleting) Choices(form, enabled)
+            if (!form.isDeleting && !form.saved) Choices(form, enabled)
             Notes(form, name, tester, offered, computer)
             offered?.offer?.let { offer ->
                 ReadTerms(offer.terms, canInstall) { desk.install(form, offered) }
@@ -87,9 +87,10 @@ internal fun EmulatorSheet(
                 Modifier.fillMaxWidth()
                     .padding(horizontal = side)
                     .padding(top = 4.dp, bottom = 16.dp),
-                if (form.device == null) Arrangement.End else Arrangement.SpaceBetween,
+                if (form.device == null || form.saved) Arrangement.End
+                else Arrangement.SpaceBetween,
             ) {
-                if (form.device != null)
+                if (form.device != null && !form.saved)
                     Action("Delete", "emulator-delete", enabled = enabled, look = Look.DANGER) {
                         form.isDeleting = true
                     }
@@ -110,7 +111,11 @@ internal fun EmulatorSheet(
                         }
                     else
                         Action(
-                            if (form.device == null) "Create and start" else "Save",
+                            when {
+                                form.saved -> "Start again"
+                                form.device == null -> "Create and start"
+                                else -> "Save"
+                            },
                             "emulator-save",
                             enabled = enabled && !form.isSame,
                             look = Look.FILLED,
@@ -191,10 +196,12 @@ private fun Notes(
     val lines =
         listOfNotNull<Pair<String, Color>>(
             tester?.let { "$it is testing on it." to warns },
+            ("Settings saved." to muted).takeIf { form.saved },
             ("Delete $name with the apps and data on it?" to muted).takeIf { form.isDeleting },
             ("With another Android it starts empty. The apps and data on it are deleted." to warns)
                 .takeIf {
                     !form.isDeleting &&
+                        !form.saved &&
                         form.old != null &&
                         form.old.version != form.settings.version
                 },

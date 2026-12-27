@@ -1,9 +1,31 @@
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { errorCode, type Result } from "@whaleshark/protocol";
-import { closeCli, focusAfterClose, getOverlays, useOverlays, type Overlays } from "../shell";
+import { composerOf, focusComposer } from "../composer";
+import {
+  closeCli,
+  closeOverlaysTo,
+  focusAfterClose,
+  getOverlays,
+  useOverlays,
+  type Overlays,
+} from "../shell";
 import { TrustStep } from "./TrustStep";
 import { shownPath } from "./git-folder-search";
-import { sinceText, showSession, SourceProvider } from "../sessions";
+import {
+  connectionId,
+  type SessionSource,
+  sinceText,
+  showSession,
+  SourceProvider,
+  whenListed,
+} from "../sessions";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Checkbox } from "../ui/Checkbox";
@@ -12,6 +34,17 @@ import { Button } from "../ui/Button";
 type Listing = Result<"sessions.cli">;
 type Row = Listing["conversations"][number];
 
+type Snapshot = { connection: number; listing: Listing };
+const recent = new WeakMap<SessionSource, Snapshot>();
+
+function withoutRow(snapshot: Snapshot, row: Row): Snapshot {
+  const { listing } = snapshot;
+  const conversations = listing.conversations.filter((item) =>
+    row.key ? item.key !== row.key : item.id !== row.id,
+  );
+  return { ...snapshot, listing: { ...listing, conversations } };
+}
+
 export function CliDialog() {
   const { cli } = useOverlays();
   return cli ? <Conversations target={cli} /> : null;
@@ -19,7 +52,24 @@ export function CliDialog() {
 
 function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
   const { source, folder } = target;
-  const [listing, setListing] = useState<Listing>();
+  const connection = connectionId(
+    useSyncExternalStore(source.subscribeConnection, source.getConnection),
+  );
+  const [latest, setLatest] = useState(() => recent.get(source));
+  const [held, setHeld] = useState<Snapshot>();
+  const listing = latest?.listing;
+  const rows = held?.listing.conversations ?? listing?.conversations;
+  const stale = latest?.connection !== connection;
+  const [attempt, retry] = useState(0);
+  const scroll = useRef(0);
+  const keepPlace = useCallback((list: HTMLDivElement | null) => {
+    if (!list) return;
+    list.scrollTop = scroll.current;
+    return () => {
+      scroll.current = list.scrollTop;
+    };
+  }, []);
+  const [listError, setListError] = useState("");
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(60);
@@ -27,30 +77,83 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
   const [confirm, setConfirm] = useState<Row>();
   const [trust, setTrust] = useState<{ project: string; row: Row }>();
   const [busy, setBusy] = useState(false);
+  const stopWaiting = useRef<() => void>(undefined);
+  const checkSelection = useEffectEvent((fresh: Listing) => {
+    const key = trust?.row.key ?? confirm?.key;
+    if (key && !fresh.conversations.some((row) => row.key === key)) {
+      setTrust(undefined);
+      setConfirm(undefined);
+      setError("This conversation is no longer available.");
+    }
+  });
+  useEffect(() => () => stopWaiting.current?.(), [source]);
   useEffect(() => {
+    setConfirm((row) => (row?.key ? row : undefined));
+    setTrust((selection) => (selection?.row.key ? selection : undefined));
+    if (connection === null) return;
+    setListError("");
     let stopped = false;
     void source.listCli().then((result) => {
       if (stopped) return;
-      if (result.ok) setListing(result.value);
-      else setError(result.failure.message);
+      if (result.ok) {
+        const snapshot = { connection, listing: result.value };
+        recent.set(source, snapshot);
+        setLatest(snapshot);
+        setHeld((previous) =>
+          previous?.connection === connection ||
+          previous?.listing.conversations.every((row) => row.key)
+            ? previous
+            : undefined,
+        );
+        checkSelection(result.value);
+      } else {
+        setTrust(undefined);
+        setConfirm(undefined);
+        setListError(result.failure.message);
+      }
     });
     return () => {
       stopped = true;
     };
-  }, [source]);
+  }, [source, connection, attempt]);
   async function take(row: Row) {
-    if (busy) return;
-    if (row.active && confirm !== row) {
+    if (busy || stale) return;
+    setHeld(undefined);
+    const current = row.key
+      ? latest?.listing.conversations.find((item) => item.key === row.key)
+      : row;
+    if (!current) {
+      setConfirm(undefined);
+      setError("This conversation is no longer available.");
+      return;
+    }
+    if (current.active && confirm !== row) {
       setConfirm(row);
       return;
     }
     setBusy(true);
     setError("");
-    const result = await source.continueCli(row.id, confirm === row);
+    const result = await source.continueCli(current.id, confirm === row);
     if (getOverlays().cli !== target) return;
+    if (result.ok || result.failure.code === errorCode.notFound) {
+      const cached = recent.get(source);
+      if (cached) recent.set(source, withoutRow(cached, current));
+    }
     if (result.ok) {
-      closeCli();
-      showSession(source, result.value);
+      stopWaiting.current = whenListed(
+        source,
+        result.value,
+        ({ id }) => {
+          if (getOverlays().cli !== target) return;
+          showSession(source, id, () => focusComposer(id));
+          closeOverlaysTo(() => composerOf(id));
+        },
+        () => {
+          setBusy(false);
+          setConfirm(undefined);
+          setError("This session is gone.");
+        },
+      );
     } else {
       if (result.failure.code === errorCode.trustRequired) {
         const existing = source
@@ -76,17 +179,15 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
       if (result.failure.code === errorCode.conflict) return setConfirm(row);
       setConfirm(undefined);
       setError(result.failure.message);
-      if (result.failure.code === errorCode.notFound && listing)
-        setListing({
-          ...listing,
-          conversations: listing.conversations.filter((item) => item.id !== row.id),
-        });
+      if (result.failure.code === errorCode.notFound) {
+        setLatest((snapshot) => snapshot && withoutRow(snapshot, current));
+      }
     }
   }
   const display = (path: string) =>
     listing?.home ? (path === listing.home ? "~" : shownPath(path, listing.home)) : path;
   const query = search.trim().toLowerCase();
-  const matches = listing?.conversations.filter(
+  const matches = rows?.filter(
     (row) =>
       (!only || folder === row.folder) &&
       [row.title, row.folder, display(row.folder), row.name].some((value) =>
@@ -107,6 +208,7 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
         <SourceProvider source={source}>
           <TrustStep
             project={trust.project}
+            disabled={stale}
             onDecided={() => {
               setTrust(undefined);
               void take(trust.row);
@@ -121,7 +223,7 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
             <Button disabled={busy} onClick={() => setConfirm(undefined)}>
               Back
             </Button>
-            <Button variant="primary" disabled={busy} onClick={() => void take(confirm)}>
+            <Button variant="primary" disabled={busy || stale} onClick={() => void take(confirm)}>
               Continue anyway
             </Button>
           </div>
@@ -129,6 +231,7 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
       ) : (
         <>
           <Input
+            className="shrink-0"
             type="search"
             aria-label="Search conversations"
             placeholder="Search conversations"
@@ -143,18 +246,18 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
             />
           )}
           {error && <p role="alert">{error}</p>}
-          {listing?.missing && (
-            <p className="text-small text-muted">
-              Some folders are missing. Their conversations are hidden.
-            </p>
-          )}
-          {!listing && !error && <p role="status">Looking for conversations…</p>}
+          {!listing && !listError && <p role="status">Looking for conversations…</p>}
           {matches?.length === 0 && <p>No conversations found.</p>}
-          <div className="min-h-0 overflow-y-auto">
+          <div
+            className="min-h-0 overflow-y-auto"
+            ref={keepPlace}
+            onPointerEnter={() => setHeld(latest)}
+            onPointerLeave={() => setHeld(undefined)}
+          >
             {matches?.slice(0, limit).map((row) => (
               <button
-                key={row.id}
-                disabled={busy}
+                key={row.key ?? row.id}
+                disabled={busy || stale}
                 className="block w-full rounded-row px-3 py-2 text-left hover:bg-hover focus-visible:bg-hover"
                 onClick={() => void take(row)}
               >
@@ -174,6 +277,26 @@ function Conversations({ target }: { target: NonNullable<Overlays["cli"]> }) {
               </Button>
             )}
           </div>
+          {listError && (
+            <div className="flex items-center justify-between gap-2">
+              <p role="alert">{listError}</p>
+              <Button disabled={connection === null} onClick={() => retry(attempt + 1)}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {listing?.missing && (
+            <p className="text-small text-muted">
+              Some folders are missing. Their conversations are hidden.
+            </p>
+          )}
+          {listing?.problems?.map(({ name, reason }) => (
+            <p key={name} className="text-small text-muted">
+              {reason === "signed-out"
+                ? name + " is signed out."
+                : "Could not read conversations from " + name + "."}
+            </p>
+          ))}
         </>
       )}
     </Dialog>

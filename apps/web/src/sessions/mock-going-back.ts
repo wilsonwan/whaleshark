@@ -102,7 +102,15 @@ export function mockGoingBack({
       const all = items(from);
       const next = all.findIndex(({ kind }, index) => index > at && kind === "user");
       const id = `${from}-copy-${++copies}`;
-      setItems(id, next === -1 ? all : all.slice(0, next));
+      const history = next === -1 ? all : all.slice(0, next);
+      setItems(
+        id,
+        history.map((entry) =>
+          entry.kind === "subagent" && entry.status === "running"
+            ? { ...entry, status: "stopped" }
+            : entry,
+        ),
+      );
       const { request: _request, line: _line, wentBack: _wentBack, ...rest } = session;
       const now = Date.now();
       publish({

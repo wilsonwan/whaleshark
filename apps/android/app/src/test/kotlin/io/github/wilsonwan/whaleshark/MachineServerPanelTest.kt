@@ -439,15 +439,21 @@ class MachineServerPanelTest : ShellFixture() {
         }
         directory = working(2, "a", "b")
         compose.runOnUiThread { panel.updates.updateNow(setOf("a")) }
-        assertTrue(finished(Operation.HURRY_HANDED) is Outcome.Failure)
-        assertEquals(
-            UpdateStage.Waiting(true, false, updateId = "abcdefabcdef"),
-            panel.updates.stage.value,
-        )
+        val refused = finished(Operation.HURRY_HANDED) as Outcome.Failure
+        val waiting = UpdateStage.Waiting(true, false, updateId = "abcdefabcdef")
+        awaitState { panel.updates.stage.value == waiting.copy(problem = refused.message) }
         fun asked() = peer.requests.count { it.method == "server.activity" }
         val before = asked()
         compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
-        awaitState { asked() > before && setup.progress.value.result is Outcome.Failure }
+        awaitState {
+            asked() > before &&
+                setup.progress.value.result is Outcome.Failure &&
+                panel.updates.stage.value ==
+                    waiting.copy(
+                        problem =
+                            "Other work was running when you tried to update. Try again once it finishes."
+                    )
+        }
         otherWork = false
         compose.runOnUiThread { panel.updates.updateNow(setOf("a", "b")) }
         awaitState { setup.progress.value.result == Outcome.HandedOver }

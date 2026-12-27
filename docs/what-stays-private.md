@@ -124,7 +124,8 @@ not what they are called. The receiver also sees the internet address the comput
   output that it reads. Its rules apply, not ours. Look them up before you use private code. Whaleshark can also ask it about your sign-in and your limits.
 - **Short texts**, such as the title of a session, are written by a model as well. The text goes to
   the company of the session's agent, or to the one you choose in **Settings**, then **Sessions**, as
-  **Written by**.
+  **Written by**. If you add or remove a key for **Model by API key**, the other apps connected
+  to that computer show whether the key is set.
 - **Dictation**, if you choose **A cloud service**, sends your recordings to the company you choose.
   The computer you choose holds the key and sends them.
 - **Read aloud**, if you choose **A cloud service**, sends the text of the answers you listen to, also

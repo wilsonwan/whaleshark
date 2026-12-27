@@ -42,7 +42,11 @@ fails or someone comments. It stops after five times in a row that did not fix t
 **Forge** shows the pull requests, issues and runs that your folders have on GitHub. You can read, comment,
 review and merge there. **Work on this** starts a session about the one you opened.
 
-On the phone, **Cancel** keeps your draft. If someone changes the labels, assignees or milestone
+On the phone, **Cancel** keeps your draft. If the phone can’t tell whether an issue change went
+through, the same draft keeps a warning and can’t be sent again. Check the issues before you
+press **Discard draft** and start over.
+
+If someone changes the labels, assignees or milestone
 you were editing, you can’t press **Apply** on that draft. Press **Discard draft**, open the field
 again and make your change on the latest issue.
 

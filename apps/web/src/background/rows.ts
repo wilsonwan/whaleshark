@@ -1,7 +1,7 @@
 import type { SessionBackground } from "@whaleshark/protocol";
 import { plainText } from "../git";
 import { sessionTitle, type Session } from "../sessions";
-import { activeSubagent, taskName } from "../subagents";
+import { activeSubagent, independentTasks, taskName } from "../subagents";
 import type { SubagentItem } from "../timeline";
 
 export type RowState = "running" | "done" | "failed" | "stopped";
@@ -90,7 +90,9 @@ export function backgroundRows(
       entryRow(entry, entry.item === undefined ? undefined : byId.get(entry.item)),
     ),
     ...children.map(sessionRow),
-    ...tasks.filter((item) => !listed.has(item.id)).map(taskRow),
+    ...independentTasks(children, tasks)
+      .filter((item) => !listed.has(item.id))
+      .map(taskRow),
   ].sort((a, b) => a.since - b.since);
 }
 

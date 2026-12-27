@@ -5,7 +5,7 @@ import { markWords } from "../test/selection";
 import { beforeEach, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { useSideChat } from "./use-side-chat";
-import { SourceProvider, appFailures, failed, noCapabilities, ok } from "../sessions";
+import { SourceProvider, appFailures, showAnswer, failed, noCapabilities, ok } from "../sessions";
 import { agentWith, allCapabilities, createAgentSource, deferred } from "../test/agents";
 import {
   createMockSource,
@@ -518,6 +518,129 @@ test("a plan keeps the usual Ask action when this agent has no side chat", async
   markWords(await screen.findByText("Find the port"));
   expect(screen.getByRole("button", { name: "Ask about this" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();
+});
+
+async function longSideChat(earlier = 0) {
+  const { source, user } = await start();
+  const chat = await source.openSideChat("a");
+  if (!chat.ok) throw new Error(chat.failure.message);
+  const { id } = chat.value;
+  await source.askSideChat(id, "Earlier question");
+  await source.stopSideChat(id);
+  for (let i = 0; i < earlier; i++) source.write(id, { ...reply, id: "old" + i, text: "Old " + i });
+  const answer = source.write(id, reply);
+  for (let i = 0; i < 150; i++) source.write(id, { ...reply, id: "part" + i, text: "Part " + i });
+  await shortcut();
+  const side = await panel();
+  const list = await within(side).findByRole("region", { name: "Side chat messages" });
+  await within(list).findByText("Part 149");
+  return { source, user, list, id, answer };
+}
+
+test.each(["wheel", "button"])(
+  "retry a failed side chat page that fits with the %s",
+  async (method) => {
+    const { source, list, id, answer } = await longSideChat();
+    Object.defineProperty(list, "clientHeight", { value: 500 });
+    const fetch = source.fetchTimeline;
+    let offline = true;
+    const calls = vi
+      .spyOn(source, "fetchTimeline")
+      .mockImplementation((chat, before) =>
+        offline && before === answer.seq + 51
+          ? Promise.reject(new Error("Offline"))
+          : fetch(chat, before),
+      );
+    act(() => showAnswer(id, answer.seq, answer.id));
+    await within(list).findByText(reply.text);
+    expect(calls).toHaveBeenCalledWith(id, answer.seq + 51);
+    expect(within(list).queryByText("Part 0")).toBeNull();
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText("Could not load newer messages.")).toBeTruthy();
+    offline = false;
+    if (method === "button") fireEvent.click(retry);
+    else fireEvent.wheel(list, { deltaY: 100 });
+    await within(list).findByText("Part 0");
+    expect(screen.queryByText("Could not load newer messages.")).toBeNull();
+  },
+);
+
+test("a side chat retry accounts only for the newer page after loading older messages", async () => {
+  const { source, list, id, answer } = await longSideChat(60);
+  Object.defineProperties(list, {
+    clientHeight: { value: 500 },
+    scrollHeight: {
+      get: () =>
+        1000 +
+        (list.textContent?.includes("Old 0") ? 200 : 0) +
+        (list.textContent?.includes("Part 0") ? 300 : 0),
+    },
+  });
+  const fetch = source.fetchTimeline;
+  let offline = true;
+  vi.spyOn(source, "fetchTimeline").mockImplementation((chat, before) =>
+    offline && before === answer.seq + 51
+      ? Promise.reject(new Error("Offline"))
+      : fetch(chat, before),
+  );
+  act(() => showAnswer(id, answer.seq, answer.id));
+  await screen.findByRole("button", { name: "Try again" });
+  list.scrollTop = -600;
+  fireEvent.scroll(list);
+  fireEvent.click(within(list).getByText("Show earlier messages"));
+  await within(list).findByText("Old 0");
+  expect(list.scrollTop).toBe(-600);
+  offline = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await within(list).findByText("Part 0");
+  expect(list.scrollTop).toBe(-900);
+});
+
+test("sending a side question cancels the first outstanding quote", async () => {
+  const { source, user, list, id, answer } = await longSideChat();
+  const pending = deferred<void>();
+  const fetch = source.fetchTimeline;
+  const fetches = vi.spyOn(source, "fetchTimeline").mockImplementationOnce(async (...args) => {
+    const page = await fetch(...args);
+    await pending.promise;
+    return page;
+  });
+  act(() => showAnswer(id, answer.seq, answer.id));
+  expect(fetches).toHaveBeenCalledWith(id, answer.seq + 1);
+  await user.type(await box(), "Another question?{Enter}");
+  await within(list).findByText(sideReply);
+  await act(async () => pending.resolve());
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(within(list).queryByText(reply.text)).toBeNull();
+  expect(within(list).getByText(sideReply)).toBeTruthy();
+});
+
+test("sending a side question cancels a failed older quote", async () => {
+  const { source, user, list, id, answer } = await longSideChat(60);
+  list.scrollTop = -300;
+  act(() => showAnswer(id, answer.seq, answer.id));
+  await within(list).findByText(reply.text);
+  expect(within(list).queryByText("Old 0")).toBeNull();
+  const fetches = vi.spyOn(source, "fetchTimeline").mockRejectedValueOnce(new Error("Offline"));
+  act(() => showAnswer(id, answer.seq - 60, "old0"));
+  await screen.findByRole("button", { name: "Try again" });
+  fetches.mockClear();
+  await user.type(await box(), "Another question?{Enter}");
+  await within(list).findByText(sideReply);
+  expect(fetches).not.toHaveBeenCalledWith(id, answer.seq - 59);
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("a new question returns a side chat from an old answer to the live reply", async () => {
+  const { user, list, id, answer } = await longSideChat();
+  list.scrollTop = -300;
+  act(() => showAnswer(id, answer.seq, answer.id));
+  await within(list).findByText(reply.text);
+  expect(within(list).queryByText("Part 75")).toBeNull();
+  await user.type(await box(), "Another question?{Enter}");
+  await within(list).findByText("Another question?");
+  await within(list).findByText(sideReply);
+  expect(list.scrollTop).toBe(0);
 });
 
 test("loading the first visible question from an earlier page keeps the reading position", async () => {

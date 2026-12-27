@@ -13,6 +13,7 @@ import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.LimitState
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -93,15 +94,20 @@ class LimitsWidget : AppWidgetProvider() {
     override fun onDeleted(context: Context, ids: IntArray) = forget(context, ids)
 }
 
-/** "Updated 14:05", or the last known time when no connection was up. */
-internal fun asOf(at: Long, live: Boolean, now: Long, time: (Long) -> String): String {
+internal fun asOf(
+    at: Long,
+    live: Boolean,
+    now: Long,
+    time: (Long) -> String,
+    stale: String = "Offline · last known",
+): String {
     val zone = ZoneId.systemDefault()
     val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val stamp =
         if (day == today) time(at)
         else DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH).format(day) + ", " + time(at)
-    return if (live) "Updated $stamp" else "Offline · last known $stamp"
+    return if (live) "Updated $stamp" else "$stale $stamp"
 }
 
 /** A share with at most one decimal, as the Usage tab writes it: 42%, 12.5%. */
@@ -149,15 +155,25 @@ internal class WidgetDrawing(val context: Context, val now: Long) {
 
     fun stamp(at: Long): String = time.format(Date(at))
 
-    fun frame(layout: Int, title: String, known: Known<*>, empty: Int) =
+    fun frame(
+        layout: Int,
+        title: String,
+        known: Known<*>,
+        empty: Int,
+        stale: String = "Offline · last known",
+        waiting: Int = R.string.widget_waiting,
+    ) =
         RemoteViews(context.packageName, layout).apply {
             tint(android.R.id.background, "setBackgroundTintList", ColorTokens.bgFill)
             setTextViewText(R.id.widget_title, title)
             color(R.id.widget_title, "setTextColor", ColorTokens.textPrimary)
             setTextViewText(
                 R.id.widget_when,
-                if (known.at == 0L) context.getString(R.string.widget_waiting)
-                else asOf(known.at, known.live, now, ::stamp),
+                when {
+                    known.at != 0L -> asOf(known.at, known.live, now, ::stamp, stale)
+                    known.items.isNotEmpty() -> stale
+                    else -> context.getString(waiting)
+                },
             )
             color(R.id.widget_when, "setTextColor", ColorTokens.textMuted)
             setTextViewText(R.id.widget_empty, if (known.at == 0L) "" else context.getString(empty))
@@ -291,7 +307,7 @@ internal class WidgetFeed(
             change {
                 it.copy(
                     sessions = it.sessions.copy(live = false),
-                    limits = it.limits.copy(live = false),
+                    limits = it.limits.stale(),
                 )
             }
             var last: TimeMark? = null
@@ -322,45 +338,86 @@ internal class WidgetFeed(
         scope.launch {
             machines
                 .filterNotNull()
-                .flatMapLatest { all -> all.connected() }
+                .flatMapLatest { all ->
+                    val ids = all.map { it.entry.id }.toSet()
+                    all.connected().map { ids to it }
+                }
                 .distinctUntilChanged()
                 .combine(asked) { connected, _ -> connected }
-                .collectLatest { connected ->
-                    if (connected.isEmpty()) {
-                        change { it.copy(limits = it.limits.copy(live = false)) }
-                        return@collectLatest
+                .collectLatest { (ids, connected) ->
+                    val away = ids - connected.map { it.entry.id }.toSet()
+                    var paused = connected.isEmpty()
+                    change { state ->
+                        val limits =
+                            state.limits.filterLimits {
+                                if (it.machine == null) ids.isNotEmpty() else it.machine in ids
+                            }
+                        paused = paused || limits.items.any { it.machine in away }
+                        state.copy(limits = if (paused) limits.stale() else limits)
                     }
+                    if (paused) return@collectLatest
                     while (true) {
-                        if (widgets.limitsShown) readLimits(connected)
-                        delay(LIMITS_EVERY)
+                        val waiting = widgets.limitsShown && readLimits(connected)
+                        if (waiting) delay(USAGE_SCAN_PAUSE_MS) else delay(LIMITS_EVERY)
                     }
                 }
         }
     }
 
-    private suspend fun readLimits(connected: List<Machine>) {
+    private suspend fun readLimits(connected: List<Machine>): Boolean {
         val answers = connected.mapNotNull { machine ->
             val sessions = machine.sessions ?: return@mapNotNull null
             val connection = sessions.connection ?: return@mapNotNull null
             when (val result = sessions.actions.usageLimits(connection, false)) {
                 is SessionResult.Success ->
                     result.value.map { Reading(machine.entry.id, machine.name, it) }
-                is SessionResult.Failure -> null
+                is SessionResult.Failure ->
+                    if (result.code == "unknown_method") emptyList() else null
             }
         }
-        if (answers.isEmpty()) return
+        val complete = answers.size == connected.size
+        val readings = answers.flatten()
+        val waiting = readings.any { it.entry.state == LimitState.WAITING }
         val limits =
-            accounts(answers.flatten()).flatMap { plan ->
+            accounts(readings).flatMap { plan ->
                 plan.limits.windows.map {
                     WidgetLimit(
                         plan.agent,
                         "${usageAgentName(plan.agent)} · ${windowName(plan.agent, it)}",
                         it.percentUsed?.let { used -> (100 - used).coerceIn(0.0, 100.0) },
                         it.resetsAt,
+                        plan.reading.entry.readAt,
+                        complete && plan.current,
+                        plan.reading.machine,
+                        plan.limits.accountKey,
                     )
                 }
             }
-        change { it.copy(limits = Known(limits.take(MOST_WIDGET_ROWS), wall(), live = true)) }
+        val missing = readings.filter {
+            it.entry.limits?.windows.isNullOrEmpty() &&
+                (it.entry.state == LimitState.FAILED || it.entry.state == LimitState.WAITING)
+        }
+        change { state ->
+            if (!complete && state.limits.items.isNotEmpty())
+                return@change state.copy(limits = state.limits.stale())
+            val saved =
+                state.limits.items
+                    .filter { row ->
+                        missing.any { it.machine == row.machine && it.entry.agent == row.agent }
+                    }
+                    .map { it.copy(current = false) }
+            val merged =
+                (limits + saved)
+                    .groupBy { it.agent to it.accountKey }
+                    .values
+                    .flatMap { rows ->
+                        if (rows.first().accountKey == null) return@flatMap rows
+                        val best = rows.maxWith(compareBy({ it.current }, { it.readAt }))
+                        rows.filter { it.machine == best.machine }
+                    }
+            state.copy(limits = merged.take(MOST_WIDGET_ROWS).knownLimits())
+        }
+        return waiting
     }
 
     private fun List<Machine>.fresh(): Flow<Map<String, DirectorySnapshot>> {

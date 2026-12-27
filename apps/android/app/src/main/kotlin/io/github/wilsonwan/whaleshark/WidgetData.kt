@@ -42,17 +42,30 @@ internal data class WidgetLimit(
     val name: String,
     val left: Double?,
     val resetsAt: Long?,
+    val readAt: Long? = null,
+    val current: Boolean = false,
+    val machine: String? = null,
+    val accountKey: String? = null,
 )
 
 /**
- * What a widget shows and when it was read. [at] is 0 until something was read; [live] says whether
- * a connection was up when it was written.
+ * What a widget shows and when it was read. [at] is 0 if the reading time is unknown; [live] says
+ * whether the reading is current.
  */
 internal data class Known<T>(
     val items: List<T> = emptyList(),
     val at: Long = 0,
     val live: Boolean = false,
 )
+
+internal fun List<WidgetLimit>.knownLimits() =
+    if (isEmpty()) Known<WidgetLimit>()
+    else Known(this, minOf { it.readAt ?: 0L }, all { it.current && it.readAt != null })
+
+internal fun Known<WidgetLimit>.filterLimits(keep: (WidgetLimit) -> Boolean) =
+    items.filter(keep).knownLimits()
+
+internal fun Known<WidgetLimit>.stale() = items.map { it.copy(current = false) }.knownLimits()
 
 internal data class WidgetState(
     val sessions: Known<WidgetSession> = Known(),
@@ -160,6 +173,10 @@ private fun WidgetLimit.json() =
         .put("name", name)
         .put("left", left ?: -1.0)
         .put("resetsAt", resetsAt ?: 0)
+        .put("readAt", readAt)
+        .put("current", current)
+        .put("machine", machine)
+        .put("accountKey", accountKey)
 
 private fun <T> Known<T>.json(item: (T) -> JSONObject) =
     JSONObject()
@@ -197,6 +214,10 @@ private fun JSONObject.limit() =
         getString("name"),
         optDouble("left", -1.0).takeIf { it in 0.0..100.0 },
         optLong("resetsAt").takeIf { it > 0 },
+        if (has("readAt")) getLong("readAt") else null,
+        optBoolean("current"),
+        if (has("machine")) getString("machine") else null,
+        if (has("accountKey")) getString("accountKey") else null,
     )
 
 /** Keeps what the widgets show in a file, so they show it after the app has stopped. */

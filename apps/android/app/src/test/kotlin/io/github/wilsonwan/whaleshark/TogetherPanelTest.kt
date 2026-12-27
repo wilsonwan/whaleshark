@@ -66,6 +66,45 @@ class TogetherPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun filesAskedAfterAJumpAppearTogether() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        sessions.place = SessionPlace("s", "u12", 12)
+        repeat(12) { settle() }
+        assertTrue(sessions.timeline.value!!.snapshot.value.detached)
+        text("message 12").assertIsDisplayed()
+        machine.ask(241)
+        machine.ask(242)
+        machine.needs(241)
+        repeat(4) { settle() }
+        tag("allow-files").assertTextContains("Allow 2")
+    }
+
+    @Test
+    fun pendingFilesStayTogetherWhileReadingAnOldResult() = runTest {
+        val machine = open(240)
+        await(hasText("message 240"))
+        machine.ask(241)
+        machine.ask(242)
+        machine.needs(241)
+        settle()
+        tag("allow-files").assertTextContains("Allow 2")
+        sessions.place = SessionPlace("s", "u12", 12)
+        repeat(12) { settle() }
+        text("message 12").assertIsDisplayed()
+        assertTrue(sessions.timeline.value!!.snapshot.value.detached)
+        tag("allow-files").assertTextContains("Allow 2")
+        machine.ask(243)
+        settle()
+        compose.mainClock.advanceTimeBy(ANSWER_DELAY + 100)
+        tag("allow-files").assertTextContains("Allow 3").performClick()
+        settle()
+        assertEquals(setOf("r241", "r242", "r243"), machine.answers().keys)
+        assertTrue(sessions.timeline.value!!.snapshot.value.openRequests.isEmpty())
+        tag("allow-files").assertDoesNotExist()
+    }
+
+    @Test
     fun eachFileHasATickAndTheButtonCountsThem() = runTest {
         val machine = reads(3)
         text("Read 3 files outside the folder?").assertExists()
@@ -114,6 +153,74 @@ class TogetherPanelTest : ConversationFixture() {
         settle()
         assertEquals(mapOf("r1" to "deny", "r2" to "deny", "r3" to "Use zod"), machine.answers())
         await(hasContentDescription("You denied reading 3 files: “Use zod”"))
+        assertEquals("", checkNotNull(sessions.composer).draft.text)
+    }
+
+    @Test
+    fun withdrawingTheLastFileReturnsTheWordsOnce() = runTest {
+        val machine = reads(2)
+        val first = machine.hold("sessions.answer")
+        tag("instead").performTextInput("Use zod")
+        tag("send-instead").performClick()
+        settle()
+        assertEquals(mapOf("r1" to "deny"), machine.answers())
+        machine.change(FakeMachine.session("s"))
+        machine.failNext("sessions.answer", "request_closed", "Closed.")
+        settle()
+        first.complete(Unit)
+        settle()
+        assertEquals(mapOf("r1" to "deny", "r2" to "Use zod"), machine.answers())
+        assertEquals("Use zod", checkNotNull(sessions.composer).draft.text)
+    }
+
+    private suspend fun TestScope.switchBeforeTheFirstRefusal(): FakeMachine {
+        val machine = reads(2)
+        val first = machine.stall("sessions.answer")
+        tag("instead").performTextInput("Use zod")
+        tag("send-instead").performClick()
+        settle()
+        machine.change(FakeMachine.session("o"))
+        sessions.selected.value = "o"
+        settle()
+        first.complete(Unit)
+        settle()
+        assertEquals(mapOf("r1" to "deny"), machine.answers())
+        return machine
+    }
+
+    @Test
+    fun unsentWordsReturnWhenBothFilesCloseWhileAway() = runTest {
+        val machine = reads(2)
+        tag("instead").performTextInput("Use zod")
+        machine.change(FakeMachine.session("o"))
+        sessions.selected.value = "o"
+        settle()
+        machine.needs(2)
+        settle()
+        machine.change(FakeMachine.session("s"))
+        settle()
+        sessions.selected.value = "s"
+        settle()
+        assertEquals("Use zod", checkNotNull(sessions.composer).draft.text)
+    }
+
+    @Test
+    fun withdrawingTheLastFileWhileAwayReturnsTheWordsOnce() = runTest {
+        val machine = switchBeforeTheFirstRefusal()
+        machine.change(FakeMachine.session("s"))
+        settle()
+        sessions.selected.value = "s"
+        settle()
+        assertEquals("Use zod", checkNotNull(sessions.composer).draft.text)
+    }
+
+    @Test
+    fun theLastFileKeepsTheWordsWhileAnotherConversationIsOpen() = runTest {
+        switchBeforeTheFirstRefusal()
+        sessions.selected.value = "s"
+        settle()
+        tag("instead").assertTextContains("Use zod")
+        assertEquals("", checkNotNull(sessions.composer).draft.text)
     }
 
     @Test

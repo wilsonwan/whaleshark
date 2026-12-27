@@ -60,6 +60,7 @@ export function DeviceScreen({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const resumeTyping = useRef(false);
   const open = useRef<OpenScreen | undefined>(undefined);
   const isVisible = usePageVisible();
   const [size, setSize] = useState<Size>({ width: 9, height: 20 });
@@ -72,11 +73,19 @@ export function DeviceScreen({
   useEffect(() => {
     if (!isVisible) return;
     const timer = setTimeout(() => setPhase((now) => (now === "quiet" ? "waiting" : now)), quietMs);
+    const rememberTyping = () => {
+      const target = field.current;
+      if (target) resumeTyping.current = target.ownerDocument.activeElement === target;
+    };
     const shown = showScreen(port, id, canvas.current!, {
       size: (width, height) => setSize({ width, height }),
       drawn: (video) => {
         setPhase("shown");
         setVideo(video);
+      },
+      restarting: () => {
+        rememberTyping();
+        setPhase("waiting");
       },
       ended: () => setPhase("ended"),
     });
@@ -85,12 +94,26 @@ export function DeviceScreen({
       clearTimeout(timer);
       open.current = undefined;
       shown.close();
+      rememberTyping();
+      setPhase((now) => (now === "shown" ? "waiting" : now));
     };
   }, [port, id, isVisible, tries]);
   useEffect(() => {
     onLive(isLive);
-    if (!isLive) return;
-    return listenToPerson(canvas.current!, field.current!, (input) => open.current?.act(input));
+    const doc = canvas.current!.ownerDocument;
+    if (!isLive) {
+      if (!resumeTyping.current) return;
+      const cancel = () => {
+        resumeTyping.current = false;
+      };
+      doc.addEventListener("focusin", cancel, { once: true });
+      return () => doc.removeEventListener("focusin", cancel);
+    }
+    const target = field.current!;
+    if (resumeTyping.current && doc.activeElement === doc.body)
+      target.focus({ preventScroll: true });
+    resumeTyping.current = false;
+    return listenToPerson(canvas.current!, target, (input) => open.current?.act(input));
   }, [isLive, onLive]);
   return (
     <div className="flex min-h-0 flex-1 px-4 pt-1.5 pb-4">
@@ -131,7 +154,7 @@ export function DeviceScreen({
           {(phase === "waiting" || phase === "ended") && (
             <div
               role="status"
-              className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center"
+              className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black p-6 text-center"
             >
               {phase === "waiting" ? (
                 "Waiting for the picture"

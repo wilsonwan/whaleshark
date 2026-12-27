@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import android.graphics.SurfaceTexture
+import android.media.MediaCodec
 import android.view.Surface
 import io.github.wilsonwan.whaleshark.PlayerNote.DREW
 import io.github.wilsonwan.whaleshark.PlayerNote.RENEW
@@ -13,6 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 
 @RunWith(RobolectricTestRunner::class)
 class ScreenPlayerTest {
@@ -22,6 +27,23 @@ class ScreenPlayerTest {
     private val player = ScreenPlayer(decoders, clock) { notes += it }
     private val surface = Surface(SurfaceTexture(0))
     private val size = DeviceImage.Size(1080, 2400)
+
+    @Implements(MediaCodec::class)
+    class BrokenOutput {
+        @Implementation
+        fun releaseOutputBuffer(index: Int, renderTimestampNs: Long) {
+            error("Cannot draw buffer $index at $renderTimestampNs")
+        }
+    }
+
+    @Test
+    @Config(shadows = [BrokenOutput::class])
+    fun aFailedOutputBufferDoesNotCountAsDrawn() {
+        val codec = Shadow.newInstanceOf(MediaCodec::class.java)
+        val decoder = CodecDecoder("broken", codec, { notes += DREW }, {})
+        decoder.onOutputBufferAvailable(codec, 0, MediaCodec.BufferInfo())
+        assertTrue(notes.isEmpty())
+    }
 
     private fun picture(name: String, full: Boolean = false) =
         DeviceImage.Picture(full, isFile = false, time = 0, bytes = name.encodeToByteArray())

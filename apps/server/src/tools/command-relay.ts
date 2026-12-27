@@ -302,6 +302,8 @@ export class CommandRelay {
     const { session, name, context } = route;
     const refused = (limit: string) =>
       log("Refused MCP work for " + route.id + " in session " + session + ": " + limit);
+    if (context.agent === "codex" && route.links.size)
+      return refuse(res, id, "The MCP server is already connected.");
     const transport = route.transport;
     if (transport.kind === "hub") {
       const link = this.#hubLink(route, transport, refused);

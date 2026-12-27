@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { GivenSecrets } from "../given-secrets.ts";
 import { Directory } from "../directory.ts";
 import { httpDocs } from "../mcp/http-docs.ts";
+import { McpApps } from "../mcp/apps.ts";
 import { McpList } from "../mcp/list.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
@@ -38,6 +39,7 @@ const init = {
 };
 const ready = { jsonrpc: "2.0", method: "notifications/initialized" };
 const call = (id: string | number, method: string) => ({ jsonrpc: "2.0", id, method });
+let apps: McpApps;
 let root: string,
   folder: string,
   list: McpList,
@@ -49,8 +51,8 @@ let logs: string[], notices: string[], started: number[], removed: number[], rec
 let working: () => Promise<{ path: string }>;
 const given = new GivenSecrets();
 given.add(1, "session-private");
-const session = () => ({
-  agent: "fake",
+const session = (agent = "fake") => ({
+  agent,
   project: "project",
   env: {
     PATH: dirname(process.execPath),
@@ -62,8 +64,8 @@ const session = () => ({
   secrets: given,
 });
 const rotate = (value: string | null) => list.setSecret({ id, kind: "env", name: "KEY", value });
-const grant = (name = "one") => {
-  const { tools } = service.grant(name, session());
+const grant = (name = "one", agent = "fake") => {
+  const { tools } = service.grant(name, session(agent));
   tools.confirmServers!(tools.servers.map((server) => server.name));
   return tools;
 };
@@ -169,7 +171,9 @@ beforeEach(async () => {
       throw new Error("Unexpected catalogue call");
     },
   });
+  apps = new McpApps();
   service.relay!({
+    apps,
     clock,
     log,
     list,
@@ -272,6 +276,47 @@ test("one lazy process in the resolved folder, a private environment and unchang
   expect(started).toHaveLength(1);
   expect((await send(null, link, tools, undefined, "DELETE")).status).toBe(200);
   expect((await send(null, link, tools, undefined, "GET")).status).toBe(404);
+});
+
+test("Codex can retry after abandoning the handshake before notifications/initialized", async () => {
+  tools = grant("one", "codex");
+  const response = await send(init);
+  const abandoned = response.headers.get("mcp-session-id");
+  expect(abandoned).toBeTruthy();
+  await response.text();
+  clock.advance(30_000);
+  expect((await send(ready, abandoned!)).status).toBe(404);
+  const link = await open();
+  expect(link).not.toBe(abandoned);
+  clock.advance(30_000);
+  expect((await send(call(1, "ping"), link)).status).toBe(200);
+});
+
+test("a second Codex initialization leaves the original command and its apps working", async () => {
+  list.update({ id, transport: { ...command, env: { APP: "yes" } } });
+  tools = grant("one", "codex");
+  const link = await open();
+  await events(await send(call(1, "tools/list"), link));
+  const params = { name: "Notes.lookup-1", arguments: {} };
+  const show = async (id: number) => {
+    const request = { ...call(id, "tools/call"), params };
+    const [reply] = await events(await send(request, link));
+    return tools.mcpApp!("notes", params.name, {}, reply!.result as Record<string, unknown>)!;
+  };
+  const view = { session: "one", app: await show(2) };
+  expect((await apps.request(view)).html).toBe("<p>Note</p>");
+  const extra = await send(init);
+  await extra.text();
+  const other = extra.headers.get("mcp-session-id");
+  if (other) await send(null, other, tools, undefined, "DELETE");
+  const { confirm } = await apps.request({ ...view, call: params });
+  expect(confirm).toBeTruthy();
+  expect(await apps.request({ ...view, call: { ...params, approval: confirm } })).toMatchObject({
+    result: { content: [{ text: "one note" }] },
+  });
+  expect((await apps.request({ session: "one", app: await show(3) })).html).toBe("<p>Note</p>");
+  expect(started).toHaveLength(1);
+  expect(removed).toEqual([]);
 });
 
 test("only confirmed configured server ids belong to their grant and link", async () => {

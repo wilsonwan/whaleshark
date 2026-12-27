@@ -9,14 +9,20 @@ puts the old name back.
 
 ## Continue from the command line
 
-In the web or desktop app, choose the computer on **New session**, then press **Continue from the
-command line**. You can also find it in the command palette. Search by title, tool or folder, or
-show only conversations in the selected folder.
+On **New session**, choose the computer where you started the conversation. On your phone, tap
+**Continue from the command line** below the message box. On the web and desktop, you can also
+use the command palette. Search by title, tool or folder, or show only conversations in the
+selected folder.
+
+When you reopen the list, it shows the last results while it checks for changes. If the connection
+drops, the list refreshes when you reconnect and keeps your place. A note below the list names
+any tool that is signed out or whose conversations could not be read.
 
 Choose a conversation to open it in its original folder. Whaleshark adds the folder if needed.
 If the conversation is still open in a terminal, close it there first so both windows do not write
 to it.
 
+When the conversation opens, you can type straight into the message box.
 For a long conversation, a line tells you where earlier messages were left out. Your next message
 continues the original conversation. To open it again, look in **Sessions**.
 
@@ -64,6 +70,7 @@ a folder of your own, choose **Make it a folder** in the session menu and give i
   and where. Press the stop button to keep the words in the box, **Send** to send them as soon as they
   are written, or Escape to cancel. If nothing is heard for some seconds, the message box says so.
   On the phone, the check mark keeps the words, **Send** sends them and the cross cancels.
+  If dictation fails, the phone keeps the live text in the message box and sends nothing.
 - On the desktop you can open another page while you speak. A bar at the top shows that Whaleshark
   listens and which session it writes to. Press **Go back** to see the text, or **Stop** when you are
   done. The text waits in its box until you send it.
@@ -126,7 +133,7 @@ phone, hold the message. An entry that the agent cannot do is not there.
   the folder back as they were then, and puts your words into the message box. If files would change
   that the agent did not change itself, you see their names first.
 - **New session from here** makes a copy that knows the conversation up to the answer. It works in the
-  same folder.
+  same folder. Running subagents keep working in the original session. The copy shows them as stopped.
 
 If the agent is working, the first two stop it. After you went back, press **Undo** at the end of the
 conversation to get everything back, also on another device. Undo is there until you send a new message.
@@ -197,7 +204,7 @@ It goes away when you write or leave the session.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
   there are several. If OpenCode asks for a certain number of choices, the question says how many.
-  A written answer counts as one choice.
+  You can send once you have the right number. A written answer counts as one choice.
   If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
   **Dismiss** lets the agent go on without one.
@@ -210,7 +217,8 @@ The end of the conversation says why the agent stopped. **Details** has the word
 - **Try again** carries on where the agent stopped. To use another model, choose it in the message box
   first.
 - **Go on then** appears when a usage limit stopped the agent and Whaleshark knows when the limit
-  ends. The session then goes on by itself. Press **Undo** to take that back, or just write.
+  ends. The session goes on by itself a minute later. You can press **Undo** or write a message
+  any time before it starts.
 
 ## Steer, queue and stop
 
@@ -232,6 +240,10 @@ sends, you can also press Ctrl+Shift+Enter. This opens the first request in list
 connected computers, or the first unread answer if no request waits. You stay here if nothing
 waits, the send fails or the message waits for a connection.
 
+If someone changes a waiting message while you edit it, **Save** keeps your work open.
+Compare the updated message above your edit. Choose **Replace** on the web or desktop, or
+tap **Save** again on the phone, to put your version in the queue.
+
 Some agents cannot be corrected while they work. The button then says **Send when done**.
 
 If Pi reaches the model's output limit, you can still read the partial reply. Queued messages
@@ -252,6 +264,9 @@ On the desktop, the session summary beside the conversation shows the agent's to
 and the branch, the changes, the subagents, the pull requests and issues, how full the context is and
 what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
 or hides it. In a small window the same button opens it over the page.
+
+A subagent with its own session appears once in the summary and the **Subagents** panel. The
+conversation keeps a separate entry for each turn.
 
 If a Codex subagent keeps working after the reply, it appears in the background list. A server
 update waits for it to finish unless you choose **Update now**.
@@ -331,7 +346,10 @@ On the desktop, open **Git** in the tools pane. The message is written for you w
 it if you like: what you typed stays. The button with the wand writes it again, and **Undo** brings your
 own text back.
 
-On either device, press **Stop** during a push, pull or fetch, even during the push after a commit.
+On either device, changing which files go into the commit updates the suggested message. If you
+edited the message, your text stays.
+
+Press **Stop** during a push, pull or fetch, even during the push after a commit.
 Git shows what the remote took or where the pull left the folder, without undoing anything.
 
 1. Press **Commit and push**. All changes go in, or only the staged files when you staged some.
@@ -510,8 +528,12 @@ video with `ffmpeg`. Without that program, or with an older app, you see separat
 which move less smoothly and use more data.
 
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
-When you use the mouse, touch the screen or type, the agent waits. Give control back to let it
-continue right away, or leave the controls alone for 30 seconds.
+Press **Take over** to control it. If another window has control, you can still watch. Press
+**Give back** in that window, then try again on your phone.
+
+The agent waits until you press **Give back** or the desktop stream ends. After you reconnect,
+you may need to take over again. On older servers, the agent can also continue
+after 30 seconds without input.
 
 After **Take over**, press **Paste text on desktop** or use Ctrl+V (Cmd+V on Mac) with the
 desktop keyboard focused. On the phone, paste from your keyboard.
@@ -557,6 +579,9 @@ its list.
    keyboard of the phone.
 4. Press **Give back** when you are done, or go back once. An agent then goes on.
 
+If the video stops, the controls pause while you see **Waiting for the picture**. When the video
+returns, you can tap and type again. Anything you tried during the pause is skipped.
+
 The list has the emulators that Android Studio or its tools made on that computer, and those that you
 made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs
 4 to 5 GB of memory. **Emulators at once** below the list allows two or three. One for which there is
@@ -571,6 +596,9 @@ Press **New emulator** for one of a size, a version of Android and an amount of 
 choose. The list has the versions whose system images are on that computer. The
 button beside such an emulator opens its settings, where you can also delete it. Another version of
 Android begins empty: the apps and data on it are deleted.
+
+Saving changes to a running emulator restarts it. If the settings are saved but the emulator
+cannot start, the settings show why. Press **Start again** to retry without saving again.
 
 Emulators need a computer with macOS, or with Linux and an Intel or AMD processor. If Linux keeps them
 locked, the list shows the command that unlocks them.
@@ -688,11 +716,12 @@ part of its branch name or the title or number of a linked pull request or issue
 name or number, like `142` or `#142`, comes first.
 
 In conversations, `"connection lost" timeout` finds messages with those two words together in that
-order and `timeout` anywhere in the message. If a match takes you to a question that ended without
+order and `timeout` anywhere in the message. Open a result to go straight to the message. Scroll up
+or down to read what came before or after it. If a match takes you to a question that ended without
 an answer, click the highlighted line to read the question.
 
 If the connection drops while an older result loads, the conversation goes to the match when you
-reconnect. If earlier messages fail to load, choose **Try again**. Leaving the conversation cancels
+reconnect. If messages fail to load, choose **Try again**. Leaving the conversation cancels
 the jump.
 
 To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a

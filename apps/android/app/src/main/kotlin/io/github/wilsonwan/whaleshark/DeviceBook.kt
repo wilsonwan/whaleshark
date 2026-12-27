@@ -8,6 +8,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.BuildOpening
+import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_USE
@@ -21,6 +22,7 @@ import io.github.wilsonwan.whaleshark.protocol.DeviceTools
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.LEFT_OUT_EVENT
 import io.github.wilsonwan.whaleshark.protocol.readDeviceChange
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineStart
@@ -127,13 +129,31 @@ internal class DeviceBook(val machine: MachineSessions) {
     fun screen(id: String) =
         screen?.takeIf { it.id == id } ?: ShownDevice(machine, id).also { screen = it }
 
-    /**
-     * The person controls the device [id] from now on, and an agent waits. A screen that is off
-     * stays so until the first touch.
-     */
-    fun take(id: String) {
-        taken = id
-        if (find(id)?.isAsleep != true) screen(id).act(DeviceInputs.arrive())
+    /** A screen that is off stays so until the first touch. */
+    fun take(shown: ShownDevice) {
+        val id = shown.id
+        val control = shown.control
+        if (control == null) {
+            if (isDesktop(id)) {
+                val connection = machine.connection ?: return
+                if (!shown.showing || DESKTOP_CONTROL in connection.features) return
+            }
+            taken = id
+            if (find(id)?.isAsleep != true) shown.act(DeviceInputs.arrive())
+            return
+        }
+        if (control.pending) return
+        control.pending = true
+        control.message = null
+        machine.scope.launch {
+            val result = calls.take(control.connection, control.transfer)
+            if (shown.control !== control) return@launch
+            control.pending = false
+            when (result) {
+                is Success -> if (shown.showing) taken = id else giveBack(id, control.connection)
+                is Failure -> control.message = result.message
+            }
+        }
     }
 
     /** Whether the person controls the device on the page of [session]. */

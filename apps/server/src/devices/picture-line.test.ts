@@ -75,6 +75,19 @@ function onLine(bytesPerMs: number, travelMs = 0) {
 }
 
 describe("the pictures to one client", () => {
+  test("keep input paused while the pause waits behind a picture and until it is confirmed", () => {
+    const at = onLine(1000);
+    const size = { width: 576, height: 1280 };
+    at.line.size(size);
+    at.line.picture(picture(1, 40_000, true));
+    at.line.pause();
+    at.line.size(size);
+    expect(at.line.isPaused).toBe(true);
+    at.run(100);
+    expect(at.line.isPaused).toBe(false);
+    expect(at.seen).toEqual([size, picture(1, 40_000, true), size]);
+  });
+
   test("arrive whole and in order on a line that is fast enough", () => {
     const at = onLine(1000);
     at.line.size({ width: 576, height: 1280 });

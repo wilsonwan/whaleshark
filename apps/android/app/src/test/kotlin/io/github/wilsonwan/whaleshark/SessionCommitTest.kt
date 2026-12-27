@@ -958,6 +958,54 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun aLateMessageForBothFilesCannotReplaceTheMessageForOne() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status = files.status(files.changed("a.kt"), files.changed("b.kt"))
+        files.commitText = "Change both"
+        val both = fake.hold("git.writeMessage")
+        openChanges()
+        files.commitText = "Change a"
+        way("choose-files")
+        press("choose-1")
+        both.complete(Unit)
+        settle()
+        tag("git-message").assert(hasText("Change a"))
+        assertEquals(listOf("a.kt"), fake.params("git.writeMessage").last().paths())
+
+        files.commitText = "Change both"
+        press("choose-all")
+        tag("git-message").assert(hasText("Change both"))
+        tag("git-message").performTextReplacement("Mine")
+        press("choose-0")
+        tag("git-message").assert(hasText("Mine"))
+    }
+
+    @Test
+    fun aRewriteDuringCommitCannotLeaveUndoForTheNextCommit() = runTest {
+        val fake = openList()
+        val files = fake.files
+        files.status =
+            files.status(files.changed("a.kt", staged = "modified"), files.changed("b.kt"))
+        files.after["git.commit"] = files.status(files.changed("b.kt"))
+        openChanges()
+        tag("git-message").performTextReplacement("Mine")
+        files.commitText = "Change a"
+        val rewrite = fake.hold("git.writeMessage")
+        press("git-write")
+        val commit = fake.hold("git.commit")
+        way("commit-only")
+        rewrite.complete(Unit)
+        settle()
+        tag("git-message").assert(hasText("Change a"))
+        files.commitText = "Change b"
+        commit.complete(Unit)
+        settle()
+        tag("git-message").assert(hasText("Change b"))
+        assertFalse(exists("git-undo-text"))
+    }
+
+    @Test
     fun theTextIsWrittenForThePersonAndNeverOverTheirOwn() = runTest {
         val fake = openList()
         val files = fake.files
@@ -1296,6 +1344,25 @@ class SessionCommitTest : ShellFixture() {
         files.status = files.status(files.changed("b.kt")).with(newHead)
         fake.restart()
         settle()
+        tag("git-message").assert(hasText("Add the form").not())
+    }
+
+    @Test
+    fun aLostCommitReplyClearsTheMessageWhenOnlyUnstagedFilesRemain() = runTest {
+        val fake = openList()
+        val files = fake.files
+        val unstaged = files.changed("b.kt")
+        files.status =
+            files.status(files.changed("a.kt", staged = "modified", unstaged = null), unstaged)
+        files.after["git.commit"] =
+            files.status(unstaged).with("head" to JsonPrimitive("b".repeat(40)))
+        openChanges()
+        tag("git-message").performTextInput("Add the form")
+        loseTheReplyTo("git.commit", fake)
+        tag("git-problem").assertTextContains("The outcome is unknown", substring = true)
+        fake.connect()
+        settle()
+        assertFalse(exists("git-problem"))
         tag("git-message").assert(hasText("Add the form").not())
     }
 

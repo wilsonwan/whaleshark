@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.protocol.SessionState.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -94,6 +96,23 @@ class SubagentsTest {
         assertEquals("Check the build", content().title(setOf("agent")))
         assertEquals("general-purpose", content("").title(emptySet()))
         assertEquals("Subagent", content("", name = null).title(emptySet()))
+    }
+
+    @Test
+    fun aRenamedChildStillAppearsOnce() {
+        val directory =
+            snapshot(project, "top" to session(WORKING), "a" to child("top", title = "New"))
+        val data =
+            Json.parseToJsonElement(
+                """{"session":"top","epoch":"e","previous":0,"seq":1,"items":[
+                {"id":"run","seq":1,"rev":1,"time":1,"kind":"subagent","name":"Old",
+                "description":"agent","child":"a","status":"done","progress":null,
+                "result":null,"resultCut":false,"duration":1,"depth":1}]}"""
+            )
+        val own = readTimelineChange(data.jsonObject).items.single().content as ItemContent.Subagent
+        val list =
+            subagentList("top", directory.subagents("top"), listOf(run(1, own), run(2, content())))
+        assertEquals(listOf("a", "i2"), list.map { it.key })
     }
 
     @Test

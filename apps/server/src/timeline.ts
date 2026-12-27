@@ -21,6 +21,7 @@ import { MethodError } from "./method-error.ts";
 import {
   inDurableTransaction,
   inTransaction,
+  withRunChild,
   type StoredItem,
   type TimelineStore,
 } from "./session-store.ts";
@@ -203,7 +204,7 @@ export class Timeline {
   #subagents = new Map<string, Entry>();
   #held = new Map<string, Entry>();
   #omission?: { id: string; seq: number; time: number; count: number };
-  #childRuns = new Set<string>();
+  #childRuns = new Map<string, string | undefined>();
   #pending = new Set<Entry>();
   #waitingBytes = 0;
   #timer: unknown;
@@ -460,9 +461,10 @@ export class Timeline {
       this.omitSubagents(time);
       return;
     }
-    const { id, seq } = this.addNow(randomUUID(), content, time);
+    const id = randomUUID();
+    this.#childRuns.set(id, child);
+    const { seq } = this.addNow(id, content, time);
     if (child !== undefined) this.#options.store.linkRun(this.#options.sessionId, id, child);
-    this.#childRuns.add(id);
     return { id, seq, time };
   }
 
@@ -570,7 +572,12 @@ export class Timeline {
    * what it wrote, and the error is escalated once as well as thrown. The timelines share one
    * database.
    */
-  static commitAll(timelines: readonly Timeline[], change: () => void, durable = false): void {
+  static commitAll(
+    timelines: readonly Timeline[],
+    change: () => void,
+    durable = false,
+    fail?: (error: unknown) => void,
+  ): void {
     const [first] = timelines;
     if (first === undefined) return;
     const db = first.#options.store.db;
@@ -589,7 +596,8 @@ export class Timeline {
         timeline.#jumped = false;
         timeline.#failed = true;
       }
-      first.#options.fail(error);
+      if (fail) fail(error);
+      else first.#options.fail(error);
       throw error;
     }
     for (const timeline of timelines) timeline.#publish();
@@ -781,7 +789,10 @@ export class Timeline {
     for (const version of versions) {
       if (version.seq === version.rev) store.insertItem(sessionId, version);
       else store.updateItem(sessionId, version);
-      this.#unpublished.push(version);
+      const child = this.#childRuns.get(version.id);
+      this.#unpublished.push(
+        child === undefined ? version : { ...version, body: withRunChild(version.body, child) },
+      );
     }
     this.#options.save(this.#seq);
   }

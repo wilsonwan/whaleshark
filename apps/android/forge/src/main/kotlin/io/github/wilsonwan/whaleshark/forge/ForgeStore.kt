@@ -811,7 +811,7 @@ class ForgeStore(
                 request.pull === selected.pull
         if (uncertain) work.unanswered(form)
         val active = work.drafts.value[form.key]?.takeIf { it.draftId == form.draftId }
-        val sameValue = active != null && active.copy(revision = form.revision) == form
+        val sameValue = active?.matchesSubmission(form) == true
         val same =
             sameItem &&
                 (!form.needsDraft ||
@@ -825,9 +825,8 @@ class ForgeStore(
                 when {
                     confirmed && (active === form || here.tab == ForgeTab.PULLS && sameValue) ->
                         null
-                    here.tab == ForgeTab.PULLS &&
-                        uncertain &&
-                        (sameValue || active.lines.isNotEmpty()) -> active.copy(sent = true)
+                    uncertain && (sameValue || active.lines.isNotEmpty()) ->
+                        active.copy(sent = true, body = if (commented) "" else active.body)
                     here.tab == ForgeTab.PULLS && (confirmed || uncertain) ->
                         active.copy(
                             lines = if (confirmed) emptyList() else active.lines,

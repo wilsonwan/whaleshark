@@ -359,6 +359,84 @@ class EmulatorsTest : ShellFixture() {
         assertEquals(0, count("emulator-sheet"))
     }
 
+    private suspend fun TestScope.editRunningEmulator() {
+        enter()
+        devices.moved(PIXEL, RUNNING, "ready")
+        devices.has(RUNNING, "settings" to made, "offId" to JsonPrimitive(PIXEL))
+        settle()
+        list()
+        press("menu-Pixel 9")
+        press("all-devices")
+        press("edit-$RUNNING")
+        press("memory-6")
+    }
+
+    @Test
+    fun anOutsideSaveAfterAFailedWriteClosesTheSheet() = runTest {
+        editRunningEmulator()
+        val reply = fake.hold("devices.change")
+        fake.failNext("devices.change", "failed", "Disk full.")
+        press("emulator-save")
+        devices.moved(RUNNING, PIXEL, "off")
+        settle()
+        reply.complete(Unit)
+        settle()
+        compose.onNodeWithText("Disk full.").assertIsDisplayed()
+        devices.has(PIXEL, "settings" to asked("change").single().getValue("settings"))
+        settle()
+        assertEquals(0, count("emulator-sheet"))
+    }
+
+    private suspend fun TestScope.failRestartAfterSaving(isStopping: Boolean = false) {
+        editRunningEmulator()
+        if (isStopping) {
+            devices.has(
+                RUNNING,
+                "state" to JsonPrimitive("off"),
+                "isStopping" to JsonPrimitive(true),
+            )
+            settle()
+        }
+        val reply = fake.hold("devices.change")
+        fake.failNext("devices.change", "failed", "Too little memory.")
+        press("emulator-save")
+        devices.moved(RUNNING, PIXEL, "off")
+        devices.has(
+            PIXEL,
+            "isStopping" to null,
+            "settings" to asked("change").single().getValue("settings"),
+        )
+        settle()
+        reply.complete(Unit)
+        settle()
+        compose.onNodeWithText("Too little memory.").assertIsDisplayed()
+        tag("emulator-save").assertTextContains("Start again")
+    }
+
+    @Test
+    fun savingWhileStoppingKeepsTheRestartFailureVisible() = runTest {
+        failRestartAfterSaving(isStopping = true)
+        press("emulator-save")
+        assertEquals(PIXEL, asked("start").single().text("device"))
+    }
+
+    @Test
+    fun restoringTheOriginalSettingsAfterSavingClosesTheSheet() = runTest {
+        failRestartAfterSaving()
+        devices.has(PIXEL, "settings" to made)
+        settle()
+        assertEquals(0, count("emulator-sheet"))
+    }
+
+    @Test
+    fun aFailedRestartAfterSavingCanBeRetriedWithoutSavingAgain() = runTest {
+        failRestartAfterSaving()
+        press("emulator-save")
+        assertEquals(1, asked("change").size)
+        assertEquals(PIXEL, asked("start").single().text("device"))
+        assertEquals(0, count("emulator-sheet"))
+    }
+
     @Test
     fun aDeletionFollowsOnlyTheSameEmulatorWhenItStarts() = runTest {
         enter()

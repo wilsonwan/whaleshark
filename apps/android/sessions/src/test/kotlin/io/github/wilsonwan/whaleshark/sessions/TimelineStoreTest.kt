@@ -36,6 +36,61 @@ internal val FakeMachine.unsubscribes
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimelineStoreTest {
     @Test
+    fun aSecondJumpWaitsForTheFirstPage() = runTest {
+        val machine = fake(rows = (1..400).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        val gate = machine.hold("timeline.fetch")
+        val first = async { store.loadTo(40) }
+        settle()
+        assertEquals(41L, machine.calls("timeline.fetch").single().number("before"))
+        val second = async { store.loadTo(160) }
+        settle()
+        gate.complete(Unit)
+        first.await()
+        assertTrue(second.await())
+        assertEquals(listOf(41L, 161L), machine.calls("timeline.fetch").map { it.number("before") })
+        assertTrue(store.view.items.any { it.seq == 160L })
+    }
+
+    @Test
+    fun jumpsDirectlyAndReadsBothWaysAcrossSparseHistory() = runTest {
+        val rows = (1..3000).map { row(it * 3) }
+        val machine = fake(rows = rows)
+        val store = testActions(machine).open("s")
+        settle()
+        assertTrue(store.loadTo(180))
+        assertTrue(machine.calls("timeline.fetch").size <= 2)
+        assertTrue(store.view.items.any { it.seq == 180L })
+        store.loadOlder()
+        settle()
+        assertEquals(3L, store.view.items.first().seq)
+        machine.publish("s", row(9003))
+        settle()
+        val seen = store.view.items.map { it.seq }.toMutableList()
+        while (store.view.newerUntil != null) {
+            val last = seen.last()
+            store.loadNewer()
+            settle()
+            val items = store.view.items.map { it.seq }
+            assertEquals(items.distinct(), items)
+            assertTrue(items.last() > last)
+            seen.addAll(items.filter { it > last })
+        }
+        assertEquals((1..3001).map { it * 3L }, seen)
+        assertTrue(store.view.current)
+        store.loadOlder()
+        settle()
+        assertTrue(store.view.detached)
+        repeat(4) {
+            store.loadNewer()
+            settle()
+        }
+        assertTrue(store.view.current)
+        assertEquals((2002..3001).map { it * 3L }, store.view.items.map { it.seq })
+    }
+
+    @Test
     fun quickRepliesReplayBeforeTheFirstPageAndReplaceStaleRepliesOnReconnect() = runTest {
         val machine = fake(rows = listOf(row(1)))
         machine.drop()
@@ -219,6 +274,26 @@ class TimelineStoreTest {
         machine.connect()
         settle()
         assertFalse("whole" in machine.subscribes.last())
+    }
+
+    @Test
+    fun retrySubscriptionWhileReadingHistory() = runTest {
+        val machine = fake(rows = (1..240).map { row(it) })
+        val store = testActions(machine).open("s")
+        settle()
+        assertTrue(store.loadTo(40))
+        machine.drop()
+        settle()
+        machine.failNext("timeline.subscribe", "busy", "busy")
+        machine.connect()
+        settle()
+        assertEquals(TimelineRetry.SUBSCRIBE, store.view.problem?.retry)
+        store.retrySubscription()
+        settle()
+        assertEquals(3, machine.subscribes.size)
+        assertNull(store.view.problem)
+        assertTrue(store.view.detached)
+        assertEquals(40L, store.view.items.last().seq)
     }
 
     @Test

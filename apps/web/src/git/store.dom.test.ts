@@ -56,6 +56,111 @@ async function started(change: MockRepositoryInit = {}, options: Partial<MockGit
   return made;
 }
 
+test("the message follows staged files even when the first answer comes last", async () => {
+  let text = "Change a";
+  const { source, store } = await started(
+    { files: files.slice(0, 2) },
+    { hold: ["writeMessage"], commitText: () => text },
+  );
+  const both = source.pending()[0]!;
+  source.setHold([]);
+  await store.stage(rowOf(store, "changes", "a.txt"));
+  await flush();
+  text = "Change both";
+  both.release();
+  await flush();
+  expect(store.getSnapshot().message).toBe("Change a");
+  expect(callsOf(source, "writeMessage").map((call) => call.params)).toEqual([
+    { staged: false },
+    { staged: true },
+  ]);
+
+  source.setHold(["writeMessage"]);
+  await store.stage(rowOf(store, "changes", "b.txt"));
+  expect(store.getSnapshot()).toMatchObject({ message: "", writing: true });
+  source.pending()[0]!.release();
+  await flush();
+  expect(store.getSnapshot().message).toBe("Change both");
+  source.setHold([]);
+  store.setMessage("Mine");
+  await store.unstage(rowOf(store, "staged", "a.txt"));
+  await flush();
+  expect(store.getSnapshot().message).toBe("Mine");
+});
+
+test("focus refreshes the staged contents even when the paths stay the same", async () => {
+  let text = "First edit";
+  const { store, source } = await started({ files: [files[2]!] }, { commitText: () => text });
+  await flush();
+  expect(store.getSnapshot().message).toBe("First edit");
+  source.setHold(["writeMessage"]);
+  const earlier = store.writeMessage();
+  source.edit("s1", (repo) => {
+    repo.files[0]!.index = "later";
+    repo.files[0]!.worktree = "later";
+  });
+  source.setHold([]);
+  text = "Later edit";
+  window.dispatchEvent(new Event("focus"));
+  await flush();
+  text = "First edit";
+  source.pending()[0]!.release();
+  await earlier;
+  expect(store.getSnapshot().message).toBe("Later edit");
+  store.setMessage("Mine");
+  window.dispatchEvent(new Event("focus"));
+  await flush();
+  expect(store.getSnapshot().message).toBe("Mine");
+});
+
+test("restaging the same file replaces its message and ignores the earlier answer", async () => {
+  let text = "First edit";
+  const { store, source } = await started(
+    { files: [{ path: "a.txt", head: "one", index: "two", worktree: "three" }] },
+    { commitText: () => text },
+  );
+  await flush();
+  expect(store.getSnapshot().message).toBe("First edit");
+  source.setHold(["writeMessage"]);
+  const first = store.writeMessage();
+  const earlier = source.pending()[0]!;
+  await store.stage(rowOf(store, "changes", "a.txt"));
+  earlier.release();
+  await first;
+  expect(store.getSnapshot()).toMatchObject({ message: "", writing: true });
+  text = "Both edits";
+  source.pending()[0]!.release();
+  await flush();
+  expect(store.getSnapshot().message).toBe("Both edits");
+
+  store.setMessage("Mine");
+  await store.commit();
+  expect(callsOf(source, "baseFiles")).toHaveLength(1);
+});
+
+test.each([false, true])(
+  "a rewrite during commit leaves no Undo for the next commit with push=%s",
+  async (push) => {
+    let text = "Staged";
+    const { store, source } = await started({}, { commitText: () => text });
+    await flush();
+    store.setMessage("Mine");
+    source.setHold(["writeMessage", "commit"]);
+    const rewrite = store.writeMessage();
+    const commit = push ? store.commitAndPush() : store.commit();
+    const [written, committed] = source.pending();
+    written!.release();
+    await rewrite;
+    expect(store.getSnapshot()).toMatchObject({ message: "Staged", replaced: "Mine" });
+    text = "Remaining";
+    source.setHold([]);
+    committed!.release();
+    await commit;
+    await flush();
+    expect(store.getSnapshot()).toMatchObject({ message: "Remaining", replaced: null });
+  },
+);
+
 test.each([true, false])(
   "commit and push keeps a newly staged version with automatic staging support %s",
   async (supported) => {
@@ -757,6 +862,22 @@ test.each(["publish", "publishNow"] as const)(
   },
 );
 
+test("publishing the staged files ends Undo for the previous commit message", async () => {
+  let text = "Staged";
+  const { store, source } = await started({}, { commitText: () => text });
+  await flush();
+  store.setMessage("Mine");
+  await store.writeMessage();
+  expect(store.getSnapshot().replaced).toBe("Mine");
+  store.openPublish();
+  await flush();
+  text = "Remaining";
+  await store.publish();
+  await flush();
+  expect(callsOf(source, "publish")).toMatchObject([{ params: { commit: { all: false } } }]);
+  expect(store.getSnapshot()).toMatchObject({ message: "Remaining", replaced: null });
+});
+
 test("a new publication discards the former stored repository until the link is read back", async () => {
   const previous = { forge: "github", owner: "previous", name: "other" } as const;
   const { store, source } = await started({
@@ -783,6 +904,40 @@ test("a new publication discards the former stored repository until the link is 
 describe("the store of the open session", () => {
   const sourceOf = () =>
     createMockGitSource({ repositories: { s1: repository(), s2: repository() } });
+
+  test.each([
+    ["commit", false],
+    ["commit", true],
+    ["publishNow", false],
+    ["publishNow", true],
+  ] as const)(
+    "returning during %s only clears the submitted draft, edited=%s",
+    async (action, edited) => {
+      const source = createMockGitSource({
+        repositories: { s1: repository(), s2: repository() },
+        commitText: () => "Remaining",
+        hold: [action === "commit" ? "commit" : "publish"],
+      });
+      const first = gitStoreFor(source, "s1");
+      first.attach();
+      await first.afterFirstRead();
+      await flush();
+      first.setMessage("Work");
+      const running = first[action]();
+      await flush();
+      gitStoreFor(source, "s2");
+      const returned = gitStoreFor(source, "s1");
+      returned.attach();
+      await returned.afterFirstRead();
+      expect(returned.getSnapshot().message).toBe("Work");
+      if (edited) returned.setMessage("Next");
+      source.pending()[0]!.release();
+      await running;
+      await flush();
+      expect(returned.getSnapshot().message).toBe(edited ? "Next" : "Remaining");
+      expect(getCommitDraft("s1")).toBe(edited ? "Next" : "");
+    },
+  );
 
   test("switching sessions during commit still pushes once for the original session", async () => {
     const source = sourceOf();

@@ -103,7 +103,11 @@ export function WaitingMessages({
     (quick[session.agent] ?? quickReplyDefault(session.agent));
   const { removals, add, drop } = useRemovals();
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
-  const [editing, setEditing] = useState<{ entry: QueueEntry; draft: Draft }>();
+  const [editing, setEditing] = useState<{
+    entry: QueueEntry;
+    draft: Draft;
+    failed?: { revision: number; sent: ReturnType<Draft["read"]>; message: string };
+  }>();
   const saving = useRef<{ recover: boolean } | null>(null);
   const waits = ({ kind }: QueueEntry) => kind === "follow-up";
   const removed = new Set(removals.map(({ entry }) => entry.id));
@@ -140,11 +144,42 @@ export function WaitingMessages({
     setEditing(undefined);
   };
   useLeaving(leaveEdit);
-  const editedIsGone =
-    editing && !entries.some((entry) => entry.id === editing.entry.id && waits(entry));
+  const current = entries.find((entry) => entry.id === editing?.entry.id && waits(entry));
+  const editedIsGone = editing && !current;
   useEffect(() => {
     if (editedIsGone) loseMessage();
   }, [editedIsGone]);
+
+  const failed = editing?.failed;
+  const conflict =
+    editing?.failed && (current?.revision ?? 0) > (editing.entry.revision ?? 0)
+      ? current
+      : undefined;
+  const reconcile = useEffectEvent(() => {
+    if (
+      !editing ||
+      !conflict ||
+      !failed ||
+      (conflict.revision ?? 0) <= failed.revision ||
+      saving.current
+    )
+      return;
+    if (draft.read().failure === failed.message) draft.update({ failure: null });
+    const { sent } = failed;
+    const files = conflict.attachments ?? [];
+    if (
+      editing.draft.read() === sent &&
+      sent.text === conflict.text &&
+      sent.chips.length === files.length &&
+      sent.chips.every((chip, index) => chip.state === "ready" && chip.file.id === files[index]?.id)
+    ) {
+      setEditing(undefined);
+      queueMicrotask(onDone);
+    }
+  });
+  useEffect(() => {
+    if (conflict) reconcile();
+  }, [conflict, failed]);
 
   const edit = (entry: QueueEntry) => {
     if (!canEdit || entry.from) {
@@ -157,8 +192,10 @@ export function WaitingMessages({
     setEditing({ entry, draft: editDraft(entry.text, entry.attachments) });
   };
 
-  const save = async (entry: QueueEntry, row: Draft) => {
-    const { text, chips } = row.read();
+  const save = async (original: QueueEntry, row: Draft) => {
+    const entry = conflict ?? original;
+    const sent = row.read();
+    const { text, chips } = sent;
     const attachments = readyFiles(chips);
     const ids = attachments.map((file) => file.id);
     const problem = tooLong(text);
@@ -171,7 +208,17 @@ export function WaitingMessages({
     const active = saving.current === pending;
     if (active) saving.current = null;
     if (!outcome.ok) {
-      if (pending.recover) keepEdit(draft, row, entry.text, { failure: outcome.failure.message });
+      if (active)
+        setEditing((edit) =>
+          edit?.draft === row
+            ? {
+                ...edit,
+                failed: { revision: entry.revision ?? 0, sent, message: outcome.failure.message },
+              }
+            : edit,
+        );
+      if (pending.recover)
+        keepEdit(draft, row, original.text, { failure: outcome.failure.message });
       return;
     }
 
@@ -324,6 +371,7 @@ export function WaitingMessages({
                 entry={editing.entry}
                 draft={editing.draft}
                 capabilities={capabilities}
+                conflict={conflict}
                 onSave={() => save(editing.entry, editing.draft)}
                 onCancel={() => {
                   setEditing(undefined);

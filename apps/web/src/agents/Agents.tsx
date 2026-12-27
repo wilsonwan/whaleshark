@@ -1,10 +1,11 @@
 import { AddAgent, CustomActions } from "./AddAgent";
 import { useUpdateAll } from "./UpdateAll";
 import { agentUpdatesFeature } from "@whaleshark/protocol";
-import { useEveryTarget } from "../settings";
+import { EditingComputer, useEveryTarget } from "../settings";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ConnectionNotice } from "../connection";
 import { localMachine } from "../desktop/server";
+import { useCapabilities } from "../new-session";
 import { inSentence, useMachineName } from "../machines/name";
 import { useAgentList, useListAgentsWhenShown } from "../new-session/agents";
 import {
@@ -15,6 +16,7 @@ import {
   useSource,
   useSourceState,
   type Agent,
+  type SessionSource,
 } from "../sessions";
 import { useScope } from "../settings/scope";
 import { SettingsGroup, SettingsPageBody } from "../settings/SettingsGroup";
@@ -28,7 +30,7 @@ import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem } from "../ui/Menu";
-import { Automatic, ComputerAgents, OfflineComputers } from "./ComputerAgents";
+import { Automatic, ComputerAgents, OfflineComputers, ownsModels } from "./ComputerAgents";
 import { SetupDialog, type Selection } from "./SetupDialog";
 import type { Setups } from "./runs";
 import { explanation, offers, stateWords } from "./setup";
@@ -43,18 +45,31 @@ export function AgentsPage({ inUse }: { inUse?: string }) {
   const targets = useEveryTarget();
   const online = targets.filter((t) => ready(t.connection));
   const [combined, setCombined] = useState(false);
-  const showCombined = (several && online.length !== 1) || (combined && place.agent !== null);
-  if (combined !== showCombined) setCombined(showCombined);
-  if (showCombined) return <ComputerAgents />;
+  const [editing, edit] = useState<SessionSource[]>([]);
+  const pinned = online.find((t) => editing.includes(t.source));
   const away = several ? targets.filter((t) => !ready(t.connection)) : [];
+  const requestedAway = place.agent !== null && away.some((t) => t.machine === place.machine);
+  const models = useCapabilities(online[0]?.source ?? source, place.agent ?? "").models;
+  const sharedModels = models && online[0] && !ownsModels(online[0]);
+  const showCombined =
+    editing.length > 0
+      ? combined
+      : requestedAway || (several && (online.length !== 1 || !!sharedModels));
+  if (combined !== showCombined) setCombined(showCombined);
   const id = machines[0]?.id ?? inUse;
-  const target = online[0]?.source ?? ((id && source.forMachine?.(id)) || source);
+  const target = pinned?.source ?? online[0]?.source ?? ((id && source.forMachine?.(id)) || source);
   return (
-    <SourceProvider key={target.routeKey ?? ""} source={target}>
-      <OfflineComputers away={away} />
-      <Listing />
-      <Agents agent={place.agent} focus={place.focus} counted />
-    </SourceProvider>
+    <EditingComputer value={edit}>
+      {showCombined ? (
+        <ComputerAgents />
+      ) : (
+        <SourceProvider key={target.routeKey ?? ""} source={target}>
+          <OfflineComputers away={away} />
+          <Listing />
+          <Agents agent={place.agent} focus={place.focus} counted />
+        </SourceProvider>
+      )}
+    </EditingComputer>
   );
 }
 

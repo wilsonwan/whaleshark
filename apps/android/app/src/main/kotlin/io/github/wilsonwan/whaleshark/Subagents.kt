@@ -98,6 +98,7 @@ internal fun DirectorySnapshot.subagents(id: String): List<SessionRow> =
 /** Whether the item tells about a run of [child], which then has its own place in the list. */
 internal fun ItemContent.Subagent.tellsOf(child: SessionRow): Boolean {
     if (on != null) return false
+    if (this.child != null) return this.child == child.id
     val title = name?.oneLine()?.removeSuffix("…") ?: return false
     return description == child.session.agent && child.session.title.oneLine().startsWith(title)
 }
@@ -217,16 +218,27 @@ internal class SubagentBook(private val machine: MachineSessions, val session: S
 
     private var next by mutableStateOf<Long?>(null)
     private var ended by mutableStateOf(false)
+    private var retryRefresh = false
 
     fun stopping(subagent: Subagent) = stops.stopping(subagent.key)
 
     fun problem(subagent: Subagent) = stops.problem(subagent.key)
 
     fun hasOlder(snapshot: TimelineSnapshot) =
-        if (next == null) snapshot.older && snapshot.pageBoundary != null else !ended
+        if (next == null)
+            snapshot.newerUntil != null || snapshot.older && snapshot.pageBoundary != null
+        else !ended
+
+    fun lookFromLatest(connection: Connected, shown: SubagentsShown) {
+        if (shown.timeline.newerUntil != null) lookBack(connection, shown, refresh = next != null)
+    }
 
     /** Reads back until it finds one more, and stops after [PAGES_PER_LOOK] pages without any. */
-    fun lookBack(connection: Connected, shown: SubagentsShown) {
+    fun lookBack(
+        connection: Connected,
+        shown: SubagentsShown,
+        refresh: Boolean = problem != null && retryRefresh,
+    ) {
         if (looking) return
         looking = true
         problem = null
@@ -235,10 +247,17 @@ internal class SubagentBook(private val machine: MachineSessions, val session: S
                 val seen = shown.runs.mapTo(HashSet()) { it.key }
                 var pages = 0
                 var found = false
-                while (!found && !ended && pages++ < PAGES_PER_LOOK) {
-                    val before = next ?: shown.timeline.pageBoundary ?: return@launch
+                while (refresh || !found && !ended && pages++ < PAGES_PER_LOOK) {
+                    val before =
+                        if (refresh) null
+                        else
+                            next
+                                ?: shown.timeline.pageBoundary.takeIf {
+                                    shown.timeline.newerUntil == null
+                                }
                     when (val page = machine.actions.timelinePage(connection, session, before)) {
                         is SessionResult.Failure -> {
+                            retryRefresh = refresh
                             problem = page.message
                             return@launch
                         }
@@ -249,7 +268,8 @@ internal class SubagentBook(private val machine: MachineSessions, val session: S
                                     Subagent.Task(item, it)
                                 }
                             }
-                            older = more.map { it.item } + older
+                            older = (more.map { it.item } + older).distinctBy { it.id }
+                            if (refresh) return@launch
                             found = more.any { it.key !in seen && shown.childOf(it) == null }
                             next = items.firstOrNull()?.seq ?: before
                             ended = !page.value.older || items.isEmpty()

@@ -305,6 +305,27 @@ describe("the Android devices of a computer", () => {
     expect(seen).toHaveLength(2);
   });
 
+  test("ends a video when its control socket closes", async () => {
+    const sockets: Socket[] = [];
+    fake.set(emulator("", { open: (_, socket) => sockets.push(socket) }));
+    const platform = android();
+    const { told, stop } = watching(platform);
+    await until(() => told.length > 0, "the first list");
+    let ended = false;
+    platform.video!("emulator-5554", "low", {
+      size: () => {},
+      picture: () => {},
+      ended: () => {
+        ended = true;
+      },
+    });
+    await until(() => sockets.length === 2, "both sockets");
+    sockets[1]!.end();
+    await until(() => ended, "the video to end with its control socket");
+    stop();
+    await until(() => fake.openSockets === 0, "every connection to end");
+  });
+
   test.each(["absent", "removed"])(
     "leaves the field alone when the paste program is %s",
     async (state) => {

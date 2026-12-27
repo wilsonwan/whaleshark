@@ -143,6 +143,33 @@ test("a failed agent turn shows in the list and under Last run failed", async ()
   expect(screen.queryByRole("button", { name: /^Review builds, / })).toBeNull();
 });
 
+test("an earlier run keeps working while the latest needs approval", async () => {
+  const { know } = await begin({
+    previous: { schedule: id, created: 0, state: "working" },
+    latest: { schedule: id, created: 2, ...asks },
+  });
+  act(() => entry().click());
+  await know();
+  const row = button(/^Review builds, /);
+  expect(row.textContent).toContain("Needs you");
+  expect(row.getAttribute("aria-label")).toContain("Working");
+  expect(row.dataset["tone"]).toBe("asks");
+});
+
+test("an earlier request stays announced when the latest run finishes", async () => {
+  const { change, know } = await begin({
+    previous: { schedule: id, created: 0, ...asks },
+    latest: { schedule: id, created: 2, state: "working" },
+  });
+  act(() => entry().click());
+  await know();
+  await change("latest", { schedule: id, created: 2, state: "done" });
+  const row = button(/^Review builds, /);
+  expect(row.textContent).toContain("Done");
+  expect(row.getAttribute("aria-label")).toContain("Needs you");
+  expect(row.dataset["tone"]).toBe("asks");
+});
+
 test("a run that waits is marked at Automations and on its automation, and not in the list", async () => {
   const { change, know } = await begin({ mine: {}, run: { schedule: id, state: "working" } });
   expect(entry().querySelector('[data-mark="working"]')).toBeTruthy();

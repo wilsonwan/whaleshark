@@ -207,22 +207,25 @@ private fun DevicePage(
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { shown.follow(connection) }
         }
     val works = connection != null && session?.state == SessionState.WORKING
-    val takes =
+    val canControl =
         ready &&
             connection != null &&
             DEVICE_INPUT in connection.features &&
             shown.failure == null &&
             (if (desktop) active && shown.showing else shown.still == null) &&
             shown.size != null
-    LaunchedEffect(takes) {
-        if (!takes && sessions.devices.taken == id) {
+    val takes = canControl && !shown.paused
+    LaunchedEffect(canControl) {
+        if (!canControl && sessions.devices.taken == id) {
             if (desktop) sessions.devices.giveBack(id, connection) else sessions.devices.letGo(id)
         }
     }
     val use = device?.use
-    val held = takes && sessions.devices.taken == id
+    val ownsControl = canControl && sessions.devices.taken == id
+    val held = ownsControl && !shown.paused
     val newest by rememberUpdatedState(connection)
     val canPaste = connection != null && DESKTOP_PASTE in connection.features
+    val giveBack = { sessions.devices.giveBack(id, newest) }
     val typing =
         remember(shown, desktop, held, canPaste) {
             DeviceTyping(
@@ -238,12 +241,12 @@ private fun DevicePage(
                 DeviceHold(
                     held,
                     hasAgent = desktop || use != null,
-                    take = { sessions.devices.take(id) },
-                    giveBack = { sessions.devices.giveBack(id, newest) },
+                    take = { sessions.devices.take(shown) },
+                    giveBack = giveBack,
                     typing,
                 )
             }
-    BackHandler(active && held) { sessions.devices.giveBack(id, newest) }
+    BackHandler(active && ownsControl, giveBack)
     if (desktop) {
         DesktopScreen(
             shown,
@@ -278,7 +281,7 @@ private fun DevicePage(
                 hold,
                 { WordsInControl(use, use?.let { userOf(it) }, Color.White, lines = 3) },
                 awake,
-                back,
+                if (ownsControl) giveBack else back,
             )
         }
         return
@@ -309,7 +312,7 @@ private fun DevicePage(
     CompositionLocalProvider(LocalLookColors provides look.copy(sheet = look.stage)) {
         Page(
             name,
-            back.takeIf { !beside },
+            (if (ownsControl && shown.paused) giveBack else back).takeIf { !beside },
             awake.testTag("device"),
             menu =
                 listOfNotNull(

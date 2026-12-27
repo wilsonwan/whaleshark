@@ -269,6 +269,34 @@ describe("Agents and agent tools", () => {
     const address = "https://models.example.test/v1";
     const endpoint = { kind: "anthropic", address } as const;
 
+    test("removing the key elsewhere updates the open Sessions page", async () => {
+      const settings = (seq: number, titleKeySet: boolean) =>
+        ({
+          kind: "settings",
+          id: "machine",
+          seq,
+          data: {
+            ...sampleSettings,
+            titleWriter: "api",
+            titleApi: { ...endpoint, model: "sample" },
+            titleKeySet,
+          },
+        }) as const;
+      const { source, fake } = await liveSource({ entities: [settings(1, true)] });
+      renderApp({ source });
+      const page = await settingsPage();
+      await act(async () =>
+        fake.replyTo("titleApi.state", result({ keySet: true, canWriteTitles: true })),
+      );
+      await page.findByText(/Key set\./);
+      act(() => fake.changed(1, "e1", 1, 2, [settings(2, false)]));
+      await act(async () =>
+        fake.replyTo("titleApi.state", result({ keySet: false, canWriteTitles: false })),
+      );
+      expect(page.getByText(/Anthropic needs a key/)).toBeTruthy();
+      expect(page.getByText(/Key not set/)).toBeTruthy();
+    });
+
     test("checking the draft keeps the key in the field until Save and fills searchable models", async () => {
       const { update, source, user } = app(null, writers);
       await settingsPage();

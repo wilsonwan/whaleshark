@@ -25,7 +25,6 @@ import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
-import io.github.wilsonwan.whaleshark.protocol.RequestOutcome
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
@@ -198,7 +197,7 @@ private fun ReturnToPlace(sessions: MachineSessions, id: String) {
     val before = rememberLeftOff {
         (sessions.place ?: sessions.reading)
             ?.takeIf { it.session == id }
-            ?.run { arrayListOf<Any>(session, item, seq, above) }
+            ?.run { arrayListOf<Any>(session, item, seq, above ?: 0) }
     }
     DisposableEffect(sessions, before) {
         (before as List<*>?)?.let { (session, item, seq, above) ->
@@ -583,6 +582,7 @@ private fun subagentsShown(
                 store?.snapshot?.distinctUntilChanged { old, new ->
                     old.older == new.older &&
                         old.pageBoundary == new.pageBoundary &&
+                        old.newerUntil == new.newerUntil &&
                         old.historyGeneration == new.historyGeneration &&
                         old.subagents == new.subagents
                 } ?: flowOf(TimelineSnapshot())
@@ -590,7 +590,9 @@ private fun subagentsShown(
             .collectAsState(store?.snapshot?.value ?: TimelineSnapshot())
             .value
     val book =
-        remember(sessions, id, store, timeline.historyGeneration) { SubagentBook(sessions, id) }
+        remember(sessions, id, store, timeline.historyGeneration, timeline.newerUntil) {
+            SubagentBook(sessions, id)
+        }
     val children = remember(directory, id) { directory.subagents(id) }
     val runs = rememberRuns(timeline, book)
     val places = remember(runs) { runs.mapNotNullTo(LinkedHashSet()) { it.content.on } }
@@ -610,8 +612,8 @@ private fun subagentsShown(
     }
 }
 
-private val TimelineSnapshot.subagents
-    get() = items.filter { it.content is ItemContent.Subagent }
+internal val TimelineSnapshot.subagents
+    get() = items.filter { it.content is ItemContent.Subagent } + liveRuns.values
 
 /** The requests of the conversation that wait for an answer. */
 @Composable
@@ -622,11 +624,6 @@ internal fun openRequests(snapshot: StateFlow<TimelineSnapshot>?): List<Timeline
     }
     return open.value
 }
-
-private val TimelineSnapshot.openRequests
-    get() = items.filter {
-        (it.content as? ItemContent.Request)?.outcome == RequestOutcome.OPEN
-    }
 
 @Composable
 private fun Place(

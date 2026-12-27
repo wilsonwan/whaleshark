@@ -1115,6 +1115,26 @@ test.each(["openssh", "launcher"] as const)(
   },
 );
 
+test("Linux delivers a slow first response after SSH accepts the request", async () => {
+  const f = await fixture(false);
+  await f.request(create);
+  await f.listening();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const socket = await f.client();
+  const child = f.spawned[1]!.child;
+  const request = Buffer.from("GET / HTTP/1.0\r\n\r\n");
+  const sent = once(child.stdin as unknown as PassThrough, "data");
+  socket.write(request);
+  expect((await sent)[0]).toEqual(request);
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(child.signals).toEqual([]);
+  expect((await f.listening()).reason).toBeNull();
+  const response = Buffer.from("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nOK");
+  const received = once(socket, "data", { signal: AbortSignal.timeout(3000) });
+  (child.stdout as unknown as PassThrough).write(response);
+  expect((await received)[0]).toEqual(response);
+});
+
 test("Linux times out a silent multiplex client but keeps a responding one", async () => {
   const f = await fixture(false);
   await f.request(create);

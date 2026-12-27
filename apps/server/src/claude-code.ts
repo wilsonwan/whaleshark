@@ -473,6 +473,10 @@ class ClaudeCodeSession implements AdapterSession {
       (limits) => this.#report({ type: "limits", limits }),
       open.latestLimits,
     );
+    const usageSoFar =
+      open.reference || open.copyOf
+        ? (open.usageSoFar ?? (open.imported ? null : undefined))
+        : undefined;
     this.#mapping = new ClaudeCodeMapping({
       clean: open.clean,
       clock,
@@ -481,10 +485,7 @@ class ClaudeCodeSession implements AdapterSession {
       limitMessage: (message) => {
         if (this.#turnRunning) this.#limits.message(message);
       },
-      usageSoFar:
-        open.reference || open.copyOf
-          ? (open.usageSoFar ?? (open.imported ? null : undefined))
-          : undefined,
+      usageSoFar,
       report: (event) => this.#reportOrHoldTurnEnd(event),
       drop: (reason) => this.#drop(reason),
       init: (version, reported, details) => this.#init(version, reported, details),
@@ -557,6 +558,7 @@ class ClaudeCodeSession implements AdapterSession {
       );
       this.#writes = this.#servers.deliver(this.#query, tools.servers, host.headers, clock);
     }
+    if (usageSoFar === null) this.#writes = this.#writes.then(() => this.#inheritUsage());
     this.#context = new ContextReader({
       read: () => this.#query.getContextUsage({ detail: "summary" }),
       alive: () => this.#alive(),
@@ -566,6 +568,27 @@ class ClaudeCodeSession implements AdapterSession {
       clock,
     });
     this.#finished = this.#run();
+  }
+
+  async #inheritUsage(): Promise<void> {
+    let timer: unknown;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = this.#clock.setTimeout(() => resolve(undefined), 5000);
+    });
+    try {
+      const reply = await Promise.race([
+        this.#query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+          skipBehaviors: true,
+        }),
+        timeout,
+      ]);
+      if (reply?.session) this.#mapping.inheritUsage(reply.session);
+      else this.#drop("missing Claude Code starting usage");
+    } catch (error) {
+      this.#log("Cannot read Claude Code starting usage", error);
+    } finally {
+      this.#clock.clearTimeout(timer);
+    }
   }
 
   async checkOnlyTools(): Promise<void> {

@@ -8,11 +8,14 @@ import {
   failure,
   heldPresence,
   inProject,
+  moveRow,
   open,
+  restartMove,
   repo,
   rows,
   type Scene,
   steppedGit,
+  stopScenes,
   toolsFor,
   useWorktreeScene,
   worktreeList,
@@ -23,6 +26,80 @@ vi.setConfig({ testTimeout: 120_000 });
 useWorktreeScene();
 
 describe("requests to move at turn end", () => {
+  test.each([
+    ["applied", "queued"],
+    ["done", "queued"],
+    ["done", "restored"],
+  ] as const)(
+    "restart at the %s phase of a requested move runs a %s follow-up once",
+    async (phase, kind) => {
+      const cleanup = "update-ref --no-deref -d";
+      const steps = steppedGit([cleanup]);
+      const scene = await open({ environment: steps.environment });
+      const session = await inProject(scene);
+      write(repo, "a.txt", "work");
+      await scene.call("sessions.send", { session, text: "begin" });
+      await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["begin"]));
+      expect(await toolsFor(scene, session).move()).toHaveProperty("text");
+      await scene.call("sessions.send", { session, text: "next", delivery: "queue" });
+      const entry = (await scene.call("sessions.queue", { session })).entries[0]!.id;
+      if (kind === "restored") await scene.call("sessions.unqueue", { session, entry });
+      if (phase === "applied")
+        scene.db.exec(
+          "CREATE TRIGGER interrupt BEFORE UPDATE OF phase ON worktree_moves WHEN NEW.phase='done' BEGIN SELECT RAISE(ABORT,'interrupt'); END",
+        );
+      scene.agent.report({ type: "turn-ended", outcome: "done" });
+      try {
+        if (phase === "applied") {
+          await vi.waitFor(() => expect(scene.failed).toHaveLength(1), { timeout: 20000 });
+          scene.db.exec("DROP TRIGGER interrupt");
+        } else await waitForStep(steps, cleanup);
+        expect(moveRow(scene)?.phase).toBe(phase);
+        if (kind === "restored") await scene.call("sessions.restoreQueued", { session, entry });
+        await stopScenes();
+        const next = await restartMove(scene);
+        await vi.waitFor(() => expect(next.agent.last().turns).toEqual(["next"]));
+        expect(next.agent.last().options.folder).toBe((await next.details(session)).sessionFolder);
+        expect((await next.call("sessions.queue", { session })).entries).toEqual([]);
+      } finally {
+        steps.open(cleanup);
+      }
+    },
+  );
+
+  test("a follow-up restored during a move stays queued after rollback and restart", async () => {
+    const steps = steppedGit(["branch --no-track"]);
+    const scene = await open({ environment: steps.environment });
+    const session = await inProject(scene);
+    write(repo, "a.txt", "work");
+    await scene.call("sessions.send", { session, text: "begin" });
+    await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["begin"]));
+    expect(await toolsFor(scene, session).move()).toHaveProperty("text");
+    await scene.call("sessions.send", { session, text: "next", delivery: "queue" });
+    const entry = (await scene.call("sessions.queue", { session })).entries[0]!.id;
+    await scene.call("sessions.unqueue", { session, entry });
+    scene.agent.report({ type: "turn-ended", outcome: "done" });
+    await waitForStep(steps, "branch --no-track");
+    await scene.call("sessions.restoreQueued", { session, entry });
+    write(repo, "a.txt", "newer");
+    steps.open("branch --no-track");
+    await vi.waitFor(
+      async () =>
+        expect((await scene.call("timeline.fetch", { session })).items).toContainEqual(
+          expect.objectContaining({
+            kind: "notice",
+            text: expect.stringContaining("Worktree move:"),
+          }),
+        ),
+      { timeout: 20000 },
+    );
+    expect(worktreeList()).toEqual([repo]);
+    await stopScenes();
+    const next = await open({ db: scene.db });
+    expect((await next.call("sessions.queue", { session })).entries).toMatchObject([{ id: entry }]);
+    expect(next.agent.opened).toEqual([]);
+  });
+
   test("the last successful request runs first and resumes the same conversation for a queued follow-up", async () => {
     const scene = await open();
     const session = await inProject(scene);

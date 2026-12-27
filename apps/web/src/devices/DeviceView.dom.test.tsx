@@ -1,6 +1,7 @@
 import {
   decodeDeviceAnswer,
   decodeDeviceInput,
+  encodeDevicePause,
   encodeDevicePicture,
   encodeDeviceSize,
   type Device,
@@ -8,6 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { chooseDevice } from "./chosen";
 import { moveDevicesOut } from "./moved-out";
 import { handledShortcut } from "../test/keys";
 import { resetToolTabs } from "../test/app";
@@ -177,6 +179,102 @@ test("Back, Home, turning and the keyboard reach the device while its video show
     [transfer, { type: "rotate" }],
     [transfer, { type: "text", text: "a" }],
     [transfer, { type: "key", key: "enter" }],
+  ]);
+  const field = screen.getByRole("textbox", { name: "Type on Pixel 9" });
+  at.fake.sendData.mockClear();
+  act(() => {
+    at.fake.frame({
+      kind: "data",
+      machine: "local",
+      connection: 1,
+      transfer,
+      bytes: encodeDevicePause(),
+    });
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceAnswer(bytes))).toEqual([
+    { type: "confirm", received: expect.any(Number) },
+  ]);
+  screen.getByText("Waiting for the picture");
+  expect(back.disabled).toBe(true);
+  expect(screen.queryByRole("textbox", { name: "Type on Pixel 9" })).toBeNull();
+  await at.frames(transfer, encodeDeviceSize(576, 1280));
+  expect(back.disabled).toBe(true);
+  await at.frames(transfer, ...videoFrames);
+  expect(back.disabled).toBe(false);
+  at.fake.sendData.mockClear();
+  await at.user.keyboard("b");
+  expect(at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceInput(bytes))).toEqual([
+    { type: "text", text: "b" },
+  ]);
+  await at.frames(transfer, encodeDevicePause());
+  const close = screen.getByRole("button", { name: "Close Device" });
+  close.focus();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  expect(document.activeElement).toBe(close);
+  screen.getByRole("textbox", { name: "Type on Pixel 9" }).focus();
+  await at.frames(transfer, encodeDevicePause());
+  close.focus();
+  close.blur();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("a broken decoder suspends controls until another picture draws", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  const back = screen.getByRole<HTMLButtonElement>("button", { name: "Back" });
+  expect(back.disabled).toBe(false);
+  const canvas = screen.getByRole("img", { name: "Screen of Pixel 9" });
+  canvas.setPointerCapture = vi.fn();
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 100, 200);
+  at.fake.sendData.mockClear();
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 50, clientY: 100 });
+  const broken = encodeDevicePicture(
+    { isFull: true, isImage: false, time: 2, bytes: Uint8Array.of(1) },
+    1_000,
+  );
+  await at.frames(transfer, ...broken);
+  expect(
+    at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceInput(bytes)).filter(Boolean),
+  ).toMatchObject([
+    { type: "touch", phase: "down", finger: 0 },
+    { type: "touch", phase: "cancel", finger: 0 },
+  ]);
+  expect(back.disabled).toBe(true);
+  screen.getByText("Waiting for the picture");
+  await at.frames(transfer, ...videoFrames);
+  expect(back.disabled).toBe(false);
+});
+
+test("typing resumes after returning to the device tab", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  await at.user.type(screen.getByRole("textbox", { name: "Type on Pixel 9" }), "a");
+  const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.queryByRole("textbox", { name: "Type on Pixel 9" })).toBeNull();
+  visible.mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  const next = await at.attached();
+  await at.frames(next.transfer, encodeDeviceSize(576, 1280));
+  screen.getByText("Waiting for the picture");
+  expect(screen.queryByRole("textbox", { name: "Type on Pixel 9" })).toBeNull();
+  await at.frames(next.transfer, ...videoFrames);
+  at.fake.sendData.mockClear();
+  await at.user.keyboard("b");
+  expect(at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceInput(bytes))).toEqual([
+    { type: "text", text: "b" },
   ]);
 });
 
@@ -526,47 +624,126 @@ test("retrying after creation starts the same emulator", async () => {
   expect(at.requests("devices.start").map((call) => call.params)).toEqual([{ device }]);
 });
 
+async function failSettingsWrite(hasId: boolean) {
+  const at = await startApp(["devices", "device-use", "device-start", "device-make"]);
+  await openDeviceTab(at.user);
+  const emulators = { atOnce: 2, memory: 0, versions: ["17", "16"] };
+  const settings = { size: "tablet", version: "16" } as const;
+  const offId = "avd:Whaleshark_1234abcd";
+  const running = {
+    ...tablet,
+    id: "emulator-5560:Whaleshark_1234abcd",
+    ...(hasId && { offId }),
+    settings,
+  };
+  await at.list({ tools: "ready", devices: [running, pixel], emulators });
+  const press = async (name: string) => at.user.click(await screen.findByRole("button", { name }));
+  await press("Settings of Pixel Tablet");
+  await press("4 GB");
+  await press("Save");
+  await at.changed({
+    tools: "ready",
+    devices: [{ ...tablet, id: offId, settings, state: "off" }],
+    emulators,
+  });
+  await act(async () => {
+    at.fake.replyTo("devices.change", {
+      outcome: "error",
+      connection: 1,
+      code: "failed",
+      message: "Disk full.",
+    } as never);
+    await flush();
+  });
+  screen.getByText("Disk full.");
+  return { at, press, offId, settings, emulators };
+}
+
+test("an outside save after a failed write closes the dialog", async () => {
+  const { at, offId, settings, emulators } = await failSettingsWrite(true);
+  await at.changed({
+    tools: "ready",
+    devices: [{ ...tablet, id: offId, settings: { ...settings, memory: 4 }, state: "off" }],
+    emulators,
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test.each([true, false])(
   "a failed change keeps the edits after the emulator stops with stopped id %s",
   async (hasId) => {
-    const at = await startApp(["devices", "device-use", "device-start", "device-make"]);
-    await openDeviceTab(at.user);
-    const emulators = { atOnce: 2, memory: 0, versions: ["17", "16"] };
-    const settings = { size: "tablet", version: "16" } as const;
-    const offId = "avd:Whaleshark_1234abcd";
-    const running = {
-      ...tablet,
-      id: "emulator-5560:Whaleshark_1234abcd",
-      ...(hasId && { offId }),
-      settings,
-    };
-    await at.list({ tools: "ready", devices: [running, pixel], emulators });
-    const press = async (name: string) =>
-      at.user.click(await screen.findByRole("button", { name }));
-    await press("Settings of Pixel Tablet");
-    await press("4 GB");
-    await press("Save");
-    await at.changed({
-      tools: "ready",
-      devices: [{ ...tablet, id: offId, settings, state: "off" }],
-      emulators,
-    });
-    await act(async () => {
-      at.fake.replyTo("devices.change", {
-        outcome: "error",
-        connection: 1,
-        code: "failed",
-        message: "Disk full.",
-      } as never);
-      await flush();
-    });
-    screen.getByText("Disk full.");
+    const { at, press, offId, settings } = await failSettingsWrite(hasId);
     await press("Save");
     expect(at.requests("devices.change")[0]?.params).toEqual({
       device: offId,
       expected: settings,
       settings: { ...settings, memory: 4 },
     });
+  },
+);
+
+async function failRestartAfterSaving(isStopping = false) {
+  chooseDevice({ machine: "local", id: "local/s1" }, pixel.id);
+  const at = await startApp([
+    "devices",
+    "device-use",
+    "device-start",
+    "device-make",
+    "device-phones",
+  ]);
+  await openDeviceTab(at.user);
+  const emulators = { atOnce: 1, memory: 0, versions: ["17"] };
+  const settings = { size: "tablet", version: "17" } as const;
+  const offId = "avd:Whaleshark_1234abcd";
+  const used = { ...phone, use: { session: "s1" } };
+  const running = { ...tablet, offId, settings };
+  await at.list({ tools: "ready", devices: [running, used], emulators });
+  const press = async (name: string) => at.user.click(await screen.findByRole("button", { name }));
+  await press("Settings of Pixel Tablet");
+  await press("6 GB");
+  if (isStopping)
+    await at.changed({
+      tools: "ready",
+      devices: [{ ...running, state: "off", isStopping: true }, used],
+      emulators,
+    });
+  await press("Save");
+  await act(async () => {
+    await at.changed({
+      tools: "ready",
+      devices: [{ ...tablet, id: offId, settings: { ...settings, memory: 6 }, state: "off" }, used],
+      emulators,
+    });
+    at.fake.replyTo("devices.change", {
+      outcome: "error",
+      connection: 1,
+      code: "failed",
+      message: "Too little memory.",
+    } as never);
+    await flush();
+  });
+  screen.getByText("Too little memory.");
+  screen.getByText("Settings saved.");
+  return { at, press, offId, settings, emulators };
+}
+
+test("restoring the original settings after saving closes the dialog", async () => {
+  const { at, offId, settings, emulators } = await failRestartAfterSaving();
+  await at.changed({
+    tools: "ready",
+    devices: [{ ...tablet, id: offId, settings, state: "off" }],
+    emulators,
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test.each([false, true])(
+  "retry only starts the emulator when saving with isStopping %s",
+  async (isStopping) => {
+    const { at, press, offId } = await failRestartAfterSaving(isStopping);
+    await press("Start again");
+    expect(at.requests("devices.change")).toHaveLength(0);
+    expect(at.requests("devices.start").map((call) => call.params)).toEqual([{ device: offId }]);
   },
 );
 

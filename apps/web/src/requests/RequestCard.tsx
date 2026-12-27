@@ -686,7 +686,9 @@ function QuestionView({
     <div data-question="" className="flex min-w-0 flex-col gap-2.5">
       <p className="font-medium wrap-anywhere" title={question.header || undefined}>
         <span id={textId}>{question.text}</span>
-        {question.multiple ? <span className="font-normal text-muted"> Choose any</span> : null}
+        {question.multiple && question.minItems === undefined && question.maxItems === undefined ? (
+          <span className="font-normal text-muted"> Choose any</span>
+        ) : null}
       </p>
       {options.length === 0 ? null : question.multiple ? (
         <CheckboxGroup
@@ -760,14 +762,15 @@ function QuestionAsk({
     });
   const complete =
     !blocked() &&
-    questions.every(
-      (_, index) => isAnswered(chosen[index], fields[index]!) || activeRecording(fields[index]!),
-    );
+    questions.every((question, index) => isAnswered(question, chosen[index], fields[index]!, true));
   const send = () => {
     if (!complete || reply.busy) return;
     const deliver = () => {
       const { chosen } = answering.read();
-      if (blocked() || !questions.every((_, index) => isAnswered(chosen[index], fields[index]!)))
+      if (
+        blocked() ||
+        !questions.every((question, index) => isAnswered(question, chosen[index], fields[index]!))
+      )
         return;
       const answers = questions.map((question, index) => {
         const { text, chips } = fields[index]!.read();
@@ -820,8 +823,23 @@ function QuestionAsk({
   );
 }
 
-const isAnswered = (chosen: readonly number[] | undefined, field: Draft) =>
-  !!chosen?.length || field.read().text.trim() !== "" || readyFiles(field.read().chips).length > 0;
+function isAnswered(
+  question: Question,
+  chosen: readonly number[] | undefined,
+  field: Draft,
+  includeRecording = false,
+) {
+  const { text, chips } = field.read();
+  const written =
+    text.trim() !== "" ||
+    readyFiles(chips).length > 0 ||
+    (includeRecording && !!activeRecording(field));
+  const count = (chosen?.length ?? 0) + Number(written);
+  return (
+    count >= Math.max(1, question.minItems ?? 1) &&
+    (question.maxItems === undefined || count <= question.maxItems)
+  );
+}
 
 function checkSecret(value: string, notice = "") {
   if (value.includes("\0"))
@@ -1251,8 +1269,12 @@ export function RequestCard({
     },
   };
 
-  const fields = details?.kind === "question" ? answering.fieldsFor(details.questions) : [];
-  const answered = fields.filter((field, index) => isAnswered(chosen[index], field)).length;
+  const questions = details?.kind === "question" ? details.questions : [];
+  const fields = questions.length ? answering.fieldsFor(questions) : [];
+  const answered = questions.filter((question, index) => {
+    const field = fields[index]!;
+    return !blockedBy(field.read().chips) && isAnswered(question, chosen[index], field);
+  }).length;
   const saysInstead = useSaysInstead();
   const instead = answering.insteadField();
   const files = several.map(({ details }) => details);

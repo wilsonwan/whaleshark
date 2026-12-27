@@ -11,7 +11,9 @@ export interface HeldTimeline {
   versions: ReadonlyMap<string, TimelineItem>;
   /** The items shown, in `seq` order. */
   items: readonly TimelineItem[];
-  /** Items placed at or after this `seq` are loaded. Infinity before the first page. */
+  /** The missing interval [before, tail) between the displayed history and the live page. */
+  gap?: { before: number; tail: number };
+  /** Start of the displayed history. Infinity before the first page. */
   from: number;
   hasOlder: boolean;
   /** Whether the first page has arrived. */
@@ -52,6 +54,7 @@ export function mergeTimeline(
   held: HeldTimeline,
   received: readonly TimelineItem[],
   page?: PageBounds,
+  gap: HeldTimeline["gap"] | null = held.gap ?? null,
 ): HeldTimeline {
   let versions: Map<string, TimelineItem> | null = null;
   const changed: TimelineItem[] = [];
@@ -70,23 +73,30 @@ export function mergeTimeline(
     hasOlder = page.hasOlder && held.hasOlder;
   }
   const loaded = held.loaded || page !== undefined;
-  if (!versions && from === held.from && hasOlder === held.hasOlder && loaded === held.loaded) {
+  if (
+    !versions &&
+    gap === (held.gap ?? null) &&
+    from === held.from &&
+    hasOlder === held.hasOlder &&
+    loaded === held.loaded
+  ) {
     return held;
   }
   const all = versions ?? held.versions;
   let items: readonly TimelineItem[];
-  if (from !== held.from) {
-    items = [...all.values()].filter((item) => item.seq >= from).sort(bySeq);
+  const before = gap?.before ?? Infinity;
+  if (from !== held.from || gap !== (held.gap ?? null)) {
+    items = [...all.values()].filter((item) => item.seq >= from && item.seq < before).sort(bySeq);
   } else {
     const next = [...held.items];
     const latest = new Map(changed.map((item) => [item.id, all.get(item.id)!]));
     for (const item of latest.values()) {
-      if (item.seq < from) continue;
+      if (item.seq < from || item.seq >= before) continue;
       const index = lowerBound(next, item.seq);
       if (next[index]?.id === item.id) next[index] = item;
       else next.splice(index, 0, item);
     }
     items = next;
   }
-  return { versions: all, items, from, hasOlder, loaded };
+  return { versions: all, items, from, hasOlder, loaded, ...(gap && { gap }) };
 }

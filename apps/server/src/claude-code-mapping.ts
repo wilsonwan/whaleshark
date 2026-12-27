@@ -136,6 +136,14 @@ export class ClaudeCodeMapping {
     this.#usage = new ClaudeCodeUsage(sink.usageSoFar);
   }
 
+  inheritUsage(session: { total_cost_usd: number; model_usage: unknown }): void {
+    this.#usage.result(
+      { total_cost_usd: session.total_cost_usd, modelUsage: session.model_usage },
+      this.#sink,
+      "baseline",
+    );
+  }
+
   /** Never throws. */
   message(message: unknown): void {
     try {
@@ -222,7 +230,7 @@ export class ClaudeCodeMapping {
 
   #discard(message: Fields): void {
     if (message.type !== "result") return;
-    this.#usage.result(message, this.#sink, true);
+    this.#usage.result(message, this.#sink, "late");
     this.#discarding = false;
     this.#reset();
   }

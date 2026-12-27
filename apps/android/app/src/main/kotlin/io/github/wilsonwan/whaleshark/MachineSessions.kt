@@ -31,7 +31,7 @@ internal data class SessionPlace(
     val session: String,
     val item: String,
     val seq: Long,
-    val above: Int = 0,
+    val above: Int? = null,
     val mark: Boolean = false,
 )
 
@@ -311,14 +311,12 @@ internal class MachineSessions(
                     val removed = known != null && known != epoch || row == null && key != id
                     if (removed || controls.request?.summary != summary) {
                         controls.request?.let { old ->
+                            controls.request = null
                             if (summary != null) controls.files.carry(old, summary)
-                        }
-                        controls.request?.let { old ->
                             old.leave(ended = epoch != null && summary?.id != old.summary.id)
                         }
                         if (summary != null && controls.failure == ENDED_REQUEST)
                             controls.failure = null
-                        controls.request = null
                     }
                     removed
                 }

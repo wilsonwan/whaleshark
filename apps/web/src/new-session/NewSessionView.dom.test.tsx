@@ -25,7 +25,7 @@ import { showView, currentView, getHistory } from "../history/history";
 import { permissionModes, type PermissionMode } from "../permissions";
 import { createMockSource, type MockOptions, sampleModels as mockModels } from "../sessions/mock";
 import { newSessionView, renderApp } from "../test/app";
-import { agentWith, allCapabilities } from "../test/agents";
+import { agentWith, allCapabilities, deferred } from "../test/agents";
 import {
   agentButton,
   chooseAgent,
@@ -1153,6 +1153,48 @@ describe("choosing a worktree", () => {
   });
 });
 
+test.each(["listed", "dismissed", "removed"])(
+  "a command line conversation waits for its session: %s",
+  async (outcome) => {
+    const { user, source } = start();
+    vi.spyOn(source, "listCli").mockResolvedValue(
+      ok({
+        missing: false,
+        conversations: [
+          {
+            id: "c",
+            agent: "codex",
+            name: "Codex",
+            folder: "/code/coast",
+            title: "Coast",
+            active: false,
+            updated: 0,
+          },
+        ],
+      }),
+    );
+    vi.spyOn(source, "continueCli").mockResolvedValue(ok("late"));
+    await user.click(await screen.findByText("Continue from the command line"));
+    await user.click(await screen.findByText("Coast"));
+    act(() => source.put({ projects: [project("coast")] }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    if (outcome === "removed") {
+      act(() => source.remove({ sessions: ["late"] }));
+      expect(await screen.findByText("This session is gone.")).toBeTruthy();
+      expect(currentView(getHistory()).kind).toBe("new");
+      return;
+    }
+    if (outcome === "dismissed") await user.keyboard("{Escape}");
+    act(() => source.put({ sessions: [session("late", { project: "coast" })] }));
+    if (outcome === "dismissed") {
+      expect(currentView(getHistory()).kind).toBe("new");
+      return;
+    }
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "late" });
+    await waitFor(() => expect(document.activeElement === field()).toBe(true));
+  },
+);
+
 test.each([true, false])(
   "find a command line conversation and confirm before sharing it, existing folder: %s",
   async (existing) => {
@@ -1176,7 +1218,7 @@ test.each([true, false])(
       }),
     );
     const take = vi.spyOn(source, "continueCli").mockImplementation(async () => {
-      source.put({ sessions: [session("taken")] });
+      if (existing) source.put({ sessions: [session("taken")] });
       return ok("taken");
     });
     await user.click(await screen.findByText("Continue from the command line"));
@@ -1210,9 +1252,14 @@ test.each([true, false])(
     expect(trust).toHaveBeenCalledWith("p1", "trusted");
     expect(take).toHaveBeenCalledTimes(2);
     expect(take).toHaveBeenCalledWith("c1", true);
+    if (!existing) {
+      act(() => source.put({ projects: [project("p1")] }));
+      act(() => source.put({ sessions: [session("taken")] }));
+    }
     await waitFor(() =>
       expect(currentView(getHistory())).toMatchObject({ kind: "session", id: "taken" }),
     );
+    await waitFor(() => expect(document.activeElement === field()).toBe(true));
   },
 );
 
@@ -1262,3 +1309,261 @@ test.each([true, false])(
       expect((await screen.findByRole("button", { name })).hasAttribute("disabled")).toBe(false);
   },
 );
+
+const tide = {
+  id: "old",
+  agent: "codex",
+  name: "Codex",
+  folder: "/code/p1",
+  title: "Tides",
+  active: false,
+  updated: 0,
+};
+
+test("a long command line list leaves room for search and reports missing sources", async () => {
+  const { source } = start();
+  const listing = {
+    missing: false,
+    conversations: Array.from({ length: 80 }, (_, i) => ({ ...tide, id: String(i) })),
+    problems: [
+      { name: "Atlas", reason: "signed-out" as const },
+      { name: "Harbor", reason: "unreadable" as const },
+    ],
+  };
+  vi.spyOn(source, "listCli").mockResolvedValue(ok(listing));
+  act(() => openCli(source));
+  const dialog = within(await screen.findByRole("dialog"));
+  await dialog.findByText("Show more");
+  expect.soft(dialog.getByRole("searchbox").classList.contains("shrink-0")).toBe(true);
+  expect.soft(dialog.queryByText("Atlas is signed out.")).toBeTruthy();
+  expect(dialog.queryByText("Could not read conversations from Harbor.")).toBeTruthy();
+});
+
+async function reopenCli() {
+  const { source, user } = start();
+  const next = deferred<void>();
+  vi.spyOn(source, "listCli")
+    .mockResolvedValueOnce(ok({ missing: false, conversations: [tide] }))
+    .mockImplementationOnce(async () => {
+      await next.promise;
+      return ok({
+        missing: true,
+        conversations: [{ ...tide, id: "b", title: "Tide map" }, tide],
+        problems: [{ name: "Atlas", reason: "signed-out" as const }],
+      });
+    });
+  const open = () => act(() => openCli(source));
+  open();
+  await screen.findByText("Tides");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  open();
+  return { source, user, next };
+}
+
+test("a failed attempt to open a cached conversation stays visible after refresh", async () => {
+  const { source, user, next } = await reopenCli();
+  vi.spyOn(source, "continueCli").mockResolvedValue(failed("Cannot open Tides."));
+  await user.click(screen.getByText("Tides"));
+  await screen.findByText("Cannot open Tides.");
+  await act(async () => next.resolve());
+  expect(screen.queryByText("Cannot open Tides.")).toBeTruthy();
+});
+
+test("reopening shows the previous list and holds the row under the pointer during refresh", async () => {
+  const { next } = await reopenCli();
+  const row = screen.getByText("Tides");
+  fireEvent.pointerOver(row);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "tid" } });
+  await act(async () => next.resolve());
+  expect(screen.queryByText("Tide map")).toBeNull();
+  expect(screen.queryByText("Atlas is signed out.")).toBeTruthy();
+  const missing = screen.getByText(/Some folders are missing/);
+  expect(row.compareDocumentPosition(missing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.pointerOut(row);
+  await screen.findByText("Tide map");
+});
+
+function reconnectCli(source: Rendered["source"]) {
+  const status = (id: number) => ({
+    source: "server" as const,
+    live: true,
+    machine: "Desk",
+    tooOld: false,
+    state: connectedState(id),
+  });
+  const connection = vi.spyOn(source, "getConnection").mockReturnValue(status(1));
+  const listeners = new Set<() => void>();
+  vi.spyOn(source, "subscribeConnection").mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  });
+  return () =>
+    act(async () => {
+      connection.mockReturnValue(status(2));
+      for (const notify of listeners) notify();
+    });
+}
+
+test.each(["confirmation", "trust"])(
+  "reconnecting clears an older server's pending %s",
+  async (step) => {
+    const { source, user } = start();
+    const reconnect = reconnectCli(source);
+    vi.spyOn(source, "listCli")
+      .mockResolvedValueOnce(ok({ missing: false, conversations: [{ ...tide, active: true }] }))
+      .mockResolvedValue(ok({ missing: false, conversations: [{ ...tide, id: "new" }] }));
+    const take = vi
+      .spyOn(source, "continueCli")
+      .mockResolvedValue(failed("Trust", errorCode.trustRequired));
+    act(() => openCli(source));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(await dialog.findByText("Tides"));
+    const confirm = await dialog.findByText("Continue anyway");
+    if (step === "trust") {
+      await user.click(confirm);
+      await dialog.findByRole("button", { name: "Trust" });
+    }
+    await reconnect();
+    expect(dialog.queryByRole("searchbox")).toBeTruthy();
+    await user.click(dialog.getByText("Tides"));
+    expect(take).toHaveBeenLastCalledWith("new", false);
+  },
+);
+
+test.each([true, false])(
+  "reconnecting renews command line ids without losing filters or scroll, stable keys: %s",
+  async (keys) => {
+    const { source, user } = start();
+    const reconnect = reconnectCli(source);
+    const rows = (prefix: string) =>
+      ok({
+        missing: false,
+        conversations: Array.from({ length: 80 }, (_, i) => ({
+          ...tide,
+          id: prefix + i,
+          key: keys ? String(i) : undefined,
+          title: "Tides " + i,
+        })),
+      });
+    const refresh = deferred<void>();
+    const list = vi
+      .spyOn(source, "listCli")
+      .mockResolvedValueOnce(rows("old"))
+      .mockImplementation(async () => {
+        await refresh.promise;
+        return rows("new");
+      });
+    const take = vi.spyOn(source, "continueCli").mockResolvedValue(failed("Gone"));
+    act(() => openCli(source, tide.folder));
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(await dialog.findByText("Show more"));
+    await user.type(dialog.getByRole("searchbox"), "tid");
+    await user.click(dialog.getByRole("checkbox"));
+    const scroller = dialog.getByText("Tides 70").closest("button")!.parentElement!;
+    scroller.scrollTop = 300;
+    if (keys) fireEvent.pointerOver(dialog.getByText("Tides 70"));
+    await reconnect();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(dialog.getByText("Tides 70").closest("button")!.disabled).toBe(true);
+    await act(async () => refresh.resolve());
+    expect(dialog.getByRole<HTMLInputElement>("searchbox").value).toBe("tid");
+    expect(dialog.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
+    expect(dialog.getByText("Tides 70").closest("button")!.parentElement!.scrollTop).toBe(300);
+    await act(async () => {
+      fireEvent.click(dialog.getByText("Tides 70"));
+    });
+    expect(take).toHaveBeenCalledWith("new70", false);
+  },
+);
+
+test("command line trust waits for a refreshed conversation id after reconnecting", async () => {
+  const { source, user } = start();
+  const reconnect = reconnectCli(source);
+  const next = deferred<void>();
+  const rows = (id: string) =>
+    ok({ missing: false, conversations: [{ ...tide, key: "stable", id }] });
+  vi.spyOn(source, "listCli")
+    .mockResolvedValueOnce(rows("old"))
+    .mockImplementation(async () => {
+      await next.promise;
+      return rows("new");
+    });
+  const take = vi
+    .spyOn(source, "continueCli")
+    .mockResolvedValueOnce(failed("Trust", errorCode.trustRequired))
+    .mockResolvedValue(failed("Gone"));
+  act(() => openCli(source));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(await dialog.findByText("Tides"));
+  const trust = await dialog.findByRole<HTMLButtonElement>("button", { name: "Trust" });
+  await reconnect();
+  expect.soft(trust.disabled).toBe(true);
+  expect
+    .soft(dialog.getByRole<HTMLButtonElement>("button", { name: "Don't trust" }).disabled)
+    .toBe(true);
+  await act(async () => next.resolve());
+  await user.click(trust);
+  expect(take).toHaveBeenLastCalledWith("new", false);
+});
+
+test.each(["trust", "confirmation"])("a missing selection clears the %s prompt", async (step) => {
+  const { source, user } = start();
+  const reconnect = reconnectCli(source);
+  vi.spyOn(source, "listCli")
+    .mockResolvedValueOnce(
+      ok({
+        missing: false,
+        conversations: [{ ...tide, key: "stable", active: step === "confirmation" }],
+      }),
+    )
+    .mockResolvedValue(ok({ missing: false, conversations: [] }));
+  vi.spyOn(source, "continueCli").mockResolvedValue(failed("Trust", errorCode.trustRequired));
+  act(() => openCli(source));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(await dialog.findByText("Tides"));
+  await dialog.findByText(step === "trust" ? "Trust" : "Continue anyway");
+  await reconnect();
+  expect(dialog.queryByText("This conversation is no longer available.")).toBeTruthy();
+  expect(dialog.queryByText("No conversations found.")).toBeTruthy();
+});
+
+test("retry a failed refresh during trust without losing search or position", async () => {
+  const { source, user } = start();
+  const reconnect = reconnectCli(source);
+  const rows = (prefix: string) =>
+    ok({
+      missing: false,
+      conversations: Array.from({ length: 40 }, (_, i) => ({
+        ...tide,
+        key: String(i),
+        title: "Tides " + i,
+        id: prefix + i,
+      })),
+    });
+  vi.spyOn(source, "listCli")
+    .mockResolvedValueOnce(rows("old"))
+    .mockResolvedValueOnce(failed("List failed."))
+    .mockResolvedValue(rows("new"));
+  const take = vi
+    .spyOn(source, "continueCli")
+    .mockResolvedValue(failed("Trust", errorCode.trustRequired));
+  act(() => openCli(source));
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.type(dialog.getByRole("searchbox"), "tid");
+  const row = dialog.getByText("Tides 20");
+  const list = row.closest("button")!.parentElement!;
+  list.scrollTop = 300;
+  fireEvent.scroll(list);
+  await user.click(row);
+  await dialog.findByText("Trust");
+  await reconnect();
+  expect(dialog.queryByText("List failed.")).toBeTruthy();
+  await user.click(dialog.getByText("Try again"));
+  expect(dialog.queryByText("List failed.")).toBeNull();
+  expect(dialog.getByRole<HTMLInputElement>("searchbox").value).toBe("tid");
+  const current = dialog.getByText("Tides 20");
+  expect(current.closest("button")!.parentElement!.scrollTop).toBe(300);
+  await user.click(current);
+  expect(take).toHaveBeenLastCalledWith("new20", false);
+});

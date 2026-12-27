@@ -147,6 +147,21 @@ data class ForgeForm(
     val number
         get() = place.item?.toIntOrNull()
 
+    internal fun matchesSubmission(submitted: ForgeForm) =
+        if (place.tab == ForgeTab.ISSUES) issueSubmission() == submitted.issueSubmission()
+        else copy(revision = submitted.revision) == submitted
+
+    private fun issueSubmission() =
+        copy(
+            revision = 0,
+            searches = emptyMap(),
+            refusals = emptyMap(),
+            related = if (validNumber(related)) related.toInt().toString() else related,
+            milestone = if (validNumber(milestone)) milestone.toInt().toString() else milestone,
+            title = if (action == ForgeOperation.CREATE) title.forgeTrim() else title,
+            replacementChosen = action != ForgeOperation.CREATE && replacementChosen,
+        )
+
     internal val changedTitle
         get() = title.takeIf { it != original?.title && it.forgeTrim() != original?.title }
 
@@ -377,8 +392,13 @@ class ForgeWork {
         )
             return null
         val revision = ++version
-        val next =
+        val draft =
             form.copy(revision = revision, draftId = entries.value[form.key]?.draftId ?: revision)
+        val last = unanswered[draft.key]
+        val next =
+            if (draft.place.tab == ForgeTab.ISSUES && last != null && draft.matchesSubmission(last))
+                draft.copy(sent = true)
+            else draft
         entries.value = entries.value + (next.key to next)
         return next
     }
@@ -444,9 +464,8 @@ class ForgeWork {
             dispatched[place]?.takeIf { it.key == key }
                 ?: unanswered[key]?.takeIf { it.draftId == draftId }
                 ?: return this
-        val same = copy(revision = last.revision) == last
         return when {
-            same || lines.isNotEmpty() -> copy(sent = true)
+            matchesSubmission(last) || lines.isNotEmpty() -> copy(sent = true)
             place.tab == ForgeTab.PULLS ->
                 copy(protectedWrites = protectedWrites + setOf(last.fingerprint()))
             else -> this

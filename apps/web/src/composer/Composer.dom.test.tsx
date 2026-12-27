@@ -747,7 +747,29 @@ describe("the queue", () => {
     expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One more", [], 1);
     expect(editor().value).toBe("One more");
     expect(editor().readOnly).toBe(false);
-    expect(screen.getByText("Message changed.")).toBeTruthy();
+    expect(within(list()!).getByText("read this")).toBeTruthy();
+    expect(within(list()!).getByText("Attachment · a.txt")).toBeTruthy();
+    await user.keyboard("{Enter}");
+    expect(source.editQueued).toHaveBeenCalledOnce();
+    await act(async () => source.setQueue("a", [{ ...changed, revision: 3, text: "One more" }]));
+    expect(editor().value).toBe("One more");
+    await user.click(rowButton(rows()[0]!, "Replace")!);
+    expect(source.editQueued).toHaveBeenLastCalledWith("a", "f1", "One more", [], 3);
+    expect(texts()).toEqual(["One more"]);
+  });
+
+  test("a lost save reply succeeds when the refreshed text and files match", async () => {
+    const original = three()[0]!;
+    const { user, source } = startQueue([original]);
+    await openQueue();
+    await user.click(rowButton(rows()[0]!, "Edit")!);
+    source.editQueued.mockResolvedValueOnce(failed(appFailures.timeout));
+    source.queue.mockResolvedValueOnce(ok([{ ...original, text: "One more", revision: 1 }]));
+    await user.type(editor(), " more{Enter}");
+    await waitFor(() => expect(texts()).toEqual(["One more"]));
+    expect(screen.queryByText(appFailures.timeout)).toBeNull();
+    expect(source.editQueued).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(field());
   });
 
   test("Escape during a save keeps the edit open if the save fails", async () => {
@@ -762,21 +784,36 @@ describe("the queue", () => {
     expect(editor().readOnly).toBe(false);
   });
 
-  test("a refused attachment removal leaves an unchanged caption out of the draft", async () => {
-    const file: Attachment = { name: "a.txt", kind: "file", size: 3, mediaType: null, id: "a" };
-    const { user, source } = startQueue([{ ...three()[0]!, attachments: [file] }]);
-    const saved = deferred<Outcome<void>>();
-    source.editQueued.mockReturnValueOnce(saved.promise);
-    await openQueue();
-    await user.click(rowButton(rows()[0]!, "Edit")!);
-    await user.click(rowButton(rows()[0]!, "Remove a.txt")!);
-    await user.click(rowButton(rows()[0]!, "Save")!);
-    expect(source.editQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", "One", [], undefined);
-    await openSession("b");
-    await act(async () => saved.resolve(failure("Too late.")));
-    await openSession("a");
-    expect(field().value).toBe("");
-  });
+  test.each(["Save", "Replace"])(
+    "a refused %s leaves an unchanged caption out of the draft after attachment removal",
+    async (action) => {
+      const file: Attachment = { name: "a.txt", kind: "file", size: 3, mediaType: null, id: "a" };
+      const { user, source } = startQueue([{ ...three()[0]!, attachments: [file] }]);
+      const saved = deferred<Outcome<void>>();
+      await openQueue();
+      await user.click(rowButton(rows()[0]!, "Edit")!);
+      await user.click(rowButton(rows()[0]!, "Remove a.txt")!);
+      if (action === "Replace") {
+        const changed = { ...three()[0]!, attachments: [file], text: "Updated", revision: 1 };
+        await act(async () => source.setQueue("a", [changed]));
+        source.editQueued.mockResolvedValueOnce(failure("Message changed."));
+        await user.click(rowButton(rows()[0]!, "Save")!);
+      }
+      source.editQueued.mockReturnValueOnce(saved.promise);
+      await user.click(rowButton(rows()[0]!, action)!);
+      expect(source.editQueued).toHaveBeenLastCalledWith(
+        "a",
+        "f1",
+        "One",
+        [],
+        action === "Replace" ? 1 : undefined,
+      );
+      await openSession("b");
+      await act(async () => saved.resolve(failure("Too late.")));
+      await openSession("a");
+      expect(field().value).toBe("");
+    },
+  );
 
   test("reconnecting reads an unchanged queue after a failed read", async () => {
     const { source } = startQueue(three(), "stopped");

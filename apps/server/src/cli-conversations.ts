@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -182,35 +182,51 @@ export function cliConversations(
     const id = find.get(adapter.id, reference)?.id;
     return typeof id === "string" ? id : undefined;
   }
-  async function read(adapter: AgentAdapter, options: CliOptions, reference?: string) {
-    const check = await adapter.check({
+  async function availability(adapter: AgentAdapter, options: CliOptions) {
+    return adapter.check({
       ...options,
       signal: AbortSignal.any([options.signal, AbortSignal.timeout(checkMs)]),
     });
-    if (check.state !== "ready") throw new MethodError(errorCode.agentUnavailable, check.message);
-    return adapter.cli!(options, reference);
   }
   async function list(): Promise<Result<"sessions.cli">> {
+    const problems = new Map<AgentAdapter, "signed-out" | "unreadable">();
     const groups = await Promise.all(
       adapters
         .filter((a) => a.cli !== undefined)
         .map(async (adapter) => {
           const results = [];
-          const options = await check(adapter).catch(() => undefined);
+          function onReadError() {
+            if (!problems.has(adapter)) problems.set(adapter, "unreadable");
+          }
+          const options = await check(adapter).catch((error: unknown) => {
+            if (!(error instanceof MethodError && error.code === errorCode.agentUnavailable))
+              onReadError();
+          });
           if (!options) return [];
           const { locations, forFolder } = stores(adapter.id, options.env);
           for (const [scope, env] of locations) {
-            const rows = await read(adapter, { ...options, env }).catch(() => []);
+            const location = { ...options, env };
+            const status = await availability(adapter, location).catch(() => undefined);
+            if (status?.state !== "ready") {
+              if (status?.state === "signed-out") problems.set(adapter, "signed-out");
+              else if (status?.state !== "missing") onReadError();
+              continue;
+            }
+            const rows = await adapter.cli!({ ...location, onReadError }).catch(() => {
+              onReadError();
+              return [];
+            });
             for (const row of rows)
               results.push({ adapter, row, clean: options.clean, scope, forFolder });
           }
           return results;
         }),
     );
+    const notices = Array.from(problems, ([{ name }, reason]) => ({ name, reason }));
     const seen = new Set(owned.all().map((r) => JSON.stringify([r.agent, r.agent_reference])));
     const conversations: Result<"sessions.cli">["conversations"] = [];
     let missing = false;
-    let remaining = maxFrameLength - 1024;
+    let remaining = maxFrameLength - 1024 - jsonBytes(notices);
     const folders = new Map<string, Promise<string | undefined>>();
     const rows = groups.flat().sort((a, b) => b.row.updated - a.row.updated);
     for (let start = 0; start < rows.length; start += 32) {
@@ -247,6 +263,9 @@ export function cliConversations(
           choices.set(id, { adapter, reference, folder, path, scope });
           return {
             id,
+            key: createHash("sha256")
+              .update(JSON.stringify([key, scope, folder, path]))
+              .digest("base64url"),
             agent: adapter.id,
             name: adapter.name,
             folder: path,
@@ -266,7 +285,11 @@ export function cliConversations(
     }
     while (choices.size > Math.max(20000, conversations.length))
       choices.delete(choices.keys().next().value!);
-    return { conversations, missing };
+    return {
+      conversations,
+      missing,
+      problems: notices,
+    };
   }
   async function take(
     id: string,
@@ -285,7 +308,10 @@ export function cliConversations(
     const session = current();
     if (session) return { session };
     const options = await check(adapter, choice);
-    const rows = await read(adapter, options, reference).catch((error: unknown) => {
+    const status = await availability(adapter, options).catch(() => undefined);
+    if (!status) throw gone;
+    if (status.state !== "ready") throw new MethodError(errorCode.agentUnavailable, status.message);
+    const rows = await adapter.cli!(options, reference).catch((error: unknown) => {
       if (error instanceof MethodError) throw error;
       return [];
     });

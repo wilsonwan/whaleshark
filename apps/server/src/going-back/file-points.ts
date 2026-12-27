@@ -34,7 +34,7 @@ export interface Folder {
 
 export interface FileChange {
   path: string;
-  /** The mode and the blob it gets, or null when it goes away. */
+  from: { mode: string; oid: string } | null;
   to: { mode: string; oid: string } | null;
 }
 
@@ -62,7 +62,7 @@ export class FilePoints {
     return this.#inLine(folder, () => this.#take(folder));
   }
 
-  /** The paths that differ between two trees, and what each is in the second. */
+  /** The paths that differ between two trees, and what each is in both. */
   async changes(folder: Folder, from: string, to: string): Promise<FileChange[]> {
     if (from === to) return [];
     const output = await this.#run(folder, [
@@ -79,7 +79,7 @@ export class FilePoints {
     const fields = records(output.stdout);
     const changes: FileChange[] = [];
     for (let at = 0; at + 1 < fields.length; at += 2) {
-      const [fromMode, mode, , oid] = fields[at]!.toString().split(" ") as [
+      const [fromMode, mode, fromOid, oid] = fields[at]!.toString().split(" ") as [
         string,
         string,
         string,
@@ -87,7 +87,11 @@ export class FilePoints {
       ];
       const path = utf8(fields[at + 1]!);
       if (path === undefined || fromMode === `:${gitlink}` || mode === gitlink) continue;
-      changes.push({ path, to: mode === "000000" ? null : { mode, oid } });
+      changes.push({
+        path,
+        from: fromMode === ":000000" ? null : { mode: fromMode.slice(1), oid: fromOid },
+        to: mode === "000000" ? null : { mode, oid },
+      });
     }
     return changes;
   }
@@ -143,8 +147,8 @@ export class FilePoints {
     return new Set(oids.filter((_, i) => stdout[i] === 1));
   }
 
-  /** Reverts files already written by Git if the checkout fails partway through. */
-  restore(folder: Folder, now: string, changes: readonly FileChange[]): Promise<void> {
+  /** Rolls back a failed checkout and returns a rollback for failures after checkout. */
+  restore(folder: Folder, now: string, changes: readonly FileChange[]) {
     return this.#inLine(folder, async () => {
       if (changes.length === 0) return;
       await this.#checkHeld(folder, changes);
@@ -162,6 +166,7 @@ export class FilePoints {
         }
       }
       const target = await this.#target(folder, index, now, changes);
+      const rollback = () => this.#rollback(folder, index, target, now, changes);
       try {
         await this.#run(folder, ["read-tree", "-m", "-u", now, target], { index });
         const deleted = changes.filter(({ to }) => !to).map(({ path }) => Buffer.from(path));
@@ -175,23 +180,80 @@ export class FilePoints {
           if (file && !file.isDirectory()) throw new PointsError("Git could not remove a file.");
         }
       } catch (error) {
-        const partial = await this.#take(folder);
-        const different = new Set(
-          (await this.changes(folder, partial, target)).map(({ path }) => path),
-        );
-        const reverse = await this.changes(folder, target, now);
-        const undo = await this.#safeChanges(
-          folder,
-          partial,
-          reverse.filter(({ path }) => !different.has(path)),
-        );
-        if (undo.length > 0) {
-          const recovered = await this.#target(folder, index, partial, undo);
-          await this.#run(folder, ["read-tree", "-m", "-u", partial, recovered], { index });
-        }
+        await rollback();
         throw error;
       }
+      return () => this.#inLine(folder, rollback);
     });
+  }
+
+  async #rollback(
+    folder: Folder,
+    index: Index,
+    target: string,
+    original: string,
+    changes: readonly FileChange[],
+  ) {
+    try {
+      await this.#run(folder, ["read-tree", target], { index });
+      const empty = await this.#oid(folder, ["hash-object", "-t", "tree", "--stdin"], {
+        input: Buffer.alloc(0),
+      });
+      let remaining = changes.map(({ path, from, to }) => ({ path, from: to, to: from }));
+      let failure: PointsError | undefined;
+      for (;;) {
+        const diff = await this.#run(folder, ["diff", "--name-only", "-z", "--no-ext-diff"], {
+          index,
+        });
+        const different = new Set(records(diff.stdout).map((path) => path.toString()));
+        const parents = new Set([...different].flatMap(parentPaths));
+        const undo = await this.#safeChanges(
+          folder,
+          target,
+          remaining.filter(
+            ({ path }) =>
+              !different.has(path) &&
+              !parents.has(path) &&
+              !parentPaths(path).some((parent) => different.has(parent)),
+          ),
+        );
+        if (!undo.length) return;
+        if (failure && undo.length === remaining.length) throw failure;
+        // Git rejects a removal patch if any content would remain. With --index it can recreate a missing file.
+        const patch = async (from: string, to: string) =>
+          (
+            await this.#run(
+              folder,
+              [
+                "diff",
+                "--binary",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                from,
+                to,
+                "--",
+                ...undo.map(({ path }) => path),
+              ],
+              { index },
+            )
+          ).stdout;
+        const input = Buffer.concat([await patch(target, empty), await patch(empty, original)]);
+        try {
+          await this.#run(folder, ["apply", "--whitespace=nowarn"], { index, input });
+          return;
+        } catch (error) {
+          if (failure || !(error instanceof PointsError)) throw error;
+          failure = error;
+          remaining = undo;
+        }
+      }
+    } finally {
+      await removeIndex(index);
+    }
   }
 
   async #target(folder: Folder, index: Index, now: string, changes: readonly FileChange[]) {
@@ -587,11 +649,17 @@ async function behindLinks(root: string, paths: Iterable<Buffer>): Promise<Buffe
   return found;
 }
 
+function parentPaths(path: string) {
+  const parents: string[] = [];
+  for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1))
+    parents.push(path.slice(0, end));
+  return parents;
+}
+
 /** Whether a file can get a path without taking the place of one that is not `known`. */
 async function isFree(root: string, path: string, known: ReadonlySet<string>): Promise<boolean> {
   if (known.has(path)) return true;
-  for (let end = path.indexOf("/"); end !== -1; end = path.indexOf("/", end + 1)) {
-    const parent = path.slice(0, end);
+  for (const parent of parentPaths(path)) {
     if (known.has(parent)) return true;
     const found = await lstat(join(root, parent)).catch(() => undefined);
     if (!found) return true;

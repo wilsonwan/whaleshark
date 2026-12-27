@@ -114,7 +114,7 @@ private fun openDecoder(
     }
 }
 
-private class CodecDecoder(
+internal class CodecDecoder(
     private val name: String,
     private val codec: MediaCodec,
     private val drew: () -> Unit,
@@ -186,9 +186,9 @@ private class CodecDecoder(
         info: MediaCodec.BufferInfo,
     ) {
         synchronized(this) {
-            if (ended) return
             work { codec.releaseOutputBuffer(index, System.nanoTime()) }
-            if (!hasDrawn && !ended) {
+            if (ended) return
+            if (!hasDrawn) {
                 hasDrawn = true
                 choice.drew(name)
             }
