@@ -442,7 +442,8 @@ own size, turn the page on its side or see it in light or dark. The page shrinks
 sees the size and colours you chose until you close the tab.
 
 In **Browser** on the desktop, choose **Point at something**, press a place and write what should be
-different. Press Enter to add the note and a picture to your message, or Escape to leave.
+different. You can switch tools or lose the connection without losing the picture or your words.
+Press Enter to add them to your message, or Escape to discard them.
 
 The agent can film the browser only while you share it with **Share with agent** and let it use the page.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
