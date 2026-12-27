@@ -180,6 +180,16 @@ test("a fetched page, live progress and catch-up across a turn end revise the sa
   source.close();
 });
 
+test("a sample copy closes only the running subagent", async () => {
+  const mock = createMockSource(sampleSet(T0));
+  const original = (await mock.fetchTimeline("s06")).items;
+  const copy = await mock.copySession("s06", original[0]!.id);
+  if (!copy.ok) throw new Error(copy.failure.message);
+  const items = (await mock.fetchTimeline(copy.value)).items;
+  expect(items).toEqual([...original.slice(0, -1), { ...original.at(-1), status: "stopped" }]);
+  expect((await mock.fetchTimeline("s06")).items.at(-1)).toMatchObject({ status: "running" });
+});
+
 test("the sample has every status and stops just one of two identically named runs", async () => {
   const { projects, sessions, timelines } = sampleSet(T0);
   const mock = createMockSource({ projects, sessions, timelines });

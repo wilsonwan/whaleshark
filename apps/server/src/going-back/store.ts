@@ -475,9 +475,13 @@ export class PointStore {
   copy(from: string, to: string, before: number): void {
     this.db
       .prepare(`INSERT INTO timeline_items (${itemColumns})
-        SELECT ?, seq, id, rev, open, body, child_id FROM timeline_items
+        SELECT ?, seq, id, rev, open, body, NULL FROM timeline_items
         WHERE session_id = ? AND seq < ?`)
       .run(to, from, before);
+    this.db
+      .prepare(`UPDATE timeline_items SET open = 0, body = json_set(body, '$.status', 'stopped')
+        WHERE session_id = ? AND open = 1 AND json_extract(body, '$.kind') = 'subagent'`)
+      .run(to);
     this.db
       .prepare(`INSERT INTO turn_points (session_id, turn, at, agent_reference, point, untaken,
           shared, folder, files_before, files_after)

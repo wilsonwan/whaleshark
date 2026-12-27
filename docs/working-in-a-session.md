@@ -132,7 +132,7 @@ phone, hold the message. An entry that the agent cannot do is not there.
   the folder back as they were then, and puts your words into the message box. If files would change
   that the agent did not change itself, you see their names first.
 - **New session from here** makes a copy that knows the conversation up to the answer. It works in the
-  same folder.
+  same folder. Running subagents keep working in the original session. The copy shows them as stopped.
 
 If the agent is working, the first two stop it. After you went back, press **Undo** at the end of the
 conversation to get everything back, also on another device. Undo is there until you send a new message.

@@ -481,6 +481,40 @@ test("a cut off session goes on and hears of its subagent, which does not go on 
   );
 });
 
+test("a copy leaves a running subagent with its original session", async () => {
+  const h = scene();
+  Object.assign(h.agent.adapter, { copies: true });
+  Object.assign(h.agent.adapter.capabilities, { stopSubagent: true });
+  const session = h.caller;
+  h.sessions.send({ session, ...input });
+  const child = await h.child();
+  h.opened(session).options.report({ type: "reference", reference: "original" });
+  h.opened(session).options.report({ type: "point", point: { after: "answer" } });
+  h.finish(session);
+  const item = h.items()[1]!.id;
+  const { session: copy } = h.sessions.copySession({ session, item: h.items()[0]!.id });
+  const store = new SessionStore(h.db);
+  expect(h.items(copy)[1]).toMatchObject({ id: item, status: "stopped" });
+  expect(store.openItems(copy)).toEqual([]);
+  expect(store.runChild(copy, item)).toBeUndefined();
+  expect(h.items()[1]).toMatchObject({ status: "running" });
+  expect(store.runChild(session, item)).toBe(child);
+  await expect(h.sessions.stopSubagent({ session: copy, item })).rejects.toMatchObject({
+    code: "invalid_params",
+  });
+  expect(h.opened(child).interrupts).toBe(0);
+  h.say(child, "Finished");
+  h.finish(child);
+  expect(h.items()[1]).toMatchObject({ status: "done", result: "Finished" });
+  expect(h.items(copy)[1]).toMatchObject({ status: "stopped", result: null });
+  const later = h.sessions.copySession({ session, item: h.items()[0]!.id });
+  expect(h.items(later.session)[1]).toEqual({ ...h.items()[1], child: undefined });
+  expect(store.runChild(later.session, item)).toBeUndefined();
+  await expect(h.sessions.stopSubagent({ session, item })).rejects.toMatchObject({
+    code: "invalid_params",
+  });
+});
+
 test("a run outlives the parent turn and adapter, and an item stops only that turn", async () => {
   const h = scene();
   h.sessions.send({ session: h.caller, ...input });
