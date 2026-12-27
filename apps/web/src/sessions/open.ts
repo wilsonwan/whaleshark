@@ -63,11 +63,17 @@ export function markVisible(source: SessionSource, id: string) {
   }
 }
 
+export function visitSession(source: SessionSource, id: string, onShown: () => void) {
+  showSession(source, id, () => {
+    noteSession(id);
+    onShown();
+  });
+}
+
 /** Shows the session view for a session, and marks it read through the source. */
 export function openSession(source: SessionSource, session: Session, onShown?: () => void) {
   const view = { kind: "session", id: session.id } as const;
-  showSession(source, session.id, () => {
-    noteSession(session.id);
+  visitSession(source, session.id, () => {
     onShown?.();
     if (!session.unread || !sameView(currentView(getHistory()), view)) return;
     deferredRead = { visit: viewVisit(), id: session.id };

@@ -1,5 +1,5 @@
 import { useVisibleSession } from "../notifications";
-import { markVisible, QuickReplies, clearOpeningRead } from "../sessions";
+import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -12,7 +12,7 @@ import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { arrivalWords, NextPill } from "../requests";
-import { useSource, type SessionSource, ConversationProject, type Session } from "../sessions";
+import { useSource, ConversationProject, type Session } from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 
@@ -33,24 +33,6 @@ function useRequestArrivals(session: Session) {
   return said;
 }
 
-function useMarkSeen(source: SessionSource, { id, unread }: Session, visible: boolean) {
-  useEffect(() => {
-    if (!unread) {
-      clearOpeningRead(id);
-      return;
-    }
-    if (!visible) return;
-    const see = () => markVisible(source, id);
-    see();
-    window.addEventListener("focus", see);
-    const stop = source.subscribeTimeline(id, { item: see, reload: see });
-    return () => {
-      window.removeEventListener("focus", see);
-      stop();
-    };
-  }, [source, id, unread, visible]);
-}
-
 /** `coordinates` says that it is the chat with the coordinator of a project. */
 export function SessionView({
   session,
@@ -62,7 +44,6 @@ export function SessionView({
   coordinates?: boolean;
 }) {
   const source = useSource();
-  useMarkSeen(source, session, visible);
   const { machine, id } = session;
   const key = source.forMachine ? id : machine + "/" + id;
   useVisibleSession(visible ? key : undefined);
@@ -74,7 +55,7 @@ export function SessionView({
           value={{ machine: session.machine, store: source.schedules }}
         >
           <QuickReplies key={id} session={id}>
-            <Conversation session={session} coordinates={coordinates} />
+            <Conversation session={session} coordinates={coordinates} visible={visible} />
           </QuickReplies>
         </ConversationSchedules.Provider>
       </DevicesSession.Provider>
@@ -90,7 +71,15 @@ function ChatPage({ children }: { session: Session; children: ReactNode }) {
   );
 }
 
-function Conversation({ session, coordinates }: { session: Session; coordinates: boolean }) {
+function Conversation({
+  session,
+  coordinates,
+  visible,
+}: {
+  session: Session;
+  coordinates: boolean;
+  visible: boolean;
+}) {
   const conversing = useConversationSession() === session.id;
   const timeline = useRef<TimelineHandle>(null);
   const said = useRequestArrivals(session);
@@ -103,7 +92,13 @@ function Conversation({ session, coordinates }: { session: Session; coordinates:
   return (
     <Page session={session}>
       <>
-        <Timeline key={session.id} session={session} handle={timeline} foldsEarlier={coordinates} />
+        <Timeline
+          key={session.id}
+          session={session}
+          handle={timeline}
+          foldsEarlier={coordinates}
+          visible={visible}
+        />
         <div className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <NextPill session={session} />

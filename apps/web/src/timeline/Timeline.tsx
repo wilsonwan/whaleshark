@@ -35,6 +35,8 @@ import { flushSync } from "react-dom";
 import { separateApproval, waitingTogether } from "../requests";
 import {
   arrivedAt,
+  clearOpeningRead,
+  markVisible,
   connectionId,
   openSessionAt,
   useConnection,
@@ -130,10 +132,12 @@ export interface TimelineHandle {
 export function Timeline({
   session,
   handle,
+  visible = false,
   foldsEarlier = false,
 }: {
   session: Session;
   handle?: Ref<TimelineHandle>;
+  visible?: boolean;
   /** Shows the days before today as one line that opens. */
   foldsEarlier?: boolean;
 }) {
@@ -339,6 +343,9 @@ export function Timeline({
     endShown.current = inView;
     setEndInView(inView);
   }, []);
+  useLayoutEffect(() => {
+    if (visible && scrollRoot) noteView(scrollRoot);
+  }, [visible, scrollRoot, noteView]);
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newest = live.at(-1)?.seq ?? 0;
   const newestRef = useRef(newest);
@@ -532,6 +539,22 @@ export function Timeline({
     if (before === null || !entry || sent! <= before || !following.current || !element) return;
     motion.rise(content.current, element.getBoundingClientRect(), entry, element.scrollTop - top);
   }, [settle, rows, view.loadingOlder, working, loaded, sent, motion, sending.length]);
+
+  const atLatest = visible && loaded && !place && !gap && endInView;
+  useEffect(() => {
+    if (!session.unread) {
+      clearOpeningRead(session.id);
+      return;
+    }
+    if (!atLatest || !scrollRoot || !feed) return;
+    const see = () => {
+      if (feed.isCurrent(view.timeline) && distanceFromEnd(scrollRoot) < 1)
+        markVisible(source, session.id);
+    };
+    see();
+    window.addEventListener("focus", see);
+    return () => window.removeEventListener("focus", see);
+  }, [source, session.id, session.unread, atLatest, scrollRoot, feed, view.timeline]);
 
   useEffect(() => {
     const element = scroller.current;

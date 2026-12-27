@@ -2279,6 +2279,28 @@ describe("the timeline in the app", () => {
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     });
 
+    test("joining the live page below a search result keeps unseen replies unread", async () => {
+      const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      onTestFinished(() => focus.mockRestore());
+      const { source } = longSetUp(100);
+      const seen = vi.spyOn(source, "markSeen");
+      const region = await open();
+      const sizes = { scrollHeight: 500, clientHeight: 500 };
+      fakeScroll(region, sizes);
+      act(() => openSessionAt(source, session("a"), 1));
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).queryByText("u100")).toBeNull();
+      act(() => source.put({ sessions: [session("a", { unread: true })] }));
+
+      sizes.scrollHeight = 5000;
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(within(region).getByText("u100")).toBeTruthy();
+      expect(seen).not.toHaveBeenCalled();
+      region.scrollTop = 4500;
+      fireEvent.scroll(region);
+      expect(seen).toHaveBeenCalledWith("a");
+    });
+
     test("opens an old result before loading the intervening messages", async () => {
       const { source, fetches } = longSetUp(3000);
       const region = await open();

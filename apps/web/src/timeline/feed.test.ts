@@ -73,10 +73,14 @@ describe("a feed", () => {
       streaming: true,
       time: 0,
     } as const;
+    const before = feed.getView().timeline;
     for (const text of ["O", "On", "One", "One frame"]) source.write("a", { ...draft, text });
     expect(frames.count).toBe(1);
     expect(changes).not.toHaveBeenCalled();
+    expect(feed.isCurrent(before)).toBe(false);
     frames.run();
+    expect(feed.isCurrent(before)).toBe(false);
+    expect(feed.isCurrent(feed.getView().timeline)).toBe(true);
     expect(changes).toHaveBeenCalledOnce();
     expect(feed.getView().timeline.items).toEqual([
       expect.objectContaining({ text: "One frame", rev: 4 }),
