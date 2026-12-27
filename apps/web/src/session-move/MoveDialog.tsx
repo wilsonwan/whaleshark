@@ -253,7 +253,6 @@ export function MoveDialog({
     : !selected?.manual && folders.length === 1
       ? folders[0]?.id
       : undefined;
-  if (!folder && place) setFolder(place);
   const agents = selected?.agents ?? [];
   const same = agents.some((a) => a.id === session.agent);
   const chosen = same ? session.agent : agents.find((a) => a.id === agent)?.id;
@@ -289,7 +288,7 @@ export function MoveDialog({
   function move() {
     if (!params || !computer || !invitation) return;
     if (Date.now() + ahead >= invitation.expires) return refresh();
-    submit({ computer, folder: params.project, agent: params.wanted.agent, code }, () =>
+    submit({ computer, folder, agent: params.wanted.agent, code }, () =>
       beginMove(source, session, computer, params, invitation.ticket, selected?.manual),
     );
   }

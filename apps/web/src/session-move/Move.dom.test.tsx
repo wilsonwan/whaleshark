@@ -353,7 +353,7 @@ test("the missing folder action opens Add folder on the receiving computer", asy
   await user.click(panel.getByRole("button", { name: /Add the folder there/ }));
   expect(getOverlays().addMachine).toBe("000000000001");
 });
-test("two matching folders require a choice of path", async () => {
+test("two clones require a choice of path even when only one has a shared key", async () => {
   const { source, user, dialog, invite } = await setup();
   invite.mockImplementation(acceptMove);
   const local = source.forMachine!("local");
@@ -361,7 +361,16 @@ test("two matching folders require a choice of path", async () => {
   const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
   vi.spyOn(local, "getState").mockReturnValue({
     ...state,
-    projects: [...state.projects, { ...folder, id: "000000000001/another", path: "/work/other" }],
+    projects: [
+      ...state.projects,
+      {
+        ...folder,
+        id: "000000000001/another",
+        name: "other",
+        path: "/work/other",
+        sharedKey: undefined,
+      },
+    ],
   });
   const panel = await dialog();
   expect(button("Move").hasAttribute("disabled")).toBe(true);
@@ -509,6 +518,41 @@ test("a slower agent check leaves the first ready computer selected", async () =
   expect(invite).not.toHaveBeenCalled();
   expect(fast).toHaveBeenCalledOnce();
 });
+
+test.each(["first attempt", "retry"])(
+  "a second clone appearing during the %s requires a folder choice",
+  async (attempt) => {
+    const { source, remote, dialog, user, start } = await setup();
+    await dialog();
+    if (attempt === "retry") {
+      start.mockResolvedValueOnce(failed("Busy.", "conflict"));
+      await user.click(button("Move"));
+      await user.click(button("Try again"));
+    }
+    await waitFor(() => expect(button("Move").hasAttribute("disabled")).toBe(false));
+    const local = source.forMachine!("local");
+    const state = local.getState()!;
+    const folder = state.projects.find((p) => p.id === "000000000001/api-gateway")!;
+    const other = {
+      ...folder,
+      id: "000000000001/other",
+      path: "/work/other",
+      sharedKey: undefined,
+    };
+    await act(async () => {
+      vi.spyOn(local, "getState").mockReturnValue({
+        ...state,
+        projects: [...state.projects, other],
+      });
+      await remote.renameProject(folder.id, "First clone");
+      vi.advanceTimersByTime(100);
+    });
+    expect(screen.getByRole("combobox", { name: "Folder" }).textContent).toContain(
+      "Choose a folder",
+    );
+    expect(button("Move").hasAttribute("disabled")).toBe(true);
+  },
+);
 
 test("losing the chosen folder requires choosing the remaining folder", async () => {
   const { invite, source, remote, user, dialog } = await setup();
