@@ -541,6 +541,37 @@ class ServerUpdateTest : SetupFixture() {
     }
 
     @Test
+    fun returningAfterAnIncompatibleServerUpdatesReconnects() = loopback {
+        computer(major = 0)
+        open()
+        setup.finished(Action.PROBE)
+        scripts.taken = "install"
+        update.update(now = true)
+        assertEquals(listOf("handOver person yes none"), handed())
+        connections.appHidden()
+        computer("1.2.3")
+        scripts.told(result = "done 1.2.3 ")
+        connections.appVisible()
+        machine.state.first { it is MachineState.Connected }
+        stage<UpdateStage.None>()
+    }
+
+    @Test
+    fun returningAfterAPausedIncompatibleServerFailedToProbeChecksAgain() = loopback {
+        computer(major = 0)
+        scripts.failure = "probe" to 1
+        open()
+        assertTrue(setup.finished(Action.PROBE) is Outcome.Failure)
+        val attempt = checkNotNull(machine.currentAttach)
+        connections.appHidden()
+        machine.close()
+        scripts.failure = null
+        connections.appVisible()
+        setup.setupState.first { it is SetupState.Ready }
+        assertSame(attempt, machine.currentAttach)
+    }
+
+    @Test
     fun aServerThatCannotTellWhetherItWorksAsks() = loopback {
         computer(major = 0)
         open()

@@ -77,6 +77,7 @@ internal constructor(
     private val idle = IdleChecks(machine)
     private val lock = Any()
     private var reading: Reading? = null
+    private var handedAttempt: VerifiedAttach? = null
     private var plan: Plan? = null
     private var reusable: Stage? = null
     private var active: Run? = null
@@ -100,6 +101,19 @@ internal constructor(
                                 attempt.state.failedStart() && active == null ||
                                 attempt.state is MachineState.Connected &&
                                     reading?.facts?.let { it.current == null } == true)
+                    )
+                        requestProbe()
+                }
+            }
+        }
+        scope.launch {
+            machine.appVisibility.collect { visibility ->
+                synchronized(lock) {
+                    if (
+                        visibility.visible &&
+                            machine.currentAttach?.state is MachineState.Incompatible &&
+                            state.value == SetupState.Unknown &&
+                            running.value.result is Outcome.Failure
                     )
                         requestProbe()
                 }
@@ -501,6 +515,16 @@ internal constructor(
                 if (reading?.facts?.current?.text != facts.current?.text) plan = null
                 if (reusable?.let { it.cpu != facts.cpu || !target.sameTarget(it.target) } == true)
                     reusable = null
+                val attempt = handedAttempt
+                if (attempt != null && facts.update == null) {
+                    handedAttempt = null
+                    if (
+                        facts.result?.outcome == UpdateResult.Outcome.DONE &&
+                            carried?.compareTo(facts.result.version) == 0 &&
+                            facts.current?.compareTo(facts.result.version) == 0
+                    )
+                        machine.retryAfterChange(attempt)
+                }
                 reading = Reading(target, facts)
                 publish()
             }
@@ -613,7 +637,8 @@ internal constructor(
                         if (now && person) hurryUpdate(there.id, check).value()
                         return@open Outcome.HandedOver
                     }
-                    val state = machine.currentAttach?.state
+                    val attempt = machine.currentAttach
+                    val state = attempt?.state
                     val status = facts.status(state, carried)
                     if (status == Status.CURRENT) return@open Outcome.HandedOver
                     if (status != Status.OLDER)
@@ -623,6 +648,7 @@ internal constructor(
                     val cpu = facts.cpu ?: refuse(CHANGED)
                     val answer = handOver(cpu, person, now, there?.id, check).value()
                     if (answer == UpdateAnswer.NOT_TAKEN) return@open Outcome.NotTaken
+                    if (answer == UpdateAnswer.DONE && state.tooOld()) handedAttempt = attempt
                     facts = inspect()
                     if (answer == UpdateAnswer.DONE) return@open Outcome.HandedOver
                 }

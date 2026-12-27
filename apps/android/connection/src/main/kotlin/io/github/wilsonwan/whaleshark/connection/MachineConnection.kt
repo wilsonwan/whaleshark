@@ -232,6 +232,7 @@ internal constructor(
 
     private val setupSlot = Mutex()
     private val identity = Any()
+    private var pendingRetry: Command.Retry? = null
     @Volatile private var evidence: VerifiedAttach? = null
     private val mutableAttaches = MutableStateFlow<VerifiedAttach?>(null)
     val attaches = mutableAttaches.asStateFlow()
@@ -363,6 +364,7 @@ internal constructor(
                 (state is MachineState.Connected ||
                     state is MachineState.Incompatible ||
                     state is MachineState.NotInstalled)
+        pendingRetry = null
         evidence = target?.let { VerifiedAttach(state, it) }
         mutableState.value = state
         mutableAttaches.value = evidence
@@ -418,12 +420,14 @@ internal constructor(
      * Only retries the verified attempt that was current when the change launched. Null stands for
      * none, and then ends only a wait to reconnect.
      */
-    fun retryAfterChange(expected: VerifiedAttach?) {
-        if (visibility.value.visible) tell(Command.Retry(expected))
-    }
+    fun retryAfterChange(expected: VerifiedAttach?) = tell(Command.Retry(expected))
 
-    private fun retry(command: Command.Retry) =
-        visibility.value.visible && command.expected === currentAttach
+    private fun retry(command: Command.Retry, paused: Boolean = false): Boolean {
+        if (command.expected !== currentAttach) return false
+        if (!paused && visibility.value.visible) return true
+        if (command.expected != null) pendingRetry = command
+        return false
+    }
 
     private fun expectStart(command: Command.StartExpected) {
         startLimit?.cancel()
@@ -586,6 +590,7 @@ internal constructor(
                 commands.onReceive { command ->
                     if (
                         paused &&
+                            command !is Command.Retry &&
                             command != Command.Start &&
                             command != Command.Connect &&
                             command != Command.FromHub
@@ -603,7 +608,8 @@ internal constructor(
                         }
                         is Command.Retry ->
                             Step.Attempt(false).takeIf {
-                                retry(command) && (command.expected != null || rest.waitsForNetwork)
+                                retry(command, paused) &&
+                                    (command.expected != null || rest.waitsForNetwork)
                             }
                         is Command.StartExpected -> {
                             expectStart(command)
@@ -619,12 +625,11 @@ internal constructor(
                             }
                         }
                         Command.Connect -> personAttempt()
-                        Command.Start ->
-                            if (paused) rest
-                            else
-                                Step.Attempt(person = false).takeIf {
-                                    rest.state == MachineState.Idle
-                                }
+                        Command.Start -> {
+                            if (paused && rest.target == null) return@onReceive rest
+                            paused = false
+                            Step.Attempt(person = false).takeIf { rest.state == MachineState.Idle }
+                        }
                         Command.Close -> {
                             paused = rest.waitsForPerson
                             if (paused) null else idle()
@@ -637,6 +642,8 @@ internal constructor(
                             if (mayGoOn) freshAttempt() else null
                         }
                         Command.Foreground -> {
+                            if (pendingRetry?.let(::retry) == true)
+                                return@onReceive Step.Attempt(false)
                             foreground = rest.waitsForNetwork
                             null
                         }
@@ -708,6 +715,8 @@ internal constructor(
                             if (person || session != null) null else stopFor(freshAttempt())
                         }
                         Command.Foreground -> {
+                            if (pendingRetry?.let(::retry) == true)
+                                return@onReceive stopFor(Step.Attempt(false))
                             session?.check()
                             if (person || session != null || pause.isActive) null
                             else stopFor(freshAttempt())

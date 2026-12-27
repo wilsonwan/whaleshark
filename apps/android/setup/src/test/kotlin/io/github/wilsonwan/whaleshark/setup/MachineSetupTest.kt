@@ -226,6 +226,29 @@ class MachineSetupTest : SetupFixture() {
         assertEquals(listOf("probe", "probe", "stage", "stopped", "probe"), scripts.calls)
     }
 
+    @Test
+    fun returningSoonAfterAnInstallConnectsWithoutOfferingRepair() = loopback {
+        val connections = MachineConnections(phone.scope, phone.parts())
+        val entry = phone.entry(server.address)
+        connections.update(listOf(entry))
+        val connection = checkNotNull(connections.get(entry.id))
+        val installer = MachineSetup(connection, phone.scope, fixtureRelease)
+        scripts.probe = facts("none")
+        server.behaviour = scripted(line = MISSING)
+        connections.appVisible()
+        installer.finished(Action.PROBE)
+        scripts.before = { command, _ -> if (command == "stopped") connections.appHidden() }
+        server.behaviour = protocol("1.2.3").behind()
+        assertEquals(Outcome.Installed("1.2.3"), installer.install())
+        delay(10.seconds)
+        assertTrue(connection.state.value is MachineState.NotInstalled)
+        connections.appVisible()
+        withTimeout(5.seconds) {
+            connection.state.first { it is MachineState.Connected }
+            installer.setupState.first { it is SetupState.Ready && it.status == Status.CURRENT }
+        }
+    }
+
     private suspend fun broken(
         text: String = FACTS + "incomplete=yes\n",
         line: String = MISSING,
