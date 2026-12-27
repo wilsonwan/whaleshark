@@ -381,8 +381,9 @@ You can also ask for one. The desktop app and the phone app both show the cards.
 1. Press the card. What the agent built opens over the whole window.
 2. Press the place that should be different, and type or say what you want there. Each note has a number,
    on the picture and in the list. Press it to change it, or remove it. A prototype works as you try it.
-   Choose **Mark it** to mark a place on it. Prototypes do not open in a plain browser. A video stops where
-   you press it, and each note remembers its moment.
+   Choose **Mark it** to mark a place on it. When you edit an earlier note on the phone, you see the screen
+   you marked. Close the note to return to the live prototype. Prototypes do not open in a plain browser.
+   A video stops where you press it, and each note remembers its moment.
 3. Press **Send my notes**. The agent gets them as one message, with a picture of each marked place when
    it can take pictures. After reconnecting, Whaleshark waits to check this. If the check fails, your
    notes stay open. Press **Send my notes** to try again. If nothing should change, press **Take it**.
