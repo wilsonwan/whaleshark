@@ -102,7 +102,7 @@ export function Pane({
           {
             value: "rules",
             label: "Rules",
-            panel: <Rules store={store} detail={detail} disabled={disabled} />,
+            panel: <Rules store={store} detail={detail} offline={offline} disabled={disabled} />,
           },
         ]}
       />
