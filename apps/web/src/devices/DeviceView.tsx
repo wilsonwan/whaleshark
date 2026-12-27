@@ -187,12 +187,11 @@ function Devices({
     );
   const ready = list.devices.filter(({ state }) => state === "ready");
   const shown = ready.filter(({ kind, use }) => kind === "emulator" || (use && userOf(use).isOwn));
-  const isOnItsWay = chosen && chosen.state !== "ready";
   const device =
     (choice === sessionDesktop || choice === undefined
       ? desktop
       : ready.find(({ id }) => id === chosen?.id)) ??
-    (choice !== wholeList && !isOnItsWay && shown.length === 1 ? shown[0] : undefined);
+    (choice === undefined && shown.length === 1 ? shown[0] : undefined);
   if (!device)
     return (
       <Words {...place}>

@@ -9,7 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { chooseDevice } from "./chosen";
+import { chooseDevice, resetDeviceChoices } from "./chosen";
 import { moveDevicesOut } from "./moved-out";
 import { handledShortcut } from "../test/keys";
 import { resetToolTabs } from "../test/app";
@@ -23,6 +23,7 @@ const drawImage = vi.fn();
 beforeEach(() => {
   localStorage.clear();
   resetToolTabs();
+  resetDeviceChoices();
   moveDevicesOut(null);
   drawImage.mockClear();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as never);
@@ -442,9 +443,9 @@ test("the agent of another session is named, under the device and in the list", 
   await at.changed({ tools: "ready", devices: [{ ...pixel, use: { session: "s9" } }] });
   isSaid("Another agent uses the device");
 
+  await at.user.click(screen.getByRole("button", { name: /Show all devices/ }));
   const own = { ...tablet, use: { session: "s1" } };
   await at.changed({ tools: "ready", devices: [{ ...pixel, use }, own] });
-  await at.user.click(screen.getByRole("button", { name: /Show all devices/ }));
   const rows = within(screen.getByRole("list", { name: "Devices" })).getAllByRole("listitem");
   expect(rows[0]!.textContent).toContain("Android 17 · “Check the dark colours” uses it");
   expect(rows[1]!.textContent).toContain("Android 16 · the agent uses it");
@@ -904,6 +905,12 @@ test("real phones are listed with their connection, and shown only when somebody
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(at.requests("devices.attach")).toEqual([]);
   await at.user.click(screen.getByRole("button", { name: /^Pixel 6/ }));
+  expect((await at.attached()).device).toBe(phone.id);
+  await at.changed({ tools: "ready", devices: [phone, pixel] });
+  await at.changed({ tools: "ready", devices: [pixel] });
+  expect(at.requests("devices.attach")).toEqual([]);
+  screen.getByRole("button", { name: "Pixel 9" });
+  await at.changed({ tools: "ready", devices: [phone, pixel] });
   expect((await at.attached()).device).toBe(phone.id);
 });
 
