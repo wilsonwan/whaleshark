@@ -12,8 +12,9 @@ opens it again.
 
 Agents work in a server. This step is not there when the server runs already.
 
-**On Linux**, press **Install the server** and confirm. The server starts now, and again each time
-the computer starts. It keeps working when you close the app.
+**On Linux**, press **Install the server** and confirm. The server starts now and keeps working
+when you close the app. It usually starts with the computer. If it starts only when you log in,
+the app shows a command an administrator can run to keep it working after you log out.
 
 If the app does not open and a terminal shows **Cannot mount AppImage**, install the `fuse3` package,
 for example with `sudo apt install fuse3`.

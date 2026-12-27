@@ -98,7 +98,16 @@ function runInstaller(
       clearTimeout(timer);
       if (timedOut)
         return resolve({ ok: false, message: "Server installation timed out after 3 minutes." });
-      if (code === 0) return resolve({ ok: true });
+      if (code === 0) {
+        const command = output.toString().match(/: (sudo loginctl enable-linger .+)/u)?.[1];
+        if (!command) return resolve({ ok: true });
+        return resolve({
+          ok: true,
+          message:
+            "The server starts at your first login and stops at your last logout. " +
+            `Ask an administrator to run ${plainText(command)}`,
+        });
+      }
       if (code === 8)
         return resolve({ ok: false, message: "This computer already runs a newer server." });
       const reason = code === null ? signal : `exit code ${code}`;
@@ -124,7 +133,7 @@ export function installer(
     pending ??= runInstaller(server, home, env)
       .then((result): InstallResult => {
         if (!result.ok) return result;
-        const message = onSuccess();
+        const message = [result.message, onSuccess()].filter(Boolean).join("\n");
         return message ? { ok: true, message } : result;
       })
       .finally(() => {

@@ -352,7 +352,7 @@ function InstallDetails({ name, info }: { name: string; info: SetupReport }) {
         </p>
         <p>
           The server usually goes in <code>~/.local/share/whaleshark/server</code>, and its data
-          stays in <code>~/.whaleshark</code>. It starts with the computer.
+          stays in <code>~/.whaleshark</code>. It usually starts with the computer.
         </p>
       </div>
     </details>
