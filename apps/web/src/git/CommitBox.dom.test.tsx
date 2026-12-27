@@ -130,6 +130,18 @@ test("typed text stays when a text arrives late or the page opens again, and the
   expect(within(tools()).queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+test("changes can move to a new branch when main falls behind", async () => {
+  const { calls, user } = await start({
+    branch: "main",
+    upstream: { name: "origin/main", behind: 1 },
+    report: { pushBehind: 1 },
+  });
+  await findButton("Commit");
+  await user.click(button("Start a branch"));
+  expect(calls("startBranch")).toHaveLength(1);
+  expect(calls("commit", "push")).toEqual([]);
+});
+
 test("on the main branch the button says where it pushes, and the changes can move to a branch first", async () => {
   const { calls, user } = await start({ branch: "main", upstream: { name: "origin/main" } });
   await findButton("Commit and push to main");

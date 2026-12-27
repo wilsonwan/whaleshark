@@ -19,6 +19,7 @@ import {
   type Repository,
   type Run,
 } from "./git-target.ts";
+import { pushRemote } from "./git-remote.ts";
 import { likelySecrets } from "./likely-secrets.ts";
 
 export const maxStatusOutputBytes = 32 * 1024 * 1024;
@@ -80,7 +81,12 @@ export async function readStatus(
     maxStdout: maxSmallOutputBytes,
     overflow: "cut",
   });
-  const noRemote = remotes.code === 0 && !remotes.cut && !remotes.stdout.length;
+  const names =
+    remotes.code === 0 && !remotes.cut
+      ? remotes.stdout.toString("utf8").split("\n").filter(Boolean)
+      : undefined;
+  const noRemote = names?.length === 0;
+  if (names?.length) Object.assign(status, await pushCounts(run, repository, names, status));
   async function page(start: number, save?: KeepStatusPage): Promise<Status> {
     const { entries, next } = statusPage(candidates, start, status.truncated);
     const untracked = entries.filter((entry) => entry.kind === "untracked");
@@ -106,6 +112,35 @@ export async function readStatus(
     };
   }
   return page(0, keep);
+}
+
+async function pushCounts(
+  run: Run,
+  repository: Repository,
+  names: string[],
+  { branch, head, upstream }: ParsedStatus,
+) {
+  if (!branch || !head) return;
+  const same = upstream?.behind == null ? undefined : { pushBehind: upstream.behind };
+  if (names.length === 1 && upstream?.name === `${names[0]}/${branch}`) return same;
+  const remote = await pushRemote({ run, repository }, names, branch);
+  if (!remote) return;
+  if (upstream?.name === `${remote}/${branch}`) return same;
+  const output = await run({
+    cwd: repository.root,
+    args: [
+      "rev-list",
+      "--left-right",
+      "--count",
+      `${head}...refs/remotes/${remote}/${branch}`,
+      "--",
+    ],
+    maxStdout: maxSmallOutputBytes,
+    overflow: "fail",
+  });
+  if (output.code !== 0) return;
+  const counts = /^(\d+)\t(\d+)$/.exec(outputLines(output.stdout, 1)[0] ?? "");
+  if (counts) return { pushAhead: Number(counts[1]), pushBehind: Number(counts[2]) };
 }
 
 export async function readOperation(

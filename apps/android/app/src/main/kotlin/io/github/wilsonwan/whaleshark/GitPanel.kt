@@ -265,7 +265,7 @@ private fun plan(work: GitWork, repository: GitRepository, form: PullDraft): Str
             else if (count == 1L) "the $files" else "all $files"
         return "Commits $which, pushes $branch and $end"
     }
-    val ahead = repository.upstream?.takeUnless { it.gone }?.ahead
+    val ahead = repository.commitsToPush
     return when (ahead) {
         null -> "Pushes $branch and $end"
         0L -> "O${end.drop(1)}"

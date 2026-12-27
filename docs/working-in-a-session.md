@@ -349,7 +349,11 @@ own text back.
 On either device, changing which files go into the commit updates the suggested message. If you
 edited the message, your text stays.
 
-Press **Stop** during a push, pull or fetch, even during the push after a commit.
+**Push** sends commits to the branch with the same name on your push remote. If you pull from
+another branch or push to a fork, you can still be ahead of the branch you pull from after a push.
+If someone else pushed to your branch, bring their commits into your branch before opening a PR.
+
+On either device, press **Stop** during a push, pull or fetch, even during the push after a commit.
 Git shows what the remote took or where the pull left the folder, without undoing anything.
 
 1. Press **Commit and push**. All changes go in, or only the staged files when you staged some.

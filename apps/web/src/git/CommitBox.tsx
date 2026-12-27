@@ -11,6 +11,7 @@ import { focusPendingRequest, focusTarget, registerFocusTarget } from "./focus";
 import {
   bulkStageAvailability,
   commitAvailability,
+  commitsToPush,
   leftOutPaths,
   nothingToCommit,
   pushAvailability,
@@ -108,7 +109,7 @@ function stepLabel(step: NextStep, repository: GitRepository, main: boolean) {
     staged > 0 && unstaged + untracked > 0
       ? ` ${staged} staged ${staged === 1 ? "file" : "files"}`
       : "";
-  const commits = repository.upstream?.ahead ?? 0;
+  const commits = commitsToPush(repository) ?? 0;
   const to = main ? ` to ${plainText(repository.branch ?? "")}` : "";
   return {
     commit: `Commit${files}`,
@@ -236,7 +237,7 @@ export function CommitBox({ store, snapshot, repository, moment }: CommitBoxProp
               commit={commit}
             />
           ) : null}
-          {dirty && main && snapshot.writes && step === "commit-and-push" ? (
+          {dirty && main && snapshot.writes ? (
             <ActionButton
               label="Start a branch"
               tooltip="Move these changes to a new branch, named after the message"

@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { sampleLink } from "./mock-pull-requests";
 import { createRepository, statusOf, type MockRepositoryInit } from "./mock-repository";
 import { nextStep, offersPublish, onMainBranch } from "./next-step";
-import type { PullRequestState } from "./publish";
+import { publishPlan, type PullRequestState } from "./publish";
 import type { PullRequestReading } from "./source";
 
 const changed = [{ path: "a.txt", worktree: "new\n" }];
@@ -63,4 +63,35 @@ test("no pull request is offered from the main branch, nor again from a branch t
   expect(offersPublish(repositoryOf({ branch: "main" }), stateOf({ branch: "main" }))).toBe(false);
   const merged = { ...sampleLink(7, "1"), state: "merged" as const, head: "discount" };
   expect(offersPublish(repositoryOf({}), stateOf({ pullRequest: merged }))).toBe(false);
+});
+
+test.each(["topic", "main"])("pushing %s can leave it ahead of origin/main", (branch) => {
+  const repo = repositoryOf({ branch, upstream: { name: "origin/main", ahead: 1 } });
+  const pushed = { ...repo, pushAhead: 0 };
+  expect(nextStep(pushed, stateOf({ branch }), true)).toBe(branch === "main" ? null : "publish");
+  const pending = { ...repo, pushAhead: 1 };
+  expect(nextStep(pending, stateOf({ branch }), true)).toBe("push");
+});
+
+test("the pull request plan counts only commits missing from the push destination", () => {
+  const repo = repositoryOf({ upstream: upstream(3) });
+  const pending = { ...repo, pushAhead: 1 };
+  expect(publishPlan(pending, "main")).toMatch(/^Pushes 1 commit on discount/);
+  const pushed = { ...repo, pushAhead: 0 };
+  expect(publishPlan(pushed, "main")).toMatch(/^Opens a pull request/);
+});
+
+test("a newer push destination prevents the pull request offer", () => {
+  const repo = repositoryOf({ upstream: { name: "origin/main", ahead: 1 } });
+  const behind = { ...repo, pushAhead: 0, pushBehind: 1 };
+  expect(nextStep(behind, stateOf(), true)).toBeNull();
+  expect(offersPublish(behind, stateOf())).toBe(false);
+});
+
+test("a diverged push destination stops push suggestions", () => {
+  const repo = repositoryOf({ upstream: upstream(2), report: { pushBehind: 1 } });
+  const diverged = { ...repo, pushAhead: 1 };
+  expect(nextStep(diverged, stateOf(), true)).toBeNull();
+  const dirty = repositoryOf({ files: changed, upstream: upstream(2), report: { pushBehind: 1 } });
+  expect(nextStep(dirty, stateOf(), true)).toBe("commit");
 });

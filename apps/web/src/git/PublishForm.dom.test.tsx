@@ -613,3 +613,16 @@ test("an existing pull request leaves unused words available to copy", async () 
   expect(field("Title").value).toBe(" My title ");
   expect(field("Description").value).toBe("\nFull details.\n");
 });
+
+test("an open form stops publishing when the push branch advances", async () => {
+  const { git } = await open({ files: [] });
+  fill();
+  expect(disabled()).toBe(false);
+  git.edit("s1", (repo) => {
+    repo.report.pushBehind = 1;
+  });
+  await refresh();
+  expect(disabled()).toBe(true);
+  fireEvent.click(publish());
+  expect(calls(git, "publish")).toEqual([]);
+});

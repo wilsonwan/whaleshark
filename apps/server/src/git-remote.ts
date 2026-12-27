@@ -68,6 +68,13 @@ export async function chooseRemote(
   );
 }
 
+export function pushRemote(scene: RemoteScene, names: readonly string[], branch: string) {
+  return chooseRemote(scene, names, branch, "push").catch((error: unknown) => {
+    if (error instanceof MethodError && error.code === errorCode.noRemote) return;
+    throw error;
+  });
+}
+
 function usableRemote(remote: string): boolean {
   return !remote.startsWith("-") && !remote.includes("=");
 }

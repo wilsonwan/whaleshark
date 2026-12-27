@@ -801,6 +801,54 @@ describe("one write at a time", () => {
 });
 
 describe("git.fetch", () => {
+  test("a single-branch clone fetches an unseen push branch", async () => {
+    const { remote, work } = remoteWithClone();
+    const single = join(root, "single");
+    git(env, root, "clone", "-q", "--single-branch", remote, single);
+    git(env, single, "switch", "-c", "topic", "--track", "origin/main");
+    write(single, "mine.txt", "mine");
+    commitAll(env, single, "mine");
+    write(work, "other.txt", "other");
+    commitAll(env, work, "other");
+    git(env, work, "push", "-q", "origin", "HEAD:refs/heads/topic");
+    const scene = open(single);
+    expect((await scene.fetch()).status?.repository).toMatchObject({
+      upstream: { name: "origin/main", ahead: 1, behind: 0 },
+      pushAhead: 1,
+      pushBehind: 1,
+    });
+  });
+
+  test.each(["timeout", "stop"])(
+    "a stalled fork leaves Fetch able to finish by %s",
+    async (end) => {
+      const { remote, work } = remoteWithClone();
+      git(env, work, "remote", "add", "fork", remote);
+      git(env, work, "config", "remote.pushDefault", "fork");
+      await open(work).push();
+      commitInOtherClone(remote);
+      const bin = join(root, "bin");
+      const held = holdingHook("fork");
+      writeGitWrapper(bin, env, `case " $* " in *" fetch "*" fork "*) ${held.body};; esac`);
+      const clock = new TestClock();
+      const scene = open(work, { environment: { ...env, PATH: pathWith(env, bin) }, clock });
+      const run = randomUUID();
+      const result = scene.call("git.fetch", { run });
+      await vi.waitFor(() => expect(existsSync(held.started)).toBe(true), { timeout: 30000 });
+      if (end === "stop") {
+        scene.writer.stop(run);
+        await expect(result).rejects.toMatchObject({ code: errorCode.gitInterrupted });
+        return;
+      }
+      clock.advance(5000);
+      writeFileSync(held.gate, "");
+      expect((await result).status?.repository).toMatchObject({
+        upstream: { behind: 1 },
+        pushBehind: 0,
+      });
+    },
+  );
+
   test("the branch's remote comes before origin, and origin before another single remote", async () => {
     const { remote, work } = remoteWithClone();
     const mirror = join(root, "mirror.git");
@@ -919,10 +967,21 @@ describe("git.push", () => {
     git(env, work, "checkout", "-q", "-b", "topic", "--track", "origin/main");
     write(work, "t.txt", "x\n");
     commitAll(env, work, "topic");
-    const result = await open(work).push();
+    const scene = open(work);
+    const result = await scene.push();
+    expect((await scene.status()).repository).toMatchObject({
+      upstream: { name: "origin/main", ahead: 1, behind: 0 },
+      pushAhead: 0,
+    });
     expect(result.branch).toBe("topic");
     expect(git(env, remote, "rev-parse", "refs/heads/main")).toBe(main);
     expect(git(env, remote, "rev-parse", "refs/heads/topic").trim()).toBe(head(work));
+    write(work, "later.txt", "later");
+    commitAll(env, work, "later");
+    expect((await scene.status()).repository).toMatchObject({
+      upstream: { ahead: 2 },
+      pushAhead: 1,
+    });
   });
 
   test("a push remote and remote.pushDefault come before the branch's remote", async () => {
@@ -933,10 +992,21 @@ describe("git.push", () => {
     write(work, "n.txt", "x\n");
     commitAll(env, work, "new");
     git(env, work, "config", "remote.pushDefault", "fork");
-    const result = await open(work).push();
+    const scene = open(work);
+    const result = await scene.push();
+    expect((await scene.status()).repository).toMatchObject({
+      upstream: { name: "origin/main", ahead: 1, behind: 0 },
+      pushAhead: 0,
+    });
     expect(result.remote).toBe("fork");
     expect(git(env, fork, "rev-parse", "refs/heads/main").trim()).toBe(head(work));
     expect(git(env, remote, "rev-parse", "refs/heads/main").trim()).not.toBe(head(work));
+    write(work, "later.txt", "later");
+    commitAll(env, work, "later");
+    expect((await scene.status()).repository).toMatchObject({
+      upstream: { ahead: 2 },
+      pushAhead: 1,
+    });
   });
 
   test.each(["branch.main.pushRemote", "remote.pushDefault", "branch.main.remote"])(
@@ -1022,6 +1092,86 @@ describe("git.push", () => {
     expect(result.commit).toBe(git(env, work, "rev-parse", "HEAD^").trim());
     expect(git(env, remote, "for-each-ref")).toBe(before);
   });
+
+  test("fetch reports missing commits when the upstream is also the push branch", async () => {
+    const { remote, work } = remoteWithClone();
+    commitInOtherClone(remote);
+    const scene = open(work);
+    await scene.fetch();
+    expect((await scene.status()).repository).toMatchObject({
+      upstream: { ahead: 0, behind: 1 },
+      pushBehind: 1,
+    });
+  });
+
+  test("a single-branch clone remembers its push destination without changing upstream", async () => {
+    const { remote } = remoteWithClone();
+    const work = join(root, "single");
+    git(env, root, "clone", "-q", "--single-branch", remote, work);
+    git(env, work, "switch", "-c", "topic", "--track", "origin/main");
+    hook(work, "pre-push", 'read localRef rest && test "$localRef" = refs/heads/topic');
+    const scene = open(work);
+    for (const ahead of [1, 2]) {
+      write(work, "topic.txt", String(ahead));
+      commitAll(env, work, "topic");
+      await scene.push();
+      expect((await scene.status()).repository).toMatchObject({
+        upstream: { name: "origin/main", ahead, behind: 0 },
+        pushAhead: 0,
+      });
+      expect(git(env, work, "rev-parse", "refs/remotes/origin/topic").trim()).toBe(head(work));
+    }
+    const other = join(root, "other");
+    git(env, root, "clone", "-q", "-b", "topic", remote, other);
+    write(other, "later.txt", "later");
+    commitAll(env, other, "later");
+    git(env, other, "push", "-q", "origin", "topic");
+    await scene.fetch();
+    expect((await scene.status()).repository?.pushBehind).toBe(1);
+    git(env, remote, "branch", "-D", "topic");
+    await scene.fetch();
+    expect((await scene.status()).repository?.pushBehind).toBeUndefined();
+    expect(git(env, work, "branch", "-r", "--list", "origin/topic")).toBe("");
+    git(env, work, "switch", "main");
+    await scene.fetch();
+  });
+
+  test.each(["origin", "fork"])(
+    "fetch sees a newer push destination on %s",
+    async (destination) => {
+      const { remote, work } = remoteWithClone();
+      git(env, work, "switch", "-c", "topic", "--track", "origin/main");
+      const target = destination === "origin" ? remote : join(root, "fork.git");
+      if (destination === "fork") {
+        git(env, root, "clone", "-q", "--bare", remote, target);
+        git(env, work, "remote", "add", destination, target);
+        git(env, work, "config", "branch.topic.pushRemote", destination);
+      }
+      write(work, "topic.txt", "topic");
+      commitAll(env, work, "topic");
+      const scene = open(work);
+      await scene.push();
+      const other = join(root, "other");
+      git(env, root, "clone", "-q", "-b", "topic", target, other);
+      write(other, "later.txt", "later");
+      commitAll(env, other, "later");
+      git(env, other, "push", "-q", "origin", "topic");
+      await scene.fetch();
+      expect((await scene.status()).repository).toMatchObject({
+        upstream: { name: "origin/main", ahead: 1, behind: 0 },
+        pushAhead: 0,
+        pushBehind: 1,
+      });
+      if (destination === "fork") {
+        git(env, work, "update-ref", "-d", "refs/remotes/fork/topic");
+        await scene.fetch();
+        expect((await scene.status()).repository?.pushBehind).toBe(1);
+        git(env, work, "remote", "set-url", "fork", join(root, "missing.git"));
+        await scene.fetch();
+        expect((await scene.status()).repository?.pushBehind).toBe(1);
+      }
+    },
+  );
 
   test("a single-branch clone can push and track a new branch", async () => {
     const { remote } = remoteWithClone();
