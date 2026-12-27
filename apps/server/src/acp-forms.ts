@@ -12,6 +12,7 @@ import {
 import { markedText } from "./acp-texts.ts";
 import { isObject, type Fields } from "./acp-updates.ts";
 import { fitsText, type TextCleaner } from "./clean-text.ts";
+import { unsafeInteger } from "./requests.ts";
 
 export interface Field {
   key: string;
@@ -171,7 +172,7 @@ export function formResponse(
       if (answer.written !== null && !fitsText(answer.written, maxWrittenLength + pathRoom))
         return true;
       return field.options.length === 0
-        ? answer.written === null
+        ? answer.written === null || (field.type === "number" && unsafeInteger(answer.written))
         : !answer.chosen.length ||
             answer.chosen.some((label) => !field.options.some((option) => option.label === label));
     })
