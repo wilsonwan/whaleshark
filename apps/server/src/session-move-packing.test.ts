@@ -40,6 +40,8 @@ import type { IncomingMove, MovePackingOptions } from "./session-move-pack.ts";
 import { SessionMovePacking } from "./session-move-packing.ts";
 import { session as published } from "./session-entity.ts";
 import { SessionStore } from "./session-store.ts";
+import { Sessions } from "./sessions.ts";
+import { testAdapter } from "./test-sessions.ts";
 import { setup, tick } from "./sessions-test-support.ts";
 import { memoryDatabase, setupConnection, setupHandlers } from "./test-connection.ts";
 import { markFile } from "./worktree-presence.ts";
@@ -125,6 +127,94 @@ function offer(bytes: number, code = true): IncomingMove {
 async function* pieces(data: Buffer, size = 7) {
   for (let i = 0; i < data.length; i += size) yield data.subarray(i, i + size);
 }
+
+test.each(["idle", "working"])(
+  "a waiting watch report keeps its pull request when sent after a move while %s",
+  async (state) => {
+    new SessionStore(a.db).appendEntry(session, {
+      id: "report",
+      at: 2,
+      text: "Checks passed",
+      kind: "follow-up",
+      watch: "42",
+    });
+    b.db.exec("UPDATE projects SET trust='trusted'");
+    const next = setup({ db: b.db, agent: "fake" });
+    const { id } = await roundTrip(false);
+    next.sessions.publishMove(id);
+    expect(next.sessions.queue({ session: id }).entries).toMatchObject([{ held: true }]);
+    if (state === "working") {
+      next.sessions.send({ session: id, text: "Continue" });
+      await vi.waitFor(() => expect(next.opened).toHaveLength(1));
+    }
+    next.sessions.sendQueued({ session: id, entry: "report" });
+    if (state === "working") next.report({ type: "message-taken", key: "report" });
+    expect(next.items(id).at(-1)).toMatchObject({
+      kind: "user",
+      text: "Checks passed",
+      automatic: "watch",
+      automaticId: "42",
+    });
+    await next.sessions.close();
+  },
+);
+
+test("moved scheduled messages keep their source without linking to a local automation", async () => {
+  a.db.exec("UPDATE projects SET trust='trusted'");
+  const agent = testAdapter("fake");
+  let access!: () => unknown;
+  setupHandlers({
+    db: a.db,
+    adapters: [agent.adapter],
+    environment: async () => ({}),
+    onTools: (tools) => {
+      access = tools.sessions;
+    },
+  });
+  const current = access();
+  if (!(current instanceof Sessions)) throw new Error("No sessions");
+  const schedules = current.schedules!;
+  const { schedule } = await schedules.create(
+    {
+      name: "Review",
+      enabled: true,
+      trigger: { kind: "time", time: { kind: "every", minutes: 15 } },
+      target: { kind: "self", session },
+      prompt: "Check the build",
+    },
+    { kind: "agent", session },
+  );
+  for (let n = 0; n < 3; n++) {
+    schedules.runNow(schedule.id);
+    await tick();
+  }
+  const stopping = current.stop({ session });
+  agent.report({ type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  await current.close();
+  b.db.exec("UPDATE projects SET trust='trusted'");
+  const next = setup({ db: b.db, agent: "fake" });
+  const { id } = await roundTrip(false);
+  next.sessions.publishMove(id);
+  await next.sessions.setMode({ session: id, mode: "full-access" });
+  const { entries } = next.sessions.queue({ session: id });
+  expect(entries).toMatchObject([{ held: true }, { held: true }]);
+  next.sessions.sendQueued({ session: id, entry: entries[0]!.id });
+  await vi.waitFor(() => expect(next.opened).toHaveLength(1));
+  const entry = entries[1]!.id;
+  next.sessions.sendQueued({ session: id, entry });
+  expect(next.last().steers).toMatchObject([{ key: entry }]);
+  next.report({ type: "message-taken", key: entry });
+  const messages = next
+    .items(id)
+    .filter((item) => item.kind === "user" && item.automatic === "schedule");
+  expect(messages).toHaveLength(3);
+  for (const message of messages) {
+    expect(message).toMatchObject({ from: { session: id } });
+    expect(message).not.toHaveProperty("automaticId");
+  }
+  await next.sessions.close();
+});
 
 test("saved quick replies follow sent and queued messages once on each open", async () => {
   const stops: (() => Promise<void>)[] = [];

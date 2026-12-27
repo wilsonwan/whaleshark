@@ -132,6 +132,7 @@ import {
   folderOwner,
   inDurableTransaction,
   inTransaction,
+  movedSchedule,
   SessionStore,
   type ArchivedRow,
   type QueuedEntry,
@@ -2025,7 +2026,7 @@ export class Sessions implements ToolSessions {
         adapter,
         { kind: "message", text, attachments, ...automaticInput(entry) },
         written,
-        entry.id,
+        entry,
       );
       this.#options.log(`Sent the queued message ${entry.id} of session ${live.record.id} at once`);
       return {};
@@ -6477,9 +6478,10 @@ export class Sessions implements ToolSessions {
     adapter: AgentAdapter,
     input: TurnInput,
     from: Partial<SessionRecord> & { lastActivity: number },
-    entry?: string,
+    queued?: QueuedEntry,
     cut?: Cut,
   ): void {
+    const entry = queued?.id;
     const now = this.#clock.now();
     this.#refuseClaim(live.record.id);
     this.#refuseSource(live);
@@ -6612,6 +6614,7 @@ export class Sessions implements ToolSessions {
           input.automatic === "job-ended" ||
           input.automatic === "watch"
         ) {
+          const author = input.origin?.session ?? queued?.origin?.session ?? queued?.scheduledBy;
           firstSeq = live.timeline.addNow(
             randomUUID(),
             {
@@ -6620,7 +6623,7 @@ export class Sessions implements ToolSessions {
               text: input.text,
               automatic: input.automatic,
               automaticId: input.automaticId,
-              ...(input.origin && { from: { session: input.origin.session } }),
+              ...(author && { from: { session: author } }),
             },
             now,
           ).seq;
@@ -6887,7 +6890,7 @@ export class Sessions implements ToolSessions {
         ...automaticInput(entry),
       },
       { lastActivity: live.record.lastActivity },
-      entry.id,
+      entry,
     );
     this.#options.log(
       `Sent the queued message ${entry.id} of session ${live.record.id} as a new turn`,
@@ -7025,12 +7028,15 @@ export class Sessions implements ToolSessions {
       this.#options.attachments.send(ids(attachments), now);
       live.timeline.addNow(
         entry.id,
-        userContent(
-          text,
-          attachments.map(publicAttachment),
-          entry.origin?.session,
-          this.#store.quoteLinks(next.id, text, links),
-        ),
+        {
+          ...userContent(
+            text,
+            attachments.map(publicAttachment),
+            entry.origin?.session ?? entry.scheduledBy,
+            this.#store.quoteLinks(next.id, text, links),
+          ),
+          ...automaticInput(entry),
+        },
         now,
       );
       next.seq = live.timeline.seq;
@@ -7985,7 +7991,11 @@ function automaticInput({ watch, job, schedule }: QueuedEntry) {
   return {
     ...(watch && ({ automatic: "watch", automaticId: watch } as const)),
     ...(job && ({ automatic: "job-ended", automaticId: job } as const)),
-    ...(schedule && ({ automatic: "schedule", automaticId: schedule } as const)),
+    ...(schedule &&
+      ({
+        automatic: "schedule",
+        automaticId: schedule === movedSchedule ? undefined : schedule,
+      } as const)),
   };
 }
 
