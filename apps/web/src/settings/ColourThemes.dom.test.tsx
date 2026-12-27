@@ -1,8 +1,8 @@
-import { render, screen, within, fireEvent } from "@testing-library/react";
+import { act, render, screen, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vite-plus/test";
 import { readSavedSetting } from "../saved-settings";
-import { initAppearance } from "../theme";
+import { customThemes, initAppearance } from "../theme";
 import { ColourThemes } from "./ColourThemes";
 
 test("a preview applies immediately and can be copied, corrected, renamed and deleted", async () => {
@@ -60,3 +60,38 @@ test("saving a theme works on HTTP without randomUUID", async ({ onTestFinished 
     "true",
   );
 });
+
+test.each(["changed", "deleted"])(
+  "saving after another window %s the theme keeps the draft as a copy",
+  async (change) => {
+    initAppearance();
+    render(<ColourThemes />);
+    const user = userEvent.setup();
+    const click = (name: string) => user.click(screen.getByRole("button", { name }));
+    await user.click(screen.getAllByRole("button", { name: "Make your own" })[0]!);
+    fireEvent.change(screen.getByLabelText("Theme name"), { target: { value: "Ocean" } });
+    await click("Save theme");
+    await click("Edit");
+    fireEvent.change(screen.getByLabelText("Theme name"), { target: { value: "Ocean " } });
+    const id = readSavedSetting("theme.light");
+    const original = customThemes().get(id)!;
+    const key = "whaleshark.setting.colourTheme/" + id;
+    const value = change === "changed" ? { ...original, accent: "#123456" } : null;
+    const stored = JSON.stringify({ value });
+    localStorage.setItem(key, stored);
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key, newValue: stored }));
+    });
+    fireEvent.change(screen.getByLabelText("Border"), { target: { value: "#654321" } });
+    await click("Save theme");
+    expect(localStorage.getItem(key)).toBe(stored);
+    expect(screen.getByRole("alert").textContent).toContain(change);
+    expect(screen.getByLabelText<HTMLInputElement>("Border").value).toBe("#654321");
+    await click("Save theme");
+    const copy = readSavedSetting("theme.light");
+    expect(copy).not.toBe(id);
+    expect(customThemes().get(copy)?.name).toBe(change === "changed" ? "Ocean copy" : "Ocean");
+    expect(customThemes().get(copy)).toMatchObject({ accent: original.accent, border: "#654321" });
+    expect(localStorage.getItem(key)).toBe(stored);
+  },
+);
