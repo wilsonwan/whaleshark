@@ -1,5 +1,5 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vite-plus/test";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { createMockSource, fakeDesktopWindow, getHistory, renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 
@@ -47,7 +47,7 @@ test("it opens over the conversation, and goes by Escape, a click beside it, or 
   const { user } = start();
   await user.click(toggle());
   expect(within(sidebar()!).getByRole("button", { name: "Sidebar" })).toBe(document.activeElement);
-  expect(screen.getByRole("main").hasAttribute("inert")).toBe(true);
+  expect(screen.getByRole("main").closest("[inert]")).not.toBeNull();
   await user.unhover(document.activeElement!);
   await user.keyboard("{Escape}");
   expect(sidebar()).toBeNull();
@@ -60,6 +60,64 @@ test("it opens over the conversation, and goes by Escape, a click beside it, or 
   expect(sidebar()).toBeNull();
   expect(scrim()).toBeNull();
   expect(screen.getByRole("main", { name: "Main" }).textContent).toContain("Alpha");
+});
+
+test("Tab skips the bottom pane in both directions until Escape closes the sidebar", async () => {
+  const { user } = start();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    canvas.mockRestore();
+  });
+  // user-event skips hidden elements but does not implement inert.
+  render(<style>{"[inert] { display: none }"}</style>);
+  await user.click(toggle());
+  await user.click(screen.getByRole("button", { name: /^Alpha,/ }));
+  await user.click(screen.getByRole("button", { name: "Bottom pane" }));
+  await screen.findByRole("tab", { name: "Terminal 1" });
+  await user.click(toggle());
+  const panel = sidebar()!;
+  async function tabThrough(shift: boolean) {
+    const visited = new Set<Element>();
+    await user.tab({ shift });
+    while (document.activeElement && document.activeElement !== document.body) {
+      const focused = document.activeElement;
+      if (visited.has(focused)) break;
+      visited.add(focused);
+      await user.tab({ shift });
+    }
+    return visited;
+  }
+  for (const shift of [false, true]) {
+    const visited = await tabThrough(shift);
+    expect(visited.size).toBeGreaterThan(0);
+    for (const element of visited) expect(panel.contains(element)).toBe(true);
+  }
+  await user.keyboard("{Escape}");
+  expect(sidebar()).toBeNull();
+  const resize = screen.getByRole("separator", { name: "Resize bottom pane" });
+  const create = screen.getByRole("button", { name: "New terminal" });
+  const close = screen.getByRole("button", { name: "Close bottom pane" });
+  expect(resize.closest("[inert]")).toBeNull();
+  act(() => resize.focus());
+  const visited = await tabThrough(false);
+  expect(visited.has(create)).toBe(true);
+  expect(visited.has(close)).toBe(true);
 });
 
 test.each([/^Alpha,/, /^Automations$/, /^Settings$/])(
@@ -75,7 +133,7 @@ test.each([/^Alpha,/, /^Automations$/, /^Settings$/])(
     await choose();
     expect(sidebar()).toBeNull();
     expect(scrim()).toBeNull();
-    expect(screen.getByRole("main").hasAttribute("inert")).toBe(false);
+    expect(screen.getByRole("main").closest("[inert]")).toBeNull();
     expect(getHistory()).toBe(history);
   },
 );
