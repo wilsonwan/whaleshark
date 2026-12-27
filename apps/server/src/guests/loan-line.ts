@@ -132,10 +132,10 @@ export class LoanLine {
 
   /** Begins again, for example because there is another way to the hub. */
   startOver(): void {
-    if (this.#state !== "open") this.#restart();
+    if (this.#state !== "open") this.restart();
   }
 
-  #restart(): void {
+  restart(): void {
     if (!this.#isOn) return;
     this.#cut();
     this.#say("new");
@@ -229,7 +229,7 @@ export class LoanLine {
       this.#look();
       if (hasSlept) {
         this.#options.slept();
-        this.#restart();
+        this.restart();
       } else if (this.canTake) this.send({ is: "here" });
     }, hereMs);
   }

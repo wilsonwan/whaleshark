@@ -496,6 +496,7 @@ internal class WatchOwner(
                     promote(notices.ongoing(info, runId))
                 } catch (_: ForegroundServiceStartNotAllowedException) {
                     refused()
+                    notices.answer(action, refused = true)
                     return
                 } finally {
                     stop()

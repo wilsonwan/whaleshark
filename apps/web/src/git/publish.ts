@@ -6,6 +6,7 @@ import {
 import {
   nothingToCommit,
   commitCount,
+  commitsToPush,
   pushAvailability,
   type Availability,
   type Moment,
@@ -71,7 +72,7 @@ export function publishPlan(repo: GitRepository, base: string) {
   const into = plainText(base);
   const end = `and opens a pull request into ${into}.`;
   if (nothingToCommit(repo)) {
-    const ahead = repo.upstream?.gone ? undefined : repo.upstream?.ahead;
+    const ahead = commitsToPush(repo);
     if (ahead === 0) return `Opens a pull request from ${branch} into ${into}.`;
     return ahead == null
       ? `Pushes ${branch} ${end}`
@@ -82,7 +83,11 @@ export function publishPlan(repo: GitRepository, base: string) {
   return `Commits ${staged || count === "1" ? "the" : "all"} ${count} ${staged ? "staged" : "changed"} ${count === "1" ? "file" : "files"}, pushes ${branch} ${end}`;
 }
 
-export function offerPublish({ reading, account }: PullRequestState) {
+export function offerPublish(
+  { reading, account }: PullRequestState,
+  repo: Pick<GitRepository, "pushBehind">,
+) {
+  if (repo.pushBehind) return false;
   if (!reading?.repository || account?.state !== "signed-in") return false;
   const { pullRequest: link, branch, several, suggestedBase } = reading;
   if (link?.state !== "open" && link?.state !== "draft") return true;
@@ -98,6 +103,7 @@ export function publishAvailability(
   const refuse = (reason: string) => ({ enabled: false as const, reason });
   const canPush = pushAvailability(repo, moment);
   if (!canPush.enabled) return canPush;
+  if (repo.pushBehind) return refuse("Bring the remote commits into this branch first");
   if (repo.counts.conflicted) return refuse("Resolve the conflicts first");
   const { reading, account } = state;
   if (!reading?.repository) return refuse("A GitHub remote is required");

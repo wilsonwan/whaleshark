@@ -71,6 +71,8 @@ data class GitRepository(
     val truncated: Boolean,
     val unlisted: Long,
     val noRemote: Boolean? = null,
+    val pushAhead: Long? = null,
+    val pushBehind: Long? = null,
 )
 
 data class StatusCursor(val group: Long, val path: String)
@@ -201,6 +203,8 @@ private fun readRepository(f: Fields): GitRepository {
         f.boolean("truncated"),
         f.count("unlisted"),
         f.optional("noRemote") { _, _ -> f.boolean("noRemote") },
+        f.optional("pushAhead") { _, _ -> f.count("pushAhead") },
+        f.optional("pushBehind") { _, _ -> f.count("pushBehind") },
     )
 }
 

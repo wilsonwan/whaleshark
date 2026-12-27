@@ -1,5 +1,6 @@
 import { handledShortcut } from "../test/keys";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { openSettings } from "../shell";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import type { Entity, FavoriteModel } from "@whaleshark/protocol";
@@ -265,6 +266,48 @@ async function openModels(user: ReturnType<typeof claudeApp>["user"]) {
   await screen.findByRole("searchbox");
 }
 
+test.each(["ArrowDown", "Enter"])("model search leaves %s to the input method", async (key) => {
+  const { user, setModel } = claudeApp([opus, sonnet], { model: "opus", thinkingLevel: null });
+  act(() => showView({ kind: "session", id: "a" }));
+  await openModels(user);
+  const search = screen.getByRole("searchbox");
+  await user.type(search, "son");
+  for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+    fireEvent.keyDown(search, { key, ...init });
+    expect(setModel).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(search);
+    expect(modelRows()).toEqual(["Sonnet"]);
+  }
+});
+
+test("Written by arrows visit each model and return through the default to search", async () => {
+  const titleWriter = { agent: claude.id, model: null, thinkingLevel: null };
+  const source = createMockSource(
+    { projects: [], sessions: [], settings: { ...sampleSettings, titleWriter } },
+    {
+      agents: [{ ...claude, canWriteTitles: true }],
+      models: { claudecode: from("Sample", "One", "Two", "Three") },
+    },
+  );
+  const { user } = renderApp({ source });
+  act(() => openSettings("sessions"));
+  await user.click(await screen.findByRole("button", { name: "Written by, Claude Code" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Written by" }));
+  const search = await dialog.findByRole("searchbox");
+  await user.click(search);
+  const rows = ["Agent's own choice", "One", "Two", "Three"].map((name) =>
+    dialog.getByRole("button", { name }),
+  );
+  for (const row of rows) {
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(row);
+  }
+  for (const row of [rows[2], rows[1], rows[0], search]) {
+    await user.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(row);
+  }
+});
+
 test("keys move over headings and open rows, and Enter opens a section and picks a model", async () => {
   const app = claudeApp(many());
   await openModels(app.user);
@@ -282,6 +325,10 @@ test("keys move over headings and open rows, and Enter opens a section and picks
   expect(focused()).toBe("Third, 2 models");
   await user.keyboard("{Enter}{End}");
   expect(focused()).toContain("Mini 2");
+  await user.tab();
+  expect(focused()).toBe("Favorite Mini 2, Third");
+  await user.keyboard("{ArrowUp}");
+  expect(focused()).toContain("Mini 1");
   await user.keyboard("{Home}");
   expect(focused()).toBe("First, 4 models");
   await user.keyboard("{ArrowUp}");

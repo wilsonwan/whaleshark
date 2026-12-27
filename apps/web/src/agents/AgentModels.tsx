@@ -549,14 +549,14 @@ function ComputerModels({
               Move down
             </MenuItem>
             {menu.model.added && (
-              <>
-                <MenuItem onClick={() => setRenaming(menu.model.id)}>Rename</MenuItem>
-                <MenuItem
-                  onClick={() => void editThenList((current) => removed(current, menu.model.id))}
-                >
-                  Remove
-                </MenuItem>
-              </>
+              <MenuItem onClick={() => setRenaming(menu.model.id)}>Rename</MenuItem>
+            )}
+            {setup.added?.some((entry) => entry.id === menu.model.id) && (
+              <MenuItem
+                onClick={() => void editThenList((current) => removed(current, menu.model.id))}
+              >
+                Remove
+              </MenuItem>
             )}
           </>
         )}

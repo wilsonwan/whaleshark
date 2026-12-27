@@ -92,7 +92,7 @@ class ServerUpdate {
     const newer = [there, current].some((one) => version(one) && compare(one, carried) > 0);
     const older = !newer && (asks || (there !== undefined && compare(there, carried) < 0));
     const connected = state.state === "connected";
-    if (connected && !older) return;
+    if (connected && !older && update?.state !== "wait") return;
     if (this.#restarting) return { state: "updating", keepOpen: false, phase: "restarting" };
     if (update) {
       if (update.state === "wait")
@@ -269,10 +269,15 @@ class ServerUpdate {
     if (state.state === "connected") {
       this.#away = 0;
       if (there === undefined) return;
+      const waiting = update();
+      if (waiting?.state === "wait" && waiting.by === "itself")
+        this.#quiet = (await serverIdle(connection))
+          ? { connection: state.connection, id: waiting.id }
+          : undefined;
       if (compare(there, carried) >= 0) {
         this.#failure = undefined;
         this.#restarting = false;
-        return update() ? soonMs : undefined;
+        return waiting ? soonMs : undefined;
       }
       connection.directory.watch();
     }
@@ -291,14 +296,7 @@ class ServerUpdate {
     const givesWay =
       seen?.by === "itself" && seen.state === "wait" && compare(seen.version, carried) < 0;
     if (seen && !(mayBegin && givesWay)) {
-      if (seen.state !== "wait") {
-        if (seen.state !== "download") connection.expectStart();
-        return soonMs;
-      }
-      if (seen.by === "itself")
-        this.#quiet = (await serverIdle(connection))
-          ? { connection: state.connection, id: seen.id }
-          : undefined;
+      if (seen.state !== "wait" && seen.state !== "download") connection.expectStart();
       return soonMs;
     }
     if (!mayBegin) return;

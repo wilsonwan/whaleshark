@@ -8,6 +8,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { Button } from "./Button";
 import { cx } from "./classes";
 import { IconButton } from "./IconButton";
 import { OwnWindowBody } from "./own-window-body";
@@ -170,4 +171,34 @@ export function Dialog({
 
 export function DialogClose({ children }: { children: ReactElement }) {
   return <BaseDialog.Close render={children} />;
+}
+
+export function ConfirmRemoval({
+  trigger,
+  title,
+  action,
+  onConfirm,
+  children,
+}: {
+  trigger: ReactElement;
+  title: string;
+  action: string;
+  onConfirm: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <Dialog trigger={trigger} title={title}>
+      {children}
+      <div className="flex justify-end gap-2">
+        <DialogClose>
+          <Button>Cancel</Button>
+        </DialogClose>
+        <DialogClose>
+          <Button variant="danger" onClick={onConfirm}>
+            {action}
+          </Button>
+        </DialogClose>
+      </div>
+    </Dialog>
+  );
 }

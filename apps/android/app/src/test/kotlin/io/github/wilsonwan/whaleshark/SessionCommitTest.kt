@@ -164,6 +164,67 @@ class SessionCommitTest : ShellFixture() {
     }
 
     @Test
+    fun aNewerPushDestinationStopsThePullRequestOffer() = runTest {
+        val fake = openList()
+        fake.pull()
+        val files = fake.files
+        files.ahead = true
+        files.status =
+            files
+                .status(
+                    branch = "topic",
+                    upstream = files.upstream(ahead = 1, name = "origin/main"),
+                )
+                .with("pushAhead" to JsonPrimitive(0), "pushBehind" to JsonPrimitive(1))
+        openChanges()
+        tag("git-upstream").assertTextEquals("origin/main, 1 ahead")
+        assertFalse(exists("git-next"))
+    }
+
+    @Test
+    fun aNewerUpstreamOffersPullAndNoPublishWhenItIsThePushBranch() = runTest {
+        val fake = openList()
+        fake.pull()
+        val files = fake.files
+        files.ahead = true
+        files.status =
+            files
+                .status(branch = "topic", upstream = files.upstream(ahead = 0, behind = 1))
+                .with("pushBehind" to JsonPrimitive(1))
+        openChanges()
+        tag("git-next").assertTextEquals("Pull")
+        openMenu()
+        assertFalse(exists("git-publish"))
+    }
+
+    @Test
+    fun aDivergedPushDestinationStopsThePushOffer() = runTest {
+        val files = openList().files
+        files.status =
+            files
+                .status(
+                    branch = "topic",
+                    upstream = files.upstream(ahead = 2, name = "origin/main"),
+                )
+                .with("pushAhead" to JsonPrimitive(1), "pushBehind" to JsonPrimitive(1))
+        openChanges()
+        tag("git-upstream").assertTextEquals("origin/main, 2 ahead")
+        assertFalse(exists("git-next"))
+    }
+
+    @Test
+    fun pushingToAForkLeavesMainAheadOfItsUpstream() = runTest {
+        val files = openList().files
+        val status = files.status(upstream = files.upstream(ahead = 1, name = "origin/main"))
+        files.status = status
+        files.after["git.push"] = status.with("pushAhead" to JsonPrimitive(0))
+        openChanges()
+        press("git-next")
+        tag("git-upstream").assertTextEquals("origin/main, 1 ahead")
+        assertFalse(exists("git-next"))
+    }
+
+    @Test
     fun ordinaryPushChecksTheDisplayedBranch() = runTest {
         val fake =
             FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
@@ -641,7 +702,12 @@ class SessionCommitTest : ShellFixture() {
                 .status(branch = "topic", upstream = files.upstream(ahead = 1))
                 .with("head" to JsonPrimitive("b".repeat(40)))
         files.after["git.push"] =
-            files.status(branch = "topic", upstream = files.upstream(ahead = 0))
+            files
+                .status(
+                    branch = "topic",
+                    upstream = files.upstream(ahead = 1, name = "origin/main"),
+                )
+                .with("pushAhead" to JsonPrimitive(0))
         files.ahead = true
         openChanges()
         assertFalse(exists("choose-all"))
@@ -665,7 +731,7 @@ class SessionCommitTest : ShellFixture() {
         assertEquals(JsonPrimitive("/work/app"), expected["root"])
         assertEquals(JsonPrimitive("topic"), expected["branch"])
         assertEquals(JsonPrimitive("b".repeat(40)), expected["head"])
-        tag("git-upstream").assertTextEquals("origin/topic, up to date")
+        tag("git-upstream").assertTextEquals("origin/main, 1 ahead")
         tag("git-next").assertTextEquals("Open a PR")
     }
 
@@ -1235,6 +1301,22 @@ class SessionCommitTest : ShellFixture() {
             "s1",
             sent.getValue("target").jsonObject.getValue("session").jsonPrimitive.content,
         )
+    }
+
+    @Test
+    fun aMainBranchThatIsBehindCanStillStartABranch() = runTest {
+        val fake = openList()
+        fake.pull()
+        val files = fake.files
+        files.status =
+            files
+                .status(files.changed("a.kt"), upstream = files.upstream(0, 1, "origin/main"))
+                .with("pushBehind" to JsonPrimitive(1))
+        openChanges()
+        tag("git-next").assertTextEquals("Commit")
+        press("git-branch")
+        assertEquals(1, fake.params("git.startBranch").size)
+        assertTrue(fake.params("git.push").isEmpty())
     }
 
     @Test

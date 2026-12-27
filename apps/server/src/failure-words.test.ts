@@ -51,3 +51,16 @@ test.each([
 ])("%s gives no reason", (words) => {
   expect(why(words)).toBeUndefined();
 });
+
+test("explains conversation locks and leaves unrelated locks alone", () => {
+  for (const error of [
+    "Thread already has an active writer",
+    "Session ID tide is already in use",
+    "Conversation is locked by another process",
+  ]) {
+    expect(why(error)).toBe(
+      "Another program has this conversation open. Close it there and try again.",
+    );
+  }
+  expect(why("Database is locked by another process")).toBeUndefined();
+});

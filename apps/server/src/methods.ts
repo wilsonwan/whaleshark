@@ -406,15 +406,21 @@ function serverHandlers(
   parts.machine.start(archivedSessionCount(parts.db), readServerId(parts.db));
   const adapters = [...options.adapters];
   options = { ...options, adapters };
-  const custom = new CustomAcp(parts.dataDir, adapters, parts.log, (agent, modelsChanged) => {
-    checks.forget(agent);
-    if (modelsChanged)
-      sessions.reopenAgents(
-        (record, opened) => record.agent === agent && opened?.canResume === true,
-        "its available models changed",
-      );
-    setups.modelsChanged(agent);
-  });
+  const custom = new CustomAcp(
+    parts.db,
+    parts.dataDir,
+    adapters,
+    parts.log,
+    (agent, modelsChanged) => {
+      checks.forget(agent);
+      if (modelsChanged)
+        sessions.reopenAgents(
+          (record, opened) => record.agent === agent && opened?.canResume === true,
+          "its available models changed",
+        );
+      setups.modelsChanged(agent);
+    },
+  );
   parts.onStop(async () => custom.close());
   checkAdapterModes(options.adapters);
   const modes = new AgentModes(options.adapters, parts.log);
@@ -492,9 +498,12 @@ function serverHandlers(
   function reopenProjectSessions(
     project: string,
     reason = "the environment variables of its project changed",
+    folderOnly = false,
   ) {
-    sessions.reopenAgents((record) => record.project === project, reason);
-    sideChats?.reopen((record) => record.project === project);
+    const matches = (record: { project: string; id: string }) =>
+      record.project === project && (!folderOnly || sessions.usesProjectFolder(record.id));
+    sessions.reopenAgents(matches, reason);
+    sideChats?.reopen(matches);
   }
   const projectIcons = new ProjectIcons({
     projects,
@@ -641,6 +650,7 @@ function serverHandlers(
   const cli = cliConversations(
     parts.db,
     options.adapters,
+    models,
     stores,
     (folder) => folders.checkProjectFolder(folder),
     async (adapter, choice) => {
@@ -735,6 +745,7 @@ function serverHandlers(
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
   const sessions: Sessions = new Sessions({
+    removedAgent: (id) => custom.removedName(id),
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
@@ -815,6 +826,7 @@ function serverHandlers(
     quickReplies: () => sideChats?.quick,
     quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
+    closeSideChats: (id) => sideChats?.closeSession(id),
     closeTerminals: async (id, removal) => {
       await Promise.all([
         closeSessionTerminals(terminals, id, parts.log, removal),
@@ -1696,8 +1708,9 @@ function serverHandlers(
           db: parts.db,
           runGit,
           clock: sessionClock,
-          refresh: async (id) => {
-            reopenProjectSessions(id, "the folder of its project changed");
+          checkSessions: (id) => sessions.checkRelocation(id),
+          refresh: async (id, trustChanged) => {
+            reopenProjectSessions(id, "the folder of its project changed", !trustChanged);
             await sessions.checkWorktrees(id);
             await shared.relocated(id);
           },
@@ -1811,7 +1824,13 @@ function serverHandlers(
       });
     },
     "agents.list": async () => ({
-      agents: (await checks.list()).map((agent) => custom.describe(agent)),
+      agents: (await checks.list()).map((agent) =>
+        custom.describe(
+          agent,
+          settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
+        ),
+      ),
+      removed: custom.removed(),
     }),
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),
@@ -1825,7 +1844,12 @@ function serverHandlers(
         refuseTurnedOff(agent);
         const project = projects.at(path) ?? (await shared.joined(projects.add(path)));
         return (
-          current() ?? sessions.start({ agent, project: project.id }, undefined, row).session.id
+          current() ??
+          sessions.start(
+            { agent, project: project.id, model: row.model, thinkingLevel: row.thinkingLevel },
+            undefined,
+            row,
+          ).session.id
         );
       }),
     "sessions.start": start,

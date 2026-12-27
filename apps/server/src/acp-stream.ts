@@ -151,7 +151,7 @@ export class AcpLink {
   get full() {
     return this.#queued + this.#sent.size >= maxOwnRequests;
   }
-  #replaying = false;
+  #replaying?: (params: unknown) => void;
   #replayed = 0;
   #closed = false;
   #ended = false;
@@ -337,13 +337,13 @@ export class AcpLink {
   }
 
   /** Until `finishReplay`, `session/update` notifications are counted, not mapped or raw-logged. */
-  startReplay(): void {
-    this.#replaying = true;
+  startReplay(onConfig: (params: unknown) => void = () => {}): void {
+    this.#replaying = onConfig;
     this.#replayed = 0;
   }
 
   finishReplay(): number {
-    this.#replaying = false;
+    this.#replaying = undefined;
     this.#output?.finish(() => {});
     this.writeRaw(`(${this.#replayed} updates of a replayed conversation were left out)`);
     return this.#replayed;
@@ -619,6 +619,12 @@ export class AcpLink {
   #update(line: string, params: unknown): void {
     if (this.#replaying) {
       this.#replayed++;
+      if (
+        isRecord(params) &&
+        isRecord(params.update) &&
+        params.update.sessionUpdate === "config_option_update"
+      )
+        this.#replaying(params);
       return;
     }
     if (

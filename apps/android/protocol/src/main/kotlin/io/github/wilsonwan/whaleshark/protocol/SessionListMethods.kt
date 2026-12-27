@@ -8,6 +8,7 @@ import kotlinx.serialization.json.put
 
 const val START_ANEW = "start-anew"
 const val CHECKED_SESSION_ACTIONS = "checked-session-actions"
+const val RESTORE_PIN = "restore-pin"
 const val MANUAL_WAKE = "manual-wake"
 const val UNTIL_WOKEN = 8_640_000_000_000_000L
 const val SUGGEST_NAME = "suggest-name"
@@ -77,12 +78,16 @@ fun renameSession(session: String, title: String, expected: String? = null) =
         },
     )
 
-fun pinSession(session: String, pinned: Boolean) =
+fun pinSession(session: String, pinned: Boolean, restore: Long? = null) =
     SessionCall(
         SessionMethods.pin,
         buildJsonObject {
             put("session", entityId(session))
             put("pinned", pinned)
+            if (restore != null) {
+                require(pinned && restore in 0..MAX_SAFE_INTEGER)
+                put("restore", restore)
+            }
         },
     )
 

@@ -942,15 +942,25 @@ class FakeMachine(
         features = features + CONVERSATION_SEARCH
     }
 
-    private fun places(words: String): JsonObject {
-        val found = history.mapNotNull { (session, items) ->
-            items.values
-                .filter {
-                    it["text"]?.jsonPrimitive?.content?.contains(words, ignoreCase = true) == true
+    private fun places(params: JsonObject): JsonObject {
+        val words = params.string("query")
+        val project = params["project"]?.jsonPrimitive?.content
+        val found =
+            history
+                .mapNotNull { (session, items) ->
+                    if (project != null && data(session).string("project") != project)
+                        return@mapNotNull null
+                    items.values
+                        .filter {
+                            it["text"]
+                                ?.jsonPrimitive
+                                ?.content
+                                ?.contains(words, ignoreCase = true) == true
+                        }
+                        .maxByOrNull { it.number("seq") }
+                        ?.let { session to it }
                 }
-                .maxByOrNull { it.number("seq") }
-                ?.let { session to it }
-        }
+                .take(ProtocolLimits.MAX_FOUND_SESSIONS)
         return buildJsonObject {
             put("epoch", epoch)
             putJsonArray("places") {
@@ -1101,7 +1111,7 @@ class FakeMachine(
                     }
                 )
             "sessions.archived" -> return ok(archived(params))
-            "sessions.search" -> return ok(places(params.string("query")))
+            "sessions.search" -> return ok(places(params))
             "sessions.unsent" -> return ok()
             "sessions.get" -> {
                 val ids = params.getValue("sessions").jsonArray
@@ -1636,7 +1646,8 @@ class FakeMachine(
                     update(id) {
                         put(
                             "pinnedAt",
-                            if (params.getValue("pinned").jsonPrimitive.boolean) directorySeq + 1
+                            if (params.getValue("pinned").jsonPrimitive.boolean)
+                                params["restore"]?.jsonPrimitive?.long ?: (directorySeq + 1)
                             else null,
                         )
                     }

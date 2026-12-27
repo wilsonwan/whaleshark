@@ -1,5 +1,14 @@
+import { useBrowserMark } from "../browser";
 import { writeSavedSetting } from "../saved-settings";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { expect, test, vi, beforeEach, describe } from "vite-plus/test";
 import { showToolsTab } from "../shell";
 import { toolItem } from "../test/timeline";
@@ -287,7 +296,9 @@ test("Return keeps a draft on two lines when a remote connection drops and comes
 test.each([false, true])(
   "Enter follows the shared choice on the remote session (offline: %s)",
   async (offline) => {
-    const { user, a, b, machines, local, remote } = await desktopApp([savedSettingsFeature]);
+    const { user, a, b, machines, local, remote, workspace } = await desktopApp([
+      savedSettingsFeature,
+    ]);
     act(() => b.changed(1, "e", 1, 2, [sessionEntity(raw, 2, { state: "working" })]));
     await user.click(row(key)!);
     await act(async () => {
@@ -314,6 +325,7 @@ test.each([false, true])(
         machines.set([local, { ...remote, state: lost }]);
       });
       await screen.findByText("Waiting for connection");
+      await machinesConnected(workspace.source, 1);
     }
     fireEvent.keyDown(field, { key: "Enter" });
     if (offline) {
@@ -358,6 +370,7 @@ test("an offline message lost before the timeline catches up stays uncertain", a
     machines.set([local, { ...remote, state: lost }]);
   });
   await screen.findByText("Waiting for connection");
+  await machinesConnected(workspace.source, 1);
   const field = screen.getByPlaceholderText(/^Message /);
   fireEvent.change(field, { target: { value: "Continue" } });
   fireEvent.keyDown(field, { key: "Enter" });
@@ -487,6 +500,36 @@ test("a commit message survives disconnect and reconnect until the computer is r
   act(() => machines.set([local, { ...remote, active: false }]));
   act(() => machines.set([local]));
   expect(getCommitDraft(key)).toBe("");
+});
+
+test("reconnecting checks a missing browser mark before discarding it", async () => {
+  const { machines, local, remote, b, workspace } = await desktopApp();
+  const { result: saved } = renderHook(() => useBrowserMark(key));
+  const place = { x: 0.5, y: 0.5 };
+  act(() =>
+    saved.current.save({
+      frame: "data:image/jpeg;base64,AAAA",
+      address: "http://localhost:5173/",
+      size: null,
+      place,
+      element: { ...place, width: 0.1, height: 0.1, role: "button", text: "Buy", selector: "#buy" },
+      comment: "Move up",
+      adding: false,
+    }),
+  );
+  act(() => machines.set([local, { ...remote, active: false }]));
+  act(() => machines.set([local, remote]));
+  await waitFor(() => expect(b.waiting()).toContain("directory.subscribe"));
+  await act(async () =>
+    b.subscribed(1, { epoch: "e", seq: 2, reset: true, entities: [machineEntity("forge", 2)] }),
+  );
+  await machinesConnected(workspace.source, 2);
+  expect(saved.current.mark?.comment).toBe("Move up");
+  expect(b.waiting()).toContain("sessions.get");
+  await act(async () =>
+    b.replyTo("sessions.get", result({ epoch: "e", sessions: [], missing: [raw] })),
+  );
+  await waitFor(() => expect(saved.current.mark).toBeUndefined());
 });
 
 test("an archived session keeps its commit through reconnect and unarchive until deletion", async () => {

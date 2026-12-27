@@ -1,8 +1,16 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.AppInfo
+import io.github.wilsonwan.whaleshark.protocol.ClientConnection
+import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.PortClosedException
 import io.github.wilsonwan.whaleshark.protocol.PortRefusedException
 import io.github.wilsonwan.whaleshark.protocol.PortStream
+import io.github.wilsonwan.whaleshark.protocol.PortStreams
+import io.github.wilsonwan.whaleshark.protocol.encodeFrame
+import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -18,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -34,11 +43,18 @@ class PageProxyTest {
     private val heard = ConcurrentLinkedQueue<String>()
     private val opened = AtomicInteger()
     private var failure: Exception? = null
+    private var forwarded: PortStream? = null
+    private val interruptions = AtomicInteger()
     private val proxy =
-        PageProxy(PageOrigin("localhost", 5173), scope) {
+        PageProxy(
+            PageOrigin("localhost", 5173),
+            scope,
+            documentInterrupted = { interruptions.incrementAndGet() },
+        ) {
             opened.incrementAndGet()
             failure?.let { throw it }
-            SocketStream(SocketChannel.open(InetSocketAddress(loopback, service.localPort)))
+            forwarded
+                ?: SocketStream(SocketChannel.open(InetSocketAddress(loopback, service.localPort)))
         }
 
     @After
@@ -219,6 +235,73 @@ class PageProxyTest {
         assertTrue(ended)
     }
 
+    private fun openStream(): Pair<ClientConnection, PortStream> {
+        lateinit var connection: ClientConnection
+        val streams =
+            PortStreams({
+                connection.receive(
+                    encodeFrame(3, """{"type":"result","stream":1,"code":"ok"}""".toByteArray())
+                )
+            }) {}
+        val features = listOf(PORT_STREAMS)
+        connection = ClientConnection({}, "1", features, streams)
+        connection.open()
+        connection.receive(PREAMBLE + encodeMessage(Hello(1, features, AppInfo("server", "1"))))
+        return connection to runBlocking { streams.open("s", 5173) }
+    }
+
+    @Test
+    fun losingTheConnectionBeforeWritingTheRequestLeavesThePageWaitingForIt() {
+        val (connection, stream) = openStream()
+        forwarded = stream
+        connection.close()
+        assertTrue(ask("GET http://localhost:5173/ HTTP/1.1", key).startsWith("HTTP/1.1 502 "))
+        assertEquals(PageProblem.AWAY, proxy.problem.value)
+    }
+
+    private fun interruptResponse(response: String, destination: String = "document"): String {
+        val (connection, stream) = openStream()
+        forwarded =
+            object : PortStream by stream {
+                var first = true
+
+                override suspend fun read(): ByteArray? {
+                    if (first) {
+                        first = false
+                        return response.toByteArray()
+                    }
+                    connection.close()
+                    return stream.read()
+                }
+            }
+        return ask("GET http://localhost:5173/ HTTP/1.1", key, "Sec-Fetch-Dest: $destination")
+    }
+
+    @Test
+    fun anInterruptedDocumentDelimitedByCloseReportsTheLossDirectly() {
+        val response = "HTTP/1.1 200 OK\r\n\r\nfirst"
+        interruptResponse(response, "script")
+        assertEquals(0, interruptions.get())
+        val reply = interruptResponse(response)
+        assertTrue(reply.endsWith("\r\n\r\nfirst"))
+        assertEquals(1, interruptions.get())
+    }
+
+    @Test
+    fun losingTheConnectionDuringTheResponseHeadLeavesThePageWaitingForIt() {
+        val reply = interruptResponse("HTTP/1.1 200 OK\r\n")
+        assertTrue(reply.startsWith("HTTP/1.1 502 "))
+        assertEquals(PageProblem.AWAY, proxy.problem.value)
+    }
+
+    @Test
+    fun losingTheConnectionDuringTheResponseBodyLeavesThePageWaitingForIt() {
+        val reply = interruptResponse("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nfirst")
+        assertTrue(reply.startsWith("HTTP/1.1 200 OK\r\n"))
+        assertTrue(reply.endsWith("\r\n\r\nfirst"))
+        assertEquals(PageProblem.AWAY, proxy.problem.value)
+    }
+
     @Test
     fun itTellsWhyNothingCame() {
         fun problem(cause: Exception): PageProblem? {
@@ -234,7 +317,8 @@ class PageProxyTest {
         )
         assertEquals(PageProblem.ARCHIVED, problem(PortRefusedException("session_archived")))
         assertEquals(PageProblem.BUSY, problem(PortRefusedException("limit_reached")))
-        assertEquals(PageProblem.AWAY, problem(PortClosedException()))
+        assertEquals(PageProblem.NOT_A_PAGE, problem(PortClosedException()))
+        assertEquals(PageProblem.AWAY, problem(PortClosedException(connectionEnded = true)))
         assertEquals(PageProblem.AWAY, problem(NotConnectedException()))
         failure = null
         answer("SSH-2.0-demo\r\n\r\n")

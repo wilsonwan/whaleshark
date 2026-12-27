@@ -1088,11 +1088,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
           errorCode.sessionArchived,
         );
 
-  function pin(id: string, pinned: boolean) {
+  function pin(id: string, pinned: boolean, restore?: number) {
     return gated(pinned ? "pin" : "unpin", id, (entry) => {
       if (!pinned) return change(entry, { pinnedAt: null });
       return (
-        refuseArchived(entry, "pinned") ?? change(entry, { pinnedAt: entry.pinnedAt ?? Date.now() })
+        refuseArchived(entry, "pinned") ??
+        change(entry, { pinnedAt: entry.pinnedAt ?? restore ?? Date.now() })
       );
     });
   }
@@ -1426,17 +1427,20 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       })),
       added,
     );
+    const kept = new Set(merged.map((model) => model.id));
     return [
-      ...listed,
-      ...merged.slice(listed.length).map((model) => ({
-        id: model.id,
-        name: model.name,
-        description: null,
-        ...(model.provider !== undefined && { provider: model.provider }),
-        isDefault: false,
-        added: true,
-        levels: [],
-      })),
+      ...listed.filter((model) => kept.has(model.id)),
+      ...merged
+        .filter((model) => model.added)
+        .map((model) => ({
+          id: model.id,
+          name: model.name,
+          description: null,
+          ...(model.provider !== undefined && { provider: model.provider }),
+          isDefault: false,
+          added: true,
+          levels: [],
+        })),
     ];
   }
 
@@ -2041,7 +2045,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       gated(kept ? "keep in the list" : "take out of the list", id, (entry) =>
         change(entry, { kept: kept || undefined }),
       ),
-    pin: (id) => pin(id, true),
+    pin: (id, restore) => pin(id, true, restore),
     unpin: (id) => pin(id, false),
     canWriteTitles: (id) =>
       agents.some((agent) => agent.id === id && agent.state === "ready" && agent.canWriteTitles),

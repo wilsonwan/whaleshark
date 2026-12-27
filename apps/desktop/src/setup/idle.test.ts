@@ -517,6 +517,49 @@ test.each(["idle", "busy", "lost"] as const)(
     spawned[0]!.child.end(0);
   },
 );
+test("a waiting update blocks rollback", async () => {
+  const { setup, finish, facts, spawned } = await remoteSetup();
+  const probe = setup.invoke("probe", entry.id);
+  await advance();
+  await finish(facts.replace("update=none", "update=0123456789ab itself wait 2.0.0"));
+  expect((await probe).ok).toBe(true);
+  const preview = setup.invoke("rollbackPreview", entry.id);
+  await advance();
+  expect(spawned.at(-1)!.child.written[0]!.toString()).not.toContain("rollback --dry-run");
+  expect((await preview).message).toContain("Cancel");
+  spawned[0]!.child.end(0);
+});
+
+test("a clone holds the rollback plan until the next confirmation", async () => {
+  const { setup, spawned, reply, finish, facts } = await remoteSetup();
+  const plan = { from: "1.0.0", to: "0.9.0", restoresBackupFrom: null };
+  const preview = setup.invoke("rollbackPreview", entry.id);
+  await advance();
+  await finish(JSON.stringify(plan));
+  expect((await preview).ok).toBe(true);
+  async function confirm() {
+    const result = setup.invoke("rollback", entry.id);
+    await advance();
+    await finish(JSON.stringify(plan));
+    await reply();
+    return { result };
+  }
+  f.activity.busy = true;
+  const first = await confirm();
+  expect(spawned.at(-1)!.child.written[0]!.toString()).not.toContain("rollback --json");
+  expect(await first.result).toMatchObject({
+    preview: plan,
+    message: expect.stringContaining("Other work"),
+  });
+  f.activity.busy = false;
+  const next = await confirm();
+  expect(spawned.at(-1)!.child.written[0]!.toString()).toContain("rollback --json");
+  await finish(JSON.stringify({ ...plan, restoredBackup: null, keptDatabase: null }));
+  await finish(facts);
+  expect((await next.result).ok).toBe(true);
+  spawned[0]!.child.end(0);
+});
+
 test("a rollback rechecks the target, reports an interrupted change and probes without replay", async () => {
   const { setup, spawned, remote, reply, finish, facts } = await remoteSetup();
   const preview = setup.invoke("rollbackPreview", entry.id);

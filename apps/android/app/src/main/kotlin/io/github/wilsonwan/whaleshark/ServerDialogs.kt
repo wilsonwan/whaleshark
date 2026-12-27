@@ -21,6 +21,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.setup.*
+import io.github.wilsonwan.whaleshark.setup.Action as Operation
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -88,7 +89,7 @@ internal class ServerDialogs {
             if (shell.machines.value.orEmpty().none { it.server === panel }) return
             if (open !== dialog || view.busy || shown == null || !shown.sameOffer(view)) return
             if (panel.sendIfCurrent(command, view))
-                move(ServerPage.PROGRESS.takeUnless { command == ServerCommand.INSTALL })
+                move(ServerPage.PROGRESS.takeUnless { command == ServerCommand.INSTALL }, view)
         }
         val reviewed = view.progress.result as? Outcome.Reviewed
         if (
@@ -99,6 +100,16 @@ internal class ServerDialogs {
                 reviewed.plan !== shown?.offer?.plan &&
                 view.attempt === shown?.attempt &&
                 view.offer.canRollback
+        ) {
+            SideEffect { move(ServerPage.ROLLBACK, view) }
+        }
+        if (
+            dialog.page == ServerPage.PROGRESS &&
+                view.progress.action == Operation.ROLLBACK &&
+                view.failure != null &&
+                shown?.offer?.plan != null &&
+                shown.sameOffer(view) &&
+                shown.progress !== view.progress
         ) {
             SideEffect { move(ServerPage.ROLLBACK, view) }
         }
@@ -131,10 +142,12 @@ internal class ServerDialogs {
                                 ReplaceConfirmation(machine, view, ::back) {
                                     start(ServerCommand.INSTALL)
                                 }
-                            ServerPage.ROLLBACK ->
+                            ServerPage.ROLLBACK -> {
+                                view.failure?.let { Text(it.message) }
                                 RollbackConfirmation(name, checkNotNull(view.offer), ::back) {
                                     start(ServerCommand.ROLLBACK)
                                 }
+                            }
                             ServerPage.LEAVE -> {
                                 Text("Leave? The setup goes on while Whaleshark stays open.")
                                 CancelFirst(::back)

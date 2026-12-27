@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.ACP_UPDATE_TARGET
 import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
@@ -85,6 +86,7 @@ import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
+import io.github.wilsonwan.whaleshark.protocol.PROJECT_CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_RELOCATION
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_REMOVAL_COUNT
@@ -106,6 +108,7 @@ import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.READ_ALOUD
 import io.github.wilsonwan.whaleshark.protocol.REPLACE_SIDE_CHAT
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
+import io.github.wilsonwan.whaleshark.protocol.RESTORE_PIN
 import io.github.wilsonwan.whaleshark.protocol.SAY_INSTEAD
 import io.github.wilsonwan.whaleshark.protocol.SCHEDULES
 import io.github.wilsonwan.whaleshark.protocol.SESSIONS_GO_ON
@@ -218,6 +221,8 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         COMPUTER_USE,
         AGENT_UPDATES,
         CUSTOM_ACP,
+        "acp-details",
+        ACP_UPDATE_TARGET,
         ARCHIVE_AFTER_MERGE,
         RESET_ID,
         CLI_CONVERSATIONS,
@@ -227,6 +232,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         Webhooks.FEATURE,
         CHANGE_NOTICES,
         CONVERSATION_SEARCH,
+        PROJECT_CONVERSATION_SEARCH,
         SESSION_SEARCH,
         SPEECH_RECOMMENDATION,
         ANSWER_ATTACHMENTS,
@@ -246,6 +252,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         QUOTE_PLACES,
         KEEP_RUNS,
         CHECKED_SESSION_ACTIONS,
+        RESTORE_PIN,
         MANUAL_WAKE,
         SUGGEST_NAME,
         DELETE_SESSION,

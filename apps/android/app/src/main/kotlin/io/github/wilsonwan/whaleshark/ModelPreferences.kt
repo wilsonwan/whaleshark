@@ -58,28 +58,37 @@ internal fun orderedModels(models: List<AgentModel>, order: List<String>): List<
  * it, and those removed since are left out. An added model takes the provider of the listed models
  * whose ids share its prefix before a slash, when they agree on one.
  */
-internal fun withAdded(models: List<AgentModel>, preference: AgentPreference?): List<AgentModel> {
+internal fun withAdded(
+    models: List<AgentModel>,
+    preference: AgentPreference?,
+    picker: Boolean = false,
+): List<AgentModel> {
     if (preference == null) return models
     val added = preference.added.associateBy { it.id }
-    val kept = models.mapNotNull { model ->
-        if (!model.added) model else added[model.id]?.let { model.copy(name = it.name ?: it.id) }
-    }
+    val kept =
+        models.mapNotNullTo(mutableListOf()) { model ->
+            if (!model.added) model
+            else added[model.id]?.let { model.copy(name = it.name ?: it.id) }
+        }
+    if (picker && models.size == ProtocolLimits.MAX_MODELS) return kept
     val listed = kept.map { it.id }.toSet()
+    val missing = preference.added.filter { it.id !in listed }
+    while (kept.size + missing.size > ProtocolLimits.MAX_MODELS) {
+        kept.removeAt(kept.indexOfLast { !it.default && it.id !in added })
+    }
     return kept +
-        preference.added
-            .filter { it.id !in listed }
-            .map {
-                AgentModel(
-                    it.id,
-                    it.name ?: it.id,
-                    null,
-                    false,
-                    emptyList(),
-                    null,
-                    sharedProvider(models, it.id),
-                    added = true,
-                )
-            }
+        missing.map {
+            AgentModel(
+                it.id,
+                it.name ?: it.id,
+                null,
+                false,
+                emptyList(),
+                null,
+                sharedProvider(models, it.id),
+                added = true,
+            )
+        }
 }
 
 private fun sharedProvider(models: List<AgentModel>, id: String): String? {
@@ -100,7 +109,8 @@ internal fun pickerModels(
     keep: String?,
 ): List<AgentModel> {
     if (preference == null) return models
-    return orderedModels(withAdded(models, preference), preference.order).filter {
+    val available = withAdded(models, preference, picker = true)
+    return orderedModels(available, preference.order).filter {
         it.id == keep || preference.shows(it.id)
     }
 }
@@ -173,6 +183,7 @@ internal fun AgentPreference.adding(listed: List<AgentModel>, id: String, name: 
             Adding.Added(
                 copy(
                     added = added + AddedModel(trimmed, named.ifEmpty { null }),
+                    hidden = hidden - trimmed,
                     only = only?.plus(trimmed),
                 )
             )

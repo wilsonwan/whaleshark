@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONException
@@ -41,8 +42,8 @@ internal fun WidgetChoice.shown(sessions: List<WidgetSession>, now: Long): Sessi
                     WidgetRows.PINNED ->
                         newest.filter { it.pinnedAt != null }.sortedByDescending { it.pinnedAt }
                     WidgetRows.RUNNING ->
-                        newest.filter { !it.needsYou && !it.finished }.sortedBy { it.away }
-                    WidgetRows.FINISHED -> newest.filter { it.finished && it.at > now - RECENT }
+                        newest.filter { it.state == SessionState.WORKING }.sortedBy { it.away }
+                    WidgetRows.FINISHED -> newest.filter { it.state.recentlyFinished(it.at, now) }
                 }
             }
     return SessionsShown(asking, chosen.distinctBy { it.target }.take(MOST_WIDGET_ROWS))

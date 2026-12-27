@@ -25,6 +25,7 @@ import { jsonBytes } from "./item-size.ts";
 import { maxOpenRequests } from "./requests.ts";
 
 const cancelled = { outcome: { outcome: "cancelled" } } as const;
+const decline = { action: "decline" } as const;
 const cancel = { action: "cancel" } as const;
 const selected = (optionId: string) => ({ outcome: { outcome: "selected", optionId } }) as const;
 const ordinaryKinds = new Set(["execute", "edit", "read", "delete", "move", "search", "fetch"]);
@@ -237,18 +238,24 @@ export class AcpRequests {
       params,
     );
     if (opening && (!trust || (call.kind !== null && call.kind !== "other"))) return cancelled;
+    const eligible = usable(options).filter((option) => !this.#sink.onceOnly || !option.always);
+    const deny = eligible.find((option) => option.kind === "reject_once");
+    const refuse = () => {
+      if (!deny) return cancelled;
+      if (!child && !trust) this.#mapping.deny(tool);
+      return selected(deny.optionId);
+    };
     if (
       markedSecret(params) ||
       markedSecret(meta) ||
       markedSecret(toolCall) ||
       (!ordinary && [call.name, call.title, call.input.json].some(sensitive))
     )
-      return cancelled;
+      return refuse();
     if (!subject) {
       this.#unshown();
-      return cancelled;
+      return refuse();
     }
-    const eligible = usable(options).filter((option) => !this.#sink.onceOnly || !option.always);
     if (
       !advance &&
       !child &&
@@ -268,13 +275,8 @@ export class AcpRequests {
       if (allow) return selected(allow.optionId);
       this.#sink.log("asked for a permission with no allow-once option");
       this.#mapping.notice(acpTexts.permissionNotGranted(this.#sink.name));
-      const deny = eligible.find((option) => option.kind === "reject_once");
-      if (!deny) return cancelled;
-      if (!child) {
-        this.#mapping.notePermission(tool, toolCall);
-        this.#mapping.deny(tool);
-      }
-      return selected(deny.optionId);
+      if (!child && deny) this.#mapping.notePermission(tool, toolCall);
+      return refuse();
     }
     const choices = choicesOf(eligible, this.#clean);
     const title = this.#clean.cut(
@@ -290,13 +292,13 @@ export class AcpRequests {
     });
     if (!parsed.success || !choices) {
       this.#unshown();
-      return cancelled;
+      return refuse();
     }
     const childSession = child ? readId(params.sessionId) : undefined;
     const version = this.#mapping.notePermission(tool, toolCall, childSession, trust);
     if (version === undefined) {
       this.#unshown();
-      return cancelled;
+      return refuse();
     }
     return new Promise<RequestPermissionResponse>((resolve) => {
       this.#hold(
@@ -314,6 +316,7 @@ export class AcpRequests {
           resolve,
         },
         parsed.data,
+        () => resolve(refuse()),
       );
     });
   }
@@ -322,13 +325,14 @@ export class AcpRequests {
     const form = formOf(params, this.#clean);
     if (!form) {
       this.#unshown();
-      return cancel;
+      return decline;
     }
     return new Promise<CreateElicitationResponse>((resolve) => {
       this.#hold(
         id,
         { key: this.#key(), kind: "question", fields: form.fields, resolve },
         form.details,
+        () => resolve(decline),
       );
     });
   }
@@ -337,7 +341,7 @@ export class AcpRequests {
     return `acp/request/${++this.#next}`;
   }
 
-  #hold(id: RpcId, pending: Pending, details: RequestDetails) {
+  #hold(id: RpcId, pending: Pending, details: RequestDetails, refuse: () => void) {
     if (this.#pending.size >= maxOpenRequests || jsonBytes({ id, pending }) > maxItemBytes) {
       this.#cancel(pending);
       this.#sink.overflow();
@@ -355,7 +359,7 @@ export class AcpRequests {
         content.details.subject.kind === "edit" &&
         content.details.subject.changesOmitted)
     ) {
-      this.#cancel(pending);
+      refuse();
       this.#unshown();
       return;
     }

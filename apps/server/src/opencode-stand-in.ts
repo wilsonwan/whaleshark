@@ -154,6 +154,7 @@ async function serve() {
       capabilities: { input: ["text"] },
     },
   ];
+  if (existsSync(join(process.cwd(), "opencode.json"))) models.push({ ...models[0]!, id: "local" });
   const account = { ...models[0]!, id: "own", name: "Own", providerID: "account" };
   let listed = scenario === "models-steps" || scenario === "models-late" ? [] : models;
   let loading = false;
@@ -279,6 +280,7 @@ async function serve() {
       answer: unknown;
       name: string;
       model: NonNullable<Session["model"]>;
+      directory: string;
       delivery: string;
       resume: boolean;
       files?: { uri: string; name: string }[];
@@ -340,7 +342,19 @@ async function serve() {
         },
       });
     }
+    if (req.method === "POST" && route === "/fork") {
+      const source = JSON.parse(readFileSync(join(store, id), "utf8")) as Session;
+      session = { ...source, id: `ses_${randomUUID()}` };
+      writeFileSync(join(store, session.id), JSON.stringify(session));
+      return json({ data: session });
+    }
     if (!session || session.id !== id) return json({}, 404);
+    if (req.method === "POST" && route === "/move" && body.directory === process.cwd()) {
+      session.location.directory = body.directory;
+      writeFileSync(join(store, id), JSON.stringify(session));
+      res.writeHead(204).end();
+      return;
+    }
     if (req.method === "PATCH" && route === "") {
       if (scripts?.script === "refuse-mode") return json({}, 400);
       if (scripts?.script === "fail-mode") return json({}, 503);

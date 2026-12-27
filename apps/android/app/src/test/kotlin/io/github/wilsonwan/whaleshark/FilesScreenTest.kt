@@ -510,6 +510,19 @@ class FilesScreenTest : ShellFixture() {
     }
 
     @Test
+    fun incompleteNameSearchCannotRuleOutMatches() = runTest {
+        val fake = openList()
+        fake.foundFiles = fileReply(complete = false)
+        fake.files.search = { emptyFileSearch() }
+        enter()
+        tag("file-query").performTextReplacement("settings.json")
+        tag("file-query").performImeAction()
+        settle()
+        compose.onNodeWithText("Not every file was searched.").assertExists()
+        compose.onNodeWithText("No results").assertDoesNotExist()
+    }
+
+    @Test
     fun failedNameSearchCanBeRetriedWithoutSearchingTextAgain() = runTest {
         val fake = openList()
         enter()

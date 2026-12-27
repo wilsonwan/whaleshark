@@ -23,6 +23,7 @@ import {
   maxFileBytes,
   maxImageBytes,
   maxMessageAttachmentBytes,
+  maxMessageAttachments,
   maxServerUploads,
   maxStoredAttachmentBytes,
   uploadTimeLimitMs,
@@ -102,6 +103,7 @@ export interface AttachmentsOptions {
 }
 
 export interface SessionAttachments {
+  importImages(data: readonly string[]): { index: number; attachment: Attachment }[];
   removeFiles(ids: readonly string[]): void;
   /**
    * Checks a message's attachments before anything changes, in this order: each names a stored
@@ -221,6 +223,46 @@ export class Attachments implements SessionAttachments {
         `The server already has ${serverUploads} uploads open, its most`,
       );
     }
+  }
+
+  importImages(data: readonly string[]): { index: number; attachment: Attachment }[] {
+    const result = [];
+    let total = 0;
+    for (const [index, encoded] of data.entries()) {
+      if (result.length === maxMessageAttachments) break;
+      const bytes = Buffer.from(encoded, "base64");
+      const size = bytes.length;
+      if (
+        size > this.#limits.imageBytes ||
+        total + size > this.#limits.messageBytes ||
+        bytes.toString("base64") !== encoded
+      )
+        continue;
+      const format = kindOf(bytes);
+      if (format.kind !== "image" || !format.mediaType) continue;
+      const id = randomUUID();
+      const attachment = { id, size, ...format, name: "Image." + format.mediaType.slice(6) };
+      const partial = join(this.#folder, id + partialSuffix);
+      try {
+        this.#checkSlot();
+        this.#makeRoom(size);
+        this.#prepareFolder();
+        const fd = this.#createPartial(partial);
+        try {
+          writeBytes(fd, bytes, this.#write);
+        } catch (error) {
+          bestEffort(() => closeSync(fd));
+          this.#removePath(partial);
+          throw this.#writeError(error);
+        }
+        this.#storePending(attachment, fd, partial);
+        result.push({ index, attachment });
+        total += size;
+      } catch (error) {
+        if (!(error instanceof MethodError)) throw error;
+      }
+    }
+    return result;
   }
 
   async copy(paths: readonly string[], options: CopyOptions): Promise<Attachment[]> {

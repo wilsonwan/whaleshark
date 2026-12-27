@@ -38,7 +38,7 @@ internal fun SuggestionList(input: MessageInput, most: Dp) {
     ) {
         if (shown.rows.isEmpty()) {
             val waits = if (shown.loading) Modifier.testTag("suggestions-loading") else Modifier
-            Note(shown.message ?: "Loading…", waits)
+            if (shown.loading || !shown.incomplete) Note(shown.message ?: "Loading…", waits)
         } else
             key(shown.title) {
                 val scroll = rememberLazyListState()

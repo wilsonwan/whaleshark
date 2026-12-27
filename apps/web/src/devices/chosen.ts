@@ -12,6 +12,7 @@ export const DevicesSession = createContext<SessionKey | undefined>(undefined);
 
 /** What the person chose in each session. */
 const chosen = new Map<string, Choice>();
+export const resetDeviceChoices = () => chosen.clear();
 const listeners = new Set<() => void>();
 
 const keyOf = ({ machine, id }: SessionKey) => `${machine}:${id}`;

@@ -42,6 +42,10 @@ function there(path: string): boolean {
   return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
+export function updatePending(context: ServiceContext): boolean {
+  return there(join(programDir(context), linkName));
+}
+
 function replace(path: string, content: string): void {
   const partial = `${path}.${process.pid}.tmp`;
   try {
@@ -154,6 +158,10 @@ export function writeResult(
     .trim()
     .slice(0, 400);
   try {
+    if (outcome === "undone") {
+      const last = readResult(context);
+      if (last?.outcome === "cancelled" && newerThan(last.version, version)) return;
+    }
     replace(join(programDir(context), resultName), `${outcome} ${version} ${line}\n`);
   } catch (error) {
     log(`The result of the update could not be written: ${osReason(error)}`);

@@ -1,4 +1,5 @@
-import { EventEmitter } from "node:events";
+import { createServer } from "node:http";
+import { EventEmitter, once } from "node:events";
 import { setImmediate as tick } from "node:timers/promises";
 import type { BrowserActInput } from "@whaleshark/protocol";
 import type { BrowserWindow } from "electron";
@@ -84,15 +85,17 @@ class Native {
     contents.push(this.webContents);
   }
 }
-function partition() {
+function partition(pageOrigin = origin, alternate?: string) {
   return Object.assign(new EventEmitter(), {
     getPreloadScripts: () => [],
     setProxy: vi.fn(),
     forceReloadProxyConfig: vi.fn(),
     resolveProxy: vi.fn((url: string) =>
       [
-        origin,
-        origin.replace("http", "ws"),
+        alternate,
+        alternate?.replace("http", "ws"),
+        pageOrigin,
+        pageOrigin.replace("http", "ws"),
         "http://127.0.0.1:6060",
         "ws://127.0.0.1:6060",
       ].includes(url)
@@ -572,8 +575,8 @@ test("showing another native view hides the focused one and restores UI focus", 
 
 const latePage = { text: "later", next: null, truncated: false };
 
-function forwardedBrowser() {
-  const scope = { ...target, machine: "aaaaaaaaaaaa" };
+function sessionBrowser(local = false) {
+  const scope = local ? target : { ...target, machine: "aaaaaaaaaaaa" };
   const directory = {
     watching: true,
     session: () => "present",
@@ -611,7 +614,7 @@ function forwardedBrowser() {
   const forwards = new Forwards({
     registry: registry as unknown as MachineRegistry,
     commands: new WeakMap(),
-    platform: platformFor("win32"),
+    platform: platformFor(local ? "linux" : "win32"),
     server: () => server as unknown as Server,
     log: vi.fn(),
     changed: () => manager.sync(),
@@ -636,8 +639,96 @@ function forwardedBrowser() {
   return { scope, manager, win, directory, shared, changed, open };
 }
 
+test("a localhost page gets the only connection accepted by an IPv4 server", async () => {
+  const server = createServer((_req, res) => res.end("First connection"));
+  server.maxConnections = 1;
+  server.once("connection", (socket) => socket.once("close", () => server.close()));
+  cleanups.push(() => {
+    server.close();
+  });
+  await once(server.listen(0, "127.0.0.1"), "listening");
+  const bound = server.address();
+  if (!bound || typeof bound === "string") throw Error("Missing listener");
+  const url = `http://127.0.0.1:${bound.port}`;
+  fromPartition.mockReturnValueOnce(partition(url));
+  const { manager } = sessionBrowser(true);
+  expect(await manager.request({ ...load, text: `localhost:${bound.port}` })).toBe(true);
+  await tick();
+  const response = await fetch(contents[0]!.url);
+  expect(await response.text()).toBe("First connection");
+});
+
+test.each(["localhost", "port"])("loads an IPv6-only local page from %s", async (input) => {
+  const server = createServer((req, res) => res.end("Page " + req.url));
+  cleanups.push(() => {
+    server.close();
+  });
+  await once(server.listen(0, "::1"), "listening");
+  const bound = server.address();
+  if (!bound || typeof bound === "string") throw Error("Missing listener");
+  const port = bound.port;
+  fromPartition.mockReturnValueOnce(partition(`http://127.0.0.1:${port}`, `http://[::1]:${port}`));
+  const { manager } = sessionBrowser(true);
+  const text = input === "port" ? String(port) : `http://localhost:${port}/page?q=1#here`;
+  expect(await manager.request({ ...load, text })).toBe(true);
+  await tick();
+  const first = contents[0]!;
+  await expect(fetch(first.url)).rejects.toMatchObject({ cause: { code: "ECONNREFUSED" } });
+  first.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", first.url, true);
+  await vi.waitFor(() => expect(contents[1]?.url).toBeTruthy());
+  const url = contents[1]!.url;
+  const response = await fetch(url);
+  expect(await response.text()).toBe(input === "port" ? "Page /" : "Page /page?q=1");
+  expect(new URL(url).hash).toBe(input === "port" ? "" : "#here");
+});
+
+test("a refused localhost navigation retries once and keeps the original input", async () => {
+  const { manager } = sessionBrowser(true);
+  fromPartition.mockReturnValueOnce(partition(origin, "http://[::1]:5050"));
+  await manager.request(load);
+  await tick();
+  const first = contents[0]!;
+  first.finish();
+  const refusal = Object.assign(Error(), { code: "ERR_CONNECTION_REFUSED" });
+  first.loadURL.mockRejectedValueOnce(refusal);
+  const text = "localhost:5050/next";
+  await manager.request({ ...load, text });
+  await tick();
+  const second = contents[1]!;
+  expect(second.url).toBe("http://[::1]:5050/next");
+  second.emit("did-fail-load", {}, -102, "", second.url, true);
+  await tick();
+  expect(await manager.request({ ...target, action: "peek" })).toMatchObject({
+    state: "failed",
+    attempted: text,
+  });
+});
+
+test.each([
+  [origin, -102],
+  ["localhost:5050", -2],
+] as const)("retries refused localhost but not %s on error %i", async (text, code) => {
+  fromPartition.mockReturnValueOnce(partition(origin, "http://[::1]:5050"));
+  const { manager } = sessionBrowser(true);
+  await manager.request({ ...load, text });
+  await tick();
+  const wc = contents[0]!;
+  wc.emit("did-fail-load", {}, code, "", wc.url, true);
+  await tick();
+  expect(await manager.request({ ...target, action: "peek" })).toMatchObject({ state: "failed" });
+  expect(contents).toHaveLength(1);
+
+  await manager.request({ ...load, text: "localhost:5050" });
+  await tick();
+  const first = contents[1]!;
+  expect(first.url).toBe(origin + "/");
+  first.emit("did-fail-load", {}, -102, "ERR_CONNECTION_REFUSED", first.url, true);
+  await tick();
+  expect(contents[2]?.url).toBe("http://[::1]:5050/");
+});
+
 test("a blocked redirect on a new forward keeps the requested port for Reload", async () => {
-  const { open, win } = forwardedBrowser();
+  const { open, win } = sessionBrowser();
   await open(3000, 5050);
   contents[0]!.finish();
   await open(5173, 6060);
@@ -654,7 +745,7 @@ test("a blocked redirect on a new forward keeps the requested port for Reload", 
 });
 
 test("a failed second forward keeps its own port for retry before any page commits", async () => {
-  const { scope, manager, open, win } = forwardedBrowser();
+  const { scope, manager, open, win } = sessionBrowser();
   await open(3000, 5050);
   contents[0]!.finish();
   await open(5173, 6060);
@@ -672,7 +763,7 @@ test("a failed second forward keeps its own port for retry before any page commi
 });
 
 test("Windows loads the session forward and tears it down when the machine withdraws permission", async () => {
-  const { scope, manager, win, directory, shared, changed, open } = forwardedBrowser();
+  const { scope, manager, win, directory, shared, changed, open } = sessionBrowser();
   const server = await open(80, 5050);
   const wc = contents[0]!;
   expect(wc.loadURL).toHaveBeenCalledWith(origin + "/");

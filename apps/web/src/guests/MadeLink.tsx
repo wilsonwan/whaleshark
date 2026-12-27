@@ -1,14 +1,28 @@
+import { useLayoutEffect, useState } from "react";
 import { CopyButton } from "../ui/Command";
+import { useGuestLinks } from "./context";
 import type { Made } from "./links";
 
 /** A link that was just made. The server cannot give it again. */
 export function MadeLink({
-  made: { address, name },
+  made: { hub, id, address, name },
   isInList = false,
 }: {
   made: Made;
   isInList?: boolean;
 }) {
+  const links = useGuestLinks();
+  const [ended, setEnded] = useState(false);
+  useLayoutEffect(() => {
+    if (!links) return;
+    const check = () => {
+      const state = links.picture().computers.get(hub)?.state;
+      if (state && (!state.on || !state.links.some((link) => link.id === id))) setEnded(true);
+    };
+    check();
+    return links.subscribe(check);
+  }, [links, hub, id]);
+  if (ended) return <p role="status">This link has ended.</p>;
   return (
     <div role="group" aria-label={`Link for ${name}`} className="flex flex-col gap-2">
       <code

@@ -551,13 +551,24 @@ class NoticeAnswersTest {
 
     @Test
     fun oldTokensDoNotSurviveProcessDeathOrIdleAndRefusedStarts() = runTest {
-        open()
-        ask()
-        val stale = intent()
+        open(2)
+        ask(Turn.QUESTION)
+        ask(id = "s2")
+        val written = reply("private answer")
+        val stale = intent(id = "s2")
         val restarted = Notices(app)
+        val original = text()
+        assertEquals("Run this command? pnpm test", text("s2"))
+        restarted.answer(Intent(written).putExtra("request", "another"))
+        assertEquals(original, text())
+        restarted.answer(written)
         restarted.answer(stale)
-        assertTrue(notice().actions.isNullOrEmpty())
-        assertEquals("Run this command? pnpm test", text())
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+        for (id in listOf("s1", "s2")) {
+            assertTrue(notice(id).actions.isNullOrEmpty())
+            assertEquals("Answer not sent. Open the session to answer.", text(id))
+        }
         val owner = app.watch
         var promoted = 0
         var stopped = 0
@@ -574,6 +585,22 @@ class NoticeAnswersTest {
         assertFalse(owner.running)
         assertEquals(0, app.watchStarts)
         assertTrue(answers.isEmpty())
+    }
+
+    @Test
+    fun refusedStartReportsAnUnsentReply() = runTest {
+        open()
+        ask(Turn.QUESTION)
+        app.watch.promote(
+            false,
+            { throw ForegroundServiceStartNotAllowedException("test") },
+            {},
+            reply("private answer"),
+        )
+        testScheduler.runCurrent()
+        assertTrue(answers.isEmpty())
+        assertEquals("Answer not sent. Open the session to answer.", text())
+        assertTrue(notice().actions.isNullOrEmpty())
     }
 
     @Test

@@ -137,6 +137,12 @@ private fun registry(
     return registry
 }
 
+private val signInAction =
+    Regex(
+        """^(?:sign\s*in|log\s*in|authenticate|connect|continue|use|open|authorize)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
 private fun displayCommand(command: String, args: List<String>) =
     (listOf(command) + args).joinToString(" ", transform = ::display)
 
@@ -152,8 +158,10 @@ private fun Review(
     command: String,
     args: List<String>,
     defaults: Map<String, String>?,
+    variables: List<String>,
     update: Boolean,
     back: () -> Unit,
+    pending: Boolean = false,
     confirm: () -> Unit,
 ) {
     val action = if (update) "Update" else "Add"
@@ -174,10 +182,17 @@ private fun Review(
                     fontFamily = FontFamily.Monospace,
                 )
             }
+            variables.forEach { Text(it, fontFamily = FontFamily.Monospace) }
             defaults?.forEach { (key, value) ->
                 Text("$key=${display(value)}", fontFamily = FontFamily.Monospace)
             }
-            Action(action, "acp-confirm", look = Look.FILLED, onClick = confirm)
+            Action(
+                if (pending) "Adding…" else action,
+                "acp-confirm",
+                enabled = !pending,
+                look = Look.FILLED,
+                onClick = confirm,
+            )
         }
     }
 }
@@ -192,7 +207,16 @@ internal fun Install(
     close: () -> Unit = back,
 ) {
     val update = entry.update != null
-    Review(entry.name, computer, entry.command, entry.args, entry.defaults, update, back) {
+    Review(
+        entry.name,
+        computer,
+        entry.command,
+        entry.args,
+        entry.defaults,
+        emptyList(),
+        update,
+        back,
+    ) {
         sessions.acp.change(
             connection,
             installAcp(entry),
@@ -214,8 +238,8 @@ internal fun AddAgent(computers: List<AgentComputer>, close: () -> Unit) {
     key(sessions, connection) {
         val installed =
             computer.listed.orEmpty().filter { it.acp != null }.map { it.id to it.version }
-        val registry = if (changes.busy) null else registry(connection, sessions, installed)
         var own by remember { mutableStateOf(false) }
+        val registry = if (!own && changes.busy) null else registry(connection, sessions, installed)
         var search by remember { mutableStateOf("") }
         var choice by remember { mutableStateOf<AcpEntry?>(null) }
         val entry = choice
@@ -325,17 +349,25 @@ internal fun AcpActions(
     val name = agent.displayName.marked()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (changes.target == agent.id) AcpNotice(changes)
-        details.auth.forEachIndexed { index, method ->
-            Action("Sign in with ${method.name}", "acp-sign-$index", enabled = !changes.busy) {
-                changes.change(
-                    connection,
-                    signInAcp(agent.id, method.id),
-                    agent.id,
-                    "Signing in…",
-                    "Signed in to $name.",
-                )
-            }
+        details.program?.let { program ->
+            Text(displayCommand(program.command, program.args), fontFamily = FontFamily.Monospace)
+            program.variables.forEach { Text(it, fontFamily = FontFamily.Monospace) }
         }
+        if (agent.state == AgentState.SIGNED_OUT)
+            details.auth.forEachIndexed { index, method ->
+                val label =
+                    if (signInAction.containsMatchIn(method.name.trim())) method.name
+                    else "Sign in with ${method.name}"
+                Action(label, "acp-sign-$index", enabled = !changes.busy) {
+                    changes.change(
+                        connection,
+                        signInAcp(agent.id, method.id),
+                        agent.id,
+                        "Signing in…",
+                        "Signed in to $name.",
+                    )
+                }
+            }
         Action("Check again", "acp-check", enabled = !changes.busy) {
             changes.check(connection, agent)
             if (registry != null) registry.retry++
@@ -387,7 +419,19 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
     var command by remember { mutableStateOf("") }
     var arguments by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var serverError by remember { mutableStateOf<String?>(null) }
     var reviewing by remember { mutableStateOf(false) }
+    val changes = computer.sessions.acp
+    var submitted by remember { mutableStateOf(false) }
+    if (submitted && !changes.busy) {
+        LaunchedEffect(Unit) {
+            if (changes.failure) {
+                serverError = changes.message
+                submitted = false
+                reviewing = false
+            } else close()
+        }
+    }
     val args = if (arguments.isEmpty()) emptyList() else arguments.lines()
     if (reviewing) {
         Review(
@@ -396,8 +440,10 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             command.trim(),
             args,
             null,
+            variables.map { it.name },
             false,
-            { reviewing = false },
+            { if (submitted) close() else reviewing = false },
+            pending = submitted,
         ) {
             val call =
                 addAcp(
@@ -406,15 +452,14 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
                     args,
                     variables.associate { it.name to it.field.text.toString() },
                 )
-            variables.forEach { it.field.erase() }
-            computer.sessions.acp.change(
+            submitted = true
+            changes.change(
                 computer.connection,
                 call,
                 null,
                 "Adding ${name.trim()}…",
                 "Added ${name.trim()}.",
             )
-            close()
         }
         return
     }
@@ -425,6 +470,7 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             Arrangement.spacedBy(12.dp),
         ) {
             Caption(computer.name)
+            serverError?.let { MessageLine(it) }
             OutlinedTextField(
                 name,
                 { name = it },
@@ -485,6 +531,7 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
                 enabled = name.isNotBlank() && command.isNotBlank(),
                 look = Look.FILLED,
             ) {
+                serverError = null
                 error =
                     when {
                         !validAcpCommand(name.trim(), command.trim(), args) ->

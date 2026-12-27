@@ -107,6 +107,11 @@ newer server. **Update all**, above the computers, does every one at once.
   open** must it stay open.
 - If the new server does not start, the computer goes back to the one it had.
 
+To **Roll back** to an earlier server, cancel any waiting update first. The apps wait for a
+release newer than the one you cancelled before updating by themselves. You can still press
+**Update**. If a folder is downloading or other work is running, wait for it to finish, then
+press **Roll back** again.
+
 ## 4. When the computer is ready
 
 One page then says that the computer is ready, and what you can do next. You need not choose anything.
@@ -127,7 +132,7 @@ Press **Done** when you like, and start a session as in
   come on time. To hear of sessions that start while the phone sleeps, choose [a hub](hub.md).
 
   Each session has one notification. When you answer in it, it shows that the agent works, and then the
-  result.
+  result. If the notification says **Answer not sent**, tap it to open the session and answer there.
 
 To use GitHub, open **Forge**, press **Sign in**, then **Get a code**. **Copy** the code, press **Open
 GitHub** and enter it there. Then come back to Whaleshark. If the computer has no GitHub tool yet,
@@ -262,9 +267,10 @@ If you pressed **Later**, the same button is in **Settings**, then **Connections
 
 Press and hold an empty place on the home screen, choose **Widgets**, then **Whaleshark**.
 
-- **Sessions** shows your pinned sessions and those that run. When sessions need you, their number is
-  at the top; press it to open the next one. The microphone and the plus start a session by voice or
-  by text.
+- **Sessions** shows your pinned sessions and those that run. You can also choose **Recently finished**
+  to see sessions that finished, stopped or ended with an error in the last 24 hours. Idle sessions
+  appear only under **Pinned**. When sessions need you, press the number at the top to open the next
+  one. The microphone and the plus start a session by voice or by text.
 - **Usage limits** shows what is left of the limits of your agents. Make it small, and it shows only
   the limit with the least left. The time is the oldest reading among the limits you choose.
   If a refresh fails, the widget shows **Last known** and the reading time if available. The small

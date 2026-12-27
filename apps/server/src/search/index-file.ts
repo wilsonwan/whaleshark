@@ -192,11 +192,9 @@ export class SearchIndex {
   }
 
   /** The texts that may hold every phrase, newest first. */
-  *find(phrases: readonly Phrase[], limit: number): Generator<TextPlace> {
-    let left = limit;
+  *find(phrases: readonly Phrase[]): Generator<TextPlace> {
     for (const row of this.#find.iterate(matchOf(phrases))) {
       yield { session: String(row.session), seq: Number(row.seq) };
-      if (--left === 0) return;
     }
   }
 

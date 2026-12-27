@@ -120,7 +120,7 @@ function Row({
       target.focus();
     } else if (event.key === " ") {
       event.preventDefault();
-      onAct();
+      if (!event.repeat) onAct();
     }
   };
   const button = (
@@ -272,6 +272,7 @@ export function FileLists({
   useEffect(() => {
     if (wanted === null || !root.current) return;
     setWanted(null);
+    if (document.activeElement !== document.body) return;
     if (!isGone(root.current, wanted.gone)) return;
     for (const candidate of wanted.candidates) {
       const element = findCandidate(root.current, candidate);

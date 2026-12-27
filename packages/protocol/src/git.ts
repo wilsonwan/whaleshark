@@ -127,6 +127,9 @@ export const gitRepositorySchema = z.object({
   /** Null on a branch with no commit yet. */
   head: gitCommitIdSchema.nullable(),
   upstream: gitUpstreamSchema.nullable(),
+  /** Commits missing from a known push destination different from the upstream. */
+  pushAhead: safeCount().optional(),
+  pushBehind: safeCount().optional(),
   operation: z.enum(gitOperations).nullable(),
   /** Conflicted first, then changed with something staged, then other changed, then untracked. */
   entries: z.array(gitStatusEntrySchema).max(maxGitStatusEntries),

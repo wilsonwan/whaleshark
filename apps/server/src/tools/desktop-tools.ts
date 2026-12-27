@@ -103,6 +103,7 @@ function desktopTool<Input extends Record<string, unknown>>(entry: {
       const desktops = devices?.desktops;
       if (!desktops) return failure(errorCode.unsupported, "This server has no session desktops.");
       try {
+        const observation = desktops.observation(session);
         const command = entry.command?.(input);
         const permission = changing
           ? personPermission(call, {
@@ -146,6 +147,7 @@ function desktopTool<Input extends Record<string, unknown>>(entry: {
               );
             return { text: "Sent to the session desktop. Look again to check the result." };
           },
+          observation,
         );
       } catch (error) {
         return problemOf(error, call, name);

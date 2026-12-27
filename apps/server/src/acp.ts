@@ -1,3 +1,5 @@
+import { conversationHeld } from "./failure-words.ts";
+import { cliProgram } from "./cli-processes.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import {
@@ -219,6 +221,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
       tools: needsOpeningProof(hooks) ? "http-after-proof" : "http",
     }),
     id: hooks.id,
+    cliCommand: cliProgram(hooks.program.file, hooks.args).name,
     ...(hooks.setup && {
       setup: {
         install: hooks.setup.install,
@@ -249,6 +252,7 @@ export function acpAdapter(hooks: AcpHooks, options: AcpOptions = {}): AgentAdap
         return heard.audio;
       },
     },
+    usesInheritedModel: hooks.models,
     cli: (options, reference) =>
       acpCli(
         hooks,
@@ -442,6 +446,7 @@ class AcpSession implements AdapterSession {
     this.#modes = new AcpModes(hooks, open.mode, clock, open.clean, (line) => open.log(line));
     this.#exited = new Promise((resolve) => (this.#resolveExited = resolve));
     this.#mapping = new AcpMapping(hooks, {
+      folder: open.folder,
       clean: open.clean,
       report: (event) => open.report(event),
       drop: (reason) => open.drop(reason),
@@ -587,7 +592,7 @@ class AcpSession implements AdapterSession {
     const failed = { outcome: "failed", text: acpTexts.modelRefused(this.#hooks.name) } as const;
     if (this.#changing) return failed;
     if (this.#phase.type === "idle") {
-      this.#open = { ...this.#open, model, thinkingLevel: level };
+      this.#open = { ...this.#open, model, thinkingLevel: level, onModelFallback: undefined };
       return { outcome: "switched" };
     }
     const previous = this.#switching;
@@ -850,7 +855,7 @@ class AcpSession implements AdapterSession {
       if (event) link.writeRaw(event);
     }
     const fresh = this.#open.reference === undefined;
-    this.#models.observe(answer, fresh);
+    this.#models.observe(answer, fresh, !fresh && this.#facts.resume);
     if (this.#open.modelDefaultsFile && this.#sessionId) {
       try {
         this.#models.conversationDefaults(this.#open.modelDefaultsFile, this.#sessionId, fresh);
@@ -882,14 +887,19 @@ class AcpSession implements AdapterSession {
     }
     if (this.#hooks.custom && !this.#hooks.models && this.#open.model !== null)
       throw new AcpFailure(acpTexts.modelRefused(name));
-    if (
-      this.#hooks.models &&
-      ((!fresh && this.#models.resetOnResume) ||
-        this.#open.model !== null ||
-        this.#open.thinkingLevel !== null)
-    ) {
-      const choice = await this.#change(this.#open.model, this.#open.thinkingLevel);
-      if (choice.outcome !== "switched") throw new AcpFailure(choice.text);
+    const { model, thinkingLevel, onModelFallback } = this.#open;
+    const selected = this.#models.selection;
+    const restore = onModelFallback
+      ? model !== null &&
+        (selected?.model !== model || (thinkingLevel !== null && selected.level !== thinkingLevel))
+      : (!fresh && this.#models.resetOnResume) || model !== null || thinkingLevel !== null;
+    if (this.#hooks.models && restore) {
+      const choice = await this.#change(model, thinkingLevel);
+      if (choice.outcome !== "switched") {
+        if (!onModelFallback || this.#stopAsked || this.#ended() || !this.#modes.verified)
+          throw new AcpFailure(choice.text);
+        onModelFallback();
+      }
     }
     if (fresh && evidence) this.#open.report({ type: "reference", reference: this.#sessionId! });
     this.#opened = true;
@@ -1053,7 +1063,10 @@ class AcpSession implements AdapterSession {
     this.#sessionId = reference;
     this.#mapping.setSession(reference);
     const replaying = method === "session/load";
-    if (replaying) link.startReplay();
+    if (replaying)
+      link.startReplay((params) => {
+        if (isObject(params) && params.sessionId === reference) this.#models.replay(params.update);
+      });
     let answered: Answered;
     try {
       answered = await this.#ask(method!, { sessionId: reference, ...params }, limit);
@@ -1361,7 +1374,7 @@ class AcpSession implements AdapterSession {
   }
 
   #failureOf(error: { code: number; message: string }): AcpFailure {
-    if (error.code === authenticationRequired) {
+    if (error.code === authenticationRequired && !conversationHeld.test(error.message)) {
       return new AcpFailure(acpTexts.signedOutTurn(this.#hooks.name));
     }
     return new AcpFailure(this.#agentText(error.message) ?? acpTexts.didNotStart(this.#hooks.name));

@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.AgentModel
 import io.github.wilsonwan.whaleshark.protocol.AgentPreference
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
+import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
@@ -94,6 +95,38 @@ class ModelPreferencesTest {
         assertEquals("New", merged.last().name)
         assertEquals(listed, withAdded(listed, null))
         assertEquals(listOf("p/a", "p/new"), ids(pickerModels(listed, preference, null)))
+    }
+
+    @Test
+    fun aFullListOffersAnAdditionOnceTheServerListsIt() {
+        val listed =
+            List(ProtocolLimits.MAX_MODELS - 2) { model("m$it") } +
+                model("listed") +
+                model("default").copy(default = true)
+        val before = AgentPreference(added = listOf(AddedModel("listed")))
+        val saved = (before.adding(listed, "extra", "") as Adding.Added).preference
+        val preview = withAdded(listed, saved)
+        assertEquals(ProtocolLimits.MAX_MODELS, preview.size)
+        assertEquals(listOf("listed", "default", "extra"), ids(preview.takeLast(3)))
+        assertFalse("extra" in ids(pickerModels(listed, saved, null)))
+        val reloaded = listed.dropLast(3) + listed.takeLast(2) + model("extra", added = true)
+        val picker = pickerModels(reloaded, saved, null)
+        val selected = picker.single { it.id == "extra" }
+        assertTrue(ModelChoice().switchTo(selected).offeredBy(reloaded))
+        assertEquals("default", startingModel(picker, saved)?.id)
+    }
+
+    @Test
+    fun addingADisplacedModelAfterHideAllShowsItAgain() {
+        val listed = List(ProtocolLimits.MAX_MODELS - 1) { model("m$it") } + model("last")
+        val hidden = AgentPreference().shown(ids(listed), false)
+        val first = (hidden.adding(listed, "extra", "") as Adding.Added).preference
+        val displaced = withAdded(listed, first)
+        val next = (first.adding(displaced, "last", "") as Adding.Added).preference
+        assertEquals(
+            listOf("last", "extra"),
+            ids(pickerModels(withAdded(listed, next), next, null)),
+        )
     }
 
     @Test
@@ -502,6 +535,20 @@ class AgentPageTest : ShellFixture() {
     }
 
     @Test
+    fun anAddedIdNowListedCanBeRemovedButNotRenamed() = runTest {
+        val saved = Json.parseToJsonElement("""{"fake":{"added":[{"id":"b"}],"hidden":["c"]}}""")
+        val fake = connected(FakeMachine.settings("agentPreferences" to saved))
+        tag("agent-model-b").performScrollTo()
+        compose.onNodeWithText("Name b").performClick()
+        settle()
+        tag("add-model-name").assertDoesNotExist()
+        tag("added-save").assertDoesNotExist()
+        tag("added-remove").performClick()
+        settle()
+        assertEquals("""{"fake":{"hidden":["c"]}}""", fake.preferences().toString())
+    }
+
+    @Test
     fun whatThisVersionDoesNotKnowIsSentBackAsItCame() = runTest {
         val later =
             Json.parseToJsonElement(
@@ -543,6 +590,45 @@ class AgentPageTest : ShellFixture() {
 
     private fun FakeMachine.refreshes() =
         params("agents.models").map { it["refresh"]?.jsonPrimitive?.content }
+
+    @Test
+    fun removingTheOnlyAdditionHidesItInBothPickersBeforeRefresh() = runTest {
+        val saved = Json.parseToJsonElement("""{"fake":{"added":[{"id":"extra","name":"New"}]}}""")
+        val fake = connected(FakeMachine.settings("agentPreferences" to saved))
+        val listed = Array(ProtocolLimits.MAX_MODELS - 1) { model("m$it") }
+        fake.models["fake"] = listing(*listed, model("extra").changed { put("added", true) })
+        tag("agent-page-check").performClick()
+        settle()
+        val sessions = shell.machines.value!!.single().sessions!!
+        val connection = checkNotNull(sessions.connection)
+        val store = sessions.agentPreferences
+        fun picker(preferences: Map<String, AgentPreference>?) =
+            AgentChoices(
+                sessions.models,
+                connection,
+                sessions.agents.agent(connection, "fake"),
+                "fake",
+                ModelChoice(),
+                mode = null,
+                busy = false,
+                modeBusy = false,
+                failure = null,
+                chooseModel = {},
+                chooseMode = {},
+                preferences = preferences,
+            )
+        compose.runOnIdle {
+            assertEquals("New", picker(store.current).models.last().name)
+            store.change("fake") { it.removed("extra") }
+            assertTrue(checkNotNull(store.current).isEmpty())
+            assertEquals("extra", picker(null).models.last().id)
+            val choices = picker(store.current)
+            assertEquals(listed.size, choices.models.size)
+            assertEquals(choices.models, choices.modelsOf("fake"))
+            assertFalse(choices.models.any { it.id == "extra" })
+        }
+        settle()
+    }
 
     @Test
     fun checkAgainReadsTheModelsNowAndKeepsTheOnesShown() = runTest {

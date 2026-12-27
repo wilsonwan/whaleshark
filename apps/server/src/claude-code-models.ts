@@ -75,6 +75,7 @@ export function claudeCodeModel(
   const levels = thinkingLevels(info.supportedEffortLevels ?? [], clean);
   return {
     id: info.value,
+    resolvedModel: info.resolvedModel,
     name: clean.line(info.displayName, maxModelNameLength),
     description: info.description ? clean.line(info.description, maxModelDescriptionLength) : null,
     default: isDefault,

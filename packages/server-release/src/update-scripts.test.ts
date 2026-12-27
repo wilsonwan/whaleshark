@@ -21,6 +21,7 @@ import {
   handOverScript,
   hurryUpdateScript,
   probeScript,
+  rollbackScript,
   SetupError,
   updateCodes,
   type HandOver,
@@ -114,6 +115,34 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe.skipIf(process.platform !== "linux")("on the computer", () => {
+  test.each([
+    ["1.4.0", "1.10.0"],
+    ["1.5.0-nightly.20261201.1", "2.0.0"],
+  ])(
+    "rollback from 1.5.0 replaces cancellation of %s and keeps cancellation of %s",
+    (older, newer) => {
+      mkdirSync(join(program(), "1.5.0"));
+      symlinkSync("1.5.0", join(program(), "current"));
+      const result = join(program(), ".update-result");
+      writeFileSync(
+        join(program(), "1.5.0", "node"),
+        `#!/bin/sh
+echo 'undone 1.5.0 ' > ../.update-result
+echo rolled
+exit 1
+`,
+        { mode: 0o700 },
+      );
+      for (const cancelled of [older, newer]) {
+        writeFileSync(result, `cancelled ${cancelled}\n`);
+        expect(run(rollbackScript(false))).toEqual({ status: 1, stdout: "rolled\n", stderr: "" });
+        expect(readFileSync(result, "utf8").trim()).toBe(
+          cancelled === newer ? `cancelled ${newer}` : "undone 1.5.0",
+        );
+      }
+    },
+  );
+
   test("a hand-over leaves a job and an enabled service, and the probe tells it", () => {
     expect(lines()).toEqual(["update=none", "result=none"]);
     expect(handOver(first)).toMatchObject({ status: 0, stdout: "HANDED\n" });

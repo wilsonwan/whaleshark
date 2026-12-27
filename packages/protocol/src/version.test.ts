@@ -5,6 +5,8 @@ describe("compatibility", () => {
   test("a server announces every feature it offers", () => {
     expect(serverFeatures).toEqual([
       "custom-acp",
+      "acp-details",
+      "acp-update-target",
       "agent-desktops",
       "desktop-control",
       "desktop-paste",
@@ -95,6 +97,7 @@ describe("compatibility", () => {
       "guests-outside",
       "change-notices",
       "conversation-search",
+      "project-conversation-search",
       "session-search",
       "dictation-recommend",
       "answer-attachments",
@@ -136,6 +139,7 @@ describe("compatibility", () => {
       "quote-places",
       "keep-runs",
       "checked-session-actions",
+      "restore-pin",
       "manual-wake",
       "suggest-name",
       "session-move",

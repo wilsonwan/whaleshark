@@ -59,6 +59,9 @@ import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.launch
 
+internal val GitRepository.commitsToPush: Long?
+    get() = pushAhead ?: upstream?.ahead
+
 internal enum class GitStep(val label: String, val doing: String) {
     COMMIT("Commit", "Committing…"),
     FETCH("Fetch", "Fetching…"),
@@ -416,7 +419,7 @@ internal class GitWork(
     val pushes: Boolean
         get() {
             val repository = repository ?: return false
-            if (offersGitHub) return false
+            if (offersGitHub || (repository.pushBehind ?: 0) > 0) return false
             val read = reading
             return repository.branch != null &&
                 (repository.upstream != null ||
@@ -437,6 +440,7 @@ internal class GitWork(
     /** Whether the branch can get a pull request that it does not have. */
     val offersPull: Boolean
         get() {
+            if ((repository?.pushBehind ?: 0) > 0) return false
             val read = reading ?: return false
             if (read.repository == null || read.branch == null) return false
             if (read.branch == read.suggestedBase || read.branch in usualMainBranches) return false
@@ -463,11 +467,12 @@ internal class GitWork(
             val picking = changes.choosing || typed && message.isNotBlank()
             if (chosen.isNotEmpty() || !allChosen && picking) return GitStep.COMMIT
             if (repository.branch == null || repository.head == null) return null
-            val upstream = repository.upstream?.takeUnless { it.gone }
-            if (upstream != null) {
-                if (diverged) return null
-                if ((upstream.behind ?: 0) > 0) return GitStep.PULL
-                if ((upstream.ahead ?: 0) > 0) return GitStep.PUSH
+            if (diverged) return null
+            if ((repository.upstream?.behind ?: 0) > 0) return GitStep.PULL
+            if ((repository.pushBehind ?: 0) > 0) return null
+            val pending = repository.commitsToPush
+            if (pending != null) {
+                if (pending > 0) return GitStep.PUSH
             } else if (reading?.repository != null && ahead == true && finished != true)
                 return GitStep.PUSH
             return GitStep.PUBLISH.takeIf { ahead != null && offersPull }

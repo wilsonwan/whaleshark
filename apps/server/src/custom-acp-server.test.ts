@@ -1,19 +1,41 @@
-import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  renameSync,
+  chmodSync,
+  rmdirSync,
+  rmSync,
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  readdirSync,
+} from "node:fs";
 import { join } from "node:path";
 import { settingsEntityId } from "@whaleshark/protocol";
+import { setupConnection, setupHandlers } from "./test-connection.ts";
 import { acpTexts } from "./acp-texts.ts";
-import { expect, test } from "vite-plus/test";
-import { begin, lastAgentText } from "./acp-server-support.ts";
+import { expect, test, vi } from "vite-plus/test";
+import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
+import {
+  begin,
+  chooseStartScript,
+  lastAgentText,
+  releaseStartScript,
+  sentMethods,
+} from "./acp-server-support.ts";
 import { askText, historyText } from "./acp-stand-in-scripts.ts";
 import { acpStandIn } from "./test-setups.ts";
 import {
   addProject,
   folder,
   home,
+  root,
   connect,
   dataDir,
   entityData,
   known,
+  refusal,
   startSession,
   stop,
   timeline,
@@ -40,6 +62,7 @@ test("a local command asks permission, loads after restart and leaves readable h
   expect(JSON.stringify(listed)).not.toContain("invented-value");
   expect(listed.agents.find((agent) => agent.id === id)).toMatchObject({
     name: "Pebble",
+    acp: { program: { command, args, variables: ["SERVICE_TOKEN"] } },
     permissionModes: [{ mode: "accept-edits" }, { mode: "auto" }],
     capabilities: { steer: false, models: false },
   });
@@ -64,13 +87,40 @@ test("a local command asks permission, loads after restart and leaves readable h
   await peer.client.call("sessions.stop", { session });
   await waitForState(peer, session, "stopped", stopping);
   await stop(server);
-  await begin();
+  const restarted = await begin();
   peer = await connect();
   expect(await turn(peer, session, "history")).toBe("done");
   await peer.client.call("agents.acp", { action: "remove", id: id! });
   expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(2));
-  expect((await peer.client.call("agents.list", {})).agents.some((a) => a.id === id)).toBe(false);
+  const after = await peer.client.call("agents.list", {});
+  expect(after.agents.some((a) => a.id === id)).toBe(false);
+  expect(after.removed).toEqual({ [id!]: "Pebble" });
+  await stop(restarted);
+  await begin();
+  peer = await connect();
+  expect(await peer.client.call("agents.list", {})).toMatchObject({ removed: { [id!]: "Pebble" } });
+  await expect(peer.client.call("sessions.send", { session, text: "hello" })).rejects.toThrow(
+    "Pebble was removed.",
+  );
 }, 60000);
+
+test("a stale registry update cannot reinstall a removed program", async () => {
+  mkdirSync(dataDir);
+  const client = setupConnection({
+    handlers: setupHandlers({ dataDir, environment: async () => ({}) }),
+  });
+  client.hello();
+  client.request(1, "agents.acp", {
+    action: "install",
+    update: "acpone",
+    key: "pebble",
+    version: "2.0.0",
+    command: "npx",
+    args: ["-y", "pebble@2.0.0"],
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(client.sent.at(-1)).toMatchObject({ error: { message: "This agent has been removed." } });
+});
 
 test("a missing command is named", async () => {
   await begin();
@@ -103,6 +153,68 @@ async function added(load: boolean, env: Record<string, string> = {}) {
   });
   return { server, peer, agent: id! };
 }
+test("a failed removal leaves the command installed without a removed name", async () => {
+  const { peer, agent } = await added(true);
+  await startSession(peer, agent, undefined, "auto");
+  const blocked = join(dataDir, "custom-acp.json.new");
+  mkdirSync(blocked);
+  await expect(peer.client.call("agents.acp", { action: "remove", id: agent })).rejects.toThrow();
+  const listed = await peer.client.call("agents.list", {});
+  expect(listed.agents.find((item) => item.id === agent)?.name).toBe("Pebble");
+  expect(listed.removed?.[agent]).toBeUndefined();
+  rmdirSync(blocked);
+  await peer.client.call("agents.acp", { action: "remove", id: agent });
+  expect((await peer.client.call("agents.list", {})).removed?.[agent]).toBe("Pebble");
+}, 60000);
+
+test("a non-private secret folder blocks removal before the command changes", async () => {
+  const { server, peer, agent } = await added(true, { SERVICE_TOKEN: "invented-value" });
+  await startSession(peer, agent, undefined, "auto");
+  const secrets = join(dataDir, "agents", "secrets", agent);
+  chmodSync(secrets, 0o755);
+  await expect(peer.client.call("agents.acp", { action: "remove", id: agent })).rejects.toThrow(
+    /private/,
+  );
+  chmodSync(secrets, 0o700);
+  await stop(server);
+  await begin();
+  const next = await connect();
+  const listed = await next.client.call("agents.list", {});
+  expect(listed.agents.find((item) => item.id === agent)?.name).toBe("Pebble");
+  expect(listed.removed?.[agent]).toBeUndefined();
+  await next.client.call("agents.acp", { action: "remove", id: agent });
+  expect(existsSync(secrets)).toBe(false);
+}, 60000);
+
+test("a cleanup failure after removal can be retried by the next preference change", async () => {
+  const { peer, agent } = await added(true, { SERVICE_TOKEN: "invented-value" });
+  const secrets = join(dataDir, "agents", "secrets", agent);
+  const blocked = join(secrets, "blocked");
+  mkdirSync(blocked);
+  writeFileSync(join(blocked, "file"), "");
+  chmodSync(blocked, 0o000);
+  try {
+    await peer.client.call("agents.acp", { action: "remove", id: agent });
+  } finally {
+    if (existsSync(blocked)) chmodSync(blocked, 0o700);
+  }
+  await peer.client.call("settings.update", { agentPreferences: { copilot: { off: true } } });
+  expect(existsSync(secrets)).toBe(false);
+}, 60000);
+
+test("switching away from a removed command preserves its name after restart", async () => {
+  const { server, peer, agent } = await added(true);
+  const session = await startSession(peer, agent, undefined, "auto");
+  await peer.client.call("agents.acp", { action: "remove", id: agent });
+  await peer.client.call("sessions.switchAgent", { session, agent: "copilot" });
+  await stop(server);
+  await begin();
+  const next = await connect();
+  const from = { id: agent, name: "Pebble (removed)" };
+  expect(await timeline(next, session)).toMatchObject([{ kind: "agent-switch", from }]);
+  expect((await entityData(next, "session", session)).earlierAgents).toEqual([from]);
+}, 60000);
+
 test("a program without permission controls decides when to ask", async () => {
   await begin();
   const peer = await connect();
@@ -120,6 +232,91 @@ test("a program without permission controls decides when to ask", async () => {
   const session = await startSession(peer, id, undefined, "auto");
   expect(await turn(peer, session, "default")).toBe("done");
 }, 60000);
+test("adding and refreshing keep the command readable and prevent unsupported moves", async () => {
+  const { peer, agent } = await added(false);
+  const saved = () => JSON.parse(readFileSync(join(dataDir, "custom-acp.json"), "utf8"))[0];
+  expect(saved()).not.toHaveProperty("canResume");
+  const project = await addProject(peer);
+  const session = await startSession(peer, agent, project, "accept-edits");
+  expect(await turn(peer, session, "default")).toBe("done");
+  await peer.client.call("sessions.archive", { session, archived: true });
+  await peer.client.call("agents.models", { agent, refresh: "now" });
+  expect(saved()).not.toHaveProperty("canResume");
+  const path = folder + "-new";
+  renameSync(folder, path);
+  await expect(peer.client.call("projects.relocate", { project, path })).rejects.toThrow(
+    /Pebble cannot resume/,
+  );
+}, 60000);
+
+test("a saved command without resume information is checked before moving", async () => {
+  const { peer, agent, server } = await added(false);
+  const { session } = await peer.client.call("sessions.start", {
+    agent,
+    project: "no-folder",
+    mode: "accept-edits",
+  });
+  await peer.client.call("projects.setTrust", { project: session.data.project, trust: "trusted" });
+  expect(await turn(peer, session.id, "default")).toBe("done");
+  await stop(server);
+  const path = join(dataDir, "custom-acp.json");
+  const rows = JSON.parse(readFileSync(path, "utf8"));
+  delete rows[0].canResume;
+  writeFileSync(path, JSON.stringify(rows));
+  await begin();
+  const again = await connect();
+  await expect(
+    again.client.call("projects.create", { session: session.id, name: "Notes", parent: folder }),
+  ).rejects.toThrow(/Pebble cannot resume/);
+}, 60000);
+
+test("renaming the repository keeps a conversation open in an independent worktree", async () => {
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  write(folder, "file", "first");
+  commitAll(env, folder);
+  const { peer, agent } = await added(false);
+  const project = await addProject(peer);
+  const {
+    session: { id: session },
+  } = await peer.client.call("sessions.start", {
+    agent,
+    project,
+    mode: "accept-edits",
+    worktree: { base: { kind: "current" }, branch: "notes" },
+  });
+  expect(await turn(peer, session, "default")).toBe("done");
+  const path = folder + "-new";
+  renameSync(folder, path);
+  expect((await peer.client.call("projects.relocate", { project, path })).warning).toBe("");
+  expect(await turn(peer, session, "history")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+}, 60000);
+
+test("a move leaves a conversation that cannot reopen in its original folder", async () => {
+  const env = testGitEnvironment(root);
+  initRepository(env, folder);
+  write(folder, "file", "first");
+  commitAll(env, folder);
+  const { peer, agent } = await added(false);
+  const project = await addProject(peer);
+  const session = await startSession(peer, agent, project, "accept-edits");
+  expect(await turn(peer, session, "default")).toBe("done");
+  write(folder, "file", "second");
+  await expect(
+    peer.client.call("sessions.moveToWorktree", { session, branch: "new" }),
+  ).rejects.toThrow(/Pebble cannot resume/);
+  expect(readFileSync(join(folder, "file"), "utf8")).toBe("second");
+  const path = folder + "-new";
+  renameSync(folder, path);
+  await expect(peer.client.call("projects.relocate", { project, path })).rejects.toThrow(
+    /Pebble cannot resume/,
+  );
+  renameSync(path, folder);
+  expect(await turn(peer, session, "history")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+}, 60000);
+
 test("a program without load cannot silently start over", async () => {
   const { server, peer, agent } = await added(false);
   const session = await startSession(peer, agent, undefined, "accept-edits");
@@ -403,8 +600,19 @@ test.each([true, false])(
   60000,
 );
 
-async function listedCommand() {
-  const { peer, agent } = await added(true);
+async function listedCommand(scenario = "") {
+  const { peer, agent } = await added(
+    true,
+    scenario === "broken"
+      ? { STAND_IN_FIRST_MODEL: "broken" }
+      : scenario === "signed-out"
+        ? { STAND_IN_LOGIN: "required" }
+        : {},
+  );
+  if (scenario === "signed-out") {
+    await peer.client.call("agents.setSecret", { agent, name: "STAND_IN_LOGIN", value: "stored" });
+    await peer.client.call("agents.models", { agent, refresh: "now" });
+  }
   const project = await addProject(peer);
   await peer.client.call("projects.setVariables", {
     project,
@@ -438,7 +646,144 @@ test("custom command line conversations can be listed and loaded", async () => {
     id,
     confirmed: true,
   });
+  expect(await entityData(peer, "session", session)).toMatchObject({
+    model: "one",
+    thinkingLevel: "low",
+  });
   expect(lastAgentText(known(await timeline(peer, session)))).toBe("Earlier reply 1");
+  writeFileSync(join(home, ".acp-stand-in", "resume-two"), "");
   expect(await turn(peer, session, "history")).toBe("done");
   expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("one low");
 }, 60000);
+
+test.each(["update-only", "resume-update", "retired-model", "broken"])(
+  "restores the model on load with %s",
+  async (scenario) => {
+    const { peer, id } = await listedCommand(scenario);
+    const dir = join(home, ".acp-stand-in");
+    const retired = scenario === "retired-model" || scenario === "broken";
+    writeFileSync(join(dir, retired ? "retired-model" : "update-only"), "");
+    if (scenario === "broken") writeFileSync(join(dir, "ready"), "");
+    if (scenario === "resume-update") writeFileSync(join(dir, scenario), "");
+    const before = readdirSync(dir);
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    expect(readdirSync(dir)).toEqual(before);
+    if (!retired) writeFileSync(join(dir, "resume-two"), "");
+    expect(await turn(peer, session, "models")).toBe("done");
+    const items = known(await timeline(peer, session));
+    expect(items.filter((item) => item.kind === "notice")).toHaveLength(retired ? 1 : 0);
+    expect(lastAgentText(items)).toBe(retired ? "gone low" : "one low");
+  },
+  60000,
+);
+
+test.each([true, false])(
+  "keeps the replacement chosen before sending: %s",
+  async (explicit) => {
+    const { peer, id } = await listedCommand();
+    writeFileSync(join(home, ".acp-stand-in", explicit ? "retired-model" : "retired-thinking"), "");
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    if (explicit)
+      await peer.client.call("sessions.setModel", { session, model: "two", thinkingLevel: "high" });
+    else
+      expect(await entityData(peer, "session", session)).toMatchObject({
+        model: "two",
+        thinkingLevel: null,
+      });
+    expect(await turn(peer, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe(
+      explicit ? "two high" : "two low",
+    );
+  },
+  60000,
+);
+
+test("stopping a refused restoration keeps the inherited model for the next message", async () => {
+  const { peer, id } = await listedCommand();
+  const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+  const dir = join(home, ".acp-stand-in");
+  writeFileSync(join(dir, "resume-two"), "");
+  writeFileSync(join(dir, "missing-selector"), "");
+  chooseStartScript("held-open");
+  await peer.client.call("sessions.send", { session, text: "models" });
+  await vi.waitFor(() => expect(sentMethods(session)).toContain("session/load"), {
+    timeout: 10000,
+  });
+  const stopping = peer.client.call("sessions.stop", { session });
+  await timeline(peer, session);
+  releaseStartScript();
+  await stopping;
+  expect(await entityData(peer, "session", session)).toMatchObject({
+    model: "one",
+    thinkingLevel: "low",
+    state: "stopped",
+  });
+  rmSync(join(dir, "missing-selector"));
+  expect(await turn(peer, session, "models")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("one low");
+}, 60000);
+
+test.each(["ready", "signed-out"])(
+  "a refused import keeps the running choice and gives one notice when added %s",
+  async (scenario) => {
+    const { peer, id } = await listedCommand(scenario);
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    for (const file of ["resume-two", "missing-selector"])
+      writeFileSync(join(home, ".acp-stand-in", file), "");
+    expect(await turn(peer, session, "models")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe("two low");
+    expect(
+      known(await timeline(peer, session)).filter((item) => item.kind === "notice"),
+    ).toHaveLength(1);
+  },
+  60000,
+);
+
+test("a custom Node script open in a terminal warns on listing and opening", async () => {
+  const { peer, agent, id } = await listedCommand();
+  const { command, args } = acpStandIn();
+  const terminal = spawn(command, args.slice(1), { cwd: folder, env: { HOME: home } });
+  const closed = once(terminal, "close");
+  try {
+    const { conversations } = await peer.client.call("sessions.cli", {});
+    expect(conversations.find((row) => row.agent === agent)?.active).toBe(true);
+    expect((await refusal(peer.client.call("sessions.continueCli", { id }))).code).toBe("conflict");
+    expect(existsSync(join(home, "loaded-session"))).toBe(false);
+  } finally {
+    terminal.stdin.end();
+    await closed;
+  }
+}, 60000);
+
+test("a locked ACP conversation stays available to retry", async () => {
+  const { peer, id } = await listedCommand();
+  const lock = join(home, "held-session");
+  writeFileSync(lock, "held");
+  const take = () => peer.client.call("sessions.continueCli", { id, confirmed: true });
+  expect((await refusal(take())).code).toBe("conflict");
+  writeFileSync(lock, "");
+  expect((await take()).session).toBeTruthy();
+}, 60000);
+
+test.each(["session", "prompt"])(
+  "a lock on the first message after import allows retry without signing in (%s)",
+  async (stage) => {
+    const { peer, id } = await listedCommand();
+    const { session } = await peer.client.call("sessions.continueCli", { id, confirmed: true });
+    const lock = join(home, "held-" + stage);
+    writeFileSync(lock, "held");
+    expect(await turn(peer, session, "history")).toBe("error");
+    const end = (await timeline(peer, session)).at(-1);
+    expect(end).toMatchObject({
+      kind: "turn-end",
+      why: "Another program has this conversation open. Close it there and try again.",
+    });
+    expect(end).not.toHaveProperty("signedOut");
+    writeFileSync(lock, "");
+    expect(await turn(peer, session, "history")).toBe("done");
+    expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+  },
+  60000,
+);

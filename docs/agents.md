@@ -14,22 +14,31 @@ or its full path. Put each argument on a separate line, without quotes.
 On a phone, press **Add variable** for each secret and enter its name and value separately.
 On a computer, enter secret variables as `NAME=value`, one per line.
 
-Check the command and any variables supplied by the registry before you press **Add**.
+Check the name, command and variables before you press **Add**.
+For secrets, you see only the variable names.
 The program runs with your access to that computer.
-On a phone you can leave the page and return to **Agents** to see the result. If the
-connection drops, check the list before trying again.
+If your command fails, correct it and try again. On a phone, leaving the form clears
+your entries, including secrets. You can still see the result under **Agents**.
+If the connection drops, check the list before trying again.
 
-Open the entry to sign in. On a phone, you can also press **Check again**, update the
-program or remove it here. Once it is ready, you can choose it for a new session.
+Open the entry to see the command and variable names or to sign in if needed.
+On a phone, you can also press **Check again** or update the program here. Once it is ready, you can choose it for a new session.
 
 If the program has no recognised permission modes, **Auto** means it decides when to ask.
-A program that cannot reopen conversations needs a new session after it stops.
+When a program asks to edit files and sends the changes, you can review them on your
+computer or phone. If Whaleshark cannot show a question, it declines it when the program
+offers that choice so the turn can continue.
+
+A program that cannot reopen conversations stays open while idle. If it stops,
+start a new session.
 If a program stops offering models, choose **Agent's default** to clear a saved model.
 Stop any running turns before removing a program.
 
 The registry lists versions that run with `npx` or `uvx`. If the computer is offline, you can
 browse the last saved list. Open **Add agent** again to see newer versions and check the command
-before you press **Update**. Automatic updates skip these entries. **Remove** leaves your conversations readable.
+before you press **Update**. If someone removed the program, open the list again to add it.
+Automatic updates skip these entries. Press **Remove** and confirm to remove the program from the list.
+You can still read its conversations. They show its name with **(removed)**.
 
 ## Install and sign in
 
@@ -90,6 +99,11 @@ Press the name of the agent and model at the message box. You can choose:
 Open an agent in **Settings**, then **Agents** to choose which models you can pick. Switch off the
 ones you do not use, or press **Hide all** for a whole provider. A star puts a model in the
 favorites.
+
+You can add up to 20 models by ID. If the list already has 100 models, each new ID replaces a
+model near the end of the list. The default and models you added stay on the list. If the
+catalogue also lists an ID you added, **Remove** frees up a slot. The model may still appear
+under its catalogue name.
 
 The page says whether a model that the agent adds later starts switched on or off. After **Hide all**
 for every provider, or with more than 100 hidden models, new ones start switched off. Press **Show

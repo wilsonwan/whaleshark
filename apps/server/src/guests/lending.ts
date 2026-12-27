@@ -333,10 +333,17 @@ export class Lending {
 
   /** Copies the session, which nobody did before the hub asked for the loan. */
   #open(lent: Lent): OwnCopy | undefined {
-    lent.own ??= copyOf(this.#options, lent.loan, (change) => {
-      if (lent.sending?.isBegun) this.#queue(lent.sending, change);
-      this.#pump();
-    });
+    lent.own ??= copyOf(
+      this.#options,
+      lent.loan,
+      (change) => {
+        if (lent.sending?.isBegun) this.#queue(lent.sending, change);
+        this.#pump();
+      },
+      () => {
+        if (lent.sending?.isBegun) this.#line.restart();
+      },
+    );
     return lent.own;
   }
 

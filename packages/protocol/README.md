@@ -222,7 +222,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.stopSubagent`   | `session` and `item`, the timeline item id.                                                       | An empty object. See [Subagents](#subagents).                                                                                     |
 | `sessions.stop`           | `session`: a session's id.                                                                        | An empty object.                                                                                                                  |
 | `sessions.rename`         | `session`: a session's id. `title`: at most 1,000 characters before trimming.                     | An empty object. See [Titles](#titles).                                                                                           |
-| `sessions.pin`            | `session`: a session's id. `pinned`: a boolean.                                                   | An empty object. See [Pins](#pins).                                                                                               |
+| `sessions.pin`            | `session`: a session's id. `pinned`: a boolean. Optional `restore`: the removed pin time.         | An empty object. See [Pins](#pins).                                                                                               |
 | `sessions.keep`           | `session`: a session's id. `kept`: a boolean.                                                     | An empty object. See [Sessions of automations](#sessions-of-automations).                                                         |
 | `sessions.snooze`         | `session`: a session's id. `until`: a time, or `null`.                                            | An empty object. See [Snoozes](#snoozes).                                                                                         |
 | `sessions.goOn`           | `session`: a session's id. `on`: a boolean.                                                       | An empty object. See [Snoozes](#snoozes).                                                                                         |
@@ -998,6 +998,7 @@ Each session has one read mark, on the server, which every client sees: `unread`
 ### Pins
 
 - `sessions.pin` with `pinned` `true` sets `pinnedAt` to now; on a pinned session it keeps the earlier time. With `pinned` `false` it clears `pinnedAt`.
+- With `restore-pin`, Undo sends `pinned` `true` and `restore` equal to the previous `pinnedAt`. The server restores only the last pin removed from that session. A new pin or server restart invalidates the saved time. A mismatch fails with `session_busy`.
 - Pinning an archived session fails with `session_archived`. Unpinning one succeeds and changes nothing.
 
 ### Sessions of automations
@@ -1040,7 +1041,7 @@ With `delete-session`, `sessions.delete` removes one archived session. The machi
 
 ### Searching conversations
 
-`sessions.search` finds words inside conversations, of archived sessions too. It is there when the server announces `conversation-search`.
+`sessions.search` finds words inside conversations, of archived sessions too. It is there when the server announces `conversation-search`. With `project-conversation-search`, an optional `project` id limits the search to that folder before the result limit applies.
 
 - It takes `query`, bounded as in `sessions.archived`.
 - It replies with `epoch`; `places`, at most 50, the newest place of each session with the words, newest first; `sessions`, each session that `places` names, as an entity; and `complete`.
@@ -1890,18 +1891,20 @@ and `path`. Each page reads the current folder again and keeps the same entry an
 
 It takes `target`. Its result has `folder`, the working folder's real path, and `repository`, the status below, or `null` when the folder is not in a repository.
 
-| Field       | Meaning                                                                                                                                                                                                                                          |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `root`      | The repository's top-level folder, as a real path. It differs from `folder` when the folder is a subfolder of the repository.                                                                                                                    |
-| `branch`    | The current branch's short name, or `null` when the HEAD is detached.                                                                                                                                                                            |
-| `head`      | The HEAD commit's id, 40 or 64 lowercase hex characters, or `null` on a branch with no commit yet.                                                                                                                                               |
-| `upstream`  | `null` when the branch has no upstream. Else `name`, such as `origin/main`; `gone`, `true` when the upstream branch no longer exists on the remote; and `ahead` and `behind`, the commit counts, which are `null` exactly when `gone` is `true`. |
-| `operation` | `null`, or the operation in progress: `merge`, `rebase`, `cherry-pick`, `revert` or `bisect`.                                                                                                                                                    |
-| `entries`   | The files, below, at most 1,000.                                                                                                                                                                                                                 |
-| `counts`    | `conflicted`, `staged`, `unstaged` and `untracked`: how many files of each the whole status holds, listed or not. A file staged and changed again counts in both `staged` and `unstaged`.                                                        |
-| `complete`  | `false` when Git's output passed 32 MiB. `counts` are then those read before the limit, and are at least the real numbers.                                                                                                                       |
-| `truncated` | `true` when some files are not in `entries`.                                                                                                                                                                                                     |
-| `unlisted`  | How many files have a name that is not valid UTF-8. They are counted in `counts` and never listed, and no method can name them.                                                                                                                  |
+| Field        | Meaning                                                                                                                                                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `root`       | The repository's top-level folder, as a real path. It differs from `folder` when the folder is a subfolder of the repository.                                                                                                                    |
+| `branch`     | The current branch's short name, or `null` when the HEAD is detached.                                                                                                                                                                            |
+| `head`       | The HEAD commit's id, 40 or 64 lowercase hex characters, or `null` on a branch with no commit yet.                                                                                                                                               |
+| `upstream`   | `null` when the branch has no upstream. Else `name`, such as `origin/main`; `gone`, `true` when the upstream branch no longer exists on the remote; and `ahead` and `behind`, the commit counts, which are `null` exactly when `gone` is `true`. |
+| `pushAhead`  | Optional count of local commits missing from the same-named branch on the push remote. When absent, use the upstream count if available.                                                                                                         |
+| `pushBehind` | Optional count of commits on the push branch missing locally. When positive, publishing would fail because it pushes the local tip.                                                                                                              |
+| `operation`  | `null`, or the operation in progress: `merge`, `rebase`, `cherry-pick`, `revert` or `bisect`.                                                                                                                                                    |
+| `entries`    | The files, below, at most 1,000.                                                                                                                                                                                                                 |
+| `counts`     | `conflicted`, `staged`, `unstaged` and `untracked`: how many files of each the whole status holds, listed or not. A file staged and changed again counts in both `staged` and `unstaged`.                                                        |
+| `complete`   | `false` when Git's output passed 32 MiB. `counts` are then those read before the limit, and are at least the real numbers.                                                                                                                       |
+| `truncated`  | `true` when some files are not in `entries`.                                                                                                                                                                                                     |
+| `unlisted`   | How many files have a name that is not valid UTF-8. They are counted in `counts` and never listed, and no method can name them.                                                                                                                  |
 
 An entry:
 

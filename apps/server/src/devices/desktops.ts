@@ -39,6 +39,7 @@ interface Running {
   ready: Promise<DesktopHost>;
   host?: DesktopHost;
   driver?: DesktopDriver;
+  seenAtTouch?: number;
   closing?: Promise<void>;
   users: number;
   provisional: boolean;
@@ -217,12 +218,18 @@ export class Desktops {
     return this.#install?.busy ?? false;
   }
 
+  observation(session: string) {
+    const desk = this.#running.get(session);
+    return { id: desk?.id, touches: desk?.seenAtTouch ?? 0 };
+  }
+
   async drive<T>(
     session: string,
     act: DeviceAct,
     signal: AbortSignal,
     ask: AskInstall,
     work: (driver: DesktopDriver) => Promise<T>,
+    observation = this.observation(session),
   ) {
     signal.throwIfAborted();
     const id = await this.start(session, true);
@@ -237,7 +244,20 @@ export class Desktops {
       session,
       act,
       signal,
-      () => work(driver),
+      async () => {
+        const touches = this.#options.uses.touches(id);
+        if (act === "look") {
+          const result = await work(driver);
+          desk.seenAtTouch = touches;
+          return result;
+        }
+        if (
+          act !== "open" &&
+          (observation.touches !== touches || (observation.id && observation.id !== id))
+        )
+          throw new DeviceRefused("The desktop changed. Use desktop_look again.");
+        return work(driver);
+      },
       async () => {
         const program = await install.program(ask, signal);
         signal.throwIfAborted();

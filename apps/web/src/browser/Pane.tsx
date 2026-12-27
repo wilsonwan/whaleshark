@@ -76,7 +76,7 @@ export function Pane({
   const active = view && ["loading", "loaded", "blocked"].includes(view.state) ? view : undefined;
   const ready = !!active?.address && active.state !== "loading" && !problem;
   const pointing = usePoint(current, pane, ready ? active : undefined);
-  const size = active?.preview?.size;
+  const size = pointing.size;
   const marking = !!pointing.stage;
   const address = view?.address ?? "";
   const shown = view?.state === "loading" ? last || address : address || last;

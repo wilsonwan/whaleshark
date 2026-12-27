@@ -465,6 +465,21 @@ class TerminalScreenTest : ShellFixture() {
     }
 
     @Test
+    fun aPendingPasteWaitsForTheTerminalToReconnect() = runTest {
+        enter()
+        copy("one\ntwo")
+        choose("terminal-paste")
+        fake.drop()
+        settle()
+        tag("terminal-paste-confirm").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tap("terminal-paste-confirm")
+        settle()
+        assertEquals(listOf("one\rtwo"), typed)
+    }
+
+    @Test
     fun severalLinesFromThePhonesKeyboardAskFirstToo() = runTest {
         enter()
         compose.runOnIdle {
@@ -530,6 +545,37 @@ class TerminalScreenTest : ShellFixture() {
     }
 
     @Test
+    fun typingWaitsForTheLastByteAtTheNewWidth() = runTest {
+        enter()
+        choose("terminal-keyboard")
+        settle()
+        assertTrue(drawing.typing)
+        assertTrue(drawing.keyboard)
+        terminals.snapshot = 4
+        compose.runOnIdle { drawing.fits(TerminalSize(40, 30)) }
+        settle()
+        assertFalse(drawing.typing)
+        assertFalse(drawing.keyboard)
+        tag("terminal-note").assertTextEquals("Typing paused.")
+        compose.runOnIdle { drawing.acts.keyboardShown(false) }
+        print("t1", "abc")
+        assertFalse(drawing.typing)
+        assertFalse(drawing.keyboard)
+        compose.runOnIdle { drawing.type("reply") }
+        print("t1", "d")
+        assertTrue(drawing.printed.endsWith("abcd"))
+        assertTrue(drawing.keyboard)
+        assertTrue(drawing.typing)
+        tag("terminal-note").assertDoesNotExist()
+        compose.runOnIdle { drawing.type("x") }
+        settle()
+        assertEquals(listOf("x"), typed)
+        compose.runOnIdle { drawing.acts.keyboardShown(false) }
+        settle()
+        assertFalse(drawing.keyboard)
+    }
+
+    @Test
     fun anotherWidthFetchesTheLinesWrappedToIt() = runTest {
         enter()
         fun attaches() = fake.params("terminals.attach").size
@@ -550,6 +596,27 @@ class TerminalScreenTest : ShellFixture() {
         compose.runOnIdle { drawing.type("a") }
         settle()
         assertEquals(listOf("a"), typed)
+    }
+
+    @Test
+    fun choosingATabWhileATerminalStartsKeepsThatTabAttached() = runTest {
+        enter {
+            add("a", "A")
+            add("b", "B")
+        }
+        val hold = fake.hold("terminals.create")
+        choose("terminal-new")
+        settle()
+        tap("terminal-b")
+        settle()
+        terminals.resized("b", 50, 30)
+        settle()
+        val transfer = terminals.attached.getValue("b")
+        hold.complete(Unit)
+        settle()
+        tag("terminal-t1").assertExists()
+        tag("terminal-b").assertIsSelected()
+        assertEquals(mapOf("b" to transfer), terminals.attached)
     }
 
     @Test

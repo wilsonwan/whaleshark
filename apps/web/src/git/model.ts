@@ -213,6 +213,9 @@ export function branchLine(repository: GitRepository): BranchLine {
   return { name: repository.branch, note: repository.head === null ? "No commits yet" : null };
 }
 
+export const commitsToPush = (repository: GitRepository) =>
+  repository.pushAhead ?? repository.upstream?.ahead;
+
 export function upstreamLine(repository: GitRepository): string {
   const { upstream } = repository;
   if (upstream === null) return "No upstream";

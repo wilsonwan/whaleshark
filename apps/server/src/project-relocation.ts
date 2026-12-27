@@ -116,7 +116,11 @@ export function folderMissing(projects: Projects, id: string) {
 }
 
 export async function relocate(
-  options: Options & { folders: Folders; refresh: (id: string) => Promise<void> },
+  options: Options & {
+    checkSessions: (id: string) => Promise<void>;
+    folders: Folders;
+    refresh: (id: string, trustChanged: boolean) => Promise<void>;
+  },
   params: ParsedParams<"projects.relocate">,
 ) {
   const { db, projects, folders } = options;
@@ -138,6 +142,7 @@ export async function relocate(
   const warning = difference(before, after);
   const confirm = digest([id, current.path, path, selected.dev, selected.ino, before, after]);
   if (warning && params.confirm !== confirm) return { warning, confirm, missing: [] };
+  await options.checkSessions(id);
   const real = await folders.checkProjectFolder(path);
   const now = statSync(real);
   if (real !== path || selected.dev !== now.dev || selected.ino !== now.ino)
@@ -162,7 +167,7 @@ export async function relocate(
         ).run(repository, tree.id);
     }
   }
-  await options.refresh(id);
+  await options.refresh(id, trust !== undefined);
   const missing = db
     .prepare("SELECT folder FROM worktrees WHERE project_id=? AND state='missing'")
     .all(id)

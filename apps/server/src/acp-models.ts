@@ -102,6 +102,11 @@ export function modelOptions(answer: unknown, clean: TextCleaner, legacy = false
   const current = models.find((row) => row.default);
   return {
     models,
+    retiredLevel:
+      current && level && !current.defaultThinkingLevel && levels.length
+        ? thinkingLevelIdSchema.safeParse(level.current).data
+        : undefined,
+    retired: !current ? modelIdSchema.safeParse(model.current).data : undefined,
     modelId: model.id,
     levelId: level?.id,
     current,
@@ -133,6 +138,8 @@ export class AcpModels {
   readonly #show: (id?: string, name?: string) => void;
   readonly #clean: TextCleaner;
   #state?: Options;
+  #replayed?: Options;
+
   #initial?: Pair;
   #catalog?: AgentModel[];
   #selectedDefault?: Pair;
@@ -142,6 +149,10 @@ export class AcpModels {
     this.#clean = clean;
     this.#hooks = hooks;
     this.#show = show;
+  }
+
+  replay(update: unknown) {
+    this.#replayed = modelOptions(update, this.#clean, this.#hooks.custom) ?? this.#replayed;
   }
 
   initialize(reply: unknown) {
@@ -168,8 +179,12 @@ export class AcpModels {
     if (this.#hooks.sessionModelDefaults) this.#selectedDefault = effective(this.#state);
   }
 
-  observe(answer: unknown, fresh = false) {
-    const state = modelOptions(answer, this.#clean, this.#hooks.custom);
+  observe(answer: unknown, fresh = false, resume = false) {
+    const state =
+      modelOptions(answer, this.#clean, this.#hooks.custom) ??
+      this.#replayed ??
+      (resume ? this.#state : undefined);
+    this.#replayed = undefined;
     if (
       !fresh &&
       this.#state?.modelId === null &&
@@ -222,7 +237,9 @@ export class AcpModels {
     const text = acpTexts.modelRefused(this.#hooks.name);
     const refused = { outcome: "refused", text } as const;
     const failed = { outcome: "failed", text } as const;
-    const prior = effective(this.#state);
+    const retired =
+      this.#state?.retired ?? (this.#state?.retiredLevel ? this.#state.current?.id : undefined);
+    const prior = effective(this.#state) ?? (retired ? { model: retired, level: null } : undefined);
     const target =
       model ??
       this.#catalog?.find((row) => row.default)?.id ??
@@ -268,7 +285,7 @@ export class AcpModels {
       value: string,
       expected: { model: string; level?: string },
     ) => {
-      const before = this.selection;
+      const before = this.selection ?? (retired ? prior : undefined);
       const levelId = this.#state?.levelId;
       if (!before) return false;
       let replied = false;
@@ -331,7 +348,14 @@ export class AcpModels {
       )
         return false;
       const next = this.#state;
-      if (!next?.current || next.current.id !== id || next.ambiguous) return false;
+      if (!next?.current || next.current.id !== id || (next.ambiguous && !next.retiredLevel))
+        return false;
+      if (
+        next.retiredLevel &&
+        level === null &&
+        !next.current.thinkingLevels.some((row) => row.id === thinking)
+      )
+        thinking = next.current.thinkingLevels[0]?.id;
       const selected = changed && this.#hooks.sessionModelDefaults === true;
       if (selected) this.#selectedDefault = effective(next);
       if (thinking === undefined) return !next.levelId || selected;
@@ -348,7 +372,7 @@ export class AcpModels {
       );
     };
     if (await apply(target, desired)) return { outcome: "switched" };
-    if (uncertain || (wrote && !(await apply(prior.model, prior.level)))) {
+    if (uncertain || (wrote && (retired || !(await apply(prior.model, prior.level))))) {
       fail();
       return failed;
     }

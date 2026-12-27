@@ -366,6 +366,8 @@ function openThread(id: unknown, method: ThreadRequest["method"], params: Fields
     void respond(id, threadAnswer(thread, 0, false, params));
     return;
   }
+  if (existsSync(join(stateFolder, "held")))
+    return void fail(id, internalError, "Thread already has an active writer");
   const thread = params.threadId;
   const turns = typeof thread === "string" ? readTurns(thread) : undefined;
   if (typeof thread !== "string" || turns === undefined) {

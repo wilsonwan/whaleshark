@@ -1,4 +1,5 @@
-import { errorCode } from "@whaleshark/protocol";
+import { conversationHeldText, errorCode, maxMessageAttachments } from "@whaleshark/protocol";
+import { conversationHeld } from "./failure-words.ts";
 import { MethodError } from "./method-error.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -304,7 +305,8 @@ export async function isolatedAcp<T>(
       if (!closed || !removed || cleanupError || decision || signal.aborted)
         throw new Error(failed);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof MethodError && error.code === errorCode.conflict) throw error;
     throw new Error(failed);
   } finally {
     signal.removeEventListener("abort", end);
@@ -339,11 +341,16 @@ export async function acpCli(
   const sink = transcript(options.clean);
   const mapping = new AcpMapping(hooks, { ...sink, replayingHistory: true });
   let loading = false;
-  let user: { id: unknown; text: string } | undefined;
+  let selection: ReturnType<typeof modelOptions>;
+  let user:
+    | { id: unknown; text: string; parts: unknown[]; images: number; timestamp: unknown }
+    | undefined;
   function flushUser() {
     if (!user) return;
     mapping.endTurn({ outcome: "done" });
-    sink.user(user.text);
+    sink.at(user.timestamp);
+    if (user.text) user.parts.push({ type: "text", text: user.text });
+    sink.user(user.parts);
     mapping.beginTurn();
     user = undefined;
   }
@@ -356,13 +363,22 @@ export async function acpCli(
         !isObject(params.update)
       )
         return;
-      const { sessionUpdate, content, messageId } = params.update;
+      const { sessionUpdate, content, messageId, timestamp } = params.update;
+      if (sessionUpdate === "config_option_update")
+        selection = modelOptions(params.update, options.clean, true) ?? selection;
       if (sessionUpdate === "user_message_chunk" && isObject(content)) {
         if (user?.id !== messageId) flushUser();
-        user ??= { id: messageId, text: "" };
-        user.text = sink.append(user.text, blockText(content) ?? "");
+        user ??= { id: messageId, text: "", parts: [], images: 0, timestamp };
+        if (content.type === "image") {
+          if (user.text) user.parts.push({ type: "text", text: user.text });
+          user.text = "";
+          user.parts.push(
+            user.images++ < maxMessageAttachments ? content : { type: "text", text: "Image" },
+          );
+        } else user.text = sink.append(user.text, blockText(content) ?? "");
       } else {
         flushUser();
+        sink.at(timestamp);
         if (sessionUpdate === "compaction_update" || sessionUpdate === "usage_update")
           mapping.conversation(params.update, !!hooks.contextUsage);
         else mapping.update(params);
@@ -388,16 +404,31 @@ export async function acpCli(
             updated: typeof updatedAt === "string" ? Date.parse(updatedAt) || 0 : 0,
           };
           if (reference === sessionId && cwd === project?.folder) {
+            options.beforeLoad?.(row);
             mapping.setSession(reference);
             mapping.beginTurn();
             loading = true;
-            await ask("session/load", {
+            const loaded = await ask("session/load", {
               sessionId,
               cwd,
               mcpServers: [],
               _meta: isolation?.settings,
+            }).catch((error: unknown) => {
+              if (error instanceof Error && conversationHeld.test(error.message))
+                throw new MethodError(errorCode.conflict, conversationHeldText);
+              throw error;
             });
             loading = false;
+            const state = modelOptions(loaded, options.clean, true) ?? selection;
+            if (hooks.models && state && (state.current || state.retired)) {
+              const { current } = state;
+              row.offered = !!current && options.clean.whole(current.id) === current.id;
+              if (current && row.offered) {
+                row.model = current.id;
+                const level = current.defaultThinkingLevel;
+                if (level && options.clean.whole(level) === level) row.thinkingLevel = level;
+              }
+            }
             flushUser();
             mapping.endTurn({ outcome: "done" });
             row.items = sink.items();

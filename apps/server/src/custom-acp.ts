@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { copyFileSync, constants } from "node:fs";
 import { checkAdapterModes } from "./agent-modes.ts";
 import { isDeepStrictEqual } from "node:util";
@@ -28,10 +29,12 @@ import { acpAdapter, initializeParams, validateInitialize } from "./acp.ts";
 import type { AgentAdapter, CheckOptions } from "./adapter.ts";
 import type { AgentEnvironment } from "./agent-environment.ts";
 import { findProgram, pathFolders } from "./agent-program.ts";
+import { bestEffort } from "./best-effort.ts";
 import { compareVersions, parseVersion } from "./agent-versions.ts";
 import { maxJsonFileBytes, readJsonFile, writeJsonFile } from "./dictation/json-file.ts";
 import { copilotUsage } from "./copilot-usage.ts";
 import { MethodError } from "./method-error.ts";
+import { inTransaction } from "./session-store.ts";
 import { systemSessionClock } from "./timeline.ts";
 import { agentEnvironment, type Variables } from "./variables.ts";
 
@@ -46,7 +49,8 @@ const definition = acpCommand.extend({
   signedOut: z.boolean().default(false),
   modes: z.partialRecord(z.enum(permissionModes), z.string()).default({ auto: "initial" }),
 });
-type Definition = z.output<typeof definition>;
+const resume = Symbol("resume");
+type Definition = z.output<typeof definition> & { [resume]?: boolean };
 function refuse(text: string): never {
   throw new MethodError(errorCode.invalidParams, text);
 }
@@ -63,6 +67,7 @@ function program(row: Definition, env: AgentEnvironment) {
   return { command, args: [] };
 }
 function hooks(row: Definition): AcpHooks {
+  const initial = row.models.find((model) => model.default);
   return {
     custom: true,
     id: row.id,
@@ -73,6 +78,10 @@ function hooks(row: Definition): AcpHooks {
     readVersion: async () => parseVersion(row.version ?? "0.0.0"),
     modes: row.modes,
     models: !!row.models.length,
+    defaults: initial && {
+      model: initial.id,
+      level: (id) => (id === initial.id ? initial.defaultThinkingLevel : undefined),
+    },
     sessionModelDefaults: !!row.models.length,
     images: row.images,
     contextUsage: true,
@@ -103,8 +112,20 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
   let base = create();
   return {
     ...base,
+    get canResumeInAnotherFolder() {
+      return (
+        row[resume] ??
+        (async (options: CheckOptions) => {
+          await inspect(row, options, resume);
+          return row[resume] === true;
+        })
+      );
+    },
     get permissionModes() {
       return base.permissionModes;
+    },
+    get usesInheritedModel() {
+      return base.usesInheritedModel;
     },
     get sessionModelDefaults() {
       return base.sessionModelDefaults;
@@ -144,7 +165,11 @@ function adapter(row: Definition, save: (row: Definition, copy: Definition) => v
     open: (options) => base.open({ ...options, env: { ...row.defaults, ...options.env } }),
   };
 }
-async function inspect(row: Definition, options: CheckOptions, authMethod?: string) {
+async function inspect(
+  row: Definition,
+  options: CheckOptions,
+  authMethod?: string | typeof resume,
+) {
   const run = { ...options, env: { ...row.defaults, ...options.env } };
   const file = program(row, run.env);
   const config = hooks(row);
@@ -158,6 +183,8 @@ async function inspect(row: Definition, options: CheckOptions, authMethod?: stri
       (reply) => validateInitialize(config, reply),
       {
         initialized: async (reply, ask, folder, facts) => {
+          row[resume] = facts.load || facts.resume;
+          if (authMethod === resume) return;
           row.images = facts.prompt.image;
           row.auth =
             isObject(reply) && Array.isArray(reply.authMethods)
@@ -212,7 +239,7 @@ async function inspect(row: Definition, options: CheckOptions, authMethod?: stri
     );
   } catch {
     refuse(
-      authMethod
+      typeof authMethod === "string"
         ? `Could not sign in with ${row.command}.`
         : `Could not start ${row.command}. Check the command and its arguments.`,
     );
@@ -230,6 +257,7 @@ function newer(version: string, old: Definition) {
   return !!old.version && compareVersions(parseVersion(version)!, parseVersion(old.version)!) > 0;
 }
 export class CustomAcp {
+  #db: DatabaseSync;
   #dir: string;
   #file: string;
   #rows: Definition[] = [];
@@ -239,12 +267,20 @@ export class CustomAcp {
   #stop = new AbortController();
   #inspected: (id: string, modelsChanged: boolean) => void;
   constructor(
+    db: DatabaseSync,
     dir: string,
     adapters: AgentAdapter[],
     log: (line: string) => void,
     inspected: (id: string, modelsChanged: boolean) => void,
   ) {
     this.#inspected = inspected;
+    this.#db = db;
+    db.exec(
+      `CREATE TABLE IF NOT EXISTS removed_acp (
+        session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+        id TEXT NOT NULL, name TEXT NOT NULL
+      ) STRICT`,
+    );
     this.#dir = dir;
     this.#file = join(dir, "custom-acp.json");
     this.#adapters = adapters;
@@ -302,9 +338,24 @@ export class CustomAcp {
   has(id: string) {
     return this.#rows.some((row) => row.id === id);
   }
-  describe(agent: Agent) {
+  removedName(id: string) {
+    const row = this.#db.prepare("SELECT name FROM removed_acp WHERE id = ?").get(id);
+    return row && String(row.name);
+  }
+  removed() {
+    const rows = this.#db.prepare("SELECT DISTINCT id, name FROM removed_acp").all();
+    return rows.length
+      ? Object.fromEntries(rows.map(({ id, name }) => [String(id), String(name)]))
+      : undefined;
+  }
+  describe(agent: Agent, env: string[]) {
     const row = this.#rows.find((entry) => entry.id === agent.id);
-    return row ? { ...agent, acp: { auth: row.auth } } : agent;
+    if (!row) return agent;
+    const variables = [...new Set([...Object.keys(row.defaults ?? {}), ...env])];
+    return {
+      ...agent,
+      acp: { auth: row.auth, program: { command: row.command, args: row.args, variables } },
+    };
   }
   async change(
     change: AcpChange,
@@ -332,6 +383,8 @@ export class CustomAcp {
           : change.action === "install" && row.key === change.key,
       );
       if ("id" in change && !old) refuse("This agent has been removed.");
+      if (change.action === "install" && change.update !== undefined && change.update !== old?.id)
+        refuse("This agent has been removed.");
       const id = old?.id ?? "acp" + randomUUID().replaceAll("-", "");
       const rows = this.#rows.filter((row) => row.id !== id);
       let next: AgentAdapter | undefined;
@@ -371,8 +424,17 @@ export class CustomAcp {
             refuse(`Could not sign in with ${row.command}.`);
           next = adapter(row, this.#saveInspection);
           rows.push(row);
+          this.#save(rows);
+        } else {
+          variables.checkRemoval(id);
+          inTransaction(this.#db, () => {
+            this.#db
+              .prepare(`INSERT OR REPLACE INTO removed_acp (session, id, name)
+                SELECT id, agent, ? FROM sessions WHERE agent = ?`)
+              .run(old!.name, id);
+            this.#save(rows);
+          });
         }
-        this.#save(rows);
       } catch (error) {
         for (const name of saved) variables.setSecret(id, name, null);
         throw error;
@@ -384,7 +446,7 @@ export class CustomAcp {
           1,
         );
       if (next) this.#adapters.push(next);
-      else variables.remove(id);
+      else bestEffort(() => variables.remove(id));
       changed(id);
       return { id };
     } finally {

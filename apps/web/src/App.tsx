@@ -1,3 +1,4 @@
+import { dropMissingBrowserMarks } from "./browser";
 import { createForgeNavigation, setForgeNavigation, type ForgeNavigation } from "./forge";
 import type { Workspace } from "./machines/workspace";
 import { SpeechSourcesContext } from "./dictation/place";
@@ -133,18 +134,21 @@ function useAppNotice(
       if (source.forMachine) {
         for (const row of state.machines)
           if (ready(row.connection)) dropMissingDrafts(row.id, ids, projects);
-        dropMissingCommitDrafts((id) => {
-          if (ids.has(id)) return true;
+        const exists = (id: string) => {
           const machine = splitId(id)?.machine;
           const row = state.machines.find((row) => row.id === machine);
           if (!row || change?.deletedSessions?.includes(id)) return false;
-          if (row.connection.source === "sample") return !ready(row.connection);
           const prior = previous?.machines.find((row) => row.id === machine);
+          if (prior?.serverId && row.serverId && prior.serverId !== row.serverId) return false;
+          if (ids.has(id)) return true;
+          if (row.connection.source === "sample") return !ready(row.connection);
           if (ready(row.connection) && (!prior || !ready(prior.connection))) {
             const release = source.showReference(id, () => release());
           }
           return true;
-        });
+        };
+        dropMissingCommitDrafts(exists);
+        dropMissingBrowserMarks(exists);
         return;
       }
       const status = source.getConnection();
@@ -153,6 +157,7 @@ function useAppNotice(
       const exists = (id: string) => [...sessionsOf.values()].some((known) => known.has(id));
       if (ready(status)) dropMissingDrafts(machineOf(status), ids, projects);
       dropMissingCommitDrafts(exists);
+      dropMissingBrowserMarks(exists);
     };
     const stops = [source.subscribe(drop), source.subscribeConnection(() => drop())];
     drop();

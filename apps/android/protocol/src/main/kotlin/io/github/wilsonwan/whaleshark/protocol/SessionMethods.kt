@@ -65,6 +65,14 @@ data class Agent(
     val acp: AcpDetails? = null,
 )
 
+class ListedAgents(private val offered: List<Agent>, val removed: Map<String, String>) :
+    AbstractList<Agent>() {
+    override val size
+        get() = offered.size
+
+    override fun get(index: Int) = offered[index]
+}
+
 data class StartedSession(val id: String, val data: EntityData.Session)
 
 private fun readMode(f: Fields): OfferedMode? {
@@ -214,7 +222,17 @@ object SessionMethods {
     val restorePage = SessionMethod("pages.restore") { readPageRecord(it.fields("page")) }
     val agents =
         SessionMethod("agents.list") {
-            it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent)
+            ListedAgents(
+                it.list("agents", max = Limits.MAX_AGENTS, read = ::readAgent),
+                it.optional("removed") { value, path ->
+                        readObject(value, path).mapValues { (id, name) ->
+                            if (id.length > Limits.MAX_AGENT_ID_LENGTH || !agentId.matches(id))
+                                invalid(path, "invalid agent id")
+                            readText(name, path, 128)
+                        }
+                    }
+                    .orEmpty(),
+            )
         }
     val commands = SessionMethod("sessions.commands", ::readCommands)
     val skills = SessionMethod("skills.list", ::readSkills)

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import { sessionsGoOnFeature, settingsEntityId } from "@whaleshark/protocol";
-import { serverReleaseFileName } from "@whaleshark/server-release";
+import { programDir, serverReleaseFileName } from "@whaleshark/server-release";
 import { FakeSocket } from "../fake-socket";
 import { ServerConnection } from "../server-connection";
 import type { CarrierDeps } from "../ssh/carrier";
@@ -10,7 +12,7 @@ import { MachineStore } from "../ssh/store";
 import { entry, FakeChild, temporaryFolder } from "../ssh/test-support";
 import { Setup } from "./actions";
 import { LeftVersion } from "./left-version";
-import { Output, prefix, type localScript } from "./run";
+import { localRollback, Output, prefix, type localScript } from "./run";
 import { probeScript, updateCodes } from "./scripts";
 import { ServerUpdates } from "./updates";
 
@@ -266,6 +268,7 @@ async function app(
     }
   }
   return {
+    home,
     id,
     updates,
     registry,
@@ -643,6 +646,77 @@ test.each([
   expect(one.stage()?.state).toBe(
     version === "3.0.0" ? undefined : result.startsWith("failed") ? "failed" : "older",
   );
+});
+
+test("local settings can cancel an update left by a newer phone", async () => {
+  const computer = new Computer("1.5.0");
+  computer.update = "aaaaaaaaaaa1 itself wait 2.0.0";
+  const one = await opened(computer, { carries: "1.5.0", own: true });
+  await one.answers();
+  expect((await one.updates.invoke("probe", one.id, "background")).ok).toBe(true);
+  await one.pass();
+  expect(one.stage()).toMatchObject({
+    state: "waiting",
+    updateId: "aaaaaaaaaaa1",
+    automatic: true,
+    busy: false,
+  });
+  expect((await one.updates.invoke("cancelUpdate", one.id, "aaaaaaaaaaa1")).ok).toBe(true);
+  expect(computer.asked).toEqual(["cancel"]);
+});
+
+test("an app matching the current server can cancel a newer update before rollback", async () => {
+  const computer = new Computer("1.5.0");
+  const newer = await opened(computer);
+  await newer.answers({ byItself: true });
+  const current = await opened(computer, { carries: "1.5.0" });
+  await current.answers({ byItself: true });
+  const probe = current.updates.invoke("probe", current.id);
+  await current.pass();
+  expect((await probe).ok).toBe(true);
+  expect(current.stage()).toMatchObject({ state: "waiting", updateId: "aaaaaaaaaaa1" });
+  const cancel = current.updates.invoke("cancelUpdate", current.id, "aaaaaaaaaaa1");
+  await current.pass();
+  expect((await cancel).ok).toBe(true);
+  expect(computer.result).toBe("cancelled 2.0.0");
+  expect(current.stage()).toBeUndefined();
+
+  const local = { home: current.home, env: { HOME: current.home } };
+  const program = programDir(local);
+  const result = join(program, ".update-result");
+  mkdirSync(join(program, computer.current), { recursive: true });
+  mkdirSync(join(program, "1.0.0"));
+  symlinkSync(computer.current, join(program, "current"));
+  writeFileSync(result, computer.result + "\n");
+  writeFileSync(
+    join(program, computer.current, "node"),
+    `#!/bin/sh
+cd "$HOME/.local/share/whaleshark/server" || exit 1
+ln -sfn 1.0.0 current
+echo 'undone 1.5.0 ' > .update-result
+`,
+    { mode: 0o700 },
+  );
+  const rolled = await localRollback(local, {
+    action: "rollback",
+    signal: new AbortController().signal,
+    progress: () => {},
+  });
+  expect(rolled.code).toBe(0);
+  computer.current = readlinkSync(join(program, "current"));
+  expect(computer.current).toBe("1.0.0");
+  computer.result = readFileSync(result, "utf8").trim();
+  expect(computer.result).toBe("cancelled 2.0.0");
+  for (const app of [newer, current]) {
+    await app.drop();
+    await app.reconnects();
+    await app.answers({ byItself: true });
+    await app.pass(130_000);
+  }
+  expect(computer.handed).toEqual([alone]);
+  const later = await opened(computer, { carries: "2.1.0" });
+  await later.answers({ byItself: true });
+  expect(computer.handed).toEqual([alone, { ...alone, version: "2.1.0" }]);
 });
 
 test("an older app leaves a newer server and a newer update alone", async () => {

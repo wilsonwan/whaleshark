@@ -1,10 +1,17 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { plainText } from "./clean-text.ts";
 import { transcript } from "./cli-conversations.ts";
-import { randomUUID } from "node:crypto";
+import { lines } from "./cli-files.ts";
+import { desktopPng } from "./devices/desktop-png.ts";
+import { randomBytes, randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import {
   appendFileSync,
   chmodSync,
+  readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   existsSync,
@@ -25,6 +32,7 @@ import {
   known,
   refusal,
   start,
+  stop,
   timeline,
   turn,
   useSessionServers,
@@ -32,6 +40,43 @@ import {
 
 vi.setConfig({ testTimeout: 60000 });
 useSessionServers();
+
+const blue = desktopPng({ width: 1, height: 1, pixels: Uint8Array.of(0, 0, 255, 255) }).toString(
+  "base64",
+);
+
+test("a cutoff inside Pi setup leaves the first picture and reply without an omission notice", async () => {
+  const path = join(home, "setup.jsonl");
+  const prompt = {
+    type: "message",
+    message: { role: "user", content: [{ type: "image", data: blue }] },
+  };
+  const reply = { type: "message", message: { role: "assistant", content: "Blue" } };
+  const history = [prompt, reply].map((row) => JSON.stringify(row)).join("\n");
+  writeFileSync(
+    path,
+    [
+      JSON.stringify({ type: "session", cwd: folder }),
+      JSON.stringify({ type: "model_change", modelId: "vision" }),
+      history,
+    ].join("\n"),
+  );
+  expect(await lines(path, Buffer.byteLength(history) + 10, "pi")).toMatchObject({
+    cut: false,
+    records: [prompt, reply],
+  });
+});
+
+function expectNoInheritedChoice(session: string) {
+  const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
+  try {
+    expect(
+      db.prepare("SELECT 1 FROM cli_model_choices WHERE session_id = ?").get(session),
+    ).toBeUndefined();
+  } finally {
+    db.close();
+  }
+}
 
 test("continue a terminal transcript once, keeping its messages and resume id", async () => {
   const dir = join(home, "custom/projects", folder.replace(/[^a-zA-Z0-9]/gu, "-"));
@@ -50,9 +95,9 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
       uuid,
       parentUuid,
       isSidechain: false,
-      timestamp: new Date().toISOString(),
+      timestamp: new Date(uuid === user ? 1000 : uuid === step ? 2000 : 3000).toISOString(),
       entrypoint: "cli",
-      message: { role: type, content },
+      message: { role: type, content, model: "stand-in-large-1", effort: "low" },
     });
   const path = join(dir, sessionId + ".jsonl");
   writeFileSync(
@@ -96,7 +141,10 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
   const client = await connect();
   await client.client.call("settings.update", {
     agentPreferences: {
-      claudecode: { env: [{ name: "CLAUDE_CONFIG_DIR", value: join(home, "custom") }] },
+      claudecode: {
+        added: [{ id: "stand-in-large-1" }],
+        env: [{ name: "CLAUDE_CONFIG_DIR", value: join(home, "custom") }],
+      },
     },
   });
   const list = () => client.client.call("sessions.cli", {});
@@ -120,12 +168,22 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
   expect(first).toEqual(second);
   expect((await list()).conversations).toEqual([]);
   const { session } = first;
+  expectNoInheritedChoice(session);
   expect(known(await timeline(client, session))).toMatchObject([
-    { kind: "user", text: "Find the tide" },
-    { kind: "tool", status: "done", tool: { kind: "command", command: "pwd", output: "dock" } },
+    { kind: "user", text: "Find the tide", time: 1000 },
+    {
+      kind: "tool",
+      time: 2000,
+      status: "done",
+      tool: { kind: "command", command: "pwd", output: "dock" },
+    },
     { kind: "tool", status: "done", tool: { name: "Agent", output: "report" } },
-    { kind: "agent", text: "High at noon" },
+    { kind: "agent", text: "High at noon", time: 3000 },
   ]);
+  expect(await entityData(client, "session", session)).toMatchObject({
+    model: "stand-in-large",
+    thinkingLevel: "low",
+  });
   const { project } = await entityData(client, "session", session);
   await client.client.call("projects.setTrust", { project, trust: "trusted" });
   expect(await turn(client, session, "recall")).toBe("done");
@@ -153,6 +211,16 @@ test.each(["Chart a route", ""])(
     const id = randomUUID();
     const dir = join(home, ".codex-stand-in");
     mkdirSync(join(dir, "threads"), { recursive: true });
+    const path = join(home, ".codex/sessions", "rollout-" + id + ".jsonl");
+    mkdirSync(join(home, ".codex"), { recursive: true });
+    mkdirSync(join(home, "rollouts"));
+    symlinkSync(join(home, "rollouts"), join(home, ".codex/sessions"));
+    writeFileSync(
+      path,
+      JSON.stringify({ type: "turn_context", payload: { model: "large", effort: "high" } }) +
+        "\n" +
+        JSON.stringify({ type: "response_item", output: "x".repeat(2300000) }),
+    );
     writeFileSync(join(dir, "threads", id), '{"turns":1}');
     writeFileSync(
       join(dir, "cli"),
@@ -160,10 +228,13 @@ test.each(["Chart a route", ""])(
         id,
         cwd: folder,
         source: "cli",
+        status: { type: preview ? "idle" : "notLoaded" },
         preview,
+        model: "large",
+        reasoningEffort: preview ? null : "low",
         oversized: !preview,
         updatedAt: 1700000000,
-        path: "private storage",
+        path: preview ? path : "private storage",
         turns: [
           {
             id: "t1",
@@ -172,8 +243,17 @@ test.each(["Chart a route", ""])(
                 type: "userMessage",
                 id: "u",
                 content: preview
-                  ? [{ type: "text", text: preview }]
-                  : [{ type: "image", url: "data:image/png;base64,AA==" }],
+                  ? [
+                      { type: "text", text: preview },
+                      { type: "image", url: "data:image/png;base64,AA==" },
+                      { type: "text", text: "Middle" },
+                      { type: "image", url: "data:image/png;base64," + blue },
+                      { type: "text", text: "Tomorrow" },
+                    ]
+                  : Array.from({ length: 12 }, (_, i) => ({
+                      type: "localImage",
+                      path: i + ".png",
+                    })),
               },
               {
                 type: "collabAgentToolCall",
@@ -185,7 +265,15 @@ test.each(["Chart a route", ""])(
                 prompt: "Check",
                 agentsStates: { child: { status: "completed", message: "report" } },
               },
-              { type: "agentMessage", id: "a", text: "Sail east" },
+              {
+                type: "subAgentActivity",
+                id: "activity",
+                agentThreadId: "second",
+                kind: "started",
+                agentPath: "/root/chart",
+                startedAtMs: 1699999899123,
+              },
+              { type: "agentMessage", id: "a", text: "Sail east", createdAt: 1699999900 },
             ],
           },
         ],
@@ -200,6 +288,7 @@ test.each(["Chart a route", ""])(
           codex: { env: [{ name: "CODEX_HOME", value: join(home, "signed-out") }] },
         },
       });
+    await client.client.call("projects.setChoices", { project, startMode: "ask" });
     await client.client.call("projects.setVariables", {
       project,
       env: [
@@ -210,22 +299,51 @@ test.each(["Chart a route", ""])(
     if (!preview)
       expect(listing).toMatchObject({ problems: [{ name: "Codex", reason: "signed-out" }] });
     const { conversations } = listing;
-    expect(conversations).toMatchObject([{ folder, title, agent: "codex" }]);
+    expect(conversations).toMatchObject([{ folder, title, agent: "codex", active: !!preview }]);
     expect(JSON.stringify(conversations)).not.toContain("private storage");
     const { session } = await client.client.call("sessions.continueCli", {
       id: conversations[0]!.id,
       confirmed: true,
     });
-    expect((await entityData(client, "session", session)).project).toBe(project);
+    expect(await entityData(client, "session", session)).toMatchObject({
+      project,
+      mode: "ask",
+      model: "large",
+      thinkingLevel: preview ? "high" : "low",
+    });
     expect(known(await timeline(client, session))).toMatchObject([
-      ...(preview ? [{ kind: "user", text: preview }] : [{ kind: "agent", text: "First reply" }]),
+      ...(!preview ? [{ kind: "agent", text: "First reply" }] : []),
+      {
+        kind: "user",
+        text: preview
+          ? preview + "\nImage\nMiddle\nTomorrow"
+          : Array<string>(12).fill("Image").join("\n"),
+        ...(preview && { attachments: [{ kind: "image" }] }),
+        time: 0,
+      },
       { kind: "tool", status: "done", tool: { name: "spawnAgent", output: "report" } },
-      { kind: "agent", text: "Sail east" },
+      { kind: "subagent", time: 1699999899123 },
+      { kind: "agent", text: "Sail east", time: 1699999900000 },
     ]);
+    if (preview) {
+      const held = join(dir, "held");
+      writeFileSync(held, "");
+      expect(await turn(client, session, "env")).toBe("error");
+      expect((await timeline(client, session)).at(-1)).toMatchObject({
+        kind: "turn-end",
+        why: "Another program has this conversation open. Close it there and try again.",
+      });
+      rmSync(held);
+    }
+    expectNoInheritedChoice(session);
     expect(await turn(client, session, "env")).toBe("done");
     expect((await entityData(client, "session", session)).title).toBe(title);
     expect(known(await timeline(client, session)).at(-1)).toMatchObject({
       text: expect.stringContaining("request: thread/resume"),
+    });
+    expect(await turn(client, session, "models")).toBe("done");
+    expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+      text: expect.stringContaining(preview ? "large high" : "large low"),
     });
   },
 );
@@ -245,6 +363,10 @@ test("Pi skips damaged records and keeps the newest messages with a cut line", a
       }),
     );
   }
+  lines.push(
+    JSON.stringify({ type: "model_change", provider: "example", modelId: "vision" }),
+    JSON.stringify({ type: "thinking_level_change", thinkingLevel: "low" }),
+  );
   writeFileSync(log, lines.join("\n"));
   writeFileSync(
     join(dir, "invalid.jsonl"),
@@ -259,15 +381,20 @@ test("Pi skips damaged records and keeps the newest messages with a cut line", a
     );
   }
   const older = join(dir, "older.jsonl");
+  const png = picture(4);
+  const image = { type: "image", data: png.toString("base64") };
   writeFileSync(
     older,
     [
       JSON.stringify({ type: "session", id: "older", cwd: folder }),
+      JSON.stringify({ type: "model_change", provider: "example", modelId: "vision" }),
+      JSON.stringify({ type: "thinking_level_change", thinkingLevel: "medium" }),
       JSON.stringify({
         type: "message",
-        message: { role: "user", content: [{ type: "image", data: "AA==" }] },
+        message: { role: "user", content: [image, image] },
       }),
       lines[3],
+      JSON.stringify({ type: "model_change", provider: "example", modelId: "retired" }),
     ].join("\n"),
   );
   utimesSync(older, 100, 100);
@@ -287,81 +414,313 @@ test("Pi skips damaged records and keeps the newest messages with a cut line", a
       thinkingLevel: "medium",
     }),
   );
+  writeFileSync(
+    join(home, "pi-sessions", "older"),
+    JSON.stringify({
+      history: 1,
+      usage: 0,
+      model: { provider: "example", id: "plain", input: ["text"] },
+      thinkingLevel: "off",
+    }),
+  );
   await start("pi");
   const client = await connect();
-  await addProject(client);
+  const project = await addProject(client);
   const { conversations } = await client.client.call("sessions.cli", {});
+  const terminal = spawn(
+    process.execPath,
+    ["-e", "process.stdin.resume()", "--", "--session", older],
+    {
+      argv0: "pi",
+      cwd: folder,
+    },
+  );
+  const closed = once(terminal, "close");
+  try {
+    expect((await client.client.call("sessions.cli", {})).conversations).toMatchObject([
+      { active: false },
+      { active: true },
+    ]);
+    expect(
+      (await refusal(client.client.call("sessions.continueCli", { id: conversations[1]!.id })))
+        .code,
+    ).toBe("conflict");
+  } finally {
+    terminal.stdin.end();
+    await closed;
+  }
   expect(conversations).toMatchObject([
-    { title: "Tide 0", agent: "pi", active: true },
+    { title: "Tide 0", agent: "pi", active: false },
     { title: "Pi conversation", updated: 100000, active: false },
   ]);
   const params = { id: conversations[0]!.id, confirmed: true };
   const recent = { id: conversations[1]!.id };
   utimesSync(older, new Date(), new Date());
-  expect((await refusal(client.client.call("sessions.continueCli", recent))).code).toBe("conflict");
-  await client.client.call("sessions.continueCli", { ...recent, confirmed: true });
+  await client.client.call("projects.setChoices", { project, startMode: "ask" });
+  expect(
+    (await refusal(client.client.call("sessions.continueCli", { ...recent, confirmed: true })))
+      .code,
+  ).toBe("mode_unavailable");
+  await client.client.call("projects.setChoices", { project, startMode: null });
+  const imported = await client.client.call("sessions.continueCli", recent);
+  expect(known(await timeline(client, imported.session))).toMatchObject([
+    {
+      kind: "user",
+      text: "",
+      attachments: [
+        { kind: "image", size: png.length },
+        { kind: "image", size: png.length },
+      ],
+    },
+    { kind: "agent", text: "Reply 0" },
+    { kind: "notice", text: expect.stringContaining("default") },
+  ]);
+  expect(await turn(client, imported.session, "models")).toBe("done");
+  expect(known(await timeline(client, imported.session)).at(-1)).toMatchObject({
+    text: expect.stringContaining("example/vision medium"),
+  });
   writeFileSync(log, "broken");
   await refusal(client.client.call("sessions.continueCli", params));
   writeFileSync(log, lines.join("\n"));
+  const listings = () => readFileSync(join(home, "pi-listings"), "utf8").trim().split("\n").length;
+  const before = listings();
   const { session } = await client.client.call("sessions.continueCli", params);
+  expect(await entityData(client, "session", session)).toMatchObject({
+    model: "example/vision",
+    thinkingLevel: "low",
+  });
+  expect(listings() - before).toBe(1);
   const items = known(await timeline(client, session));
-  expect(await turn(client, session, "hello")).toBe("done");
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+    text: expect.stringContaining("example/vision low"),
+  });
   expect(items.at(-1)).toMatchObject({ kind: "agent", text: "Reply 159" });
   expect(items[0]).toMatchObject({ kind: "notice", text: "Earlier messages were left out." });
 });
 
-test.each(["opencode", "copilot-usage"])("loads earlier turns through %s", async (setup) => {
-  const acp = setup === "copilot-usage";
-  const dir = join(home, acp ? ".acp-stand-in" : ".opencode-stand-in");
+test.each(["copilot-usage", "acp"])("a retired model leaves the choice to %s", async (setup) => {
+  const dir = join(home, ".acp-stand-in");
   mkdirSync(dir);
-  const id = acp ? "stand-in-session-1" : "ses_old";
-  const title = "Earlier message 1";
-  const alias = join(home, "alias");
-  symlinkSync(folder, alias);
+  const sessionId = setup === "acp" ? randomUUID() : "stand-in-session-1";
+  writeFileSync(join(dir, sessionId), "1");
+  writeFileSync(join(dir, "retired-model"), "");
   writeFileSync(
-    join(dir, id),
-    acp
-      ? "1"
-      : JSON.stringify({
-          id,
-          title,
-          location: { directory: alias },
-          time: { updated: 1 },
-          permissions: [],
-          agent: "build",
-        }),
+    join(home, "listed-session"),
+    JSON.stringify({ sessionId, cwd: folder, title: "Tide" }),
   );
-  if (acp)
-    writeFileSync(
-      join(home, "listed-session"),
-      JSON.stringify({ sessionId: id, cwd: folder, title, updatedAt: new Date().toISOString() }),
-    );
   await start(setup);
   const client = await connect();
   await addProject(client);
   const { conversations } = await client.client.call("sessions.cli", {});
-  expect(conversations).toMatchObject([{ folder, title }]);
   const { session } = await client.client.call("sessions.continueCli", {
     id: conversations[0]!.id,
     confirmed: true,
   });
-  expect(known(await timeline(client, session))).toMatchObject([
-    acp
-      ? { kind: "compaction", status: "done", tokensBefore: 87 }
-      : { kind: "user", text: "First message" },
-    { kind: "user", text: acp ? title + "x".repeat(40000) + " end" : title },
-    acp
-      ? { kind: "tool", status: "done", tool: { kind: "edit" } }
-      : { kind: "compaction", status: "done" },
-    { kind: "agent", text: "Earlier reply 1" },
-  ]);
-  expect(await turn(client, session, acp ? "history" : "env")).toBe("done");
-  expect(
-    known(await timeline(client, session)).filter(
-      (i) => i.kind === "user" && i.text.startsWith(title),
-    ),
-  ).toHaveLength(1);
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+    kind: "notice",
+    text: expect.stringContaining("default"),
+  });
+  expect(readdirSync(dir).sort()).toEqual(["retired-model", sessionId].sort());
+  expect(await turn(client, session, "models")).toBe("done");
+  expect(known(await timeline(client, session)).at(-1)).toMatchObject({
+    text: setup === "acp" ? "gone high" : "gone low",
+  });
 });
+
+test.each(["opencode", "copilot-usage", "retired", "project", "lost-level", "models-fail"])(
+  "loads earlier turns through %s",
+  async (setup) => {
+    const acp = setup === "copilot-usage";
+    const retired = setup === "retired";
+    const fallback = retired || setup === "models-fail";
+    const lost = setup === "lost-level";
+    const local = setup === "project" || lost;
+    if (local) writeFileSync(join(folder, "opencode.json"), "{}");
+    const model = {
+      providerID: "test",
+      id: retired ? "gone" : local ? "local" : "example",
+      variant: lost ? "gone" : "low",
+    };
+    const dir = join(home, acp ? ".acp-stand-in" : ".opencode-stand-in");
+    mkdirSync(dir);
+    const id = acp ? "stand-in-session-1" : "ses_old";
+    const title = "Earlier message 1";
+    const alias = join(home, "alias");
+    symlinkSync(folder, alias);
+    writeFileSync(
+      join(dir, id),
+      acp
+        ? "1"
+        : JSON.stringify({
+            id,
+            title,
+            location: { directory: alias },
+            time: { updated: 1 },
+            permissions: [],
+            agent: "build",
+            model,
+          }),
+    );
+    if (acp)
+      writeFileSync(
+        join(home, "listed-session"),
+        JSON.stringify({ sessionId: id, cwd: folder, title, updatedAt: new Date().toISOString() }),
+      );
+    const server = await start(retired || local ? "opencode" : setup);
+    let client = await connect();
+    if (retired)
+      await client.client.call("settings.update", {
+        agentPreferences: { opencode: { added: [{ id: "test/gone" }] } },
+      });
+    await addProject(client);
+    const { conversations } = await client.client.call("sessions.cli", {});
+    expect(conversations).toMatchObject([{ folder, title }]);
+    const { session } = await client.client.call("sessions.continueCli", {
+      id: conversations[0]!.id,
+      confirmed: true,
+    });
+    expect(known(await timeline(client, session))).toMatchObject([
+      acp
+        ? { kind: "compaction", status: "done", tokensBefore: 87 }
+        : { kind: "user", text: "First message", time: 0 },
+      {
+        kind: "user",
+        text: acp
+          ? title + "x".repeat(40000) + "\n" + Array<string>(12).fill("Image").join("\n") + "\nend"
+          : title,
+      },
+      acp
+        ? { kind: "tool", status: "done", tool: { kind: "edit" } }
+        : { kind: "compaction", status: "done" },
+      { kind: "agent", text: "Earlier reply 1", time: acp ? 0 : 1 },
+      ...(fallback ? [{ kind: "notice", text: expect.stringContaining("default") }] : []),
+    ]);
+    expect(await entityData(client, "session", session)).toMatchObject({
+      model: fallback ? null : acp ? "one" : "test/" + model.id,
+      thinkingLevel: fallback ? null : model.variant,
+    });
+    if (fallback) {
+      await stop(server);
+      await start("opencode");
+      client = await connect();
+    }
+    expect(await turn(client, session, acp ? "history" : "env")).toBe("done");
+    if (!acp) {
+      const saved = () => JSON.parse(readFileSync(join(dir, id), "utf8")) as unknown;
+      expect(saved()).toMatchObject({ model });
+      const log = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+      expect(log).not.toContain("/session/ses_old/model");
+      const prompt = log.split("\n").find((line) => line.includes("/session/ses_old/prompt "));
+      if (lost) {
+        expect(prompt).toContain('"id":"local"');
+        expect(prompt).toContain('"variant":"default"');
+        await stop(server);
+        await start("opencode");
+        client = await connect();
+        expect(await turn(client, session, "env")).toBe("done");
+        expect(
+          known(await timeline(client, session)).filter((item) => item.kind === "notice"),
+        ).toHaveLength(1);
+        expect(await entityData(client, "session", session)).toMatchObject({
+          model: "test/local",
+          thinkingLevel: null,
+        });
+        const reopened = readFileSync(join(dataDir, "logs", "agents.log"), "utf8");
+        expect(
+          reopened.split("\n").findLast((line) => line.includes("/session/ses_old/prompt ")),
+        ).toContain('"id":"local"');
+      } else {
+        if (local) expect(prompt).toContain('"id":"local"');
+        expect(prompt).toContain(fallback ? '"variant":"default"' : '"variant":"low"');
+      }
+      await client.client.call("sessions.setModel", {
+        session,
+        model: "test/plain",
+        thinkingLevel: null,
+      });
+      expect(saved()).toMatchObject({ model: { providerID: "test", id: "plain" } });
+    }
+    expect(
+      known(await timeline(client, session)).filter(
+        (i) => i.kind === "user" && i.text.startsWith(title),
+      ),
+    ).toHaveLength(1);
+  },
+);
+
+function picture(mib: number) {
+  const width = 1024;
+  const height = Math.ceil((mib * 1024) / 3);
+  return desktopPng({ width, height, pixels: randomBytes(width * height * 4) });
+}
+
+test.each([false, true])(
+  "a Claude picture conversation reports whether the first message was left out: %s",
+  async (cut) => {
+    const earlier = cut ? randomUUID() : null;
+    const dir = join(home, ".claude/projects", folder.replace(/[^a-zA-Z0-9]/gu, "-"));
+    mkdirSync(dir, { recursive: true });
+    const sessionId = randomUUID();
+    const user = randomUUID();
+    const common = {
+      sessionId,
+      cwd: folder,
+      entrypoint: "cli",
+      timestamp: new Date().toISOString(),
+    };
+    const png = picture(2);
+    const image = {
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
+    };
+    writeFileSync(
+      join(dir, sessionId + ".jsonl"),
+      [
+        { ...common, type: "file-history-snapshot", snapshot: {} },
+        ...(earlier
+          ? [
+              {
+                ...common,
+                type: "user",
+                uuid: earlier,
+                parentUuid: null,
+                message: { role: "user", content: "First" },
+              },
+            ]
+          : []),
+        {
+          ...common,
+          type: "user",
+          uuid: user,
+          parentUuid: earlier,
+          message: { role: "user", content: [image] },
+        },
+        {
+          ...common,
+          type: "assistant",
+          uuid: randomUUID(),
+          parentUuid: user,
+          message: { role: "assistant", content: "Blue" },
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n"),
+    );
+    await start();
+    const client = await connect();
+    const { conversations } = await client.client.call("sessions.cli", {});
+    const { session } = await client.client.call("sessions.continueCli", {
+      id: conversations[0]!.id,
+      confirmed: true,
+    });
+    expect(known(await timeline(client, session))).toMatchObject([
+      ...(cut ? [{ kind: "notice" }] : []),
+      { kind: "user", attachments: [{ kind: "image", size: png.length }] },
+      { kind: "agent", text: "Blue" },
+    ]);
+  },
+);
 
 test("reads the tail of a large Claude transcript and excludes SDK starts", async () => {
   const cwd = join(folder, "a".repeat(201));
@@ -429,6 +788,51 @@ test("reads the tail of a large Claude transcript and excludes SDK starts", asyn
   ]);
 });
 
+test("Pi follows the selected branch beyond the transcript tail", async () => {
+  const dir = join(home, ".pi/agent/sessions/demo");
+  mkdirSync(dir, { recursive: true });
+  const id = randomUUID();
+  writeFileSync(
+    join(dir, id + ".jsonl"),
+    [
+      { type: "session", id, cwd: folder },
+      { type: "thinking_level_change", id: "a", parentId: null, thinkingLevel: "low" },
+      { type: "thinking_level_change", id: "b", parentId: "a", thinkingLevel: "high" },
+      {
+        type: "message",
+        id: "c",
+        parentId: "a",
+        message: { role: "user", content: "x".repeat(2200000) },
+      },
+      { type: "message", id: "d", parentId: "c", message: { role: "user", content: "Next" } },
+      {
+        type: "message",
+        id: "e",
+        parentId: "d",
+        message: {
+          role: "assistant",
+          provider: "example",
+          model: "vision",
+          content: [{ type: "text", text: "Done" }],
+        },
+      },
+    ]
+      .map((row) => JSON.stringify(row))
+      .join("\n"),
+  );
+  await start("pi");
+  const client = await connect();
+  const { conversations } = await client.client.call("sessions.cli", {});
+  const { session } = await client.client.call("sessions.continueCli", {
+    id: conversations[0]!.id,
+    confirmed: true,
+  });
+  expect(await entityData(client, "session", session)).toMatchObject({
+    model: "example/vision",
+    thinkingLevel: "low",
+  });
+});
+
 test.each([true, false])(
   "Pi imports only the current branch with a long first message: %s",
   async (long) => {
@@ -450,7 +854,11 @@ test.each([true, false])(
           type: "message",
           id: "image",
           parentId: null,
-          message: { role: "user", content: [{ type: "image", data: "AA==" }] },
+          message: {
+            role: "user",
+            timestamp: 1234,
+            content: [{ type: "image", data: blue }],
+          },
         },
         message("old", "image", "Discarded title"),
         message("a", "image", first),
@@ -462,13 +870,16 @@ test.each([true, false])(
           tokensBefore: 90,
           estimatedTokensAfter: 30,
         },
-        message("c", "compact", "Current"),
+        { type: "thinking_level_change", id: "level", parentId: "compact", thinkingLevel: "high" },
+        message("c", "level", "Current"),
         {
           type: "message",
           id: "d",
           parentId: "c",
           message: {
             role: "assistant",
+            provider: "example",
+            model: "plain",
             content: [
               { type: "toolCall", name: "bash", id: "call", arguments: { command: "pwd" } },
               { type: "text", text: "Done" },
@@ -488,14 +899,32 @@ test.each([true, false])(
       id: conversations[0]!.id,
       confirmed: true,
     });
-    expect((await entityData(client, "session", session)).title).toBe(title);
-    expect(known(await timeline(client, session))).toMatchObject([
-      { kind: "user", text: first },
+    expect(await entityData(client, "session", session)).toMatchObject({
+      title,
+      model: "example/plain",
+      thinkingLevel: null,
+    });
+    const items = known(await timeline(client, session));
+    expect(items).toMatchObject([
+      {
+        kind: "user",
+        text: "",
+        time: 1234,
+        attachments: [{ kind: "image", mediaType: "image/png" }],
+      },
+      { kind: "user", text: first, time: 0 },
       { kind: "compaction", status: "done", tokensBefore: 90, tokensAfter: 30 },
       { kind: "user", text: "Current" },
       { kind: "tool" },
       { kind: "agent", text: "Done" },
     ]);
+    const prompt = items[0]!;
+    if (prompt.kind !== "user") throw new Error();
+    expect(
+      await client.client.call("images.read", {
+        source: { kind: "sent", session, item: prompt.id, attachment: prompt.attachments![0]!.id },
+      }),
+    ).toMatchObject({ data: blue });
   },
 );
 
@@ -682,15 +1111,18 @@ test("the agent store stays visible with an unrelated missing secret", async () 
 
 test("long replies split without losing text and mark an omitted prefix", () => {
   const sink = transcript(plainText);
+  sink.at(1234);
   const text = "🌊".repeat(45000);
   sink.report({
     type: "item-added",
     key: "reply",
     content: { kind: "agent", author: "Test", model: null, streaming: true, text },
   });
+  sink.at(4567);
   sink.report({ type: "text-appended", key: "reply", text: "end" });
   const items = sink.items();
   expect(items.map((item) => item.kind)).toEqual(["agent", "agent"]);
+  expect(items.map((item) => item.time)).toEqual([1234, 1234]);
   expect(items.map((item) => item.kind === "agent" && item.text).join("")).toBe(text + "end");
   sink.report({ type: "text-appended", key: "reply", text: text.repeat(3) + "last" });
   const tail = sink.items();

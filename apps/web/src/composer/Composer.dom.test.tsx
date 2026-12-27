@@ -1527,6 +1527,20 @@ describe("suggestions", () => {
     expect(document.activeElement).toBe(messageField());
   });
 
+  test("an empty incomplete mention search announces the warning in the loading status", async () => {
+    const { source } = startApp({ sessions: [session("a")] });
+    vi.spyOn(source, "findFiles").mockResolvedValue(ok({ paths: [], complete: false }));
+    await openSession();
+    typeInto("@settings");
+    const list = within(screen.getByRole("listbox", { name: "Files" }));
+    const status = list.getByRole("status");
+    expect(status.textContent).toBe("Loading…");
+    await list.findByText("Not every file was searched.");
+    expect(list.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("Not every file was searched.");
+    expect(screen.queryByText("No file matches.")).toBeNull();
+  });
+
   test("without commands a slash sends as text, and a mention works after white space and is inserted only where it fits", async () => {
     const { source, user } = startApp({
       sessions: [session("a")],

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { installBundle } from "../bundle/install.ts";
 import { makeBundle, setUpFakeService, type FakeService } from "../bundle/test-bundle.ts";
 import { applicationId } from "../database.ts";
+import { runRollback } from "../rollback.ts";
 import { programDir, unitDir } from "../service.ts";
 import { listenFakeServer, temporaryFolder } from "../test-support.ts";
 import { forgetUpdates, JobFiles, readJob, readResult, updateUnitName } from "./job.ts";
@@ -76,7 +77,7 @@ function handOver(by = "person", version = to) {
 }
 
 /** Each look takes the next of `looks`, and the last one for good. */
-function update(looks: (Work | (() => Work))[], version = to) {
+function update(looks: (Work | (() => Work | Promise<Work>))[], version = to) {
   const stage = join(program(), `.stage-${run}`, "bundle");
   const bundle = makeBundle(stage, { version, database: 1 });
   let looked = 0;
@@ -194,6 +195,35 @@ test("Update now ends the wait", async () => {
 });
 
 const cancel = () => symlinkSync("cancel", join(dir(), "verdict"));
+
+test("manual rollback waits for cancellation during the quiet minute", async () => {
+  const middle = "1.5.0";
+  installBundle(fake.context, makeBundle(join(root, "middle"), { version: middle, database: 1 }));
+  const rollback = () =>
+    runRollback(join(program(), middle, "lib", "main.js"), fake.context, {
+      dryRun: false,
+      json: true,
+    });
+  handOver("itself");
+  fake.takeCalls();
+  const quiet = { ...idle, version: middle };
+  await update([
+    quiet,
+    async () => {
+      expect(await rollback()).not.toBe(0);
+      expect(fake.err.at(-1)).toContain("Cancel");
+      expect(fake.takeCalls().join("\n")).not.toContain(" stop ");
+      expect(installed()).toBe(middle);
+      cancel();
+      return quiet;
+    },
+  ]);
+  expect(result()?.outcome).toBe("cancelled");
+  expect(await rollback()).toBe(0);
+  clock += times.quietMs;
+  expect(installed()).toBe(from);
+  expect(result()).toEqual({ outcome: "cancelled", version: to, problem: "" });
+});
 
 test("Cancel ends the wait and leaves the server as it is", async () => {
   handOver();

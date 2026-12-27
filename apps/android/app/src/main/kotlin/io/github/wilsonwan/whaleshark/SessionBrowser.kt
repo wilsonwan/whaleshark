@@ -102,7 +102,12 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
         if (needs != null) return@coroutineScope
         launch { machine.link.directory.snapshot.collect { allowed = allows() } }
         if (connection == null) return@coroutineScope
-        if (view?.facts?.problem == PageProblem.AWAY) reload()
+        launch {
+            snapshotFlow { view?.facts?.problem }
+                .collect { problem ->
+                    if (problem == PageProblem.AWAY && machine.connection === connection) reload()
+                }
+        }
         if (!listsPorts(connection)) return@coroutineScope
         snapshotFlow { page == null && opening == null && allowed }
             .collectLatest { choosing ->
@@ -133,13 +138,15 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
         }
     }
 
+    fun addressNotice(connection: Connected?, here: WebAddress.Here? = page?.here) =
+        if (here?.family != null && connection != null && PORT_FAMILY !in connection.features)
+            "Update the server to open explicit IP addresses."
+        else null
+
     fun open(here: WebAddress.Here) {
-        notice = null
+        notice = addressNotice(machine.connection, here)
         leaving = null
-        if (here.family != null && machine.connection?.features?.contains(PORT_FAMILY) == false) {
-            notice = "Update the server to open explicit IP addresses."
-            return
-        }
+        if (notice != null) return
         val page = page
         if (page?.here?.origin == here.origin && !page.view.facts.ended) {
             page.view.load(here.url)
@@ -188,6 +195,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
 
     fun reload() {
         val page = page ?: return
+        if (addressNotice(machine.connection) != null) return
         leaving = null
         if (page.view.facts.ended) open(page.current) else page.view.reload()
     }

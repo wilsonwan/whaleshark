@@ -252,6 +252,52 @@ test("a failed resume keeps the reference and never sends a prompt", async () =>
   expect(close).toHaveBeenCalled();
 });
 
+test.each([404, 204])(
+  "an unconfirmed move (%i) keeps the conversation and sends no prompt",
+  async (status) => {
+    const f = transport({
+      reference: "ses_a",
+      movedFrom: (path) => path === "/old",
+      route(path, init) {
+        if (path === "/session/ses_a" && init.method === "GET")
+          return Response.json({ data: { id: "ses_a", location: { directory: "/old" } } });
+        if (path === "/session/ses_a/move") return new Response(null, { status });
+      },
+    });
+    await f.session.startTurn("continue");
+    expect(f.events).toEqual([
+      {
+        type: "turn-ended",
+        outcome: "failed",
+        error: "OpenCode could not move the conversation. Try again.",
+      },
+    ]);
+    expect(f.id()).toBe("");
+    await f.session.close();
+  },
+);
+
+test("a copy made after a move changes only the fork's folder", async () => {
+  const f = transport({
+    copyOf: { reference: "ses_source" },
+    movedFrom: (path) => path === "/old",
+    route(path, init) {
+      if (path === "/session/ses_source/fork")
+        return Response.json({ data: { id: "ses_a", location: { directory: "/old" } } });
+      if (path === "/session/ses_a" && init.method === "GET")
+        return Response.json({ data: { id: "ses_a", location: { directory: "/project" } } });
+      if (path.endsWith("/inbox")) return Response.json({ data: [] });
+    },
+  });
+  await f.session.startTurn("aside");
+  expect(f.paths.filter((path) => path.endsWith("/move"))).toEqual(["/session/ses_a/move"]);
+  expect(f.events[0]).toEqual({ type: "reference", reference: "ses_a" });
+  f.begin();
+  f.send("session.execution.succeeded");
+  await waitFor(() => expect(f.events.at(-1)).toMatchObject({ outcome: "done" }));
+  await f.session.close();
+});
+
 test("a copy is forked from the saved session, gets the rules of its mode and its own reference", async () => {
   const calls: string[] = [];
   let forked: unknown;
@@ -335,6 +381,7 @@ function channel() {
 function transport(
   options: {
     reference?: string;
+    movedFrom?: (folder: string) => boolean;
     copyOf?: AdapterOpenOptions["copyOf"];
     tools?: AdapterOpenOptions["tools"];
     route?: (path: string, init: RequestInit) => Response | Promise<Response> | undefined;
@@ -358,7 +405,13 @@ function transport(
     else active.disconnect();
   });
   session = new OpenCodeSession(
-    { ...open, reference: options.reference, copyOf: options.copyOf, tools: options.tools },
+    {
+      ...open,
+      ...(options.movedFrom && { movedFrom: options.movedFrom }),
+      reference: options.reference,
+      copyOf: options.copyOf,
+      tools: options.tools,
+    },
     { http, events: active.input, process: { close, exited: options.exited ?? false } },
     clock,
   );
@@ -1120,6 +1173,45 @@ test("an unexpected delivery status fails the turn and repeated answers are igno
   await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "failed" }));
   expect(drops).toContain("unexpected OpenCode reply status");
   expect(paths.filter((p) => p.includes("/permission/"))).toHaveLength(1);
+});
+
+test("reconnect reports missed plans in order without repeating the live plan", async () => {
+  const content = [{ type: "text", text: "Saved" }];
+  const input = (name: string) => ({ todos: [{ content: name, status: "pending" }] });
+  const { session, begin, reconnect, send, events } = transport({
+    page: (id) =>
+      Response.json({
+        data: [
+          { type: "idle", outcome: "succeeded" },
+          {
+            type: "assistant",
+            id: livePart.assistantMessageID,
+            model: { id: "sample", providerID: "test" },
+            time: { created: 1, completed: 2 },
+            content: ["first", "second", "last"].map((name) => ({
+              type: "tool",
+              name: "todowrite",
+              id: name,
+              state: { status: "completed", input: input(name), content },
+            })),
+          },
+          { type: "user", id },
+        ],
+      }),
+  });
+  await session.startTurn("test");
+  begin();
+  const call = { assistantMessageID: livePart.assistantMessageID, id: "first", executed: true };
+  send("session.tool.input.started", { ...call, name: "todowrite" });
+  send("session.tool.called", { ...call, input: input("first") });
+  send("session.tool.success", { ...call, content });
+  await waitFor(() => expect(events.some((event) => event.type === "plan")).toBe(true));
+  await reconnect();
+  await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+  await session.close();
+  expect(events.filter((event) => event.type === "plan")).toEqual(
+    ["first", "second", "last"].map((text) => ({ type: "plan", steps: [{ text, state: "todo" }] })),
+  );
 });
 
 test("stops paging when a cursor repeats and continues reading the stream", async () => {

@@ -26,6 +26,10 @@ test("a preview applies immediately and can be copied, corrected, renamed and de
     "true",
   );
   await click("Delete");
+  await click("Cancel");
+  expect(screen.getByRole("button", { name: "Sand copy" })).toBeTruthy();
+  await click("Delete");
+  await click("Delete theme");
   const group = within(screen.getByRole("group", { name: "Light theme" }));
   expect(group.getByRole("button", { name: "Sand" })).toBeTruthy();
   expect(readSavedSetting("theme.light")).toBe("Original");
@@ -40,10 +44,12 @@ test("deleting a theme keeps unrelated edits and closes its own editor", async (
   await click("Make your own");
   fireEvent.change(screen.getByLabelText("Border"), { target: { value: "#123456" } });
   await click("Delete");
+  await click("Delete theme");
   expect(screen.getByLabelText<HTMLInputElement>("Border").value).toBe("#123456");
   await click("Save theme");
   await click("Edit");
   await click("Delete");
+  await click("Delete theme");
   expect(screen.queryByLabelText("Theme name")).toBeNull();
 });
 

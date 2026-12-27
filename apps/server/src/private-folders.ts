@@ -53,7 +53,7 @@ export async function movePrivateFolder(
       project.path,
       async () => true,
       async () => {
-        await owner.close();
+        await sessions.closeForPromotion(project.id);
         try {
           renameSync(project.path, path);
         } catch (error) {

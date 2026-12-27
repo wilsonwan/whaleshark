@@ -73,7 +73,7 @@ internal fun AgentSheet(
 
     fun pick(ref: ModelRef) {
         if (busy) return
-        val models = choices.models
+        val models = choices.modelsOf(ref.agent, ref.model).orEmpty()
         val model = models.find { it.id == ref.model }
         val listed = model != null || ref.model == null
         when {

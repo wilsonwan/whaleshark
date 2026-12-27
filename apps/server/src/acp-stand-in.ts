@@ -199,6 +199,7 @@ const retired =
   process.env.STAND_IN_FIRST_MODEL === "retire" && existsSync(join(sessionsFolder, "ready"));
 let selected = agy ? "gemini-4-neon" : startScript === "priced" ? "gpt-5.6-sol" : "one";
 if (retired) selected = "replacement";
+if (existsSync(join(sessionsFolder, "resume-two"))) selected = "two";
 if (grok && hookArgs.includes("--model")) selected = hookArgs[hookArgs.indexOf("--model") + 1]!;
 function defaultLevel(model: string) {
   return agy ? "high" : (copilot || grok) && model === "two" ? "medium" : "low";
@@ -408,6 +409,7 @@ function modeState(): Record<string, unknown> {
   if (!capabilities.has("modes-only")) {
     state.configOptions = [
       ...((agy || grok || conversation) &&
+      !existsSync(join(sessionsFolder, "missing-selector")) &&
       startScript !== "no-model" &&
       (process.env.STAND_IN_FIRST_MODEL !== "later" || existsSync(join(sessionsFolder, "ready"))) &&
       process.env.STAND_IN_FIRST_MODEL !== "empty"
@@ -692,11 +694,14 @@ async function replay(sessionId: string): Promise<void> {
       });
     if (existsSync(listedSession)) {
       await chunk("user_message_chunk", "Earlier ", "user" + turn);
-      await chunk(
-        "user_message_chunk",
-        `message ${turn}` + "x".repeat(40000) + " end",
-        "user" + turn,
-      );
+      await chunk("user_message_chunk", `message ${turn}` + "x".repeat(40000), "user" + turn);
+      for (let i = 0; i < 12; i++)
+        await notify(sessionId, {
+          sessionUpdate: "user_message_chunk",
+          messageId: "user" + turn,
+          content: { type: "image", data: "AA==", mimeType: "image/png" },
+        });
+      await chunk("user_message_chunk", "end", "user" + turn);
       const toolCallId = "edit" + turn;
       await notify(sessionId, {
         sessionUpdate: "tool_call",
@@ -966,7 +971,7 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
           startScript !== "start-unadvertised" && {
             _meta: { "x.ai/hooks": { blockingEvents: [] } },
           }),
-        loadSession: capabilities.has("load"),
+        loadSession: capabilities.has("load") || (agy && existsSync(listedSession)),
         promptCapabilities: {
           image: capabilities.has("image") && startScript !== "no-image",
           audio: capabilities.has("audio"),
@@ -986,7 +991,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
                 ...(!agy && capabilities.has("delete") && startScript !== "no-delete"
                   ? { delete: {} }
                   : {}),
-                ...(capabilities.has("resume") ? { resume: {} } : {}),
+                ...(capabilities.has("resume") || existsSync(join(sessionsFolder, "resume-update"))
+                  ? { resume: {} }
+                  : {}),
                 ...(capabilities.has("close") || capabilities.has("deaf-close")
                   ? { close: {} }
                   : {}),
@@ -1166,9 +1173,28 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
         ...trustPermission(sessionId, process.cwd()),
         _meta: { requestId: id },
       });
+    if (existsSync(join(sessionsFolder, "retired-model"))) selected = "gone";
     if (method === "session/load") {
+      const lock = join(homedir(), "held-session");
+      if (existsSync(lock) && statSync(lock).size)
+        return fail(id, -32000, "Session is locked by another process");
       if (existsSync(listedSession)) writeFileSync(join(homedir(), "loaded-session"), sessionId);
+      if (startScript === "held-open") await untilReleased();
       await replay(sessionId);
+
+      if (existsSync(join(sessionsFolder, "retired-thinking"))) {
+        selected = "two";
+        level = "gone";
+      }
+    }
+    if (existsSync(join(sessionsFolder, "update-only"))) {
+      await notify(sessionId, {
+        sessionUpdate: "config_option_update",
+        configOptions: modelState(),
+      });
+      const state = modeState();
+      delete state.configOptions;
+      return respond(id, state);
     }
     if (grok) return opened(id, sessionId, params, false);
     await respond(id, modeState());
@@ -1304,6 +1330,9 @@ async function handle(id: unknown, method: string, params: Params): Promise<void
     }
     running?.restored?.();
   } else if (method === "session/prompt") {
+    const lock = join(homedir(), "held-prompt");
+    if (existsSync(lock) && statSync(lock).size)
+      return fail(id, -32000, "Authentication required: Session is locked by another process");
     if (
       ["later", "legacy", "broken", "retire", "level"].includes(
         process.env.STAND_IN_FIRST_MODEL ?? "",

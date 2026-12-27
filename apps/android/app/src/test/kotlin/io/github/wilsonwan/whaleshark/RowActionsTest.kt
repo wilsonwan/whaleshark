@@ -119,6 +119,23 @@ class RowActionsTest {
     }
 
     @Test
+    fun undoUnpinRestoresTheMiddlePin() = runTest {
+        start(features = listOf(RESTORE_PIN))
+        for ((index, id) in listOf("s", "b", "c").withIndex()) {
+            fake.change(FakeMachine.session(id).sessionData { put("pinnedAt", index + 1L) })
+        }
+        fun order() =
+            homeList(directory.sessions().map { HomeRow("test", it) }, 10L).all.map { it.row.id }
+        assertEquals(listOf("c", "b", "s"), order())
+        actions.choose(target("b"), RowAction.UNPIN)
+        testScheduler.runCurrent()
+        assertEquals(listOf("c", "s", "b"), order())
+        actions.undo()
+        testScheduler.runCurrent()
+        assertEquals(listOf("c", "b", "s"), order())
+    }
+
+    @Test
     fun localCalendarAndElapsedTimeAcrossClockChange() {
         val zone = ZoneId.of("Europe/London")
         val now = Instant.parse("2026-03-29T00:30:00Z")

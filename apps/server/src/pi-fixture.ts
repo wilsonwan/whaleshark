@@ -8,7 +8,9 @@ import type { Fields } from "./pi-rpc.ts";
 export function fixture(
   reference?: string,
   includeCommands = false,
-  choice?: Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel" | "imported">>,
+  choice?: Partial<
+    Pick<AdapterOpenOptions, "model" | "thinkingLevel" | "imported" | "onModelFallback">
+  >,
   usageSoFar?: UsageSoFar,
   copyOf?: AdapterOpenOptions["copyOf"],
 ) {
@@ -53,6 +55,10 @@ export function fixture(
       closes++;
       pi.close();
     },
+    choice?.onModelFallback &&
+      (async () => {
+        throw new Error("Unexpected default lookup");
+      }),
   );
   const send = (record: Fields) => pi.line(JSON.stringify(record));
   const reply = (index: number, data?: Fields, extra: Fields = {}) => {

@@ -339,7 +339,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       !disposed &&
       machine === source.machine() &&
       !!repo &&
-      offerPublish(snapshot) &&
+      offerPublish(snapshot, repo) &&
       publishAvailability(repo, moment(), snapshot).enabled
     );
   }

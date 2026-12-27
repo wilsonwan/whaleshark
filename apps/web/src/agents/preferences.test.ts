@@ -1,4 +1,6 @@
+import { maxModels } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
+import { hiding } from "./model-view";
 import { noCapabilities, type Agent, type Model } from "../sessions";
 import {
   agentSetup,
@@ -83,6 +85,20 @@ describe("adding a model", () => {
     expect(added(once.preference, listed, "new", "")).toEqual({
       error: "You already added this model.",
     });
+  });
+
+  test("adding a displaced model after Hide all shows it again", () => {
+    const full = Array.from({ length: maxModels - 1 }, (_, i) => model(`m${i}`)).concat(
+      model("last"),
+    );
+    const { setup } = hiding({ only: null }, full, full, new Map());
+    const first = added(setup, full, "extra", "");
+    if ("error" in first) throw new Error(first.error);
+    const extra = model("extra", undefined, { added: true });
+    const next = added(first.preference, [...full.slice(0, -1), extra], "last", "");
+    if ("error" in next) throw new Error(next.error);
+    const restored = [...full.slice(0, -2), model("last"), extra];
+    expect(ids(pickerModels(restored, next.preference, null))).toEqual(["last", "extra"]);
   });
 
   test("removing one forgets where it was shown and started", () => {

@@ -79,6 +79,8 @@ again and compare the fingerprint.
 
 If you moved or renamed a folder, open **Files** in one of its sessions and press **Choose another
 place**. Pick the folder on that computer to keep its sessions, automations and settings.
+OpenCode moves each conversation when you next use it. If Pi or a program you added cannot resume
+a conversation, put the folder back where it was to keep working there.
 
 | You see                                                | What to do                                                                                                                                                                  |
 | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

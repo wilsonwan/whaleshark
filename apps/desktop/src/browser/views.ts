@@ -63,6 +63,7 @@ interface View {
   state: State;
   pending?: string;
   attempted?: string;
+  retryIPv6?: () => true | undefined;
   committed?: number;
   address: string;
   title: string;
@@ -447,6 +448,7 @@ export function browsers(
     row.reading?.cancel();
     row.document = undefined;
     row.action?.navigation(url);
+    row.retryIPv6 = undefined;
     row.pending = url;
     row.attempted = attempted;
     row.placement?.place(null);
@@ -488,8 +490,16 @@ export function browsers(
   }
   function loadAddress(row: View, wc: WebContents, url: string) {
     const load = row.load;
-    void wc.loadURL(url).catch(() => {
-      if (current(row) && row.load === load && row.state === "loading") end(row, "failed");
+    void wc.loadURL(url).catch((error: unknown) => {
+      if (!current(row) || row.load !== load || row.state !== "loading") return;
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ERR_CONNECTION_REFUSED" &&
+        row.retryIPv6?.()
+      )
+        return;
+      end(row, "failed");
     });
   }
   async function attach(row: View) {
@@ -570,7 +580,10 @@ export function browsers(
       if (row.state !== "loading" || row.pending !== event.url) start(row, event.url);
     });
     wc.on("will-redirect", (e) => {
-      if (e.isMainFrame && allowed(row, e.url)) row.pending = e.url;
+      if (e.isMainFrame && allowed(row, e.url)) {
+        row.retryIPv6 = undefined;
+        row.pending = e.url;
+      }
     });
     function commit(url: string) {
       if (!current(row) || wc.getURL() !== url) return;
@@ -637,6 +650,7 @@ export function browsers(
       setImmediate(() => {
         if (load !== row.load || !current(row) || wc.getURL() !== url) return;
         if (!refused && row.pending !== url) return;
+        if (code === -102 && row.state === "loading" && row.retryIPv6?.()) return;
         if (refused && row.address && allowed(row, row.address)) {
           navigate(row, row.address);
           report(row, "blocked");
@@ -668,18 +682,22 @@ export function browsers(
     }
     return slot;
   }
-  function open(target: Target, connection: number, text: string) {
+  function open(target: Target, connection: number, text: string, ipv6 = false): true | undefined {
     if (closed) return;
     const choice = forwards.select(target, connection, text);
     if (!choice) return;
     const port = Number(choice.url.port || (choice.url.protocol === "https:" ? 443 : 80));
     if (port === devPort || port === reservedPort) return;
     const id = key(target);
+    const automatic = choice.url.hostname === "localhost";
+    if (automatic) choice.url.hostname = ipv6 ? "[::1]" : "127.0.0.1";
+    const retry = automatic && !ipv6 ? () => open(target, connection, text, true) : undefined;
     const old = live.get(id);
     if (old) {
       if (current(old) && old.wc && old.choice.url.origin === choice.url.origin) {
         old.action?.cancel();
         navigate(old, choice.url.href, text);
+        old.retryIPv6 = retry;
         return true;
       }
       end(old, "empty");
@@ -716,6 +734,7 @@ export function browsers(
     live.set(id, row);
     choice.signal.addEventListener("abort", row.retire, { once: true });
     start(row, choice.url.href, text);
+    row.retryIPv6 = retry;
     const proxy = (listener ??= sink().then((active) => {
       reservedPort = active.port;
       return active;

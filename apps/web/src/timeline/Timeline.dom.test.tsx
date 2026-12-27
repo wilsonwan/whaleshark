@@ -1686,6 +1686,8 @@ describe("the timeline in the app", () => {
     test("a message has its time, with the date when it is not from today", async () => {
       setUp({
         items: [
+          userDraft("old", "Undated", 0),
+          agentDraft("reply", "Earlier", { time: 0 }),
           userDraft("u1", "Today", new Date(2026, 2, 18, 11, 38).getTime()),
           agentDraft("a1", "Today", { time: new Date(2026, 2, 18, 11, 39).getTime() }),
           userDraft("u2", "Last week", new Date(2026, 2, 12, 9, 4).getTime()),
@@ -3164,7 +3166,7 @@ describe("the timeline in the app", () => {
       test("says so when there are none, lists only what the person typed, twenty at a time, and a click goes to one", async () => {
         const drafts: ItemDraft[] = [];
         for (let index = 1; index <= 21; index++) {
-          drafts.push(userDraft(`u${index}`, `Question ${index}`));
+          drafts.push(userDraft(`u${index}`, `Question ${index}`, index === 21 ? 0 : undefined));
         }
         drafts.push(agentDraft("a1", "The answer", { model: null }));
         drafts.push({
@@ -3201,7 +3203,7 @@ describe("the timeline in the app", () => {
             .getAllByRole("listitem")
             .map((item) => item.querySelector("span")?.textContent);
         expect(listed()).toHaveLength(20);
-        expect(listed()[0]).toBe("Question 21");
+        expect(within(popup).getAllByRole("listitem")[0]?.textContent).toBe("Question 21");
         expect(within(popup).queryByText("Sent by a schedule")).toBeNull();
         expect(within(popup).queryByText("Sent from another session")).toBeNull();
         await user.click(within(popup).getByRole("button", { name: "Show earlier messages" }));

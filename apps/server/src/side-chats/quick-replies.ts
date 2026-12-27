@@ -34,10 +34,6 @@ export class QuickReplies {
 
   constructor(options: SideChatsOptions) {
     this.#options = options;
-    options.store.db.exec(`CREATE TABLE IF NOT EXISTS quick_replies (
-      session TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-      message TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(session,message)
-    ) STRICT, WITHOUT ROWID`);
   }
 
   copy(from: string, to: string) {

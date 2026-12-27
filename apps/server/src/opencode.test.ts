@@ -433,3 +433,37 @@ test("a steer with attachments preserves order, and oversized messages are never
   });
   expect(raw.filter((line) => line.includes("/prompt"))).toHaveLength(2);
 });
+
+test("an interrupted model lookup retries the inherited choice on the next turn", async () => {
+  const { adapter, options, events, raw } = setup();
+  const reference = "ses_old";
+  mkdirSync(join(home, ".opencode-stand-in"));
+  writeFileSync(
+    join(home, ".opencode-stand-in", reference),
+    JSON.stringify({ id: reference, location: { directory: folder }, permissions: [] }),
+  );
+  const onModelFallback = vi.fn();
+  let stop = true;
+  const session = await adapter.open({
+    ...options,
+    reference,
+    model: "test/example",
+    thinkingLevel: "low",
+    onModelFallback,
+    rawLog(line) {
+      raw.push(line);
+      if (stop && line.includes("GET /api/model ")) session.interrupt();
+    },
+  });
+  try {
+    await session.startTurn("models", []);
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "interrupted" }));
+    expect(onModelFallback).not.toHaveBeenCalled();
+    stop = false;
+    await session.startTurn("models", []);
+    await waitFor(() => expect(events.at(-1)).toMatchObject({ outcome: "done" }));
+    expect(raw.find((line) => line.includes("/prompt "))).toContain('"variant":"low"');
+  } finally {
+    await session.close();
+  }
+});

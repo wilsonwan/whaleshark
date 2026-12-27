@@ -358,6 +358,7 @@ test("offline themes survive a newer preset and deleted themes stay deleted", as
   server.leave();
   await user.click(copy);
   await user.click(screen.getByRole("button", { name: "Delete" }));
+  await user.click(screen.getByRole("button", { name: "Delete theme" }));
   const stale = await connect([setting(name, value)]);
   await quiet();
   expect(screen.queryByRole("button", { name: "Original copy" })).toBeNull();

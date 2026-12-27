@@ -386,11 +386,24 @@ describe("models added by id", () => {
     expect(merged.slice(4).map((added) => added.provider)).toEqual(["Cloud", undefined, undefined]);
   });
 
-  test("stop at the most models a listing can hold", () => {
-    const listed = Array.from(
-      { length: maxModels },
-      (_, index) => model(`m${index}`) as AgentModel,
-    );
-    expect(withAddedModels(listed, [{ id: "extra" }])).toHaveLength(maxModels);
+  test("a full list keeps the default and every added id on reload", async () => {
+    const added: AddedModel[] = [{ id: "listed" }];
+    const { models, adapter, listing } = setup({}, added);
+    listing.models = [
+      ...Array.from({ length: maxModels - 2 }, (_, index) => model(`m${index}`)),
+      model("listed", { fast: true }),
+      model("default", { default: true }),
+    ];
+    expect(await models.list(adapter)).toHaveLength(maxModels);
+    added.push({ id: "extra" });
+    const reloaded = await models.list(adapter, "now");
+    expect(reloaded).toHaveLength(maxModels);
+    expect(reloaded.slice(-3)).toMatchObject([
+      { id: "listed", fast: true },
+      { id: "default", default: true },
+      { id: "extra", added: true },
+    ]);
+    expect(await models.checkChoice(adapter, "extra", null)).toEqual(reloaded.at(-1));
+    expect(await models.checkChoice(adapter, "default", null)).toEqual(reloaded.at(-2));
   });
 });

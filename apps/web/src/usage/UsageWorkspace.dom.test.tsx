@@ -155,6 +155,31 @@ test("Usage names the computers it could not ask, and does not say that they use
   expect(screen.queryByText("No usage in this period")).toBeNull();
 });
 
+test("failed limits show the reason instead of an empty plan list", async () => {
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+  vi.spyOn(source, "usageLimits").mockResolvedValue(
+    ok({
+      agents: [
+        {
+          agent: "codex",
+          state: "failed",
+          message: "Sign in to read plan limits.",
+          limits: null,
+          readAt: null,
+          spendReset: false,
+        },
+      ],
+    }),
+  );
+  const { user } = renderApp({ source });
+  await user.click(await screen.findByRole("button", { name: "Usage" }));
+  await user.click(await screen.findByRole("button", { name: "Limits" }));
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /.+ · Codex · Sign in to read plan limits\.$/,
+  );
+  expect(screen.queryByText("No plan limits reported")).toBeNull();
+});
+
 test("a report that could not be read is not told as no usage", async () => {
   const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
   vi.spyOn(source, "usageReport").mockResolvedValue(failed("The disk is full."));

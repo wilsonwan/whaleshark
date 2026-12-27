@@ -1,4 +1,4 @@
-import { saveProjectIdentity } from "./project-records.ts";
+import { rememberPreviousFolder, saveProjectIdentity } from "./project-records.ts";
 import { bestEffort } from "./best-effort.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -309,6 +309,7 @@ export class Projects {
     this.checkAdd(path);
     const project = { ...rest, path, name: projectName(path) };
     this.#transaction((db) => {
+      rememberPreviousFolder(db, current.id, current.path);
       db.prepare("UPDATE projects SET name = ?, path = ? WHERE id = ?").run(
         project.name,
         path,
@@ -419,6 +420,7 @@ export class Projects {
   relocate(id: string, path: string, identity: string, trust?: ProjectTrust): void {
     const current = this.#byId.get(id)!;
     this.#transaction((db) => {
+      rememberPreviousFolder(db, id, current.path);
       db.prepare("UPDATE projects SET path=? WHERE id=?").run(path, id);
       if (trust) this.writeTrust(id, trust);
       saveProjectIdentity(db, id, identity);

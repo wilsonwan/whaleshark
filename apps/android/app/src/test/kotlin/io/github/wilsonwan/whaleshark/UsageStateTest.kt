@@ -70,6 +70,23 @@ class UsageStateTest {
     }
 
     @Test
+    fun returningAfterResetRetriesAnOutstandingReading() = runTest {
+        val (fake, source) = source("office")
+        state.choose(UsageMetric.LIMITS)
+        ask(source)
+        val held = fake.hold("usage.limits")
+        ask(source, refresh = true)
+        state.leave()
+        now += 1_800_001
+        ask(source)
+        assertEquals(2, fake.params("usage.limits").size)
+        held.complete(Unit)
+        kotlinx.coroutines.delay(5000)
+        assertEquals(3, fake.params("usage.limits").size)
+        assertFalse(state.loading)
+    }
+
+    @Test
     fun aFirstReadingWithNoLimitsYetIsRetried() = runTest {
         val (fake, source) = source("office")
         val ready = fake.usage.limits

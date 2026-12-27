@@ -23,11 +23,8 @@ export interface LineComment extends LinePlace {
   text: string;
 }
 
-/** The comment being written. `id` names the waiting one that it changes. */
-export interface OpenComment extends LinePlace {
-  path: string;
-  text: string;
-  id?: number;
+export interface OpenComment extends LineComment {
+  isNew?: true;
 }
 
 type Sections = Partial<Record<Section, readonly Hunk[]>>;
@@ -42,6 +39,11 @@ const none: FileComments = { waiting: [], open: null };
 const storageKey = "whaleshark.comments";
 const mostCachedSessions = 50;
 const longestQuotedLine = 400;
+
+function newCommentId() {
+  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+  return (high! >>> 11) * 2 ** 32 + low!;
+}
 
 const byPlace = (a: LineComment, b: LineComment) =>
   a.path === b.path ? (a.line ?? 0) - (b.line ?? 0) : a.path < b.path ? -1 : 1;
@@ -126,6 +128,22 @@ function isComment(value: unknown): value is LineComment {
   );
 }
 
+function masked(comment: OpenComment) {
+  return { ...comment, code: hideKeys(comment.code), text: hideKeys(comment.text) };
+}
+
+function readDraft(key: string) {
+  try {
+    const raw = localStorage.getItem(key);
+    const draft: unknown = JSON.parse(raw ?? "null");
+    if (!isComment(draft)) return null;
+    if ("isNew" in draft && draft.isNew !== true) return null;
+    return { raw, draft: draft as OpenComment };
+  } catch {
+    return null;
+  }
+}
+
 function stored(): Stored {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
@@ -152,23 +170,18 @@ function merge(
     const current = merged.get(row.id);
     const edited = local.get(row.id);
     const unchanged = current?.text === hideKeys(row.text);
-    if (edited && (edited !== row || unchanged)) merged.set(row.id, edited);
+    if (current && edited && (edited !== row || unchanged)) merged.set(row.id, edited);
     else if (!edited && unchanged) merged.delete(row.id);
     local.delete(row.id);
   }
-  for (const row of local.values()) if (!merged.has(row.id)) merged.set(row.id, row);
+  for (const row of local.values()) merged.set(row.id, row);
   return [...merged.values()];
 }
 
 function store(session: string, before: readonly LineComment[], waiting: readonly LineComment[]) {
   const { [session]: latest = [], ...others } = stored();
   const comments = merge(latest, before, waiting);
-  const masked = comments.map((comment) => ({
-    ...comment,
-    code: hideKeys(comment.code),
-    text: hideKeys(comment.text),
-  }));
-  const next = comments.length ? { ...others, [session]: masked } : others;
+  const next = comments.length ? { ...others, [session]: comments.map(masked) } : others;
   try {
     localStorage.setItem(storageKey, JSON.stringify(next));
     return comments;
@@ -181,10 +194,13 @@ function store(session: string, before: readonly LineComment[], waiting: readonl
 export class SessionComments {
   readonly reply = new ReviewReply();
   #saved = true;
+  #draftSaved = true;
+  #draftKey: string;
+  #storedDraft: string | null;
   #baseline: readonly LineComment[];
   #waiting: readonly LineComment[];
   #inline: OpenComment | null = null;
-  #open: OpenComment | null = null;
+  #open: OpenComment | null;
   #removed: LineComment | null = null;
   #sections = new Map<string, Sections>();
   #files = new Map<string, FileComments>();
@@ -195,6 +211,12 @@ export class SessionComments {
     this.#session = session;
     this.#waiting = stored()[session] ?? [];
     this.#baseline = this.#waiting;
+    this.#draftKey = `${storageKey}.draft.${session}`;
+    const restored = readDraft(this.#draftKey);
+    const draft = restored?.draft;
+    this.#open =
+      draft && (draft.isNew || this.#waiting.some((row) => row.id === draft.id)) ? draft : null;
+    this.#storedDraft = restored?.raw ?? null;
   }
 
   subscribe = (listener: () => void) => {
@@ -216,11 +238,11 @@ export class SessionComments {
       this.#announce();
     };
   }
-  saved = () => this.#saved;
+  saved = () => this.#saved && this.#draftSaved;
   removed = () => this.#removed;
 
   canReload() {
-    return this.#saved && !this.#open && !this.#removed && this.#listeners.size === 0;
+    return this.saved() && !this.#open && !this.#removed && this.#listeners.size === 0;
   }
 
   showSection(path: string, section: Section, hunks: readonly Hunk[]) {
@@ -252,7 +274,7 @@ export class SessionComments {
 
   open(path: string, place: LinePlace) {
     this.#keepWritten();
-    this.#open = { ...place, path, text: "" };
+    this.#open = { ...place, path, text: "", id: newCommentId(), isNew: true };
     this.#announce();
   }
 
@@ -262,13 +284,38 @@ export class SessionComments {
     this.#announce();
   }
 
-  /** Notes what is typed, so that the field has it again after its page was left. */
   write(text: string) {
-    if (this.#open) this.#open.text = text;
+    if (!this.#open) return;
+    this.#open.text = text;
+    const saved = this.saved();
+    this.#storeDraft();
+    if (saved !== this.saved()) this.#announce();
+  }
+
+  #storeDraft() {
+    try {
+      if (this.#open) {
+        const raw = JSON.stringify(masked(this.#open));
+        localStorage.setItem(this.#draftKey, raw);
+        this.#storedDraft = raw;
+      } else if (this.#storedDraft !== null) {
+        if (localStorage.getItem(this.#draftKey) === this.#storedDraft)
+          localStorage.removeItem(this.#draftKey);
+        this.#storedDraft = null;
+      }
+      this.#draftSaved = true;
+    } catch {
+      this.#draftSaved = false;
+    }
+  }
+
+  #clearDraft() {
+    this.#open = null;
+    this.#storeDraft();
   }
 
   close() {
-    this.#open = null;
+    this.#clearDraft();
     this.#announce();
   }
 
@@ -279,7 +326,11 @@ export class SessionComments {
   }
 
   remove(comment: LineComment) {
-    if (this.#open?.id === comment.id) this.#open = null;
+    if (this.#open?.id === comment.id) {
+      this.#open = null;
+      this.#storedDraft = null;
+      this.#draftSaved = true;
+    }
     this.#waiting = this.#waiting.filter((other) => other.id !== comment.id);
     this.#removed = comment;
     this.persist();
@@ -316,6 +367,11 @@ export class SessionComments {
   }
 
   sent(comments: readonly LineComment[]) {
+    const edit = this.#open;
+    if (edit && this.#waiting.some((row) => row.id === edit.id && comments.includes(row))) {
+      this.#open = { ...edit, id: newCommentId(), isNew: true };
+      this.#storeDraft();
+    }
     this.#waiting = this.#waiting.filter((comment) => !comments.includes(comment));
     this.#removed = null;
     this.persist();
@@ -324,10 +380,10 @@ export class SessionComments {
   #keepWritten() {
     const written = this.#open;
     if (!written) return;
-    this.#open = null;
+    this.#clearDraft();
     const text = written.text.trim();
-    const { id, ...place } = written;
-    const before = this.#waiting.find((comment) => comment.id === id);
+    const { isNew, ...comment } = written;
+    const before = this.#waiting.find((row) => row.id === written.id);
     if (!text) {
       if (before) this.remove(before);
       return;
@@ -336,18 +392,29 @@ export class SessionComments {
       if (before.text === text) return;
       const changed = { ...before, text };
       this.#waiting = this.#waiting.map((comment) => (comment === before ? changed : comment));
-    } else {
-      const [high, low] = crypto.getRandomValues(new Uint32Array(2));
-      this.#waiting = [...this.#waiting, { ...place, id: (high! >>> 11) * 2 ** 32 + low!, text }];
-    }
+    } else if (isNew) {
+      this.#waiting = [...this.#waiting, { ...comment, text }];
+    } else return;
     this.#removed = null;
     this.persist();
   }
 
+  #discardRemovedEdit(saved: readonly LineComment[]) {
+    const id = readDraft(this.#draftKey)?.draft.id;
+    if (!this.#baseline.some((row) => row.id === id) || saved.some((row) => row.id === id)) return;
+    try {
+      localStorage.removeItem(this.#draftKey);
+    } catch {
+      this.#draftSaved = false;
+    }
+  }
+
   persist() {
+    if (!this.#draftSaved) this.#storeDraft();
     const saved = store(this.#session, this.#baseline, this.#waiting);
     this.#saved = saved !== null;
     if (saved) {
+      this.#discardRemovedEdit(saved);
       this.#baseline = saved;
       this.#waiting = saved;
     }

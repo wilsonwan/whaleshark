@@ -19,10 +19,23 @@ drops, the list refreshes when you reconnect and keeps your place. A note below 
 any tool that is signed out or whose conversations could not be read.
 
 Choose a conversation to open it in its original folder. Whaleshark adds the folder if needed.
-If the conversation is still open in a terminal, close it there first so both windows do not write
-to it.
+Whaleshark warns you if the conversation looks open in a terminal. If it cannot tell, it warns
+you about conversations used in the last two minutes. Close the conversation in the terminal
+first so both windows do not write to it. If another program blocks your message, close the
+conversation there and press **Try again**.
 
 When the conversation opens, you can type straight into the message box.
+
+Messages show their original times when known. If a picture could not be brought over, you’ll
+see “Image” in its place.
+
+Whaleshark keeps the last model and thinking level when the tool reports them and still offers
+them. If the model is gone, a message tells you that the default will be used. If the tool cannot
+restore the choice when you send your first message, Whaleshark tells you and sends it with the
+tool’s current settings. Permissions follow
+your settings for new sessions in that folder. If the tool only offers more access, the
+conversation stays closed.
+
 For a long conversation, a line tells you where earlier messages were left out. Your next message
 continues the original conversation. To open it again, look in **Sessions**.
 
@@ -33,6 +46,7 @@ should be and what must stay as it is.
 
 For a question on its own, choose **No folder** at the end of the list. To keep the work in
 a folder of your own, choose **Make it a folder** in the session menu and give it a name and a place.
+OpenCode continues the same conversation there. Pi keeps each conversation in its original folder.
 
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
@@ -265,6 +279,8 @@ and the branch, the changes, the subagents, the pull requests and issues, how fu
 what is left of your limit. Press a line to open what it names. **Session summary** at the top shows
 or hides it. In a small window the same button opens it over the page.
 
+The to-do list changes only when an update succeeds. Switching agents clears the list.
+
 A subagent with its own session appears once in the summary and the **Subagents** panel. The
 conversation keeps a separate entry for each turn.
 
@@ -280,6 +296,9 @@ While some run, a line at the top of the conversation says how many. Press **Sho
 **Subagents** in the menu of the session shows the earlier ones too. A subagent that has a session of
 its own opens that session, with all its steps. In the list of sessions it stands under the session
 that started it, and shows by itself only when it needs you.
+
+With an older server, **Open its session** appears only when one session matches. If several match,
+choose the session from **Subagents** in the menu.
 
 To end one, press **Stop** beside it. What it has already changed stays. Not every agent can stop a
 single subagent. Then there is no such button.
@@ -315,7 +334,8 @@ If you do not like a change, comment on its line:
 3. Press **Send comments**. All of them go to the session in one message, each with its file and line.
    To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
 
-Comments that wait stay on that device, also after you close the app. Any key in them is hidden there.
+Waiting comments stay on this device when you close the app. On the desktop and in the browser,
+you can also pick up an unfinished comment or edit where you left off. Keys are hidden in saved text.
 If the connection drops while you send, retry in the same review. With a server that supports
 retries, the agent gets unchanged comments once.
 The desktop remembers whether long lines wrap.
@@ -331,6 +351,7 @@ field. To look inside files for a single character on the phone, press **Search*
 On the web and desktop, while **Files** is open, results update when a turn ends or you return to
 the window. Choose **Files: Refresh** to update them at any time.
 
+If you see **Not every file was searched**, some file names may be missing from the results.
 If Files cannot search file names, press **Try again** to search the names again. Matching lines
 stay on screen.
 
@@ -349,7 +370,11 @@ own text back.
 On either device, changing which files go into the commit updates the suggested message. If you
 edited the message, your text stays.
 
-Press **Stop** during a push, pull or fetch, even during the push after a commit.
+**Push** sends commits to the branch with the same name on your push remote. If you pull from
+another branch or push to a fork, you can still be ahead of the branch you pull from after a push.
+If someone else pushed to your branch, bring their commits into your branch before opening a PR.
+
+On either device, press **Stop** during a push, pull or fetch, even during the push after a commit.
 Git shows what the remote took or where the pull left the folder, without undoing anything.
 
 1. Press **Commit and push**. All changes go in, or only the staged files when you staged some.
@@ -438,7 +463,8 @@ own size, turn the page on its side or see it in light or dark. The page shrinks
 sees the size and colours you chose until you close the tab.
 
 In **Browser** on the desktop, choose **Point at something**, press a place and write what should be
-different. Press Enter to add the note and a picture to your message, or Escape to leave.
+different. You can switch tools or lose the connection without losing the picture or your words.
+Press Enter to add them to your message, or Escape to discard them.
 
 The agent can film the browser only while you share it with **Share with agent** and let it use the page.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
@@ -454,6 +480,8 @@ In the folder’s settings, choose **Commands** and save up to 20 names and comm
 If someone changes or removes a command while you edit it, close the editor and check the list before trying again.
 Choose one in the terminal menu or the desktop command palette to run it in the session’s
 folder, or to see its terminal if it is still running.
+After a command finishes, you can return to its terminal to see the output and exit code
+until you close it or the server restarts.
 The palette hides these commands while the terminal list loads or a terminal starts.
 
 ## Open a link in the terminal
@@ -462,6 +490,9 @@ On the desktop, hold **Ctrl** (**Command** on a Mac) and click a web address to 
 or a file name to go to the line shown in **Files**. On the desktop and phone, pages on the session’s
 computer, such as `http://localhost:3000`, open in the session’s **Browser** and other pages open in
 your own browser.
+
+On the same Linux computer, **Browser** tries IPv4 when you open `localhost` or enter a port number.
+If the connection is refused, it tries IPv6. To choose one, use `127.0.0.1` or `[::1]`.
 
 ## Ask about lines of a terminal
 
@@ -485,7 +516,8 @@ the last line. For one line, tap it twice. The lines wait in the message box. If
 it, update Whaleshark on the computer.
 
 The menu also opens another terminal, makes the text larger or smaller, and closes the terminal. If
-the connection is lost, the terminal goes on when it is back.
+the connection is lost, the terminal goes on when it is back. When the phone reconnects or the
+terminal changes width, typing pauses until the screen is ready.
 
 ## Find words on a page
 
@@ -508,8 +540,9 @@ Only what comes from that one port loads. Fonts and scripts from the internet, o
 https, downloads and choosing a file do not work here. What the page stored on the phone is deleted
 when you close it. If the phone asks for it, update **Android System WebView** in the Play Store.
 
-The page comes through the connection that the app already has. **Allow port forwarding** in the
-settings of the computer turns this off.
+The page comes through the connection that the app already has. If the connection drops while the
+page is loading, the phone tries again when it reconnects. **Allow port forwarding** in the settings
+of the computer turns this off.
 
 ## A Linux desktop for a session
 
@@ -530,8 +563,11 @@ which move less smoothly and use more data.
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
 Press **Take over** to control it. If another window has control, you can still watch. Press
 **Give back** in that window, then try again on your phone.
+If someone is holding a key, a mouse button or a finger down in another window, try again
+after they let go.
 
-The agent waits until you press **Give back** or the desktop stream ends. After you reconnect,
+The agent waits until you press **Give back** or the desktop stream ends. It must look again
+before it can click, drag, scroll, type or press keys. After you reconnect,
 you may need to take over again. On older servers, the agent can also continue
 after 30 seconds without input.
 
@@ -561,7 +597,8 @@ On the desktop:
    click your keyboard types on the device, until you click somewhere else. Escape goes back.
 3. Above the screen are **Back**, **Home** and **Turn the device**. Press the last again to turn it
    back. The camera adds a picture of the screen to your message.
-4. Press the name above the screen to see the list again.
+4. Press the name above the screen to see the list again. If the device you chose disconnects,
+   the list comes back. Its screen returns when it reconnects unless you choose another device.
 5. Choose **Open in a window of its own** to put the device beside other programs. It stays there
    when you go to another session. **Back beside the conversation** brings it back.
 
@@ -579,8 +616,8 @@ its list.
    keyboard of the phone.
 4. Press **Give back** when you are done, or go back once. An agent then goes on.
 
-If the video stops, the controls pause while you see **Waiting for the picture**. When the video
-returns, you can tap and type again. Anything you tried during the pause is skipped.
+If the device turns or the video stops, the controls pause while you see **Waiting for the picture**.
+You can tap and type again when the new picture appears. Anything you tried during the pause is skipped.
 
 The list has the emulators that Android Studio or its tools made on that computer, and those that you
 made here. Whaleshark never changes or removes one of Android Studio. Emulators start without a window on that computer. One runs at a time, as each needs
@@ -693,7 +730,8 @@ reads the screen and the log, and looks at pictures of it. In the modes **Ask fo
 An agent uses your own phone only when it names it, so say so when you want that.
 
 The line under the device says what the agent does there. You always come first: when you touch the
-device, the agent waits. Press **Give back** to let it go on. It also goes on by itself 30 seconds
+device, the agent waits. Once everyone has lifted their fingers, press **Give back** to let it
+go on. It also goes on by itself 30 seconds
 after your last touch. It still sees the screen meanwhile.
 
 ## Worktrees
@@ -702,7 +740,9 @@ A worktree is a second copy of your folder, with its own branch in Git. Use one 
 at the same time, or when the folder itself must stay as it is.
 
 - In a new session, choose **In a new worktree** below the message box before you send.
-- In a session that already runs, choose **Move to worktree…**.
+- In a session that already runs, choose **Move to worktree…**. OpenCode moves the conversation
+  when you next send a message. For Pi or a program you added that cannot resume a conversation,
+  Whaleshark leaves the session and changes in place.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
@@ -728,8 +768,9 @@ To change a shortcut on this computer, open **Settings**, then **Keyboard shortc
 shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and
 **Reset** or **Reset all** brings back the usual keys.
 
-The menu of a session has **Pin**, **Snooze** and **Archive**. Choose **Until I wake it** to snooze
-without a timer. Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
+**Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
+Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
 
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a

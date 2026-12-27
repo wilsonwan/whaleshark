@@ -222,3 +222,13 @@ describe("git.commit params", () => {
     expect(parse(` ${"a".repeat(20_000)} `).success).toBe(true);
   });
 });
+
+test("status preserves a zero push count and rejects negative counts", () => {
+  const result = gitStatusResultSchema.parse({
+    folder: "/home/ada/code/api",
+    repository: repository({ pushAhead: 0, pushBehind: 1 }),
+  });
+  expect(result.repository).toMatchObject({ pushAhead: 0, pushBehind: 1 });
+  expect(status({ pushBehind: -1 })).toBe(false);
+  expect(status({ pushAhead: -1 })).toBe(false);
+});

@@ -22,7 +22,7 @@ class SubagentsSheetTest : ConversationFixture() {
             change()
         }
 
-    private fun child(id: String, state: String, title: String) =
+    private fun child(id: String, state: String, title: String, at: Int = 1) =
         FakeMachine.session(id).let { entity ->
             JsonObject(
                 entity +
@@ -31,6 +31,7 @@ class SubagentsSheetTest : ConversationFixture() {
                             put("parent", "s")
                             put("state", state)
                             put("title", title)
+                            put("lastActivity", at)
                         })
             )
         }
@@ -122,6 +123,65 @@ class SubagentsSheetTest : ConversationFixture() {
         openMenuList()
         tag("subagent-i1").assertExists()
         tag("stop-i1").assertDoesNotExist()
+    }
+
+    private suspend fun TestScope.openReview(otherTitle: String?, kind: Int = done): FakeMachine {
+        val machine =
+            open(
+                1,
+                {
+                    subagent(1, kind) {
+                        put("name", "Review API")
+                        put("description", "fake")
+                    }
+                },
+            ) {
+                change(child("first", if (kind == running) "working" else "done", "Review API"))
+                if (otherTitle != null) change(child("second", "done", otherTitle, at = 2))
+            }
+        settle()
+        return machine
+    }
+
+    @Test
+    fun extendingARunningChildTitleDoesNotCountItsReportTwice() = runTest {
+        val machine = openReview(null, running)
+        text("1 running").assertExists()
+        machine.change(child("first", "working", "Review API tests"))
+        settle()
+        text("1 running").assertExists()
+        press("subagents")
+        tag("open-subagent").assertDoesNotExist()
+        press("close-subagent")
+        openMenuList()
+        tag("subagent-i1").assertExists()
+    }
+
+    @Test
+    fun aLongerTitleWithMoreRecentActivityDoesNotTakeTheLink() = runTest {
+        openReview("Review API tests")
+        press("subagents")
+        press("open-subagent")
+        assertEquals(listOf("first"), openedSessions)
+    }
+
+    @Test
+    fun aRunningReportWithTwoMatchingSessionsDoesNotCountTwice() = runTest {
+        openReview("Review API", running)
+        text("1 running").assertExists()
+        openMenuList()
+        tag("subagent-i1").assertExists()
+    }
+
+    @Test
+    fun identicalTitlesWithoutAnIdKeepTheReportWithoutALink() = runTest {
+        openReview("Review API")
+        press("subagents")
+        await(hasText("The build passed."))
+        tag("open-subagent").assertDoesNotExist()
+        press("close-subagent")
+        openMenuList()
+        tag("subagent-i1").assertExists()
     }
 
     @Test

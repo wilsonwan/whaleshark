@@ -1,4 +1,11 @@
-import type { CheckOptions } from "./adapter.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { thinkingLevelIdSchema } from "@whaleshark/protocol";
+import { realpath } from "node:fs/promises";
+import { isInside } from "./folders.ts";
+import { conversationRoot } from "./usage/native.ts";
+import { lastTurnContext } from "./cli-files.ts";
+import type { CheckOptions, CliOptions } from "./adapter.ts";
 import { transcript, type CliConversation } from "./cli-conversations.ts";
 import { CodexReplyTooLarge } from "./codex-rpc.ts";
 import { OpenCodeReplyTooLarge } from "./opencode-http.ts";
@@ -7,7 +14,7 @@ import { isolatedCodex } from "./codex-models.ts";
 import { threadIdPattern } from "./codex-requests.ts";
 import type { CodexProgram } from "./codex.ts";
 import { OpenCodeTurn } from "./opencode-mapping.ts";
-import { withListingServer } from "./opencode-models.ts";
+import { openCodeModelId, withListingServer } from "./opencode-models.ts";
 import type { OpenCodeProgram } from "./opencode-process.ts";
 import type { SessionClock } from "./timeline.ts";
 import { fields } from "./usage/native-log.ts";
@@ -106,9 +113,27 @@ export function codexCli(
         title,
         folder: cwd,
         updated: updatedAt * 1000,
-        active: fields(thread.status).type === "active",
+        active: ["active", "idle"].includes(String(fields(thread.status).type)) || undefined,
       };
       if (reference === id) {
+        if (typeof thread.model === "string") row.model = thread.model;
+        if (typeof thread.reasoningEffort === "string") row.thinkingLevel = thread.reasoningEffort;
+        if (
+          (!row.model || !row.thinkingLevel) &&
+          typeof thread.path === "string" &&
+          thread.path.endsWith(".jsonl")
+        ) {
+          const root = await realpath(conversationRoot("codex", options.env)).catch(
+            () => undefined,
+          );
+          const path = await realpath(thread.path).catch(() => undefined);
+          if (root && path && isInside(path, root)) {
+            const context = await lastTurnContext(path, options.signal).catch(() => undefined);
+            if (!row.model && typeof context?.model === "string") row.model = context.model;
+            if (context && context.model === row.model && typeof context.effort === "string")
+              row.thinkingLevel ??= context.effort;
+          }
+        }
         row.items = await history(
           12,
           (limit, cursor) =>
@@ -132,6 +157,8 @@ export function codexCli(
               mapping.turnStarting();
               mapping.turnStarted(turn.id);
               for (const item of items) {
+                if (typeof item.startedAtMs === "number") sink.at(item.startedAtMs);
+                else sink.at(item.createdAt ?? item.timestamp, 1000);
                 if (item.type === "userMessage") sink.user(item.content);
                 else
                   mapping.notification("item/completed", { threadId: id, turnId: turn.id, item });
@@ -153,7 +180,7 @@ export function codexCli(
 
 export function openCodeCli(
   program: OpenCodeProgram,
-  options: CheckOptions,
+  options: CliOptions,
   clock: SessionClock,
   reference?: string,
 ) {
@@ -179,8 +206,17 @@ export function openCodeCli(
         typeof updated !== "number"
       )
         continue;
-      const row: CliConversation = { reference: id, title, folder, updated, active: !!busy };
+      const row: CliConversation = {
+        reference: id,
+        title,
+        folder,
+        updated,
+        active: busy ? true : undefined,
+      };
       if (reference === id) {
+        row.model = openCodeModelId(session.model);
+        const variant = fields(session.model).variant;
+        if (typeof variant === "string") row.thinkingLevel = variant;
         row.items = await history(
           40,
           (limit, cursor) =>
@@ -194,14 +230,41 @@ export function openCodeCli(
             ),
           (rows) => {
             const sink = transcript(options.clean);
+            if (!row.model) {
+              const last = rows.findLast(
+                (message) => message.type === "assistant" && openCodeModelId(message.model),
+              );
+              row.model = openCodeModelId(last?.model);
+              const level = fields(last?.model).variant;
+              if (typeof level === "string") row.thinkingLevel = level;
+            }
             for (const message of rows) {
-              if (message.type === "user") sink.user(message.text);
+              sink.at(fields(message.time).created);
+              if (message.type === "user") sink.user(message.text, array(message.files));
               if (message.type === "assistant" || message.type === "compaction")
                 new OpenCodeTurn(sink).rebuild([message]);
             }
             return sink;
           },
         );
+        const project = options.project;
+        if (
+          row.model &&
+          project?.trusted &&
+          (options.env.OPENCODE_CONFIG_CONTENT ||
+            ["opencode.json", "opencode.jsonc", ".opencode"].some((name) =>
+              existsSync(join(project.folder, name)),
+            ))
+        ) {
+          row.offered = options.clean.whole(row.model) === row.model;
+          if (!row.offered) row.model = undefined;
+          row.thinkingLevel = thinkingLevelIdSchema.safeParse(row.thinkingLevel).data;
+          if (
+            row.thinkingLevel === "default" ||
+            (row.thinkingLevel && options.clean.whole(row.thinkingLevel) !== row.thinkingLevel)
+          )
+            row.thinkingLevel = undefined;
+        }
       }
       rows.push(row);
     }

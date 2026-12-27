@@ -900,6 +900,26 @@ test("a server that appears by itself is read again, and never shows as connecte
   expect((await row.findByText("Server version")).nextSibling?.textContent).toBe("1.0.0");
   expect(row.queryByText("Not installed")).toBeNull();
 });
+test("a waiting update must be cancelled before rollback", async () => {
+  const { machines, fake } = remoteSetup(older, connectedState(2, "1.0.0"));
+  await waitFor(() => expect(fake.waiting()).toContain("directory.subscribe"));
+  await act(async () => fake.subscribed(2, { epoch: "e", seq: 1, reset: true, entities: [] }));
+  await settings();
+  const row = unfoldComputer("Forge");
+  const button = await row.findByRole("button", { name: "Roll back to 0.9.0…" });
+  await act(async () =>
+    machines.set([
+      localSummary(),
+      sshSummary(forgeId, "Forge", sshState(forgeId, connectedState(2, "1.0.0")), {
+        activity: "idle",
+        update: { state: "waiting", busy: false, keepOpen: false, updateId: "aaaaaaaaaaaa" },
+      }),
+    ]),
+  );
+  expect(button.hasAttribute("disabled")).toBe(true);
+  expect(row.getByText("Cancel the update before rolling back.")).toBeTruthy();
+});
+
 test("a revised rollback shows the new restore and waits for another confirmation", async () => {
   const rollbackPreview = vi.fn<DesktopSetup["rollbackPreview"]>(async () => ({
     ok: true,

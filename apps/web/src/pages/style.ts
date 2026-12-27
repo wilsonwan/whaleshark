@@ -1,4 +1,4 @@
-import type { VisualStyle } from "@whaleshark/protocol";
+import { visualFontCss, type VisualStyle } from "@whaleshark/protocol";
 import {
   getAppearance,
   subscribeAppearance,
@@ -86,4 +86,35 @@ export function sendStyle(desktop: DesktopPages) {
     latest = Number.NaN;
     for (const stop of stops) stop();
   };
+}
+
+export function appStyles(scheme: VisualStyle["scheme"]) {
+  const { colours, font, mono } = readStyle(scheme);
+  const root = getComputedStyle(document.documentElement);
+  const radius = (name: string) => root.getPropertyValue("--radius-" + name).trim();
+  const variables = {
+    "--color-background-primary": colours["--bg"],
+    "--color-background-secondary": colours["--surface"],
+    "--color-background-info": colours["--accent-soft"],
+    "--color-text-primary": colours["--text"],
+    "--color-text-secondary": colours["--muted"],
+    "--color-text-info": colours["--accent"],
+    "--color-text-success": colours["--good"],
+    "--color-text-warning": colours["--warning"],
+    "--color-text-danger": colours["--bad"],
+    "--color-border-primary": colours["--line"],
+    "--color-ring-primary": colours["--accent"],
+    "--border-radius-xs": radius("mark"),
+    "--border-radius-sm": radius("row"),
+    "--border-radius-md": radius("card"),
+    "--border-radius-lg": radius("sheet"),
+    "--border-radius-xl": radius("dialog"),
+    "--border-radius-full": radius("full"),
+    "--font-sans": font,
+    "--font-mono": mono,
+  };
+  const fonts = Promise.all([facesOf(font), facesOf(mono)])
+    .then((faces) => visualFontCss(faces.flat()))
+    .catch(() => "");
+  return { variables, fonts };
 }

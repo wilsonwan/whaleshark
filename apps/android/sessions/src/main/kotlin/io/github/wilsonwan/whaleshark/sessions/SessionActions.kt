@@ -279,9 +279,9 @@ class SessionActions(
             client.call(archivedSessions(before, query), writeOn = connection)
         }
 
-    suspend fun searchConversations(connection: Connected, query: String) =
+    suspend fun searchConversations(connection: Connected, query: String, project: String?) =
         withContext(dispatcher) {
-            client.call(searchCall(query), writeOn = connection)
+            client.call(searchCall(query, project), writeOn = connection)
         }
 
     suspend fun get(connection: Connected, ids: List<String>) =
@@ -826,8 +826,8 @@ class SessionActions(
         suspend fun suggest(session: String, title: String) =
             client.call(suggestName(session, title), writeOn = connection)
 
-        suspend fun pin(session: String, pinned: Boolean) =
-            client.call(pinSession(session, pinned), writeOn = connection)
+        suspend fun pin(session: String, pinned: Boolean, restore: Long? = null) =
+            client.call(pinSession(session, pinned, restore), writeOn = connection)
 
         suspend fun keep(session: String, kept: Boolean) =
             client.call(keepSession(session, kept), writeOn = connection)

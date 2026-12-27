@@ -1,6 +1,7 @@
 import {
   mkdirSync,
   readdirSync,
+  renameSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Answer, PermissionMode } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { commitAll, initRepository, testGitEnvironment, write } from "./git-test-support.ts";
 import { conversationGoneText } from "./sessions.ts";
 import {
   addProject,
@@ -871,6 +873,84 @@ describe("on its own server", () => {
     const session = await startSession(client, "opencode", undefined, "full-access");
     return { server, client, session };
   }
+
+  test.each([false, true])(
+    "a pending copy stays in the project after its source moves to a worktree (start anew: %s)",
+    async (anew) => {
+      const env = testGitEnvironment(root);
+      initRepository(env, folder);
+      write(folder, "file", "first");
+      commitAll(env, folder);
+      const { client, session } = await conversation();
+      expect(await turn(client, session, "idle")).toBe("done");
+      const item = known(await timeline(client, session)).find(
+        (entry) => entry.kind === "user",
+      )!.id;
+      const { session: copy } = await client.client.call("sessions.copy", { session, item });
+      write(folder, "file", "second");
+      await client.client.call("sessions.moveToWorktree", { session, branch: "new" });
+      expect(await turn(client, session, "history")).toBe("done");
+      const original = reference(session)!;
+      if (anew) {
+        await client.client.call("sessions.switchAgent", {
+          session,
+          agent: "opencode",
+          giveSummary: false,
+        });
+        expect(reference(session)).toBeNull();
+      }
+      expect(await turn(client, copy, "history")).toBe("done");
+      const where = (id: string) =>
+        JSON.parse(readFileSync(join(home, ".opencode-stand-in", id), "utf8")).location.directory;
+      expect(where(reference(copy)!)).toBe(folder);
+      expect(where(original)).toBe(
+        (await client.client.call("sessions.worktree", { session })).sessionFolder,
+      );
+    },
+  );
+
+  test.each(["worktree", "renamed folder", "new folder"])(
+    "resumes the conversation after moving to another %s",
+    async (target) => {
+      const env = testGitEnvironment(root);
+      initRepository(env, folder);
+      write(folder, "file", "first");
+      commitAll(env, folder);
+      const server = await launch();
+      const client = await connect();
+      const project = target === "new folder" ? "no-folder" : await addProject(client);
+      const session = await startSession(client, "opencode", project, "full-access");
+      if (target === "new folder")
+        await client.client.call("projects.setTrust", {
+          project: (await entityData(client, "session", session)).project,
+          trust: "trusted",
+        });
+      expect(await turn(client, session, "idle")).toBe("done");
+      const saved = reference(session)!;
+      let path = folder + "-new";
+      if (target === "worktree") {
+        write(folder, "file", "second");
+        await client.client.call("sessions.moveToWorktree", { session, branch: "new" });
+        path = (await client.client.call("sessions.worktree", { session })).sessionFolder;
+      } else if (target === "new folder") {
+        path = (
+          await client.client.call("projects.create", { session, name: "Notes", parent: folder })
+        ).project.path;
+      } else {
+        renameSync(folder, path);
+        expect((await client.client.call("projects.relocate", { project, path })).warning).toBe("");
+      }
+      await stop(server);
+      await launch();
+      const next = await connect();
+      expect(await turn(next, session, "history")).toBe("done");
+      expect(reference(session)).toBe(saved);
+      expect((await timeline(next, session)).at(-1)).toMatchObject({ text: `Resumed ${saved}` });
+      expect(
+        JSON.parse(readFileSync(join(home, ".opencode-stand-in", saved), "utf8")).location,
+      ).toEqual({ directory: path });
+    },
+  );
 
   test("selecting a writer before the native title arrives keeps the first words", async () => {
     const { client, session } = await conversation("opencode-writer");

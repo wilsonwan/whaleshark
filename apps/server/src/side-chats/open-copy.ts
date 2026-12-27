@@ -40,6 +40,7 @@ export async function openCopy(
       sessionId: id,
       openingSignal,
       folder: source.folder,
+      ...(source.movedFrom && { movedFrom: source.movedFrom }),
       mode: "ask",
       model: same ? session.model : null,
       thinkingLevel: same ? session.thinkingLevel : null,

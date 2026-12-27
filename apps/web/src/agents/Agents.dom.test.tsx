@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { Entity, SetupRun, SetupStep } from "@whaleshark/protocol";
+import { maxModels, type Entity, type SetupRun, type SetupStep } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { fakeTurn } from "../test/fake-turn";
 import { setupUser, useFastClock } from "../test/fast-clock";
@@ -987,6 +987,7 @@ describe("an agent's settings and models", () => {
     newSessionAgent: typeof sampleSettings.newSessionAgent = null,
     agentPreferences: typeof sampleSettings.agentPreferences = {},
     initialSessions: ReturnType<typeof session>[] = [],
+    extraModels: Model[] = [],
   ) {
     const source = createMockSource(
       {
@@ -998,7 +999,7 @@ describe("an agent's settings and models", () => {
         agents: [readyAgent("claudecode", "Claude Code"), readyAgent("codex", "Codex")],
         models: {
           claudecode: [model("opus", "Opus", true), model("sonnet", "Sonnet")],
-          codex: [model("large", "Large", true), model("small", "Small")],
+          codex: [model("large", "Large", true), model("small", "Small"), ...extraModels],
         },
       },
     );
@@ -1183,6 +1184,18 @@ describe("an agent's settings and models", () => {
     expect(page.getByLabelText("Model id for Codex")).toHaveProperty("value", "");
   });
 
+  test("an added id now listed can be removed but not renamed", async () => {
+    const { user, source } = app(null, { codex: { added: [{ id: "small" }, { id: "mine" }] } });
+    const page = await codexDetail(user);
+    await user.click(await page.findByRole("button", { name: "Actions for Small" }));
+    const remove = await screen.findByRole("menuitem", { name: "Remove" });
+    expect(screen.queryByRole("menuitem", { name: "Rename" })).toBeNull();
+    await user.click(remove);
+    await waitFor(() =>
+      expect(source.getState()?.settings?.agentPreferences?.codex?.added).toEqual([{ id: "mine" }]),
+    );
+  });
+
   test("a refused model rename keeps the new name", async () => {
     const { user, update } = app(null, { codex: { added: [{ id: "mine" }] } });
     const page = await codexDetail(user);
@@ -1195,8 +1208,9 @@ describe("an agent's settings and models", () => {
     expect(page.queryByDisplayValue("Fresh")).toBeTruthy();
   });
 
-  test("an added model shows as added and starts a session", async () => {
-    const { user, source, start } = app(startsWithClaude);
+  test("an added model in a full list shows as added and starts a session", async () => {
+    const extra = Array.from({ length: maxModels - 2 }, (_, i) => model(`m${i}`, `Model ${i}`));
+    const { user, source, start } = app(startsWithClaude, {}, [], extra);
     const detail = await codexDetail(user);
     await fill(user, detail.getByRole("textbox", { name: "Model id for Codex" }), "fresh-1");
     await fill(user, detail.getByRole("textbox", { name: "Display name, optional" }), "Fresh");
@@ -2249,6 +2263,8 @@ test("adding a command asks once before sending any secret", async () => {
   await user.type(screen.getByLabelText("Arguments"), "--acp");
   await user.type(screen.getByLabelText("Environment variables"), "KEY=made-up-value");
   await user.click(button("Continue"));
+  expect(screen.getByText(/Add Pebble/)).toBeTruthy();
+  expect(screen.getByText("KEY")).toBeTruthy();
   expect(screen.getByText("pebble --acp")).toBeTruthy();
   expect(screen.queryByText(/made-up-value/)).toBeNull();
   expect(change).toHaveBeenCalledTimes(1);
@@ -2309,6 +2325,7 @@ test("the registry opens on demand, filters entries and updates only on request"
   await user.click(button(/Update to 2.0.0/));
   expect(change).toHaveBeenCalledTimes(1);
   expect(screen.getByText("npx -y pebble@2.0.0")).toBeTruthy();
+  expect(screen.getByText(/Update Pebble/)).toBeTruthy();
   expect(screen.getByText("FAST_AGENT_MODE=chat")).toBeTruthy();
   expect(screen.getByText(/runs as you on/)).toBeTruthy();
   await user.click(button("Update"));
@@ -2317,6 +2334,7 @@ test("the registry opens on demand, filters entries and updates only on request"
     key: "pebble",
     version: "2.0.0",
     command: "npx",
+    update: release.update,
     args: release.args,
     defaults: release.defaults,
   });
@@ -2351,4 +2369,26 @@ test("cached models keep a failed custom inspection visible", async () => {
   await user.click(await screen.findByRole("menuitem", { name: "Check again" }));
   await act(async () => listModels(source, "future", "recent"));
   expect(screen.getByText("Inspection failed.")).toBeTruthy();
+});
+
+test.each(["ready", "signed-out"] as const)("custom command and removal when %s", async (state) => {
+  const acp = {
+    auth: [{ id: "login", name: "Login with Future" }],
+    program: { command: "future", args: ["two words"], variables: ["TOKEN"] },
+  };
+  const source = sample([{ ...target, state, message: null, acp }]);
+  const change = vi.spyOn(source, "changeAcp").mockResolvedValue({ ok: true, value: {} });
+  const { user } = renderApp({ source });
+  act(() => openAgentSettings("future", undefined));
+  await user.click(await screen.findByRole("button", { name: "Remove" }));
+  expect(change).not.toHaveBeenCalled();
+  await user.click(button("Cancel"));
+  expect(screen.getByText('future "two words"')).toBeTruthy();
+  expect(screen.getByText("TOKEN")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Login with Future/ })?.textContent).toBe(
+    state === "ready" ? undefined : "Login with Future",
+  );
+  await user.click(button("Remove"));
+  await user.click(button("Remove agent"));
+  expect(change).toHaveBeenCalledWith({ action: "remove", id: "future" });
 });

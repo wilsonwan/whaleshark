@@ -301,14 +301,14 @@ describe("questions in full access with Antigravity", () => {
     ).toEqual({ action: "decline" });
   });
 
-  test("an unsupported property and a URL are cancelled with one notice each", async () => {
+  test("an unsupported property and a URL are declined with one notice each", async () => {
     const { client, session, items } = await openSession("full-access");
     expect(await turn(client, session, "question-other")).toBe("done");
     const all = await items();
     expect(kinds(all)).toEqual(["user", "notice", "agent", "notice", "agent"]);
     expect(all.filter((item) => item.kind === "agent").map(agentText)).toEqual([
-      '{"action":"cancel"}',
-      '{"action":"cancel"}',
+      '{"action":"decline"}',
+      '{"action":"decline"}',
     ]);
   });
 });
@@ -438,12 +438,12 @@ test("an omitted mode uses the server default, then only the missing mode is nar
   expect(await modes(restarted.client)).toEqual(["accept-edits", "auto", "full-access"]);
 });
 
-test("a secret question is cancelled and its contents reach neither the app nor the logs", async () => {
+test("a secret question is declined and its contents reach neither the app nor the logs", async () => {
   const { client, server, session, items } = await openSession("full-access");
   expect(await turn(client, session, "question-secret")).toBe("done");
   const all = await items();
   expect(all.some((item) => item.kind === "request")).toBe(false);
-  expect(lastAgentText(all)).toBe('{"action":"cancel"}');
+  expect(lastAgentText(all)).toBe('{"action":"decline"}');
   await stop(server);
   shared = undefined;
   for (const text of [

@@ -238,9 +238,14 @@ test("a finished turn refreshes the list but leaves an open commit alone", async
   const panel = await showChanges();
   const commit = (subject: string) => ({ subject, id: subject[0]!.repeat(40), at: Date.now() });
   let first = [commit("before")];
+  let more = false;
   const pages = vi.spyOn(git, "commits").mockImplementation(async (_, offset) => ({
     ok: true as const,
-    value: { base: "origin/main", commits: offset ? [commit("earlier")] : first, more: !offset },
+    value: {
+      base: "origin/main",
+      commits: offset ? [commit("earlier")] : first,
+      more: !offset || more,
+    },
   }));
   const finishTurn = async () => {
     for (const state of ["working", "idle"] as const)
@@ -258,12 +263,30 @@ test("a finished turn refreshes the list but leaves an open commit alone", async
   await finishTurn();
   const changed = await within(panel).findByText("changed");
   expect(within(panel).queryByText("earlier")).toBeNull();
+  more = true;
+  await user.click(within(panel).getByText("Show more"));
+  await within(panel).findByText("earlier");
+  within(panel).getByText("Show more");
   await user.click(changed);
   await within(panel).findByText("Welcome!");
   pages.mockClear();
+  first = [commit("fresh"), ...first];
   await finishTurn();
   expect(pages).not.toHaveBeenCalled();
   expect(within(panel).getByText("Welcome!")).toBeTruthy();
+  let release: () => void;
+  pages.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve({ ok: true, value: { base: "origin/main", commits: first, more } });
+      }),
+  );
+  await user.click(within(panel).getByRole("button", { name: /Commits.*changed/ }));
+  expect(within(panel).queryByText("Show more")).toBeNull();
+  await act(async () => release());
+  await within(panel).findByText("fresh");
+  within(panel).getByText("Show more");
+  within(panel).getByText("earlier");
 });
 test.each(["Not committed", "Against base branch", "Commits"])(
   "start Git from %s shows new files",

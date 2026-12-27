@@ -124,6 +124,7 @@ test("a comment that could not be sent stays with the reason, and what is typed 
   await user.click(within(panel).getByRole("button", { name: "Side by side" }));
   await user.click(within(file).getByRole("button", { name: "Comment on line 2" }));
   await user.keyboard("Half a tho");
+  resetComments();
   await leave();
   const again = await show();
   await user.type(within(again.file).getByRole("textbox", { name: "Comment" }), "ught{Enter}");
@@ -139,6 +140,169 @@ test("a comment that could not be sent stays with the reason, and what is typed 
   resetComments();
   await leave();
   within((await show()).file).getByText("Half a thought");
+});
+
+test("an unfinished edit reopens separately from the waiting comment until saved or cancelled", () => {
+  const comments = new SessionComments("edit");
+  const key = "sk-" + "0".repeat(40) + "WXYZ";
+  comments.open("a", { side: "old", line: 2, code: key, at: "0:0:1", section: "staged" });
+  comments.write("Original");
+  comments.save();
+  comments.edit(comments.waiting()[0]!);
+  comments.write("Check " + key);
+
+  const again = new SessionComments("edit");
+  const original = again.waiting()[0]!;
+  expect(original.text).toBe("Original");
+  expect(again.draft()).toEqual({ ...original, text: "Check sk-••••••••WXYZ" });
+  expect(again.ready()).toBeNull();
+  again.close();
+  const cancelled = new SessionComments("edit");
+  expect(cancelled.draft()).toBeNull();
+  expect(cancelled.waiting()).toEqual([original]);
+
+  cancelled.edit(original);
+  cancelled.write("Changed");
+  new SessionComments("edit").save();
+  const saved = new SessionComments("edit");
+  expect(saved.draft()).toBeNull();
+  expect(saved.waiting()).toEqual([{ ...original, text: "Changed" }]);
+});
+
+test.each(["original", "restored"])(
+  "switching lines skips a draft already added by the %s tab",
+  (tab) => {
+    const first = new SessionComments("switch");
+    first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+    first.write("Once");
+    const second = new SessionComments("switch");
+    expect(second.draft()?.text).toBe("Once");
+    const [saving, switching] = tab === "original" ? [first, second] : [second, first];
+    saving.save();
+    switching.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+    expect(new SessionComments("switch").waiting()).toEqual(saving.waiting());
+  },
+);
+
+test("two tabs can add drafts on different lines", () => {
+  const first = new SessionComments("lines");
+  const second = new SessionComments("lines");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("One");
+  second.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  second.write("Two");
+  first.save();
+  expect(new SessionComments("lines").draft()?.text).toBe("Two");
+  second.save();
+  expect(new SessionComments("lines").waiting()).toMatchObject([{ text: "One" }, { text: "Two" }]);
+});
+
+test.each(["Once ", "Once more"])(
+  "typing %j after another tab saves keeps one comment with the draft ID",
+  (text) => {
+    const first = new SessionComments("space");
+    first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+    first.write("Once");
+    const id = first.draft()!.id;
+    new SessionComments("space").save();
+    first.write(text);
+    first.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+    expect(new SessionComments("space").waiting()).toMatchObject([{ id, text: text.trim() }]);
+  },
+);
+
+test("switching lines keeps local text that failed to save after another tab cleared the draft", () => {
+  const first = new SessionComments("local");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("First");
+  new SessionComments("local").close();
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  first.write("First and second");
+  expect(first.saved()).toBe(false);
+  write.mockRestore();
+  first.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  expect(new SessionComments("local").waiting()).toMatchObject([{ text: "First and second" }]);
+});
+
+test("removing a waiting comment clears its unfinished edit from another tab", () => {
+  const first = new SessionComments("remove");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("Original");
+  first.save();
+  const second = new SessionComments("remove");
+  first.edit(first.waiting()[0]!);
+  first.write("Edited");
+  expect(new SessionComments("remove").draft()?.text).toBe("Edited");
+  second.remove(second.waiting()[0]!);
+  const again = new SessionComments("remove");
+  expect(again.waiting()).toEqual([]);
+  expect(again.draft()).toBeNull();
+  first.open("a", { side: "new", line: 2, code: "b", at: "0:0:1" });
+  expect(new SessionComments("remove").waiting()).toEqual([]);
+});
+
+test("typing after another tab removes a comment cannot restore it on restart or save", () => {
+  const first = new SessionComments("deleted");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("Original");
+  first.save();
+  const second = new SessionComments("deleted");
+  first.edit(first.waiting()[0]!);
+  first.write("Edited");
+  second.remove(second.waiting()[0]!);
+  first.write("Edited again");
+  expect.soft(new SessionComments("deleted").draft()).toBeNull();
+  first.save();
+  expect(new SessionComments("deleted").waiting()).toEqual([]);
+});
+
+test("retrying removal after Undo expires clears the stored edit", () => {
+  const first = new SessionComments("retry-remove");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("Original");
+  first.save();
+  const second = new SessionComments("retry-remove");
+  first.edit(first.waiting()[0]!);
+  first.write("Edited");
+  const key = "whaleshark.comments.draft.retry-remove";
+  expect(localStorage.getItem(key)).toContain("Edited");
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  second.remove(second.waiting()[0]!);
+  write.mockRestore();
+  expect(second.saved()).toBe(false);
+  second.forgetRemoved();
+  second.persist();
+  expect(second.saved()).toBe(true);
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+test("cancelling in one tab keeps a newer draft in another", () => {
+  const first = new SessionComments("tabs");
+  first.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  first.write("First");
+  new SessionComments("tabs").write("Second");
+  first.close();
+  expect(new SessionComments("tabs").draft()?.text).toBe("Second");
+});
+
+test("a failed draft write can be retried without adding the comment", () => {
+  const comments = new SessionComments("retry");
+  comments.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("full");
+  });
+  comments.write("Still typing");
+  write.mockRestore();
+  expect(comments.saved()).toBe(false);
+  comments.persist();
+  expect(comments.saved()).toBe(true);
+  const again = new SessionComments("retry");
+  expect(again.draft()?.text).toBe("Still typing");
+  expect(again.waiting()).toEqual([]);
 });
 
 test("waiting comments survive reopening all 51 sessions", () => {
@@ -268,6 +432,26 @@ test("a hidden draft blocks sending and adding comments to a message", async () 
   await user.click(within(file).getByRole("button", { expanded: true }));
   for (const name of ["Send 1 comment", "Add to message"])
     expect(within(panel).getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+});
+
+test("a correction started while sending reopens as a new draft after delivery", () => {
+  const comments = new SessionComments("delivery");
+  comments.open("a", { side: "new", line: 1, code: "a", at: "0:0:0" });
+  comments.write("Original");
+  comments.save();
+  const sending = comments.ready()!;
+  comments.edit(sending[0]!);
+  comments.write("Correction");
+  comments.sent(sending);
+
+  const again = new SessionComments("delivery");
+  expect(again.waiting()).toEqual([]);
+  expect(again.draft()).toMatchObject({ text: "Correction", isNew: true });
+  expect(again.draft()).toEqual(comments.draft());
+  const id = again.draft()!.id;
+  expect(id).not.toBe(sending[0]!.id);
+  again.save();
+  expect(again.waiting()).toEqual([{ ...sending[0], id, text: "Correction" }]);
 });
 
 test("sending an older copy leaves another tab's newer wording waiting", () => {

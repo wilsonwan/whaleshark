@@ -9,7 +9,7 @@ import {
 } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { chooseDevice } from "./chosen";
+import { chooseDevice, resetDeviceChoices } from "./chosen";
 import { moveDevicesOut } from "./moved-out";
 import { handledShortcut } from "../test/keys";
 import { resetToolTabs } from "../test/app";
@@ -23,6 +23,7 @@ const drawImage = vi.fn();
 beforeEach(() => {
   localStorage.clear();
   resetToolTabs();
+  resetDeviceChoices();
   moveDevicesOut(null);
   drawImage.mockClear();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as never);
@@ -139,7 +140,10 @@ class QuickDecoder {
     this.state = "configured";
   }
   decode() {
-    this.#output({ displayWidth: 576, displayHeight: 1280, close() {} });
+    this.draw(576, 1280);
+  }
+  draw(displayWidth: number, displayHeight: number) {
+    this.#output({ displayWidth, displayHeight, close() {} });
   }
   close() {
     this.state = "closed";
@@ -218,6 +222,65 @@ test("Back, Home, turning and the keyboard reach the device while its video show
   close.blur();
   await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
   expect(document.activeElement).toBe(document.body);
+});
+
+test("turning pauses touches until the landscape picture draws", async () => {
+  const pending: QuickDecoder[] = [];
+  class DelayedDecoder extends QuickDecoder {
+    override decode() {
+      pending.push(this);
+    }
+  }
+  vi.stubGlobal("VideoDecoder", DelayedDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  await at.frames(transfer, encodeDeviceSize(1280, 576));
+  act(() => pending.shift()!.draw(576, 1280));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Back" }).disabled).toBe(true);
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  const portrait = pending.shift()!;
+  act(() => portrait.draw(576, 1280));
+  const canvas = screen.getByRole("img", { name: "Screen of Pixel 9" });
+  canvas.setPointerCapture = vi.fn();
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 100, 200);
+  at.fake.sendData.mockClear();
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 50, clientY: 100 });
+  act(() => {
+    at.fake.frame({
+      kind: "data",
+      machine: "local",
+      connection: 1,
+      transfer,
+      bytes: encodeDeviceSize(1280, 576),
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 50, clientY: 100 });
+  });
+  act(() => portrait.draw(576, 1280));
+  const tap = () =>
+    fireEvent.pointerDown(canvas, { pointerId: 2, button: 0, clientX: 50, clientY: 100 });
+  const inputs = () =>
+    at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceInput(bytes)).filter(Boolean);
+  tap();
+  expect(inputs()).toMatchObject([{ phase: "down" }, { phase: "cancel" }]);
+  await at.frames(transfer, ...videoFrames);
+  tap();
+  expect(inputs()).toHaveLength(2);
+  act(() => pending.shift()!.draw(1280, 576));
+  tap();
+  expect(inputs().at(2)).toMatchObject({ phase: "down" });
+  act(() => {
+    for (const bytes of [encodeDeviceSize(576, 1280), ...videoFrames])
+      at.fake.frame({ kind: "data", machine: "local", connection: 1, transfer, bytes });
+    pending.shift()!.draw(576, 1280);
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 60, clientY: 100 });
+    fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 60, clientY: 100 });
+  });
+  tap();
+  expect(inputs().slice(3)).toMatchObject([{ phase: "cancel" }, { phase: "down" }]);
 });
 
 test("a broken decoder suspends controls until another picture draws", async () => {
@@ -442,9 +505,9 @@ test("the agent of another session is named, under the device and in the list", 
   await at.changed({ tools: "ready", devices: [{ ...pixel, use: { session: "s9" } }] });
   isSaid("Another agent uses the device");
 
+  await at.user.click(screen.getByRole("button", { name: /Show all devices/ }));
   const own = { ...tablet, use: { session: "s1" } };
   await at.changed({ tools: "ready", devices: [{ ...pixel, use }, own] });
-  await at.user.click(screen.getByRole("button", { name: /Show all devices/ }));
   const rows = within(screen.getByRole("list", { name: "Devices" })).getAllByRole("listitem");
   expect(rows[0]!.textContent).toContain("Android 17 · “Check the dark colours” uses it");
   expect(rows[1]!.textContent).toContain("Android 16 · the agent uses it");
@@ -904,6 +967,12 @@ test("real phones are listed with their connection, and shown only when somebody
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(at.requests("devices.attach")).toEqual([]);
   await at.user.click(screen.getByRole("button", { name: /^Pixel 6/ }));
+  expect((await at.attached()).device).toBe(phone.id);
+  await at.changed({ tools: "ready", devices: [phone, pixel] });
+  await at.changed({ tools: "ready", devices: [pixel] });
+  expect(at.requests("devices.attach")).toEqual([]);
+  screen.getByRole("button", { name: "Pixel 9" });
+  await at.changed({ tools: "ready", devices: [phone, pixel] });
   expect((await at.attached()).device).toBe(phone.id);
 });
 

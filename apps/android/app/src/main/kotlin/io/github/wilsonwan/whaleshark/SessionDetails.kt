@@ -8,10 +8,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.Agent
+import io.github.wilsonwan.whaleshark.protocol.LimitState
 import io.github.wilsonwan.whaleshark.protocol.LimitWindow
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 /**
@@ -42,15 +44,25 @@ internal fun ColumnScope.SessionDetails(
             leave()
         }
     }
-    val limits by
-        produceState(emptyList<LimitWindow>(), sessions, connection, session.agent) {
-            if (sessions == null || connection == null) return@produceState
+    var limits by remember(sessions, session.agent) { mutableStateOf(emptyList<LimitWindow>()) }
+    val reset = limitReset(limits)
+    LaunchedEffect(sessions, connection, session.agent, reset) {
+        if (sessions == null || connection == null) return@LaunchedEffect
+        var pendingReset = reset
+        while (true) {
             val read = sessions.actions.usageLimits(connection, refresh = false)
-            if (read is SessionResult.Success)
-                value = read.value.find { it.agent == session.agent }?.limits?.windows.orEmpty()
+            if (read !is SessionResult.Success) break
+            val entry = read.value.find { it.agent == session.agent }
+            limits = entry?.limits?.windows.orEmpty()
+            if (entry?.state != LimitState.WAITING) {
+                if (entry?.stillBefore(pendingReset) != true) break
+                pendingReset = null
+            }
+            delay(USAGE_SCAN_PAUSE_MS)
         }
+    }
     val muted = LocalWhalesharkColors.current[ColorTokens.textMuted]
-    val now = remember(limits) { System.currentTimeMillis() }
+    val now = maxOf(reset ?: 0L, System.currentTimeMillis())
     val time = rememberTimeWords()
     Column(
         Modifier.weight(1f, fill = false)

@@ -4,7 +4,7 @@ import { OpenCodeUsage } from "./opencode-usage.ts";
 import { OpenCodeCompactions } from "./opencode-compaction.ts";
 import { todoWritePlan } from "./plan.ts";
 import type { ItemContent, Tool } from "@whaleshark/protocol";
-import type { AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
+import type { AdapterEvent, AdapterOpenOptions, ReportedTurnEnd } from "./adapter.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import { maxContentBytes, jsonTextBytes, takeStart } from "./item-size.ts";
 import {
@@ -19,7 +19,7 @@ import {
 
 type Sink = Pick<AdapterOpenOptions, "report" | "log" | "drop" | "clean">;
 type Group = "text" | "reasoning";
-type ToolCall = { name: string; tool: Tool };
+type ToolCall = { name: string; tool: Tool; plan: AdapterEvent | null };
 type TextPart = {
   text: string;
   bytes: number;
@@ -328,7 +328,7 @@ export class OpenCodeTurn {
     const call = this.#open.get(key);
     if (type === "session.tool.input.started") {
       const name = id(data.name);
-      if (!call) this.#tool(key, name, startTool(name, undefined, this.#sink.clean), "running");
+      if (!call) this.#running(key, this.#call(name, undefined));
       return;
     }
     if (!call || !("tool" in call)) return this.#sink.drop("an OpenCode tool event without a call");
@@ -343,14 +343,7 @@ export class OpenCodeTurn {
     if (typeof data.executed !== "boolean")
       return this.#sink.drop("an invalid OpenCode tool event");
     if (type === "session.tool.called") {
-      const plan = call.name === "todowrite" ? todoWritePlan(data.input) : null;
-      if (plan) this.#sink.report(plan);
-      return this.#tool(
-        key,
-        call.name,
-        startTool(call.name, fields(data.input), this.#sink.clean),
-        "running",
-      );
+      return this.#running(key, this.#call(call.name, fields(data.input)));
     }
     this.#result(key, call, type === "session.tool.success", data);
   }
@@ -360,19 +353,27 @@ export class OpenCodeTurn {
     const metadata = data.metadata === undefined ? {} : fields(data.metadata);
     const tool = toolResult(call.tool, output, metadata, this.#sink.log);
     const declined = this.#declined.has(key) || this.#declined.has(id(data.id));
-    this.#tool(key, call.name, tool, success ? "done" : declined ? "declined" : "failed");
+    const status = success ? "done" : declined ? "declined" : "failed";
+    this.#publish(key, { kind: "tool", tool, status, duration: null });
+    if (success && call.plan) this.#sink.report(call.plan);
   }
 
-  #tool(
-    key: string,
-    name: string,
-    tool: Tool,
-    status: "running" | "done" | "declined" | "failed",
-  ): void {
-    const content = { kind: "tool", tool, status, duration: null } as const;
-    if (status !== "running") return this.#publish(key, content);
-    const fitted = this.#sink.clean.keepContent(content);
-    if (fitted.kind === "tool") this.#publish(key, fitted, { name, tool: fitted.tool });
+  #call(name: string, input: Fields | undefined): ToolCall {
+    return {
+      name,
+      tool: startTool(name, input, this.#sink.clean),
+      plan: name === "todowrite" ? todoWritePlan(input) : null,
+    };
+  }
+
+  #running(key: string, call: ToolCall): void {
+    const fitted = this.#sink.clean.keepContent({
+      kind: "tool",
+      tool: call.tool,
+      status: "running",
+      duration: null,
+    });
+    if (fitted.kind === "tool") this.#publish(key, fitted, { ...call, tool: fitted.tool });
   }
 
   /** Reads the current prompt's messages, oldest first. */
@@ -464,12 +465,8 @@ export class OpenCodeTurn {
     if (!running && state.status !== "completed" && state.status !== "error") {
       return this.#sink.drop("an unknown OpenCode tool state");
     }
-    const tool = startTool(
-      name,
-      state.status === "streaming" ? undefined : fields(state.input),
-      this.#sink.clean,
-    );
-    if (running) return this.#tool(key, name, tool, "running");
-    this.#result(key, { name, tool }, state.status === "completed", { ...state, id: part.id });
+    const call = this.#call(name, state.status === "streaming" ? undefined : fields(state.input));
+    if (running) return this.#running(key, call);
+    this.#result(key, call, state.status === "completed", { ...state, id: part.id });
   }
 }

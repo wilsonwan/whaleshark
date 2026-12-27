@@ -39,7 +39,8 @@ class PortRefusedException(val code: String) : IOException("The port was refused
 }
 
 /** The other side, or the connection, ended a stream before its end. */
-class PortClosedException : IOException("The connection to the port was cut")
+class PortClosedException(val connectionEnded: Boolean = false) :
+    IOException("The connection to the port was cut")
 
 /** A TCP connection on the server's computer. One coroutine reads and one writes at a time. */
 interface PortStream {
@@ -161,7 +162,7 @@ class PortStreams(
     ): PortStream {
         val stream =
             synchronized(lock) {
-                if (closed) throw PortClosedException()
+                if (closed) throw PortClosedException(closed)
                 if (!isWide && ports().size >= ProtocolLimits.MAX_FORWARD_STREAMS)
                     throw PortRefusedException(PortRefusedException.LIMIT_REACHED)
                 Stream(++last, isWide).also {
@@ -269,8 +270,8 @@ class PortStreams(
             stopped = true
             streams.remove(id)
             if (tell && !closed) control("reset", id)
-            opened.completeExceptionally(PortClosedException())
-            incoming.close(PortClosedException())
+            opened.completeExceptionally(PortClosedException(closed))
+            incoming.close(PortClosedException(closed))
             room.update { it + 1 }
         }
 
@@ -301,7 +302,7 @@ class PortStreams(
                 val seen = room.value
                 val size =
                     synchronized(lock) {
-                        if (stopped || ended) throw PortClosedException()
+                        if (stopped || ended) throw PortClosedException(closed)
                         minOf(sendable(this), bytes.size - at).coerceAtLeast(0).also { sent += it }
                     }
                 if (size == 0) {

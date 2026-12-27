@@ -194,7 +194,7 @@ test("a changed, restored, reviewed, child or expired action cannot skip approva
   }
 });
 
-test("completed, opening, and secret actions are cancelled", async () => {
+test("completed and opening actions are cancelled and secret actions are refused once", async () => {
   for (const change of [
     { status: "completed" },
     { status: "failed" },
@@ -204,7 +204,9 @@ test("completed, opening, and secret actions are cancelled", async () => {
   ]) {
     const run = setup();
     run.update(change);
-    expect(await run.ask()).toEqual(cancelled);
+    expect(await run.ask()).toEqual(
+      "status" in change ? cancelled : { outcome: { outcome: "selected", optionId: "no" } },
+    );
     expect(run.approvals()).toHaveLength(0);
   }
   expect(await setup().ask({}, options, false, true)).toEqual(cancelled);

@@ -40,6 +40,75 @@ class WordSearchTest : ConversationFixture() {
         }
 
     @Test
+    fun findsOlderMatchesInTheSelectedFolder() = runTest {
+        val newer = (1..50).map { "z$it" }
+        val machine =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.project("q", "Other", "/other"),
+                    session("a", "Build", true),
+                ) + newer.map { session(it, "Build", true).sessionData { put("project", "q") } },
+                (newer + "a").associateWith { listOf(said(1, "build")) },
+            )
+        machine.conversationSearch()
+        machine.features += "project-conversation-search"
+        machine.connect()
+        show("office" to machine)
+        compose.onNodeWithTag("project-p").performClick()
+        type("build")
+        compose.onNodeWithTag("session-a").assertIsDisplayed()
+        compose.onNodeWithTag("inside-a").assertIsDisplayed()
+    }
+
+    @Test
+    fun changingFoldersOnAnOlderServerKeepsTheWordsOnlyRequest() = runTest {
+        val machine = fake()
+        show("office" to machine)
+        type("upload")
+        compose.onNodeWithTag("project-p").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        repeat(3) { settle() }
+        compose.onNodeWithTag("inside-open").assertIsDisplayed()
+        val requests = machine.params("sessions.search")
+        assertEquals(2, requests.size)
+        assertFalse(requests[1].containsKey("project"))
+    }
+
+    @Test
+    fun keepsAMatchingTitleWhenAnotherDeviceArchivesIt() = runTest {
+        val office = fake()
+        show("office" to office)
+        type("Release")
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+        assertEquals(1, office.params("sessions.archived").size)
+
+        office.archive("open")
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+        assertEquals(2, office.params("sessions.archived").size)
+        assertEquals(1, office.params("sessions.search").size)
+    }
+
+    @Test
+    fun keepsAMatchingTitleWhenARefreshCoversTheArchiveChange() = runTest {
+        val office = fake()
+        show("office" to office)
+        type("Release")
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+
+        office.holdDirectory = true
+        office.archive("open")
+        office.directory.refresh()
+        office.flushDirectory()
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-open").assertIsDisplayed()
+        assertEquals(2, office.params("sessions.archived").size)
+        assertEquals(1, office.params("sessions.search").size)
+    }
+
+    @Test
     fun findsAnArchivedTitleAfterAnEmptyScan() = runTest {
         val machine =
             FakeMachine(
@@ -525,6 +594,25 @@ class WordSearchTest : ConversationFixture() {
             office.params("sessions.search").map { it.word() },
         )
         assertEquals(listOf("garden", "upload"), attic.params("sessions.search").map { it.word() })
+    }
+
+    @Test
+    fun aFailedArchiveRefreshKeepsMatchesUntilTheNextAnswer() = runTest {
+        val office = fake()
+        show("office" to office)
+        type("Upload")
+        compose.onNodeWithTag("session-old").assertIsDisplayed()
+
+        office.failNext("sessions.archived", "timeout", "Timed out")
+        office.archive("open")
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-old").assertIsDisplayed()
+        compose.onNodeWithText("Could not search everything on office").assertExists()
+
+        office.change(session("old", "Other", archived = true))
+        repeat(3) { settle() }
+        compose.onNodeWithTag("session-old").assertDoesNotExist()
+        compose.onNodeWithTag("search-note").assertDoesNotExist()
     }
 
     @Test

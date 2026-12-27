@@ -20,10 +20,12 @@ coordinator, one another computer asked for, or one a guest can write to cannot 
 ## What goes along
 
 The conversation includes the steps, pictures, attachments, saved pages and proofs, finished
-subagents, queued messages, title and links to issues and pull requests. The agent, model and
-thinking level stay the same where possible. If Fast mode or Ultracode will turn off, you’ll see a
-warning before you move. This includes finished child sessions. Older computers may be unable to check
-these settings. Permissions can go down. You can raise them there.
+subagents, queued messages, saved quick replies, title and links to issues and pull requests.
+If the other computer can’t keep quick replies, update it before moving the session.
+
+The agent, model and thinking level stay the same where possible. If Fast mode or Ultracode will
+turn off, you’ll see a warning before you move. This includes finished child sessions. Older
+computers may be unable to check these settings. Permissions can go down. You can raise them there.
 
 On the desktop, draft text, quotes and pasted text follow you. Files you attached to the draft
 stay in the old draft. Attach them again on the other computer. If you tried to send a message

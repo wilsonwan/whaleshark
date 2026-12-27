@@ -99,6 +99,22 @@ class SubagentsTest {
     }
 
     @Test
+    fun onlyAUniqueShortenedTitleCanStandForARun() {
+        val prefix = "a".repeat(ProtocolLimits.MAX_SUBAGENT_NAME_LENGTH - 1)
+        val children =
+            snapshot(
+                    project,
+                    "top" to session(WORKING),
+                    "first" to child("top", at = 1, title = "${prefix}BC"),
+                    "second" to child("top", at = 2, title = "${prefix}DE"),
+                )
+                .subagents("top")
+        val task = run(1, content("agent", name = "$prefix…"))
+        assertTrue(subagentList("top", children, listOf(task)).contains(task))
+        assertFalse(subagentList("top", children.take(1), listOf(task)).contains(task))
+    }
+
+    @Test
     fun aRenamedChildStillAppearsOnce() {
         val directory =
             snapshot(project, "top" to session(WORKING), "a" to child("top", title = "New"))

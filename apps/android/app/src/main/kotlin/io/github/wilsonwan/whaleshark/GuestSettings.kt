@@ -125,14 +125,15 @@ internal fun GuestSettings(
                         acts.act(SETTINGS) { letIn(to, confirm) }
                     }
                 }
-                if (picture.guests.isNotEmpty())
-                    Column(Modifier.padding(horizontal = edge, vertical = 8.dp)) {
-                        GuestRows(picture.guests, rows) { guest ->
-                            titleOf(machines, guest.at)
-                                ?: "A session on ${owner.nameOf(guest.computer) ?: "another computer"}"
-                        }
-                    }
             }
+            val guests = if (state.on) picture.guests else emptyList()
+            if (guests.isNotEmpty() || rows.made != null)
+                Column(Modifier.padding(horizontal = edge, vertical = 8.dp)) {
+                    GuestRows(guests, rows) { guest ->
+                        titleOf(machines, guest.at)
+                            ?: "A session on ${owner.nameOf(guest.computer) ?: "another computer"}"
+                    }
+                }
             NavRow(
                 "How guest links work",
                 "guests-guide",

@@ -25,7 +25,11 @@ import type { Hello } from "./messages.ts";
 import { skillsFeature } from "./commands.ts";
 import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
-import { conversationSearchFeature, sessionSearchFeature } from "./session-search.ts";
+import {
+  conversationSearchFeature,
+  projectConversationSearchFeature,
+  sessionSearchFeature,
+} from "./session-search.ts";
 import { buildFilesFeature } from "./build-files.ts";
 import { buildsFeature } from "./builds.ts";
 import { proofsFeature } from "./proofs.ts";
@@ -58,6 +62,7 @@ import {
   keepRunsFeature,
   startAnewFeature,
   checkedSessionActionsFeature,
+  restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
 } from "./sessions.ts";
@@ -72,7 +77,9 @@ import { speechRecommendationFeature } from "./speech-recommendation.ts";
  */
 export const protocolMajor = 1;
 export const agentUpdatesFeature = "agent-updates";
+export const acpDetailsFeature = "acp-details";
 export const customAcpFeature = "custom-acp";
+export const acpUpdateTargetFeature = "acp-update-target";
 export const cancelUploadFeature = "cancel-upload";
 
 export const forgeCheckRunFeature = "forge-check-run";
@@ -188,6 +195,7 @@ export const supportedFeatures: readonly string[] = [
   webhooksFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  projectConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,
@@ -243,6 +251,7 @@ export const supportedFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   checkedSessionActionsFeature,
+  restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
   deleteSessionFeature,
@@ -258,6 +267,8 @@ export const supportedFeatures: readonly string[] = [
   computerUseFeature,
   agentUpdatesFeature,
   customAcpFeature,
+  acpDetailsFeature,
+  acpUpdateTargetFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
   cliConversationsFeature,
@@ -358,6 +369,7 @@ export const androidAppName = "whaleshark-android";
  * `change-notices`: it also notifies when a device was let in, the hub was changed or an MCP server
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
+ * `project-conversation-search`: `sessions.search` accepts a project id.
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
@@ -420,6 +432,8 @@ export const androidAppName = "whaleshark-android";
  */
 export const serverFeatures: readonly string[] = [
   customAcpFeature,
+  acpDetailsFeature,
+  acpUpdateTargetFeature,
   agentDesktopsFeature,
   desktopControlFeature,
   desktopPasteFeature,
@@ -510,6 +524,7 @@ export const serverFeatures: readonly string[] = [
   guestsOutsideFeature,
   changeNoticesFeature,
   conversationSearchFeature,
+  projectConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,
@@ -551,6 +566,7 @@ export const serverFeatures: readonly string[] = [
   quotePlacesFeature,
   keepRunsFeature,
   checkedSessionActionsFeature,
+  restorePinFeature,
   manualWakeFeature,
   suggestNameFeature,
   sessionMoveFeature,

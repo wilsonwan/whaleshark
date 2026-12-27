@@ -51,7 +51,7 @@ internal fun AgentChoices.usable(agent: String) =
 internal fun AgentChoices.modelsOf(agent: String, keep: String? = null): List<AgentModel>? =
     connection
         ?.let { lists.current(it, agent) as? SessionResult.Success }
-        ?.let { pickerModels(it.value, preferences?.get(agent), keep) }
+        ?.let { pickerModels(it.value, preferenceFor(agent), keep) }
 
 /** A model of a list that is not read yet counts as offered. */
 private fun AgentChoices.offers(ref: ModelRef, hidden: Boolean) =

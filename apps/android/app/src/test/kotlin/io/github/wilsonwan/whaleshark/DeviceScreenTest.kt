@@ -22,8 +22,10 @@ import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DeviceAct
+import io.github.wilsonwan.whaleshark.protocol.DeviceInputs
 import io.github.wilsonwan.whaleshark.protocol.DeviceUse
 import io.github.wilsonwan.whaleshark.protocol.PersonOnDevice
+import io.github.wilsonwan.whaleshark.protocol.TouchPhase
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -591,6 +593,82 @@ class DeviceScreenTest : ShellFixture() {
         decoders.open.single().drew()
         settle()
         tag("device-keyboard").assertIsDisplayed()
+        shown.hide(surface)
+        surface.release()
+    }
+
+    @Test
+    fun anImmediateDrawCannotContinueAnOldTouch() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        val shown = shell.machines.value!!.single().sessions!!.devices.screen(PIXEL)
+        val surface = Surface(SurfaceTexture(0))
+        shown.show(surface, turned = false)
+        devices.picture(transfer, ByteArray(70), full = true)
+        settle()
+        fun touch(phase: TouchPhase) = shown.act(DeviceInputs.touch(phase, 1, 0f, 0f))
+        touch(TouchPhase.DOWN)
+        devices.size(transfer, 2400, 1080)
+        devices.picture(transfer, ByteArray(70), full = true)
+        testScheduler.runCurrent()
+        assertEquals(2400, shown.size?.width)
+        assertFalse(shown.paused)
+        touch(TouchPhase.MOVE)
+        touch(TouchPhase.UP)
+        touch(TouchPhase.DOWN)
+        touch(TouchPhase.UP)
+        settle()
+        assertEquals(listOf(0, 3, 0, 1), done(transfer).drop(1).map { it[1] })
+        shown.hide(surface)
+        surface.release()
+    }
+
+    @Test
+    fun releasingDuringATurnCancelsTheFinger() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        val shown = shell.machines.value!!.single().sessions!!.devices.screen(PIXEL)
+        shown.act(DeviceInputs.touch(TouchPhase.DOWN, 1, 0f, 0f))
+        devices.size(transfer, 2400, 1080)
+        settle()
+        shown.act(DeviceInputs.touch(TouchPhase.UP, 1, 0f, 0f))
+        settle()
+        assertEquals(listOf(0 to 1, 3 to 1), done(transfer).drop(1).map { it[1] to it[2] })
+    }
+
+    @Test
+    fun turningPausesTouchesUntilTheLandscapePictureDraws() = runTest {
+        enter("idle", "Pixel 9")
+        watch()
+        control()
+        decoders.quick = false
+        val surface = Surface(SurfaceTexture(0))
+        val shown = shell.machines.value!!.single().sessions!!.devices.screen(PIXEL)
+        shown.show(surface, turned = false)
+        devices.picture(transfer, ByteArray(70), full = true)
+        settle()
+        val portrait = decoders.open.single()
+        portrait.drew()
+        settle()
+        devices.size(transfer, 2400, 1080)
+        settle()
+        portrait.drew()
+        settle()
+        compose.onNode(hasTestTag("device-screen"), useUnmergedTree = true).performTouchInput {
+            click(center)
+        }
+        settle()
+        assertEquals(listOf(arrived), done(transfer))
+        devices.picture(transfer, ByteArray(70), full = true)
+        settle()
+        assertTrue(shown.paused)
+        decoders.open.single().drew()
+        settle()
+        tag("device-screen").performTouchInput { click(center) }
+        settle()
+        assertEquals(listOf(0, 1), done(transfer).drop(1).map { it[1] })
         shown.hide(surface)
         surface.release()
     }

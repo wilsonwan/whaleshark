@@ -267,6 +267,24 @@ class ModelSheetTest : ConversationFixture() {
     }
 
     @Test
+    fun tappingAHiddenFavouriteOnTheShortListChangesTheModel() = runTest {
+        val hidden = buildJsonObject {
+            putJsonObject("fake") { putJsonArray("hidden") { add("b") } }
+        }
+        val fake = sheet {
+            agents = catalogue(capable("fake", "models"))
+            models["fake"] = fullList
+            favorites(favorite("fake", "b"))
+            change(FakeMachine.settings("agentPreferences" to hidden))
+        }
+        tag("short-fake-a").assertIsSelected()
+        tap("short-fake-b")
+        settle()
+        assertEquals(listOf(setModel("s", "b", "high").params), fake.sent())
+        tag("close-sheet").assertDoesNotExist()
+    }
+
+    @Test
     fun aStarredModelOfAnAgentThatIsTurnedOffIsLeftOut() = runTest {
         val off = buildJsonObject { putJsonObject("other") { put("off", true) } }
         sheet {

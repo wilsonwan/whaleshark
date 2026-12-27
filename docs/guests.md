@@ -26,11 +26,16 @@ The link is shown only once, and works in the first browser that opens it. Nobod
 that, so send it only to the one it is for. If it gets lost, press the eye at the top of the session and
 choose **New link**. The old one then ends. There can be ten links at one time.
 
+If the link ends while the address is still on screen, you see **This link has ended.** in its place.
+
 ## What a guest sees
 
 - The title of the session, what you write and what the agent answers.
 - One line for each step, such as "Ran a command" or "Edited src/kite.ts". A line can have the name of a
   file in the folder, but never what is in the file, the command or its output.
+
+In a long conversation, guests can press **Show earlier** to see older messages. If those messages
+fail to load, they can press the same button to try again.
 
 A guest cannot write, answer a question, open a file or see another session.
 
