@@ -3,7 +3,7 @@ import { blockViewChange, viewVisit } from "../history/history";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { ReviewBinding, type ReviewWork } from "./review-guard";
-import type { projectWork } from "./work";
+import { hasPendingComments, type projectWork } from "./work";
 
 /**
   Asks before the view changes while the bound pull request's review holds unsubmitted line
@@ -19,10 +19,7 @@ export function ReviewLeaveGuard({
   const visit = viewVisit();
   const [binding, bind] = useState<ReviewWork>();
   const [leave, setLeave] = useState<() => void>();
-  const pending = useEffectEvent((key: string) => {
-    const draft = work().get(key)?.drafts.get("review");
-    return draft?.form === "review" && draft.draft.comments.length > 0;
-  });
+  const pending = useEffectEvent((key: string) => hasPendingComments(work().get(key)));
   useLayoutEffect(() => {
     setLeave(undefined);
     if (binding?.visit !== visit) return;

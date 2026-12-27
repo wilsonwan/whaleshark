@@ -74,7 +74,8 @@ the file changes. For a file marked **Changed since you looked**, choose **Only 
 what changed since you ticked it, or the whole change if the earlier commit is gone.
 
 When you choose **Start a review**, your comments wait until you send them together. A bar at the
-bottom says how many wait. Press **Finish review** to send them.
+bottom says how many wait. Press **Finish review** to send them. Pending comments stay in this
+window. If your browser asks whether to leave or reload the page, cancel to keep them.
 
 If you have write access, press **Revert** on a merged pull request. Fill in the title and description
 or keep the ones shown, choose whether to make it a draft, and the new pull request opens.

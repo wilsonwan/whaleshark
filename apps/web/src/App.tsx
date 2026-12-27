@@ -261,6 +261,11 @@ function AppContent({
   useEffect(() => sendUnsent(source), [source]);
   useEffect(() => forgetBoxes, []);
   useFinishBeforeClosing(desktop.window);
+  useEffect(() => {
+    if (desktop.window) return;
+    window.addEventListener("beforeunload", forge.beforeUnload);
+    return () => window.removeEventListener("beforeunload", forge.beforeUnload);
+  }, [desktop.window, forge]);
   const part = desktop.server ? desktop.machines : undefined;
   const machines = useMemo(
     () => workspace?.store ?? (part ? createMachinesStore(part) : null),
