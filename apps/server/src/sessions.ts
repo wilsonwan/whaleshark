@@ -85,7 +85,7 @@ import {
   SessionBackground,
 } from "./session-background.ts";
 import { takenKinds } from "./adapter.ts";
-import type { CliConversation } from "./cli-conversations.ts";
+import { cliImages, type CliConversation } from "./cli-conversations.ts";
 import type { AgentChecks } from "./agent-checks.ts";
 import { UntrustedError } from "./untrusted.ts";
 import { failureInWords, noErrorGiven, unexpectedExit } from "./failure-words.ts";
@@ -1082,12 +1082,31 @@ export class Sessions implements ToolSessions {
       pullRequest: null,
       worktree: worktree === undefined ? null : { ...worktree, state: "ready" },
     };
+    const items = history?.items ?? [];
+    for (const item of items) {
+      const images = item[cliImages];
+      if (item.kind !== "user" || !images) continue;
+      const files = this.#options.attachments.importImages(images.map((image) => image.data));
+      if (!files.length) continue;
+      item.attachments = files.map((file) => file.attachment);
+      const lines = item.text.split("\n");
+      for (const { index } of files) {
+        const line = lines.length - 1 - images[index]!.linesAfter;
+        if (lines[line] === "Image") lines.splice(line, 1);
+      }
+      item.text = lines.join("\n");
+    }
     inDurableTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
       if (history) {
         this.usage.takeOver(record.agent, history.reference, record.created);
         this.#store.setReference(record.id, history.reference);
-        for (const item of history.items ?? []) {
+        for (const item of items) {
+          if (item.kind === "user" && item.attachments)
+            this.#options.attachments.send(
+              item.attachments.map((file) => file.id),
+              now,
+            );
           const id = randomUUID();
           const seq = ++record.seq;
           this.#store.insertItem(record.id, {
@@ -1095,7 +1114,7 @@ export class Sessions implements ToolSessions {
             seq,
             rev: seq,
             open: false,
-            body: JSON.stringify({ id, seq, rev: seq, time: history.updated, ...item }),
+            body: JSON.stringify({ id, seq, rev: seq, ...item }),
           });
         }
         this.#store.updateSession(record);

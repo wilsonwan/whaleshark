@@ -121,7 +121,9 @@ function Messages({ timeline, loading, loadOlder, now, onOpen }: MessageListProp
               <span className="line-clamp-2 wrap-anywhere">
                 <Revealed text={summary(message)} />
               </span>
-              <span className="text-meta text-muted">{messageTime(message.time, now)}</span>
+              {message.time > 0 && (
+                <span className="text-meta text-muted">{messageTime(message.time, now)}</span>
+              )}
             </button>
           </li>
         ))}

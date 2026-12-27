@@ -3,6 +3,11 @@ import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { isSystemError } from "./exit.ts";
+import {
+  maxImageBytes,
+  maxMessageAttachmentBytes,
+  maxMessageAttachments,
+} from "@whaleshark/protocol";
 import { programBeside } from "./paths.ts";
 import type { SDKSessionInfo, SessionMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { CheckOptions, CliOptions } from "./adapter.ts";
@@ -14,22 +19,77 @@ import { textParts, transcript, type CliConversation } from "./cli-conversations
 
 const headerBytes = 8192;
 const historyBytes = 2 * 1024 * 1024;
-export async function lines(path: string, limit: number, tail = false) {
+const pictureBytes =
+  Math.min(
+    4 * Math.ceil(maxImageBytes / 3) * maxMessageAttachments,
+    4 * Math.ceil((maxMessageAttachmentBytes + 2 * maxMessageAttachments) / 3),
+  ) + headerBytes;
+export async function lines(path: string, limit: number, tail?: "pi" | "claude") {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile()) return;
-    const data = Buffer.alloc(Math.min(info.size, limit));
-    const start = tail ? info.size - data.length : 0;
+    let start = tail ? Math.max(0, info.size - limit) : 0;
+    const earliest = Math.max(0, start - pictureBytes);
+    if (start) {
+      const block = Buffer.alloc(Math.min(start, 256 * 1024));
+      while (start > earliest) {
+        const size = Math.min(block.length, start - earliest);
+        const { bytesRead } = await file.read(block, 0, size, start - size);
+        if (bytesRead !== size) return;
+        start -= size;
+        if (block.subarray(0, size).includes("\n")) {
+          if (start < headerBytes && earliest === 0) start = 0;
+          break;
+        }
+      }
+    }
+    const data = Buffer.alloc(tail ? info.size - start : Math.min(info.size, limit));
     const { bytesRead } = await file.read(data, 0, data.length, start);
-    const rows = data.toString("utf8", 0, bytesRead).split("\n");
-    if (start) rows.shift();
+    const cutoff = Math.max(0, bytesRead - limit);
+    const first = cutoff ? data.lastIndexOf("\n", cutoff - 1) + 1 : 0;
+    const rows = data.toString("utf8", first, bytesRead).split("\n");
+    function isHistory(record: Record<string, unknown>) {
+      if (tail === "claude")
+        return (
+          record.type === "user" ||
+          record.type === "assistant" ||
+          (record.type === "system" && record.subtype === "compact_boundary")
+        );
+      return record.type === "compaction" || record.message !== undefined;
+    }
+    let cut = start > 0 || first > 0;
+    if (!start && first) {
+      cut = data
+        .toString("utf8", 0, first)
+        .split("\n")
+        .some((line) => {
+          if (!line) return false;
+          try {
+            return isHistory(fields(JSON.parse(line)));
+          } catch {
+            return false;
+          }
+        });
+    }
     if (start + bytesRead < info.size) rows.pop();
     const records = [];
-    for (const row of rows) {
-      if (!row) continue;
+    for (const [index, row] of rows.entries()) {
+      if (!row || (index === 0 && start && !first)) continue;
       try {
-        records.push(fields(JSON.parse(row)));
+        const record = fields(JSON.parse(row));
+        if (index === 0 && first < cutoff) {
+          const { role, content } = fields(record.message);
+          if (
+            role !== "user" ||
+            !Array.isArray(content) ||
+            !content.some((part) => fields(part).type === "image")
+          ) {
+            cut ||= isHistory(record);
+            continue;
+          }
+        }
+        records.push(record);
       } catch {
         continue;
       }
@@ -37,7 +97,7 @@ export async function lines(path: string, limit: number, tail = false) {
     return {
       records,
       updated: Math.floor(info.mtimeMs),
-      cut: start > 0,
+      cut,
       partial: start + bytesRead < info.size,
     };
   } finally {
@@ -55,9 +115,14 @@ export async function claudeCli(
   });
   const stop = () => void worker.terminate();
   signal.addEventListener("abort", stop, { once: true });
-  const { sessions, messages: history } = await new Promise<{
+  const {
+    sessions,
+    messages: history,
+    cut,
+  } = await new Promise<{
+    cut: boolean;
     sessions: (SDKSessionInfo | undefined)[];
-    messages: SessionMessage[];
+    messages: (SessionMessage & { timestamp: unknown })[];
   }>((resolve, reject) => {
     worker.once("message", resolve);
     worker.once("error", reject);
@@ -87,8 +152,8 @@ export async function claudeCli(
         compactionStarting: () => {},
         compactionEnded: () => {},
       });
-      const cut = (info.fileSize ?? 0) > historyBytes;
       for (const entry of history) {
+        sink.at(entry.timestamp);
         const message = fields(entry.message);
         if (entry.type === "system" && message.subtype === "compact_boundary") {
           const meta = fields(message.metadata);
@@ -165,7 +230,7 @@ export async function piCli({ clean, env, signal, onReadError }: CliOptions, ref
             (reference && header.id !== reference)
           )
             return;
-          const log = head.partial ? await lines(path, historyBytes, true).catch(unreadable) : head;
+          const log = head.partial ? await lines(path, historyBytes, "pi").catch(unreadable) : head;
           if (!log) return;
           const branch = piBranch(log.records);
           const users = branch
@@ -186,8 +251,9 @@ export async function piCli({ clean, env, signal, onReadError }: CliOptions, ref
             const sink = transcript(clean);
             const turn = new PiTurn(1, sink);
             for (const record of branch) {
-              if (record.type === "compaction") turn.compactEnd("auto", record, false, undefined);
               const message = fields(record.message);
+              sink.at(message.timestamp ?? record.timestamp);
+              if (record.type === "compaction") turn.compactEnd("auto", record, false, undefined);
               if (message.role === "user") sink.user(message.content);
               if (message.role === "assistant") {
                 if (Array.isArray(message.content))

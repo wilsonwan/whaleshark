@@ -23,6 +23,10 @@ If the conversation is still open in a terminal, close it there first so both wi
 to it.
 
 When the conversation opens, you can type straight into the message box.
+
+Messages show their original times when known. If a picture could not be brought over, you’ll
+see “Image” in its place.
+
 For a long conversation, a line tells you where earlier messages were left out. Your next message
 continues the original conversation. To open it again, look in **Sessions**.
 

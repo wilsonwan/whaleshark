@@ -5,6 +5,8 @@ import {
   errorCode,
   itemContentSchema,
   maxTitleLength,
+  maxImageBytes,
+  maxMessageAttachments,
   maxFrameLength,
   realPathSchema,
   sessionTitleSchema,
@@ -20,13 +22,48 @@ import { MethodError } from "./method-error.ts";
 import { checkMs } from "./agent-checks.ts";
 import { fields } from "./usage/native-log.ts";
 
+export const cliImages = Symbol("images");
+type Picture = { data: string; linesAfter: number };
+type CliItem = ItemContent & { time: number; [cliImages]?: Picture[] };
+
+function prompt(parts: unknown[]) {
+  const images: Picture[] = [];
+  const words: string[] = [];
+  let lines = 0;
+  for (const value of parts) {
+    const part = fields(value);
+    if (part.type === "text" && typeof part.text === "string" && part.text) {
+      words.push(part.text);
+      lines += part.text.split("\n").length;
+      continue;
+    }
+    const uri = part.url ?? part.uri;
+    const inline = typeof uri === "string" && /^data:image\/[^;,]+;base64,/iu.test(uri);
+    if (
+      !inline &&
+      part.type !== "image" &&
+      part.type !== "localImage" &&
+      !(typeof part.mime === "string" && part.mime.startsWith("image/"))
+    )
+      continue;
+    words.push("Image");
+    lines++;
+    if (images.length === maxMessageAttachments) continue;
+    const data = inline ? uri.slice(uri.indexOf(",") + 1) : (part.data ?? fields(part.source).data);
+    if (typeof data === "string" && data && data.length <= 4 * Math.ceil(maxImageBytes / 3))
+      images.push({ data, linesAfter: lines });
+  }
+  for (const image of images) image.linesAfter = lines - image.linesAfter;
+  return { text: words.join("\n"), images };
+}
+
 export interface CliConversation {
   reference: string;
   folder: string;
   title: string;
   updated: number;
   active?: boolean;
-  items?: ItemContent[];
+  items?: CliItem[];
 }
 
 export function textParts(value: unknown): string {
@@ -42,10 +79,15 @@ export function textParts(value: unknown): string {
 export function transcript(clean: TextCleaner) {
   const historyLimit = 512 * 1024;
   const itemLimit = 128 * 1024;
-  const entries = new Map<string, ItemContent>();
+  const entries = new Map<string, CliItem>();
+  let time = 0;
   let omitted = false;
-  function save(key: string, item: ItemContent) {
-    entries.set(key, item);
+  function save(key: string, item: ItemContent, images?: Picture[]) {
+    entries.set(key, {
+      ...item,
+      time: entries.get(key)?.time ?? time,
+      ...(images?.length && { [cliImages]: images }),
+    });
     if (entries.size > 300) {
       omitted = true;
       entries.delete(entries.keys().next().value!);
@@ -62,9 +104,20 @@ export function transcript(clean: TextCleaner) {
     clean,
     drop: () => {},
     log: () => {},
-    user(value: unknown) {
-      const text = textParts(value);
-      if (text.trim()) save(randomUUID(), { kind: "user", text });
+    at(value: unknown, scale = 1) {
+      const ms =
+        typeof value === "number"
+          ? value * scale
+          : typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/u.test(value)
+            ? Date.parse(value)
+            : 0;
+      time = Number.isSafeInteger(ms) && ms > 0 && Number.isFinite(new Date(ms).getTime()) ? ms : 0;
+    },
+    user(value: unknown, files: unknown[] = []) {
+      const { text, images } = prompt(
+        Array.isArray(value) ? value : [{ type: "text", text: value }, ...files],
+      );
+      if (text.trim()) save(randomUUID(), { kind: "user", text }, images);
     },
     report(event: AdapterEvent) {
       if (event.type === "text-appended") {
@@ -87,7 +140,7 @@ export function transcript(clean: TextCleaner) {
         if (item) save(event.key, item);
       }
     },
-    items(cut = false, newer: ItemContent[] = [], more = false) {
+    items(cut = false, newer: CliItem[] = [], more = false) {
       const result = newer.slice().reverse();
       let left = historyLimit - jsonBytes(result);
       const full = () => result.length >= 300 || left <= 1;
@@ -97,8 +150,14 @@ export function transcript(clean: TextCleaner) {
           break;
         }
         const body = closed(content, null);
-        if (body.kind === "user" || body.kind === "agent" || body.kind === "thinking") {
-          const base = clean.fit({ ...body, text: "" }, itemLimit);
+        const images = content[cliImages];
+        const metadata = { time: content.time, ...(images && { [cliImages]: images }) };
+        if (
+          (body.kind === "user" && body.text) ||
+          body.kind === "agent" ||
+          body.kind === "thinking"
+        ) {
+          const base = { ...clean.fit({ ...body, text: "" }, itemLimit), ...metadata };
           if (base.kind !== "user" && base.kind !== "agent" && base.kind !== "thinking") continue;
           const overhead = jsonBytes(base);
           let text = clean.whole(body.text);
@@ -120,7 +179,7 @@ export function transcript(clean: TextCleaner) {
           }
           continue;
         }
-        const item = clean.fit(body, itemLimit);
+        const item = { ...clean.fit(body, itemLimit), ...metadata };
         const size = jsonBytes(item) + 1;
         if (size > left) {
           cut = true;
@@ -130,7 +189,11 @@ export function transcript(clean: TextCleaner) {
         left -= size;
       }
       if ((cut || omitted || (more && full())) && result.length) {
-        const notice = { kind: "notice", text: "Earlier messages were left out." } as const;
+        const notice = {
+          kind: "notice",
+          time: 0,
+          text: "Earlier messages were left out.",
+        } as const;
         left -= jsonBytes(notice) + 1;
         while (result.length >= 300 || left < 0) {
           const oldest = result.pop()!;

@@ -23,6 +23,7 @@ import {
 } from "@whaleshark/protocol";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Transfers } from "../connection.ts";
+import { desktopPng } from "../devices/desktop-png.ts";
 import { isStorageError } from "../database.ts";
 import { systemFiles } from "../files-system.ts";
 import { hasMkfifo, makeFifo, releasePipe } from "../files-test-support.ts";
@@ -141,6 +142,19 @@ function setup(
   };
   return { db, clock, logs, attachments, store, folder, client, upload, entries, row, dataDir };
 }
+
+test("imported pictures respect image, message and count limits", () => {
+  const pixel = desktopPng({ width: 1, height: 1, pixels: Uint8Array.of(0, 0, 255, 255) });
+  const image = pixel.toString("base64");
+  const large = Buffer.concat([pixel, pixel]).toString("base64");
+  const { attachments } = setup({
+    limits: { imageBytes: pixel.length, messageBytes: pixel.length },
+  });
+  expect(attachments.importImages([large, image + "!", image, image])).toMatchObject([
+    { index: 2, attachment: { kind: "image", size: pixel.length } },
+  ]);
+  expect(setup().attachments.importImages(Array<string>(11).fill(image))).toHaveLength(10);
+});
 
 async function stored(outcome: Outcome, settled: Promise<unknown>): Promise<Attachment> {
   await settled;

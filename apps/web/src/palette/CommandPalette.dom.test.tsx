@@ -441,7 +441,7 @@ describe("words inside conversations", () => {
       session("b", { project: "p2", title: "Checkout tests" }),
       session("c", { project: "p2", title: "Old one", archivedAt: T0 }),
     ]);
-    source.write("a", written("The page has a failing test. I will fix it"));
+    source.write("a", { ...written("The page has a failing test. I will fix it"), time: 0 });
     source.write("c", written("Three tests fail"));
     const dialog = await openPalette(user);
     await user.paste("test");
@@ -455,6 +455,7 @@ describe("words inside conversations", () => {
     const row = within(dialog).getByRole("option", { name: /Roll out the checkout/ });
     expect(row.querySelector("mark")!.textContent).toBe("test");
     expect(row.textContent).toContain("a failing test. I will");
+    expect(row.lastElementChild?.textContent).toBe("");
     await user.click(row);
     await closed();
     await waitFor(() =>

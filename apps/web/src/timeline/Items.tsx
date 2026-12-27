@@ -171,9 +171,11 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
         "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
       )}
     >
-      <time dateTime={new Date(item.time).toISOString()} title={fullTime(item.time)}>
-        {messageTime(item.time, now)}
-      </time>
+      {item.time > 0 && (
+        <time dateTime={new Date(item.time).toISOString()} title={fullTime(item.time)}>
+          {messageTime(item.time, now)}
+        </time>
+      )}
       {item.text && (
         <button
           type="button"
