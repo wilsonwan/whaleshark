@@ -117,7 +117,11 @@ internal fun FailedTurn(
             val now = if (ended) Long.MAX_VALUE else System.currentTimeMillis()
             val format = remember(context) { DateFormat.getTimeFormat(context) }
             limitWords(limit.resetsAt, now, ZoneId.systemDefault()) { format.format(Date(it)) } +
-                if (goesOn && !ended) " This session goes on by itself then." else ""
+                when {
+                    !goesOn -> ""
+                    ended -> " This session will go on by itself."
+                    else -> " This session goes on by itself then."
+                }
         }
     val colors = MaterialTheme.colorScheme
     val body: @Composable () -> Unit = {
@@ -175,14 +179,14 @@ internal fun FailedActions(
             !controls.busy(Operation.GO_ON)
     if (connected && end.limit == null) RelocateFolder(machine, data.project)
     val resetsAt = end.limit?.resetsAt
-    val waits =
-        data.parent == null && resetsAt != null && !limitEnded(resetsAt) && connection.knowsGoOn()
+    val canGoOn = data.parent == null && connection.knowsGoOn()
+    val waits = canGoOn && resetsAt != null && !limitEnded(resetsAt)
     val scheduled = data.limitAction == LimitAction.CONTINUE
     FlowRow(
         Modifier.fillMaxWidth().padding(top = 8.dp),
         Arrangement.spacedBy(8.dp, Alignment.End),
     ) {
-        if (waits && scheduled)
+        if (canGoOn && scheduled)
             Action("Undo", "go-on-undo", enabled = free) {
                 if (connection != null) controls?.goOn(connection, false)
             }
