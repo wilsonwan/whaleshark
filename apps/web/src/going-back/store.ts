@@ -105,7 +105,7 @@ export const goBack = (
     "back",
     async (files) => {
       const reply = await source.goBack(session, message.id, files);
-      if (reply.ok && !reply.value && index === 0 && items.length === maxSessionPoints) {
+      if (reply.ok && !reply.value && index === 0) {
         const points = await source.sessionPoints(session);
         if (points.ok) previous = points.value.at(-1)?.item;
       }

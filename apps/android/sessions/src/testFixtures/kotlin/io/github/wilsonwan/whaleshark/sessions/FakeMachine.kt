@@ -745,15 +745,19 @@ class FakeMachine(
     var lostFiles: JsonObject? = null
 
     /** Gives the server the `going-back` feature, and every message of the person [offers]. */
-    fun goesBack(offers: JsonObject) {
+    fun goesBack(offers: JsonObject, runningItem: String? = null) {
         features = features + GOING_BACK
         answers("sessions.points") { params ->
             buildJsonObject {
                 putJsonArray("points") {
-                    for (item in items(params.string("session")).values) if (
-                        item.string("kind") == "user"
-                    )
-                        add(offers.updated { put("item", item.string("id")) })
+                    val messages =
+                        items(params.string("session")).values.filter {
+                            it.string("kind") == "user"
+                        }
+                    for (item in messages.takeLast(ProtocolLimits.MAX_SESSION_POINTS)) {
+                        val id = item.string("id")
+                        if (id != runningItem) add(offers.updated { put("item", id) })
+                    }
                 }
             }
         }
