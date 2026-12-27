@@ -354,7 +354,8 @@ If you do not like a change, comment on its line:
    To write more around them, choose **Add to message** instead, in the menu of the page on the phone.
 
 Waiting comments stay on this device when you close the app. On the desktop and in the browser,
-you can also pick up an unfinished comment or edit where you left off. Keys are hidden in saved text.
+unfinished comments and edits reopen one at a time. Finish or cancel one to see the next.
+Keys are hidden in saved text.
 If the connection drops while you send, you can retry even after reopening the app on that device.
 With a server that supports retries, unchanged comments arrive only once.
 The desktop remembers whether long lines wrap.

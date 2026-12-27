@@ -123,7 +123,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
     <div className="flex shrink-0 flex-col gap-1.5 px-3 py-2">
       {detached && (
         <div className="@container">
-          <Editor open={detached} comments={comments} detached />
+          <Editor key={detached.id} open={detached} comments={comments} detached />
         </div>
       )}
       <div role="alert" className="text-small text-error empty:hidden">
