@@ -124,7 +124,12 @@ internal class WordSearch {
             }
             for (question in waiting) launch {
                 val directory = question.first.sessions.link.directory.snapshot
-                val revisions = directory.map { it.reset to it.archiveRevision }
+                val revisions = directory.map {
+                    val archive =
+                        if (question.second == Part.ARCHIVED) it.reset to it.archiveRevision
+                        else null
+                    it.deletionRevision to archive
+                }
                 var revision = revisions.first()
                 var found = question.update(words)
                 waiting -= question
@@ -132,15 +137,11 @@ internal class WordSearch {
                     clock.cancel()
                     answered = words
                 }
-                while (!found.complete) {
-                    delay(retry)
-                    found = question.update(words, found)
-                }
-                if (question.second == Part.ARCHIVED) {
-                    while (true) {
-                        revision = revisions.first { it != revision }
-                        found = question.update(words, found)
-                    }
+                while (true) {
+                    if (!found.complete) delay(retry)
+                    val next = revisions.first { !found.complete || it != revision }
+                    found = question.update(words, found.takeIf { next.first == revision.first })
+                    revision = next
                 }
             }
         }

@@ -19,7 +19,7 @@ const val MAX_HELD_EVENTS = 10_000
 
 /**
  * [cursor] is null until a reply was applied. [entities] is read-only. [removedProjects] holds the
- * names of the projects removed since the last reset, by id.
+ * names of projects removed at or since the last reset, by id.
  */
 data class DirectorySnapshot(
     val cursor: Cursor?,
@@ -28,6 +28,7 @@ data class DirectorySnapshot(
     val reset: Long = 0,
     val archiveRevision: Long = 0,
     val removedProjects: Map<String, String> = emptyMap(),
+    val deletionRevision: Long = 0,
 ) {
     /** The id of the server, once it told one. */
     val server
@@ -483,6 +484,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
         val unreadSince = if (reset) HashMap() else HashMap(old.unreadSince)
         val removedProjects = if (reset) HashMap() else HashMap(old.removedProjects)
         var archiveRevision = old.archiveRevision
+        var deletionRevision = old.deletionRevision
         var released = if (reset) 0L else releasedThrough
         val archived =
             next.values
@@ -514,6 +516,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 unreadSince.remove(id)
                 archived.remove(id)
                 released = maxOf(released, entity.seq)
+                deletionRevision++
                 if (!reset) archiveRevision++
             }
             if (entity.data is EntityData.RemovedSchedule) {
@@ -534,6 +537,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
                     unreadSince.remove(gone.id)
                     archived.remove(gone.id)
                 }
+                deletionRevision++
                 if (!reset) archiveRevision++
                 continue
             }
@@ -568,6 +572,14 @@ class DirectoryStore(private val scope: CoroutineScope) {
             next[entity.key] = entity
             if (archived.size > MAX_ARCHIVED_SESSIONS) release()
         }
+        if (reset && old.cursor?.epoch == cursor.epoch) {
+            for (entity in old.entities.values) {
+                val project = entity.data as? EntityData.Project ?: continue
+                if (entity.key in next) continue
+                removedProjects[entity.id] = project.name
+                deletionRevision++
+            }
+        }
         fun lostWork(entity: Entity): Boolean {
             if (!entity.busy() || entity.inRemoved(removedProjects)) return false
             val replacement =
@@ -594,6 +606,7 @@ class DirectoryStore(private val scope: CoroutineScope) {
                 if (reset) old.reset + 1 else old.reset,
                 archiveRevision,
                 Collections.unmodifiableMap(removedProjects),
+                deletionRevision,
             )
         return null
     }
