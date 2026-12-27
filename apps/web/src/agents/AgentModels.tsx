@@ -33,6 +33,7 @@ import {
 import {
   added,
   groupOf,
+  limitedTo,
   orderedModels,
   placed,
   removed,
@@ -227,13 +228,43 @@ export function AgentModels({
     [],
   );
 
-  const undo: Edit = (current) => ({
-    ...current,
-    hidden: setup.hidden,
-    ...(setup.only !== undefined && { only: setup.only }),
-  });
-  async function bulk(change: Edit, text: string) {
-    if (await edit(change)) setNotice({ text, undo, expected: visibilityKey(change(setup)) });
+  function undo(before: ReadonlyMap<string, AgentSetup>, after: AgentSetup, reverse: Edit): Edit {
+    return (current) => {
+      const was = before.get(visibilityKey(current));
+      if (was)
+        return {
+          ...current,
+          hidden: was.hidden,
+          ...(current.only !== undefined && { only: was.only ?? null }),
+        };
+      const next = reverse(current);
+      if (
+        !all ||
+        Boolean(setup.only) === Boolean(after.only) ||
+        Boolean(setup.only) === Boolean(next.only)
+      )
+        return next;
+      const visible = visibility(next);
+      const ids = all.map(({ id }) => id);
+      if (setup.only) return limitedTo(next, ids.filter(visible)) ?? next;
+      const hidden = new Set(next.hidden);
+      for (const id of ids) if (!visible(id)) hidden.add(id);
+      return hidden.size <= maxPreferredModels
+        ? { ...next, only: null, hidden: [...hidden] }
+        : next;
+    };
+  }
+  async function bulk(change: Edit, reverse: Edit, text: string) {
+    const after = change(setup);
+    const before = new Map([[visibilityKey(after), setup]]);
+    const saved = await edit((current) => {
+      const next = change(current);
+      const key = visibilityKey(next);
+      if (!before.has(key)) before.set(key, current);
+      return next;
+    });
+    if (saved)
+      setNotice({ text, undo: undo(before, after, reverse), expected: visibilityKey(after) });
   }
   async function turn(model: Model, on: boolean) {
     const change: Edit = (current) => (on ? show : hide)(current, all, [model.id]);
@@ -250,18 +281,23 @@ export function AgentModels({
   async function showAll(group: ModelGroup) {
     const ids = group.models.map((model) => model.id).filter((id) => !visibleInPicker(id));
     const change: Edit = (current) => show(current, all, ids, true);
-    const over = ids.filter((id) => !visibility(change(setup))(id)).length;
+    const shown = ids.filter(visibility(change(setup)));
+    const over = ids.length - shown.length;
     const text =
       over === 0
         ? `${ids.length} shown.`
         : `${ids.length - over} shown. ${over} more stay hidden, because an agent can have a list of ${maxOnlyModels} models.`;
-    await bulk(change, text);
+    await bulk(change, (current) => hide(current, all, shown), text);
   }
   async function hideAll(group: ModelGroup) {
     const result = hiding(setup, all, group.models, inUse);
     const text = hidingText(result, inUse);
     if (result.hidden.length === 0) return setNotice({ text });
-    await bulk((current) => hide(current, all, result.hidden, inUse), text);
+    await bulk(
+      (current) => hide(current, all, result.hidden, inUse),
+      (current) => show(current, all, result.hidden),
+      text,
+    );
   }
 
   const modelAt = (event: DragEvent) => {

@@ -112,9 +112,7 @@ internal sealed interface UsageAnswer {
         val entries: List<AgentLimits>,
     ) : UsageAnswer {
         override val size = entries.size + 1
-        val resetting = entries.any {
-            it.state == LimitState.WAITING && it.limits != null && !it.spendReset
-        }
+        val waiting = entries.any { it.state == LimitState.WAITING }
     }
 }
 
@@ -343,7 +341,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                             val result = readLimits(question.sessions, connection, refresh)
                             if (reads[question.sessions] !== read) break
                             finish(read, result)
-                            if (result !is SessionResult.Success || !result.value.resetting) break
+                            if (result !is SessionResult.Success || !result.value.waiting) break
                             delay(SCAN_PAUSE_MS)
                         }
                     }
@@ -367,7 +365,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                 failures.remove(question)
                 answers[question] = result.value
                 val limits = result.value as? UsageAnswer.Limits
-                if (limits != null && !limits.resetting)
+                if (limits != null && !limits.waiting)
                     for (attempt in attempts.values) if (
                         attempt.sessions === question.sessions && !attempt.pending
                     )
@@ -418,7 +416,9 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                 delay(SCAN_PAUSE_MS)
                 continue
             }
-            val joined = gathered?.let { report.copy(rows = it.rows + report.rows) } ?: report
+            val joined =
+                gathered?.let { it.copy(rows = it.rows + report.rows, next = report.next) }
+                    ?: report
             gathered = joined
             val next = report.next
             if (next != null && next > offset && joined.rows.size < MOST_ROWS) {

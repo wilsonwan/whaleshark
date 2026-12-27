@@ -452,6 +452,13 @@ export const commandsRanQuery = `SELECT EXISTS (
   SELECT 1 FROM timeline_items WHERE session_id = ? AND seq < ? AND ${ranCommand}
 ) AS ran`;
 
+export function prepareRetainUsageReference(db: DatabaseSync) {
+  return db.prepare(`INSERT OR IGNORE INTO side_chat_copies (agent, agent_reference)
+      SELECT agent, agent_reference FROM sessions s
+      WHERE id = ? AND agent_reference IS NOT NULL
+      AND EXISTS (SELECT 1 FROM usage WHERE session_id = s.id AND agent = s.agent)`);
+}
+
 export class SessionStore {
   readonly db: DatabaseSync;
   readonly links: LinkStore;
@@ -519,11 +526,7 @@ export class SessionStore {
       "SELECT 1 FROM sessions WHERE archived_at IS NOT NULL AND (archived_at, id) < (?, ?) LIMIT 1",
     );
     this.#queueLength = db.prepare("SELECT count(*) AS n FROM queue_entries WHERE session_id = ?");
-    this.#retainUsageReference =
-      db.prepare(`INSERT OR IGNORE INTO side_chat_copies (agent, agent_reference)
-      SELECT agent, agent_reference FROM sessions s
-      WHERE id = ? AND agent_reference IS NOT NULL
-      AND EXISTS (SELECT 1 FROM usage WHERE session_id = s.id AND agent = s.agent)`);
+    this.#retainUsageReference = prepareRetainUsageReference(db);
     this.#setReference = db.prepare(`UPDATE sessions SET agent_reference = :reference,
       usage_so_far = CASE WHEN agent = 'claudecode' AND agent_reference IS NULL
         AND copy_of IS NULL AND :reference IS NOT NULL THEN NULL ELSE usage_so_far END

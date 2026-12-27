@@ -3,7 +3,7 @@ import { combine, type Report, type Row } from "./report";
 
 function same(row: Row, projects: readonly Project[]) {
   if ("model" in row) return { key: JSON.stringify([row.agent, row.model]), row };
-  if ("session" in row) return { key: row.session, row };
+  if ("session" in row) return { key: JSON.stringify([row.session, row.agent]), row };
   const entry = entryOf(projects, row.project);
   return entry ? { key: entry.id, row: { ...row, name: entry.name } } : { key: row.project, row };
 }

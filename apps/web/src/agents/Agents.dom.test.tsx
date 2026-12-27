@@ -1,8 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Entity, SetupRun, SetupStep } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { fakeTurn } from "../test/fake-turn";
 import { setupUser, useFastClock } from "../test/fast-clock";
-import { SourceProvider, noCapabilities, type Agent, type Model, failed } from "../sessions";
+import {
+  SourceProvider,
+  noCapabilities,
+  type Agent,
+  type MachineSettings,
+  type Model,
+  failed,
+} from "../sessions";
 import { createMockSource, sampleAgents, sampleSettings } from "../sessions/mock";
 import { closeSettings, openSettings, resetOverlays } from "../shell/overlays";
 import { createWorkspace, renderApp } from "../test/app";
@@ -1565,6 +1573,101 @@ describe("the agents of several computers", () => {
       for (const fake of [a, b]) fake.replyTo("settings.update", result({}));
     });
     expect(field.value).toBe("");
+  });
+
+  describe("undoing a change to all models of a provider", () => {
+    const named = (provider: string, names: string[]) =>
+      names.map((name) => ({
+        id: name.toLowerCase(),
+        name,
+        provider,
+        description: null,
+        isDefault: false,
+        thinkingLevels: [],
+      }));
+    const models = [
+      ...named("OpenAI", ["Large", "Small"]),
+      ...named("OpenRouter", ["Kimi", "Glm"]),
+    ];
+
+    async function detail(hidden: string[]) {
+      const { user, a, b, listed } = await start({ both: true });
+      await listed([capable], true);
+      while (a.waiting().includes("agents.models"))
+        await act(async () => a.replyTo("agents.models", result({ models })));
+      const computer = (fake: typeof a, hidden: string[]) => {
+        let data: MachineSettings = {
+          ...sampleSettings,
+          newSessionAgent: null,
+          onlyHere: [],
+          agentPreferences: { future: { hidden } },
+          onlyModels: {},
+        };
+        let seq = 1;
+        async function publish(change: Partial<MachineSettings>) {
+          data = { ...data, ...change };
+          const entity = { kind: "settings", id: "machine", seq: seq + 1, data } as Entity;
+          await act(async () => {
+            fake.changed(1, "e", seq, ++seq, [entity]);
+            await fakeTurn(100);
+          });
+        }
+        return {
+          publish,
+          async save() {
+            const request = fake.requests.find((r) => r.method === "settings.update")!;
+            await publish(request.params as Partial<MachineSettings>);
+            await act(async () => fake.replyTo("settings.update", result({})));
+          },
+          choices: () => ({
+            hidden: data.agentPreferences?.future?.hidden ?? [],
+            only: data.onlyModels?.future,
+          }),
+        };
+      };
+      const desk = computer(a, []);
+      const forge = computer(b, hidden);
+      for (const each of [desk, forge]) await each.publish({});
+      async function press(...names: string[]) {
+        for (const name of names) {
+          await user.click(await screen.findByRole("button", { name }));
+          for (const each of [desk, forge]) await each.save();
+        }
+      }
+      return { desk, forge, press };
+    }
+
+    test("gives each computer back the models it had", async () => {
+      const { desk, forge, press } = await detail(["small"]);
+      await press("Hide all, OpenRouter", "Undo");
+      expect(desk.choices()).toEqual({ hidden: [], only: undefined });
+      expect(forge.choices()).toEqual({ hidden: ["small"], only: undefined });
+    });
+
+    test.each(["Hide", "Show"])(
+      "after %s all keeps a later choice of the other computer and what new models do",
+      async (action) => {
+        const { desk, forge, press } = await detail([]);
+        await press("Hide all, OpenAI", "Hide all, OpenRouter");
+        if (action === "Show") await press("Show all, OpenAI", "Show all, OpenRouter");
+        await forge.publish(
+          action === "Hide"
+            ? {
+                agentPreferences: { future: { hidden: ["small", "kimi", "glm"] } },
+                onlyModels: { future: ["large"] },
+              }
+            : { agentPreferences: { future: { hidden: ["large"] } } },
+        );
+        await press("Undo");
+        if (action === "Hide") {
+          expect(desk.choices()).toEqual({ hidden: ["large", "small"], only: undefined });
+          expect(forge.choices()).toEqual({ hidden: ["small"], only: undefined });
+        } else {
+          expect(desk.choices().only).toEqual(["large", "small"]);
+          expect(forge.choices().only).toEqual(["small"]);
+        }
+      },
+    );
   });
 
   test.each([
