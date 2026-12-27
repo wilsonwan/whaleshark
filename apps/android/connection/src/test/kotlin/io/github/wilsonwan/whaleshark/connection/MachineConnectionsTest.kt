@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -367,6 +368,30 @@ class MachineConnectionsTest {
         phone.settle()
         staysAcrossHiding(MachineState.Incompatible(server, 2))
         assertTrue(phone.attemptNow().person)
+    }
+
+    @Test fun anUpdateFinishingBeforeTheHiddenLimitRetriesOnReturn() = updateWhileHidden(10.seconds)
+
+    @Test fun anUpdateFinishingAfterTheHiddenLimitRetriesOnReturn() = updateWhileHidden(40.seconds)
+
+    private fun updateWhileHidden(after: Duration) = phoneTest { phone, connections ->
+        phone.verifiedKey = hostKeyOf(ed25519Pair())
+        phone.server.greeting = Hello(0, emptyList(), AppInfo("server", "1.0.0"))
+        connections.update(listOf(bench))
+        connections.appVisible()
+        phone.attach(phone.attemptNow())
+        phone.settle()
+        val machine = connections.connection(bench)
+        val attempt = checkNotNull(machine.currentAttach)
+        assertTrue(attempt.state is MachineState.Incompatible)
+        connections.appHidden()
+        delay(after)
+        machine.retryAfterChange(attempt)
+        delay(30.seconds)
+        assertEquals(1L, connections.hiddenCloses(bench.id))
+        phone.noAttempt()
+        connections.appVisible()
+        assertEquals(false, phone.attemptNow().person)
     }
 
     @Test

@@ -693,7 +693,7 @@ class MachineStateTest {
         phone.settle()
         phone.noAttempt()
         machine.visible(true)
-        machine.retryAfterChange(missing)
+        machine.foreground()
         phone.server.greeting = Hello(0, emptyList(), AppInfo("server", "1.0.0"))
         phone.attach(phone.attemptNow().also { assertTrue(!it.person) })
         phone.settle()
@@ -723,12 +723,42 @@ class MachineStateTest {
     }
 
     @Test
+    fun returningDoesNotRetryAReplacementAttempt() = phoneTest { phone ->
+        phone.verifiedKey = hostKeyOf(ed25519Pair())
+        val machine = phone.machine()
+        machine.start()
+        phone.next().end(AttachResult.NotInstalled(NotInstalledReason.Missing))
+        phone.settle()
+        machine.visible(false)
+        machine.retryAfterChange(checkNotNull(machine.currentAttach))
+        machine.connect()
+        phone.attemptNow().end(AttachResult.NotInstalled(NotInstalledReason.Missing))
+        phone.settle()
+        machine.visible(true)
+        machine.foreground()
+        phone.settle()
+        phone.noAttempt()
+        machine.visible(false)
+        machine.retryAfterChange(checkNotNull(machine.currentAttach))
+        phone.settle()
+        phone.noAttempt()
+        machine.visible(true)
+        machine.foreground()
+        assertTrue(!phone.attemptNow().person)
+    }
+
+    @Test
     fun aSuccessfulChangeReplacesOnlyTheSameLiveSession() = phoneTest { phone ->
         phone.verifiedKey = hostKeyOf(ed25519Pair())
         val machine = phone.machine()
         phone.connected(machine)
         val first = checkNotNull(machine.currentAttach)
+        machine.visible(false)
         machine.retryAfterChange(first)
+        phone.settle()
+        phone.noAttempt()
+        machine.visible(true)
+        machine.foreground()
         phone.attach(phone.attemptNow().also { assertTrue(!it.person) })
         phone.settle()
         machine.retryAfterChange(first)
