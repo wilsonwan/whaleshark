@@ -48,7 +48,8 @@ internal class ReadMarks(private val machine: MachineSessions) {
         if (opening?.id == id) opening = null
     }
 
-    fun open(id: String, visible: () -> Boolean) {
+    fun open(id: String, alreadyShown: Boolean = false, visible: () -> Boolean) {
+        if (alreadyShown && displayed?.eligible() != true) return
         opening = null
         attempted = null
         val connection = machine.connection ?: return

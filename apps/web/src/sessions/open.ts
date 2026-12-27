@@ -7,7 +7,7 @@ import {
   viewVisit,
   type View,
 } from "../history/history";
-import { sessionCovered } from "../layout";
+import { getLayout, sessionCovered } from "../layout";
 import { noteSession } from "../palette/recent";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
@@ -67,7 +67,7 @@ export function clearOpeningRead(id: string) {
   return true;
 }
 
-export function markVisible(source: SessionSource, id: string) {
+function markVisible(source: SessionSource, id: string) {
   if (!document.hasFocus()) return;
   const opening = deferredRead;
   if (opening && clearOpeningRead(id)) {
@@ -77,6 +77,21 @@ export function markVisible(source: SessionSource, id: string) {
   } else {
     void source.markSeen(id);
   }
+}
+
+let latestVisible: ((id: string) => boolean) | undefined;
+
+export function watchVisible(source: SessionSource, id: string, atLatest: () => boolean) {
+  latestVisible = (session) => session === id && atLatest();
+  const see = () => {
+    if (atLatest()) markVisible(source, id);
+  };
+  see();
+  window.addEventListener("focus", see);
+  return () => {
+    latestVisible = undefined;
+    window.removeEventListener("focus", see);
+  };
 }
 
 export function visitSession(source: SessionSource, id: string, onShown: () => void) {
@@ -89,10 +104,14 @@ export function visitSession(source: SessionSource, id: string, onShown: () => v
 /** Shows the session view for a session, and marks it read through the source. */
 export function openSession(source: SessionSource, session: Session, onShown?: () => void) {
   const view = { kind: "session", id: session.id } as const;
+  const alreadyShown = sameView(currentView(getHistory()), view);
+  const behindSidebar = alreadyShown && getLayout().state.sidebarOver;
   visitSession(source, session.id, () => {
     onShown?.();
     if (!session.unread || !sameView(currentView(getHistory()), view)) return;
+    const covered = behindSidebar || sessionCovered();
+    if (alreadyShown && !covered && !latestVisible?.(session.id)) return;
     deferredRead = { visit: viewVisit(), session };
-    if (!sessionCovered()) markVisible(source, session.id);
+    if (!covered) markVisible(source, session.id);
   });
 }

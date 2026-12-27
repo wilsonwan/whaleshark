@@ -78,7 +78,7 @@ export { showDetails, useAskedDetails } from "./details";
 export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
 export { useMinuteClock } from "./minute-clock";
 export {
-  markVisible,
+  watchVisible,
   openSession,
   placeOf as placeOfSession,
   showSession,

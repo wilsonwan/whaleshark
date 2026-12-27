@@ -608,6 +608,19 @@ describe("read marks", () => {
       expect(markRead).toHaveBeenCalledTimes(2);
     });
 
+    test("reselecting from the overlay sidebar clears a manual unread mark at the end", async () => {
+      const { user, source, markRead } = start([session("a", { title: "First" })]);
+      await user.click(row("First"));
+      act(() => setWindowSize(480));
+      await act(async () => {
+        await source.markUnread("a");
+      });
+      await user.click(button("Sidebar"));
+      expect(unread("First")).toBe(true);
+      await user.click(row("First"));
+      expect(markRead).toHaveBeenCalledExactlyOnceWith("a");
+    });
+
     test("opening waits for focus but Mark as read works even behind Tools", async () => {
       const { user, markRead } = start([
         session("a", { title: "First", unread: true }),
@@ -802,9 +815,24 @@ describe("read marks", () => {
       await screen.findByText("Reply 11");
       expect(marks(fake)).toEqual([]);
       expect(unread("First")).toBe(true);
+      await user.click(row("First"));
+      expect(marks(fake)).toEqual([]);
       await user.click(button("Jump to latest"));
       fireEvent.scroll(conversation);
       expect(marks(fake)).toEqual([{ session: "a", seq: 11 }]);
+    });
+
+    test("reselecting from the overlay sidebar waits for the latest reply to come into view", async () => {
+      const { user, fake, conversation } = await readingOlderMessages();
+      act(() => setWindowSize(480));
+      finishReply(fake);
+      await screen.findByText("Reply 11");
+      await user.click(button("Sidebar"));
+      await user.click(row("First"));
+      expect(marks(fake)).toEqual([]);
+      await user.click(button("Jump to latest"));
+      fireEvent.scroll(conversation);
+      expect(marks(fake)).toEqual([{ session: "a" }]);
     });
 
     test("revealing a scrolled conversation behind wide Tools checks its current height", async () => {
