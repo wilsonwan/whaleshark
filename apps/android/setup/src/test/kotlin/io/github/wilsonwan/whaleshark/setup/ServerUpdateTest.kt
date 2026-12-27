@@ -642,6 +642,48 @@ class ServerUpdateTest : SetupFixture() {
         )
     }
 
+    private fun refuseHandOver(): String {
+        val reason = "The program folder cannot be used."
+        scripts.failure = "handOver" to UPDATE_NOT_TAKEN
+        scripts.before = { command, remote ->
+            if (command.startsWith("handOver") && scripts.failure != null) {
+                remote.stderr.write((MARKER + reason + "\n").encodeToByteArray())
+                remote.stderr.flush()
+            }
+        }
+        return reason
+    }
+
+    @Test
+    fun aRefusedReplacementKeepsTheWaitingUpdateAndCanBeRetried() = loopback {
+        computer(allowed = true)
+        scripts.told(update = "$OTHER itself wait 1.1.0")
+        val reason = refuseHandOver()
+        open()
+        val waiting = stage<UpdateStage.Waiting> { it.problem != null }
+        assertEquals(OTHER, waiting.updateId)
+        assertTrue(waiting.canRetry)
+        assertTrue(waiting.problem.orEmpty().contains(reason))
+        scripts.failure = null
+        update.update()
+        val next = stage<UpdateStage.Waiting> { it.updateId != OTHER }
+        assertNull(next.problem)
+        assertFalse(next.canRetry)
+        assertEquals(listOf("handOver itself no $OTHER", "handOver person no $OTHER"), handed())
+    }
+
+    @Test
+    fun aRefusedAutomaticUpdateExplainsWhyAndCanBeRetried() = loopback {
+        computer(allowed = true)
+        val reason = refuseHandOver()
+        open()
+        assertTrue(stage<UpdateStage.Failed>().problem.contains(reason))
+        scripts.failure = null
+        update.update()
+        assertFalse(stage<UpdateStage.Waiting>().automatic)
+        assertEquals(listOf("handOver itself no none", "handOver person no none"), handed())
+    }
+
     @Test
     fun aRefusedHandOverSaysWhy() = loopback {
         computer()

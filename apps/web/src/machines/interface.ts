@@ -26,7 +26,14 @@ export type UpdateStage =
   /** With `asks`, nobody can tell whether something runs there, so the person has to say. */
   | { state: "older"; asks: boolean }
   /** Goes on when the work there is done. With `keepOpen`, only while the app is open. */
-  | { state: "waiting"; busy: boolean; keepOpen: boolean; automatic?: boolean; updateId?: string }
+  | {
+      state: "waiting";
+      busy: boolean;
+      keepOpen: boolean;
+      automatic?: boolean;
+      updateId?: string;
+      problem?: string;
+    }
   | { state: "updating"; keepOpen: boolean; phase?: "preparing" | "restarting" }
   | { state: "failed"; problem: string; asks: boolean };
 
@@ -217,6 +224,7 @@ function readStage(value: unknown): UpdateStage | undefined {
       busy,
       keepOpen,
       ...(isText(updateId) && { updateId }),
+      ...(textField(problem) && { problem }),
       ...(automatic === true && { automatic }),
     };
   if (state === "updating" && isFlag(keepOpen))

@@ -104,6 +104,22 @@ class ServerUpdatesTest : ShellFixture() {
     }
 
     @Test
+    @Config(shadows = [ShadowNativeHardwareRenderer::class])
+    fun aRefusedReplacementOffersRetryAlongsideTheWaitingControls() = runTest {
+        val updates = office()
+        val reason = "The program folder cannot be used."
+        updates.stage.value =
+            UpdateStage.Waiting(true, false, automatic = true, problem = reason, canRetry = true)
+        openSettings("connections")
+        text(reason).assertIsDisplayed()
+        tag("server-now-m").assertIsDisplayed()
+        tag("server-cancel-m").assertIsDisplayed()
+        connectionPicture("replacement")
+        tag("server-update-m").assertTextEquals("Try again").performClick()
+        assertEquals(listOf("update"), updates.calls)
+    }
+
+    @Test
     fun theRowTellsEachStateAndOnePressStartsIt() = runTest {
         val updates = office()
         openSettings("connections")

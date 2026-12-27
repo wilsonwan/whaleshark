@@ -155,7 +155,7 @@ internal constructor(
         val release = release ?: return RunResult.Failure(Step.HAND_OVER, NO_RELEASE)
         val run = ByteArray(6).also(random::nextBytes).toHexString()
         val input = release[cpu].handOver.input(run, byPerson, now, replaces)
-        return answer(Operation.HAND_OVER, input, checkLaunch)
+        return answer(Operation.HAND_OVER, input, checkLaunch, byPerson)
     }
 
     internal suspend fun cancelUpdate(id: String, checkLaunch: () -> Unit) =
@@ -165,12 +165,18 @@ internal constructor(
     internal suspend fun hurryUpdate(id: String, checkLaunch: () -> Unit) =
         answer(Operation.HURRY_UPDATE, hurryUpdateInput.input(id), checkLaunch)
 
-    private suspend fun answer(operation: Operation, input: ByteArray, checkLaunch: () -> Unit) =
+    private suspend fun answer(
+        operation: Operation,
+        input: ByteArray,
+        checkLaunch: () -> Unit,
+        byPerson: Boolean = true,
+    ) =
         channel.execute(operation, input, checkLaunch, progress) { output, code ->
             when (code) {
                 0 -> RunResult.Success(UpdateAnswer.DONE)
                 UPDATE_CHANGED -> RunResult.Success(UpdateAnswer.CHANGED)
-                UPDATE_NOT_TAKEN -> RunResult.Success(UpdateAnswer.NOT_TAKEN)
+                UPDATE_NOT_TAKEN if byPerson || output.stderr.text().isBlank() ->
+                    RunResult.Success(UpdateAnswer.NOT_TAKEN)
                 UPDATE_TOO_LATE -> RunResult.Success(UpdateAnswer.TOO_LATE)
                 else -> output.failure(code, "The computer did not take the update.")
             }
