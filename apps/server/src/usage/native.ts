@@ -72,26 +72,52 @@ async function* files(root: string, agent: string, depth = 0): AsyncGenerator<st
       yield path;
   }
 }
+export function conversationRoot(
+  agent: string,
+  env: NodeJS.ProcessEnv,
+  home = env.HOME || homedir(),
+) {
+  switch (agent) {
+    case "codex":
+      return join(env.CODEX_HOME || join(home, ".codex"), "sessions");
+    case "claudecode":
+      return join(env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects");
+    case "pi":
+      return piSessionFolder({
+        HOME: home,
+        PI_CODING_AGENT_DIR: env.PI_CODING_AGENT_DIR ?? "",
+        PI_CODING_AGENT_SESSION_DIR: env.PI_CODING_AGENT_SESSION_DIR ?? "",
+      });
+    case "copilot":
+      return join(home, ".copilot/session-state");
+    case "grok":
+      return join(home, ".grok/sessions");
+    case "antigravity":
+      return join(home, ".gemini/antigravity-cli/conversations");
+    case "opencode":
+      return join(env.XDG_DATA_HOME || join(home, ".local/share"), "opencode/opencode.db");
+    default:
+      return home;
+  }
+}
+
 export class NativeHistory {
   #cache = new Map<string, Cached>();
   #active?: Promise<void>;
   #updated = 0;
-  #roots: Record<string, string>;
+  #roots: [string, string][];
+  #configured?: (agent: string) => Promise<Iterable<string>>;
   rows: NativeUsage[] = [];
-  constructor(home = homedir(), env: NodeJS.ProcessEnv = process.env) {
-    this.#roots = {
-      codex: join(env.CODEX_HOME || join(home, ".codex"), "sessions"),
-      claudecode: join(env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects"),
-      pi: piSessionFolder({
-        HOME: home,
-        PI_CODING_AGENT_DIR: env.PI_CODING_AGENT_DIR ?? "",
-        PI_CODING_AGENT_SESSION_DIR: env.PI_CODING_AGENT_SESSION_DIR ?? "",
-      }),
-      copilot: join(home, ".copilot/session-state"),
-      grok: join(home, ".grok/sessions"),
-      antigravity: join(home, ".gemini/antigravity-cli/conversations"),
-      opencode: join(env.XDG_DATA_HOME || join(home, ".local/share"), "opencode/opencode.db"),
-    };
+  constructor(
+    home = homedir(),
+    env: NodeJS.ProcessEnv = process.env,
+    configured?: (agent: string) => Promise<Iterable<string>>,
+  ) {
+    this.#configured = configured;
+    this.#roots = [...Object.keys(markers), "antigravity", "opencode"].map((agent) => [
+      agent,
+      conversationRoot(agent, env, home),
+    ]);
   }
   async refresh() {
     if (!this.#active)
@@ -110,31 +136,35 @@ export class NativeHistory {
     const since = Date.now() - 91 * 86400000;
     const cache = new Map<string, Cached>();
     const records = new Map<string, NativeUsage>();
-    for (const [agent, root] of Object.entries(this.#roots)) {
-      const database = agent === "opencode" || agent === "antigravity";
-      for await (const path of sources(agent, root)) {
-        try {
-          const stat = await lstat(path);
-          if (!stat.isFile()) continue;
-          const wal = database ? await lstat(path + "-wal").catch(() => undefined) : undefined;
-          if (Math.max(stat.mtimeMs, wal?.mtimeMs ?? 0) < since) continue;
-          const stamp = [stat.ino, stat.size, stat.mtimeMs, wal?.size, wal?.mtimeMs].join(":");
-          let item = this.#cache.get(path);
-          if (item?.stamp !== stamp) {
-            const log = new UsageLog(
-              agent,
-              agent === "copilot"
-                ? basename(dirname(path))
-                : basename(path).replace(/\.(?:db|jsonl(?:\.zst)?)$/, ""),
-            );
-            if (database) readDatabase(path, log, since);
-            else await readLog(path, log);
-            item = { stamp, log };
+    for (const [agent, base] of this.#roots) {
+      const extra = await this.#configured?.(agent).catch(() => []);
+      for (const root of new Set([base, ...(extra ?? [])])) {
+        const database = agent === "opencode" || agent === "antigravity";
+        for await (const path of sources(agent, root)) {
+          try {
+            const stat = await lstat(path);
+            if (!stat.isFile()) continue;
+            const wal = database ? await lstat(path + "-wal").catch(() => undefined) : undefined;
+            if (Math.max(stat.mtimeMs, wal?.mtimeMs ?? 0) < since) continue;
+            const stamp = [stat.ino, stat.size, stat.mtimeMs, wal?.size, wal?.mtimeMs].join(":");
+            let item = this.#cache.get(path);
+            if (item?.stamp !== stamp) {
+              const log = new UsageLog(
+                agent,
+                agent === "copilot"
+                  ? basename(dirname(path))
+                  : basename(path).replace(/\.(?:db|jsonl(?:\.zst)?)$/, ""),
+              );
+              if (database) readDatabase(path, log, since);
+              else await readLog(path, log);
+              item = { stamp, log };
+            }
+            cache.set(path, item);
+            for (const [key, value] of item.log.rows)
+              if (value.at >= since) records.set(key, value);
+          } catch {
+            continue;
           }
-          cache.set(path, item);
-          for (const [key, value] of item.log.rows) if (value.at >= since) records.set(key, value);
-        } catch {
-          continue;
         }
       }
     }

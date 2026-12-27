@@ -189,7 +189,7 @@ export async function isolatedCodex<T>(
   program: CodexProgram,
   { env, signal, clean }: CheckOptions,
   clock: SessionClock,
-  purpose: "models" | "limits",
+  purpose: "models" | "limits" | "conversations",
   work: (rpc: CodexRpc) => Promise<T>,
 ): Promise<T> {
   signal.throwIfAborted();
@@ -236,7 +236,12 @@ export async function isolatedCodex<T>(
         purpose === "models"
           ? env
           : { ...env, CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED: "1" },
-      sessionId: purpose === "models" ? "the model listing" : "plan limits",
+      sessionId:
+        purpose === "models"
+          ? "the model listing"
+          : purpose === "limits"
+            ? "plan limits"
+            : "the conversation list",
       processes: { add: () => {}, remove: () => {} },
       clock,
       log: () => {},

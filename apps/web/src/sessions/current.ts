@@ -1,5 +1,6 @@
 import { currentView, getHistory } from "../history/history";
-import { connected, type CleanupTarget } from "../worktrees/cleanup";
+import { connectedForCleanup } from "./ready";
+import type { CleanupTarget } from "../worktrees/cleanup";
 import type { SessionSource } from "./data";
 import { defaultMachine } from "./default-machine";
 import type { Session } from "./model";
@@ -37,7 +38,7 @@ export function cleanupTarget(): CleanupTarget | null {
   const state = source.getState();
   const target = source.forMachine?.(defaultMachine(state?.filter, state?.machines)) ?? source;
   const connection = target.getConnection();
-  return connected(connection) ? { source: target, connection } : null;
+  return connectedForCleanup(connection) ? { source: target, connection } : null;
 }
 
 export function openedSession(): { source: SessionSource; session: Session } | null {

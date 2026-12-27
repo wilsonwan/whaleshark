@@ -85,6 +85,7 @@ import {
   SessionBackground,
 } from "./session-background.ts";
 import { takenKinds } from "./adapter.ts";
+import type { CliConversation } from "./cli-conversations.ts";
 import type { AgentChecks } from "./agent-checks.ts";
 import { UntrustedError } from "./untrusted.ts";
 import { failureInWords, noErrorGiven, unexpectedExit } from "./failure-words.ts";
@@ -1043,6 +1044,7 @@ export class Sessions implements ToolSessions {
   start(
     params: ParsedParams<"sessions.start">,
     worktree?: SessionWorktree,
+    history?: CliConversation,
   ): Result<"sessions.start"> {
     const source = activeSender(params);
     const { mode } = this.checkStart(params);
@@ -1057,12 +1059,12 @@ export class Sessions implements ToolSessions {
       schedule: schedule?.id,
       parent: source?.childStart?.parent ?? null,
       agent: params.agent,
-      title: "",
-      state: "idle",
+      title: history?.title ?? "",
+      state: history ? "done" : "idle",
       created: now,
       lastActivity: now,
       seq: 0,
-      reference: undefined,
+      reference: history?.reference,
       mode,
       queueVersion: 0,
       ...(params.ultracode && { ultracode: true }),
@@ -1082,6 +1084,22 @@ export class Sessions implements ToolSessions {
     };
     inDurableTransaction(this.#options.db, () => {
       this.#store.insertSession(record);
+      if (history) {
+        this.usage.takeOver(record.agent, history.reference, record.created);
+        this.#store.setReference(record.id, history.reference);
+        for (const item of history.items ?? []) {
+          const id = randomUUID();
+          const seq = ++record.seq;
+          this.#store.insertItem(record.id, {
+            id,
+            seq,
+            rev: seq,
+            open: false,
+            body: JSON.stringify({ id, seq, rev: seq, time: history.updated, ...item }),
+          });
+        }
+        this.#store.updateSession(record);
+      }
       if (params.from) this.#store.setForgeItem(record.id, params.from, now);
       schedule?.created(record.id);
       if (worktree !== undefined) this.#store.attachWorktree(record.id, worktree.id);
@@ -4968,6 +4986,10 @@ export class Sessions implements ToolSessions {
             adapter.open({
               sessionId: id,
               readForWrite: async (path) => this.#options.readForWrite?.(id, path),
+              imported:
+                ["claudecode", "codex", "pi"].includes(adapter.id) &&
+                !!live.record.reference &&
+                this.usage.imported(adapter.id, live.record.reference),
               usageSoFar: this.usage.soFar(id),
               ...(adapter.sessionModelDefaults && {
                 modelDefaultsFile: this.#modelDefaultsFile(id),

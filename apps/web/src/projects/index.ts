@@ -9,6 +9,7 @@ export { newHereMark, showProject } from "./show-project";
 export { TrustSelect } from "./TrustSelect";
 export { ProjectComputers } from "./ProjectComputers";
 export { gitFolderRowClass, GitFolderRows, inWindowsNote, inWindowsTitle } from "./GitFolderRows";
+export { CliDialog } from "./CliDialog";
 export { useGitFolderSearch, type GitFolderGroup } from "./git-folder-search";
 export { AllCloneNotices, CloneFollower, CloneNotices } from "./Clones";
 export { resetFollowedClones } from "./followed-clones";

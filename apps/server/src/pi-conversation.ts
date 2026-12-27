@@ -23,7 +23,15 @@ import type { SessionClock } from "./timeline.ts";
 
 type Output = Pick<
   AdapterOpenOptions,
-  "clean" | "report" | "drop" | "log" | "rawLog" | "reference" | "copyOf" | "usageSoFar"
+  | "clean"
+  | "report"
+  | "drop"
+  | "log"
+  | "rawLog"
+  | "reference"
+  | "copyOf"
+  | "usageSoFar"
+  | "imported"
 > &
   Partial<Pick<AdapterOpenOptions, "model" | "thinkingLevel">>;
 interface Active {
@@ -253,10 +261,15 @@ export class PiConversation {
         else activate();
       };
       const ready = () => {
-        if (reference !== undefined || !copyOf) return handOver();
+        if (reference !== undefined ? !this.#output.imported || this.#output.usageSoFar : !copyOf)
+          return handOver();
         this.#rpc.send("get_session_stats", (stats) => {
-          if (stats.success && this.#usage.inherit(stats.data)) return handOver();
-          this.#fail("Pi did not say what the copied conversation had used.");
+          if (
+            this.#usage.inherit(stats.success ? stats.data : undefined) ||
+            reference !== undefined
+          )
+            return handOver();
+          this.#fail("Pi did not say what this conversation had used.");
         });
       };
       const { model, thinkingLevel } = this.#output;

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { settingsEntityId } from "@whaleshark/protocol";
 import { acpTexts } from "./acp-texts.ts";
@@ -7,6 +7,9 @@ import { begin, lastAgentText } from "./acp-server-support.ts";
 import { askText, historyText } from "./acp-stand-in-scripts.ts";
 import { acpStandIn } from "./test-setups.ts";
 import {
+  addProject,
+  folder,
+  home,
   connect,
   dataDir,
   entityData,
@@ -399,3 +402,43 @@ test.each([true, false])(
   },
   60000,
 );
+
+async function listedCommand() {
+  const { peer, agent } = await added(true);
+  const project = await addProject(peer);
+  await peer.client.call("projects.setVariables", {
+    project,
+    env: [{ name: "XDG_DATA_HOME", value: folder }],
+  });
+  const sessionId = "stand-in-session-17";
+  mkdirSync(join(home, ".acp-stand-in"), { recursive: true });
+  writeFileSync(join(home, ".acp-stand-in", sessionId), "1");
+  writeFileSync(
+    join(folder, "listed-session"),
+    JSON.stringify({ sessionId, cwd: folder, title: "Harbour" }),
+  );
+  const { conversations } = await peer.client.call("sessions.cli", {});
+  const row = conversations.find((item) => item.agent === agent);
+  expect(row).toMatchObject({ name: "Pebble", title: "Harbour" });
+  return { peer, agent, id: row!.id };
+}
+
+test("custom command line conversations disappear when the command is removed", async () => {
+  const { peer, agent, id } = await listedCommand();
+  await peer.client.call("agents.acp", { action: "remove", id: agent });
+  await expect(peer.client.call("sessions.continueCli", { id, confirmed: true })).rejects.toThrow(
+    /no longer available/,
+  );
+  expect(existsSync(join(home, "loaded-session"))).toBe(false);
+}, 60000);
+
+test("custom command line conversations can be listed and loaded", async () => {
+  const { peer, id } = await listedCommand();
+  const { session } = await peer.client.call("sessions.continueCli", {
+    id,
+    confirmed: true,
+  });
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe("Earlier reply 1");
+  expect(await turn(peer, session, "history")).toBe("done");
+  expect(lastAgentText(known(await timeline(peer, session)))).toBe(historyText(1));
+}, 60000);

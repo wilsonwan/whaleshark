@@ -333,7 +333,7 @@ export async function readOpenCodeModels(
 }
 
 /** Runs a private server that serves no session and no MCP server, only for what `read` asks. */
-async function withListingServer<T>(
+export async function withListingServer<T>(
   program: OpenCodeProgram,
   { env, signal, clean }: CheckOptions,
   clock: SessionClock,

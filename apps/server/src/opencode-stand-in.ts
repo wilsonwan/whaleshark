@@ -229,7 +229,14 @@ async function serve() {
     }
     if (pathname === "/api/provider") return json({ data: [{ id: "test", name: "Test Cloud" }] });
     if (pathname === "/api/command") return json({ data: commands });
-    if (req.method === "GET" && pathname === "/api/session") return json({ data: [], cursor: {} });
+    if (req.method === "GET" && pathname === "/api/session") {
+      const data = existsSync(store)
+        ? readdirSync(store)
+            .filter((name) => /^ses_\w+$/.test(name))
+            .map((name) => JSON.parse(readFileSync(join(store, name), "utf8")) as Session)
+        : [];
+      return json({ data, cursor: {} });
+    }
     if (pathname === `/api/experimental/session/${session?.id}/context/usage`)
       return json({
         data: {
@@ -457,6 +464,29 @@ async function serve() {
         resumed,
       );
       return;
+    }
+    if (req.method === "GET" && route === "/message" && !scripts && session.id === "ses_old") {
+      if (searchParams.get("cursor") === "older")
+        return json({
+          data: [{ id: "msg_first", type: "user", text: "First message" }],
+          cursor: {},
+        });
+      if (Number(searchParams.get("limit")) > 10)
+        return json({ data: [{ output: "x".repeat(16 * 1024 * 1024) }] });
+      return json({
+        data: [
+          {
+            id: "msg_old",
+            type: "assistant",
+            time: { created: 1, completed: 2 },
+            model: { id: "example", providerID: "test" },
+            content: [{ type: "text", text: "Earlier reply 1" }],
+          },
+          { id: "msg_compact", type: "compaction", status: "completed", reason: "auto" },
+          { id: "msg_user", type: "user", text: session.title },
+        ],
+        cursor: { next: "older" },
+      });
     }
     if (!scripts) return json({}, 400);
     if (req.method === "GET" && (route === "/form" || route === "/permission"))

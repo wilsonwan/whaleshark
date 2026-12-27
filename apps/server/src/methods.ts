@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ComputerMoves, noMoves } from "./session-moves.ts";
 import type { MovePacking, MovePackingOptions } from "./session-move-pack.ts";
 import { folderMissing, relocate } from "./project-relocation.ts";
@@ -146,7 +147,15 @@ import { SavedSettings } from "./saved-settings/index.ts";
 import { Settings } from "./settings.ts";
 import { TitleService } from "./title-api.ts";
 import { Underway } from "./underway.ts";
-import { agentVariableOwners, projectVariableOwners, Variables } from "./variables.ts";
+import { cliConversations } from "./cli-conversations.ts";
+import {
+  agentEnvironment,
+  agentVariableOwners,
+  type AgentVariableValues,
+  projectVariableOwners,
+  MissingSecretError,
+  Variables,
+} from "./variables.ts";
 import { otherComputers } from "./other-computers/index.ts";
 import { ownNetwork } from "./phones/addresses.ts";
 import { phoneHandlers } from "./phones/handlers.ts";
@@ -154,7 +163,7 @@ import type { PhonesOptions } from "./phones/phones.ts";
 import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
-import { NativeHistory } from "./usage/native.ts";
+import { NativeHistory, conversationRoot } from "./usage/native.ts";
 import { projectPlaces } from "./project-places.ts";
 import { holdsSomethingToTrust } from "./to-trust.ts";
 import { systemFiles } from "./files-system.ts";
@@ -590,6 +599,93 @@ function serverHandlers(
     if (settings.values.agentPreferences?.[agent]?.off === true)
       throw new ActionError(errorCode.agentUnavailable, turnedOffText);
   }
+  const stopCli = new AbortController();
+  function storeScope(agent: string, env: AgentEnvironment) {
+    if (!custom.has(agent)) return conversationRoot(agent, env);
+    return createHash("sha256")
+      .update(JSON.stringify(env, Object.keys(env).sort()))
+      .digest("hex");
+  }
+  function storeKeys(agent: string) {
+    if (custom.has(agent)) return undefined;
+    const names: Record<string, string[]> = {
+      pi: ["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR"],
+      claudecode: ["CLAUDE_CONFIG_DIR"],
+      codex: ["CODEX_HOME"],
+      opencode: ["XDG_DATA_HOME"],
+    };
+    return ["HOME", ...(names[agent] ?? [])];
+  }
+  function storeVariables(agent: string) {
+    return variables.values(agent, storeKeys(agent));
+  }
+  function stores(agent: string, base: AgentEnvironment) {
+    const root = storeScope(agent, base);
+    const locations = new Map([[root, base]]);
+    const folders = new Map<string, string>();
+    const keys = storeKeys(agent);
+    for (const project of projects.inOrder()) {
+      if (!project.env.some((row) => !keys || keys.includes(row.name))) continue;
+      try {
+        const env = { ...base, ...projectVariables.values(project.id, keys).env };
+        const path = storeScope(agent, env);
+        if (!locations.has(path)) locations.set(path, env);
+        folders.set(project.path, path);
+      } catch {
+        folders.set(project.path, "");
+      }
+    }
+    return { locations, forFolder: (path: string) => folders.get(path) ?? root };
+  }
+  const cli = cliConversations(
+    parts.db,
+    options.adapters,
+    stores,
+    (folder) => folders.checkProjectFolder(folder),
+    async (adapter, choice) => {
+      const folder = choice?.folder;
+      refuseTurnedOff(adapter.id);
+      let values: AgentVariableValues;
+      try {
+        values = readVariables(adapter.id);
+      } catch (error) {
+        if (!(error instanceof MissingSecretError)) throw error;
+        if (folder) throw new ActionError(errorCode.agentUnavailable, error.message);
+        values = { env: storeVariables(adapter.id).env, secrets: variables.allSecrets() };
+      }
+      const path = folder && (await folders.checkProjectFolder(folder));
+      if (path !== choice?.path)
+        throw new MethodError(errorCode.notFound, "This folder has changed.");
+      const existing = path ? projects.at(path) : undefined;
+      const { env, clean } = agentEnvironment(
+        await environments.get(),
+        adapter.id,
+        () => values,
+        existing
+          ? projectVariables.values(existing.id)
+          : { env: {}, secrets: projectVariables.allSecrets() },
+      );
+      if (choice && storeScope(adapter.id, env) !== choice.scope)
+        throw new MethodError(errorCode.notFound, "This conversation is no longer available.");
+      let project;
+      if (folder && path) {
+        const trust = existing?.trust ?? settings.values.defaultProjectTrust;
+        project = {
+          folder,
+          ask: trust === "ask",
+          trusted:
+            trust === "trusted" ||
+            (trust === "ask" && !(await holdsSomethingToTrust(path, parts.home))),
+        };
+      }
+      return {
+        env,
+        clean,
+        project,
+        signal: AbortSignal.any([stopCli.signal, AbortSignal.timeout(20000)]),
+      };
+    },
+  );
   const attachments = new Attachments({
     db: parts.db,
     dataDir: parts.dataDir,
@@ -731,6 +827,11 @@ function serverHandlers(
     }),
   });
   let guests: Guests | undefined;
+  sessions.usage.native = new NativeHistory(parts.home, process.env, async (agent) => {
+    if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
+    const env = { ...(await environments.get()), ...storeVariables(agent).env };
+    return stores(agent, env).locations.keys();
+  });
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
@@ -1309,6 +1410,7 @@ function serverHandlers(
     browser.close();
     forwards.cancel();
     const readers = limits.close();
+    stopCli.abort();
     checks.close();
     watches.close();
     forges.stop();
@@ -1705,6 +1807,18 @@ function serverHandlers(
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),
     }),
+    "sessions.cli": async () => ({ ...(await cli.list()), home: parts.home }),
+    "sessions.continueCli": ({ id, confirmed }) =>
+      cli.take(id, confirmed === true, async (row, agent, current) => {
+        const path = await folders.checkProjectFolder(row.folder);
+        const existing = current();
+        if (existing) return existing;
+        refuseTurnedOff(agent);
+        const project = projects.at(path) ?? (await shared.joined(projects.add(path)));
+        return (
+          current() ?? sessions.start({ agent, project: project.id }, undefined, row).session.id
+        );
+      }),
     "sessions.start": start,
     "sessions.switchAgent": (params) => {
       refuseTurnedOff(params.agent);

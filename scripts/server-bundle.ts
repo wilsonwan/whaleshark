@@ -192,6 +192,7 @@ const builtPrograms = {
   "host-main": "src/terminals/host-main.ts",
   "desktop-program": "src/devices/desktop-program.ts",
   "search-program": "src/search/search-program.ts",
+  "claude-cli-program": "src/claude-cli-program.ts",
 };
 const fakeStubs: Readonly<Record<string, string>> = {
   "dictation/fake-backend.ts": `export function createFakeBackend() {

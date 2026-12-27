@@ -671,7 +671,16 @@ export async function runStandIn([version, auth, scenario, ...args]: string[]) {
         break;
       case "get_session_stats":
         if (!usageStep) {
-          respond({ contextUsage: { tokens: ++stats * 100, contextWindow: 2000 } });
+          respond({
+            tokens: {
+              input: 10 * usage,
+              output: 4 * usage,
+              cacheRead: 2 * usage,
+              cacheWrite: usage,
+            },
+            cost: (3 * usage) / 1_000_000,
+            contextUsage: { tokens: ++stats * 100, contextWindow: 2000 },
+          });
           break;
         }
         if (usageStep === "usage invalid") {

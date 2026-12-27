@@ -150,7 +150,7 @@ export class UsageLog {
           const u = fields(fields(metric).usage),
             read = count(u.cacheReadTokens);
           this.add(
-            this.session + ":" + model,
+            this.session + ":" + model + ":" + at,
             at,
             model,
             count(u.inputTokens) - read,

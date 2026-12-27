@@ -75,6 +75,7 @@ export const customAcpFeature = "custom-acp";
 export const cancelUploadFeature = "cancel-upload";
 
 export const forgeSinceLookFeature = "forge-since-look";
+export const cliConversationsFeature = "cli-conversations";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeCommentKindFeature = "forge-comment-kind";
@@ -253,6 +254,7 @@ export const supportedFeatures: readonly string[] = [
   customAcpFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
+  cliConversationsFeature,
 ];
 
 /**
@@ -554,6 +556,7 @@ export const serverFeatures: readonly string[] = [
   agentUpdatesFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
+  cliConversationsFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

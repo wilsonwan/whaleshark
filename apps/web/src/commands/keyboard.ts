@@ -55,7 +55,7 @@ export function handleShortcut(event: KeyboardEvent) {
     if (command.id === "palette.open") closePalette();
     return;
   }
-  if (overlays.cleanup || overlays.addProject !== null) return;
+  if (overlays.cli || overlays.cleanup || overlays.addProject !== null) return;
   if (currentView(getHistory()).kind === "start" && !command.id.startsWith("settings.")) return;
   if (overlays.settings && dialogOpen()) return;
   runCommand(command);
