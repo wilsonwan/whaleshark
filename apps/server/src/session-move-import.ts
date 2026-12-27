@@ -45,7 +45,12 @@ import {
   queued,
   roster,
 } from "./session-move-conversation.ts";
-import { MoveProblem, type IncomingMove, type MovePackingOptions } from "./session-move-pack.ts";
+import {
+  keepsMoveChoice,
+  MoveProblem,
+  type IncomingMove,
+  type MovePackingOptions,
+} from "./session-move-pack.ts";
 import { check, Reader } from "./session-move-stream.ts";
 import { SessionStore, type SessionRecord } from "./session-store.ts";
 import { maxQueued, maxSessions } from "./sessions.ts";
@@ -119,12 +124,32 @@ export class ImportConversation {
 
   async stage(reader: Reader, signal: AbortSignal) {
     const header = start.parse(reader.record());
+    const accepted = new Map(this.#move.children?.map((child) => [child.id, child]));
     for (const m of header.members) {
-      if (!m.parent || !m.choice?.model) continue;
+      if (!m.parent || !m.choice) continue;
       signal.throwIfAborted();
-      const chosen = await this.#options.choose({ agent: m.agent, mode: m.mode, ...m.choice });
+      const child = accepted.get(m.id);
+      const wanted = { agent: m.agent, mode: m.mode, ...m.choice };
+      if (this.#move.children && (wanted.fast || wanted.ultracode)) {
+        check(
+          child &&
+            child.agent === m.agent &&
+            (!child.model || child.model === wanted.model) &&
+            (!child.thinkingLevel || child.thinkingLevel === wanted.thinkingLevel),
+        );
+        wanted.model = child.model;
+        wanted.thinkingLevel = child.thinkingLevel;
+        wanted.fast = wanted.fast && child.fast;
+        wanted.ultracode = wanted.ultracode && child.ultracode;
+      }
+      const chosen = await this.#options.choose(wanted, this.#move.refreshed);
+      if (child) {
+        check(keepsMoveChoice(child, chosen));
+        accepted.delete(m.id);
+      }
       if (chosen) this.#choices.set(m.id, chosen);
     }
+    check(!accepted.size);
     for (const part of this.#read(reader, false, header)) {
       signal.throwIfAborted();
       const file = join(this.#dir, "media", part.path);
@@ -207,6 +232,8 @@ export class ImportConversation {
         mode,
         model: selected?.model ?? null,
         thinkingLevel: selected?.thinkingLevel ?? null,
+        ...(selected?.fast && { fast: true }),
+        ...(selected?.ultracode && { ultracode: true }),
         title: m.title,
         titleByUser: m.titleByUser,
         created: m.created,

@@ -117,13 +117,27 @@ class SessionMovingTest {
     @Test
     fun changingAgentsUsesItsDefaultsAndNeverGuessesAnUnknownPermission() {
         val row =
-            session(SessionState.IDLE).copy(mode = "ask", model = "model", thinkingLevel = "low")
+            session(SessionState.IDLE)
+                .copy(
+                    mode = "ask",
+                    model = "model",
+                    thinkingLevel = "low",
+                    fast = true,
+                    ultracode = true,
+                )
+        assertEquals(
+            MoveChoice("agent", "model", "low", PermissionMode.ASK, fast = true, ultracode = true),
+            row.wantedForMove("agent", true),
+        )
+        assertEquals(
+            MoveChoice("new", null, null, PermissionMode.ASK),
+            row.wantedForMove("new", true),
+        )
         assertEquals(
             MoveChoice("agent", "model", "low", PermissionMode.ASK),
-            row.wantedForMove("agent"),
+            row.wantedForMove("agent", false),
         )
-        assertEquals(MoveChoice("new", null, null, PermissionMode.ASK), row.wantedForMove("new"))
-        assertNull(row.copy(mode = "later").wantedForMove("agent"))
+        assertNull(row.copy(mode = "later").wantedForMove("agent", true))
     }
 
     @Test

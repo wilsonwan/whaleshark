@@ -96,6 +96,9 @@ test("asking for a ticket bounds the selected size and both model choices", () =
   const offer = receive.result.parse(methodExamples["sessions.expectMove"].result[0]);
   if (offer.state !== "ready") throw new Error("expected a ticket");
   expect(offer.chosen.mode).toBe("ask");
+  const wanted = { ...request.wanted, fast: true, ultracode: true };
+  expect(receive.params.parse({ ...request, wanted }).wanted).toEqual(wanted);
+  expect(receive.result.parse({ ...offer, chosen: wanted })).toMatchObject({ chosen: wanted });
   for (const bytes of [-1, 1.5, maxSessionMoveBytes + 1])
     expect(receive.params.safeParse({ ...request, bytes }).success).toBe(false);
   for (const patch of [

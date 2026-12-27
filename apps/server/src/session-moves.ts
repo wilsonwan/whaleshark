@@ -28,6 +28,7 @@ import { MethodError } from "./method-error.ts";
 import type { Handlers } from "./methods.ts";
 import {
   MoveProblem,
+  keepsMoveChoice,
   moveProblems,
   moveFailure,
   packingFailure,
@@ -319,11 +320,27 @@ export class ComputerMoves {
         message: sentence(moveFailure(error, "failed")),
       };
     }
-    const chosen = await choose({
-      ...wanted,
-      mode: lower(wanted.mode, source.most ?? wanted.mode),
-    });
+    const refreshed = new Set<string>();
+    const chosen = await choose(
+      {
+        ...wanted,
+        mode: lower(wanted.mode, source.most ?? wanted.mode),
+      },
+      refreshed,
+    );
     if (!chosen) return refusal("agent");
+    const children = [];
+    for (const child of offer.children ?? []) {
+      const accepted = await choose(child, refreshed);
+      children.push({
+        ...child,
+        model: accepted?.model ?? null,
+        thinkingLevel: accepted?.thinkingLevel ?? null,
+        fast: !!accepted?.fast,
+        ultracode: !!accepted?.ultracode,
+      });
+    }
+    const family = offer.children && { children };
     if (!links.source(computer)) return refusal("link");
     if (!project(offer.project)) return refusal("project");
     const now = clock.now();
@@ -340,8 +357,14 @@ export class ComputerMoves {
     }
     const ticket = randomBytes(32).toString("hex");
     const expires = now + sessionMoveTicketMs;
-    this.#tickets.set(ticket, { offer, chosen, expires, id: randomUUID(), tries: 0 });
-    return { state: "ready", ticket, expires, chosen };
+    this.#tickets.set(ticket, {
+      offer: { ...offer, ...family },
+      chosen,
+      expires,
+      id: randomUUID(),
+      tries: 0,
+    });
+    return { state: "ready", ticket, expires, chosen, ...family };
   }
 
   receive = (computer: string, stream: MoveStream) => {
@@ -406,7 +429,14 @@ export class ComputerMoves {
     ticket.tries++;
     const ceiling = lower(asked.mode, source.most ?? asked.mode);
     const { wanted: _wanted, ...route } = offer;
-    const move: IncomingMove = { ...route, id, ceiling, name: source.name, chosen: ticket.chosen };
+    const move: IncomingMove = {
+      ...route,
+      id,
+      ceiling,
+      name: source.name,
+      chosen: ticket.chosen,
+      refreshed: new Set(),
+    };
     const stop = new AbortController();
     const signal = AbortSignal.any([stop.signal, stream.signal]);
     this.#in.set(id, { move, stop });
@@ -415,14 +445,10 @@ export class ComputerMoves {
     try {
       const chosen = await choose(
         { ...ticket.chosen, mode: lower(ceiling, ticket.chosen.mode) },
-        "now",
+        move.refreshed,
       );
       if (!chosen) return await stream.send({ reason: "agent" });
-      if (
-        chosen.model !== ticket.chosen.model ||
-        chosen.thinkingLevel !== ticket.chosen.thinkingLevel
-      )
-        return await stream.send({ reason: "ticket" });
+      if (!keepsMoveChoice(ticket.chosen, chosen)) return await stream.send({ reason: "ticket" });
       move.chosen = chosen;
       const have =
         move.code || asked.compareHistory

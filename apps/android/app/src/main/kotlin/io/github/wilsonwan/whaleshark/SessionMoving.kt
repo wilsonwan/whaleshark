@@ -198,7 +198,7 @@ internal fun SessionMove.listWords() =
         is SessionMove.Done -> "Moved to ${computer.name.oneLine()}"
     }
 
-internal fun EntityData.Session.wantedForMove(agentId: String): MoveChoice? {
+internal fun EntityData.Session.wantedForMove(agentId: String, settings: Boolean): MoveChoice? {
     val permission = PermissionMode.entries.find { it.wire == mode } ?: return null
     val same = agent == agentId
     return MoveChoice(
@@ -206,6 +206,8 @@ internal fun EntityData.Session.wantedForMove(agentId: String): MoveChoice? {
         model.takeIf { same },
         thinkingLevel.takeIf { same && model != null },
         permission,
+        fast = same && settings && fast && model != null,
+        ultracode = same && settings && ultracode,
     )
 }
 

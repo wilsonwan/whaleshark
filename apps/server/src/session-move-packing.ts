@@ -126,12 +126,25 @@ export class SessionMovePacking implements MovePacking {
       this.#options,
       root.worktree?.sessionFolder ?? this.#options.projectFolder(root.project),
     );
+    const children = records
+      .filter((r) => r.parent && (r.fast || r.ultracode))
+      .map(({ id, agent, mode, model, thinkingLevel, fast, ultracode }) => ({
+        id,
+        agent,
+        mode,
+        model,
+        thinkingLevel,
+        fast,
+        ultracode,
+      }));
     const repository = place ? await lookCode(place, this.#options.dataDir, root.worktree) : null;
     return {
       state: "ready",
       bytes: writer.bytes,
       repository,
       contents,
+      ...(root.fast && { fast: true }),
+      ...(children.length && { children }),
       stays: stays(this.#options, records),
     };
   }
@@ -267,6 +280,7 @@ export class SessionMovePacking implements MovePacking {
       id,
       name,
       chosen: offer.wanted,
+      refreshed: move.refreshed,
       ceiling: permissionModeSchema.parse(move.ceiling),
     };
     this.#prepare();

@@ -25,6 +25,7 @@ import {
   agentDesktopsFeature,
   sessionMoveFeature,
   moveHistoryFeature,
+  moveSettingsFeature,
   sessionMoveMethods,
   type EventData,
   type EventName,
@@ -185,7 +186,9 @@ export class ServerConnection {
       features: serverFeatures.filter(
         (feature) =>
           (!desktopFeatures.includes(feature) || process.platform === "linux") &&
-          ((feature !== sessionMoveFeature && feature !== moveHistoryFeature) ||
+          ((feature !== sessionMoveFeature &&
+            feature !== moveHistoryFeature &&
+            feature !== moveSettingsFeature) ||
             !!options.handlers.offersSessionMoves?.()) &&
           (feature !== folderCommandsFeature ||
             options.handlers.offersFolderCommands?.() !== false),

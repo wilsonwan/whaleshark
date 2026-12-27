@@ -1,10 +1,14 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
+const val SESSION_MOVE_SETTINGS = "session-move-settings"
 const val SESSION_MOVE_HISTORY = "session-move-history"
 const val SESSION_MOVE = "session-move"
 const val MAX_SESSION_MOVE_BYTES = 1_000_000_000L
@@ -98,6 +102,8 @@ data class MoveChoice(
     val model: String?,
     val thinkingLevel: String?,
     val mode: PermissionMode,
+    val fast: Boolean = false,
+    val ultracode: Boolean = false,
 )
 
 data class MoveRepository(
@@ -124,10 +130,29 @@ sealed interface MoveOffer
 
 data class MoveRefused(val reason: MoveReason, val message: String) : MoveInspection, MoveOffer
 
-data class MovePreview(val bytes: Long, val repository: MoveRepository?, val stays: MoveStays) :
-    MoveInspection
+data class MoveChild(val id: String, val choice: MoveChoice)
 
-data class MoveTicket(val ticket: String, val expires: Long, val chosen: MoveChoice) : MoveOffer
+private fun Fields.children() =
+    if ("children" in json)
+        list("children", max = 2000) {
+            MoveChild(it.text("id", Limits.MAX_ENTITY_ID_LENGTH), readChoice(it))
+        }
+    else emptyList()
+
+data class MovePreview(
+    val bytes: Long,
+    val repository: MoveRepository?,
+    val stays: MoveStays,
+    val children: List<MoveChild> = emptyList(),
+    val fast: Boolean = false,
+) : MoveInspection
+
+data class MoveTicket(
+    val ticket: String,
+    val expires: Long,
+    val chosen: MoveChoice,
+    val children: List<MoveChild> = emptyList(),
+) : MoveOffer
 
 private fun readChoice(f: Fields): MoveChoice {
     val agent = f.matching("agent", agentId, Limits.MAX_AGENT_ID_LENGTH)
@@ -140,6 +165,8 @@ private fun readChoice(f: Fields): MoveChoice {
         model,
         level,
         PermissionMode.entries.find { it.wire == mode } ?: invalid(f.at("mode"), "unknown mode"),
+        fast = "fast" in f.json && f.boolean("fast"),
+        ultracode = "ultracode" in f.json && f.boolean("ultracode"),
     )
 }
 
@@ -192,7 +219,13 @@ private fun readInspection(f: Fields): MoveInspection {
                 count("automations"),
             )
         }
-    return MovePreview(f.count("bytes"), repo, stays)
+    return MovePreview(
+        f.count("bytes"),
+        repo,
+        stays,
+        f.children(),
+        "fast" in f.json && f.boolean("fast"),
+    )
 }
 
 private fun readOffer(f: Fields): MoveOffer {
@@ -212,7 +245,19 @@ private fun readOffer(f: Fields): MoveOffer {
         f.matching("ticket", ticketForm),
         f.count("expires"),
         readChoice(f.fields("chosen")),
+        f.children(),
     )
+}
+
+private fun JsonObjectBuilder.writeChoice(wanted: MoveChoice) {
+    require(wanted.agent.length <= Limits.MAX_AGENT_ID_LENGTH && agentId.matches(wanted.agent))
+    require(validChoice(wanted.model, wanted.thinkingLevel))
+    put("agent", wanted.agent)
+    put("mode", wanted.mode.wire)
+    put("model", wanted.model)
+    put("thinkingLevel", wanted.thinkingLevel)
+    if (wanted.fast) put("fast", true)
+    if (wanted.ultracode) put("ultracode", true)
 }
 
 object SessionMoves {
@@ -240,6 +285,7 @@ object SessionMoves {
         wanted: MoveChoice,
         code: Boolean,
         bytes: Long,
+        children: List<MoveChild> = emptyList(),
     ) =
         SessionCall(
             expect,
@@ -250,17 +296,14 @@ object SessionMoves {
                 put("project", entityId(project))
                 put("bytes", bytes)
                 put("code", code)
-                putJsonObject("wanted") {
-                    require(
-                        wanted.agent.length <= Limits.MAX_AGENT_ID_LENGTH &&
-                            agentId.matches(wanted.agent)
-                    )
-                    require(validChoice(wanted.model, wanted.thinkingLevel))
-                    put("agent", wanted.agent)
-                    put("mode", wanted.mode.wire)
-                    put("model", wanted.model)
-                    put("thinkingLevel", wanted.thinkingLevel)
-                }
+                putJsonObject("wanted") { writeChoice(wanted) }
+                if (children.isNotEmpty())
+                    putJsonArray("children") {
+                        for (child in children) addJsonObject {
+                            put("id", entityId(child.id))
+                            writeChoice(child.choice)
+                        }
+                    }
             },
         )
 
