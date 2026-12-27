@@ -314,6 +314,9 @@ The arrow beside the button has the other ways: only commit, do all of it in one
 the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
 new branch first.
 
+While **Conflicts** lists any files, **Stage all** and **Unstage all** are unavailable.
+Resolve each conflict and stage that file with its **+** button.
+
 If another device switches branches or makes a commit while this view is open, your commit stops.
 Refresh and check the branch and files before trying again.
 

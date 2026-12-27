@@ -22,6 +22,7 @@ import { errorCode } from "@whaleshark/protocol";
 import { appFailures, newKey, type Failure, type Outcome, failed } from "../sessions";
 import { getCommitDraft, setCommitDraft } from "./drafts";
 import {
+  bulkStageAvailability,
   commitAvailability,
   committedText,
   diffContent,
@@ -404,9 +405,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     await sendPublish(publishChanges(publishFields(repo, form)), form);
   }
 
-  async function mayStageAll(
+  async function checkedStageStatus(
     expected?: Pick<GitRepository, "root" | "branch" | "head">,
-  ): Promise<Outcome<boolean>> {
+  ): Promise<Outcome<GitStatus>> {
     const latest = await source.status(session);
     if (!latest.ok) return latest;
     if (source.machine() !== machine)
@@ -414,6 +415,17 @@ export function createGitStore(source: GitSource, session: string): GitStore {
     const repo = latest.value.repository;
     if (checkoutChanged(repo, expected))
       return { ok: false, failure: { message: "The checkout changed. Refresh and try again." } };
+    if (repo && repo.counts.conflicted > 0)
+      return { ok: false, failure: { message: "Resolve the conflicts first." } };
+    return latest;
+  }
+
+  async function mayStageAll(
+    expected?: Pick<GitRepository, "root" | "branch" | "head">,
+  ): Promise<Outcome<boolean>> {
+    const latest = await checkedStageStatus(expected);
+    if (!latest.ok) return latest;
+    const repo = latest.value.repository;
     return { ok: true, value: !!repo?.complete && repo.counts.staged === 0 };
   }
 
@@ -809,6 +821,34 @@ export function createGitStore(source: GitSource, session: string): GitStore {
 
   const writable = () => repository() !== null && writeAvailability(moment()).enabled;
 
+  async function bulk(action: "stage" | "unstage" | "include") {
+    const repo = repository();
+    if (!repo) return;
+    const paths = action === "include" ? leftOutPaths(repo) : [];
+    if (action === "include" && paths.length === 0) return;
+    await write(
+      action === "include" ? "stage" : action,
+      bulkStageAvailability(repo, moment()).enabled,
+      async () => {
+        const latest = await checkedStageStatus(repo);
+        if (!latest.ok) return latest;
+        const current = latest.value.repository;
+        if (!current?.complete)
+          return {
+            ok: false,
+            failure: { message: "Git could not check every file for conflicts." },
+          };
+        if (action !== "include") return source[action](session, { all: true });
+        if (!nothingToCommit(repo) && current.counts.staged === 0 && !nothingToCommit(current)) {
+          const others = await source.stage(session, { all: true });
+          if (!others.ok) return others;
+        }
+        return source.stage(session, { paths });
+      },
+      () => null,
+    );
+  }
+
   function attach({ showsMessage } = { showsMessage: true }) {
     if (disposed) return () => {};
     attached++;
@@ -966,36 +1006,9 @@ export function createGitStore(source: GitSource, session: string): GitStore {
         () => null,
       );
     },
-    stageAll: async () => {
-      await write(
-        "stage",
-        writable(),
-        () => source.stage(session, { all: true }),
-        () => null,
-      );
-    },
-    includeLeftOut: async () => {
-      const repo = repository();
-      const paths = repo ? leftOutPaths(repo) : [];
-      await write(
-        "stage",
-        writable() && paths.length > 0,
-        async () => {
-          const all = repo?.counts.staged === 0 && !nothingToCommit(repo);
-          const others = all ? await source.stage(session, { all: true }) : null;
-          return others && !others.ok ? others : source.stage(session, { paths });
-        },
-        () => null,
-      );
-    },
-    unstageAll: async () => {
-      await write(
-        "unstage",
-        writable(),
-        () => source.unstage(session, { all: true }),
-        () => null,
-      );
-    },
+    stageAll: () => bulk("stage"),
+    includeLeftOut: () => bulk("include"),
+    unstageAll: () => bulk("unstage"),
     commit: () => commit(false),
     commitAndPush: () => commit(true),
     publishNow,

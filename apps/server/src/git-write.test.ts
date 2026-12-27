@@ -288,6 +288,35 @@ function conflict(dir: string): void {
   throw new Error("The merge did not conflict");
 }
 
+test.each(["stage", "unstage"] as const)(
+  "%s all preserves unresolved stash conflicts and unrelated changes",
+  async (action) => {
+    write(repo, "x.txt", "base\n");
+    commitAll(env, repo);
+    write(repo, "x.txt", "stashed\n");
+    git(env, repo, "stash", "push");
+    write(repo, "x.txt", "current\n");
+    commitAll(env, repo);
+    expect(() => git(env, repo, "stash", "apply")).toThrow();
+    write(repo, "other.txt", "staged\n");
+    git(env, repo, "add", "other.txt");
+    write(repo, "other.txt", "changed\n");
+    const unmerged = () => git(env, repo, "ls-files", "--unmerged");
+    const before = unmerged();
+    expect(before).toContain("x.txt");
+    const scene = open();
+    expect((await scene.status()).repository?.operation).toBeNull();
+    await expect(scene[action]({ all: true })).rejects.toMatchObject({
+      code: errorCode.operationInProgress,
+    });
+    expect(unmerged()).toBe(before);
+    expect(porcelain(repo)).toBe("AM other.txt\nUU x.txt\n");
+    write(repo, "x.txt", "resolved\n");
+    await scene.stage({ paths: ["x.txt"] });
+    expect(unmerged()).toBe("");
+  },
+);
+
 describe("git.stage", () => {
   test("staging invalidates the next status page", async () => {
     for (let i = 0; i <= 1000; i++) write(repo, String(i).padStart(4, "0"), "x");

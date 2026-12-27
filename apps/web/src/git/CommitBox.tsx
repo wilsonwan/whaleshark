@@ -9,6 +9,7 @@ import { ActionButton } from "./ActionButton";
 import { showPublish } from "./commands";
 import { focusPendingRequest, focusTarget, registerFocusTarget } from "./focus";
 import {
+  bulkStageAvailability,
   commitAvailability,
   leftOutPaths,
   nothingToCommit,
@@ -150,7 +151,12 @@ function OtherWays({
         </MenuItem>
       ) : null}
       {repository.counts.staged > 0 ? (
-        <MenuItem onClick={() => void store.unstageAll()}>Commit all files</MenuItem>
+        <MenuItem
+          disabled={repository.counts.conflicted > 0}
+          onClick={() => void store.unstageAll()}
+        >
+          Commit all files
+        </MenuItem>
       ) : (
         <MenuItem
           onClick={() => {
@@ -177,7 +183,7 @@ function LeftOut({ store, repository, moment }: Omit<CommitBoxProps, "snapshot">
       <Button
         size="small"
         variant="quiet"
-        disabled={!writeAvailability(moment).enabled}
+        disabled={!bulkStageAvailability(repository, moment).enabled}
         focusableWhenDisabled
         onClick={() => void store.includeLeftOut()}
       >
