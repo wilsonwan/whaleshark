@@ -65,7 +65,7 @@ internal fun LazyListScope.review(
 ) {
     val comments = changes.comments
     val paths = entries.readablePaths()
-    val lost = comments.waiting.filter { it.path !in paths }
+    val lost = comments.waiting.filter { it.path !in paths || it.path in changes.failures }
     if (lost.isNotEmpty()) item("lost", "lost") { LostComments(comments, lost) }
     for ((index, entry) in entries.withIndex()) {
         val path = entry.path
@@ -88,12 +88,6 @@ internal fun LazyListScope.review(
                 keepInView()
             }
         }
-        if (folded) continue
-        val own = comments.waiting.filter { it.path == path }
-        val placed = placeComments(own, file?.items.orEmpty())
-        val gone = own - placed.values.flatten().toSet()
-        if (file != null && gone.isNotEmpty())
-            item("lost $path", "lost") { LostComments(comments, gone) }
         changes.failures[path]?.let { why ->
             item("failure $path", "failure") {
                 Column(Modifier.padding(horizontal = reviewSide)) {
@@ -101,7 +95,13 @@ internal fun LazyListScope.review(
                 }
             }
         }
-        if (file == null) continue
+        if (folded || file == null) continue
+        val own =
+            if (path in changes.failures) emptyList()
+            else comments.waiting.filter { it.path == path }
+        val placed = placeComments(own, file.items)
+        val gone = own - placed.values.flatten().toSet()
+        if (gone.isNotEmpty()) item("lost $path", "lost") { LostComments(comments, gone) }
         items(file.items, { "$path\n${it.key}" }, { it::class }) { item ->
             when (item) {
                 is SideName -> SideHeading(item.side)
@@ -150,7 +150,8 @@ private fun FileHeading(
     val fresh = !changes.history && entry.path in changes.work.fresh
     val what = if (fresh) "New since you chose" else entry.what()
     val opens = entry.sides.isNotEmpty()
-    val canMark = !choosing && changes.files[entry.path]?.stamp != null
+    val canMark =
+        !choosing && entry.path !in changes.failures && changes.files[entry.path]?.stamp != null
     val spoken = buildString {
         append("${name.text}, ${what ?: "Changed"}")
         if (folder.isNotEmpty()) append(", in ${fileLabel(folder).text}")

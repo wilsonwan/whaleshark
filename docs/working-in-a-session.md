@@ -330,6 +330,8 @@ diffs, even in folded files. Choose **Match case** to use capitals as typed, pre
 
 In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
+If a diff fails to load, the mark disappears and **Try again** stays visible even when the file is
+folded. The mark returns if the diff is unchanged.
 
 If you do not like a change, comment on its line:
 

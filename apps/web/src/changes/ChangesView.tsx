@@ -85,6 +85,7 @@ interface Shown {
   removed: number | null;
   /** Names what the file shows. Absent while that is not known. */
   stamp?: (() => string) | null;
+  failure?: ReactNode;
   body: ReactNode;
 }
 
@@ -152,15 +153,12 @@ function FileSection({
 }) {
   const { seen } = look;
   const key = markKey(look, file.key);
-  const mark = useMark(seen, key);
   const view = markView(look);
-  const markedInView = !!mark?.startsWith(view);
-  const isOutdated =
-    markedInView && (file.stamp === null || (!!file.stamp && mark !== view + file.stamp()));
-  const isSeen = markedInView && !isOutdated;
-  useEffect(() => {
-    if (isOutdated) seen.forget(key);
-  }, [isOutdated, seen, key]);
+  const isSeen = !!useMark(seen, key)?.startsWith(view);
+  useLayoutEffect(() => {
+    if (file.stamp === undefined) seen.unverified(key);
+    else seen.verify(key, view, file.stamp);
+  }, [file.stamp, seen, key, view]);
   const open = look.folds.get(file.key) ?? !isSeen;
   const marked = useRef(false);
   useLayoutEffect(() => {
@@ -206,6 +204,7 @@ function FileSection({
           />
         ) : null}
       </div>
+      {file.failure}
       {open ? (
         <CurrentMatch value={look.find.match?.key === file.key ? look.find.match : undefined}>
           {file.body}
@@ -309,11 +308,13 @@ function Status({ children }: { children: ReactNode }) {
   );
 }
 
-function Failure({ text, retry }: { text: string; retry: () => void }) {
+function Failure({ text, retry }: { text: string; retry: (() => void) | undefined }) {
   return (
     <div role="alert" className="flex flex-col items-start gap-2 px-3 py-2">
       <p className="text-error">{text}</p>
-      <Button onClick={retry}>Try again</Button>
+      <Button disabled={!retry} onClick={retry}>
+        Try again
+      </Button>
     </div>
   );
 }
@@ -446,7 +447,7 @@ function Recorded({
 
 type DiffRead =
   | { kind: "reading" }
-  | { kind: "failed"; message: string }
+  | { kind: "failed"; message: string; result?: GitDiff; attempt: number }
   | { kind: "gone" }
   | { kind: "read"; result: GitDiff };
 
@@ -467,8 +468,7 @@ function useDiff(
 ) {
   const [read, setRead] = useState<{ key: string; value: DiffRead }>();
   const [attempt, setAttempt] = useState(0);
-  const asked = JSON.stringify(request);
-  const key = JSON.stringify([asked, attempt]);
+  const key = JSON.stringify(request);
   const inView = useRef(seen);
   useEffect(() => {
     inView.current = seen;
@@ -477,20 +477,21 @@ function useDiff(
     if (!drawn || asOf === null) return;
     let live = true;
     const gone = new AbortController();
-    void diffs.read(session, JSON.parse(asked) as DiffRequest, gone.signal).then((outcome) => {
+    void diffs.read(session, JSON.parse(key) as DiffRequest, gone.signal).then((outcome) => {
       if (!live) return;
       const value: DiffRead = outcome.ok
         ? { kind: "read", result: outcome.value }
         : outcome.failure.code === errorCode.notFound
           ? { kind: "gone" }
-          : { kind: "failed", message: outcome.failure.message };
+          : { kind: "failed", message: outcome.failure.message, attempt };
       const show = () =>
         setRead((before) => {
-          const keeps =
-            before?.key === key &&
-            (sameDiff(before.value, value) ||
-              (before.value.kind === "read" && isFromConnection(outcome)));
-          return keeps ? before : { key, value };
+          if (before?.key === key) {
+            if (sameDiff(before.value, value)) return before;
+            if (value.kind === "failed" && isFromConnection(outcome) && "result" in before.value)
+              return { key, value: { ...value, result: before.value.result } };
+          }
+          return { key, value };
         });
       if (inView.current) show();
       else startTransition(show);
@@ -499,10 +500,13 @@ function useDiff(
       live = false;
       gone.abort();
     };
-  }, [session, asked, key, asOf, diffs, drawn]);
+  }, [session, key, attempt, asOf, diffs, drawn]);
   return {
     read: read?.key === key ? read.value : ({ kind: "reading" } as const),
-    retry: () => setAttempt((n) => n + 1),
+    retry:
+      read?.value.kind === "failed" && read.value.attempt === attempt
+        ? () => setAttempt(attempt + 1)
+        : undefined,
   };
 }
 
@@ -655,9 +659,8 @@ function DiffSection({
   });
   const changes = useMemo(() => {
     if (read.kind === "reading") return undefined;
-    if (read.kind === "failed") return null;
     if (read.kind === "gone") return [];
-    if (read.result.shown === "too-large") return null;
+    if (!read.result || read.result.shown === "too-large") return null;
     return [read.result.diff];
   }, [read]);
   useFindFile(look.find.search, sectionKey, request.path, changes);
@@ -673,22 +676,21 @@ function DiffSection({
   useLayoutEffect(() => {
     if (section && hunks) return look.comments.showSection(request.path, section, hunks);
   }, [look.comments, request.path, section, hunks]);
-  const shown =
-    read.kind === "read" ? contentOf(read.result, request.path, { ...look, section }) : null;
+  const result = "result" in read ? read.result : null;
+  const shown = result ? contentOf(result, request.path, { ...look, section }) : null;
   const file: Shown = {
     key: sectionKey,
     path: request.path,
     note,
     added: shown?.added ?? null,
     removed: shown?.removed ?? null,
-    stamp: shown ? (shown.stamp ?? null) : undefined,
+    stamp: read.kind === "read" ? (shown?.stamp ?? null) : undefined,
+    failure: read.kind === "failed" && <Failure text={read.message} retry={retry} />,
     body:
       read.kind === "reading" ? (
         <Status>Reading the diff…</Status>
-      ) : read.kind === "failed" ? (
-        <Failure text={read.message} retry={retry} />
       ) : (
-        (shown?.body ?? noChange)
+        (shown?.body ?? (read.kind === "gone" ? noChange : null))
       ),
   };
   return <FileSection file={file} look={look} element={element} />;
