@@ -157,6 +157,26 @@ class ProofReviewTest : ConversationFixture() {
         tag("proof-pairing")
             .assertContentDescriptionEquals("Pairing. Take it. Video, 21 seconds")
             .assertHasClickAction()
+        awaitPreview()
+    }
+
+    @Test
+    fun aLoadedPreviewOpensAfterDisconnecting() = runTest {
+        val fake = start(picture)
+        awaitPreview()
+        fake.drop()
+        settle()
+        look()
+        until {
+            compose
+                .onAllNodesWithTag("proof-picture", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        assertEquals(1, fake.params("images.read").size)
+    }
+
+    private fun TestScope.awaitPreview() {
         until {
             compose
                 .onAllNodesWithTag("proof-preview", useUnmergedTree = true)
