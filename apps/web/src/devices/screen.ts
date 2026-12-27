@@ -35,6 +35,7 @@ export function showScreen(
   const context = canvas.getContext("2d", { alpha: false });
   let shown: ShownScreen | undefined;
   let isClosed = false;
+  let canAct = false;
   let breaks = 0;
   let attempt = 0;
   let isAttached = false;
@@ -44,18 +45,19 @@ export function showScreen(
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     context?.drawImage(image, 0, 0);
+    canAct = isVideo;
     view.drawn(isVideo, shown!);
   };
 
   const start = () => {
     const own = ++attempt;
     const isCurrent = () => !isClosed && own === attempt;
-    const pictures = new DevicePictures();
     let received = 0;
     let imageNumber = 0;
     let drawn = 0;
     const again = () => {
       if (!isCurrent()) return;
+      canAct = false;
       view.restarting?.();
       shown?.close();
       decoder.close();
@@ -70,25 +72,37 @@ export function showScreen(
       },
       (isBroken) => {
         if (isBroken && ++breaks >= maxBreaks) again();
-        else shown?.answer({ type: "renew" });
+        else {
+          if (!device.startsWith("desktop/")) pause();
+          shown?.answer({ type: "renew" });
+        }
       },
     );
+    const pause = () => {
+      drawn = ++imageNumber;
+      decoder.close();
+      decoder.restart();
+      canAct = false;
+      view.restarting?.();
+    };
+    const pictures = new DevicePictures(pause);
     const receive = (message: ScreenMessage) => {
       if (!isCurrent()) return;
       if (message === null) return queueMicrotask(again);
       if ("ended" in message) {
         attempt++;
         decoder.close();
+        canAct = false;
         return view.ended(message.ended);
       }
-      received += message.length;
-      shown?.answer({ type: "confirm", received });
       let whole: ReturnType<DevicePictures["receive"]>;
       try {
         whole = pictures.receive(message);
       } catch {
         return again();
       }
+      received += message.length;
+      shown?.answer({ type: "confirm", received });
       if (!whole) return;
       if ("width" in whole) {
         drawn = ++imageNumber;
@@ -120,7 +134,10 @@ export function showScreen(
   let closeDecoder = () => {};
   start();
   return {
-    act: (input) => shown?.act(input),
+    act(input) {
+      if (!isClosed && (canAct || (input.type === "touch" && input.phase === "cancel")))
+        shown?.act(input);
+    },
     showAt(width, height) {
       place = { type: "shown", width, height };
       if (isAttached) shown?.answer(place);

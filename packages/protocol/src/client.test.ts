@@ -165,6 +165,7 @@ describe("client connection", () => {
           "desktop-video",
           "devices",
           "device-input",
+          "device-pause",
           "device-use",
           "device-start",
           "device-make",

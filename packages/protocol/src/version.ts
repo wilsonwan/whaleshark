@@ -41,6 +41,7 @@ import {
   devicePhonesFeature,
   devicesFeature,
   deviceStartFeature,
+  devicePauseFeature,
   deviceUseFeature,
 } from "./devices.ts";
 import { diagnosticsFeature } from "./diagnostics.ts";
@@ -209,6 +210,7 @@ export const supportedFeatures: readonly string[] = [
   desktopVideoFeature,
   devicesFeature,
   deviceInputFeature,
+  devicePauseFeature,
   deviceUseFeature,
   deviceStartFeature,
   deviceMakeFeature,
@@ -372,6 +374,7 @@ export const androidAppName = "whaleshark-android";
  * `desktop-paste`: it pastes desktop text through the clipboard and acknowledges paste requests.
  * `desktop-video`: it sends a desktop as H.264 to a client that also announces it.
  * `device-input`: it takes touches, keys and text for a device that it shows.
+ * `device-pause`: the video tells viewers when input stops during a restart.
  * `device-use`: it says which agent acts on a device, and takes `devices.giveBack`.
  * `device-start`: it starts and stops emulators, and says so in `DeviceList.emulators`.
  * `device-make`: it makes, changes and deletes emulators of its own.
@@ -520,6 +523,7 @@ export const serverFeatures: readonly string[] = [
   terminalReadFeature,
   devicesFeature,
   deviceInputFeature,
+  devicePauseFeature,
   deviceUseFeature,
   deviceStartFeature,
   deviceMakeFeature,

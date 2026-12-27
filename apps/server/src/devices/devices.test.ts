@@ -63,6 +63,13 @@ function setup() {
       },
       answer: (transfer: number, answer: Parameters<typeof encodeDeviceAnswer>[0]) =>
         made.connection.receive(encodeDataFrame(transfer, encodeDeviceAnswer(answer))),
+      confirm(transfer: number) {
+        const received = made.data.reduce(
+          (total, frame) => total + (frame.transfer === transfer ? frame.bytes.length : 0),
+          0,
+        );
+        this.answer(transfer, { type: "confirm", received });
+      },
       act: (transfer: number, input: DeviceInput) =>
         made.connection.receive(encodeDataFrame(transfer, encodeDeviceInput(input))),
     };
@@ -127,7 +134,8 @@ describe("the devices of a server", () => {
     const [first, second] = [connect(), connect()];
     await first.call("devices.attach", attach);
     await second.call("devices.attach", attach);
-    const { done } = platform.videos[0]!;
+    const { done, sink } = platform.videos[0]!;
+    sink.size({ width: 576, height: 1280 });
     const touch = (phase: "down" | "move" | "up") =>
       ({ type: "touch", phase, finger: 0, x: 1, y: 0 }) as const;
     first.act(7, touch("move"));
@@ -152,10 +160,11 @@ describe("the devices of a server", () => {
   });
 
   test("tell who uses them, and let the agent wait while any person touches one", async () => {
-    const { clock, connect, devices } = setup();
+    const { clock, connect, devices, platform } = setup();
     const [watching, touching] = [connect(), connect()];
     await watching.call("devices.list", { watch: true });
     await touching.call("devices.attach", attach);
+    platform.videos[0]!.sink.size({ width: 576, height: 1280 });
     const uses = () => watching.events("devices.changed").map((list) => usesIn(list)[0]);
     const usesIn = (list: unknown) => (list as DeviceList).devices.map(({ use }) => use);
     const { signal } = new AbortController();
@@ -238,6 +247,11 @@ describe("the devices of a server", () => {
     await first.call("devices.attach", attach);
     await second.call("devices.attach", attach);
     const { sink } = platform.videos[0]!;
+    sink.size({ width: 576, height: 1280 });
+    const low = connect();
+    await low.call("devices.attach", { ...attach, quality: "low" });
+    const smaller = platform.videos[1]!;
+    smaller.sink.size({ width: 480, height: 960 });
     const tenPictures = async (startLag: number, lagEach: number) => {
       for (let i = 0; i < 10; i++) {
         clock.advance(200);
@@ -248,10 +262,19 @@ describe("the devices of a server", () => {
     await tenPictures(5_000, 0);
     await tenPictures(5_400, 0);
     await tenPictures(5_000, 90);
-    expect(platform.running.map(({ quality }) => quality)).toEqual(["high"]);
+    expect(platform.running.map(({ quality }) => quality)).toEqual(["high", "low"]);
     await tenPictures(5_600, 100);
     const qualities = () => platform.running.map(({ quality }) => quality);
     expect(qualities()).toEqual(["low"]);
+    const down = { type: "touch", phase: "down", finger: 0, x: 1, y: 0 } as const;
+    first.act(7, down);
+    low.act(7, { type: "key", key: "back" });
+    expect(smaller.done).toEqual([{ type: "key", key: "back" }]);
+    first.confirm(7);
+    second.act(7, down);
+    first.act(7, down);
+    expect(smaller.done.slice(1)).toEqual([{ ...down, finger: expect.any(Number) }]);
+    await low.call("devices.detach", { transfer: 7 });
 
     const again = async () => {
       await first.call("devices.detach", { transfer: 7 });
@@ -262,6 +285,42 @@ describe("the devices of a server", () => {
     expect(await again()).toEqual(["low"]);
     clock.advance(6 * 60_000);
     expect(await again()).toEqual(["high"]);
+  });
+
+  test("pause input for every viewer until the replacement video is ready", async () => {
+    const { platform, clock, devices, connect } = setup();
+    const first = connect();
+    const second = connect();
+    await first.call("devices.attach", attach);
+    await second.call("devices.attach", attach);
+    const size = { width: 576, height: 1280 };
+    const down = { type: "touch", phase: "down", finger: 0, x: 1, y: 0 } as const;
+    const { sink } = platform.videos[0]!;
+    sink.size(size);
+    sink.picture(picture(1, true));
+    first.act(7, down);
+    sink.ended("Interrupted");
+    second.act(7, down);
+    first.act(7, { type: "text", text: "lost" });
+    expect(devices.uses.touches(pixel.id)).toBe(1);
+    for (const client of [first, second])
+      expect(client.data.at(-1)?.bytes).toEqual(Uint8Array.of(4));
+    const joining = connect();
+    await joining.call("devices.attach", attach);
+    expect(joining.seen(7)).toEqual([]);
+    clock.advance(500);
+    const next = platform.videos[1]!;
+    first.act(7, down);
+    expect(next.done).toEqual([]);
+    first.confirm(7);
+    second.confirm(7);
+    next.sink.size(size);
+    next.sink.picture(picture(2, true));
+    first.act(7, { ...down, phase: "move" });
+    second.act(7, { ...down, phase: "up" });
+    first.act(7, down);
+    expect(next.done).toEqual([{ ...down, finger: expect.any(Number) }]);
+    expect(first.seen(7)).toEqual([size, 1, size, 2]);
   });
 
   test("start a video that ended again, and go over to single images when that does not help", async () => {

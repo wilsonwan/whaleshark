@@ -108,6 +108,7 @@ describe("compatibility", () => {
       "terminal-read",
       "devices",
       "device-input",
+      "device-pause",
       "device-use",
       "device-start",
       "device-make",

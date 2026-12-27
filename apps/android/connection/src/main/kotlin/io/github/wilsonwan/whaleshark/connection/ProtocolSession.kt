@@ -33,6 +33,7 @@ import io.github.wilsonwan.whaleshark.protocol.DEVICES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_INPUT
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_MAKE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAIR
+import io.github.wilsonwan.whaleshark.protocol.DEVICE_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_PHONES
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_START
 import io.github.wilsonwan.whaleshark.protocol.DEVICE_TOOLS
@@ -295,6 +296,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         QUEUE_ACTIONS,
         DEVICES,
         DEVICE_INPUT,
+        DEVICE_PAUSE,
         DEVICE_USE,
         AGENT_DESKTOPS,
         DESKTOP_CONTROL,

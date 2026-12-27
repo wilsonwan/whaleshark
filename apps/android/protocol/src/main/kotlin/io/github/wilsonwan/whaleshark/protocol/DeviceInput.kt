@@ -60,6 +60,9 @@ object DeviceInputs {
             .place(y)
             .array()
 
+    fun isTouchCancel(frame: ByteArray) =
+        frame.firstOrNull() == TOUCH && frame.getOrNull(1)?.toInt() == TouchPhase.CANCEL.ordinal
+
     fun key(key: DeviceKey) = byteArrayOf(KEY, key.ordinal.toByte())
 
     /** One frame, or several when the [text] is long. */

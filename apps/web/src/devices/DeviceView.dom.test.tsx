@@ -1,6 +1,7 @@
 import {
   decodeDeviceAnswer,
   decodeDeviceInput,
+  encodeDevicePause,
   encodeDevicePicture,
   encodeDeviceSize,
   type Device,
@@ -178,6 +179,102 @@ test("Back, Home, turning and the keyboard reach the device while its video show
     [transfer, { type: "rotate" }],
     [transfer, { type: "text", text: "a" }],
     [transfer, { type: "key", key: "enter" }],
+  ]);
+  const field = screen.getByRole("textbox", { name: "Type on Pixel 9" });
+  at.fake.sendData.mockClear();
+  act(() => {
+    at.fake.frame({
+      kind: "data",
+      machine: "local",
+      connection: 1,
+      transfer,
+      bytes: encodeDevicePause(),
+    });
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceAnswer(bytes))).toEqual([
+    { type: "confirm", received: expect.any(Number) },
+  ]);
+  screen.getByText("Waiting for the picture");
+  expect(back.disabled).toBe(true);
+  expect(screen.queryByRole("textbox", { name: "Type on Pixel 9" })).toBeNull();
+  await at.frames(transfer, encodeDeviceSize(576, 1280));
+  expect(back.disabled).toBe(true);
+  await at.frames(transfer, ...videoFrames);
+  expect(back.disabled).toBe(false);
+  at.fake.sendData.mockClear();
+  await at.user.keyboard("b");
+  expect(at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceInput(bytes))).toEqual([
+    { type: "text", text: "b" },
+  ]);
+  await at.frames(transfer, encodeDevicePause());
+  const close = screen.getByRole("button", { name: "Close Device" });
+  close.focus();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  expect(document.activeElement).toBe(close);
+  screen.getByRole("textbox", { name: "Type on Pixel 9" }).focus();
+  await at.frames(transfer, encodeDevicePause());
+  close.focus();
+  close.blur();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("a broken decoder suspends controls until another picture draws", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  const back = screen.getByRole<HTMLButtonElement>("button", { name: "Back" });
+  expect(back.disabled).toBe(false);
+  const canvas = screen.getByRole("img", { name: "Screen of Pixel 9" });
+  canvas.setPointerCapture = vi.fn();
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 100, 200);
+  at.fake.sendData.mockClear();
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 50, clientY: 100 });
+  const broken = encodeDevicePicture(
+    { isFull: true, isImage: false, time: 2, bytes: Uint8Array.of(1) },
+    1_000,
+  );
+  await at.frames(transfer, ...broken);
+  expect(
+    at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceInput(bytes)).filter(Boolean),
+  ).toMatchObject([
+    { type: "touch", phase: "down", finger: 0 },
+    { type: "touch", phase: "cancel", finger: 0 },
+  ]);
+  expect(back.disabled).toBe(true);
+  screen.getByText("Waiting for the picture");
+  await at.frames(transfer, ...videoFrames);
+  expect(back.disabled).toBe(false);
+});
+
+test("typing resumes after returning to the device tab", async () => {
+  vi.stubGlobal("VideoDecoder", QuickDecoder);
+  vi.stubGlobal("EncodedVideoChunk", class {});
+  const at = await startApp(["devices", "device-input"]);
+  await openDeviceTab(at.user);
+  await at.list({ tools: "ready", devices: [pixel] });
+  const { transfer } = await at.attached();
+  await at.frames(transfer, encodeDeviceSize(576, 1280), ...videoFrames);
+  await at.user.type(screen.getByRole("textbox", { name: "Type on Pixel 9" }), "a");
+  const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.queryByRole("textbox", { name: "Type on Pixel 9" })).toBeNull();
+  visible.mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  const next = await at.attached();
+  await at.frames(next.transfer, encodeDeviceSize(576, 1280));
+  screen.getByText("Waiting for the picture");
+  expect(screen.queryByRole("textbox", { name: "Type on Pixel 9" })).toBeNull();
+  await at.frames(next.transfer, ...videoFrames);
+  at.fake.sendData.mockClear();
+  await at.user.keyboard("b");
+  expect(at.fake.sendData.mock.calls.map(([, bytes]) => decodeDeviceInput(bytes))).toEqual([
+    { type: "text", text: "b" },
   ]);
 });
 

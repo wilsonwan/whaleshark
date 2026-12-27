@@ -39,6 +39,10 @@ internal class ScreenPlayer(
 
     /** Which decoder is in use, as a closed one can still call back. */
     private var opened = 0
+    @Volatile
+    var hasDrawn = false
+        private set
+
     private var undrawn = 0
     private var behind: TimeMark? = null
 
@@ -130,7 +134,6 @@ internal class ScreenPlayer(
 
     private fun ScreenDecoders.openFor(target: Surface, shape: DeviceImage.Size): ScreenDecoder? {
         val own = ++opened
-        var first = true
         return open(
             target,
             shape,
@@ -139,8 +142,10 @@ internal class ScreenPlayer(
                 synchronized(this@ScreenPlayer) {
                     if (own == opened) {
                         undrawn--
-                        if (first) tell(PlayerNote.DREW)
-                        first = false
+                        if (!hasDrawn) {
+                            hasDrawn = true
+                            tell(PlayerNote.DREW)
+                        }
                     }
                 }
             },
@@ -168,6 +173,7 @@ internal class ScreenPlayer(
 
     private fun closeDecoder() {
         opened++
+        hasDrawn = false
         decoder?.close()
         decoder = null
     }
