@@ -394,6 +394,27 @@ test("a failure shows the server's message, leaves focus and the lists as they w
   expect(screen.queryByText(diverged)).toBeNull();
 });
 
+test("a late Stage reply leaves Space in the commit message", async () => {
+  const { git, user } = await start({}, { hold: ["stage"] });
+  act(() => button("notes.txt, untracked").focus());
+  await user.keyboard(" ");
+  await user.type(field(), "Add");
+  await act(async () => git.pending()[0]!.release());
+  await screen.findByRole("list", { name: "Staged, 4" });
+  await user.keyboard(" ");
+  expect(field().value).toBe("Add ");
+  expect(actionCalls(git)).toHaveLength(1);
+});
+
+test("a late Unstage all reply leaves focus in the commit message", async () => {
+  const { git, user } = await start({}, { hold: ["unstage"] });
+  await user.click(button("Unstage all"));
+  await user.click(field());
+  await act(async () => git.pending()[0]!.release());
+  await screen.findByRole("list", { name: "Changes, 6" });
+  expect(active()).toBe("Commit message");
+});
+
 test("in a list Up, Down, Home and End move between rows, Enter shows the diff, and Space stages or unstages without one", async () => {
   const { git, user } = await start();
   const changes = () => screen.getByRole("list", { name: "Changes, 3" });
@@ -419,9 +440,12 @@ test("in a list Up, Down, Home and End move between rows, Enter shows the diff, 
   expect(fireEvent.keyUp(rowIn("notes.txt, untracked"), { key: " " })).toBe(false);
   expect(fireEvent.keyUp(rowIn("notes.txt, untracked"), { key: "a" })).toBe(true);
 
-  await user.keyboard(" ");
+  await user.keyboard("[Space>]");
   await screen.findByRole("list", { name: "Staged, 4" });
   await waitFor(() => expect(active()).toBe("package.json, modified"));
+  expect(fireEvent.keyDown(second, { key: " ", repeat: true })).toBe(false);
+  await user.keyboard("[/Space]");
+  expect(actionCalls(git)).toHaveLength(1);
   expect(screen.queryByRole("region", { name: /^Diff of/ })).toBeNull();
   const staged = within(screen.getByRole("list", { name: "Staged, 4" }));
   act(() => staged.getByRole("button", { name: "notes.txt, added" }).focus());
