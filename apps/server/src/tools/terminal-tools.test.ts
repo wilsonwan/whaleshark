@@ -488,6 +488,21 @@ describe("terminal tools on a host of their own", () => {
     }
   });
 
+  test("a text wait omits the finished screen at the one minute deadline", async () => {
+    const clock = new TestClock();
+    const { create, printed, send, wait } = await setup(clock);
+    const { id } = await create();
+    await printed(id, "ws$ ");
+    const pending = wait(id, { for: "text", text: "never", timeoutMs: 60_000 });
+    await until(() => clock.pending > 0, "the wait timer");
+    await send(id, "exit 5");
+    const exited = await wait(id, { for: "exit" });
+    expect(exited.text).toContain("got exit 5");
+    await until(() => clock.pending === 1, "only the text wait to remain");
+    clock.advance(60_000);
+    expect(await pending).toEqual({ outcome: "timed_out", offset: exited.offset, text: "" });
+  });
+
   test("the screen read stays within one minute for a one minute wait", async () => {
     const clock = new TestClock();
     const { host, create, printed, wait } = await setup(clock);

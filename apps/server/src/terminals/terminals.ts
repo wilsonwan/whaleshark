@@ -80,7 +80,15 @@ export interface TerminalsOptions {
   startLimitMs?: number;
 }
 
+interface Snapshot {
+  snapshot: Uint8Array;
+  offset: number;
+}
+
 interface Entry {
+  finalSnapshot?: Snapshot;
+  finalRows?: ReadResult;
+  finalLines?: ReadResult;
   shellPid: number | undefined;
   terminal: Terminal;
   exitedAt?: number;
@@ -279,15 +287,21 @@ export class Terminals {
       throw new MethodError(errorCode.invalidParams, `Read 1 to ${maxReadLines} lines.`);
     }
     const entry = this.#get(id);
-    if (entry.number === undefined) throw lost();
     const job = entry.terminal.job && this.jobs;
-    const result = parseReadResult(
-      await this.#connection().request(
-        { op: "read", terminal: id, lines: job ? maxReadLines : lines, joined },
-        undefined,
-        deadline,
-      ),
-    );
+    const saved = joined || entry.terminal.job ? entry.finalLines : entry.finalRows;
+    if (!saved && entry.number === undefined) throw lost();
+    if (saved && deadline !== undefined && this.#options.clock.now() >= deadline) {
+      throw new MethodError(errorCode.timedOut, "The terminal read deadline passed.");
+    }
+    const result = saved
+      ? { ...saved, lines: saved.lines.slice(job ? 0 : -lines) }
+      : parseReadResult(
+          await this.#connection().request(
+            { op: "read", terminal: id, lines: job ? maxReadLines : lines, joined },
+            undefined,
+            deadline,
+          ),
+        );
     if (result === undefined) throw unavailable("The terminal host sent an invalid reply.");
     if (job)
       result.lines = job.screen(id, entry.terminal.target.session!, result.lines).slice(-lines);
@@ -320,8 +334,7 @@ export class Terminals {
     call: { transfers: Transfers; sendEvent: EventSender; afterReply(callback: () => void): void },
   ): Promise<Result<"terminals.attach">> {
     const entry = this.#get(id);
-    if (entry.number === undefined) throw lost();
-    const connection = this.#connection();
+    if (entry.number === undefined && !entry.finalSnapshot) throw lost();
     const peer = this.#peers.get(call.transfers) ?? {
       attachments: new Map(),
       behind: false,
@@ -367,7 +380,7 @@ export class Terminals {
       await previous;
       await this.#drained(attachment);
       if (!this.#isAttached(attachment)) throw this.#attachEnded(attachment);
-      ({ snapshot, offset } = await this.#snapshot(connection, attachment, "pending"));
+      ({ snapshot, offset } = await this.#snapshot(attachment, "pending"));
     } catch (error) {
       if (this.#isAttached(attachment)) {
         this.#detach(attachment);
@@ -528,10 +541,18 @@ export class Terminals {
     this.#entries.set(terminal.id, entry);
     this.#byNumber.set(number, entry);
     this.#waits.track(terminal.id, terminal.offset);
+    if (terminal.state === "exited") this.#saveScreen(entry);
     return entry;
   }
 
   #revive(entry: Entry, record: HostTerminal): void {
+    if (entry.terminal.state === "exited") {
+      entry.number = record.number;
+      this.#byNumber.set(record.number, entry);
+      if (!entry.finalSnapshot || !entry.finalLines || (!entry.terminal.job && !entry.finalRows))
+        this.#saveScreen(entry);
+      return;
+    }
     for (const attachment of entry.attachments) {
       this.#detach(attachment);
       attachment.transfers.close(attachment.transfer);
@@ -544,6 +565,7 @@ export class Terminals {
     if (terminal.exit === undefined) delete entry.terminal.exit;
     Object.assign(entry.terminal, terminal, { job: entry.terminal.job });
     this.#waits.restart(terminal.id, terminal.offset);
+    if (terminal.state === "exited") this.#saveScreen(entry);
     this.#options.log(`Terminal ${terminal.id} of ${targetText(terminal.target)} was found again`);
     this.#broadcast(entry);
   }
@@ -827,7 +849,8 @@ export class Terminals {
       for (const [transfers, peer] of this.#peers) {
         const attachments = [...peer.attachments.values()];
         const lagging = attachments.filter(
-          ({ state, entry }) => state === "behind" && entry.number !== undefined,
+          ({ state, entry }) =>
+            state === "behind" && (entry.number !== undefined || entry.finalSnapshot),
         );
         const resyncing = attachments.some(({ state }) => state === "resyncing");
         if (!peer.behind && lagging.length === 0 && !resyncing) continue;
@@ -845,23 +868,39 @@ export class Terminals {
   }
 
   #resync(attachment: Attachment): void {
-    if (this.#host.kind !== "connected" || attachment.entry.number === undefined) return;
     attachment.state = "resyncing";
-    this.#snapshot(this.#host.connection, attachment, "live").catch(() => {
+    this.#snapshot(attachment, "live").catch(() => {
       if (attachment.state === "resyncing") attachment.state = "behind";
     });
   }
 
-  async #snapshot(
-    connection: HostConnection,
-    attachment: Attachment,
-    next: "pending" | "live",
-  ): Promise<{ snapshot: Uint8Array; offset: number }> {
-    let taken: { snapshot: Uint8Array; offset: number } | undefined;
-    await connection.request({ op: "snapshot", terminal: attachment.entry.terminal.id }, (raw) => {
-      const result = parseSnapshotResult(raw);
-      if (result === undefined || !this.#isAttached(attachment)) return;
-      taken = { snapshot: Buffer.from(result.snapshot, "base64"), offset: result.offset };
+  #saveScreen(entry: Entry): void {
+    const connection = this.#connection();
+    const terminal = entry.terminal.id;
+    const failed = () => {
+      if (this.#entries.get(terminal) === entry)
+        this.#options.log(`Could not save the final screen of terminal ${terminal}`);
+    };
+    connection
+      .request({ op: "snapshot", terminal }, (raw) => {
+        entry.finalSnapshot = snapshotFrom(raw);
+      })
+      .catch(failed);
+    for (const joined of entry.terminal.job ? [true] : [false, true]) {
+      connection
+        .request({ op: "read", terminal, lines: maxReadLines, joined }, (raw) => {
+          entry[joined ? "finalLines" : "finalRows"] = parseReadResult(raw);
+        })
+        .catch(failed);
+    }
+  }
+
+  async #snapshot(attachment: Attachment, next: "pending" | "live"): Promise<Snapshot> {
+    const { entry } = attachment;
+    let taken: Snapshot | undefined;
+    const receive = (screen: Snapshot | undefined) => {
+      if (!screen || !this.#isAttached(attachment)) return;
+      taken = screen;
       if (next === "pending") {
         attachment.state = "pending";
         return;
@@ -874,7 +913,14 @@ export class Terminals {
       });
       this.#writeFrames(attachment, taken.snapshot);
       attachment.state = "live";
-    });
+    };
+    if (entry.finalSnapshot) receive(entry.finalSnapshot);
+    else {
+      if (entry.number === undefined) throw lost();
+      await this.#connection().request({ op: "snapshot", terminal: entry.terminal.id }, (raw) =>
+        receive(snapshotFrom(raw)),
+      );
+    }
     if (taken === undefined) {
       if (!this.#isAttached(attachment)) throw this.#attachEnded(attachment);
       throw unavailable("The terminal host sent an invalid reply.");
@@ -948,6 +994,7 @@ export class Terminals {
     const exited = entry.terminal.state === "running" && record.state === "exited";
     this.#update(entry, record, exited);
     if (!exited) return;
+    this.#saveScreen(entry);
     const exit = record.exit;
     this.#options.log(
       `Terminal ${record.id} of ${targetText(record.target)} exited with ${exit?.signal ? `signal ${exit.signal}` : `code ${exit?.code}`}`,
@@ -961,7 +1008,11 @@ export class Terminals {
     this.#host = { kind: "none" };
     const held = [...this.#byNumber.values()];
     this.#byNumber.clear();
-    this.#options.log(`The terminal host, pid ${host.pid}, ended; ${held.length} terminals lost`);
+    const unfinished = held.filter((entry) => entry.terminal.state !== "exited");
+    for (const entry of held) entry.number = undefined;
+    this.#options.log(
+      `The terminal host, pid ${host.pid}, ended; ${unfinished.length} terminals lost`,
+    );
     if (this.jobs && held.some((e) => e.terminal.job)) {
       const ready = this.#adopt();
       this.#host = { kind: "connecting", ready };
@@ -969,8 +1020,7 @@ export class Terminals {
         if (!connection) this.jobs?.reconcile();
       });
     }
-    for (const entry of held) {
-      entry.number = undefined;
+    for (const entry of unfinished) {
       entry.terminal.state = "lost";
       delete entry.terminal.exit;
       for (const attachment of entry.attachments) clearQueue(attachment);
@@ -981,6 +1031,12 @@ export class Terminals {
       this.#broadcast(entry);
     }
   }
+}
+
+function snapshotFrom(raw: unknown): Snapshot | undefined {
+  const result = parseSnapshotResult(raw);
+  if (result) return { snapshot: Buffer.from(result.snapshot, "base64"), offset: result.offset };
+  return undefined;
 }
 
 function unknownTerminal(): MethodError {

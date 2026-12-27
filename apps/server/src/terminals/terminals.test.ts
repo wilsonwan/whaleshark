@@ -18,6 +18,7 @@ import type { Transfers } from "../connection.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { endProcessesWith, processesWith } from "../test-processes.ts";
 import { TestClock } from "../test-sessions.ts";
+import { idleExitMs, TerminalHost } from "./host.ts";
 import { HostConnection } from "./host-connection.ts";
 import { hostLaunch } from "./launch.ts";
 import { changeIntervalMs, Terminals } from "./terminals.ts";
@@ -128,14 +129,23 @@ describe("the terminals module, for the agent's tools", () => {
     });
   });
 
-  test("a terminal is lost with its host, and a new terminal starts a new host", async () => {
-    const module = start();
+  test("only running terminals are lost when an adopted host dies", async () => {
+    const first = start();
+    const finished = await first.create({ project: "p1" }, { cols: 80, rows: 24 }, "user");
+    await first.input(finished.id, "exit 4\r", "user");
+    expect((await first.waitFor(finished.id, { kind: "exit" }, 10_000)).kind).toBe("exited");
+    first.stop();
+    const module = start(join(root, "bin", "test-shell"));
     const terminal = await module.create({ session: "s1" }, { cols: 80, rows: 24 }, "user");
+    const before = await module.read(finished.id, 3);
     const lost = module.waitFor(terminal.id, { kind: "exit" }, 10_000);
     const hostPid = Number(/Started the terminal host, pid (\d+)/.exec(log.join("\n"))?.[1]);
     process.kill(hostPid, "SIGKILL");
     expect((await lost).kind).toBe("lost");
-    expect(module.list()).toMatchObject([{ id: terminal.id, state: "lost" }]);
+    expect(module.list()).toMatchObject([
+      { id: finished.id, state: "exited", exit: { code: 4 } },
+      { id: terminal.id, state: "lost" },
+    ]);
     expect(log).toContain(`The terminal host, pid ${hostPid}, ended; 1 terminals lost`);
     await expect(module.read(terminal.id, 1)).rejects.toMatchObject({
       code: errorCode.terminalExited,
@@ -144,6 +154,8 @@ describe("the terminals module, for the agent's tools", () => {
 
     const next = await module.create({ session: "s1" }, { cols: 80, rows: 24 }, "user");
     expect(next.name).toBe("Terminal 2");
+    expect(await module.read(finished.id, 3)).toEqual(before);
+    await module.close(finished.id);
     await module.close(terminal.id);
     expect(module.list().map(({ id }) => id)).toEqual([next.id]);
   });
@@ -368,6 +380,55 @@ function hostLog(dataDir: string): string {
 }
 
 describe("a host the server lost its connection to", () => {
+  test("a finished command keeps its screen and exit code after idle shutdown", async () => {
+    const clock = new TestClock();
+    const dataDir = join(root, "host");
+    mkdirSync(dataDir, { mode: 0o700 });
+    const proxy = new SocketProxy(join(dataDir, terminalsSocketName));
+    const host = new TerminalHost({ dataDir, clock, log: () => {}, exit: () => proxy.drop() });
+    await host.listen();
+    try {
+      await proxy.listen(join(root, "data", terminalsSocketName));
+      const module = start("/bin/sh");
+      const target = { session: "s1" };
+      const { id } = await module.create(
+        target,
+        { cols: 80, rows: 24 },
+        "user",
+        undefined,
+        undefined,
+        {
+          name: "Build",
+          line: "printf build-marker; exit 5",
+        },
+      );
+      expect((await module.waitFor(id, { kind: "exit" }, 10_000)).kind).toBe("exited");
+      const port = new TestTransfers();
+      const first = await attachOn(module, port, id, 1);
+      module.detach(port, 1);
+      clock.advance(idleExitMs + 1);
+      await until(() => log.some((line) => line.includes("terminals lost")), "idle shutdown");
+
+      expect(module.list()).toMatchObject([
+        { id, state: "exited", exit: { code: 5, signal: null } },
+      ]);
+      const write = vi.spyOn(port, "write");
+      const again = await attachOn(module, port, id, 2);
+      expect(again).toEqual(first);
+      expect(Buffer.concat(write.mock.calls.map(([, data]) => data)).toString()).toContain(
+        "build-marker",
+      );
+      expect((await module.read(id, 1)).lines).toEqual(["build-marker"]);
+      expect((await module.text(target, id)).lines).toContain("build-marker");
+      await module.close(id);
+      expect(module.list()).toEqual([]);
+      expect(port.isOpen(2)).toBe(false);
+    } finally {
+      host.end("after the test");
+      proxy.close();
+    }
+  });
+
   test("is reached again by the next create, with its earlier terminal", async () => {
     const module = start();
     await module.settled();
