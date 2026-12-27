@@ -439,6 +439,34 @@ test("a manual reply appears before history, then pages merge and refresh with t
   act(() => fake.changed(1, "e", 1, 2, [summary(2)]));
   expect(requests().some((r) => r.method === "schedules.runs")).toBe(true);
 });
+test("a new run keeps older output open and Show more continues from the oldest run", async () => {
+  const { user, fake, requests } = await start();
+  await user.click(rowOf());
+  const page = (newest: number) => {
+    const runs = Array.from({ length: 50 }, (_, i) => ({
+      ...run(newest - i),
+      reason: `Build ${newest - i}`,
+      output: `Log ${newest - i}`,
+    }));
+    return act(async () => fake.replyTo("schedules.runs", result({ runs, more: true })));
+  };
+  await page(150);
+  await user.click(button("Show more"));
+  await page(100);
+  await user.click(history().getByText(/Build 76$/));
+  const updated = summary(2);
+  updated.data.lastRun = { outcome: "starting", at: 151 };
+  act(() => fake.changed(1, "e", 1, 2, [updated]));
+  await page(151);
+  expect(history().getByText(/Build 151$/)).toBeTruthy();
+  expect(history().getByText("Log 76").closest("[hidden]")).toBeNull();
+  await user.click(button("Show more"));
+  expect(requests().find((r) => r.method === "schedules.runs")?.params).toEqual({
+    id,
+    limit: 50,
+    before: run(51).id,
+  });
+});
 test("timeline schedule and job labels coexist with sender links without reading the creator", async () => {
   const key = "1".padStart(22, "0");
   const source = createMockSource({

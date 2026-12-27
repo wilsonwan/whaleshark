@@ -168,6 +168,7 @@ export function Runs({
   const known = store.knownRuns(row.id);
   const [page, set] = useState<{ runs: ScheduleRun[]; cursor?: string }>(() => ({
     runs: mergeRuns([], known?.runs ?? []),
+    cursor: known?.more ? known.runs.at(-1)?.id : undefined,
   }));
   const [request, load] = useState<{ row?: Row; before?: string }>({});
   const [error, fail] = useState("");
@@ -182,10 +183,14 @@ export function Runs({
       ({ runs, more }) => {
         if (controller.signal.aborted) return;
         const batch = runs.filter((r) => r.schedule === row.id);
-        set((old) => ({
-          runs: mergeRuns(before ? old.runs : [], batch),
-          cursor: more ? runs.at(-1)?.id : undefined,
-        }));
+        set((old) => {
+          const overlaps =
+            !before && more && batch.some((run) => old.runs.some((prior) => prior.id === run.id));
+          return {
+            runs: mergeRuns(before || overlaps ? old.runs : [], batch),
+            cursor: overlaps ? old.cursor : more ? runs.at(-1)?.id : undefined,
+          };
+        });
         wait(false);
       },
       (error: unknown) => {
