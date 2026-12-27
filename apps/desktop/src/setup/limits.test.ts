@@ -144,8 +144,12 @@ test("a stopped Linux service can be repaired locally or with confirmation over 
   const state = { state: "not-running", socket: "", machine: id, connectedBefore: false } as const;
   expect(() => checkChange(info, state, false)).toThrow();
   expect(() => checkChange(info, state, false, true)).not.toThrow();
+  const older = remoteReport("box", read(), release);
+  expect(() => checkChange(older, state, false)).toThrow();
+  expect(() => checkChange(older, state, false, true)).not.toThrow();
   const local = { ...state, machine: "local" };
   expect(() => checkChange(info, local, false)).not.toThrow();
+  expect(() => checkChange(older, local, false)).not.toThrow();
   expect(() =>
     checkChange(info, { ...local, state: "not-installed", reason: "missing" }, false),
   ).not.toThrow();

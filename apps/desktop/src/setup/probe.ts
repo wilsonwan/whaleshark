@@ -285,10 +285,11 @@ export function tooOld(state: ConnectionState) {
 
 export function canRepair(info: Report, state: ConnectionState, replace = false) {
   if (!info.system) return false;
+  const mayReplace = state.machine === "local" || replace || !info.system.service;
   if (info.current !== info.version)
     return (
       state.state === "not-running" &&
-      !info.system.service &&
+      mayReplace &&
       !info.system.incomplete &&
       version(info.current) &&
       version(info.version) &&
@@ -298,10 +299,7 @@ export function canRepair(info: Report, state: ConnectionState, replace = false)
   const stopped =
     state.state === "not-running" ||
     (state.state === "not-installed" && state.reason === "missing");
-  return (
-    stopped &&
-    (state.machine === "local" || replace || !info.system.service || !!info.system.incomplete)
-  );
+  return stopped && (mayReplace || !!info.system.incomplete);
 }
 
 export function checkChange(
