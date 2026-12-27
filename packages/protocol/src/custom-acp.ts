@@ -37,7 +37,12 @@ export const customAcpMethods = {
           .record(envNameSchema, mcpSecretSchema)
           .refine((env) => Object.keys(env).length <= 32),
       }),
-      release.extend({ action: z.literal("install"), command: field, args: acpCommand.shape.args }),
+      release.extend({
+        action: z.literal("install"),
+        update: agentIdSchema.optional(),
+        command: field,
+        args: acpCommand.shape.args,
+      }),
       z.object({ action: z.literal("remove"), id: agentIdSchema }),
       z.object({
         action: z.literal("signIn"),

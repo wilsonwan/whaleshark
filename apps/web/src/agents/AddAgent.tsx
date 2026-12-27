@@ -126,7 +126,7 @@ function Registry({
     choice?.action === "install"
       ? list?.entries?.find((item) => item.key === choice.key)
       : undefined;
-  const updating = entry?.update;
+  const updating = choice?.action === "install" && choice.update;
   if (choice)
     return (
       <>
@@ -167,9 +167,8 @@ function Registry({
       </>
     );
   function pick(entry: AcpEntry) {
-    const { command, args, key, version, defaults } = entry;
-    const change = { action: "install", command, args, key, version, defaults } as const;
-    select(change);
+    const { command, args, key, version, defaults, update } = entry;
+    select({ action: "install", command, args, key, version, defaults, update });
   }
   return (
     <>

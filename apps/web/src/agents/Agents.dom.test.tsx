@@ -2334,6 +2334,7 @@ test("the registry opens on demand, filters entries and updates only on request"
     key: "pebble",
     version: "2.0.0",
     command: "npx",
+    update: release.update,
     args: release.args,
     defaults: release.defaults,
   });

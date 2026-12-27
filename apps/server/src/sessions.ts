@@ -5942,6 +5942,7 @@ export class Sessions implements ToolSessions {
 
   #startIdle(live: Live): void {
     this.#cancelIdle(live);
+    if (live.adapter?.canResume === false) return;
     const now = this.#clock.now();
     live.idleTimer = this.#clock.setTimeout(
       () => this.#guard(() => this.#closeIdle(live)),

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark.protocol
 import kotlinx.serialization.json.*
 
 const val CUSTOM_ACP = "custom-acp"
+const val ACP_UPDATE_TARGET = "acp-update-target"
 
 data class AcpAuthentication(val id: String, val name: String)
 
@@ -119,6 +120,7 @@ private fun JsonObjectBuilder.program(command: String, args: List<String>) {
 fun installAcp(entry: AcpEntry) =
     acp("install") {
         put("key", entry.key)
+        entry.update?.let { put("update", it) }
         put("version", entry.version)
         program(entry.command, entry.args)
         entry.defaults?.let { values ->

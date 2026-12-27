@@ -79,6 +79,7 @@ export const protocolMajor = 1;
 export const agentUpdatesFeature = "agent-updates";
 export const acpDetailsFeature = "acp-details";
 export const customAcpFeature = "custom-acp";
+export const acpUpdateTargetFeature = "acp-update-target";
 export const cancelUploadFeature = "cancel-upload";
 
 export const forgeCheckRunFeature = "forge-check-run";
@@ -267,6 +268,7 @@ export const supportedFeatures: readonly string[] = [
   agentUpdatesFeature,
   customAcpFeature,
   acpDetailsFeature,
+  acpUpdateTargetFeature,
   archiveAfterMergeFeature,
   resetIdFeature,
   cliConversationsFeature,
@@ -431,6 +433,7 @@ export const androidAppName = "whaleshark-android";
 export const serverFeatures: readonly string[] = [
   customAcpFeature,
   acpDetailsFeature,
+  acpUpdateTargetFeature,
   agentDesktopsFeature,
   desktopControlFeature,
   desktopPasteFeature,

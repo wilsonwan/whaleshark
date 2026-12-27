@@ -383,6 +383,8 @@ export class CustomAcp {
           : change.action === "install" && row.key === change.key,
       );
       if ("id" in change && !old) refuse("This agent has been removed.");
+      if (change.action === "install" && change.update !== undefined && change.update !== old?.id)
+        refuse("This agent has been removed.");
       const id = old?.id ?? "acp" + randomUUID().replaceAll("-", "");
       const rows = this.#rows.filter((row) => row.id !== id);
       let next: AgentAdapter | undefined;

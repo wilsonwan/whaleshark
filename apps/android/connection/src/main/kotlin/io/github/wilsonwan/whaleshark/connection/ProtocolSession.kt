@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.connection
 
+import io.github.wilsonwan.whaleshark.protocol.ACP_UPDATE_TARGET
 import io.github.wilsonwan.whaleshark.protocol.AGENT_DESKTOPS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_FIELDS
 import io.github.wilsonwan.whaleshark.protocol.AGENT_UPDATES
@@ -221,6 +222,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         AGENT_UPDATES,
         CUSTOM_ACP,
         "acp-details",
+        ACP_UPDATE_TARGET,
         ARCHIVE_AFTER_MERGE,
         RESET_ID,
         CLI_CONVERSATIONS,

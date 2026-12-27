@@ -161,6 +161,7 @@ private fun Review(
     variables: List<String>,
     update: Boolean,
     back: () -> Unit,
+    pending: Boolean = false,
     confirm: () -> Unit,
 ) {
     val action = if (update) "Update" else "Add"
@@ -185,7 +186,13 @@ private fun Review(
             defaults?.forEach { (key, value) ->
                 Text("$key=${display(value)}", fontFamily = FontFamily.Monospace)
             }
-            Action(action, "acp-confirm", look = Look.FILLED, onClick = confirm)
+            Action(
+                if (pending) "Adding…" else action,
+                "acp-confirm",
+                enabled = !pending,
+                look = Look.FILLED,
+                onClick = confirm,
+            )
         }
     }
 }
@@ -231,8 +238,8 @@ internal fun AddAgent(computers: List<AgentComputer>, close: () -> Unit) {
     key(sessions, connection) {
         val installed =
             computer.listed.orEmpty().filter { it.acp != null }.map { it.id to it.version }
-        val registry = if (changes.busy) null else registry(connection, sessions, installed)
         var own by remember { mutableStateOf(false) }
+        val registry = if (!own && changes.busy) null else registry(connection, sessions, installed)
         var search by remember { mutableStateOf("") }
         var choice by remember { mutableStateOf<AcpEntry?>(null) }
         val entry = choice
@@ -412,7 +419,19 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
     var command by remember { mutableStateOf("") }
     var arguments by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var serverError by remember { mutableStateOf<String?>(null) }
     var reviewing by remember { mutableStateOf(false) }
+    val changes = computer.sessions.acp
+    var submitted by remember { mutableStateOf(false) }
+    if (submitted && !changes.busy) {
+        LaunchedEffect(Unit) {
+            if (changes.failure) {
+                serverError = changes.message
+                submitted = false
+                reviewing = false
+            } else close()
+        }
+    }
     val args = if (arguments.isEmpty()) emptyList() else arguments.lines()
     if (reviewing) {
         Review(
@@ -423,7 +442,8 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             null,
             variables.map { it.name },
             false,
-            { reviewing = false },
+            { if (submitted) close() else reviewing = false },
+            pending = submitted,
         ) {
             val call =
                 addAcp(
@@ -432,15 +452,14 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
                     args,
                     variables.associate { it.name to it.field.text.toString() },
                 )
-            variables.forEach { it.field.erase() }
-            computer.sessions.acp.change(
+            submitted = true
+            changes.change(
                 computer.connection,
                 call,
                 null,
                 "Adding ${name.trim()}…",
                 "Added ${name.trim()}.",
             )
-            close()
         }
         return
     }
@@ -451,6 +470,7 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
             Arrangement.spacedBy(12.dp),
         ) {
             Caption(computer.name)
+            serverError?.let { MessageLine(it) }
             OutlinedTextField(
                 name,
                 { name = it },
@@ -511,6 +531,7 @@ private fun OwnCommand(computer: AgentComputer, back: () -> Unit, close: () -> U
                 enabled = name.isNotBlank() && command.isNotBlank(),
                 look = Look.FILLED,
             ) {
+                serverError = null
                 error =
                     when {
                         !validAcpCommand(name.trim(), command.trim(), args) ->
