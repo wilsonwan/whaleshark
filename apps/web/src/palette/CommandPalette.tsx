@@ -204,6 +204,7 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
   const known = state?.machines.find((m) => m.id === session.machine);
   const summary = known && directorySummary(known);
   const machine = known && (several || summary?.tone !== "connected") ? known : undefined;
+  const time = item.kind === "inside" ? item.place.time : session.lastActivity;
   const place =
     machine && summary?.tone !== "connected" ? machine.name + ", " + summary?.text : machine?.name;
   return (
@@ -228,7 +229,7 @@ function ItemContent({ item, several }: { item: PaletteItem; several: boolean })
       )}
       <AgentMark agent={session.agent} size="size-3.5" />
       <span className="w-12 shrink-0 text-right text-meta text-muted">
-        {sinceText(item.kind === "inside" ? item.place.time : session.lastActivity, Date.now())}
+        {time > 0 && sinceText(time, Date.now())}
       </span>
     </>
   );

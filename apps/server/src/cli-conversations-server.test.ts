@@ -1,7 +1,9 @@
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import { plainText } from "./clean-text.ts";
 import { transcript } from "./cli-conversations.ts";
-import { randomUUID } from "node:crypto";
+import { lines } from "./cli-files.ts";
+import { desktopPng } from "./devices/desktop-png.ts";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -33,6 +35,32 @@ import {
 vi.setConfig({ testTimeout: 60000 });
 useSessionServers();
 
+const blue = desktopPng({ width: 1, height: 1, pixels: Uint8Array.of(0, 0, 255, 255) }).toString(
+  "base64",
+);
+
+test("a cutoff inside Pi setup leaves the first picture and reply without an omission notice", async () => {
+  const path = join(home, "setup.jsonl");
+  const prompt = {
+    type: "message",
+    message: { role: "user", content: [{ type: "image", data: blue }] },
+  };
+  const reply = { type: "message", message: { role: "assistant", content: "Blue" } };
+  const history = [prompt, reply].map((row) => JSON.stringify(row)).join("\n");
+  writeFileSync(
+    path,
+    [
+      JSON.stringify({ type: "session", cwd: folder }),
+      JSON.stringify({ type: "model_change", modelId: "vision" }),
+      history,
+    ].join("\n"),
+  );
+  expect(await lines(path, Buffer.byteLength(history) + 10, "pi")).toMatchObject({
+    cut: false,
+    records: [prompt, reply],
+  });
+});
+
 test("continue a terminal transcript once, keeping its messages and resume id", async () => {
   const dir = join(home, "custom/projects", folder.replace(/[^a-zA-Z0-9]/gu, "-"));
   mkdirSync(dir, { recursive: true });
@@ -50,7 +78,7 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
       uuid,
       parentUuid,
       isSidechain: false,
-      timestamp: new Date().toISOString(),
+      timestamp: new Date(uuid === user ? 1000 : uuid === step ? 2000 : 3000).toISOString(),
       entrypoint: "cli",
       message: { role: type, content },
     });
@@ -121,10 +149,15 @@ test("continue a terminal transcript once, keeping its messages and resume id", 
   expect((await list()).conversations).toEqual([]);
   const { session } = first;
   expect(known(await timeline(client, session))).toMatchObject([
-    { kind: "user", text: "Find the tide" },
-    { kind: "tool", status: "done", tool: { kind: "command", command: "pwd", output: "dock" } },
+    { kind: "user", text: "Find the tide", time: 1000 },
+    {
+      kind: "tool",
+      time: 2000,
+      status: "done",
+      tool: { kind: "command", command: "pwd", output: "dock" },
+    },
     { kind: "tool", status: "done", tool: { name: "Agent", output: "report" } },
-    { kind: "agent", text: "High at noon" },
+    { kind: "agent", text: "High at noon", time: 3000 },
   ]);
   const { project } = await entityData(client, "session", session);
   await client.client.call("projects.setTrust", { project, trust: "trusted" });
@@ -172,8 +205,17 @@ test.each(["Chart a route", ""])(
                 type: "userMessage",
                 id: "u",
                 content: preview
-                  ? [{ type: "text", text: preview }]
-                  : [{ type: "image", url: "data:image/png;base64,AA==" }],
+                  ? [
+                      { type: "text", text: preview },
+                      { type: "image", url: "data:image/png;base64,AA==" },
+                      { type: "text", text: "Middle" },
+                      { type: "image", url: "data:image/png;base64," + blue },
+                      { type: "text", text: "Tomorrow" },
+                    ]
+                  : Array.from({ length: 12 }, (_, i) => ({
+                      type: "localImage",
+                      path: i + ".png",
+                    })),
               },
               {
                 type: "collabAgentToolCall",
@@ -185,7 +227,15 @@ test.each(["Chart a route", ""])(
                 prompt: "Check",
                 agentsStates: { child: { status: "completed", message: "report" } },
               },
-              { type: "agentMessage", id: "a", text: "Sail east" },
+              {
+                type: "subAgentActivity",
+                id: "activity",
+                agentThreadId: "second",
+                kind: "started",
+                agentPath: "/root/chart",
+                startedAtMs: 1699999899123,
+              },
+              { type: "agentMessage", id: "a", text: "Sail east", createdAt: 1699999900 },
             ],
           },
         ],
@@ -218,9 +268,18 @@ test.each(["Chart a route", ""])(
     });
     expect((await entityData(client, "session", session)).project).toBe(project);
     expect(known(await timeline(client, session))).toMatchObject([
-      ...(preview ? [{ kind: "user", text: preview }] : [{ kind: "agent", text: "First reply" }]),
+      ...(!preview ? [{ kind: "agent", text: "First reply" }] : []),
+      {
+        kind: "user",
+        text: preview
+          ? preview + "\nImage\nMiddle\nTomorrow"
+          : Array<string>(12).fill("Image").join("\n"),
+        ...(preview && { attachments: [{ kind: "image" }] }),
+        time: 0,
+      },
       { kind: "tool", status: "done", tool: { name: "spawnAgent", output: "report" } },
-      { kind: "agent", text: "Sail east" },
+      { kind: "subagent", time: 1699999899123 },
+      { kind: "agent", text: "Sail east", time: 1699999900000 },
     ]);
     expect(await turn(client, session, "env")).toBe("done");
     expect((await entityData(client, "session", session)).title).toBe(title);
@@ -259,13 +318,17 @@ test("Pi skips damaged records and keeps the newest messages with a cut line", a
     );
   }
   const older = join(dir, "older.jsonl");
+  const png = picture(4);
+  const image = { type: "image", data: png.toString("base64") };
   writeFileSync(
     older,
     [
       JSON.stringify({ type: "session", id: "older", cwd: folder }),
+      JSON.stringify({ type: "model_change", provider: "example", modelId: "vision" }),
+      JSON.stringify({ type: "thinking_level_change", thinkingLevel: "medium" }),
       JSON.stringify({
         type: "message",
-        message: { role: "user", content: [{ type: "image", data: "AA==" }] },
+        message: { role: "user", content: [image, image] },
       }),
       lines[3],
     ].join("\n"),
@@ -299,7 +362,18 @@ test("Pi skips damaged records and keeps the newest messages with a cut line", a
   const recent = { id: conversations[1]!.id };
   utimesSync(older, new Date(), new Date());
   expect((await refusal(client.client.call("sessions.continueCli", recent))).code).toBe("conflict");
-  await client.client.call("sessions.continueCli", { ...recent, confirmed: true });
+  const imported = await client.client.call("sessions.continueCli", { ...recent, confirmed: true });
+  expect(known(await timeline(client, imported.session))).toMatchObject([
+    {
+      kind: "user",
+      text: "",
+      attachments: [
+        { kind: "image", size: png.length },
+        { kind: "image", size: png.length },
+      ],
+    },
+    { kind: "agent", text: "Reply 0" },
+  ]);
   writeFileSync(log, "broken");
   await refusal(client.client.call("sessions.continueCli", params));
   writeFileSync(log, lines.join("\n"));
@@ -348,12 +422,17 @@ test.each(["opencode", "copilot-usage"])("loads earlier turns through %s", async
   expect(known(await timeline(client, session))).toMatchObject([
     acp
       ? { kind: "compaction", status: "done", tokensBefore: 87 }
-      : { kind: "user", text: "First message" },
-    { kind: "user", text: acp ? title + "x".repeat(40000) + " end" : title },
+      : { kind: "user", text: "First message", time: 0 },
+    {
+      kind: "user",
+      text: acp
+        ? title + "x".repeat(40000) + "\n" + Array<string>(12).fill("Image").join("\n") + "\nend"
+        : title,
+    },
     acp
       ? { kind: "tool", status: "done", tool: { kind: "edit" } }
       : { kind: "compaction", status: "done" },
-    { kind: "agent", text: "Earlier reply 1" },
+    { kind: "agent", text: "Earlier reply 1", time: acp ? 0 : 1 },
   ]);
   expect(await turn(client, session, acp ? "history" : "env")).toBe("done");
   expect(
@@ -362,6 +441,79 @@ test.each(["opencode", "copilot-usage"])("loads earlier turns through %s", async
     ),
   ).toHaveLength(1);
 });
+
+function picture(mib: number) {
+  const width = 1024;
+  const height = Math.ceil((mib * 1024) / 3);
+  return desktopPng({ width, height, pixels: randomBytes(width * height * 4) });
+}
+
+test.each([false, true])(
+  "a Claude picture conversation reports whether the first message was left out: %s",
+  async (cut) => {
+    const earlier = cut ? randomUUID() : null;
+    const dir = join(home, ".claude/projects", folder.replace(/[^a-zA-Z0-9]/gu, "-"));
+    mkdirSync(dir, { recursive: true });
+    const sessionId = randomUUID();
+    const user = randomUUID();
+    const common = {
+      sessionId,
+      cwd: folder,
+      entrypoint: "cli",
+      timestamp: new Date().toISOString(),
+    };
+    const png = picture(2);
+    const image = {
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data: png.toString("base64") },
+    };
+    writeFileSync(
+      join(dir, sessionId + ".jsonl"),
+      [
+        { ...common, type: "file-history-snapshot", snapshot: {} },
+        ...(earlier
+          ? [
+              {
+                ...common,
+                type: "user",
+                uuid: earlier,
+                parentUuid: null,
+                message: { role: "user", content: "First" },
+              },
+            ]
+          : []),
+        {
+          ...common,
+          type: "user",
+          uuid: user,
+          parentUuid: earlier,
+          message: { role: "user", content: [image] },
+        },
+        {
+          ...common,
+          type: "assistant",
+          uuid: randomUUID(),
+          parentUuid: user,
+          message: { role: "assistant", content: "Blue" },
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join("\n"),
+    );
+    await start();
+    const client = await connect();
+    const { conversations } = await client.client.call("sessions.cli", {});
+    const { session } = await client.client.call("sessions.continueCli", {
+      id: conversations[0]!.id,
+      confirmed: true,
+    });
+    expect(known(await timeline(client, session))).toMatchObject([
+      ...(cut ? [{ kind: "notice" }] : []),
+      { kind: "user", attachments: [{ kind: "image", size: png.length }] },
+      { kind: "agent", text: "Blue" },
+    ]);
+  },
+);
 
 test("reads the tail of a large Claude transcript and excludes SDK starts", async () => {
   const cwd = join(folder, "a".repeat(201));
@@ -450,7 +602,11 @@ test.each([true, false])(
           type: "message",
           id: "image",
           parentId: null,
-          message: { role: "user", content: [{ type: "image", data: "AA==" }] },
+          message: {
+            role: "user",
+            timestamp: 1234,
+            content: [{ type: "image", data: blue }],
+          },
         },
         message("old", "image", "Discarded title"),
         message("a", "image", first),
@@ -489,13 +645,27 @@ test.each([true, false])(
       confirmed: true,
     });
     expect((await entityData(client, "session", session)).title).toBe(title);
-    expect(known(await timeline(client, session))).toMatchObject([
-      { kind: "user", text: first },
+    const items = known(await timeline(client, session));
+    expect(items).toMatchObject([
+      {
+        kind: "user",
+        text: "",
+        time: 1234,
+        attachments: [{ kind: "image", mediaType: "image/png" }],
+      },
+      { kind: "user", text: first, time: 0 },
       { kind: "compaction", status: "done", tokensBefore: 90, tokensAfter: 30 },
       { kind: "user", text: "Current" },
       { kind: "tool" },
       { kind: "agent", text: "Done" },
     ]);
+    const prompt = items[0]!;
+    if (prompt.kind !== "user") throw new Error();
+    expect(
+      await client.client.call("images.read", {
+        source: { kind: "sent", session, item: prompt.id, attachment: prompt.attachments![0]!.id },
+      }),
+    ).toMatchObject({ data: blue });
   },
 );
 
@@ -682,15 +852,18 @@ test("the agent store stays visible with an unrelated missing secret", async () 
 
 test("long replies split without losing text and mark an omitted prefix", () => {
   const sink = transcript(plainText);
+  sink.at(1234);
   const text = "🌊".repeat(45000);
   sink.report({
     type: "item-added",
     key: "reply",
     content: { kind: "agent", author: "Test", model: null, streaming: true, text },
   });
+  sink.at(4567);
   sink.report({ type: "text-appended", key: "reply", text: "end" });
   const items = sink.items();
   expect(items.map((item) => item.kind)).toEqual(["agent", "agent"]);
+  expect(items.map((item) => item.time)).toEqual([1234, 1234]);
   expect(items.map((item) => item.kind === "agent" && item.text).join("")).toBe(text + "end");
   sink.report({ type: "text-appended", key: "reply", text: text.repeat(3) + "last" });
   const tail = sink.items();

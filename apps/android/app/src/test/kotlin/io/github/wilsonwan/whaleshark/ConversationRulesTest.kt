@@ -553,12 +553,24 @@ class ConversationRulesTest {
     }
 
     @Test
+    fun undatedMessagesDoNotStartADay() {
+        val rows =
+            conversationRows(
+                listOf(0L, 86400000L, 0L, 86400001L).mapIndexed { i, time ->
+                    TimelineItem("i$i", i.toLong(), 1, time, user, 1)
+                }
+            )
+        val dated = rows.withDays(true, java.time.ZoneOffset.UTC, java.time.LocalDate.ofEpochDay(2))
+        assertEquals(listOf("i0", "day-1970-01-02", "i1", "i2", "i3"), dated.map { it.key })
+    }
+
+    @Test
     fun aDateStandsBetweenTwoDaysAndAboveAnOldBeginning() {
         val zone = java.time.ZoneOffset.UTC
         val day = 86_400_000L
         val rows =
             conversationRows(
-                listOf(0L, 1L, day, day + 1, 3 * day).mapIndexed { i, time ->
+                listOf(1L, 2L, day, day + 1, 3 * day).mapIndexed { i, time ->
                     TimelineItem("i$i", i.toLong(), 1, time, user, 1)
                 }
             )

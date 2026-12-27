@@ -1,4 +1,4 @@
-import { errorCode } from "@whaleshark/protocol";
+import { errorCode, maxMessageAttachments } from "@whaleshark/protocol";
 import { MethodError } from "./method-error.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -339,11 +339,15 @@ export async function acpCli(
   const sink = transcript(options.clean);
   const mapping = new AcpMapping(hooks, { ...sink, replayingHistory: true });
   let loading = false;
-  let user: { id: unknown; text: string } | undefined;
+  let user:
+    | { id: unknown; text: string; parts: unknown[]; images: number; timestamp: unknown }
+    | undefined;
   function flushUser() {
     if (!user) return;
     mapping.endTurn({ outcome: "done" });
-    sink.user(user.text);
+    sink.at(user.timestamp);
+    if (user.text) user.parts.push({ type: "text", text: user.text });
+    sink.user(user.parts);
     mapping.beginTurn();
     user = undefined;
   }
@@ -356,13 +360,20 @@ export async function acpCli(
         !isObject(params.update)
       )
         return;
-      const { sessionUpdate, content, messageId } = params.update;
+      const { sessionUpdate, content, messageId, timestamp } = params.update;
       if (sessionUpdate === "user_message_chunk" && isObject(content)) {
         if (user?.id !== messageId) flushUser();
-        user ??= { id: messageId, text: "" };
-        user.text = sink.append(user.text, blockText(content) ?? "");
+        user ??= { id: messageId, text: "", parts: [], images: 0, timestamp };
+        if (content.type === "image") {
+          if (user.text) user.parts.push({ type: "text", text: user.text });
+          user.text = "";
+          user.parts.push(
+            user.images++ < maxMessageAttachments ? content : { type: "text", text: "Image" },
+          );
+        } else user.text = sink.append(user.text, blockText(content) ?? "");
       } else {
         flushUser();
+        sink.at(timestamp);
         if (sessionUpdate === "compaction_update" || sessionUpdate === "usage_update")
           mapping.conversation(params.update, !!hooks.contextUsage);
         else mapping.update(params);

@@ -198,10 +198,11 @@ internal fun List<ConversationRow>.withDays(
     zone: ZoneId,
     today: LocalDate,
 ): List<ConversationRow> = buildList {
-    var before = if (start) today else this@withDays.firstOrNull()?.item?.day(zone)
+    var before =
+        if (start) today else this@withDays.firstOrNull { it.item.time > 0 }?.item?.day(zone)
     for (row in this@withDays) {
         val day = row.item.day(zone)
-        if (day != before && row.part != RowPart.CHANGES) {
+        if (row.item.time > 0 && day != before && row.part != RowPart.CHANGES) {
             if (none { it.key == day.key() })
                 add(ConversationRow(row.item, key = day.key(), part = RowPart.DAY))
             before = day

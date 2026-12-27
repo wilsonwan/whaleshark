@@ -692,11 +692,14 @@ async function replay(sessionId: string): Promise<void> {
       });
     if (existsSync(listedSession)) {
       await chunk("user_message_chunk", "Earlier ", "user" + turn);
-      await chunk(
-        "user_message_chunk",
-        `message ${turn}` + "x".repeat(40000) + " end",
-        "user" + turn,
-      );
+      await chunk("user_message_chunk", `message ${turn}` + "x".repeat(40000), "user" + turn);
+      for (let i = 0; i < 12; i++)
+        await notify(sessionId, {
+          sessionUpdate: "user_message_chunk",
+          messageId: "user" + turn,
+          content: { type: "image", data: "AA==", mimeType: "image/png" },
+        });
+      await chunk("user_message_chunk", "end", "user" + turn);
       const toolCallId = "edit" + turn;
       await notify(sessionId, {
         sessionUpdate: "tool_call",

@@ -132,6 +132,8 @@ export function codexCli(
               mapping.turnStarting();
               mapping.turnStarted(turn.id);
               for (const item of items) {
+                if (typeof item.startedAtMs === "number") sink.at(item.startedAtMs);
+                else sink.at(item.createdAt ?? item.timestamp, 1000);
                 if (item.type === "userMessage") sink.user(item.content);
                 else
                   mapping.notification("item/completed", { threadId: id, turnId: turn.id, item });
@@ -195,7 +197,8 @@ export function openCodeCli(
           (rows) => {
             const sink = transcript(options.clean);
             for (const message of rows) {
-              if (message.type === "user") sink.user(message.text);
+              sink.at(fields(message.time).created);
+              if (message.type === "user") sink.user(message.text, array(message.files));
               if (message.type === "assistant" || message.type === "compaction")
                 new OpenCodeTurn(sink).rebuild([message]);
             }
