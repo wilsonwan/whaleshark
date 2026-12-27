@@ -44,6 +44,12 @@ function scene() {
       },
       "named",
     );
+  const unlink = (number: number) =>
+    sessions.removeLink(session, "pullRequest", {
+      forge: "github",
+      repository: { host: "github.com", owner: "harbor", name: "garden" },
+      number,
+    });
   let choice: ArchiveAfterMerge = "off";
   const refresh = vi.fn();
   const worker = new MergeArchive({
@@ -64,7 +70,7 @@ function scene() {
     clock.advance(0);
     return sessions.read({ sessions: [session] }).sessions[0]?.data.archivedAt != null;
   };
-  return { ...context, worker, session, link, check, refresh };
+  return { ...context, worker, session, link, unlink, check, refresh };
 }
 
 test("only all merged pulls qualify and the usual archive lists the session", () => {
@@ -174,6 +180,66 @@ test("the project keeps its own sessions", () => {
   expect(check("now")).toBe(false);
 });
 
+test("a manual restore keeps the session visible until another merge", async () => {
+  const { sessions, session, link, check, clock } = scene();
+  link(1);
+  expect(check("now")).toBe(true);
+  await sessions.archive({ session, archived: false });
+  link(1);
+  clock.advance(3 * 60_000);
+  expect(sessions.isArchived(session)).toBe(false);
+  link(2);
+  expect(check()).toBe(true);
+});
+
+test("unlinking an open pull keeps a manually restored session visible", async () => {
+  const { sessions, session, link, unlink, check } = scene();
+  link(1);
+  expect(check("now")).toBe(true);
+  await sessions.archive({ session, archived: false });
+  link(2, "open");
+  unlink(2);
+  expect(check()).toBe(false);
+});
+
+test("a manual restore protects a merge even with another pull open", async () => {
+  const { sessions, session, link, unlink, check } = scene();
+  link(1);
+  link(2, "open");
+  await sessions.archive({ session, archived: true });
+  await sessions.archive({ session, archived: false });
+  unlink(2);
+  expect(check("now")).toBe(false);
+});
+
+test("undoing an unlink after a manual restore keeps the same merge protected", async () => {
+  const { sessions, session, link, unlink, check } = scene();
+  link(1);
+  expect(check("now")).toBe(true);
+  await sessions.archive({ session, archived: false });
+  unlink(1);
+  link(1);
+  expect(check()).toBe(false);
+  link(2);
+  expect(check()).toBe(true);
+});
+
+test("a new merge in a child lets the restored tree archive again", async () => {
+  const { sessions, session, link, check, db } = scene();
+  const child = sessions.start({ project: projectId, agent: "test" }).session.id;
+  db.prepare("UPDATE sessions SET parent_id=? WHERE id=?").run(session, child);
+  link(1);
+  expect(check("now")).toBe(true);
+  await sessions.archive({ session, archived: false });
+  expect(check()).toBe(false);
+  expect(sessions.isArchived(child)).toBe(false);
+  link(2, "open", child);
+  expect(check()).toBe(false);
+  link(2, "merged", child);
+  expect(check()).toBe(true);
+  expect(sessions.isArchived(child)).toBe(true);
+});
+
 test.each([true, false])(
   "writing after restore keeps a session across restarts (explicit restore %s)",
   async (explicit) => {
@@ -229,6 +295,9 @@ test("messages written offline bring back only the automatic archive", async () 
   expect(check("now")).toBe(true);
   worker.unsent({ device: "phone", sessions: [session] });
   expect(sessions.isArchived(session)).toBe(false);
+  worker.unsent({ device: "phone", sessions: [] });
+  expect(check()).toBe(true);
+  worker.unsent({ device: "phone", sessions: [session] });
   await sessions.archive({ session, archived: true });
   worker.unsent({ device: "phone", sessions: [session] });
   expect(sessions.isArchived(session)).toBe(true);

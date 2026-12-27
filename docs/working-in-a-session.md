@@ -805,3 +805,5 @@ snoozes alone.
 In **Settings**, then **Sessions**, you can have the computer archive a session at once, a day or a
 week after all its pull requests have merged and work has stopped. This is off at first and leaves
 alone pinned sessions, sessions of a project and sessions you bring back and write in again.
+If you choose **Unarchive** after a merge, the session stays visible until another pull request
+merges, even if you only read it.

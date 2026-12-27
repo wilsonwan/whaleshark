@@ -19,6 +19,7 @@ import {
   type PullPlace,
   type PullSummaries,
 } from "./link-state.ts";
+import { clearManualRestore } from "./merge-archive.ts";
 import { MethodError } from "./method-error.ts";
 
 export interface NewPullLink {
@@ -335,6 +336,8 @@ export class LinkStore {
           `UPDATE session_pull_requests SET (${names}) = (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) WHERE id = ?`,
         )
         .run(...values, old.id);
+      if (pull.state === "merged" && old.pullRequest.state !== "merged")
+        clearManualRestore(this.#db, session);
       return old.id;
     }
     const row = this.#db
@@ -343,7 +346,9 @@ export class LinkStore {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
       )
       .get(...keyValues(session, key), ...values);
-    return Number(row!.id);
+    const id = Number(row!.id);
+    if (pull.state === "merged") clearManualRestore(this.#db, session, id);
+    return id;
   }
 
   saveIssue(session: string, issue: NewIssueLink, mode: LinkMode) {

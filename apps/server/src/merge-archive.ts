@@ -8,10 +8,20 @@ const minute = 60_000;
 const day = 24 * 60 * minute;
 const delay = { now: 0, day, week: 7 * day };
 
-export function restored(db: DatabaseSync, id: string, now: number) {
+const mergedLink = "json_array(session_id,forge,lower(host),lower(owner),lower(name),number)";
+
+export function restored(db: DatabaseSync, id: string, now: number, manual = false) {
+  const merged = manual
+    ? db
+        .prepare(`WITH RECURSIVE tree(id) AS (
+        SELECT ? UNION SELECT sessions.id FROM sessions JOIN tree ON sessions.parent_id=tree.id
+      ) SELECT json_group_array(${mergedLink}) AS links FROM session_pull_requests
+      WHERE session_id IN (SELECT id FROM tree) AND state='merged' HAVING count(*)>0`)
+        .get(id)?.links
+    : undefined;
   db.prepare(
     "INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value WHERE settings.value<>'-1'",
-  ).run("restored/" + id, String(now));
+  ).run("restored/" + id, merged ?? String(now));
 }
 
 export function wroteAgain(db: DatabaseSync, id: string, wasArchived: boolean) {
@@ -19,10 +29,19 @@ export function wroteAgain(db: DatabaseSync, id: string, wasArchived: boolean) {
   db.prepare("UPDATE settings SET value='-1' WHERE name=?").run("restored/" + id);
 }
 
-export function archiveActivity(db: DatabaseSync, id: string, now: number) {
-  db.prepare(`WITH RECURSIVE tree(id) AS (
+const sessionAndParents = `WITH RECURSIVE tree(id) AS (
     SELECT ? UNION SELECT parent_id FROM sessions JOIN tree ON sessions.id=tree.id WHERE parent_id IS NOT NULL
-  ) INSERT OR REPLACE INTO settings(name,value)
+  )`;
+
+export function clearManualRestore(db: DatabaseSync, id: string, addedLink?: number) {
+  db.prepare(`${sessionAndParents} UPDATE settings SET value='0'
+    WHERE name IN (SELECT 'restored/'||id FROM tree) AND value LIKE '[%'
+    AND NOT EXISTS(SELECT 1 FROM json_each(settings.value) j JOIN session_pull_requests p
+      ON p.id=? AND j.value=${mergedLink})`).run(id, addedLink ?? null);
+}
+
+export function archiveActivity(db: DatabaseSync, id: string, now: number) {
+  db.prepare(`${sessionAndParents} INSERT OR REPLACE INTO settings(name,value)
   SELECT 'merged/'||session_id,? FROM session_pull_requests
   WHERE session_id IN (SELECT id FROM tree)
   GROUP BY session_id HAVING min(state='merged')`).run(id, String(now));
@@ -108,7 +127,7 @@ export class MergeArchive {
         .get(session);
       if (auto)
         void owner
-          .archive({ session: String(auto.id), archived: false })
+          .archive({ session: String(auto.id), archived: false, offlineDraft: true })
           .catch((error: unknown) => {
             if (!(error instanceof MethodError)) fail(error);
           });
