@@ -153,6 +153,7 @@ internal class ProofReview(
         private set
 
     private var lastId = 0
+    private val replyKey = ReviewReply<List<Pair<Int, ProofNote>>>()
 
     val row
         get() = machine.link.directory.snapshot.value.session(session)?.data as? EntityData.Session
@@ -247,12 +248,13 @@ internal class ProofReview(
         machine.scope.launch {
             failure =
                 try {
-                    if (sent.isEmpty()) deliver(takenMessage(proof.title))
+                    if (sent.isEmpty()) deliver(sent, takenMessage(proof.title))
                     else deliver(sent, colors)
                 } finally {
                     sending = false
                 }
             if (failure != null) return@launch
+            replyKey.clear()
             notes = notes - sent.toSet()
             done()
         }
@@ -280,7 +282,7 @@ internal class ProofReview(
         val text = notesMessage(proof.title, sent.map { it.note }, pictures)
         if (text.codePointCount(0, text.length) > ProtocolLimits.MAX_MESSAGE_LENGTH)
             return "The notes are too long for one message. Remove some of them."
-        if (!pictures) return deliver(text)
+        if (!pictures) return deliver(sent, text)
         if (machine.closing()) return CLOSING
         val files = mutableListOf<Attachment>()
         machine.uploads++
@@ -295,7 +297,7 @@ internal class ProofReview(
         } finally {
             machine.uploads--
         }
-        return deliver(text, files)
+        return deliver(sent, text, files)
     }
 
     private suspend fun upload(connection: Connected, name: String, file: ByteArray) =
@@ -314,6 +316,7 @@ internal class ProofReview(
     }
 
     private suspend fun deliver(
+        sent: List<WaitingNote>,
         text: String,
         files: List<Attachment> = emptyList(),
     ): String? =
@@ -323,7 +326,8 @@ internal class ProofReview(
                 when (
                     val reply =
                         machine.actions.write(way.connection) {
-                            send(session, text, way.delivery, files)
+                            val key = replyKey.key(way.connection, sent.map { it.id to it.note })
+                            send(session, text, way.delivery, files, key = key)
                         }
                 ) {
                     null -> "Not connected to ${machine.name}."

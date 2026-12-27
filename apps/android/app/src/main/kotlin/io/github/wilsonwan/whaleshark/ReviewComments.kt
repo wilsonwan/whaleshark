@@ -76,6 +76,7 @@ internal class ReviewComments(
     before: WrittenComment?,
 ) {
     private val kept = machine.comments
+    private val replyKey = ReviewReply<String>()
 
     val waiting
         get() = kept.on(machine.machineId, session)
@@ -207,7 +208,14 @@ internal class ReviewComments(
         machine.scope.launch {
             val result =
                 try {
-                    machine.actions.write(way.connection) { send(session, text, way.delivery) }
+                    machine.actions.write(way.connection) {
+                        send(
+                            session,
+                            text,
+                            way.delivery,
+                            key = replyKey.key(way.connection, text),
+                        )
+                    }
                 } finally {
                     sending = false
                 }
@@ -215,6 +223,7 @@ internal class ReviewComments(
                 null -> failure = "Not connected to ${machine.name}."
                 is SessionResult.Failure -> failure = result.displayMessage()
                 is SessionResult.Success -> {
+                    replyKey.clear()
                     keep(waiting.filter { it !in comments })
                     done()
                 }

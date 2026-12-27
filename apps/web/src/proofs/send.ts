@@ -30,7 +30,8 @@ export async function sendNotes(
         if (!upload.ok) return upload.failure.message;
         pictures.push(upload.value.id);
       }
-    const outcome = await source.send(session, text, delivery, pictures);
+    const marks = JSON.stringify(written.map(({ id, text, element }) => [id, text, element]));
+    const outcome = await review.reply.send(source, session, text, delivery, pictures, marks);
     return outcome.ok ? null : outcome.failure.message;
   } catch {
     return appFailures.connection_lost;

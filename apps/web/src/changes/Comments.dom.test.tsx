@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { writeSavedSetting } from "../saved-settings";
+import { connectedState } from "../test/server";
 import { startWithEdits } from "../test/git";
 import { commentsOf, SessionComments } from "./comments";
 import { resetComments } from "./index";
@@ -91,6 +92,30 @@ test("comments still wait after reopening if the message could not be saved", as
   expect(screen.queryByRole("group", { name: "Words from 1 comment" })).toBeNull();
   await user.click(within(again.panel).getByRole("button", { name: "Add to message" }));
   screen.getByRole("group", { name: "Words from 1 comment" });
+});
+
+test("retrying the same comments reuses the message key", async () => {
+  const { user, source, send, show } = await startWithEdits();
+  vi.spyOn(source, "getConnection").mockReturnValue({
+    source: "server",
+    state: connectedState(1, undefined, ["message-keys"]),
+    live: true,
+    tooOld: false,
+    machine: "Computer",
+  });
+  const { panel, file } = await show();
+  await user.click(within(file).getByRole("button", { name: "Comment on line 2" }));
+  await user.keyboard("Name it{Enter}");
+  const button = within(panel).getByRole("button", { name: "Send 1 comment" });
+  send.mockResolvedValueOnce({
+    ok: false,
+    failure: { code: "connection_lost", message: "The connection was lost." },
+  });
+  await user.click(button);
+  await user.click(button);
+  const key = send.mock.calls[0]![5];
+  expect(key).toBeTruthy();
+  expect(send.mock.calls[1]![5]).toBe(key);
 });
 
 test("a comment that could not be sent stays with the reason, and what is typed or waits is there again after the page was left or the app closed", async () => {

@@ -9,6 +9,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.core.graphics.createBitmap
 import io.github.wilsonwan.whaleshark.protocol.MAX_PROOF_PART_BYTES
+import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.io.File
 import java.nio.file.Files
@@ -78,10 +80,15 @@ class ProofReviewTest : ConversationFixture() {
         }
     }
 
-    private suspend fun TestScope.start(item: JsonObject, images: Boolean = true): FakeMachine {
+    private suspend fun TestScope.start(
+        item: JsonObject,
+        images: Boolean = true,
+        keys: Boolean = false,
+    ): FakeMachine {
         val fake =
             open(1, { item }) {
                 capabilities("steer", *if (images) arrayOf("images") else emptyArray())
+                if (keys) features += MESSAGE_KEYS
                 imageRead()
                 this.images["p1:picture"] = testPng(100, 200)
                 this.images["p1:before"] = testPng(100, 200)
@@ -175,6 +182,28 @@ class ProofReviewTest : ConversationFixture() {
         val sent = fake.sent().single()
         assertEquals("I looked at “Pairing” and take it as it is.", sent.text())
         assertNull(sent["attachments"])
+        assertNull(sent["key"])
+    }
+
+    @Test
+    fun retryingNotesAfterLosingTheReplyDoesNotQueueAnotherCopy() = runTest {
+        val fake = start(picture, keys = true)
+        fake.setQueue("s", emptyList())
+        look()
+        press(0.5f, 0.5f)
+        write("Bigger")
+        val reply = fake.hold("sessions.send")
+        tag("proof-send").performClick()
+        until { sessions.proofs.shown?.row?.state == SessionState.WORKING }
+        fake.drop()
+        until { sessions.proofs.shown?.failure != null }
+        reply.complete(Unit)
+        fake.connect()
+        until { sessions.connection != null }
+        tag("proof-send").performClick()
+        until { count("proof-review") == 0 }
+        assertEquals(2, fake.sent().size)
+        assertEquals(0, fake.waiting("s").size)
     }
 
     @Test
@@ -276,7 +305,7 @@ class ProofReviewTest : ConversationFixture() {
 
     @Test
     fun notesStayAfterLeavingAndWhenSendingFails() = runTest {
-        val fake = start(picture)
+        val fake = start(picture, keys = true)
         look()
         press(0.5f, 0.5f)
         write("Bigger")
@@ -292,7 +321,9 @@ class ProofReviewTest : ConversationFixture() {
         tag("proof-remove").performClick()
         repeat(3) { settle() }
         assertEquals(0, count("proof-note-1"))
-        tag("proof-send").assertTextEquals("Take it")
+        tag("proof-send").assertTextEquals("Take it").performClick()
+        until { count("proof-review") == 0 }
+        assertNotEquals(fake.sent().first().getValue("key"), fake.sent().last().getValue("key"))
     }
 
     @Test

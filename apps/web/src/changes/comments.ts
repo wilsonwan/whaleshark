@@ -1,3 +1,4 @@
+import { ReviewReply } from "../sessions";
 import { hideKeys } from "@whaleshark/protocol";
 import { useCallback, useSyncExternalStore } from "react";
 import { withExcerpts } from "../composer";
@@ -178,6 +179,7 @@ function store(session: string, before: readonly LineComment[], waiting: readonl
 
 /** The comments on a session's changes that wait to be sent, stored with every key masked. */
 export class SessionComments {
+  readonly reply = new ReviewReply();
   #saved = true;
   #baseline: readonly LineComment[];
   #waiting: readonly LineComment[];
