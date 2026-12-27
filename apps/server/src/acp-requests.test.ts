@@ -13,6 +13,7 @@ import { jsonBytes, maxContentBytes } from "./item-size.ts";
 function harness(hooks = acpTest) {
   const events: AdapterEvent[] = [];
   const sink = {
+    folder: "/work/project",
     clean: plainText,
     name: hooks.name,
     log: vi.fn(),
@@ -54,6 +55,114 @@ const form = (properties: object) => ({
   requestedSchema: { type: "object", properties },
 });
 const cancelled = { outcome: { outcome: "cancelled" } };
+
+const rejected = { outcome: { outcome: "selected", optionId: "reject_once" } };
+
+const note = { type: "diff", path: "/work/project/note.md", newText: "Hello" };
+const revision = { ...note, oldText: "Hi" };
+
+test.each([
+  ["edit", [note], { rawInput: { path: "note.md" } }, ["added"]],
+  ["edit", [revision], { rawInput: { path: "./note.md" } }, ["modified"]],
+  [
+    "edit",
+    [revision, { ...note, path: "other.md" }],
+    { locations: [{ path: "note.md" }, { path: "/work/project/other.md" }] },
+    ["modified", "added"],
+  ],
+  [
+    "move",
+    [
+      { ...revision, newText: "" },
+      { ...note, path: "new.md" },
+    ],
+    { rawInput: { path: "new.md" }, locations: [{ path: "./note.md" }] },
+    ["modified", "added"],
+  ],
+  ["delete", [{ ...revision, newText: "" }], { locations: [{ path: "note.md" }] }, ["deleted"]],
+] as const)(
+  "reviews every change for %s in the session folder %#",
+  async (kind, content, fields, changes) => {
+    const { requests, update, approval, events } = harness();
+    update({ kind, content });
+    const reply = requests.permission(0, ask(fields), false, false, false);
+    expect(approval().subject).toMatchObject({
+      kind: "edit",
+      changes: content.map(({ path }, index) => ({
+        path,
+        change: changes[index],
+        hunks: [expect.anything()],
+      })),
+    });
+    requests.answer(events.find((e) => e.type === "request")!.key, {
+      kind: "approval",
+      choice: "0",
+    });
+    expect(await reply).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
+  },
+);
+
+test.each([false, true])(
+  "every edit location needs a change after a partial update (full access: %s)",
+  async (advance) => {
+    const { requests, events, update } = harness();
+    update({ kind: "edit", locations: [{ path: "note.md" }, { path: "other.md" }] });
+    update({ sessionUpdate: "tool_call_update", content: [note] });
+    const reply = requests.permission(0, ask(), false, false, advance);
+    expect(events.some((e) => e.type === "request")).toBe(false);
+    expect(await reply).toEqual(rejected);
+  },
+);
+
+test("a change to the second location invalidates a pending approval", async () => {
+  const { requests, events, update } = harness();
+  const locations = [{ path: "note.md" }, { path: "other.md" }];
+  update({ kind: "edit", locations, content: [note, { ...note, path: "other.md" }] });
+  const reply = requests.permission(0, ask(), false, false, false);
+  const key = events.find((e) => e.type === "request")!.key;
+  update({
+    sessionUpdate: "tool_call_update",
+    locations: [{ path: "note.md" }, { path: "third.md" }],
+  });
+  requests.answer(key, { kind: "approval", choice: "0" });
+  expect(await reply).toEqual(cancelled);
+});
+
+test.each(["Path", "filePath", "file_path"])(
+  "full access refuses a mismatched %s even when the location matches",
+  async (key) => {
+    const { requests, events, update } = harness();
+    update({ kind: "edit", locations: [{ path: "note.md" }], content: [note] });
+    const request = ask({ rawInput: { [key]: "other.md" } });
+    expect(await requests.permission(0, request, false, false, true)).toEqual(rejected);
+    expect(events.some((e) => e.type === "request")).toBe(false);
+  },
+);
+
+test("a parent step must also appear in the proposed change", async () => {
+  const { requests, events } = harness();
+  const fields = { kind: "edit", content: [note], rawInput: { path: "draft/../note.md" } };
+  expect(await requests.permission(0, ask(fields), false, false, true)).toEqual(rejected);
+  expect(events.some((e) => e.type === "request")).toBe(false);
+});
+
+test("a different file is refused once when possible, never permanently", async () => {
+  const fields = { kind: "edit", content: [note], rawInput: { path: "../note.md" } };
+  for (const choices of [options, options.filter((o) => o.kind !== "reject_once")]) {
+    const { requests, events } = harness();
+    expect(await requests.permission(0, ask(fields, choices), false, false, true)).toEqual(
+      choices === options ? rejected : cancelled,
+    );
+    expect(events.some((e) => e.type === "request")).toBe(false);
+  }
+});
+
+test("an unsupported form is declined without cancelling the turn", async () => {
+  const { requests } = harness();
+  expect(await requests.question(1, form({ q: { type: "object" } }))).toEqual({
+    action: "decline",
+  });
+});
 
 describe("approvals", () => {
   test.each([
@@ -178,7 +287,7 @@ describe("approvals", () => {
 });
 
 test.each([undefined, {}, { CommandLine: 42 }, { CommandLine: "" }, { CommandLine: "   " }])(
-  "Antigravity cancels a title without a structured command %#",
+  "Antigravity refuses a title without a structured command %#",
   async (rawInput) => {
     const { requests } = harness(antigravity);
     expect(
@@ -189,7 +298,7 @@ test.each([undefined, {}, { CommandLine: 42 }, { CommandLine: "" }, { CommandLin
         false,
         true,
       ),
-    ).toEqual(cancelled);
+    ).toEqual(rejected);
   },
 );
 
@@ -203,10 +312,10 @@ test("generic approvals reject a title with unrelated structured input", async (
       false,
       true,
     ),
-  ).toEqual(cancelled);
+  ).toEqual(rejected);
 });
 
-test("command details use the hook and preserve the whole command or cancel", async () => {
+test("command details use the hook and preserve the whole command or refuse it", async () => {
   const { requests, update, approval, events } = harness(antigravity);
   update({ kind: "execute", rawInput: { CommandLine: "echo hello" } });
   const reply = requests.permission(0, ask({ title: "" }), false, false, false);
@@ -220,7 +329,7 @@ test("command details use the hook and preserve the whole command or cancel", as
     { rawInput: { command: "x".repeat(65537) } },
     { title: "", rawInput: null },
   ]) {
-    expect(await requests.permission(1, ask(fields), false, false, false)).toEqual(cancelled);
+    expect(await requests.permission(1, ask(fields), false, false, false)).toEqual(rejected);
   }
   expect(events.filter((e) => e.type === "item-added" && e.content.kind === "notice")).toHaveLength(
     2,
@@ -487,7 +596,9 @@ test("a secret or an ordinary tool at open never receives advance permission", a
     [{ kind: "secret", title: "Provide a password" }, false],
     [{ kind: "execute", title: "Trust this folder?" }, true],
   ] as const) {
-    expect(await requests.permission(0, ask(fields), false, opening, true)).toEqual(cancelled);
+    expect(await requests.permission(0, ask(fields), false, opening, true)).toEqual(
+      opening ? cancelled : rejected,
+    );
   }
   expect(events).toEqual([]);
   expect(sink.log).not.toHaveBeenCalled();
@@ -642,11 +753,11 @@ test.each([
   { kind: "execute", title: "Run", _meta: { secret: true } },
   { kind: "execute", title: "Run", _meta: { sensitive: true } },
   { title: "Password" },
-])("full access never pre-approves an empty or secret action %o", async (fields) => {
+])("full access refuses an empty or secret action once %o", async (fields) => {
   const { requests, events } = harness();
   const reply = requests.permission(0, ask(fields), false, false, true);
   requests.end();
-  expect(await reply).toEqual(cancelled);
+  expect(await reply).toEqual(rejected);
   expect(events.some((e) => e.type === "request")).toBe(false);
 });
 

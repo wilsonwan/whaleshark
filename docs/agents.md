@@ -23,6 +23,10 @@ Open the entry to sign in. On a phone, you can also press **Check again**, updat
 program or remove it here. Once it is ready, you can choose it for a new session.
 
 If the program has no recognised permission modes, **Auto** means it decides when to ask.
+When a program asks to edit files and sends the changes, you can review them on your
+computer or phone. If Whaleshark cannot show a question, it declines it when the program
+offers that choice so the turn can continue.
+
 A program that cannot reopen conversations needs a new session after it stops.
 If a program stops offering models, choose **Agent's default** to clear a saved model.
 Stop any running turns before removing a program.

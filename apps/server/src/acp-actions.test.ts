@@ -79,7 +79,7 @@ test.each([
   const { item, reply } = ask(fields);
   expect(item).toBeUndefined();
   expect(sink.log).toHaveBeenCalledOnce();
-  expect(await reply).toMatchObject({ outcome: { outcome: "cancelled" } });
+  expect(await reply).toMatchObject({ outcome: { outcome: "selected", optionId: "no" } });
 });
 
 test.each([{ rawInput: { path: "new" } }, { locations: [{ path: "new" }] }])(
@@ -90,7 +90,7 @@ test.each([{ rawInput: { path: "new" } }, { locations: [{ path: "new" }] }])(
     const { item, reply } = ask(fields);
     expect(item).toBeUndefined();
     expect(events.at(-1)).toMatchObject({ type: "item-added", content: { kind: "notice" } });
-    expect(await reply).toMatchObject({ outcome: { outcome: "cancelled" } });
+    expect(await reply).toMatchObject({ outcome: { outcome: "selected", optionId: "no" } });
   },
 );
 
@@ -209,13 +209,13 @@ test.each([
 });
 
 test.each([command("\u200B".repeat(8193)), edit("\u200B".repeat(8193))])(
-  "an action that no longer fits after marking is cancelled",
+  "an action that no longer fits after marking is refused once",
   async (fields) => {
     const { ask, sink } = running();
     const { item, reply } = ask(fields);
     expect(item).toBeUndefined();
     expect(sink.log).toHaveBeenCalledOnce();
-    expect(await reply).toMatchObject({ outcome: { outcome: "cancelled" } });
+    expect(await reply).toMatchObject({ outcome: { outcome: "selected", optionId: "no" } });
   },
 );
 
