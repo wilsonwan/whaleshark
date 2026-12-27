@@ -99,9 +99,10 @@ Nothing moves by itself.
 3. Enter its key or sign in again. They are not copied. What you chose for agents and folders does not
    move either.
 
-The old one stays on until the one on the hub works for that computer. Then it is switched off, and its row
-says so. Press **Remove…** there when you no longer need it. **Do not move** stops
-a move that is not done yet.
+The old one stays on until the one on the hub works for that computer. Then it switches off, even for
+folders and agents set to **On**. Turning off the hub copy leaves the old one off.
+If you turn the old one back on, your choices apply again.
+Press **Remove…** there when you no longer need it. **Do not move** stops a move that is not done yet.
 
 A server with an address that means the computer itself, such as `localhost`, cannot move: on the hub, that
 address would lead to the hub.

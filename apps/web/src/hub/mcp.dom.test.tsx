@@ -357,6 +357,46 @@ test("an earlier version on the hub says that it is too old and no way to add th
   expect(screen.queryByRole("button", { name: "Add a server" })).toBeNull();
 });
 
+test("a completed move keeps the local copy out of the preview before confirming the hub", async () => {
+  const { user, computers } = await openPage("mcp", "MCP servers", ["Desk"], ([desk]) => {
+    serve(desk!);
+    desk!.answers["directory.subscribe"] = () => ({
+      epoch: "e1",
+      seq: 3,
+      reset: true,
+      entities: [
+        machine("Desk", 1),
+        { kind: "project", id: "p", seq: 2, data: { name: "Shop", path: "/shop" } },
+        {
+          kind: "mcp",
+          id: "machine",
+          seq: 3,
+          data: {
+            servers: [server("own", { ...notes, enabled: false })],
+            switches: [{ server: "own", scope: "agent", id: "fake", on: true }],
+          },
+        },
+      ],
+    });
+  });
+  const desk = computers[0]!;
+  await act(async () => {
+    chooseScope(desk.connection);
+    desk.tell({ hub: idOf(2), mcpHere: emptyHere });
+  });
+  await screen.findByRole("group", { name: "notes" });
+  await unfold(user, "notes");
+  await user.click(row("notes").getByText(/Choose by folder or agent/));
+  await user.click(row("notes").getByText("Which agents get it"));
+  const preview = row("notes").getByText("Which agents get it").closest("details")!;
+  expect(preview.textContent).toContain("Fake agent");
+  expect(screen.queryByRole("button", { name: "Move notes to the hub" })).toBeNull();
+  await act(async () =>
+    desk.tell({ mcpHere: { ...emptyHere, moved: [{ server: "own", to: "n1", done: true }] } }),
+  );
+  expect(preview.textContent).toContain("None");
+});
+
 test("without the hub the page shows what this computer last heard", async () => {
   const { shelf, desk } = await openMcp();
   await act(async () => {

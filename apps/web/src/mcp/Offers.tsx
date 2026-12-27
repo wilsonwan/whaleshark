@@ -15,13 +15,14 @@ const choices = [
   { value: "on", label: "On" },
   { value: "off", label: "Off" },
 ] as const;
-export function eligible(enabled: boolean, project?: boolean, agent?: boolean) {
-  if (project === false || agent === false) return false;
+export function eligible(enabled: boolean, project?: boolean, agent?: boolean, moved = false) {
+  if (moved || project === false || agent === false) return false;
   return enabled || project === true || agent === true;
 }
 
 export function Offers({
   server,
+  moved,
   switches,
   projects,
   agents,
@@ -29,6 +30,7 @@ export function Offers({
   review,
 }: {
   server: McpServer;
+  moved: boolean;
   switches: McpSwitch[];
   projects: readonly Project[];
   agents: readonly Agent[];
@@ -110,6 +112,7 @@ export function Offers({
                                 enabled,
                                 rows.find((r) => r.scope === "project" && r.id === p.id)?.on,
                                 rows.find((r) => r.scope === "agent" && r.id === a.id)?.on,
+                                moved,
                               ),
                           )
                           .map((a) => a.name)

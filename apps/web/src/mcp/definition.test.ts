@@ -126,5 +126,6 @@ test("Off overrides On, On overrides the default for every pair of scopes", () =
             ? enabled
             : project !== false && agent !== false;
         expect(eligible(enabled, project, agent)).toBe(expected);
+        expect(eligible(enabled, project, agent, true)).toBe(false);
       }
 });

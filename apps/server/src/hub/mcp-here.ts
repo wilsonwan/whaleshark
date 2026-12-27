@@ -115,7 +115,10 @@ export class McpHere implements HubServersForAgents {
         ...(this.#isTaken(server) && { taken: true as const }),
       })),
       out: this.#out(),
-      moved: this.#moved(),
+      /** Without those whose copy the hub does not list now, so that they can move again. */
+      moved: this.#moved().filter(
+        ({ to, done }) => !done || this.#known.some(({ id }) => id === to),
+      ),
     };
   }
 
@@ -233,9 +236,6 @@ export class McpHere implements HubServersForAgents {
         "INSERT INTO hub_mcp_known (hub, server, name, status) VALUES (?, ?, ?, ?)",
       );
       for (const { id, name, status } of servers) insert.run(this.#hub!, id, name, status);
-      for (const { server, to, done } of this.#moved())
-        if (done && !servers.some(({ id }) => id === to))
-          db.prepare("DELETE FROM hub_mcp_moved WHERE server = ?").run(server);
     });
     this.#follower();
     this.#options.changed();

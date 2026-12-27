@@ -91,15 +91,16 @@ export function useHubPlace(machine: string, name: string): HubPlace | undefined
   };
 }
 
-/** The servers that ran on this computer for the others, while it was the hub. */
-export function useServersBefore(machine: string) {
+export function useMcpHistory(machine: string) {
   const now = useHubNow();
   const { machines } = useMachines();
   const id = machines.find((row) => row.id === machine)?.serverId;
   if (!now || id === undefined) return undefined;
-  const servers = now.picture.states.get(id)?.mcpBefore ?? [];
+  const own = now.picture.states.get(id);
+  const servers = own?.mcpBefore ?? [];
   return {
-    servers,
+    before: servers,
+    moved: own?.mcpHere?.moved ?? [],
     dismiss: async () => {
       for (const server of servers) {
         const answer = await now.hub.changeMcp(id, "hub.mcpKeep", { server });
