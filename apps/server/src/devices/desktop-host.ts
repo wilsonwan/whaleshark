@@ -147,7 +147,7 @@ export async function launchDesktop(dataDir: string, ended: () => void): Promise
     run(x, [
       display,
       "-geometry",
-      "1280x800",
+      "1920x1080",
       "-depth",
       "24",
       "-nolisten",

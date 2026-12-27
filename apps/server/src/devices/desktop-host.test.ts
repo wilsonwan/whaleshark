@@ -140,7 +140,7 @@ test.skipIf(process.platform !== "linux" || !!missing)(
     const host = await launchDesktop(folder(), () => {});
     onTestFinished(() => host.close());
     const { socket, initial } = await openRfb(host.socket);
-    expect(initial).toMatchObject({ width: 1280, height: 800 });
+    expect(initial).toMatchObject({ width: 1920, height: 1080 });
     request(socket, initial, false);
     let received = false;
     await readRfb(

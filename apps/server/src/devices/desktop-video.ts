@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import type { DevicePicture } from "@whaleshark/protocol";
-import type { Photo } from "./platform.ts";
+import type { ScreenSize } from "./scrcpy-stream.ts";
 
 const pictureMs = 5_000;
 const startCode = Buffer.from([0, 0, 0, 1]);
@@ -17,24 +17,43 @@ export type DesktopVideoQuality = keyof typeof settings;
 
 export const videoPictureMs = (quality: DesktopVideoQuality) => 1000 / settings[quality].pictures;
 
-/** H.264 has colours for two pixels at a time, so both sides are even. */
-export const evenSize = (pixels: number) => pixels + (pixels % 2);
+const longSide = 1920;
+const shortSide = 1080;
+const even = (pixels: number) => pixels + (pixels % 2);
+
+/**
+ * The size of the video of a desktop: at most 1080p, upright or not. H.264 has colours for two
+ * pixels at a time, so both sides are even.
+ */
+export function videoSize({ width, height }: ScreenSize): ScreenSize {
+  const scale = Math.min(
+    1,
+    longSide / Math.max(width, height),
+    shortSide / Math.min(width, height),
+  );
+  return {
+    width: even(Math.max(1, Math.round(width * scale))),
+    height: even(Math.max(1, Math.round(height * scale))),
+  };
+}
 
 export function encoderArguments(
   encoder: VideoEncoder,
   quality: DesktopVideoQuality,
-  { width, height }: Pick<Photo, "width" | "height">,
+  { width, height }: ScreenSize,
 ): string[] {
   const { pictures, sharpness, bitsPerSecond } = settings[quality];
   const own =
     encoder === "libx264"
       ? `-preset veryfast -tune zerolatency -crf ${sharpness}`
       : `-b:v ${bitsPerSecond * 0.75}`;
-  const even = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+  const video = videoSize({ width, height });
+  const isSmaller = video.width < width || video.height < height;
+  const fit = `${isSmaller ? "scale" : "pad"}=${video.width}:${video.height}`;
   return [
     "-hide_banner -loglevel quiet -probesize 32",
     `-f rawvideo -pixel_format rgb0 -video_size ${width}x${height} -framerate ${pictures}`,
-    `-i pipe:0 -vf ${even},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p`,
+    `-i pipe:0 -vf ${fit},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p`,
     "-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv",
     `-threads 4 -c:v ${encoder} ${own} -maxrate ${bitsPerSecond} -bufsize ${bitsPerSecond / 2}`,
     // A new full picture comes only from a new encoder, when somebody needs one.
@@ -135,7 +154,7 @@ export interface DesktopVideoOptions {
   program: string;
   encoder: VideoEncoder;
   quality: DesktopVideoQuality;
-  size: Pick<Photo, "width" | "height">;
+  size: ScreenSize;
   picture: (picture: Pick<DevicePicture, "isFull" | "bytes">) => void;
   /** `hadPictures`: this encoder works on this computer. */
   failed: (hadPictures: boolean) => void;

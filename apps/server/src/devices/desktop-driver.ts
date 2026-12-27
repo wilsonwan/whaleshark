@@ -27,6 +27,9 @@ const reply = z.object({
     .optional(),
 });
 
+/** Text of the usual size on a desktop of 1080p can still be read. */
+export const desktopPictureLength = 1440;
+
 export class DesktopDriver {
   readonly #rfb: string;
   #scale?: { width: number; height: number; x: number; y: number };
@@ -87,7 +90,7 @@ export class DesktopDriver {
 
   async picture(signal: AbortSignal) {
     const photo = await desktopPhoto(this.#rfb, signal);
-    const picture = agentPicture(photo);
+    const picture = agentPicture(photo, desktopPictureLength);
     const { width, height } = picture;
     this.#scale = {
       width,
