@@ -606,7 +606,10 @@ internal fun ShellScreen(shell: Shell) {
                     val drafting = all.find {
                         val form = it.sessions?.newSession
                         it.entry.id == composingOn &&
-                            (composing || form?.draft?.empty == false || form?.made != null)
+                            (composing ||
+                                form?.draft?.empty == false ||
+                                form?.waiting?.files?.isNotEmpty() == true ||
+                                form?.made != null)
                     }
                     val written = all.find {
                         composingOn == null && it.entry.id == it.sessions?.drafts?.newestStart()
@@ -628,6 +631,7 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     }
                     fun compose(machine: Machine) {
+                        archived?.sessions?.archives?.close()
                         pending = null
                         composingOn = machine.entry.id
                         pages = emptyList()
@@ -646,6 +650,7 @@ internal fun ShellScreen(shell: Shell) {
                         TakeShared(
                             (activity.application as WhalesharkApp).sharing,
                             starting,
+                            all,
                             ::compose,
                         )
                     val sources = all.map { key(it.entry.id) { it.source() } }
@@ -2063,7 +2068,8 @@ private fun StartWhereMade(machines: List<Machine>, starting: Machine?, move: (M
             val before = current?.takeIf { it.entry.id != machine.entry.id }
             for (other in machines) if (other !== machine) other.sessions?.newSession?.leaveMade()
             before?.sessions?.newSession?.let {
-                if (!it.draft.empty) form.exchangeText(it, before.name)
+                if (!it.draft.empty || it.waiting.files.isNotEmpty())
+                    form.exchangeText(it, before.name)
             }
             move(machine)
         }

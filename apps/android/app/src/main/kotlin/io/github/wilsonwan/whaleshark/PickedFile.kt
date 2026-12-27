@@ -42,6 +42,9 @@ internal class PickedFile(
     private val verify: () -> Boolean = { true },
     /** From another app's share, which can be read again after it was given up. */
     val shared: Boolean = false,
+    val restoredFor: String? = null,
+    val waitOn: (String) -> Unit = {},
+    val finishShare: (discard: Boolean) -> Unit = {},
     val pasted: String? = null,
     private val source: () -> InputStream,
 ) {
