@@ -346,8 +346,19 @@ export class MissionStore {
       .run(mission, session, ...standKinds);
   }
 
-  toldNews(mission: string, upTo: number, now: number): void {
-    this.#db.prepare("DELETE FROM mission_news WHERE mission=? AND id<=?").run(mission, upTo);
-    this.#db.prepare("UPDATE missions SET told_at=? WHERE id=?").run(now, mission);
+  deliverNews(session: string, last: number, at: number): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)")
+      .run("mission-news:" + session, JSON.stringify({ last, at }));
+  }
+
+  finishNews(session: string, mission: string, done: boolean): void {
+    const row = this.#db
+      .prepare("DELETE FROM settings WHERE name=? RETURNING value")
+      .get("mission-news:" + session);
+    if (!done || !row) return;
+    const { last, at } = JSON.parse(String(row.value)) as { last: number; at: number };
+    this.#db.prepare("DELETE FROM mission_news WHERE mission=? AND id<=?").run(mission, last);
+    this.#db.prepare("UPDATE missions SET told_at=? WHERE id=?").run(at, mission);
   }
 }

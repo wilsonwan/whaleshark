@@ -407,6 +407,7 @@ export interface SessionsOptions {
   beforePullChange?: (session: string) => (() => void) | undefined;
   brief?: (id: string, isNew: boolean) => string | undefined;
   forgetBrief?: (id: string) => void;
+  finishNews?: (id: string, done: boolean) => void;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -5955,6 +5956,7 @@ export class Sessions implements ToolSessions {
       if (outcome.kind === "stopped") this.#cutOff.clearInstead(next.id);
       if (state === "stopped") live.timeline.stopSubagents(now);
       ended = live.timeline.settle(now, turnEnd);
+      this.#options.finishNews?.(next.id, outcome.kind === "done");
       if (next.state === "needs-you") this.#cutOff.saveRecovery(next.id, { resting: state });
       else this.#cutOff.clearRecovery(next.id);
       if (turn.compact) this.#cutOff.endCompaction(next.id);
@@ -6307,6 +6309,7 @@ export class Sessions implements ToolSessions {
           if (lost) recoveryPrefix = { text: cutOff.text, attachments: ids(cutOff.attachments) };
         }
       }
+      if (!told || left.turn !== "goes-on") this.#options.finishNews?.(next.id, false);
       if (replacing) this.#cutOff.consumeInstead(next.id);
       this.#cutOff.turnBegins(next.id, {
         goesOn,

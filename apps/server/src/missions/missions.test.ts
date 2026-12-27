@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { missionLimits, type ParsedParams, type Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
+import { goOnAfterMs } from "../cut-off.ts";
 import { readServerId } from "../machine.ts";
 import { migrations } from "../migrations.ts";
 import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
@@ -1077,28 +1078,42 @@ test("a project can resume after an archived session of a part is deleted", asyn
   expect(await launchPart(h, chief, part!)).not.toBe(session);
 });
 
-test("after a restart the coordinator hears what it missed", async () => {
-  const db = memoryDatabase();
-  onTestFinished(() => db.close());
-  const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
-  add.run(project, "API", "/srv/api", "trusted");
-  const before = setup({ db });
-  const { id, chief } = await begin(before);
-  const [one] = await addParts(before, chief, "One");
-  const session = await launchPart(before, chief, one!);
-  before.report(chief, { type: "reference", reference: "chief" });
-  await before.end(chief);
-  before.say(session, "Half of it is there.");
-  before.clock.advance(1000);
-  db.prepare("UPDATE sessions SET state='done' WHERE id=?").run(session);
+test.each(["automatic", "manual"])(
+  "the coordinator hears a report once after %s recovery",
+  async (recovery) => {
+    const db = memoryDatabase();
+    onTestFinished(() => db.close());
+    const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
+    add.run(project, "API", "/srv/api", "trusted");
+    const before = setup({ db });
+    const { id, chief } = await begin(before);
+    const [one] = await addParts(before, chief, "One");
+    const session = await launchPart(before, chief, one!);
+    before.report(chief, { type: "reference", reference: "chief" });
+    await before.end(chief);
+    before.say(session, "Half of it is there.");
+    before.clock.advance(1000);
+    db.prepare("UPDATE sessions SET state='done' WHERE id=?").run(session);
 
-  const after = setup({ db });
-  await after.wake();
-  expect(after.agentOf(chief).options.reference).toBe("chief");
-  expect(after.agentOf(chief).turns).toEqual([expect.stringContaining("Half of it is there.")]);
-  expect(after.data(session).mission).toEqual({ id, part: one });
-  expect(new SessionStore(db).session(chief)?.state).toBe("working");
-});
+    const after = setup({ db });
+    await after.wake();
+    expect(after.agentOf(chief).options.reference).toBe("chief");
+    expect(after.agentOf(chief).turns).toEqual([expect.stringContaining("Half of it is there.")]);
+    expect(after.data(session).mission).toEqual({ id, part: one });
+    expect(new SessionStore(db).session(chief)?.state).toBe("working");
+
+    const reports = after.chat(chief).filter((item) => item.news);
+    const resumed = setup({ db });
+    if (recovery === "manual")
+      await resumed.ask("sessions.send", { session: chief, text: "Check the remaining work" });
+    else await resumed.wake(goOnAfterMs);
+    expect(resumed.data(chief).state).toBe("working");
+    await resumed.end(chief);
+    await resumed.wake(goOnAfterMs);
+    expect(resumed.agentOf(chief).turns).toHaveLength(1);
+    expect(resumed.chat(chief).filter((item) => item.news)).toEqual(reports);
+  },
+);
 
 test("a pull request, and what waits, stands in the short state of the project", async () => {
   const h = setup();
