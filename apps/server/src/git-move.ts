@@ -617,7 +617,7 @@ export class SessionMoves {
                 (await repositoryId(turn.source)) !== saved.repositoryId
               )
                 throw unsafe();
-              await cleanScratch(saved.source.gitDir, saved);
+              await this.#discard(row.id, saved.source.gitDir, saved);
               if (row.phase === "applied") {
                 await verifySaved(budget, saved);
                 await verify(budget, saved);
@@ -851,7 +851,7 @@ export class SessionMoves {
         } finally {
           if (!record && !scratch.inventory) await inventory(scratch, () => {}).catch(() => {});
           if (!record || record.phase !== "done")
-            await cleanScratch(source.gitDir, record?.saved ?? scratch).catch(() => {});
+            await this.#discard(id, source.gitDir, record?.saved ?? scratch);
         }
       });
     } catch (error) {
@@ -861,6 +861,16 @@ export class SessionMoves {
     } finally {
       if (!record || record.phase === "done" || record.phase === "failed") release?.();
       this.#log(id, session, outcome, start, record);
+    }
+  }
+
+  async #discard(id: string, gitDir: string, scratch: Scratch) {
+    try {
+      await cleanScratch(gitDir, scratch);
+    } catch {
+      this.#options.log(
+        `Worktree move ${id} left a temporary folder that it could not account for`,
+      );
     }
   }
 
@@ -907,7 +917,7 @@ export class SessionMoves {
           !saved.branchStamp && branch === "reftable/" + plan.commit && ref.code === 0;
         if ((!unrecorded && ref.code !== 1) || (await statAt(plan.folder))) throw unsafe();
       }
-      await cleanScratch(source.gitDir, saved);
+      await this.#discard(record.id, source.gitDir, saved);
       if (await statAt(plan.folder)) await undoFiles(cleanup, saved);
       if (branch && saved.branchStamp)
         await turn.undo(plan, cleanup.git, async (admin) => {
@@ -923,7 +933,7 @@ export class SessionMoves {
           )
             throw unsafe();
         });
-    } else await cleanScratch(source.gitDir, saved);
+    } else await this.#discard(record.id, source.gitDir, saved);
     this.#phase(record, "failed");
     await this.#cleanup(record);
   }
@@ -1078,7 +1088,11 @@ export class SessionMoves {
       if (record.displacement || sqliteResultCode(error) !== undefined) throw error;
       for (const i of ordered.slice(record.cleared)) left.add(i);
     } finally {
-      await cleanScratch(source.gitDir, saved);
+      if (scratch && !scratch.inventory) {
+        await inventory(scratch, () => {}).catch(() => {});
+        saved.inventory = scratch.inventory;
+      }
+      await this.#discard(id, source.gitDir, saved);
     }
     record.leftovers = [...left];
     const finalCheck = this.#cleanupBudget();
