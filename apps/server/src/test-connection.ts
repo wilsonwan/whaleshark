@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
 import { ServerConnection, type Clock } from "./connection.ts";
@@ -18,10 +19,25 @@ import { Machine } from "./machine.ts";
 import type { ToolCallsOptions } from "./tools/calls.ts";
 import { firstTools } from "./tools/first-tools.ts";
 
-/** A database in memory, brought to the real migrations' version. */
-export function memoryDatabase(): DatabaseSync {
+let migrated: Uint8Array | undefined;
+
+function migratedImage(): Uint8Array {
   const db = new DatabaseSync(":memory:", { enableForeignKeyConstraints: true });
   for (const migration of migrations) migration.run(db);
+  const image = db.serialize();
+  db.close();
+  return image;
+}
+
+/**
+ * A database in memory, brought to the real migrations' version. The migrations run once in each
+ * test file, and each database is a copy with a server id of its own.
+ */
+export function memoryDatabase(): DatabaseSync {
+  migrated ??= migratedImage();
+  const db = new DatabaseSync(":memory:", { enableForeignKeyConstraints: true });
+  db.deserialize(migrated);
+  db.prepare("UPDATE server SET id = ?").run(randomUUID());
   return db;
 }
 
@@ -52,6 +68,7 @@ export interface HandlerSetupOptions {
   devices?: HandlerOptions["devices"];
   movePacking?: HandlerOptions["movePacking"];
   linkedWork?: HandlerOptions["linkedWork"];
+  runGit?: HandlerOptions["runGit"];
 }
 
 /**
@@ -108,6 +125,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       devices: options.devices,
       ...(options.movePacking && { movePacking: options.movePacking }),
       ...(options.linkedWork && { linkedWork: options.linkedWork }),
+      ...(options.runGit && { runGit: options.runGit }),
       memory: roomy().memory,
       idleCloseMs,
       checkCacheMs,
