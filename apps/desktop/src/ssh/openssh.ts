@@ -25,12 +25,17 @@ export function opensshVersionOk(output: string, platform: Platform = linux): bo
   return major > 8 || (major === 8 && minor >= 4);
 }
 
-export async function checkOpenSsh(env: NodeJS.ProcessEnv, spawn?: Spawn): Promise<OpenSshCheck> {
+export async function checkOpenSsh(
+  env: NodeJS.ProcessEnv,
+  spawn?: Spawn,
+  signal?: AbortSignal,
+): Promise<OpenSshCheck> {
   const run = await runLimited("ssh", ["-V"], {
     timeoutMs: opensshTimeoutMs,
     maxBytes: opensshMaxBytes,
     env,
     spawn,
+    signal,
   });
   if (run.kind === "failed" && run.timedOut) return timedOut;
   if (run.kind === "missing") return { ok: false, message: opensshMissingMessage };
@@ -81,7 +86,7 @@ export class OpenSshGate {
   #run(): Promise<OpenSshCheck> {
     this.#running = true;
     const run = this.#platform.sshMultiplexing
-      ? checkOpenSsh(this.#env, this.#spawn)
+      ? checkOpenSsh(this.#env, this.#spawn, this.#signal)
       : checkWindows(this.#platform, this.#env, this.#spawn, this.#signal);
     void run.finally(() => (this.#running = false));
     return run;

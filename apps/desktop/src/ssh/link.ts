@@ -86,7 +86,9 @@ export function sshLinks(options: SshLinkOptions): SshLinks {
     const made = ensurePrivateFolder(folder, uid);
     return made.ok ? controlPathFor(folder, id) : made;
   };
-  const launcher = platform.sshMultiplexing ? endsWithApp(env, spawn) : Promise.resolve([]);
+  const launcher = platform.sshMultiplexing
+    ? endsWithApp(env, spawn, queries.signal)
+    : Promise.resolve([]);
   const tailnet = {
     platform,
     signal: queries.signal,

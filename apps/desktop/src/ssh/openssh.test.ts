@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import * as check from "./check";
@@ -126,5 +126,21 @@ describe("the OpenSSH check", () => {
     }
     const pid = standInCalls(bin)[0]!.pid;
     await until(() => !isAlive(pid), "the ssh to be ended");
+  });
+
+  test("closing the links ends the checks of ssh and setpriv that still run", async () => {
+    setStandIn(bin, { queriesHang: true });
+    const note = join(root, "setpriv.pid");
+    writeFileSync(
+      join(bin, "setpriv"),
+      `#!/bin/sh\necho $$ > '${note}.part'\nmv '${note}.part' '${note}'\nexec sleep 60\n`,
+      { mode: 0o755 },
+    );
+    const links = sshLinks({ app: { name: "t", version: "0" }, env, log: () => {} });
+    await until(() => standInCalls(bin).length === 1 && existsSync(note), "both checks to run");
+    const pids = [standInCalls(bin)[0]!.pid, Number(readFileSync(note, "utf8"))];
+    expect(pids.filter(isAlive)).toEqual(pids);
+    links.close();
+    await until(() => !pids.some(isAlive), "both checks to be ended", 2_000);
   });
 });
