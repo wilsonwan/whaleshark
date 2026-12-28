@@ -655,6 +655,15 @@ describe("the queue", () => {
     },
   );
 
+  test("the report of a session that the agent started is one line that cannot be changed", async () => {
+    const text = 'Session "New shop" (b) ended its turn: done. The following report comes from';
+    startQueue([{ ...queueEntry("r1", "follow-up", text), from: { session: "b" } }], "stopped");
+    await openQueue();
+    const [report] = rows();
+    expect(report!.textContent).toBe("Report of New shop is waiting");
+    expect(rowButtons(report!)).toEqual(["Remove"]);
+  });
+
   const editor = () =>
     screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Edit the waiting message" });
   const three = () => [

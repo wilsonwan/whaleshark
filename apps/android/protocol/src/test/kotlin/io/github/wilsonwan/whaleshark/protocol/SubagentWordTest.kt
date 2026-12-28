@@ -17,6 +17,10 @@ class SubagentWordTest {
             SubagentWord("Hours", question = true),
             word("Subagent \"Hours\" (child) is waiting for an answer to question q1. Use"),
         )
+        assertEquals(
+            SubagentWord("Hours", question = false),
+            word("Session \"Hours\" (child) ended its turn: failed: no. The following"),
+        )
     }
 
     @Test

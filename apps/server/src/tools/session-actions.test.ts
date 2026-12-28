@@ -497,7 +497,7 @@ test("only ordinary questions from a direct child can be answered or dismissed, 
   ).toThrow(expect.objectContaining({ code: "request_closed" }));
   h.sessions.answer({ session, request: marked!, answer: { kind: "question", answers } });
   expect(await answer(marked!, null)).toEqual(refusal("request_closed"));
-  expect(h.agent.last().answers.map(({ key }) => key)).toEqual(["ordinary", "marked"]);
+  expect(agentOf(h, session).answers.map(({ key }) => key)).toEqual(["ordinary", "marked"]);
   expect(items(h, session)[1]).toMatchObject({
     outcome: "answered",
     answeredBy: { session: h.caller },
@@ -703,9 +703,13 @@ test.each(["sender", "ceiling", "deferred steer", "switching"])(
   },
 );
 
+const agentOf = (h: Scene, session: string) =>
+  h.agent.opened.findLast(({ options }) => options.sessionId === session)!;
+
 async function chain(h: Scene, length: number) {
   const a = h.caller;
-  const b = (await h.launch()).session.id;
+  const b = another(h);
+  await h.result("session_send", { session: b, text: "1" });
   await tick();
   h.agent.report(done);
   for (let i = 2; i <= length; i++) {
@@ -1190,9 +1194,11 @@ test("ten long attachment names fit alongside the start result and send receipt 
     sent.attachments.map((file) => file.id),
   );
   await tick();
-  h.agent.report(done);
+  agentOf(h, session).options.report(done);
   await tick();
-  expect(h.agent.last().turnAttachments.map((files) => files.map((file) => file.path))).toEqual(
+  expect(
+    agentOf(h, session).turnAttachments.map((files) => files.map((file) => file.path)),
+  ).toEqual(
     [started, sent].map((result) =>
       result.attachments.map(({ id }) => join(h.dataDir, "attachments", id, "notes")),
     ),
@@ -1342,9 +1348,9 @@ test("a given value in a session id leaves question, steer and follow-up attribu
     text,
     delivery: "steer",
   });
-  h.agent.report({ type: "message-taken", key: entry });
+  agentOf(h, session).options.report({ type: "message-taken", key: entry });
   await h.result("session_send", { session, text });
-  h.agent.report(done);
+  agentOf(h, session).options.report(done);
   await tick();
   const timeline = items(h, session);
   expect(timeline.find((item) => item.id === request)).toMatchObject({

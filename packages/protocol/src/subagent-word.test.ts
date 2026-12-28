@@ -11,6 +11,8 @@ test("tells the report and the question of a subagent by their first line", () =
   });
   const question = 'Subagent "Hours" (child) is waiting for an answer to question q1. Use';
   expect(subagentWord({ from, text: question })).toEqual({ kind: "question", title: "Hours" });
+  const session = 'Session "Hours" (child) ended its turn: failed: no. The following';
+  expect(subagentWord({ from, text: session })).toEqual({ kind: "report", title: "Hours" });
 });
 
 test("leaves every other message as it is", () => {

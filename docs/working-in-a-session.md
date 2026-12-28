@@ -304,7 +304,8 @@ or remove it.
   **Undo** or the offer ends.
 - To change the order, drag the handle of a row on the desktop, or hold a row on the phone and move it.
 
-You cannot change or send a report or a question of a subagent that waits there, only move or remove it.
+You cannot change or send a report or a question of a subagent, or of a session that the agent started,
+that waits there. You can only move or remove it.
 
 ## See where a session stands
 
@@ -320,6 +321,23 @@ conversation keeps a separate entry for each turn.
 
 If a Codex subagent keeps working after the reply, it appears in the background list. A server
 update waits for it to finish unless you choose **Update now**.
+
+## When an agent starts a session for you
+
+You can ask an agent to start a session, for example in another project. That session is yours: it stands
+in your list, and you can read it, write in it, move it and archive it like any other.
+
+When the work ends, its result comes back to the session that started it, and the agent there goes on
+with it. If that agent is busy, the result waits above the message box. The message names the session,
+and pressing the name opens it. The agent also hears when the work failed or was stopped, and may answer
+an ordinary question. You can answer it too, and the first answer counts. Permissions, secrets and
+questions meant only for you always wait for you.
+
+What you write in the started session stays between you and that session. Only the work that the other
+agent asked for is reported back.
+
+If the starting session has more permissions than the one it started, or is archived, it shows a notice
+and its agent does not go on by itself.
 
 ## Follow the subagents on the phone
 

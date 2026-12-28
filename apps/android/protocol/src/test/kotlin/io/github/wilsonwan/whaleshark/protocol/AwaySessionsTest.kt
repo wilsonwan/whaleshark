@@ -17,6 +17,9 @@ class AwaySessionsTest {
     fun aStarterOnAnotherComputerIsRead() {
         assertEquals(AwaySession(LAMP, "s"), AwaySession.ofStarter("away-from:$LAMP:s"))
         assertEquals(AwaySession(LAMP, "a:b"), AwaySession.ofStarter("away-from:$LAMP:a:b"))
+        assertEquals(AwaySession(LAMP, "s"), AwaySession.ofSender("away-from:$LAMP:s"))
+        assertEquals(AwaySession(LAMP, "s"), AwaySession.ofSender("away-for:$LAMP:s"))
+        assertNull(AwaySession.ofSender("s"))
         val longest = "s".repeat(128)
         assertEquals(AwaySession(LAMP, longest), AwaySession.ofStarter("away-from:$LAMP:$longest"))
     }

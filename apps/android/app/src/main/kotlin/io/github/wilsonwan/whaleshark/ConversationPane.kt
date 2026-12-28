@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.protocol.TimelineItem
@@ -481,14 +482,14 @@ private fun ConversationBody(
         if (loading) LoadingConversation(summary.kind)
         val titles =
             remember(directory, id) {
-                (directory.subagents(id) +
-                        listOfNotNull(
-                            row?.session
-                                ?.parent
-                                ?.let(directory::session)
-                                ?.let(directory::sessionRow)
-                        ))
-                    .associate { it.id to it.title }
+                val starters = listOfNotNull(row?.session?.parent, row?.session?.startedBy)
+                val others =
+                    directory.entities.values.filter {
+                        it.id in starters || (it.data as? EntityData.Session)?.startedBy == id
+                    }
+                (directory.subagents(id) + others.mapNotNull(directory::sessionRow)).associate {
+                    it.id to it.title
+                }
             }
         val copied = sessions?.goingBack(id)?.copied
         LaunchedEffect(copied) {
@@ -510,6 +511,7 @@ private fun ConversationBody(
                     SubagentLinks(
                         sessions?.agents?.cached.orEmpty().mapTo(HashSet()) { it.id },
                         titles::get,
+                        openSession,
                     ) {
                         val keys = it.mapTo(HashSet()) { item -> item.id }
                         subagentsView = SubagentsView(keys, keys.singleOrNull(), keys.size == 1)

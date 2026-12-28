@@ -258,6 +258,7 @@ test("a whole project: split, start, report, decide, wake, and the goal is reach
     `The session ${first} of the part “Basket” ended its turn.\n--- report of an agent ---\nThe basket works.\n--- end of report of an agent ---`,
   );
   expect(turns[1]).toContain("Paying works.");
+  expect(h.chat(chief).some((item) => "from" in item && item.from)).toBe(false);
   expect(turns[1]).not.toContain("How it works:");
   expect(h.chat(chief).at(-1)).toMatchObject({ news: { reported: 2, merged: 0, decided: 0 } });
 
