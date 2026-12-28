@@ -749,7 +749,7 @@ A session is a conversation with one agent, in one project's folder. The server 
 
 A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn.
 
-- A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A top-level session started by an agent belongs to the user. A subagent has a `parent` equal to its `startedBy`. Treat an absent or null `parent` as top-level. A subagent inherits its parent’s working folder unless it owns a worktree. Its permission mode cannot exceed its parent’s current mode. Its turn result goes to the parent. It never continues automatically after a usage limit.
+- A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A top-level session started by an agent belongs to the user, and the turns that the agent starts there report to it (see [Sessions that an agent starts](#sessions-that-an-agent-starts)). A subagent has a `parent` equal to its `startedBy`. Treat an absent or null `parent` as top-level. A subagent inherits its parent’s working folder unless it owns a worktree. Its permission mode cannot exceed its parent’s current mode. Its turn result goes to the parent. It never continues automatically after a usage limit.
 - Three integer settings limit subagents. `subagentDepth` counts all launcher links (1 to 8, default 4), `subagentsRunning` limits running direct children including holds (1 to 16, default 4), and `subagentFailures` stops further starts after consecutive failures (1 to 10, default 3).
 - Each `user` item sent by an agent carries `from: { session: <id> }` with the sending session’s id, including the launcher’s first message. Messages from a person omit `from`.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
@@ -930,9 +930,23 @@ A session holds the id of its chosen `model`, or `null` for the agent's default,
 
 A session started through `subagent_start` belongs to its parent. Each turn creates a `subagent` item on the parent’s timeline and revises it on completion. When all 64 tracking slots are in use the parent gets an omission notice and still receives the result. A person can stop the current turn and its descendants through `sessions.stopSubagent` with that item’s id, regardless of the parent agent’s capabilities. A previous turn’s id gives `invalid_params`. The result arrives as a `user` message from the child, queued if the parent is busy. Refused delivery or recovery after a crash leaves a notice. Only ordinary questions that an agent may answer are forwarded.
 
+The text of such a message begins with `Subagent "<title>" (<session id>) ended its turn: ` or `Subagent "<title>" (<session id>) is waiting for an answer to question `. `subagentWord` reads both from a queue entry. For a [session that an agent starts](#sessions-that-an-agent-starts), `Session` takes the place of `Subagent`.
+
 An agent with `subagents` reports subagents it starts itself. Each run has a timeline item in the turn that started it. Progress and reports can arrive between turns and change its revision. An older reader keeps an unknown item. Both `subagents` and `stopSubagent` default to false.
 
 For an adapter with `stopSubagent`, a person can call `sessions.stopSubagent` for one running item without interrupting the turn. The server checks the session and item kind (`not_found`), capability (`unsupported`), running state (`invalid_params`) and a stop already in progress (`session_busy`), in order. The agent has ten seconds to confirm (`timed_out`). A refusal or other failure gives `agent_unavailable`. Only a reported end or cleanup ends the item.
+
+### Sessions that an agent starts
+
+A session started through `session_start` is top-level and belongs to the user: it has `startedBy` and no `parent`, and it makes no `subagent` item. The result of each turn that the starter causes there arrives in the starter as a `user` message with `from`, as that of a subagent does, queued if the starter is busy. It says whether the turn was done, failed, was stopped or was interrupted.
+
+- The starter causes a turn with a message that begins it, and through what follows from it without anyone writing: the agent going on by itself, after a restart, after a usage limit or after a job, and the messages of the session’s own subagents and started sessions. A turn that the user, another session, an automation or a pull request watch begins sends nothing.
+- A message steered into a turn does not change whose turn it is. A turn sends one result.
+- An ordinary question that an agent may answer is forwarded during those turns. It stays open for the user, and the first answer counts. A later one gives `request_closed`.
+- When the starter is archived or refuses the message, for example because the started session has a lower permission mode, the starter’s timeline gets a notice. A deleted starter gets nothing.
+- After a restart, a turn that goes on sends its result when it ends. One that does not go on is reported as interrupted.
+- The sessions of a project report to its coordinator through the project’s news only. Sessions that an automation or a person starts report to nobody.
+- The starter may be on a linked computer. When either server is older than this, nothing arrives, and the note in the reply of `session_start` says that `session_read` and `session_wait` tell the progress.
 
 ### Compaction
 
@@ -2835,6 +2849,8 @@ Only Linux servers announce `agent-desktops`. A client must announce it too. Oth
 With the feature in use, `devices.start` takes `{ session }` to start or find the desktop of an open session. It returns `{ device }`, the id for this run. Its row has `kind: "desktop"`, `platform: "linux"`, `state: "ready"`, the session id in `session` and its title in `name`. Use that device id for `devices.attach`, `devices.giveBack` and `devices.stop`. Emulator settings and Android builds do not apply. Each list request checks again for missing programs. If any are missing, `desktopSetup.missing` lists their names and `desktopSetup.command`, when present, is a command for the person to run.
 
 A desktop starts at 1280 × 800. A size change precedes the next full picture. All qualities send whole PNG images (flags 1 and 2) on change, at most 15 a second for `high` and 5 for `low` and `still`. Confirm the data as usual. The server finishes the current image before asking for the latest changes.
+
+The row of a desktop has `isEmpty: true` while no program has a window open on it. A minimised window counts as open. The server knows this only while a connection shows the desktop, takes the field away soon after a window opens, and gives it once there was no window for 1.5 seconds. The field is absent whenever the server cannot tell, and from an older server, so its absence says nothing about windows.
 
 Input works in all three qualities. Finger 0 holds the left button, scroll moves the wheel and text may temporarily replace the desktop clipboard to paste Unicode. Rotate and Android Home do nothing. Two more client frames use the same big-endian numbers and places as above. `encodeDesktopInput` makes them. Receivers without the feature skip them.
 

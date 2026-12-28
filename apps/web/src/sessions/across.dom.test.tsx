@@ -7,7 +7,7 @@ import { needing, project, session, T0 } from "../test/sessions";
 import type { SubagentItem } from "../timeline";
 import { startersAcross } from "./across";
 import type { SourceMachine } from "./data";
-import { createMockSource } from "./mock";
+import { createMockSource, type ItemDraft } from "./mock";
 import type { Session } from "./model";
 import { families, listFamilies, treeLines } from "./subagents";
 import { translated } from "./whole-id";
@@ -100,7 +100,11 @@ test("a local run and its child share the same machine prefix", () => {
   });
 });
 
-function start({ duplicate = false, isLive = true } = {}) {
+function start({
+  duplicate = false,
+  isLive = true,
+  items = [run("r1")],
+}: { duplicate?: boolean; isLive?: boolean; items?: ItemDraft[] } = {}) {
   const starter = session(`${lamp}/a`, { machine: lamp, title: "Plan it", state: "done" });
   const child = needing(`${desk}/b`, "approval", 10, {
     machine: desk,
@@ -111,7 +115,7 @@ function start({ duplicate = false, isLive = true } = {}) {
   const source = createMockSource({
     projects: [project("p1")],
     sessions: [starter, child],
-    timelines: { [starter.id]: [run("r1")] },
+    timelines: { [starter.id]: items },
   });
   const rows = [machine(lamp, "Lamp", lampId), machine(desk, "Desk", deskId, isLive)];
   if (duplicate) rows.unshift(machine("abcdefabcdef", "Old link", deskId, false));
@@ -180,4 +184,15 @@ test("only duplicate titles on different computers need the computer outside mac
   expect(labels()).toEqual(["Desk", "Lamp"]);
   act(() => writeSavedSetting("sidebar.grouping", "machine"));
   expect(labels()).toEqual([]);
+});
+
+test("a report of a session on another computer names it and opens it there", async () => {
+  const text = 'Session "Build the app" (b) on Desk ended its turn: done.';
+  const from = { session: `${lamp}/away-for:${deskId}:b` };
+  start({ items: [{ id: "u1", kind: "user", time: T0, from, text }] });
+  await act(async () => fireEvent.click(row("Plan it")));
+  const message = await screen.findByRole("article", { name: /^Message from Build the app/ });
+  const open = within(message).getByRole("button", { name: /^Open session Build the app/ });
+  await act(async () => fireEvent.click(open));
+  expect(row("Build the app").getAttribute("aria-current")).toBe("page");
 });

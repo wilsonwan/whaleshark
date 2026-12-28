@@ -200,56 +200,70 @@ function Display({ port, device, retry }: { port: DevicePort; device: Device; re
         </div>
       ) : null}
       <div
-        className={cx(
-          failure ? "hidden" : "flex",
-          !native && "@container-size",
-          "relative min-h-0 min-w-0 overflow-auto bg-fill has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-accent has-[textarea:focus]:ring-inset",
-        )}
+        className={cx(failure ? "hidden" : "flex", "relative min-h-0 min-w-0")}
         style={{ height: native ? undefined : `calc(100cqw * ${size.height / size.width})` }}
-        tabIndex={native ? 0 : undefined}
-        role="region"
-        aria-label="Linux desktop"
       >
-        <canvas
-          ref={canvas}
-          role="img"
-          aria-label={`Screen of ${name}`}
-          className="m-auto max-w-none shrink-0 touch-none self-start"
-          style={{
-            aspectRatio: `${size.width} / ${size.height}`,
-            width: native
-              ? size.width / density
-              : `min(100cqw, 100cqh * ${size.width / size.height})`,
-            height: "auto",
-            imageRendering: native ? "pixelated" : "auto",
-          }}
-        />
-        {!live && (
-          <p
-            role="status"
-            className="absolute inset-0 grid place-items-center bg-fill text-small text-muted"
-          >
-            Waiting for the desktop…
-          </p>
-        )}
-        {controlling && (
-          <textarea
-            ref={field}
-            tabIndex={-1}
-            data-desktop-input=""
-            onPaste={(event) => {
-              event.preventDefault();
-              const text = event.clipboardData.getData("text/plain");
-              send(() => void paste(text));
+        <div
+          className={cx(
+            !native && "@container-size",
+            "relative flex min-h-0 min-w-0 flex-1 overflow-auto bg-fill has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-accent has-[textarea:focus]:ring-inset",
+          )}
+          tabIndex={native ? 0 : undefined}
+          role="region"
+          aria-label="Linux desktop"
+        >
+          <canvas
+            ref={canvas}
+            role="img"
+            aria-label={`Screen of ${name}`}
+            className="m-auto max-w-none shrink-0 touch-none self-start"
+            style={{
+              aspectRatio: `${size.width} / ${size.height}`,
+              width: native
+                ? size.width / density
+                : `min(100cqw, 100cqh * ${size.width / size.height})`,
+              height: "auto",
+              imageRendering: native ? "pixelated" : "auto",
             }}
-            className="sr-only"
-            aria-label="Control desktop. Press F8 for app shortcuts."
-            autoCapitalize="off"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
           />
-        )}
+          {!live && (
+            <p
+              role="status"
+              className="absolute inset-0 grid place-items-center bg-fill text-small text-muted"
+            >
+              Waiting for the desktop…
+            </p>
+          )}
+          {controlling && (
+            <textarea
+              ref={field}
+              tabIndex={-1}
+              data-desktop-input=""
+              onPaste={(event) => {
+                event.preventDefault();
+                const text = event.clipboardData.getData("text/plain");
+                send(() => void paste(text));
+              }}
+              className="sr-only"
+              aria-label="Control desktop. Press F8 for app shortcuts."
+              autoCapitalize="off"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+          )}
+        </div>
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-0 grid place-items-center p-2"
+        >
+          {live && device.isEmpty && (
+            <div className="max-w-full rounded-card border border-line bg-sheet px-4 py-2 text-center text-small">
+              <p>Nothing is open on this desktop</p>
+              <p className="text-muted">Ask the agent to open a program.</p>
+            </div>
+          )}
+        </div>
       </div>
       {controlling && (
         <div className="flex shrink-0 items-center gap-1 px-4 py-2 text-small">

@@ -103,6 +103,8 @@ enum class DeviceConnection {
  * The rest is only on emulators. One that is off can wait to start until the device [waitsFor]
  * stops, or still shut down while it [isStopping]. The server changes and deletes only one that has
  * [settings]. An emulator has another id while it runs than while it is off.
+ *
+ * A desktop [isEmpty] while the server knows that no program has a window open on it.
  */
 data class Device(
     val id: String,
@@ -124,6 +126,7 @@ data class Device(
     val needsUsbRules: Boolean = false,
     val offId: String? = null,
     val session: String? = null,
+    val isEmpty: Boolean = false,
 )
 
 /**
@@ -203,6 +206,7 @@ private fun readDevice(f: Fields): Device {
         f.textOrNull("problem") == "usb-rules",
         f.textOrNull("offId"),
         f.textOrNull("session"),
+        f.isTrue("isEmpty"),
     )
 }
 

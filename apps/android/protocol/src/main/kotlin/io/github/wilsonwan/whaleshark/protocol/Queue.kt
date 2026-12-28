@@ -50,18 +50,22 @@ data class QueueEntry(
     val reused: List<String>? = null,
 )
 
-/** What the server queued for a subagent: the report of its turn, or its [question]. */
+/**
+ * What the server queued for a subagent, or for a session that an agent started for the person: the
+ * report of its turn, or its [question].
+ */
 data class SubagentWord(val title: String, val question: Boolean)
 
-private const val WORD_START = "Subagent \""
+private val wordStarts = listOf("Subagent \"", "Session \"")
 
 /** Null for every other entry. */
 fun QueueEntry.subagentWord(): SubagentWord? {
-    if (from == null || !text.startsWith(WORD_START)) return null
+    val start = wordStarts.find(text::startsWith)
+    if (from == null || start == null) return null
     val closing = "\" ($from) "
     val end = text.indexOf(closing)
     if (end == -1) return null
-    val title = text.substring(WORD_START.length, end)
+    val title = text.substring(start.length, end)
     val at = end + closing.length
     return when {
         text.startsWith("ended its turn: ", at) -> SubagentWord(title, question = false)

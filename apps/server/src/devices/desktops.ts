@@ -16,6 +16,8 @@ import type { ComputerMemory } from "./emulator-starts.ts";
 import { DeviceRefused } from "./platform.ts";
 
 const idleMs = 30 * 60_000;
+/** A program can close one window some time before it opens the next. */
+const emptyAfterMs = 1_500;
 const minFree = 256 * 1024 ** 2;
 
 export interface DesktopOptions {
@@ -42,6 +44,10 @@ interface Running {
   seenAtTouch?: number;
   closing?: Promise<void>;
   users: number;
+  viewers: number;
+  unwatchWindows?: (() => void) | undefined;
+  emptyTimer?: unknown;
+  isEmpty: boolean;
   provisional: boolean;
   stopped: AbortController;
   timer?: unknown;
@@ -87,7 +93,7 @@ export class Desktops {
   }
 
   rows(): Device[] {
-    return [...this.#running.values()].flatMap(({ id, session, closing, host }) => {
+    return [...this.#running.values()].flatMap(({ id, session, closing, host, isEmpty }) => {
       const title = this.#title(session);
       if (!host || closing || title === undefined) return [];
       const name = Array.from(title || "Desktop")
@@ -103,6 +109,7 @@ export class Desktops {
           platform: "linux",
           state: "ready",
           ...(use && { use }),
+          ...(isEmpty && { isEmpty }),
         },
       ];
     });
@@ -149,6 +156,8 @@ export class Desktops {
       id,
       ready,
       users: 0,
+      viewers: 0,
+      isEmpty: false,
       provisional,
       stopped: new AbortController(),
     };
@@ -184,7 +193,38 @@ export class Desktops {
   watch(id: string) {
     const desk = this.#get(id);
     desk.provisional = false;
-    return this.#hold(desk);
+    const { leave, ...held } = this.#hold(desk);
+    if (!desk.viewers++) this.#watchWindows(desk);
+    return {
+      ...held,
+      leave: () => {
+        if (!--desk.viewers) this.#unwatchWindows(desk);
+        leave();
+      },
+    };
+  }
+
+  #watchWindows(desk: Running) {
+    const { clock } = this.#options;
+    desk.unwatchWindows = desk.host!.watchWindows?.((areOpen) => {
+      clock.clearTimeout(desk.emptyTimer);
+      if (areOpen === false)
+        desk.emptyTimer = clock.setTimeout(() => this.#setEmpty(desk, true), emptyAfterMs);
+      else this.#setEmpty(desk, false);
+    });
+  }
+
+  #unwatchWindows(desk: Running) {
+    desk.unwatchWindows?.();
+    desk.unwatchWindows = undefined;
+    this.#options.clock.clearTimeout(desk.emptyTimer);
+    this.#setEmpty(desk, false);
+  }
+
+  #setEmpty(desk: Running, isEmpty: boolean) {
+    if (desk.isEmpty === isEmpty) return;
+    desk.isEmpty = isEmpty;
+    this.#options.changed();
   }
 
   #hold(desk: Running) {

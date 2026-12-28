@@ -28,13 +28,15 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import kotlinx.coroutines.delay
 
 /**
- * What the conversation needs to show subagents: the ids of the [agents], the title of a session by
- * its id, and what a press on their line does.
+ * What the conversation needs to show subagents and the senders of messages: the ids of the
+ * [agents], the title of a session by its id, what a press on the line of subagents does, and what
+ * opens a session.
  */
 @Immutable
 internal class SubagentLinks(
     val agents: Set<String> = emptySet(),
     val sessionTitle: (String) -> String? = { null },
+    val openSession: ((String) -> Unit)? = null,
     val open: (List<TimelineItem>) -> Unit = {},
 )
 

@@ -219,6 +219,64 @@ test("concurrent starts share a display, with memory, session, idle and shutdown
   expect(close).toHaveBeenCalledTimes(5);
 });
 
+test("a watched desktop says that it is empty once no window was open for a while", async () => {
+  const { service, launch, clock, connect, close, keepClipboard, socket } = setup();
+  let tell: (areOpen: boolean | undefined) => void = () => {};
+  const unwatch = vi.fn();
+  const watchWindows = vi.fn((changed: typeof tell) => {
+    tell = changed;
+    return unwatch;
+  });
+  launch.mockResolvedValue({ socket, env: {}, close, keepClipboard, watchWindows } as never);
+  const client = connect();
+  await client.call("devices.list", { watch: true });
+  const id = await service.start("one");
+  const isEmpty = () => {
+    const { devices } = client.events().at(-1)!.data as DeviceList;
+    const shown = devices.find((device) => device.id === id)!.isEmpty;
+    expect(service.rows()[0]!.isEmpty).toBe(shown);
+    return shown;
+  };
+  await service.run("one", "tap", new AbortController().signal, async () => {});
+  expect(watchWindows).not.toHaveBeenCalled();
+
+  const first = service.watch(id);
+  const second = service.watch(id);
+  expect(watchWindows).toHaveBeenCalledOnce();
+  tell(false);
+  clock.advance(1_499);
+  expect(isEmpty()).toBeUndefined();
+  clock.advance(1);
+  expect(isEmpty()).toBe(true);
+  tell(true);
+  expect(isEmpty()).toBeUndefined();
+
+  tell(false);
+  clock.advance(1_000);
+  tell(true);
+  tell(false);
+  clock.advance(1_000);
+  expect(isEmpty()).toBeUndefined();
+  clock.advance(500);
+  expect(isEmpty()).toBe(true);
+
+  tell(undefined);
+  expect(isEmpty()).toBeUndefined();
+  clock.advance(60_000);
+  expect(isEmpty()).toBeUndefined();
+
+  tell(false);
+  clock.advance(1_500);
+  first.leave();
+  expect(unwatch).not.toHaveBeenCalled();
+  expect(isEmpty()).toBe(true);
+  second.leave();
+  expect(unwatch).toHaveBeenCalledOnce();
+  expect(isEmpty()).toBeUndefined();
+  service.watch(id).leave();
+  expect(watchWindows).toHaveBeenCalledTimes(2);
+});
+
 test("agent work starts its session desktop and keeps it until the last use ends", async () => {
   const { service, clock, close, socket } = setup();
   await service.run("one", "tap", new AbortController().signal, async (desktop) => {

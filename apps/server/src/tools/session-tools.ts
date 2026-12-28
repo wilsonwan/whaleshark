@@ -400,6 +400,32 @@ const startInput = z.strictObject({
 
 export type StartInput = z.output<typeof startInput>;
 
+const ownedByUser = "This session belongs to the user.";
+export const notReportedNote = `${ownedByUser} You learn its progress only through session_read and session_wait.`;
+export const reportedNote = `${ownedByUser} The result of each turn that you start there arrives as a message by itself, also when it fails or is stopped. Do not wait or poll.`;
+const noticeNote = `${ownedByUser} It has fewer permissions than you, so the end of a turn that you start there shows as a notice and does not wake you. Use session_read or session_wait if you need the result.`;
+const othersTurnNote =
+  "You did not start this turn, so its result does not come to you. Use session_read or session_wait.";
+
+function startedNote(server: Pick<Conversation, "reportsBack">, caller: string, session: string) {
+  switch (server.reportsBack(caller, session)) {
+    case "message":
+      return reportedNote;
+    case "notice":
+      return noticeNote;
+    case undefined:
+      return notReportedNote;
+  }
+}
+
+/** Undefined where the caller did not start the session, or its computer cannot hear of the turn. */
+function sentNote(server: Conversation, caller: string, session: string, isSteered: boolean) {
+  if (!server.reportsBack(caller, session)) return undefined;
+  return isSteered && !server.starterTurn(session)?.runs
+    ? othersTurnNote
+    : startedNote(server, caller, session);
+}
+
 export const noScheduleMode = "no permission mode at or below the one that made it";
 
 export function startMode(
@@ -675,7 +701,7 @@ export async function startSession(
             ? "A started turn’s result will arrive without waiting or polling."
             : place
               ? "You are woken when it ends or needs something. Do not wait or poll."
-              : "This session belongs to the user. You learn its progress only through session_read and session_wait.",
+              : startedNote(server, caller, id),
         };
       },
     );
@@ -739,7 +765,9 @@ async function sendMessage(
       const text = server.forwarded(caller, child ? server.scrub(session, input.text) : input.text);
       sending(session);
       await server.send({ session, delivery, text, attachments, ...from });
-      return from[sender].delivery!;
+      const sent = from[sender].delivery!;
+      const note = sentNote(server, caller, session, sent.delivery === "steered");
+      return { ...sent, ...(note && { note }) };
     },
   );
 }
@@ -900,7 +928,7 @@ export const sessionTools = [
     name: "session_start",
     title: "Start a session",
     description:
-      "Start a top-level session for the user with a first message and optional attachments by absolute path. Defaults to your project, agent and at most your permissions. With a computer from computer_list it runs there, from your pushed branch or baseBranch; commits you did not push are not copied. Returns the session and whether the message was sent. Read or wait for progress.",
+      "Start a top-level session for the user with a first message and optional attachments by absolute path. Defaults to your project, agent and at most your permissions. With a computer from computer_list it runs there, from your pushed branch or baseBranch; commits you did not push are not copied. Returns the session and whether the message was sent. The result of a turn that you start there arrives as a message by itself, as the note says, so do not wait or poll.",
     input: startInput,
     askFirst: true,
     mayCall: (server, caller) => server.missions.refuseStart(caller),
@@ -971,7 +999,7 @@ export const sessionTools = [
     name: "session_wait",
     title: "Wait for sessions",
     description:
-      "Wait up to 60 seconds for any named session other than your own to leave working. Returns all their states, open requests and latest agent messages.",
+      "Wait up to 60 seconds for any named session other than your own to leave working. Returns all their states, open requests and latest agent messages. Not needed for a session whose result comes to you by itself.",
     input: z.strictObject({
       sessions: z
         .array(id)
@@ -988,7 +1016,7 @@ export const sessionTools = [
     name: "session_send",
     title: "Send a message to another session",
     description:
-      "Start a turn, queue a follow-up (the default during a turn), or steer a running agent. Attach up to ten files by absolute path. Returns delivery and any queue entry id.",
+      "Start a turn, queue a follow-up (the default during a turn), or steer a running agent. Attach up to ten files by absolute path. Returns delivery and any queue entry id. For a session that you started, the note says how its result comes back.",
     askFirst: true,
     input: sendInput,
     run: sendMessage,

@@ -11,6 +11,7 @@ internal data class KnownComputer(
     val connection: String,
     val sessions: MachineSessions?,
     val hasSession: Boolean,
+    val sessionTitle: String?,
     val connected: Boolean,
     val away: Boolean,
 ) {
@@ -26,10 +27,12 @@ internal fun knownComputer(on: SubagentPlace): KnownComputer? {
             .map { machine ->
                 key(machine.entry.id) {
                     val source = machine.source()
+                    val session = source.directory.session(on.session)
                     KnownComputer(
                         source.id,
                         source.sessions,
-                        source.directory.session(on.session) != null,
+                        session != null,
+                        session?.let(source.directory::sessionRow)?.title,
                         source.connected != null,
                         source.away,
                     )

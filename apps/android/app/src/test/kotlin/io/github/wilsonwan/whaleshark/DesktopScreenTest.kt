@@ -7,6 +7,7 @@ import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
@@ -111,6 +112,75 @@ class DesktopScreenTest : ShellFixture() {
         picture()
         tag("device-control").assertTextEquals("Watching desktop")
         assertTrue(input.isEmpty())
+    }
+
+    private suspend fun TestScope.blackPicture() {
+        val png = testPng(1280, 800) { Canvas(it).drawColor(Color.BLACK) }
+        devices.picture(transfer, png, full = true, file = true)
+        settle()
+    }
+
+    private suspend fun empty(isEmpty: Boolean) =
+        devices.has(DESKTOP, "isEmpty" to if (isEmpty) JsonPrimitive(true) else null)
+
+    private val emptyDesktop
+        get() = compose.onNodeWithText("Nothing is open on this desktop")
+
+    @Test
+    fun anEmptyDesktopSaysSoUntilAWindowOpensAndStillTakesTouches() = runTest {
+        watch()
+        blackPicture()
+        emptyDesktop.assertDoesNotExist()
+        empty(true)
+        settle()
+        emptyDesktop
+            .assertIsDisplayed()
+            .assertTextContains("Ask the agent to open a program.")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+        connectionPicture("desktop-empty")
+        tap("take-control")
+        settle()
+        emptyDesktop.assertIsDisplayed()
+        tag("device-screen").performTouchInput { click(center) }
+        settle()
+        assertEquals(listOf(1, 0), input.filter { it[0].toInt() == 8 }.map { it[1].toInt() })
+        empty(false)
+        settle()
+        emptyDesktop.assertDoesNotExist()
+        empty(true)
+        settle()
+        emptyDesktop.assertIsDisplayed()
+    }
+
+    @Test
+    fun waitingAndAStoppedDesktopWinOverTheEmptyMessage() = runTest {
+        enter()
+        empty(true)
+        tap("watch-desktop")
+        settle()
+        compose.onNodeWithText("Waiting for the desktop…").assertIsDisplayed()
+        emptyDesktop.assertDoesNotExist()
+        devices.size(transfer, 1280, 800)
+        settle()
+        compose.onNodeWithText("Waiting for the desktop…").assertIsDisplayed()
+        emptyDesktop.assertDoesNotExist()
+        picture()
+        emptyDesktop.assertIsDisplayed()
+        devices.ended(transfer, "gone")
+        settle()
+        compose.onNodeWithText("This desktop has stopped.").assertIsDisplayed()
+        emptyDesktop.assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-night-mdpi", fontScale = 2f)
+    fun theEmptyMessageFitsWithLargeTextInTheDark() = runTest {
+        watch()
+        blackPicture()
+        empty(true)
+        settle()
+        emptyDesktop.assertIsDisplayed()
+        connectionPicture("desktop-empty-large-dark")
     }
 
     @Test

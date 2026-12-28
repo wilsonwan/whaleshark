@@ -2,6 +2,7 @@ import { maxProjectNameLength, readAwaySession } from "@whaleshark/protocol";
 import { createContext, useContext } from "react";
 import { plainText } from "../git/paths";
 import { Button } from "@base-ui/react/button";
+import { sessionOn } from "./across";
 import { projectName, useSessionReference, type SourceState } from "./data";
 import type { Session } from "./model";
 import { openSession } from "./open";
@@ -20,9 +21,9 @@ function sessionIn(state: SourceState, id: string) {
   return directory.get(id);
 }
 
-/** A session of a computer that this app does not know. */
-const isElsewhere = (id: string) =>
-  readAwaySession(id) !== undefined || readAwaySession(id.slice(id.indexOf("/") + 1)) !== undefined;
+/** A session that the server knows only as one of another computer. */
+const awayFrom = (id: string) =>
+  readAwaySession(id) ?? readAwaySession(id.slice(id.indexOf("/") + 1));
 
 interface Origin {
   name: string;
@@ -33,9 +34,10 @@ export function useOrigin(id: string | null | undefined, project?: string): Orig
   const conversation = useContext(ConversationProject);
   const { source, state } = useSessionReference(id);
   if (!id) return null;
-  const session = state && sessionIn(state, id);
+  const away = awayFrom(id);
+  const session = away ? sessionOn(state, away).session : state && sessionIn(state, id);
   if (!session || !source)
-    return { name: isElsewhere(id) ? "a session on another computer" : "another session" };
+    return { name: away ? "a session on another computer" : "another session" };
   let name = plainText(displayTitle(session.title));
   if (session.project !== (project ?? conversation)) {
     const characters = Array.from(projectName(state, session.project));

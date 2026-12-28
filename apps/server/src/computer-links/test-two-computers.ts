@@ -1,4 +1,6 @@
-import type { GitRepository, PermissionMode } from "@whaleshark/protocol";
+import { errorCode, type GitRepository, type PermissionMode } from "@whaleshark/protocol";
+import { missingGitMessage, type RunGit } from "../git-run.ts";
+import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
 import { project, setup } from "../tools/test-session-tools.ts";
 import { AwayWork } from "./away-work.ts";
@@ -19,6 +21,10 @@ const later = (clock: () => SessionClock): SessionClock => ({
   setTimeout: (run, ms) => clock().setTimeout(run, ms),
   clearTimeout: (timer) => clock().clearTimeout(timer),
 });
+
+/** What Git's runner says of the projects here, whose folders do not exist, without a process. */
+const runGit: RunGit = () =>
+  Promise.reject(new MethodError(errorCode.gitUnavailable, missingGitMessage));
 
 type Options = Parameters<typeof setup>[0];
 
@@ -42,11 +48,15 @@ export function twoComputers({
     asked: [] as { tool: string; claim: unknown; input: unknown }[],
     answer: undefined as ((text: string) => string | Promise<string>) | undefined,
     isAnswerLost: false,
+    /** Whether the desk is of a version that does not tell of the turns of a starter. */
+    hidesTurns: false,
     deliverEarly: false,
     shares: true,
     lampIs: {} as Partial<Described>,
     deskIs: {} as Partial<Described>,
   };
+  const told = ({ starterTurn, ...news }: News) =>
+    onWire<News>({ ...news, ...(!link.hidesTurns && { starterTurn }) });
   const described = async (work: LinkedWork, is: Partial<Described>): Promise<Described> => ({
     ...(await work.describe()),
     projects: [{ key: "example.com/api", name: "API" }],
@@ -61,6 +71,7 @@ export function twoComputers({
     row && { ...row, ...(row.id === project && { shared: { key: "example.com/api" } }) };
 
   const desk = setup({
+    runGit,
     ...deskOptions,
     linkedWork: (work: LinkedWork) => {
       visitors = new Visitors({
@@ -75,7 +86,7 @@ export function twoComputers({
           key === "example.com/api" ? work.projects().find(({ id }) => id === project) : undefined,
         send: (_computer, news) => {
           if (link.isOpen && (!link.isAnswerLost || link.deliverEarly))
-            away.said(deskId, { is: "news", news: onWire(news) });
+            away.said(deskId, { is: "news", news: told(news) });
           else link.lost.push(news);
         },
       });
@@ -112,6 +123,7 @@ export function twoComputers({
   }
 
   const lamp = setup({
+    runGit,
     ...lampOptions,
     linkedWork: (work: LinkedWork) => {
       away = new AwayWork({
@@ -166,7 +178,7 @@ export function twoComputers({
     away.lineChanged(deskId, true);
     const news = visitors.all(lampId);
     for (const one of old ? news.slice(0, 200) : news)
-      away.said(deskId, { is: "news", news: onWire(one) });
+      away.said(deskId, { is: "news", news: told(one) });
     if (!old || news.length <= 200) away.said(deskId, { is: "told", count: news.length });
   }
   return { lamp, desk, link, breaks, comesBack, away, visitors, ask };

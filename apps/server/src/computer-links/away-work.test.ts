@@ -106,7 +106,7 @@ test("the returned id goes to the other computer in every tool", async () => {
   expect(await h.lamp.result("session_wait", { sessions: [session] })).toMatchObject({
     sessions: [{ id: session, state: "stopped" }],
   });
-  expect(h.told()).toEqual([]);
+  expect(h.told()).toMatchObject([{ text: expect.stringContaining("ended its turn: stopped.") }]);
 });
 
 test("all sessions of the other computer can be listed and then read", async () => {
@@ -606,7 +606,7 @@ test("a lost start is asked about once when the other computer knows no start id
   expect(h.lamp.db.prepare("SELECT id FROM pending_away_starts").all()).toEqual([]);
 });
 
-test("after a restart only the lost child start reports to the parent", async () => {
+test("after a restart the lost starts of a session and a subagent each report once", async () => {
   const h = world();
   h.link.isAnswerLost = true;
   expect(await h.lamp.call("session_start", there)).toEqual(refusal("may or may not"));
@@ -620,10 +620,14 @@ test("after a restart only the lost child start reports to the parent", async ()
   const back = world({ lamp: { db: h.lamp.db }, desk: { db: h.desk.db } });
   back.comesBack();
   await tick();
-  expect(back.told(h.lamp.caller).map(({ text }) => text)).toEqual([
-    expect.stringContaining("Child result"),
-  ]);
-  expect(back.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual([]);
+  back.breaks();
+  back.comesBack();
+  await tick();
+  const waiting = back.lamp.sessions.queue({ session: h.lamp.caller }).entries;
+  const texts = [...back.told(h.lamp.caller), ...waiting].map(({ text }) => text);
+  expect(texts).toHaveLength(2);
+  expect(texts.filter((text) => /^Session .*[^]*Ordinary result/.test(text))).toHaveLength(1);
+  expect(texts.filter((text) => /^Subagent .*[^]*Child result/.test(text))).toHaveLength(1);
   expect(back.away.childrenOf(h.lamp.caller)).toMatchObject([{ id: child }]);
   expect(
     await back.lamp.result("session_read", { session: ordinary }, h.lamp.caller),
@@ -868,3 +872,153 @@ test("a visiting worktree needs a known remote on the destination computer", asy
     await h.lamp.call("session_start", { ...there, baseBranch: "main", worktree: true }),
   ).toMatchObject(refusal("which remote to fetch example.com/api"));
 });
+
+const answersNothing = { kind: "question", answers: null } as const;
+/** What a computer of an earlier version says, which knows nothing of the turns of a starter. */
+const earlier = (h: ReturnType<typeof world>) => {
+  h.link.claim = ({ hearsTurns: _, ...claim }) => claim;
+  h.link.hidesTurns = true;
+};
+
+test("the result of a session on another computer wakes its starter, and the person's own turn does not", async () => {
+  const h = world();
+  const started = await h.lamp.result<Started>("session_start", there);
+  expect(started).not.toHaveProperty("reportsBack");
+  const { note, session: made } = started;
+  expect(note).toContain("arrives as a message by itself");
+  const session = made.id;
+  await tick();
+  await h.finish(session, "Built");
+  const [report] = h.told();
+  expect(report).toMatchObject({ from: { session: `away-for:${deskId}:${session}` } });
+  expect(report!.text).toMatch(/^Session "Build it" \(.*\) on Desk ended its turn: done\./);
+  expect(report!.text).toContain("--- session report ---\nBuilt\n");
+  expect(h.run()).toBeUndefined();
+  h.lamp.agent.report({ type: "turn-ended", outcome: "done" });
+  h.desk.sessions.send({ session, text: "Mine" });
+  await tick();
+  h.opened(session).report({ type: "request", key: "q", details: { kind: "question", questions } });
+  await tick();
+  const request = h.desk.data(session).request!.id;
+  h.desk.sessions.answer({ session, request, answer: answersNothing });
+  await h.finish(session, "For the person");
+  expect(h.told()).toHaveLength(1);
+  const sent = await h.lamp.result<{ note: string }>("session_send", { session, text: "More" });
+  expect(sent.note).toContain("arrives as a message by itself");
+  await tick();
+  await h.finish(session, "More done");
+  expect(h.told()).toHaveLength(2);
+  expect(h.told()[1]!.text).toContain("More done");
+});
+
+test("a result that a person's turn followed while the computer was away arrives once", async () => {
+  const h = world();
+  const session = await h.start("session_start");
+  h.breaks();
+  h.lamp.clock.advance(awayMs);
+  await tick();
+  expect(h.told()[0]!.text).toContain(`The session ${session} that you started works on there`);
+  h.lamp.agent.report({ type: "turn-ended", outcome: "done" });
+  await h.finish(session, "For the starter");
+  h.desk.sessions.send({ session, text: "Mine" });
+  await tick();
+  await h.finish(session, "For the person");
+  h.comesBack();
+  await tick();
+  h.breaks();
+  h.comesBack();
+  await tick();
+  expect(h.told()).toHaveLength(2);
+  expect(h.told()[1]!.text).toContain("For the starter");
+  expect(h.told()[1]!.text).not.toContain("For the person");
+  expect(h.lamp.sessions.queue({ session: h.lamp.caller }).entries).toEqual([]);
+});
+
+test("only a question that an agent may answer comes from a session on another computer", async () => {
+  const h = world();
+  const session = await h.start("session_start");
+  const ask = (key: string, personOnly?: true) =>
+    h.opened(session).report({
+      type: "request",
+      key,
+      details: { kind: "question", questions },
+      ...(personOnly && { personOnly }),
+    });
+  ask("person", true);
+  await tick();
+  expect(h.told()).toEqual([]);
+  const request = h.desk.data(session).request!.id;
+  h.desk.sessions.answer({ session, request, answer: answersNothing });
+  ask("any");
+  await tick();
+  expect(h.told()).toMatchObject([
+    { text: expect.stringMatching(/^Session .* on Desk is waiting for an answer to question/) },
+  ]);
+  const { id } = h.desk.data(session).request!;
+  expect(await h.lamp.result("session_answer", { session, request: id, answers: null })).toEqual({
+    outcome: "dismissed",
+  });
+});
+
+test("a session that was archived there while its computer was away is said to be gone", async () => {
+  const h = world();
+  const session = await h.start("session_start");
+  h.breaks();
+  await h.finish(session);
+  await h.desk.sessions.archive({ session, archived: true });
+  h.comesBack();
+  await tick();
+  expect(h.told()).toMatchObject([
+    { text: expect.stringMatching(/^Session .* is no longer among the sessions there/) },
+  ]);
+});
+
+test("with an earlier version on the other side nothing comes back, and the note says so", async () => {
+  const h = world();
+  earlier(h);
+  const { note, session } = await h.lamp.result<Started>("session_start", there);
+  expect(note).toContain("only through session_read and session_wait");
+  await tick();
+  await h.finish(session.id);
+  const sent = await h.lamp.result("session_send", { session: session.id, text: "More" });
+  expect(sent).toEqual({ delivery: "started" });
+  await tick();
+  await h.finish(session.id);
+  expect(h.told()).toEqual([]);
+  h.link.hidesTurns = false;
+  h.link.claim = undefined;
+  h.breaks();
+  h.comesBack();
+  await tick();
+  expect(h.told()).toEqual([]);
+  await h.lamp.result("session_send", { session: session.id, text: "Now" });
+  await tick();
+  await h.finish(session.id, "Heard");
+  expect(h.told()).toMatchObject([{ text: expect.stringContaining("Heard") }]);
+});
+
+test.each([true, false])(
+  "a restart of the other computer during the work leaves one result (goes on %s)",
+  async (goesOn) => {
+    const h = world();
+    const session = await h.start("session_start");
+    h.opened(session).report({ type: "reference", reference: "r" });
+    h.breaks();
+    await h.desk.sessions.close();
+    if (!goesOn) h.desk.db.prepare("UPDATE sessions SET agent = 'gone' WHERE id = ?").run(session);
+    const back = world({ lamp: { db: h.lamp.db }, desk: { db: h.desk.db } });
+    back.desk.sessions.recover();
+    back.desk.sessions.load();
+    back.desk.sessions.goOnAfterRestart();
+    back.comesBack();
+    back.desk.clock.advance(goOnAfterMs);
+    await tick();
+    if (goesOn) await back.finish(session, "Went on");
+    back.breaks();
+    back.comesBack();
+    await tick();
+    expect(back.told(h.lamp.caller)).toMatchObject([
+      { text: expect.stringContaining(goesOn ? "Went on" : "ended its turn: stopped.") },
+    ]);
+  },
+);
