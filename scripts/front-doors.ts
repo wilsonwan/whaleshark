@@ -1,6 +1,6 @@
 import { globSync, readFileSync } from "node:fs";
 import { posix, resolve, sep } from "node:path";
-import { parseSync } from "vite-plus";
+import { parseSync, type ParseResult } from "vite-plus";
 
 const root = resolve(import.meta.dirname, "..");
 const app = resolve(root, "apps/web/src");
@@ -12,9 +12,21 @@ function folderOf(file: string) {
   return file.includes("/") ? file.slice(0, file.indexOf("/")) : undefined;
 }
 
-function relativePaths(file: string, source: string) {
-  const parsed = parseSync(file, source);
-  if (parsed.errors.length) throw new Error(`${file} must parse before its imports are checked.`);
+const relative = /^\.\.?(\/|$)/;
+const quotedRelative = /["'`}](\.\.?\/(?:(?!\$\{)[^"'`\n])*)/g;
+const escapedRelative =
+  /["'`}](?:\.{0,2}(?:\\(?:u\{?0*2[ef]|x2[ef]|[./\r\n])|&[#a-z])|\.\.?\/[^"'`\n]*[\\&])/i;
+
+function importedPaths({ module }: ParseResult) {
+  return [
+    ...module.staticImports.map(({ moduleRequest }) => moduleRequest.value),
+    ...module.staticExports.flatMap(({ entries }) =>
+      entries.flatMap(({ moduleRequest }) => moduleRequest?.value ?? []),
+    ),
+  ];
+}
+
+function literalPaths({ program }: ParseResult) {
   const paths = new Set<string>();
   function visit(value: unknown) {
     if (!value || typeof value !== "object") return;
@@ -25,11 +37,26 @@ function relativePaths(file: string, source: string) {
         : node.type === "TemplateElement"
           ? (node.value as { cooked?: unknown }).cooked
           : undefined;
-    if (typeof text === "string" && /^\.\.?(\/|$)/.test(text)) paths.add(text);
+    if (typeof text === "string" && relative.test(text)) paths.add(text);
     for (const child of Object.values(value)) visit(child);
   }
-  visit(parsed.program);
+  visit(program);
   return paths;
+}
+
+function reachesOfFile(
+  file: string,
+  source: string,
+  reachesBy: (paths: Iterable<string>) => Set<string>,
+) {
+  const isEscaped = escapedRelative.test(source);
+  const possible = reachesBy(Array.from(source.matchAll(quotedRelative), ([, path]) => path!));
+  if (!possible.size && !isEscaped) return possible;
+  const parsed = parseSync(file, source);
+  if (parsed.errors.length) throw new Error(`${file} must parse before its imports are checked.`);
+  const imported = reachesBy(importedPaths(parsed));
+  if (!isEscaped && [...possible].every((reach) => imported.has(reach))) return imported;
+  return reachesBy(literalPaths(parsed));
 }
 
 /**
@@ -40,13 +67,18 @@ function relativePaths(file: string, source: string) {
 export function findReaches(files: ReadonlyMap<string, string>): string[] {
   const reaches = new Set<string>();
   for (const [file, source] of files) {
-    for (const path of relativePaths(file, source)) {
-      const target = posix.join(posix.dirname(file), path);
-      const reached = ["", ".ts", ".tsx"].map((end) => target + end).find((at) => files.has(at));
-      const folder = reached && folderOf(reached);
-      if (!folder || folder === folderOf(file) || usedByEveryFolder.has(folder)) continue;
-      if (reached !== `${folder}/index.ts`) reaches.add(`${reached} <- ${file}`);
-    }
+    const reachesBy = (paths: Iterable<string>) => {
+      const found = new Set<string>();
+      for (const path of paths) {
+        const target = posix.join(posix.dirname(file), path);
+        const reached = ["", ".ts", ".tsx"].map((end) => target + end).find((at) => files.has(at));
+        const folder = reached && folderOf(reached);
+        if (!folder || folder === folderOf(file) || usedByEveryFolder.has(folder)) continue;
+        if (reached !== `${folder}/index.ts`) found.add(`${reached} <- ${file}`);
+      }
+      return found;
+    };
+    for (const reach of reachesOfFile(file, source, reachesBy)) reaches.add(reach);
   }
   return [...reaches].sort();
 }
