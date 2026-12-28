@@ -151,6 +151,7 @@ export class AskpassServer {
   #paths?: Pick<Askpass, "program" | "socket">;
   #page?: PromptPage;
   #closed = false;
+  #opening?: AbortController;
 
   async listen(
     folder: string,
@@ -184,15 +185,18 @@ export class AskpassServer {
     )
       return false;
     const claim = createServer((peer) => peer.destroy());
+    this.#opening = new AbortController();
+    const { signal } = this.#opening;
     try {
       accessSync(executable, constants.X_OK);
       accessSync(helper, constants.R_OK);
       if (!statSync(helper).isFile()) return false;
       const { dev, ino } = lstatSync(folder, { bigint: true });
       // Linux releases an abstract socket on process exit, even after a crash.
-      await once(claim.listen(`\0whaleshark-askpass/${dev}/${ino}`), "listening");
-      if (!(await prepareSocket(folder, socket, uid))) return false;
-      await once(this.#server.listen(socket), "listening");
+      await once(claim.listen(`\0whaleshark-askpass/${dev}/${ino}`), "listening", { signal });
+      if (!(await prepareSocket(folder, socket, uid)) || signal.aborted) return false;
+      await once(this.#server.listen(socket), "listening", { signal });
+      if (signal.aborted) return false;
       this.#server.on("error", () => this.close());
       chmodSync(socket, 0o600);
       const temporary = program + "." + randomBytes(8).toString("hex");
@@ -221,6 +225,7 @@ export class AskpassServer {
 
   close(): void {
     this.#closed = true;
+    this.#opening?.abort();
     this.attach();
     this.#paths = undefined;
     this.#leads.clear();

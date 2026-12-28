@@ -104,6 +104,7 @@ export class Dictation {
   #system: EngineSystem | undefined;
   #loaded: Loaded | undefined;
   #loading: { id: string; promise: Promise<Loaded> } | undefined;
+  readonly #closing = new AbortController();
   #holds = 0;
   #calls = 0;
   #closeOnRelease = false;
@@ -467,11 +468,13 @@ export class Dictation {
    * with `EngineClosed`, and none starts after.
    */
   async close(): Promise<void> {
+    this.#closing.abort(new EngineClosed());
     this.#stopIdleTimer();
     this.#loaded = undefined;
     this.#cloud.close();
     this.#download?.controller.abort(new Error("The server is stopping"));
     await this.#engine.shutDown();
+    await this.#loading?.promise.catch(() => {});
     this.#setEngine({ state: "stopped" });
   }
 
@@ -490,7 +493,10 @@ export class Dictation {
   }
 
   async #verifyVoice(): Promise<boolean> {
-    const verified = await this.#files.verify(this.#options.list.voiceDetection);
+    const verified = await this.#files.verify(
+      this.#options.list.voiceDetection,
+      this.#closing.signal,
+    );
     if (verified) this.#downloads.delete(voiceId);
     return verified;
   }
@@ -545,7 +551,8 @@ export class Dictation {
 
   async #load(id: string, device: DictationSettings["device"]): Promise<Loaded> {
     const entry = this.#entry(id);
-    const usable = (await this.#files.verify(entry)) && (await this.#verifyVoice());
+    const usable =
+      (await this.#files.verify(entry, this.#closing.signal)) && (await this.#verifyVoice());
     if (!usable) {
       this.#setDownload(entry.id, this.#presence(entry));
       throw new MethodError(errorCode.notFound, `The model ${entry.name} is not downloaded`);

@@ -232,6 +232,16 @@ describe("a close", () => {
     hold.release();
   });
 
+  test("a close while the files are checked ends the check, and nothing is written after it", async () => {
+    const { dataDir, dictation, pids } = setup();
+    const opening = rejection(dictation.open());
+    await dictation.close();
+    rmSync(dataDir, { recursive: true });
+    expect(await opening).toBeInstanceOf(EngineClosed);
+    expect(existsSync(dataDir)).toBe(false);
+    expect(pids()).toEqual([]);
+  });
+
   test("is final: a use after it starts no process, on the auto and the cpu setting", async () => {
     for (const device of ["auto", "cpu"] as const) {
       const { dictation, pids } = setup({ device });

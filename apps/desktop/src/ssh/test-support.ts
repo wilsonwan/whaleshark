@@ -32,7 +32,14 @@ export async function temporaryFolder(): Promise<{ path: string; remove: () => P
   const path = await mkdtemp(join(tmpdir(), "ws-"));
   // Windows can keep an executable locked after its child process and streams have closed.
   const locks = process.platform === "win32" ? { maxRetries: 6, retryDelay: 100 } : {};
-  return { path, remove: () => rm(path, { recursive: true, force: true, ...locks }) };
+  return {
+    path,
+    async remove() {
+      if (process.platform === "linux")
+        await until(() => processesWith(path).length === 0, "every process of the test to end");
+      await rm(path, { recursive: true, force: true, ...locks });
+    },
+  };
 }
 
 export class FakeChild extends EventEmitter {
