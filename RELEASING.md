@@ -147,17 +147,23 @@ mapping lasts 90 days and stays out of the release.
 
 ## Nightlies
 
-The **Publish a nightly** workflow runs every hour and can be started by hand on `main`. It
-builds the head of `main`, signs it with the nightly keys, publishes it as a pre-release and
-then points `nightly.json` in the `nightly-feed` pre-release at it. The newest 30 nightlies
-stay; older ones are deleted with their tags.
+The **Publish a nightly** workflow builds the head of `main`, signs it with the nightly keys,
+publishes it as a pre-release and then points `nightly.json` in the `nightly-feed` pre-release at
+it. The newest 30 nightlies stay; older ones are deleted with their tags. The workflow runs
+
+- when a `check` run on `main` ends, so a commit gets its nightly right after it passed;
+- every ten minutes, for a commit that passed less than three hours after the newest nightly. The
+  first of these runs after the three hours builds it. GitHub starts them late or drops them when
+  it is busy, sometimes for hours, and guarantees no limit;
+- when it is started by hand on `main`, for example to not wait for the other two.
 
 A run builds nothing, and says why in its summary, when `NIGHTLY` is not `on`, `main` has not
 changed since the newest nightly, the commit does not count as checked, or `main` moved on
-after the run started. A scheduled run also waits until three hours after the
-newest nightly. A failed run needs no clean-up: the next run removes what it left. GitHub
-switches a schedule off after 60 days without activity in a public repository; enable the
-workflow again on its page.
+after the run started. Only a run started by hand builds sooner than three hours after the
+newest nightly. Runs wait for each other. A failed run needs no clean-up: the next run removes
+what it left and tries again. If nightlies keep failing, [pause them](#pause-nightlies) until the
+cause is repaired. GitHub switches a schedule off after 60 days without activity in a public
+repository; enable the workflow again on its page.
 
 A push to `main` runs every `check` job, one run at a time: a run that waits gives its place to a
 newer one, which also checks the commits of the run it replaced. A commit counts as checked only

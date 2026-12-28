@@ -13,6 +13,7 @@ type Signer = { environment: string; secrets: string[] };
 type Policy = {
   events: string[];
   push?: Fields;
+  after?: Fields;
   grants?: Record<string, Fields>;
   signers?: Record<string, Signer>;
   declares?: string[];
@@ -36,7 +37,8 @@ const policies: Record<string, Policy> = {
     calls: { build: "release-build.yml", android: "android-release.yml" },
   },
   "nightly.yml": {
-    events: ["schedule", "workflow_dispatch"],
+    events: ["workflow_run", "schedule", "workflow_dispatch"],
+    after: { workflows: ["check"], types: ["completed"], branches: ["main"] },
     grants: {
       plan: { contents: "read", actions: "read" },
       publish: { contents: "write", "pull-requests": "read" },
@@ -125,6 +127,10 @@ function workflow(file: string, data: Workflow, inspect = inspector()) {
   expect(on.push, `${file} must restrict push to ${JSON.stringify(policy.push)}.`).toEqual(
     policy.push,
   );
+  expect(
+    on.workflow_run,
+    `${file} must restrict workflow_run to ${JSON.stringify(policy.after)}.`,
+  ).toEqual(policy.after);
   expect(permissions, `${file} must grant only contents read permission by default.`).toEqual({
     contents: "read",
   });
@@ -272,10 +278,20 @@ test("a nightly signs and publishes only in its own jobs, and never for a pull r
   const changed = (jobs: Record<string, Fields>) => () =>
     workflow("nightly.yml", { ...nightly, jobs: { ...nightly.jobs, ...jobs } });
   changed({})();
-  for (const event of ["pull_request", "pull_request_target", "push", "workflow_run"])
+  for (const event of ["pull_request", "pull_request_target", "push"])
     expect(() =>
       workflow("nightly.yml", { ...nightly, on: { ...nightly.on, [event]: null } }),
     ).toThrow("must run only on");
+  const after = nightly.on.workflow_run as Fields;
+  for (const other of [
+    null,
+    { ...after, branches: undefined },
+    { ...after, branches: ["main", "next"] },
+    { ...after, workflows: ["check", "Draft a release"] },
+  ])
+    expect(() =>
+      workflow("nightly.yml", { ...nightly, on: { ...nightly.on, workflow_run: other } }),
+    ).toThrow("restrict workflow_run");
   const key = references(["NIGHTLY_SIGNING_KEY"]);
   for (const jobs of Array.of<Record<string, Fields>>(
     { plan: { ...plan, permissions: { contents: "write" } } },

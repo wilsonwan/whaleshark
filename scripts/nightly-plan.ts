@@ -30,9 +30,12 @@ export function planNightly(
   if (env.NIGHTLY !== "on") return { skip: "the repository variable `NIGHTLY` is not `on`" };
   if (env.GITHUB_REF !== "refs/heads/main")
     return { skip: "only `main` is built, and this run is for another branch or tag" };
-  const scheduled = env.GITHUB_EVENT_NAME === "schedule";
-  if (!scheduled && env.GITHUB_EVENT_NAME !== "workflow_dispatch")
-    throw new Error("Expected a scheduled or a manual run.");
+  const checkEnded = env.GITHUB_EVENT_NAME === "workflow_run";
+  const automatic = checkEnded || env.GITHUB_EVENT_NAME === "schedule";
+  if (!automatic && env.GITHUB_EVENT_NAME !== "workflow_dispatch")
+    throw new Error("Expected a run after `check`, a scheduled or a manual run.");
+  if (checkEnded && env.CHECK_EVENT !== "push")
+    return { skip: "the `check` run that started this run was not for a push to `main`" };
   const git = (...args: string[]) => runCommand("git", args, 30000, run).trim();
   const commit = git("rev-parse", "HEAD");
   if (commit !== env.GITHUB_SHA) throw new Error("The checkout must match the run's commit.");
@@ -46,7 +49,7 @@ export function planNightly(
   if (finished) {
     if (git("rev-parse", `refs/tags/v${newest}^{commit}`) === commit)
       return { skip: `the newest nightly, ${newest}, already is this commit` };
-    if (scheduled && now.getTime() - publishedAt(newest, run) < gapHours * 3_600_000)
+    if (automatic && now.getTime() - publishedAt(newest, run) < gapHours * 3_600_000)
       return {
         skip: `the newest nightly, ${newest}, was published less than ${gapHours} hours ago`,
       };

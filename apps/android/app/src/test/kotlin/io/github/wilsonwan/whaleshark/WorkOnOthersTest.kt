@@ -712,8 +712,31 @@ class WorkOnOthersTest : ComputersFixture() {
         source.change(arrived())
         settle()
         loaded("message")
+        compose.waitUntil(10_000) { !app.drafts[DraftKey("Lamp", "new")].empty }
         tag("message").assertTextContains("unfinished")
         assertTrue(destination.timelineCalls().any { it.endsWith(" new") })
+    }
+
+    @Test
+    fun aDraftThatCannotBeSavedIsNamedInTheNewConversation() = runTest {
+        val (source, destination) = moveMenu()
+        val before = DraftKey("Kiln", "s")
+        compose.runOnIdle { app.drafts[before] = Draft("unfinished") }
+        val inTheWay =
+            app.noBackupFilesDir.resolve("drafts").resolve(draftFileName(DraftKey("Lamp", "new")))
+        assertTrue(inTheWay.mkdirs())
+        row("confirm-move").performClick()
+        settle()
+        destination.change(FakeMachine.session("new", "there"))
+        source.change(arrived())
+        settle()
+        compose.waitUntil(10_000) { before in app.drafts.notes }
+        press("session-new")
+        loaded("message")
+        compose
+            .onNodeWithText("Your draft is still in the old session.", substring = true)
+            .assertExists()
+        assertEquals("unfinished", app.drafts[before].text)
     }
 
     private suspend fun TestScope.hears(fakes: Map<String, FakeMachine>, name: String) {

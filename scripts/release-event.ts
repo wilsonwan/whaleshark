@@ -24,7 +24,7 @@ function readGit(run?: Runner) {
 /** The nightly version that a run on `main` was given to build. */
 function nightlyEvent(env: NodeJS.ProcessEnv, repository: string, root: string, run?: Runner) {
   if (
-    !["schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME ?? "") ||
+    !["workflow_run", "schedule", "workflow_dispatch"].includes(env.GITHUB_EVENT_NAME ?? "") ||
     env.GITHUB_REF !== "refs/heads/main" ||
     !/^[0-9a-f]{40}$/.test(env.GITHUB_SHA ?? "")
   )

@@ -343,11 +343,14 @@ internal class Drafts(
 
     suspend fun moveText(from: DraftKey, to: DraftKey) {
         if (!canMoveText(from, to)) return
-        val failure = "Could not save the moved draft. Free up space and try again."
+        fun failed() {
+            notes[from] = "Could not save the moved draft. Free up space and try again."
+            notes[to] = "Your draft is still in the old session. It could not be saved here."
+        }
         if (from in edits) {
             finishReplacement(from)
             if (!saveCurrent(from)) {
-                notes[from] = failure
+                failed()
                 return
             }
             snapshotFlow { canMoveText(from, to) }.first { it }
@@ -370,7 +373,7 @@ internal class Drafts(
         reserved += from
         try {
             if (!writeNow(to, destination, hidden(to), kept(to), source)) {
-                notes[from] = failure
+                failed()
                 return
             }
         } finally {
@@ -379,7 +382,7 @@ internal class Drafts(
         movedFrom[to] = source
         this[from] = rest
         this[to] = destination
-        if (files) notes[to] = note
+        if (files) notes[to] = note else notes.remove(to)
         if (warning != null) warnings[to] = warning
     }
 

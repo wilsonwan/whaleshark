@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { encodeMessage, MessageReader, preamble, type Message } from "@whaleshark/protocol";
+import {
+  encodeMessage,
+  MessageReader,
+  preamble,
+  type Message,
+  type Reply,
+} from "@whaleshark/protocol";
 import { ServerConnection, type Clock } from "./connection.ts";
 import { Directory } from "./directory.ts";
 import type { FolderReader } from "./folders.ts";
@@ -195,6 +201,7 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
   const clock = options.clock ?? new FakeClock();
   const data: { transfer: number; bytes: Uint8Array; after: number }[] = [];
   const sent: Message[] = [];
+  const awaited = new Map<number, (reply: Reply) => void>();
   const reader = new MessageReader({
     onData: (transfer, bytes) => data.push({ transfer, bytes, after: sent.length }),
   });
@@ -217,6 +224,7 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
           if (result.kind !== "message") throw new Error(result.kind);
           sent.push(result.message);
           options.onMessage?.(result.message);
+          if (result.message.type === "reply") awaited.get(result.message.id)?.(result.message);
         }
       },
       unsentBytes: () => options.unsentBytes?.() ?? 0,
@@ -238,5 +246,11 @@ export function setupConnection(options: ConnectionSetupOptions = {}) {
       connection.receive(Buffer.concat([preamble, encodeMessage({ ...clientHello(), features })])),
     request: (id: number, method: string, params?: unknown) =>
       connection.receive(encodeMessage({ type: "request", id, method, params })),
+    reply: (id: number) =>
+      new Promise<Reply>((resolve) => {
+        const reply = sent.find((message) => message.type === "reply" && message.id === id);
+        if (reply?.type === "reply") resolve(reply);
+        else awaited.set(id, resolve);
+      }),
   };
 }

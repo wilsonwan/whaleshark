@@ -67,6 +67,7 @@ internal class MachineBringing(
 
     private fun ask(entry: Bringing, connection: Connected) {
         val request = Asked(connection)
+        val before = machine.clones.known
         asked[entry.key] = request
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val reply =
@@ -86,8 +87,10 @@ internal class MachineBringing(
                     }
                 is SessionResult.Failure ->
                     if (reply.replyLost || connection !== machine.connection) return@launch
-                    else if (reply.code == ErrorCodes.TOO_MANY_CLONES) request.waits = true
-                    else failed(entry, BringFailure(reply.message, reply.code))
+                    else if (reply.code == ErrorCodes.TOO_MANY_CLONES) {
+                        request.waits = true
+                        if (machine.clones.known !== before) observe()
+                    } else failed(entry, BringFailure(reply.message, reply.code))
             }
         }
     }
