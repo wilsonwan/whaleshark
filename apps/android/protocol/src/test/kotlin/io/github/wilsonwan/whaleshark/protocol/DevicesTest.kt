@@ -31,6 +31,7 @@ internal fun compareDevices(raw: JsonObject, read: DeviceList) {
         assertEquals(one.text("mark"), device.mark)
         assertEquals(one.text("connection"), device.connection?.name?.lowercase())
         assertEquals("isAsleep" in one, device.isAsleep)
+        assertEquals("isEmpty" in one, device.isEmpty)
         assertEquals(one.text("waitsFor"), device.waitsFor)
         val build = one["build"]?.jsonObject
         assertEquals(build?.text("id"), device.opened?.build)

@@ -140,6 +140,8 @@ export const deviceSchema = z.object({
   mark: z.string().max(64).optional().catch(undefined),
   /** Only on a phone whose screen is shown: it is off, and the next input turns it on. */
   isAsleep: z.literal(true).optional().catch(undefined),
+  /** Only on a desktop that somebody watches: no program has a window open. */
+  isEmpty: z.literal(true).optional().catch(undefined),
   use: deviceUseSchema.optional(),
   /** The stopped id of a running emulator. */
   offId: deviceIdSchema.optional(),

@@ -2836,6 +2836,8 @@ With the feature in use, `devices.start` takes `{ session }` to start or find th
 
 A desktop starts at 1280 × 800. A size change precedes the next full picture. All qualities send whole PNG images (flags 1 and 2) on change, at most 15 a second for `high` and 5 for `low` and `still`. Confirm the data as usual. The server finishes the current image before asking for the latest changes.
 
+The row of a desktop has `isEmpty: true` while no program has a window open on it. A minimised window counts as open. The server knows this only while a connection shows the desktop, takes the field away soon after a window opens, and gives it once there was no window for 1.5 seconds. The field is absent whenever the server cannot tell, and from an older server, so its absence says nothing about windows.
+
 Input works in all three qualities. Finger 0 holds the left button, scroll moves the wheel and text may temporarily replace the desktop clipboard to paste Unicode. Rotate and Android Home do nothing. Two more client frames use the same big-endian numbers and places as above. `encodeDesktopInput` makes them. Receivers without the feature skip them.
 
 | First byte | Then                                                                                                                                                                           |

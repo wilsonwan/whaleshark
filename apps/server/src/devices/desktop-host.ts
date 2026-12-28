@@ -9,6 +9,7 @@ import { findProgram, pathFolders } from "../agent-program.ts";
 import { agentVariable, programsOf, signalPrograms } from "../agent-programs.ts";
 import { linuxSystems, readLinuxRelease } from "../linux-systems.ts";
 import { keepClipboard } from "./desktop-clipboard.ts";
+import { watchWindows } from "./desktop-windows.ts";
 import { DeviceRefused } from "./platform.ts";
 
 function installation(os: string) {
@@ -57,6 +58,8 @@ export interface DesktopHost {
   env: NodeJS.ProcessEnv;
   enableControls?(): void;
   keepClipboard: (text: string) => void;
+  /** Calls `changed` as `watchWindows` does, until the returned function is called. */
+  watchWindows?(changed: (areOpen: boolean | undefined) => void): () => void;
   close(): Promise<void>;
 }
 
@@ -170,6 +173,7 @@ export async function launchDesktop(dataDir: string, ended: () => void): Promise
         if (failed) break;
         ready = true;
         let controls = false;
+        const xSocket = "/tmp/.X11-unix/X" + number;
         return {
           socket,
           env,
@@ -188,8 +192,9 @@ export async function launchDesktop(dataDir: string, ended: () => void): Promise
               spawn(registry, [], { env, cwd: root, stdio: "ignore" }).on("error", () => {});
           },
           keepClipboard: (text) => {
-            if (!closing) keepClipboard("/tmp/.X11-unix/X" + number, cookie, text);
+            if (!closing) keepClipboard(xSocket, cookie, text);
           },
+          watchWindows: (changed) => watchWindows(xSocket, cookie, changed),
         };
       }
       await delay(25);

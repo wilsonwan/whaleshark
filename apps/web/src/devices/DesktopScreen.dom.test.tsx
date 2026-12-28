@@ -340,7 +340,7 @@ test.runIf(hasChrome).each([
     const at = await watching();
     act(() => setWindowSize(width, height));
     const { toolsWidth } = getLayout().state;
-    const display = at.canvas.parentElement!.parentElement!;
+    const display = at.canvas.closest("section, .\\@container")!;
     const fit = display.outerHTML;
     await at.user.click(button("Show desktop at 100%"));
     expect(screen.getByRole("region", { name: "Linux desktop" }).tabIndex).toBe(0);
@@ -404,6 +404,59 @@ test.runIf(hasChrome).each([
     }
   },
 );
+
+const emptyMessage = () => screen.queryByText("Nothing is open on this desktop");
+
+test("a desktop without windows says so, lets everything through and is quiet once one opens", async () => {
+  const at = await watching();
+  expect(emptyMessage()).toBeNull();
+  const shows = (more: object) =>
+    at.changed({ tools: "ready", devices: [{ ...desktop, ...more }, pixel] });
+  await shows({ isEmpty: true });
+  const status = emptyMessage()!.closest("[role=status]")!;
+  within(status as HTMLElement).getByText("Ask the agent to open a program.");
+  expect(status.classList).toContain("pointer-events-none");
+  expect(screen.getByRole("region", { name: "Linux desktop" }).contains(status)).toBe(false);
+  await at.user.click(button("Show desktop at 100%"));
+  expect(emptyMessage()).not.toBeNull();
+  await at.user.click(button("Fit desktop to pane"));
+  const field = await at.take();
+  expect(document.activeElement).toBe(field);
+  expect(emptyMessage()).not.toBeNull();
+  await at.user.keyboard("a");
+  expect(at.sent()).toHaveLength(2);
+  await shows({});
+  expect(emptyMessage()).toBeNull();
+  expect(status.isConnected).toBe(true);
+  await shows({ isEmpty: true });
+  expect(emptyMessage()).not.toBeNull();
+  await at.user.click(button("Give back"));
+  expect(emptyMessage()).not.toBeNull();
+});
+
+test("waiting and a failure win over the message of an empty desktop", async () => {
+  const at = await startApp(features);
+  await waitFor(() => expect(at.fake.waiting()).toContain("devices.list"));
+  await at.list({ tools: "ready", devices: [{ ...desktop, isEmpty: true }] });
+  await at.user.click(button(/^Linux desktop/));
+  const { transfer } = await at.attached();
+  screen.getByText("Waiting for the desktop…");
+  expect(emptyMessage()).toBeNull();
+  const picture = { isFull: true, isImage: true, time: 1, bytes: new Uint8Array(8) };
+  await at.frames(transfer, encodeDeviceSize(1280, 800), ...encodeDevicePicture(picture, 99));
+  expect(screen.queryByText("Waiting for the desktop…")).toBeNull();
+  expect(emptyMessage()).not.toBeNull();
+  await act(async () =>
+    at.fake.emit({
+      kind: "event",
+      connection: 1,
+      name: "devices.ended",
+      data: { transfer, reason: "failed" },
+    }),
+  );
+  button("Try again");
+  expect(emptyMessage()).toBeNull();
+});
 
 test("sleep, a lost connection and a stopped screen explain how to continue", async () => {
   const at = await watching();

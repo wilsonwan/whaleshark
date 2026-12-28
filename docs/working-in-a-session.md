@@ -614,6 +614,10 @@ read small text. In a small space the video is smaller too, which saves data. Th
 video with `ffmpeg`. Without that program, or with an older app, you see separate pictures instead,
 which move less smoothly and use more data.
 
+A desktop starts with no program open. While that is so, the picture says **Nothing is open on this
+desktop**. Ask the agent to open a program, and the message goes away by itself. It comes back when
+the last window closes. An older server shows only the black screen.
+
 A session gets one desktop. Up to three can run on the computer if it has enough free memory.
 Press **Take over** to control it. If another window has control, you can still watch. Press
 **Give back** in that window, then try again on your phone.
