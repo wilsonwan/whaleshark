@@ -238,6 +238,9 @@ What an agent can do on a linked computer:
   Files cannot be attached for another computer.
 - **When the connection breaks**, the work there goes on. The agent is told after two minutes, and hears of
   the end when the computer is back.
+- **Results come back by themselves**, from a subagent and from a session that an agent started there for
+  you. For such a session, both computers need a version of Whaleshark that can do this. With an older one,
+  the agent is told to look for itself.
 - **You see the session in your list**, below the one that started it, with the name of its computer. The
   line in the conversation opens it. The app must be connected to both computers. When one of them is away,
   the session shows that and stays as it was last known.

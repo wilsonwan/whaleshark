@@ -253,7 +253,12 @@ describe("on a server of its own", () => {
         { id, state: "done", lastMessage: { seq: items[1]!.seq, text: "Working in " + folder } },
       ],
     });
-    expect(await timeline(client, caller)).toHaveLength(1);
+    await waitForState(client, caller, "done");
+    expect(
+      (await timeline(client, caller)).filter((item) => item.kind === "user" && item.from),
+    ).toMatchObject([
+      { from: { session: id }, text: expect.stringContaining("Working in " + folder) },
+    ]);
     await stop(server);
     await serve();
     const again = await connect();

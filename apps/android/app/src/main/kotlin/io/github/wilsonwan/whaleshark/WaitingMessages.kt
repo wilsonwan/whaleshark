@@ -393,7 +393,7 @@ internal fun RowText(
             entry.from
                 ?.takeIf { word == null }
                 ?.let {
-                    if (AwaySession.ofStarter(it) == null) "From another session"
+                    if (AwaySession.ofSender(it) == null) "From another session"
                     else "From a session on another computer"
                 }
         val line = listOfNotNull(sender, status, files?.takeIf { text.isNotBlank() && !problem })

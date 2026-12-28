@@ -131,6 +131,27 @@ class AwaySubagentTest : ConversationFixture() {
         assertEquals(1, opened.size)
     }
 
+    private fun report(seq: Int) =
+        row(seq).changed {
+            put("text", "It works.")
+            putJsonObject("from") { put("session", "away-for:$LAMP:there") }
+        }
+
+    @Test
+    fun aMessageOfASessionThereNamesAndOpensIt() = runTest {
+        openBeside("there", rowAt = ::report)
+        await(hasContentDescription("From New session: It works."))
+        press("message-from")
+        assertEquals(listOf("l/there"), opened)
+    }
+
+    @Test
+    fun aMessageOfAnUnknownSessionThereOpensNothing() = runTest {
+        openBeside("another", rowAt = ::report)
+        await(hasContentDescription("From a session on another computer: It works."))
+        tag("message-from").assertHasNoClickAction()
+    }
+
     @Test
     fun theLineNamesTheComputerAndOpensTheSessionThere() = runTest {
         openBeside("there")

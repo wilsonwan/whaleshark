@@ -91,7 +91,7 @@ internal fun ConversationItem(
     ) {
         when (val content = item.content) {
             is ItemContent.User -> {
-                UserText(content, item.id, subagents.sessionTitle)
+                UserText(content, item.id, subagents)
                 if (quickReply != null)
                     Selectable(Modifier.align(Alignment.End)) { QuickReplyLine(quickReply) }
             }
@@ -216,6 +216,25 @@ internal fun ItemContent.User.watchAuthor(): String? {
     else "From watching a pull request"
 }
 
+private class Sender(val name: String, val open: (() -> Unit)?)
+
+@Composable
+private fun senderOf(from: String, sessions: SubagentLinks): Sender {
+    val away = remember(from) { AwaySession.ofSender(from) }
+    if (away == null)
+        return Sender(
+            sessions.sessionTitle(from) ?: "another session",
+            sessions.openSession?.let { { it(from) } },
+        )
+    val known = knownComputer(SubagentPlace(away.computer, "", away.session))
+    val doors = LocalProjectDoors.current
+    return Sender(
+        known?.sessionTitle ?: "a session on another computer",
+        if (known?.hasSession != true || doors == null) null
+        else ({ doors.session(known.connection, away.session) }),
+    )
+}
+
 private val longestMessage = 220.dp
 private const val WIDEST_MESSAGE = 0.86f
 
@@ -237,11 +256,11 @@ internal fun QuickReplyLine(reply: QuickReply) {
 internal fun UserText(
     message: ItemContent.User,
     id: String? = null,
-    sessionTitle: (String) -> String? = { null },
+    sessions: SubagentLinks = SubagentLinks(),
 ) {
     val watch = message.watchAuthor()
-    val sender =
-        message.from?.let { revealHidden("From ${sessionTitle(it) ?: "another session"}").text }
+    val origin = message.from?.let { senderOf(it, sessions) }
+    val sender = origin?.let { revealHidden("From ${it.name}").text }
     val author =
         when (message.automatic) {
             "job-ended" -> "Sent when a job ended"
@@ -297,7 +316,25 @@ internal fun UserText(
                             if (watch != null) "wake-author-${message.automaticId}"
                             else "message-from"
                         )
-                        .clearAndSetSemantics {},
+                        .then(
+                            origin?.open?.let { open ->
+                                Modifier.clip(MaterialTheme.shapes.small)
+                                    .clickable(role = Role.Button, onClick = open)
+                                    .heightIn(min = touchTarget)
+                                    .wrapContentHeight()
+                                    .clearAndSetSemantics {
+                                        contentDescription = "Open session ${origin.name}"
+                                        role = Role.Button
+                                        onClick {
+                                            open()
+                                            true
+                                        }
+                                    }
+                            } ?: Modifier.clearAndSetSemantics {}
+                        ),
+                    color =
+                        if (origin?.open == null) Color.Unspecified
+                        else MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge,
                 )
             if (notes != null) SentNoteLines(notes)

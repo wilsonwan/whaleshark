@@ -6,6 +6,7 @@ import {
   type SessionState,
 } from "@whaleshark/protocol";
 import { cutString } from "./item-size.ts";
+import type { Reporter } from "./report-words.ts";
 
 /**
  * How long the server runs before it lets sessions go on, so that a new version that is taken back
@@ -25,7 +26,7 @@ export const forgetAfterMs = 3_000;
 const mostNamed = 5;
 const longestName = 80;
 
-/** Something of an agent that a restart cut off. `session` is there for a subagent that is one. */
+/** Something of an agent that a restart cut off. `session` is there for one that is a session. */
 export interface CutWork {
   kind: string;
   text: string;
@@ -34,6 +35,7 @@ export interface CutWork {
 
 const kindNames: Partial<Record<string, string>> = {
   subagent: "the subagent ",
+  session: "the session ",
   command: "the command ",
 };
 
@@ -171,8 +173,10 @@ const lostWords = "The last turn began with this message, which may not have rea
  * leaves space for `beside` characters more in a message.
  */
 export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string {
-  const told = `[From Whaleshark, not written by the person] ${lines(cut, ({ session }) =>
-    session === undefined ? "" : ` (${session}, read what it did with subagent_read)`,
+  const told = `[From Whaleshark, not written by the person] ${lines(cut, ({ kind, session }) =>
+    session === undefined
+      ? ""
+      : ` (${session}, read what it did with ${kind === "session" ? "session_read" : "subagent_read"})`,
   )}`;
   if (!message) return told;
   const head = `${told}\n\n${lostWords}\n\n`;
@@ -346,10 +350,10 @@ export class CutOffStore {
     return this.#wentOn.has(session);
   }
 
-  /** Adds a subagent that is a session of its own to what the last run left. */
-  addChild(parent: string, child: string, title: string): void {
+  /** Adds a subagent that is a session of its own, or a started session, to what the last run left. */
+  addChild(parent: string, child: string, title: string, kind: Reporter = "subagent"): void {
     const works = this.#left.get(parent) ?? [];
-    this.#left.set(parent, [...works, { kind: "subagent", text: title, session: child }]);
+    this.#left.set(parent, [...works, { kind, text: title, session: child }]);
     this.#write(parent);
   }
 

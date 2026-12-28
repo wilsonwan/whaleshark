@@ -233,6 +233,8 @@ export class Visitors {
         id === visitor ? (this.#claims.get(visitor)?.depth ?? 0) : own.depth(id),
       checkMode: (caller: string, target: string) =>
         target === visitor ? mode() : own.checkMode(caller, target),
+      reportsBack: (caller: string, session: string) =>
+        this.#claims.get(caller)?.hearsTurns ? own.reportsBack(caller, session) : undefined,
       computers: undefined,
     } satisfies Conversation;
   }
@@ -287,7 +289,10 @@ export class Visitors {
       worktree: base !== undefined,
     });
     if (!given.success) return { error: "invalid_input: The input does not fit the tool there" };
-    return this.#call(entry, visitor, given.data, signal, conversation);
+    const outcome = await this.#call(entry, visitor, given.data, signal, conversation);
+    return "text" in outcome && this.#claims.get(visitor)?.hearsTurns
+      ? { ...outcome, text: JSON.stringify({ ...JSON.parse(outcome.text), reportsBack: true }) }
+      : outcome;
   }
 
   #countStart(computer: string): Refusal | undefined {
@@ -370,6 +375,7 @@ export class Visitors {
         report: cutString(clean(last.report), maxReportLength + 1),
       }),
       ...(last.error !== undefined && { error: cutString(clean(last.error), 1000) }),
+      starterTurn: conversation.starterTurn(id),
     };
   }
 }

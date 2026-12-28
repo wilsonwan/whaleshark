@@ -38,10 +38,28 @@ export const claimSchema = z.object({
   hops: z.int().min(0).max(100),
   /** How many sessions started one another before it. */
   depth: z.int().min(0).max(100),
+  /** That computer tells it of the turns that it starts in a session of the person. */
+  hearsTurns: z.boolean().optional().catch(undefined),
 });
 export type Claim = z.output<typeof claimSchema>;
 
 const cutText = (max: number) => z.string().transform((text) => cutString(text, max));
+
+/** The turns that the starter caused, apart from those of the person. Earlier versions omit it. */
+const starterTurnSchema = z.object({
+  runs: z.boolean(),
+  /** The open question that an agent may answer. */
+  question: z.string().min(1).max(maxRequestIdLength).optional(),
+  /** The last one that ended, also when the person started another since. */
+  ended: z
+    .object({
+      turn: z.int().min(0).max(Number.MAX_SAFE_INTEGER),
+      state: z.enum(["done", "stopped", "error"]),
+      report: cutText(maxReportLength + 1).optional(),
+      error: cutText(1000).optional(),
+    })
+    .optional(),
+});
 
 /** Where a session stands that the other computer started. */
 export const newsSchema = z.object({
@@ -61,6 +79,7 @@ export const newsSchema = z.object({
     .optional(),
   report: cutText(maxReportLength + 1).optional(),
   error: cutText(1000).optional(),
+  starterTurn: starterTurnSchema.optional(),
 });
 export type News = z.output<typeof newsSchema>;
 

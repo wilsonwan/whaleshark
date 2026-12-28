@@ -232,7 +232,39 @@ class SubagentsSheetTest : ConversationFixture() {
         }
         settle()
         await(hasContentDescription("From Tides: All tides are right."))
-        tag("message-from").assertExists()
+        tag("message-from").assertContentDescriptionEquals("Open session Tides")
+        press("message-from")
+        assertEquals(listOf("c"), openedSessions)
+    }
+
+    @Test
+    fun aReportOfAStartedSessionNamesAndOpensIt() = runTest {
+        open(
+            1,
+            {
+                row(1).changed {
+                    put("text", "Session \"Tides\" (c) ended its turn: done.")
+                    putJsonObject("from") { put("session", "c") }
+                }
+            },
+        ) {
+            change(
+                child("c", "done", "Tides").let { entity ->
+                    JsonObject(
+                        entity +
+                            ("data" to
+                                entity.getValue("data").jsonObject.changed {
+                                    put("parent", JsonNull)
+                                    put("startedBy", "s")
+                                })
+                    )
+                }
+            )
+        }
+        settle()
+        await(hasContentDescription("From Tides:", substring = true))
+        press("message-from")
+        assertEquals(listOf("c"), openedSessions)
     }
 
     @Test
