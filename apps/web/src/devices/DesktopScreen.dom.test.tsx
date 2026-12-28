@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,9 +13,10 @@ import {
   type Device,
 } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeAll, afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { showToolsTab } from "../shell";
 import { getLayout } from "../layout";
+import { chrome, hasChrome, startChromeFirst } from "../test/chrome";
 import { handledShortcut } from "../test/keys";
 import { resetToolTabs, setWindowSize } from "../test/app";
 import { deferred } from "../test/agents";
@@ -322,12 +323,7 @@ function measure(canvas: HTMLCanvasElement) {
   };
 }
 
-const chrome = process.env.CHROME_BIN ?? "google-chrome";
-const hasChrome = spawnSync(chrome, ["--version"]).status === 0;
-// Its first start on a computer is slow, and must not count towards the first of these tests.
-beforeAll(() => {
-  if (hasChrome) spawnSync(chrome, ["--headless", "--no-first-run", "--dump-dom", "about:blank"]);
-});
+startChromeFirst();
 test.runIf(hasChrome).each([
   [1920, 1080, 1],
   [2560, 1440, 1],
