@@ -6126,6 +6126,15 @@ const shownDevices = [
     connection: "cable",
     problem: "usb-rules",
   },
+  {
+    id: "desktop/6f1c2d3e",
+    name: "Fix the login page",
+    kind: "desktop",
+    platform: "linux",
+    session: "session-1",
+    state: "ready",
+    isEmpty: true,
+  },
 ];
 const deviceLists = [
   { tools: "ready", devices: shownDevices },

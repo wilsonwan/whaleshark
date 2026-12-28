@@ -38,6 +38,7 @@ internal fun DesktopScreen(
     hold: DeviceHold?,
     obstacle: String?,
     stopped: Boolean,
+    isEmpty: Boolean,
     devices: (() -> Unit)?,
     back: () -> Unit,
 ) {
@@ -214,6 +215,7 @@ internal fun DesktopScreen(
                     },
                     color = Color.White,
                 )
+            else if (isEmpty) EmptyDesktop(Modifier.align(Alignment.Center))
             if (landscape && held == null && bar) Box(Modifier.padding(8.dp)) { Controls() }
         }
         if (held != null || !landscape)
@@ -234,3 +236,27 @@ internal fun DesktopScreen(
             }
     }
 }
+
+@Composable
+private fun EmptyDesktop(modifier: Modifier) =
+    Column(
+        modifier
+            .padding(8.dp)
+            .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.large)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Nothing is open on this desktop",
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "Ask the agent to open a program.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }

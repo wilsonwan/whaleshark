@@ -259,6 +259,7 @@ private fun DevicePage(
                 else -> null
             },
             device == null || shown.gone,
+            isEmpty = device?.isEmpty == true,
             toList,
             back,
         )
