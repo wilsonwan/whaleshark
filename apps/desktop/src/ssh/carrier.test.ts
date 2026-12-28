@@ -7,6 +7,7 @@ import {
   unlinkSync,
   statSync,
   symlinkSync,
+  readdirSync,
   readFileSync,
   existsSync,
   writeFileSync,
@@ -814,6 +815,15 @@ describe("the private askpass listener", () => {
     writeFileSync(path, "keep");
     expect(await prompts.listen(folder, process.execPath, helper)).toBe(false);
     expect(readFileSync(path, "utf8")).toBe("keep");
+  });
+
+  test("a listener that is closed while it opens makes no files", async () => {
+    const other = join(folder, "other");
+    const closing = new AskpassServer();
+    const listening = closing.listen(other, process.execPath, helper);
+    closing.close();
+    expect(await listening).toBe(false);
+    expect(readdirSync(other)).toEqual([]);
   });
 
   test("neither page can act while a replaced page's attempt is cancelling", () => {

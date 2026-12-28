@@ -229,6 +229,7 @@ const parentDeathLauncher = ["setpriv", "--pdeathsig", "KILL", "--"];
 export async function endsWithApp(
   env: NodeJS.ProcessEnv,
   spawn?: Spawn,
+  signal?: AbortSignal,
 ): Promise<readonly string[]> {
   const [program = "", ...args] = parentDeathLauncher;
   const run = await runLimited(program, [...args, "true"], {
@@ -236,6 +237,7 @@ export async function endsWithApp(
     maxBytes: 1024,
     env,
     spawn,
+    signal,
   });
   return run.kind === "done" && run.exitCode === 0 ? parentDeathLauncher : [];
 }

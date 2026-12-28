@@ -90,8 +90,10 @@ export class ModelFiles {
    * Whether the file can be loaded. Its size must be `bytes`, and its checksum is computed only
    * when its size or modification time differ from the ones recorded when it was last checked. A
    * file that fails is deleted and logged. A file that cannot be read is logged and kept.
+   * Rejects with the reason of the signal when it aborts, and then changes nothing.
    */
-  async verify(file: CheckedFile): Promise<boolean> {
+  async verify(file: CheckedFile, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted();
     const path = this.path(file);
     const stats = regularFile(path);
     if (stats === undefined) {
@@ -106,11 +108,13 @@ export class ModelFiles {
     if (recorded?.size === stats.size && recorded.mtimeMs === stats.mtimeMs) return true;
     let isRight: boolean;
     try {
-      isRight = await hasChecksum(path, file);
+      isRight = await hasChecksum(path, file, signal);
     } catch (error) {
+      signal?.throwIfAborted();
       this.#log(`Cannot read ${file.file}: ${messageText(osReason(error), 300)}`);
       return false;
     }
+    signal?.throwIfAborted();
     if (!isRight) {
       this.#discard(file, "its checksum does not match");
       return false;

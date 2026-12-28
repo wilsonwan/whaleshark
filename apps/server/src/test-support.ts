@@ -33,6 +33,7 @@ import {
 } from "@whaleshark/protocol";
 import { killProcessGroup } from "./agent-process.ts";
 import { serverArgs, socketPathFor } from "./paths.ts";
+import { endProcessesWith } from "./test-processes.ts";
 import { noteServer } from "./test-record.ts";
 
 const refusingProgram = `#!/bin/sh
@@ -344,8 +345,8 @@ export async function temporaryFolder(): Promise<{ path: string; remove: () => P
     path,
     async remove() {
       await Promise.all(stopping.values());
-      // A program that was just stopped may still write its last file.
-      await rm(path, { recursive: true, force: true, maxRetries: 5 });
+      await endProcessesWith(path);
+      await rm(path, { recursive: true, force: true });
     },
   };
 }
