@@ -119,7 +119,7 @@ test("a pull request rehearses a nightly of the date, once the nightly key and c
     calls.push(args);
     return { status: 0, stdout: Buffer.from(sha + "\n"), stderr: Buffer.alloc(0) };
   };
-  for (const name of ["schedule", "workflow_dispatch"])
+  for (const name of ["workflow_run", "schedule", "workflow_dispatch"])
     expect(checkEvent({ ...main, GITHUB_EVENT_NAME: name }, root, run)).toBe(main.NIGHTLY_VERSION);
   expect(calls.slice(0, 2)).toEqual([
     ["rev-parse", "HEAD"],

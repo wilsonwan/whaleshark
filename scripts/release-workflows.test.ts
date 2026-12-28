@@ -333,14 +333,19 @@ ${keys.map((key) => `      ${key}: \${{ secrets.${key} }}`).join("\n")}`);
 test("a nightly run is planned, built, signed and published by scripts, one run at a time", () => {
   expect(nightly.split("\n  plan:\n")[0]).toBe(`name: Publish a nightly
 on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
   schedule:
-    - cron: "23 * * * *"
+    - cron: "7-57/10 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: nightly
   cancel-in-progress: false
+  queue: max
 jobs:`);
   expect(jobs(nightly)).toEqual(["plan", "build", "android", "sign", "publish"]);
   expect(job(nightly, "plan")).toEqual([
@@ -358,8 +363,10 @@ jobs:`);
         run: node scripts/plan-nightly.ts
         env:
           NIGHTLY: \${{ vars.NIGHTLY }}
+          CHECK_EVENT: \${{ github.event.workflow_run.event }}
           GH_TOKEN: \${{ github.token }}`,
   ]);
+  expect(nightly.match(/github\.event\./g)).toHaveLength(1);
   expect(job(nightly, "build")).toEqual([
     `    needs: plan
     if: needs.plan.outputs.version != ''
