@@ -4,7 +4,7 @@ import type { ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, expect, test } from "vite-plus/test";
 import type { HubState, McpServer } from "@whaleshark/protocol";
 import { Directory } from "../directory.ts";
 import { httpDocs, reply, serveDocs, type Received } from "../mcp/http-docs.ts";
@@ -13,6 +13,7 @@ import type { Call } from "../methods.ts";
 import type { ChangeNotice } from "../notifications/changes.ts";
 import type { Ssh } from "../phones/ssh.ts";
 import { memoryDatabase } from "../test-connection.ts";
+import { isolatedEnvironment, removeIsolatedEnvironment, withTimeout } from "../test-support.ts";
 import { maxPayload } from "../tools/relay-buffers.ts";
 import { systemSessionClock } from "../timeline.ts";
 import { Hub } from "./index.ts";
@@ -43,6 +44,7 @@ class Computer {
   readonly socket: Socket;
   closed = false;
   #text = "";
+  readonly #waiting = new Map<number, (reply: Reply) => void>();
 
   constructor(greeting: string) {
     this.socket = connect(join(root, hubSocketName));
@@ -51,7 +53,13 @@ class Computer {
     this.socket.setEncoding("utf8").on("data", (text: string) => {
       const lines = (this.#text + text).split("\n");
       this.#text = lines.pop()!;
-      this.replies.push(...lines.map((line) => JSON.parse(line) as Reply));
+      for (const line of lines) {
+        const reply = JSON.parse(line) as Reply;
+        this.replies.push(reply);
+        if (reply.id === undefined) continue;
+        this.#waiting.get(reply.id)?.(reply);
+        this.#waiting.delete(reply.id);
+      }
     });
     this.socket.write(greeting);
     computers.push(this);
@@ -61,11 +69,11 @@ class Computer {
     this.socket.write(requests.map((request) => `${JSON.stringify(request)}\n`).join(""));
   }
 
-  async answer(id: number): Promise<Reply> {
-    await expect
-      .poll(() => this.replies.some((one) => one.id === id), { timeout: 10_000 })
-      .toBe(true);
-    return this.replies.find((one) => one.id === id)!;
+  answer(id: number): Promise<Reply> {
+    const known = this.replies.find((one) => one.id === id);
+    if (known) return Promise.resolve(known);
+    const coming = new Promise<Reply>((resolve) => this.#waiting.set(id, resolve));
+    return withTimeout(coming, 10_000, `the answer ${id}`);
   }
 
   async servers(): Promise<{ id: string; name: string; status: string }[]> {
@@ -93,7 +101,7 @@ const program = (args: string[] = [], more: object = {}) => ({
   kind: "command" as const,
   command: process.execPath,
   args: [notes, ...args],
-  env: {},
+  env: { NODE_COMPILE_CACHE: isolatedEnvironment().NODE_COMPILE_CACHE! },
   secretEnv: [],
   ...more,
 });
@@ -122,6 +130,8 @@ const call = (id: number, server: McpServer, tool = "show_message", args: object
   tool,
   arguments: args,
 });
+
+afterAll(removeIsolatedEnvironment);
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "ws-hub-"));
@@ -552,11 +562,14 @@ test("a program runs in an empty folder of its own, from the entry alone, and en
   lamp.send({ do: "end", session: 1 });
   await expect.poll(() => readdirSync(folder)).toEqual([]);
 
-  for (let session = 0; session < maxPrograms + 2; session++) {
+  const lookUp = async (session: number) => {
     lamp.send({ ...call(100 + session, server, "lookup"), session });
     expect(await lamp.answer(100 + session)).toMatchObject({ is: "result" });
     expect(readdirSync(folder).length).toBeLessThanOrEqual(maxPrograms);
-  }
+  };
+  await Promise.all(Array.from({ length: maxPrograms }, (_, session) => lookUp(session)));
+  expect(readdirSync(folder)).toHaveLength(maxPrograms);
+  for (const session of [maxPrograms, maxPrograms + 1]) await lookUp(session);
   expect(readdirSync(folder)).toHaveLength(maxPrograms);
   lamp.socket.destroy();
   await expect.poll(() => readdirSync(folder), { timeout: 10_000 }).toEqual([]);

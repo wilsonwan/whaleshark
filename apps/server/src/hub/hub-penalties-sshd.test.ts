@@ -22,37 +22,6 @@ const newComputer = (index: number) => {
 
 const skips = withoutSshd || withoutPenalties();
 
-describe.skipIf(skips)("an SSH server with its default penalties", { timeout: 90_000 }, () => {
-  registerPhoneHooks("yes");
-
-  test("20 computers join at once, and each can hand over its notices", async () => {
-    await startHub();
-    const app = await connect();
-    await chooseItself(app);
-    const computers = Array.from({ length: 20 }, (_, index) => newComputer(index));
-    const admitted = await Promise.all(
-      computers.map(({ params }) => app.client.call("hub.admit", params)),
-    );
-    expect(admitted.map(({ state }) => state)).toEqual(computers.map(() => "admitted"));
-    const taken = await Promise.all(
-      computers.map(({ member }) => member.run("hub-take", { input: nothing })),
-    );
-    expect(taken.map(({ stdout }) => stdout)).toEqual(computers.map(takenText));
-  });
-
-  test("a code for a phone can be asked for again and again, also by a hub", async () => {
-    await startHub();
-    const app = await connect();
-    await chooseItself(app);
-    const { params } = newComputer(1);
-    expect(await app.client.call("hub.admit", params)).toMatchObject({ state: "admitted" });
-    for (let count = 0; count < 6; count++) {
-      const { pairing } = await makeCode(app);
-      await app.client.call("phones.cancel", { pairing });
-    }
-  });
-});
-
 describe.skipIf(skips)("an SSH server that takes no connections", { timeout: 90_000 }, () => {
   registerPhoneHooks("noauth:1 authfail:1 min:8");
 
@@ -75,5 +44,36 @@ describe.skipIf(skips)("an SSH server that takes no connections", { timeout: 90_
         interval: 1000,
       })
       .toBe("admitted");
+  });
+});
+
+describe.skipIf(skips)("an SSH server with its default penalties", { timeout: 90_000 }, () => {
+  registerPhoneHooks("yes");
+
+  test("a code for a phone can be asked for again and again, also by a hub", async () => {
+    await startHub();
+    const app = await connect();
+    await chooseItself(app);
+    const { params } = newComputer(1);
+    expect(await app.client.call("hub.admit", params)).toMatchObject({ state: "admitted" });
+    for (let count = 0; count < 6; count++) {
+      const { pairing } = await makeCode(app);
+      await app.client.call("phones.cancel", { pairing });
+    }
+  });
+
+  test("20 computers join at once, and each can hand over its notices", async () => {
+    await startHub();
+    const app = await connect();
+    await chooseItself(app);
+    const computers = Array.from({ length: 20 }, (_, index) => newComputer(index));
+    const admitted = await Promise.all(
+      computers.map(({ params }) => app.client.call("hub.admit", params)),
+    );
+    expect(admitted.map(({ state }) => state)).toEqual(computers.map(() => "admitted"));
+    const taken = await Promise.all(
+      computers.map(({ member }) => member.run("hub-take", { input: nothing })),
+    );
+    expect(taken.map(({ stdout }) => stdout)).toEqual(computers.map(takenText));
   });
 });

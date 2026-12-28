@@ -2,6 +2,10 @@ import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { flushCompileCache } from "node:module";
+
+// Node saves its compile cache only when a program ends by itself, and most of these are killed.
+flushCompileCache();
 
 const send = (fields: Record<string, unknown>) =>
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...fields }) + "\n");
