@@ -26,6 +26,7 @@ export function setup(
     db?: ReturnType<typeof memoryDatabase>;
     devices?: DevicePlatform;
     linkedWork?: HandlerOptions["linkedWork"];
+    runGit?: HandlerOptions["runGit"];
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
@@ -59,6 +60,7 @@ export function setup(
     dataDir: options.dataDir,
     devices: options.devices,
     ...(options.linkedWork && { linkedWork: options.linkedWork }),
+    ...(options.runGit && { runGit: options.runGit }),
     maxQueued: options.maxQueued,
     log,
     adapters: [

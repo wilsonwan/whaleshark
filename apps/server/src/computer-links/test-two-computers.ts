@@ -1,4 +1,6 @@
-import type { GitRepository, PermissionMode } from "@whaleshark/protocol";
+import { errorCode, type GitRepository, type PermissionMode } from "@whaleshark/protocol";
+import { missingGitMessage, type RunGit } from "../git-run.ts";
+import { MethodError } from "../method-error.ts";
 import type { SessionClock } from "../timeline.ts";
 import { project, setup } from "../tools/test-session-tools.ts";
 import { AwayWork } from "./away-work.ts";
@@ -19,6 +21,10 @@ const later = (clock: () => SessionClock): SessionClock => ({
   setTimeout: (run, ms) => clock().setTimeout(run, ms),
   clearTimeout: (timer) => clock().clearTimeout(timer),
 });
+
+/** What Git's runner says of the projects here, whose folders do not exist, without a process. */
+const runGit: RunGit = () =>
+  Promise.reject(new MethodError(errorCode.gitUnavailable, missingGitMessage));
 
 type Options = Parameters<typeof setup>[0];
 
@@ -65,6 +71,7 @@ export function twoComputers({
     row && { ...row, ...(row.id === project && { shared: { key: "example.com/api" } }) };
 
   const desk = setup({
+    runGit,
     ...deskOptions,
     linkedWork: (work: LinkedWork) => {
       visitors = new Visitors({
@@ -116,6 +123,7 @@ export function twoComputers({
   }
 
   const lamp = setup({
+    runGit,
     ...lampOptions,
     linkedWork: (work: LinkedWork) => {
       away = new AwayWork({

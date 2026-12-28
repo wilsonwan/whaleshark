@@ -153,9 +153,19 @@ export function characters(text: string): number {
   return count;
 }
 
+const inputSchemas = new WeakMap<z.ZodType, ListedTool["inputSchema"]>();
+
+function inputSchemaOf({ input }: ToolEntry): ListedTool["inputSchema"] {
+  const known = inputSchemas.get(input);
+  if (known) return known;
+  const { $schema: _, ...inputSchema } = z.toJSONSchema(input, { io: "input" });
+  inputSchemas.set(input, inputSchema);
+  return inputSchema;
+}
+
 export function listed(entry: ToolEntry): ListedTool {
-  const { $schema: _, ...inputSchema } = z.toJSONSchema(entry.input, { io: "input" });
-  return { name: entry.name, title: entry.title, description: entry.description, inputSchema };
+  const { name, title, description } = entry;
+  return { name, title, description, inputSchema: inputSchemaOf(entry) };
 }
 
 export function encodedBytes(value: unknown): number {
@@ -201,7 +211,7 @@ function entryProblem(entry: ToolEntry): string | undefined {
   }
   let schema: Record<string, unknown>;
   try {
-    schema = listed(entry).inputSchema;
+    schema = inputSchemaOf(entry);
   } catch (error) {
     return `its input cannot be written as JSON Schema: ${error instanceof Error ? error.message : String(error)}`;
   }

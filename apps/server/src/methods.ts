@@ -92,7 +92,7 @@ import { Images } from "./images.ts";
 import { computerReader } from "./computer-use.ts";
 import { listSessionPorts } from "./session-ports.ts";
 import { GitReader } from "./git.ts";
-import { gitRunner } from "./git-run.ts";
+import { gitRunner, type RunGit } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
 import { CommitTexts } from "./commit-text.ts";
 import { GitWriter, GitWriteSlots } from "./git-write.ts";
@@ -283,6 +283,8 @@ export interface HandlerOptions {
   maxQueued?: number;
   /** What stands in for the links to other computers in a test. */
   linkedWork?: (work: LinkedWork) => Pick<ComputerLinks, "computers" | "awaySessions">;
+  /** What runs Git. A runner of the server's own unless a test gives a fake. */
+  runGit?: RunGit;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
   idleCloseMs: number;
@@ -861,7 +863,7 @@ function serverHandlers(
     clock: sessionClock,
     processes: parts.processes,
   };
-  const runGit = gitRunner(gitOptions);
+  const runGit = options.runGit ?? gitRunner(gitOptions);
   const gitHub = new GitHub({
     tool: gitHubTool,
     environment: () => environments.get(),
