@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { ClientConnection, type KnownEvent } from "@whaleshark/protocol";
 import { expect } from "vite-plus/test";
 import { entryPath } from "../paths.ts";
-import { withTimeout } from "../test-support.ts";
+import { isolatedEnvironment, withTimeout } from "../test-support.ts";
 import type { PhonesOptions } from "./phones.ts";
 import { phoneProgram } from "./program.ts";
 import { systemSsh } from "./ssh.ts";
@@ -120,7 +120,7 @@ export class TestSshd {
           `HostKey ${key}`,
           `PidFile ${join(folder, "pid")}`,
           `AuthorizedKeysFile ${join(home, ".ssh/authorized_keys")}`,
-          `SetEnv HOME=${home}`,
+          `SetEnv HOME=${home} NODE_COMPILE_CACHE=${isolatedEnvironment().NODE_COMPILE_CACHE}`,
           "PermitUserRC no",
           "UsePAM no",
           // The folders above a test's home are writable for everyone, as /tmp is.
