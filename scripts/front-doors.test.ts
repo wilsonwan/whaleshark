@@ -16,6 +16,12 @@ describe("a file that reaches into another folder", () => {
     ['const view = import("../git/View")', "git/View.tsx"],
     ["const view = import(`../git/View`)", "git/View.tsx"],
     ['vi.mock("../git/paths", () => ({}))', "git/paths.ts"],
+    ['import "../ui/Button"; vi.mock("../git/paths")', "git/paths.ts"],
+    ["const path = `${here}../git/paths`", "git/paths.ts"],
+    ["const path = `../git/paths${end}`", "git/paths.ts"],
+    ['const path = "..\\/git/paths"', "git/paths.ts"],
+    ['const path = "\\u002e./git/paths"', "git/paths.ts"],
+    ['const path = "../git/p\\x61ths"', "git/paths.ts"],
   ])("%s is found", (source, reached) => {
     expect(reachesFrom("files/Tree.tsx", source)).toEqual([`${reached} <- files/Tree.tsx`]);
   });
@@ -26,6 +32,14 @@ describe("a file that reaches into another folder", () => {
     ]);
     expect(reachesFrom("App.tsx", 'import "./git/paths"')).toEqual(["git/paths.ts <- App.tsx"]);
   });
+});
+
+test("a path in a comment or inside a longer text reaches nothing", () => {
+  for (const source of [
+    '// import { shorten } from "../git/paths"',
+    `const text = 'import "../git/paths"'`,
+  ])
+    expect(reachesFrom("files/Tree.tsx", source)).toEqual([]);
 });
 
 test("the front door, the own folder, and the folders for everyone are free to use", () => {

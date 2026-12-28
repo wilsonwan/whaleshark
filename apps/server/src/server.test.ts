@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -304,7 +305,9 @@ describe("socket removed", () => {
       ["socket-gone", "folder-gone"].map((name) => startListening(join(root, name))),
     );
     unlinkSync(join(root, "socket-gone", "server.sock"));
-    rmSync(join(root, "folder-gone"), { recursive: true });
+    const movedAway = join(root, "folder-moved-away");
+    renameSync(join(root, "folder-gone"), movedAway);
+    rmSync(movedAway, { recursive: true });
     const [socketExit, folderExit] = await Promise.all([
       exitOf(socketGone!, 5000),
       exitOf(folderGone!, 5000),
