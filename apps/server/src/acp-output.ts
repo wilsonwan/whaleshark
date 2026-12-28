@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { GivenSecrets, secretMark } from "./given-secrets.ts";
 import { blockText, isObject, type Fields } from "./acp-updates.ts";
+import {
+  decodeEscapes as decode,
+  shortestHiddenStart,
+  SplitToken,
+  type TokenTail,
+} from "./split-token.ts";
 
-const decode = (text: string) =>
-  text.replace(/\\{1,2}u00([0-9a-f]{2})/giu, (_, hex: string) =>
-    String.fromCharCode(parseInt(hex, 16)),
-  );
+const maxToolTails = 2000;
 
 type Prefix = { length: number; escape: string; literal?: string };
 type Source = { sessionUpdate: string; messageId?: string; length: number };
@@ -18,8 +21,10 @@ export class AcpOutput {
   readonly #secret = new GivenSecrets();
   readonly #token: string;
   readonly #tails = new Map<string, Tail>();
-  readonly #tools = new Map<string, Prefix>();
-  #stderr?: Prefix;
+  readonly #split: SplitToken;
+  readonly #tools = new Map<string, TokenTail[]>();
+  #lastTool: TokenTail[] = [];
+  #stderr: TokenTail[] = [];
   #boundary?: Prefix;
   #active?: string;
   #send?: (params: unknown) => void;
@@ -28,6 +33,7 @@ export class AcpOutput {
   constructor(token: string) {
     this.#secret.add(0, token);
     this.#token = token;
+    this.#split = new SplitToken(token);
   }
 
   #prefix(prefix?: Prefix) {
@@ -68,12 +74,14 @@ export class AcpOutput {
   }
 
   stderr(line: string) {
-    const { text, prefix } = this.#read(
-      line.replace(/^stderr: /u, "").replace(/\r$/u, ""),
-      this.#stderr,
-    );
-    this.#stderr = prefix;
-    return "stderr: " + (prefix ? "" : text);
+    const piece = line.replace(/^stderr: /u, "").replace(/\r$/u, "");
+    const decoded = decode(piece);
+    const safe = this.#secret.scrub(decoded);
+    const text = safe === decoded ? piece : safe;
+    const { tails, hide } = this.#split.read(text, this.#stderr);
+    this.#stderr = tails;
+    if (tails.some(({ length }) => length >= shortestHiddenStart)) return "stderr: ";
+    return "stderr: " + (hide ? secretMark : text);
   }
 
   begin(sessionId: string, send: (params: unknown) => void) {
@@ -119,7 +127,14 @@ export class AcpOutput {
   }
 
   #full() {
-    return this.#tails.size + this.#tools.size >= 2000;
+    return this.#tails.size >= 2000;
+  }
+
+  #remember(key: string, tails: TokenTail[]) {
+    this.#tools.delete(key);
+    if (!tails.length) return;
+    if (this.#tools.size >= maxToolTails) this.#tools.delete(this.#tools.keys().next().value!);
+    this.#tools.set(key, tails);
   }
 
   #tool(sessionId: string, update: Fields) {
@@ -129,6 +144,10 @@ export class AcpOutput {
     const group = streamId(sessionId, toolCallId);
     const completed = update.status === "completed" || update.status === "failed";
     const nextGroup = completed ? streamId(sessionId) : group;
+    const boundary = this.#prefix(this.#boundary);
+    const before = [...this.#lastTool, ...this.#split.read(boundary, []).tails];
+    const seen = new Map<string, TokenTail>();
+    let last: TokenTail[] | undefined;
     for (const field of ["rawInput", "rawOutput", "content"]) {
       const value = update[field];
       if (value === undefined) continue;
@@ -139,22 +158,17 @@ export class AcpOutput {
         const slot = field + index++;
         const key = group + slot;
         const next = nextGroup + slot;
-        const previous = this.#tools.get(key) ?? this.#tools.get(next);
+        const { tails, hide } = this.#split.read(part, [
+          ...before,
+          ...(last ?? []),
+          ...(this.#tools.get(key) ?? []),
+          ...(this.#tools.get(next) ?? []),
+        ]);
         this.#tools.delete(key);
-        this.#tools.delete(next);
-        const { matched, prefix } = this.#read(part, previous);
-        if (prefix) {
-          if (this.#full()) {
-            changed = true;
-            return secretMark;
-          }
-          this.#tools.set(next, prefix);
-          if (completed || field !== "rawInput" || update.sessionUpdate === "tool_call_update") {
-            changed = true;
-            return secretMark;
-          }
-        }
-        if (matched) {
+        this.#remember(next, tails);
+        for (const tail of tails) seen.set(tail.length + tail.escape, tail);
+        if (!last || name !== "type") last = tails;
+        if (hide) {
           changed = true;
           return secretMark;
         }
@@ -165,6 +179,7 @@ export class AcpOutput {
         result.sensitive = true;
       }
     }
+    if (last) this.#lastTool = [...seen.values()];
     return result;
   }
 
@@ -197,6 +212,12 @@ export class AcpOutput {
     this.#tails.delete(key);
     const boundary = this.#boundary;
     this.#boundary = undefined;
+    const afterTool = this.#split.follow(piece, this.#lastTool);
+    if (afterTool.hide) {
+      this.#lastTool = this.#split.read(piece, this.#lastTool).tails;
+      return { ...update, content: { type: "text", text: secretMark } };
+    }
+    this.#lastTool = afterTool.tails;
     const continued = boundary && this.#completes(boundary, piece);
     if (boundary && !continued) {
       const check = this.#read(piece, boundary);
