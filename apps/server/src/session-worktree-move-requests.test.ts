@@ -1,10 +1,13 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
 import { Sessions } from "./sessions.ts";
-import { write } from "./git-test-support.ts";
+import { createScratch } from "./git-move-scratch.ts";
+import { pathWith, write, writeGitWrapper } from "./git-test-support.ts";
 import { TestClock } from "./test-sessions.ts";
 import { waitForStep } from "./worktree-test-support.ts";
 import {
+  env,
   failure,
   heldPresence,
   inProject,
@@ -12,6 +15,7 @@ import {
   open,
   restartMove,
   repo,
+  root,
   rows,
   type Scene,
   steppedGit,
@@ -24,6 +28,63 @@ import {
 vi.setConfig({ testTimeout: 120_000 });
 
 useWorktreeScene();
+
+function moveNotice(scene: Scene, session: string) {
+  return vi.waitFor(
+    async () =>
+      expect((await scene.call("timeline.fetch", { session })).items).toContainEqual(
+        expect.objectContaining({
+          kind: "notice",
+          text: expect.stringContaining("Worktree move:"),
+        }),
+      ),
+    { timeout: 20000 },
+  );
+}
+
+async function moveCutShort(phase: "applied" | "saved") {
+  const scene = await open();
+  const session = await inProject(scene);
+  write(repo, "a.txt", "work");
+  await scene.call("sessions.send", { session, text: "begin" });
+  await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["begin"]), { timeout: 20000 });
+  expect(await toolsFor(scene, session).move()).toHaveProperty("text");
+  await scene.call("sessions.send", { session, text: "next", delivery: "queue" });
+  scene.db.exec(
+    `CREATE TRIGGER interrupt BEFORE UPDATE OF phase ON worktree_moves WHEN OLD.phase='${phase}' BEGIN SELECT RAISE(ABORT,'interrupt'); END`,
+  );
+  scene.agent.report({ type: "turn-ended", outcome: "done" });
+  await moveNotice(scene, session);
+  scene.db.exec("DROP TRIGGER interrupt");
+  expect(moveRow(scene)?.phase).toBe(phase);
+  await stopScenes();
+  return { scene, session };
+}
+
+async function fillFolder(scene: Scene) {
+  const { temp, tempId } = await createScratch(join(repo, ".git"), "clear");
+  mkdirSync(join(temp, "base"));
+  writeFileSync(join(temp, "base-index.lock"), "part");
+  const saved = JSON.parse(String(moveRow(scene)!.saved)) as object;
+  scene.db
+    .prepare("UPDATE worktree_moves SET saved=?")
+    .run(JSON.stringify({ ...saved, temp, tempId, inventory: undefined, indexScratch: undefined }));
+  return { temp, files: ["base", "base-index.lock"] };
+}
+
+const moveFolders = () =>
+  readdirSync(join(repo, ".git")).filter((name) => /^whaleshark-(move|clear)-/.test(name));
+
+async function expectFollowUpOnce(next: Scene, session: string) {
+  await vi.waitFor(() => expect(next.agent.last().turns).toEqual(["next"]), { timeout: 20000 });
+  const { items } = await next.call("timeline.fetch", { session });
+  expect(items.filter((item) => item.kind === "user")).toMatchObject([
+    { text: "begin" },
+    { text: "next" },
+  ]);
+  expect((await next.call("sessions.queue", { session })).entries).toEqual([]);
+  expect(next.agent.opened).toHaveLength(1);
+}
 
 describe("requests to move at turn end", () => {
   test.each([
@@ -51,7 +112,8 @@ describe("requests to move at turn end", () => {
       scene.agent.report({ type: "turn-ended", outcome: "done" });
       try {
         if (phase === "applied") {
-          await vi.waitFor(() => expect(scene.failed).toHaveLength(1), { timeout: 20000 });
+          await moveNotice(scene, session);
+          expect(scene.failed).toHaveLength(1);
           scene.db.exec("DROP TRIGGER interrupt");
         } else await waitForStep(steps, cleanup);
         expect(moveRow(scene)?.phase).toBe(phase);
@@ -66,6 +128,53 @@ describe("requests to move at turn end", () => {
       }
     },
   );
+
+  test.each(["read-tree", "checkout-index"])(
+    "a follow-up runs when %s fails in the recovery of an applied move",
+    async (command) => {
+      const { scene, session } = await moveCutShort("applied");
+      const bin = join(root, "failing");
+      writeGitWrapper(bin, env, `case " $* " in *" ${command} "*) exit 1;; esac`);
+      const next = await open({
+        db: scene.db,
+        environment: { ...env, PATH: pathWith(env, bin) },
+      });
+      await next.recovered;
+      expect(next.logs.join("\n")).toContain("Recovery ok");
+      await expectFollowUpOnce(next, session);
+      expect(next.agent.last().options.folder).toBe((await next.details(session)).sessionFolder);
+      expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+      expect(moveFolders()).toEqual([]);
+    },
+  );
+
+  test("a follow-up runs after a restart when a server ended while it filled the folder of an applied move", async () => {
+    const { scene, session } = await moveCutShort("applied");
+    const { temp, files } = await fillFolder(scene);
+    const next = await restartMove(scene);
+    await expectFollowUpOnce(next, session);
+    expect(moveRow(next)).toBeUndefined();
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("one\n");
+    expect(readdirSync(temp)).toEqual(files);
+    expect(next.logs.join("\n")).toContain("left a temporary folder");
+  });
+
+  test("a session takes messages after a restart when a server ended while it filled the folder of an unfinished move", async () => {
+    const { scene, session } = await moveCutShort("saved");
+    const { temp, files } = await fillFolder(scene);
+    const next = await restartMove(scene);
+    expect(moveRow(next)).toBeUndefined();
+    expect(worktreeList()).toEqual([repo]);
+    expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("work");
+    expect(readdirSync(temp)).toEqual(files);
+    expect((await next.call("sessions.queue", { session })).entries).toHaveLength(1);
+    await next.call("sessions.send", { session, text: "go" });
+    await vi.waitFor(() => expect(next.agent.last().turns).toEqual(["go"]), { timeout: 20000 });
+    next.agent.report({ type: "turn-ended", outcome: "done" });
+    await vi.waitFor(() => expect(next.agent.last().turns).toEqual(["go", "next"]), {
+      timeout: 20000,
+    });
+  });
 
   test("a follow-up restored during a move stays queued after rollback and restart", async () => {
     const steps = steppedGit(["branch --no-track"]);
@@ -83,16 +192,7 @@ describe("requests to move at turn end", () => {
     await scene.call("sessions.restoreQueued", { session, entry });
     write(repo, "a.txt", "newer");
     steps.open("branch --no-track");
-    await vi.waitFor(
-      async () =>
-        expect((await scene.call("timeline.fetch", { session })).items).toContainEqual(
-          expect.objectContaining({
-            kind: "notice",
-            text: expect.stringContaining("Worktree move:"),
-          }),
-        ),
-      { timeout: 20000 },
-    );
+    await moveNotice(scene, session);
     expect(worktreeList()).toEqual([repo]);
     await stopScenes();
     const next = await open({ db: scene.db });
