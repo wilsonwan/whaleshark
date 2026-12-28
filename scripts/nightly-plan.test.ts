@@ -11,6 +11,7 @@ const scheduled = {
   GITHUB_EVENT_NAME: "schedule",
   GITHUB_SHA: head,
 };
+const afterCheck = { ...scheduled, GITHUB_EVENT_NAME: "workflow_run", CHECK_EVENT: "push" };
 const manual = { ...scheduled, GITHUB_EVENT_NAME: "workflow_dispatch" };
 
 const workflow = "jobs: { test: { name: Tests } }";
@@ -43,7 +44,7 @@ const plan = (github: GitHubStandIn, env: NodeJS.ProcessEnv = scheduled) =>
   planNightly(env, "0.0.1", now, github.run, workflow);
 
 test("the first run builds the first nightly of the date", () => {
-  for (const env of [scheduled, manual])
+  for (const env of [afterCheck, scheduled, manual])
     expect(plan(repository(), env)).toEqual({ version: "0.0.1-nightly.20261222.1" });
 });
 
@@ -65,6 +66,16 @@ test("nothing is asked of GitHub while nightlies are off or the run is not for m
   expect(() => plan(repository(), { ...manual, GITHUB_EVENT_NAME: "push" })).toThrow("manual run");
 });
 
+test("the end of a check run that was not for a push builds nothing, and GitHub is not asked", () => {
+  for (const CHECK_EVENT of ["pull_request", "", undefined]) {
+    const github = repository();
+    expect(plan(github, { ...afterCheck, CHECK_EVENT })).toEqual({
+      skip: "the `check` run that started this run was not for a push to `main`",
+    });
+    expect(github.calls).toEqual([]);
+  }
+});
+
 test("a run whose commit is no longer the head of main builds nothing", () => {
   const github = repository();
   const moved = planNightly(
@@ -81,27 +92,30 @@ test("a run whose commit is no longer the head of main builds nothing", () => {
 });
 
 test("the commit of the newest nightly is not built again, whoever asks", () => {
-  for (const env of [scheduled, manual])
+  for (const env of [afterCheck, scheduled, manual])
     expect(plan(withNightly(head, 600), env)).toEqual({
       skip: expect.stringContaining("already is this commit"),
     });
 });
 
-test("only a scheduled run waits for three hours after the newest nightly", () => {
-  expect(plan(withNightly(older, 179))).toEqual({
-    skip: expect.stringContaining("less than 3 hours ago"),
-  });
+test("every run but a manual one waits for three hours after the newest nightly", () => {
   const next = { version: "0.0.1-nightly.20261222.2" };
-  expect(plan(withNightly(older, 180))).toEqual(next);
+  for (const env of [afterCheck, scheduled]) {
+    expect(plan(withNightly(older, 179), env)).toEqual({
+      skip: expect.stringContaining("less than 3 hours ago"),
+    });
+    expect(plan(withNightly(older, 180), env)).toEqual(next);
+  }
   expect(plan(withNightly(older, 1), manual)).toEqual(next);
 });
 
 test("a commit whose checks did not pass is not built, and the reason names the job", () => {
   const github = repository();
   github.runs = [checkRun(head, "failure")];
-  expect(plan(github, manual)).toEqual({
-    skip: "the job `Tests` of `check` did not pass on bbbbbbbb (`failure`), and has not passed on `main` since",
-  });
+  for (const env of [afterCheck, scheduled, manual])
+    expect(plan(github, env)).toEqual({
+      skip: "the job `Tests` of `check` did not pass on bbbbbbbb (`failure`), and has not passed on `main` since",
+    });
 });
 
 test("a nightly that no pointer names does not stop the next run", () => {

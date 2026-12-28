@@ -1,13 +1,18 @@
 name: Publish a nightly
 on:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
+    branches: [main]
   schedule:
-    - cron: "23 * * * *"
+    - cron: "7-57/10 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: nightly
   cancel-in-progress: false
+  queue: max
 jobs:
   plan:
     permissions:
@@ -29,6 +34,7 @@ jobs:
         run: node scripts/plan-nightly.ts
         env:
           NIGHTLY: ${{ vars.NIGHTLY }}
+          CHECK_EVENT: ${{ github.event.workflow_run.event }}
           GH_TOKEN: ${{ github.token }}
   build:
     needs: plan
