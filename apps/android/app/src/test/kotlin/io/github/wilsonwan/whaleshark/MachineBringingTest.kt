@@ -43,13 +43,15 @@ internal fun clonesOf(vararg clones: JsonObject) = buildJsonObject {
 }
 
 class MachineBringingTest {
-    private val list = ProjectsToBring()
+    private lateinit var list: ProjectsToBring
     private val way = BringWay.Address(ADDRESS)
     private var asked = 0
 
     private suspend fun TestScope.start(
         features: List<String> = listOf(SHARED_PROJECTS, GITHUB_REPOSITORIES)
     ): Pair<FakeMachine, MachineSessions> {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        list = ProjectsToBring(io = dispatcher)
         val fake = FakeMachine(backgroundScope, emptyList())
         fake.features = features
         fake.answers("clones.subscribe") { clonesOf() }
@@ -61,7 +63,7 @@ class MachineBringingTest {
                 "office",
                 backgroundScope,
                 MutableStateFlow(null),
-                StandardTestDispatcher(testScheduler),
+                dispatcher,
                 toBring = list,
             )
         return fake to machine
@@ -155,6 +157,7 @@ class MachineBringingTest {
     fun withTooManyClonesItWaitsForOneToEnd() = runTest {
         val (fake, _) = start()
         fake.connect()
+        testScheduler.runCurrent()
         val others =
             listOf("a", "b").mapIndexed { i, name ->
                 cloneOf("https://github.com/acme/$name.git", cloneId(50 + i))
@@ -167,6 +170,39 @@ class MachineBringingTest {
         assertEquals(1, fake.params("projects.bring").size)
         tell(fake, others.first())
         assertEquals(2, fake.params("projects.bring").size)
+    }
+
+    @Test
+    fun aCloneThatEndsBeforeTheRefusalIsReadDoesNotLeaveItWaiting() = runTest {
+        val (fake, _) = start()
+        fake.connect()
+        testScheduler.runCurrent()
+        val others =
+            listOf("a", "b").mapIndexed { i, name ->
+                cloneOf("https://github.com/acme/$name.git", cloneId(50 + i))
+            }
+        tell(fake, *others.toTypedArray())
+        fake.failNext("projects.bring", ErrorCodes.TOO_MANY_CLONES, "Two run already.")
+        val refusal = fake.hold("projects.bring")
+        list.bring(listOf("office"), "Atlas", way)
+        testScheduler.runCurrent()
+        tell(fake, others.first())
+        assertEquals(1, fake.params("projects.bring").size)
+        refusal.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(2, fake.params("projects.bring").size)
+    }
+
+    @Test
+    fun aRefusalWithNoNewsOfTheClonesIsNotAskedAgainAtOnce() = runTest {
+        val (fake, _) = start()
+        fake.connect()
+        testScheduler.runCurrent()
+        tell(fake, cloneOf("https://github.com/acme/a.git", cloneId(50)))
+        fake.failNext("projects.bring", ErrorCodes.TOO_MANY_CLONES, "Two run already.")
+        list.bring(listOf("office"), "Atlas", way)
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("projects.bring").size)
     }
 
     @Test

@@ -6,7 +6,10 @@ import io.github.wilsonwan.whaleshark.hub.LinkedPicture
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -273,6 +276,54 @@ class SessionMovingTest {
                 assertTrue(drafts.canEdit(from))
             }
         }
+    }
+
+    private class HeldDisk : CoroutineDispatcher() {
+        private val held = ArrayDeque<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held.add(block)
+        }
+
+        fun release() = held.removeFirst().run()
+    }
+
+    @Test
+    fun theNewBoxTakesNoWordsWhileTheMovedDraftIsSaved() = runTest {
+        val disk = HeldDisk()
+        val drafts = Drafts(DraftFiles { phone.root }, storage = disk)
+        val from = DraftKey("office", "s")
+        val to = DraftKey("home", "destination")
+        drafts[from] = Draft("unfinished")
+        val move = launch { drafts.moveText(from, to) }
+        testScheduler.runCurrent()
+        assertTrue(drafts.reserved(to))
+        drafts[to] = Draft("typed")
+        assertTrue(drafts[to].empty)
+        assertEquals("unfinished", drafts[from].text)
+        disk.release()
+        move.join()
+        assertFalse(drafts.reserved(to))
+        assertEquals("unfinished", drafts[to].text)
+    }
+
+    @Test
+    fun wordsTypedInTheNewBoxBeforeTheMovedDraftIsSavedStay() = runTest {
+        val disk = HeldDisk()
+        val drafts = Drafts(DraftFiles { phone.root }, storage = disk)
+        val from = DraftKey("office", "s")
+        val to = DraftKey("home", "destination")
+        val original = Draft("Sent")
+        assertTrue(drafts.beginEdit(from, "one", original, sent = true, original = original))
+        drafts[from] = Draft("Changed")
+        val move = launch { drafts.moveText(from, to) }
+        testScheduler.runCurrent()
+        drafts[to] = Draft("typed")
+        disk.release()
+        testScheduler.runCurrent()
+        disk.release()
+        move.join()
+        assertEquals("typed\n\nChanged", drafts[to].text)
     }
 
     @Test

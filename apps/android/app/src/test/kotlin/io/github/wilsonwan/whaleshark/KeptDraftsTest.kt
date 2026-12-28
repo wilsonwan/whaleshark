@@ -195,10 +195,12 @@ class KeptDraftsTest {
         val blocked = folder.resolve(draftFileName(to))
         assertTrue(blocked.mkdir())
         drafts.moveText(inSession, to)
+        assertTrue(to in drafts.notes)
         saveUntil(drafts) { drafts.background.failed || drafts[inSession].text.isNotEmpty() }
         assertEquals("keep these words", load()[inSession].text)
         assertTrue(blocked.delete())
         drafts.moveText(inSession, to)
+        assertFalse(to in drafts.notes)
         saveUntil(drafts) { !folder.resolve(draftFileName(inSession)).exists() }
         assertEquals("keep these words", load()[to].text)
     }
