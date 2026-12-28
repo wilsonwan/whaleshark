@@ -4,6 +4,7 @@ import { GivenSecrets } from "./given-secrets.ts";
 import { LineSplitter } from "./agent-process.ts";
 import type { AdapterOpenOptions, AdapterEvent } from "./adapter.ts";
 import type { SessionClock } from "./timeline.ts";
+import { shortestHiddenStart } from "./split-token.ts";
 import { readBody } from "./tools/endpoint.ts";
 
 export const maxEventBytes = 16 * 1024 * 1024;
@@ -76,7 +77,7 @@ export class OpenCodeHttp {
     const continued = this.#stderrTail && this.scrub(joined) !== joined;
     const held = this.#token ? this.#secrets.heldTail(joined) : 0;
     this.#stderrTail = held ? joined.slice(-held) : "";
-    if (continued || held || (this.#token && clean.includes("\\u"))) {
+    if (continued || held >= shortestHiddenStart || (this.#token && clean.includes("\\u"))) {
       this.#open.rawLog("stderr: (a line was withheld to protect credentials)");
       return;
     }
