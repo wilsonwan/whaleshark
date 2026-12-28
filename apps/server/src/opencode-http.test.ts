@@ -1486,6 +1486,21 @@ test("a waiting page does not delay updates to visible text past the recovery de
   await session.close();
 });
 
+test("an error line that ends as the tools token starts is shown, and the rest of a split token is not", () => {
+  const token = "sK7dQ2xVb9LmT4wZc1RfY8nHg3PjU6eAoW5tCi0Bv-_";
+  const withheld = "stderr: (a line was withheld to protect credentials)";
+  const path = "stderr: src/new.ts";
+  for (let at = 1; at < token.length; at++) {
+    const { open, clock, raw } = setup();
+    const http = new OpenCodeHttp(origin, "0".repeat(43), open, clock);
+    http.protect(token);
+    http.stderr(path);
+    http.stderr("stderr: " + token.slice(0, at));
+    http.stderr("stderr: " + token.slice(at));
+    expect(raw).toEqual([path, at < 8 ? "stderr: " + token.slice(0, at) : withheld, withheld]);
+  }
+});
+
 test("a streaming suffix matching the start of the password is released after punctuation", () => {
   const { open, clock, events } = setup();
   const http = new OpenCodeHttp(origin, "g" + randomBytes(32).toString("base64url"), open, clock);

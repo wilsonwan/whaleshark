@@ -754,17 +754,17 @@ describe("an ACP link with a private grant", () => {
     expect(run.updates).toMatchObject([{ update: { content } }]);
   });
 
-  test("tool fields share the 2,000 stream budget and redact overflow", () => {
+  test("tool fields stay readable beside 2,000 streams and still redact a split grant", () => {
     const run = harness({ token });
     for (let i = 0; i < 1999; i++) run.link.push(chunk("a", String(i)));
     const part = (text: string, id: string) =>
       update({
         update: { sessionUpdate: "tool_call", toolCallId: id, title: "tool", rawInput: text },
       }) + "\n";
-    run.link.push(part("a", "first") + part("a", "overflow") + part(token.slice(1), "first"));
+    run.link.push(part("a", "first") + part("a", "second") + part(token.slice(1), "first"));
     expect(run.updates.slice(-3)).toMatchObject([
       { update: { rawInput: "a" } },
-      { update: { rawInput: "[secret]", sensitive: true } },
+      { update: { rawInput: "a" } },
       { update: { rawInput: "[secret]", sensitive: true } },
     ]);
   });
