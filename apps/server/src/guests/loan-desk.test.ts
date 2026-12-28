@@ -297,12 +297,14 @@ test("a new line of a computer takes the place of the one before", async () => {
   expect(hub.seen(id)).toMatchObject({ away: false, texts: ["Another copy"] });
 });
 
+/** A long text without words, because cleaning one takes the hub longer with every word. */
+const wordless = ". ".repeat(30_000);
+
 /** How many bytes of long items the hub takes of a computer, while the hub's clock stands still. */
 async function taken(lamp: Stranger, id: string, from: number): Promise<number> {
-  const text = "word ".repeat(12_000);
   const lines = Array.from(
-    { length: Math.ceil((2 * burstBytes) / text.length) },
-    (_, n) => `${JSON.stringify(items([item(from + n, text)]))}\n`,
+    { length: Math.ceil((2 * burstBytes) / wordless.length) },
+    (_, n) => `${JSON.stringify(items([item(from + n, wordless)]))}\n`,
   );
   lamp.say(...lines);
   let newest = -1;
@@ -353,9 +355,8 @@ test("a loan that is over before its link stands makes no link", async () => {
 
 /** Lines one after the other, each with an item in the first bytes it brings. Gives those shown. */
 async function broughtBy(lines: number, id: string): Promise<number[]> {
-  const text = "word ".repeat(10_000);
   for (let n = 0; n < lines; n++) {
-    const begin = [copy(), items([item(50_000 + n, text)])].map((one) => JSON.stringify(one));
+    const begin = [copy(), items([item(50_000 + n, wordless)])].map((one) => JSON.stringify(one));
     const next = await world.stranger(lampId, `${loansGreeting}${begin.join("\n")}\n`);
     next.say(copied);
     await settle(5);

@@ -29,6 +29,8 @@ export const maxWaitingBytes = 8 * 1024 * 1024;
 export const sessionIdleMs = 30 * 60_000;
 /** How long a computer may leave an answer lying before its connection ends. */
 export const stalledMs = 60_000;
+/** How long the servers may take to hear that the sessions of a computer that is gone ended. */
+const goodbyeMs = 2000;
 
 export interface CounterOptions {
   dataDir: string;
@@ -150,7 +152,7 @@ class Customer {
   /** Each link to a program, with a promise that the program ended. */
   readonly #programs = new Map<RelayLink, Promise<void>>();
   readonly #before: Promise<void>;
-  /** Aborts what still says goodbye to a server when the connection of the computer ended. */
+  /** Aborts what still says goodbye to a server some time after the computer is gone. */
   readonly #gone = new AbortController();
   #finish!: () => void;
   #isEnded = false;
@@ -176,7 +178,7 @@ class Customer {
     socket.once("end", () => this.end());
     socket.once("close", () => {
       this.end();
-      this.#gone.abort();
+      shared.clock.setTimeout(() => this.#gone.abort(), goodbyeMs);
     });
     this.changed();
     this.#watchIdle();
