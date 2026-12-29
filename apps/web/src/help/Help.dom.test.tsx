@@ -12,7 +12,7 @@ afterEach(() => {
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it; a plain browser's help menu opens the documentation and has no logs folder", async () => {
+test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal and the keys of an open file, and Esc closes it; a plain browser's help menu opens the documentation and has no logs folder", async () => {
   const opened = vi.fn();
   vi.stubGlobal("open", opened);
   const { user } = renderApp();
@@ -25,6 +25,11 @@ test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the termi
   expect(within(found).getByText("New terminal")).toBeTruthy();
   expect(within(sheet).queryByText("Go back")).toBeNull();
   expect(within(sheet).getByRole("button", { name: "All shortcuts in Settings" })).toBeTruthy();
+  await user.clear(within(sheet).getByRole("searchbox"));
+  await user.type(within(sheet).getByRole("searchbox"), "last line");
+  const inAFile = within(sheet).getByRole("region", { name: "In an open file" });
+  expect(within(inAFile).getByText("Last line")).toBeTruthy();
+  expect(within(inAFile).queryByText("First line")).toBeNull();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(await screen.findByRole("button", { name: /^Help/ }));

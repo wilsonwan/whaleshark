@@ -992,7 +992,7 @@ test("a clipped Markdown file offers neither action", async () => {
   );
   await click(item(/^Walk.md/));
   const file = viewer("Walk.md");
-  expect(file.textContent).toContain("The rest of this file is not shown");
+  expect(file.textContent).toContain("Only the first 8 MB are shown.");
   markWords(file.querySelector("[data-line]")!);
   expect(screen.queryByRole("button", { name: "Ask about this" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Ask in side chat" })).toBeNull();

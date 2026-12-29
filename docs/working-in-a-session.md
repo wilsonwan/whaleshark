@@ -457,6 +457,10 @@ places on the same page. When the file changes, the page is drawn again by itsel
 
 **Copy contents** copies the whole file, next to **Copy path**.
 
+A large file shows its beginning and says how large it is. **Load all** loads the rest, which you can
+stop and go on with later. On mobile data the phone says so first, with the amount. On the web and
+desktop, Ctrl+End (Cmd+Down on a Mac) goes to the last line.
+
 ## Commit, push and open a pull request
 
 If the folder has no remote, press **Put on GitHub** and choose an owner and a name. The repository is private unless you choose **Public**, which lets everyone read all the files and their history.
