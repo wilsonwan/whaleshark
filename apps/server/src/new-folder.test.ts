@@ -51,7 +51,7 @@ test("a commit that hangs is ended in time, and the next one works", async () =>
         },
       },
       projects: {
-        checkAdd: () => {},
+        checkRoom: () => {},
         isInsideUntrusted: () => false,
         add: (path, trust) => ({ id: "p", name: "site", path, trust, env: [] }) as StoredProject,
       },

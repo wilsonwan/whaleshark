@@ -30,7 +30,7 @@ interface NewFolderOptions {
   folders: Pick<Folders, "make">;
   /** The folder for new projects, which may start with `~/`. */
   projectsFolder: () => string;
-  projects: Pick<Projects, "add" | "checkAdd" | "isInsideUntrusted">;
+  projects: Pick<Projects, "add" | "checkRoom" | "isInsideUntrusted">;
   runGit: RunGit;
   clock: SessionClock;
   log: (line: string) => void;
@@ -46,7 +46,7 @@ export async function createProject(
   options: NewFolderOptions,
 ): Promise<{ project: StoredProject; noCommit?: NoCommit }> {
   const { home, folders, projectsFolder, projects } = options;
-  projects.checkAdd(join(expandHome(parent ?? projectsFolder(), home), name));
+  projects.checkRoom(join(expandHome(parent ?? projectsFolder(), home), name));
   const folder = await folders.make(name, parent);
   const noCommit = await beginRepository(folder, name, options);
   const trust = projects.isInsideUntrusted(folder) ? undefined : "trusted";

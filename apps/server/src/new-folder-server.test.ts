@@ -246,11 +246,20 @@ test("a free name is the typed one or the next with a number, and asking for it 
   expect(await refusedName({ name: "full", parent: folder })).toBe("already_exists");
 });
 
-test("a name that a folder of the list still has is not free, also when that folder is gone", async () => {
+test("a name that a folder of the list has is refused as taken, also when that folder is gone", async () => {
   const client = await connected();
-  const { path } = await create(client, { name: "site" });
-  rmSync(path, { recursive: true });
-  expect(await freeName(client, { name: "site" })).toBe("site-2");
+  const linked = join(root, "linked");
+  symlinkSync(folder, linked);
+  for (const parent of [undefined, folder, linked]) {
+    const params = { name: parent === linked ? "linked site" : "site", ...(parent && { parent }) };
+    const { path } = await create(client, params);
+    expect((await refused(client, params)).code, parent).toBe("already_exists");
+    expect(readmeOf(path), parent).toBe(`# ${params.name}\n`);
+    rmSync(path, { recursive: true });
+    expect((await refused(client, params)).code, parent).toBe("already_exists");
+    expect(existsSync(path), parent).toBe(false);
+    expect(await freeName(client, params), parent).toBe(`${params.name}-2`);
+  }
 });
 
 test("two requests for one name make one project, and a full server makes no folder", async () => {
@@ -260,9 +269,13 @@ test("two requests for one name make one project, and a full server makes no fol
     create(client, { name: "same" }),
   ]);
   expect(replies.map((reply) => reply.status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect(replies.find((reply) => reply.status === "rejected")?.reason).toMatchObject({
+    failure: { code: "already_exists" },
+  });
   await create(client, { name: "second" });
   await create(client, { name: "third" });
-  expect((await refused(client, { name: "fourth" })).code).toBe("too_many_projects");
+  for (const name of ["fourth", "same"])
+    expect((await refused(client, { name })).code, name).toBe("too_many_projects");
   expect(readdirSync(join(home, "projects")).sort()).toEqual(["same", "second", "third"]);
 });
 

@@ -583,7 +583,7 @@ With `no-folder`, `sessions.start` takes `"no-folder"` as the project for a fres
 `projects.create` takes `{ name, parent? }`, makes the folder and adds it as a project. It returns `{ project }`. A server that has it announces `new-folder`. With an older server, a client does not offer it.
 
 - Without `parent`, the folder goes into the [folder for new projects](#where-projects-come-from), which the server makes when it is missing. A `parent` must exist and be writable.
-- The name follows the rules for the folder of a [clone](#cloning-a-project). An existing entry of any kind gives `already_exists` and stays as it is.
+- The name follows the rules for the folder of a [clone](#cloning-a-project). An existing entry of any kind gives `already_exists` and stays as it is. So does a name that a project has there, also when its folder is gone.
 - The project is `trusted` from the start, because its folder is new and empty. Only a folder made inside a project that is not trusted gets the default trust, like one that existed before.
 - The checks of `projects.add` hold too. When one refuses the new folder, the server removes the folder again.
 - The server then writes a `README.md` with the name of the folder as its heading and runs `git init`, for at most 5 seconds. When Git is missing or fails, the project stays without Git and the request still succeeds.

@@ -332,8 +332,7 @@ export class Folders {
   make(name: string, parentPath?: string): Promise<string> {
     return this.#limited("Making the folder", async (abandon) => {
       const place = parentPath ?? (await this.#makeProjectsFolder(abandon));
-      const { parent } = await this.#checkParent(place, name, [], abandon);
-      const folder = entryPath(parent, name);
+      const folder = await this.#untaken(place, name, abandon);
       try {
         await call(abandon, () => mkdir(folder));
       } catch (error) {
@@ -360,8 +359,8 @@ export class Folders {
         return name;
       for (const candidate of suffixed(name, maxNewFolderNameBytes)) {
         try {
-          const { parent } = await this.#checkParent(place, candidate, [], abandon);
-          if (this.#projectAt(entryPath(parent, candidate)) === undefined) return candidate;
+          await this.#untaken(place, candidate, abandon);
+          return candidate;
         } catch (error) {
           if (!(error instanceof MethodError) || error.code !== errorCode.alreadyExists)
             throw error;
@@ -388,6 +387,18 @@ export class Folders {
       if (errorCodeOf(error) !== "EEXIST") throw makingFailure(error, folder);
     }
     return place;
+  }
+
+  /** The path for a new folder. No entry has it, and no project, not even one whose folder is gone. */
+  async #untaken(place: string, name: string, abandon: Abandon): Promise<string> {
+    const { parent } = await this.#checkParent(place, name, [], abandon);
+    const folder = entryPath(parent, name);
+    if (this.#projectAt(folder) !== undefined)
+      throw new MethodError(
+        errorCode.alreadyExists,
+        `${folder} is still in the list of folders, but the folder is gone.`,
+      );
+    return folder;
   }
 
   async #checkParent(
