@@ -418,7 +418,16 @@ const result = z.object({ mission: missionSchema });
 const missionUsageFigures = usageFiguresSchema.extend({
   /** The models that did it, the one with the most tokens first. */
   models: z
-    .array(z.object({ agent: agentIdSchema, model: modelIdSchema.nullable() }))
+    .array(
+      z.object({
+        agent: agentIdSchema,
+        model: modelIdSchema.nullable(),
+        /** What this model used. Missing from older servers. */
+        tokens: usageFiguresSchema
+          .pick({ input: true, output: true, cacheRead: true, cacheWrite: true })
+          .optional(),
+      }),
+    )
     .max(missionLimits.usageModels),
 });
 const edits = definition

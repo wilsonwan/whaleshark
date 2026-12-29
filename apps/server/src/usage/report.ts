@@ -15,7 +15,7 @@ function exact(n: bigint) {
   return n <= Number.MAX_SAFE_INTEGER ? Number(n) : n.toString();
 }
 
-class Tokens {
+export class Tokens {
   input = 0n;
   output = 0n;
   cacheRead = 0n;
@@ -23,6 +23,15 @@ class Tokens {
 
   get size() {
     return this.input + this.output + this.cacheRead + this.cacheWrite;
+  }
+
+  get kinds() {
+    return {
+      input: exact(this.input),
+      output: exact(this.output),
+      cacheRead: exact(this.cacheRead),
+      cacheWrite: exact(this.cacheWrite),
+    };
   }
 
   add(input: bigint, output: bigint, cacheRead: bigint, cacheWrite: bigint) {
@@ -100,10 +109,7 @@ export class Figures extends Tokens {
     }
     const requests = this.input + this.cacheRead;
     return {
-      input: exact(this.input),
-      output: exact(this.output),
-      cacheRead: exact(this.cacheRead),
-      cacheWrite: exact(this.cacheWrite),
+      ...this.kinds,
       turns: this.turns,
       reportedCostMicros: exact(this.reported),
       estimatedCostMicros: exact(estimated),

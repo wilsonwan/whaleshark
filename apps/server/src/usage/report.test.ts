@@ -526,12 +526,36 @@ test("a share names up to eight models, the one with the most tokens first", asy
   );
   const [thread] = (await read()).threads;
   expect(thread?.turns).toBe(2);
+  const tokens = (input: number) => ({ input, output: 0, cacheRead: 0, cacheWrite: 0 });
   expect(thread?.models).toEqual([
-    { agent: "fake", model: "m10" },
-    { agent: "fake", model: "m9" },
-    { agent: "other", model: null },
-    ...[8, 7, 6, 5, 4].map((at) => ({ agent: "fake", model: "m" + at })),
+    { agent: "fake", model: "m10", tokens: tokens(10) },
+    { agent: "fake", model: "m9", tokens: tokens(9) },
+    { agent: "other", model: null, tokens: tokens(9) },
+    ...[8, 7, 6, 5, 4].map((at) => ({ agent: "fake", model: "m" + at, tokens: tokens(at) })),
   ]);
+  expect(thread?.input).toBe(64);
+});
+
+test("the tokens of a thread stand under the model that used them, also after it changed", async () => {
+  const { use, read } = missionSetup();
+  const first = { model: "small", input: 5, output: 1, cacheRead: 2, cacheWrite: 3 };
+  const then = { model: "large", input: 40, output: 10, cacheRead: 20, cacheWrite: 30 };
+  use("a", 1, first);
+  use("a", 2, first);
+  use("a", 3, then);
+  use("chief", 1, { model: "large", input: Number.MAX_SAFE_INTEGER });
+  use("chief", 2, { model: "large", input: 1 });
+  const { coordinator, threads } = await read();
+  expect(threads[0]?.models).toEqual([
+    {
+      agent: "fake",
+      model: "large",
+      tokens: { input: 40, output: 10, cacheRead: 20, cacheWrite: 30 },
+    },
+    { agent: "fake", model: "small", tokens: { input: 10, output: 2, cacheRead: 4, cacheWrite: 6 } },
+  ]);
+  expect(threads[0]).toMatchObject({ input: 50, output: 12, cacheRead: 24, cacheWrite: 36 });
+  expect(coordinator.models[0]?.tokens?.input).toBe("9007199254740992");
 });
 
 test("the usage of a project stays exact beyond the largest safe integer", async () => {

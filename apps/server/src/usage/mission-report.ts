@@ -9,7 +9,7 @@ import {
 import { MethodError } from "../method-error.ts";
 import type { UsageHistory } from "./history.ts";
 import { prices, pricesAsOf } from "./prices.ts";
-import { Figures, modelKeyOf, recordRow, usageFields, type UsageRow } from "./report.ts";
+import { Figures, modelKeyOf, recordRow, Tokens, usageFields, type UsageRow } from "./report.ts";
 
 type Report = Result<"missions.usage">;
 type Thread = Pick<Report["threads"][number], "id" | "title" | "session">;
@@ -24,23 +24,25 @@ interface Question extends Omit<ParsedParams<"missions.usage">, "id"> {
 const beforeAllTurns = -(2n ** 63n);
 
 class Share extends Figures {
-  readonly models = new Map<string, { agent: string; model: string | null; tokens: bigint }>();
+  readonly models = new Map<string, { agent: string; model: string | null; tokens: Tokens }>();
 
   recordUsage(row: UsageRow, price: ReturnType<typeof prices>) {
-    const before = this.size;
     recordRow(row, price, [this]);
-    const [, , , , , agent, model] = row;
+    const [, , , , , agent, model, input, output, read, write] = row;
     const key = modelKeyOf(agent, model);
-    const used = this.models.get(key) ?? { agent, model, tokens: 0n };
-    used.tokens += this.size - before;
+    const used = this.models.get(key) ?? { agent, model, tokens: new Tokens() };
+    used.tokens.add(BigInt(input), BigInt(output), BigInt(read), BigInt(write));
     this.models.set(key, used);
   }
 
   shown() {
     const models = [...this.models]
-      .sort(([a, one], [b, other]) => largestFirst(one.tokens, other.tokens) || (a < b ? -1 : 1))
+      .sort(
+        ([a, one], [b, other]) =>
+          largestFirst(one.tokens.size, other.tokens.size) || (a < b ? -1 : 1),
+      )
       .slice(0, missionLimits.usageModels)
-      .map(([, { agent, model }]) => ({ agent, model }));
+      .map(([, { agent, model, tokens }]) => ({ agent, model, tokens: tokens.kinds }));
     return { ...this.result(), models };
   }
 }

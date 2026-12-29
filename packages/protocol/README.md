@@ -3787,11 +3787,17 @@ where they are left out. The figures and prices are those of
 - `pricesAsOf` and `overridden`, as in `usage.report`.
 
 The coordinator and each thread also have `models`: up to eight pairs of `agent`
-and `model`, the one with the most tokens first. The tokens, turns, unpriced
-tokens and reported costs of `coordinator`, `threads` and `others` add up to
-those of `totals`. Estimated costs are rounded once for each group, so they may
-differ from the total by a few millionths of a dollar. A client works out a
-share itself, from the sum of the four kinds of tokens.
+and `model`, the one with the most tokens first. Each has `tokens` with the
+`input`, `output`, `cacheRead` and `cacheWrite` that this model used there, also
+when the thread has another model now. What more models used is the rest: the
+figures of the coordinator or the thread less the sum of its `models`. An older
+server leaves `tokens` out, and then only the names are known.
+
+The tokens, turns, unpriced tokens and reported costs of `coordinator`,
+`threads` and `others` add up to those of `totals`. Estimated costs are rounded
+once for each group, so they may differ from the total by a few millionths of a
+dollar. A client works out a share itself, from the sum of the four kinds of
+tokens.
 
 With `thread`, `threads` has the row of that thread only, with zeros when it
 used nothing, and the other threads count in `others`. The method fails with
