@@ -1,205 +1,119 @@
-import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { errorCode, type ParsedParams, type PriceRow, type Result } from "@whaleshark/protocol";
+import { errorCode, type PriceRow, type Result } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
+import { exact } from "./figures.ts";
 import type { UsageHistory } from "./history.ts";
-import { prices, pricesAsOf, type Rates } from "./prices.ts";
+import type { NativeUsage } from "./native-log.ts";
+import { prices, pricesAsOf } from "./prices.ts";
+import { readNative } from "./report-native.ts";
+import { StoredUsage } from "./report-server.ts";
+import { type Question, type Share, Sums } from "./report-sums.ts";
 
 type Report = Result<"usage.report">;
-type Params = ParsedParams<"usage.report">;
-type Priced = Report["totals"]["priced"];
-
-function exact(n: bigint) {
-  return n <= Number.MAX_SAFE_INTEGER ? Number(n) : n.toString();
-}
-
-export class Tokens {
-  input = 0n;
-  output = 0n;
-  cacheRead = 0n;
-  cacheWrite = 0n;
-
-  get size() {
-    return this.input + this.output + this.cacheRead + this.cacheWrite;
-  }
-
-  get kinds() {
-    return {
-      input: exact(this.input),
-      output: exact(this.output),
-      cacheRead: exact(this.cacheRead),
-      cacheWrite: exact(this.cacheWrite),
-    };
-  }
-
-  add(input: bigint, output: bigint, cacheRead: bigint, cacheWrite: bigint) {
-    this.input += input;
-    this.output += output;
-    this.cacheRead += cacheRead;
-    this.cacheWrite += cacheWrite;
-  }
-}
-
-export class Figures extends Tokens {
-  turns = 0;
-  reported = 0n;
-  unpriced = 0n;
-  savedPerMillion = 0n;
-  estimates?: Map<string, { tokens: Tokens; rates: Rates }>;
-  priced?: Priced;
-
-  record(
-    key: string,
-    input: bigint,
-    output: bigint,
-    read: bigint,
-    write: bigint,
-    cost: bigint | null,
-    rates: Rates | undefined,
-  ) {
-    this.add(input, output, read, write);
-    if (rates && rates.input > rates.cacheRead)
-      this.savedPerMillion += read * (rates.input - rates.cacheRead);
-    const kind = cost !== null ? "reported" : rates ? "estimated" : "unpriced";
-    this.priced = this.priced && this.priced !== kind ? "mixed" : kind;
-    if (cost !== null) this.reported += cost;
-    else if (rates) this.#estimate(key, rates).add(input, output, read, write);
-    else this.unpriced += input + output + read + write;
-  }
-
-  /** Counts what the other counted too, as if every row had been recorded here. */
-  include(other: Figures) {
-    this.add(other.input, other.output, other.cacheRead, other.cacheWrite);
-    this.turns += other.turns;
-    this.reported += other.reported;
-    this.unpriced += other.unpriced;
-    this.savedPerMillion += other.savedPerMillion;
-    if (other.priced)
-      this.priced = this.priced && this.priced !== other.priced ? "mixed" : other.priced;
-    for (const [key, { tokens, rates }] of other.estimates ?? [])
-      this.#estimate(key, rates).add(
-        tokens.input,
-        tokens.output,
-        tokens.cacheRead,
-        tokens.cacheWrite,
-      );
-  }
-
-  #estimate(key: string, rates: Rates): Tokens {
-    this.estimates ??= new Map();
-    let estimate = this.estimates.get(key);
-    if (!estimate) {
-      estimate = { tokens: new Tokens(), rates };
-      this.estimates.set(key, estimate);
-    }
-    return estimate.tokens;
-  }
-
-  result(): Report["totals"] {
-    let estimated = 0n;
-    for (const { tokens, rates } of this.estimates?.values() ?? []) {
-      const product =
-        tokens.input * rates.input +
-        tokens.output * rates.output +
-        tokens.cacheRead * rates.cacheRead +
-        tokens.cacheWrite * rates.cacheWrite;
-      estimated += (product + 500_000n) / 1_000_000n;
-    }
-    const requests = this.input + this.cacheRead;
-    return {
-      ...this.kinds,
-      turns: this.turns,
-      reportedCostMicros: exact(this.reported),
-      estimatedCostMicros: exact(estimated),
-      unpricedTokens: exact(this.unpriced),
-      cacheSavingsMicros: exact((this.savedPerMillion + 500_000n) / 1_000_000n),
-      cacheHitRate: requests ? Number(this.cacheRead) / Number(requests) : null,
-      priced: this.priced ?? "unpriced",
-    };
-  }
-}
 
 interface Group {
   key: string;
   agent: string;
   model: string | null;
-  figures: Figures;
-  label?: string;
+  sums: Sums;
+  folder?: string;
 }
 
-function page(db: DatabaseSync, by: Params["by"], groups: Group[]): Report["rows"] {
+const pageSize = 200;
+const savedRows = 2000;
+
+interface SavedReport extends Pick<Report, "totals" | "sessions" | "trend" | "overridden"> {
+  first: number;
+  count: number;
+  groups: (Omit<Group, "sums"> & { values: Report["totals"] })[];
+}
+
+function name(folder: string) {
+  return (
+    basename(folder)
+      .replace(/\p{Cc}/gu, "")
+      .trim()
+      .slice(0, 90) || "Other"
+  );
+}
+
+function page(
+  db: DatabaseSync,
+  { by, offset }: Question,
+  saved: SavedReport,
+  scanning?: boolean,
+): Report {
   const project = db.prepare("SELECT name, removed_at FROM projects WHERE id = ?");
   const session = db.prepare(
     "SELECT title FROM sessions WHERE id = ?1 UNION ALL SELECT title FROM removed_sessions WHERE id = ?1",
   );
-  return groups.map(({ key, agent, model, figures, label }) => {
-    const values = figures.result();
+  const end = offset + pageSize;
+  const groups = saved.groups.slice(offset - saved.first, end - saved.first);
+  const rows = groups.map(({ key, agent, model, values, folder }) => {
     switch (by) {
       case "model":
         return { ...values, agent, model };
       case "project": {
-        const row = label === undefined ? project.get(key) : undefined;
+        const row = folder === undefined ? project.get(key) : undefined;
         return {
           ...values,
           project: key,
-          name: label ?? String(row?.name),
+          name: folder === undefined ? String(row?.name) : name(folder),
           ...(row?.removed_at != null && { removed: true as const }),
         };
       }
       case "session":
-        return { ...values, session: key, agent, title: label ?? String(session.get(key)?.title) };
+        return {
+          ...values,
+          session: key,
+          agent,
+          title:
+            folder === undefined
+              ? String(session.get(key)?.title)
+              : name(folder) + " · " + key.slice(-6),
+        };
     }
   });
+  return {
+    ...(scanning && { scanning: true }),
+    totals: { ...saved.totals },
+    sessions: saved.sessions,
+    ...(offset === 0 && saved.trend && { trend: structuredClone(saved.trend) }),
+    rows,
+    next: saved.count > end && end <= 100_000 ? end : null,
+    pricesAsOf,
+    overridden: saved.overridden,
+  };
 }
 
-export const usageFields =
-  "at,id,session_id,turn_seq,project_id,agent,model,input,output,cache_read,cache_write,cost_micros";
-
-/** The values of `usageFields`, read as arrays with big integers. */
-export type UsageRow = [
-  bigint,
-  bigint,
-  string,
-  bigint,
-  string,
-  string,
-  string | null,
-  bigint | string,
-  bigint | string,
-  bigint | string,
-  bigint | string,
-  bigint | string | null,
-];
-
-export const modelKeyOf = (agent: string, model: string | null) => agent + ":" + (model ?? "");
-
-/** Adds the tokens and the cost of a row, but not its turn. */
-export function recordRow(row: UsageRow, price: ReturnType<typeof prices>, targets: Figures[]) {
-  const [, , , , , agent, model, input, output, read, write, cost] = row;
-  const rates = model !== null ? price(agent, model) : undefined;
-  for (const figures of targets) {
-    figures.record(
-      modelKeyOf(agent, model),
-      BigInt(input),
-      BigInt(output),
-      BigInt(read),
-      BigInt(write),
-      cost === null ? null : BigInt(cost),
-      rates,
-    );
-  }
+interface Reports {
+  stored: StoredUsage;
+  recent: WeakMap<NativeUsage[], Map<string, SavedReport>>;
 }
+
+const reports = new WeakMap<DatabaseSync, Reports>();
+const none: NativeUsage[] = [];
+const retry = Symbol();
 
 export async function usageReport(
   history: UsageHistory,
-  params: Params,
+  params: Question,
   overrides: PriceRow[] = [],
   step = 10_000,
   now = () => performance.now(),
 ): Promise<Report> {
   const { db } = history;
+  const { offset, ...question } = params;
+  const { since, until, agent, project, by } = question;
+  if (project && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project)) {
+    throw new MethodError(errorCode.notFound, "There is no such folder.");
+  }
+  const reader = params.scope === "all" ? history.native : undefined;
+  let permission = reader?.permissionRevision;
+  let native = reader && (await reader.snapshot());
+  const deadline = now() + 5000;
   function check() {
     if (now() >= deadline)
       throw new MethodError(
@@ -207,183 +121,137 @@ export async function usageReport(
         "The usage report didn’t finish within 5 seconds. Try a shorter period.",
       );
   }
-  const { since, until, agent, project, by, offset } = params;
-  if (project && !db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project)) {
-    throw new MethodError(errorCode.notFound, "There is no such folder.");
+  let cache = reports.get(db);
+  if (!cache) {
+    cache = { stored: new StoredUsage(db), recent: new WeakMap() };
+    if (!db.isTransaction) reports.set(db, cache);
   }
-  const native = params.scope === "all" ? await history.native?.snapshot() : undefined;
-  const deadline = now() + 5000;
-  let revision = history.revision;
-  const price = prices(overrides);
-  let totals = new Figures();
-  const groups = new Map<string, Group>();
-  const sessions = new Set<string>();
-  const series = new Map<string, Figures[]>();
-  const buckets = offset === 0 ? params.buckets : undefined;
-  let bucket = 0;
-  const query = db.prepare(`SELECT ${usageFields} FROM usage WHERE at = ? AND id > ?
-    UNION ALL SELECT ${usageFields} FROM usage WHERE at > ? AND at < ?
-    ORDER BY at,id LIMIT ?`);
-  query.setReturnArrays(true);
-  query.setReadBigInts(true);
-  let at = BigInt(since);
-  let id = 0n;
-  const turnsAtTime = new Set<string>();
-  function record(row: UsageRow, label?: string) {
-    if (row[0] !== at) turnsAtTime.clear();
-    [at, id] = row;
-    const [, , session, seq, projectId, agentId, model] = row;
-    if ((agent && agent !== agentId) || (project && project !== projectId)) return;
-    const modelKey = modelKeyOf(agentId, model);
-    sessions.add(session);
-    const key = by === "session" ? session : by === "project" ? projectId : modelKey;
-    const groupId = by === "session" ? agentId + ":" + session : key;
-    let group = groups.get(groupId);
-    if (!group) {
-      group = { key, agent: agentId, model, figures: new Figures(), label };
-      groups.set(groupId, group);
-    }
-    const turn = session + ":" + seq;
-    const first = !turnsAtTime.has(turn);
-    if (first) {
-      turnsAtTime.add(turn);
-      totals.turns++;
-    }
-    if (first || by === "model") group.figures.turns++;
-    const targets = [totals, group.figures];
-    if (buckets) {
-      while (bucket + 1 < buckets.length && at >= BigInt(buckets[bucket + 1]!)) bucket++;
-      let line = series.get(agentId);
-      if (!line && series.size < 64) {
-        line = buckets.map(() => new Figures());
-        series.set(agentId, line);
-      }
-      if (line) targets.push(line[bucket]!);
-    }
-    recordRow(row, price, targets);
-  }
+  const { stored, recent } = cache;
   for (;;) {
-    const rows = query.all(at, id, at, until, step) as unknown as UsageRow[];
-    for (const row of rows) {
-      record(row);
+    if (permission !== reader?.permissionRevision) {
+      permission = reader?.permissionRevision;
+      native = await reader?.snapshot();
+      check();
+      continue;
     }
-    check();
-    if (rows.length < step) break;
-    await setImmediate();
-    check();
-    if (history.revision !== revision) {
-      revision = history.revision;
-      at = BigInt(since);
-      id = 0n;
-      totals = new Figures();
-      groups.clear();
-      sessions.clear();
-      series.clear();
-      bucket = 0;
-      turnsAtTime.clear();
+    const rows = native?.rows.length ? native.rows : none;
+    const current = () => stored.revision(rows.length > 0, by === "project" || !!project);
+    const version = current();
+    const revision = history.revision;
+    const changed = () =>
+      version !== current() ||
+      revision !== history.revision ||
+      permission !== reader?.permissionRevision;
+    const key = JSON.stringify([
+      question,
+      Math.floor(offset / savedRows),
+      overrides,
+      version,
+      permission,
+    ]);
+    const answers = recent.get(rows) ?? new Map<string, SavedReport>();
+    const saved = answers.get(key);
+    if (
+      !db.isTransaction &&
+      saved &&
+      offset >= saved.first &&
+      offset + pageSize <= saved.first + savedRows
+    ) {
+      answers.delete(key);
+      answers.set(key, saved);
+      return page(db, params, saved, native?.scanning);
     }
-  }
-  if (native?.rows.length) {
-    const owned = new Map(
-      db
-        .prepare(
-          `SELECT agent,agent_reference,coalesce(cli_usage.created,0) AS created FROM (
-          SELECT s.agent,s.agent_reference FROM sessions s JOIN usage u ON s.id=u.session_id AND s.agent=u.agent WHERE s.agent_reference IS NOT NULL
-          UNION ALL SELECT s.agent,s.agent_reference FROM sessions s JOIN cli_usage USING(agent,agent_reference)
-          UNION ALL SELECT agent,agent_reference FROM removed_sessions WHERE agent_reference IS NOT NULL
-          UNION ALL SELECT agent,agent_reference FROM side_chat_copies) refs LEFT JOIN cli_usage USING(agent,agent_reference) GROUP BY agent,agent_reference`,
-        )
-        .all()
-        .map((r) => [r.agent + ":" + r.agent_reference, Number(r.created)] as const),
-    );
-    const projects = new Map(
-      db
-        .prepare("SELECT id,path FROM projects WHERE removed_at IS NULL")
-        .all()
-        .map((r) => [String(r.path), String(r.id)]),
-    );
-    const ids = new Map<string, string>();
-    function external(value: string) {
-      let key = ids.get(value);
-      if (!key) {
-        key = "native-" + createHash("sha256").update(value).digest("hex").slice(0, 24);
-        ids.set(value, key);
+
+    const totals = new Sums();
+    const groups = new Map<string, Group>();
+    const sessions = new Set<string>();
+    const series = new Map<string, Sums[]>();
+    const buckets = offset === 0 ? params.buckets : undefined;
+    let bucket = 0;
+    function include(
+      part: Share,
+      session = part.session,
+      projectId = part.project,
+      folder?: string,
+    ) {
+      const { agent: agentId, model, modelKey, at } = part;
+      if ((agent && agent !== agentId) || (project && project !== projectId)) return;
+      sessions.add(session);
+      const key = by === "session" ? session : by === "project" ? projectId : modelKey;
+      const groupId = by === "session" ? agentId + ":" + session : key;
+      let group = groups.get(groupId);
+      if (!group) {
+        group = { key, agent: agentId, model, sums: new Sums(), folder };
+        groups.set(groupId, group);
       }
-      return key;
-    }
-    bucket = 0;
-    turnsAtTime.clear();
-    let seq = 0n;
-    const shutdowns = new Map<string, number>();
-    for (const row of native.rows)
-      if (row.agent === "copilot" && row.at < (owned.get("copilot:" + row.session) ?? Infinity))
-        shutdowns.set(row.session + ":" + row.model, row.at);
-    for (const row of native.rows) {
-      if (row.agent === "copilot" && shutdowns.get(row.session + ":" + row.model) !== row.at)
-        continue;
-      if (row.at < since || row.at >= until || (agent && agent !== row.agent)) continue;
-      const reference = row.agent + ":" + row.session;
-      if (row.at >= (owned.get(reference) ?? Infinity)) continue;
-      const session = external(reference),
-        known = projects.get(row.cwd);
-      const projectId = known ?? external("project:" + row.cwd);
-      const name =
-        basename(row.cwd)
-          .replace(/\p{Cc}/gu, "")
-          .trim()
-          .slice(0, 90) || "Other";
-      const label =
-        by === "project" && !known
-          ? name
-          : by === "session"
-            ? name + " · " + session.slice(-6)
-            : undefined;
-      record(
-        [
-          BigInt(row.at),
-          0n,
-          session,
-          ++seq,
-          projectId,
-          row.agent,
-          row.model,
-          BigInt(row.input),
-          BigInt(row.output),
-          BigInt(row.read),
-          BigInt(row.write),
-          row.cost === null ? null : BigInt(row.cost),
-        ],
-        label,
-      );
-      if (seq % 10000n === 0n) {
-        await setImmediate();
-        check();
+      const turns = part.turnsFor(params);
+      totals.include(part, turns);
+      group.sums.include(part, by === "model" ? part.rows : turns);
+      if (buckets) {
+        while (bucket + 1 < buckets.length && at >= buckets[bucket + 1]!) bucket++;
+        let line = series.get(agentId);
+        if (!line && series.size < 64) {
+          line = buckets.map(() => new Sums());
+          series.set(agentId, line);
+        }
+        line?.[bucket]!.include(part, turns);
       }
     }
+    const pause = async () => {
+      await setImmediate();
+      check();
+      if (changed()) throw retry;
+    };
+    try {
+      await stored.read(since, until, buckets, include, step, pause, !db.isTransaction);
+      if (rows.length) {
+        bucket = 0;
+        await readNative(db, rows, params, buckets, include, step, pause);
+      }
+    } catch (error) {
+      if (error !== retry) throw error;
+    }
+    check();
+    if (changed()) continue;
+    const price = prices(overrides);
+    const sorted = [...groups.values()].sort((a, b) =>
+      b.sums.size > a.sums.size ? 1 : b.sums.size < a.sums.size ? -1 : 0,
+    );
+    const report = {
+      totals: totals.figures(price).result(),
+      sessions: sessions.size,
+      ...(buckets && {
+        trend: Array.from(series, ([agent, line]) => ({
+          agent,
+          values: line.map((item): [number | string, number | string] => {
+            const figures = item.figures(price);
+            return [
+              exact(figures.size),
+              exact(figures.reported + BigInt(figures.result().estimatedCostMicros)),
+            ];
+          }),
+        })),
+      }),
+      overridden: overrides.length,
+      first: offset,
+      count: sorted.length,
+      groups: sorted
+        .slice(offset, offset + savedRows)
+        .map(({ key, agent, model, folder, sums }) => ({
+          key,
+          agent,
+          model,
+          folder,
+          values: sums.figures(price).result(),
+        })),
+    };
+    const result = page(db, params, report, native?.scanning);
+    check();
+    if (!db.isTransaction) {
+      answers.set(key, report);
+      if (answers.size > 4) answers.delete(answers.keys().next().value!);
+      recent.set(rows, answers);
+    }
+    return result;
   }
-  const sorted = [...groups.values()].sort((a, b) => {
-    const difference = b.figures.size - a.figures.size;
-    return difference > 0n ? 1 : difference < 0n ? -1 : 0;
-  });
-  const end = offset + 200;
-  const result = {
-    ...(native?.scanning && { scanning: true }),
-    totals: totals.result(),
-    sessions: sessions.size,
-    ...(buckets && {
-      trend: Array.from(series, ([agent, line]) => ({
-        agent,
-        values: line.map((item): [number | string, number | string] => {
-          const figures = item.result();
-          return [exact(item.size), exact(item.reported + BigInt(figures.estimatedCostMicros))];
-        }),
-      })),
-    }),
-    rows: page(db, by, sorted.slice(offset, end)),
-    next: sorted.length > end && end <= 100_000 ? end : null,
-    pricesAsOf,
-    overridden: overrides.length,
-  };
-  check();
-  return result;
 }

@@ -2,6 +2,7 @@ import { setImmediate } from "node:timers/promises";
 import type { UsageSources } from "./native-files.ts";
 import type { NativeUsage, UsageRows } from "./native-log.ts";
 import type { FilePosition, FileUsage, Stamp } from "./native-reader.ts";
+import { revisedRows } from "./native-blocks.ts";
 
 const oldestFirst = (a: NativeUsage, b: NativeUsage) => a.at - b.at;
 
@@ -108,6 +109,11 @@ export class AgentRows {
   #rebuild = false;
   #appended: NativeUsage[] = [];
 
+  #publish(rows: NativeUsage[], appended = false) {
+    revisedRows(this.rows, rows, appended);
+    this.rows = rows;
+  }
+
   async prepare(
     sources: UsageSources,
     since: number,
@@ -149,7 +155,7 @@ export class AgentRows {
     for (const path of this.files.keys()) if (!stamps.has(path)) this.drop(path);
     await this.finish(sources, signal);
     if (this.rows.length && this.rows[0]!.at < since)
-      this.rows = this.rows.filter((row) => row.at >= since);
+      this.#publish(this.rows.filter((row) => row.at >= since));
     return changed;
   }
 
@@ -342,9 +348,9 @@ export class AgentRows {
         }
         for (const [key, row] of file.tail ?? []) if (row) this.#records.set(key, row);
       }
-      this.rows = (ranges ? combined : Array.from(this.#records.values())).sort(oldestFirst);
+      this.#publish((ranges ? combined : Array.from(this.#records.values())).sort(oldestFirst));
     } else if (this.#appended.length) {
-      this.rows = this.rows.concat(this.#appended.sort(oldestFirst));
+      this.#publish(this.rows.concat(this.#appended.sort(oldestFirst)), true);
     }
     this.#rebuild = false;
     this.#appended = [];
