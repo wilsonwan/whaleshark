@@ -102,14 +102,14 @@ test("a large project shows its open parts, and a line of one session leaves the
   const source = createMockSource(sample, { missions: [mission] });
   const { user } = renderApp({ source });
   await user.click(sidebar().getByRole("button", { name: /A garden for the whole street/ }));
-  expect(await screen.findByText("170 of 200 parts done")).toBeTruthy();
+  expect(await screen.findByText("170 of 200 done")).toBeTruthy();
   const overview = within(screen.getByRole("complementary", { name: "Overview" }));
   const rowsOf = async (state: string, name: string) =>
     within(await overview.findByRole("region", { name })).getAllByText(
       new RegExp(`^Bed \\d+, ${state}$`),
     );
   expect(await rowsOf("working", "Working")).toHaveLength(16);
-  expect(await rowsOf("next", "Next")).toHaveLength(10);
+  expect(await rowsOf("next", "Suggested")).toHaveLength(10);
   const last = await screen.findByText("Bed 30 is ready.");
 
   const touched = new Set<string | null>();

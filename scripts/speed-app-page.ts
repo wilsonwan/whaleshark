@@ -98,7 +98,8 @@ export function watchChanges() {
     const message = element?.closest('[aria-label="Conversation"] [data-seq]');
     if (message) messages.add(message.getAttribute("data-seq")!);
     const row = element?.closest('aside[aria-label="Overview"] li');
-    if (row) rows.add(row.querySelector("span span")?.textContent ?? row.textContent ?? "");
+    const thread = row?.querySelector("[data-thread]")?.getAttribute("data-thread");
+    if (row) rows.add(thread ?? row.querySelector("span span")?.textContent ?? row.textContent);
   };
   const observer = new MutationObserver((changes) => {
     for (const { target, addedNodes } of changes) {

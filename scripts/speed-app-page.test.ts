@@ -7,7 +7,9 @@ const messages = (...seqs: number[]) => `<div data-rows="">${seqs.map(message).j
 const row = (title: string) =>
   `<li><button><span><span>${title}</span><span>1 min</span></span></button></li>`;
 const rows = (...titles: string[]) =>
-  `<section><h3>Working</h3><ul>${titles.map(row).join("")}</ul></section>`;
+  `<section><h3>Needs you</h3><ul>${titles.map(row).join("")}</ul></section>`;
+const thread = (id: string) =>
+  `<li><button data-thread="${id}"><span><span></span></span><span>Water it</span></button></li>`;
 
 let chat: Element;
 let overview: Element;
@@ -50,6 +52,11 @@ test("counts each message of a group that a copy replaces", async () => {
 
 test("counts each row of an overview that is drawn anew", async () => {
   overview.innerHTML = rows("Paint the fence", "Oil the gate");
+  expect(await counted()).toEqual({ messages: 0, rows: 2 });
+});
+
+test("counts each thread by itself, also when two have the same words", async () => {
+  overview.insertAdjacentHTML("beforeend", `<ul>${thread("a")}${thread("b")}</ul>`);
   expect(await counted()).toEqual({ messages: 0, rows: 2 });
 });
 
