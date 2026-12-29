@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -58,6 +59,73 @@ class QueueControlsTest : ConversationFixture() {
         assertFalse(actions.orEmpty().any { it.label == "Stop the agent" })
         send.performTouchInput { longClick() }
         text("Stop the agent").assertDoesNotExist()
+    }
+
+    private fun assertStopStandsBesideSend() {
+        val stop = tag("stop").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val sends = send.assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertEquals(48.dp, stop.width)
+        assertEquals(48.dp, stop.height)
+        assertEquals(sends.left, stop.right)
+        assertEquals(sends.top, stop.top)
+    }
+
+    @Test
+    fun stopStaysBesideSendAndKeepsTheWords() = runTest {
+        val fake =
+            open(0) {
+                capabilities("steer")
+                change(conversation(state = "working"))
+                setQueue("s", emptyList())
+            }
+        settle()
+        tag("stop").assertIsEnabled()
+        send.assertDoesNotExist()
+        message.performClick().performTextReplacement("half a thought")
+        assertStopStandsBesideSend()
+        compose.runOnIdle { focusManager.clearFocus() }
+        message.assertIsNotFocused()
+        assertStopStandsBesideSend()
+        send.assertIsEnabled()
+        fake.drop()
+        settle()
+        assertStopStandsBesideSend()
+        tag("stop").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        val stopping = fake.hold("sessions.stop")
+        tag("stop").assertIsEnabled().performClick()
+        settle()
+        tag("stop").assertIsNotEnabled()
+        stopping.complete(Unit)
+        settle()
+        assertEquals(1, fake.params("sessions.stop").size)
+        fake.change(conversation())
+        settle()
+        assertTrue(fake.params("sessions.send").isEmpty())
+        message.assertTextContains("half a thought")
+        tag("stop").assertDoesNotExist()
+        send.assertContentDescriptionEquals("Send").assertIsEnabled()
+    }
+
+    @Test
+    fun stopStaysBesideSaveWhileAWaitingMessageIsChanged() = runTest {
+        open(0) {
+            drop()
+            features = listOf(QUEUE_EDITS)
+            connect()
+            change(conversation(state = "working"))
+            setQueue("s", listOf(queued()))
+        }
+        settle()
+        tag("edit-one").performClick()
+        settle()
+        message.assertTextContains("next")
+        send.assertContentDescriptionEquals("Save")
+        assertStopStandsBesideSend()
+        message.performTextReplacement("")
+        send.assertDoesNotExist()
+        tag("stop").assertIsEnabled()
     }
 
     @Test
@@ -120,7 +188,7 @@ class QueueControlsTest : ConversationFixture() {
         send.assertDoesNotExist()
         message.performTextReplacement("first")
         send.assertContentDescriptionEquals("Send now").assertIsEnabled()
-        tag("stop").assertDoesNotExist()
+        tag("stop").assertIsEnabled()
         send.performTouchInput { longClick() }
         text("The agent reads it while it works").assertExists()
         text("Send when done").performClick()

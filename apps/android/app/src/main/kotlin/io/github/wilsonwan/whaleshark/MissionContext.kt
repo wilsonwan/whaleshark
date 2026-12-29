@@ -107,7 +107,7 @@ internal fun MissionContext(
             ProjectMark(sessions, id, name)
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             IconAction(LineIcons.x, "Take out $name", "project-folder-out-$id", enabled = enabled) {
-                draft.folders = folders - id
+                draft.takeOut(id, folders)
             }
         }
     }

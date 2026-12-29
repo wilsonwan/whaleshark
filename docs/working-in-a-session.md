@@ -139,8 +139,8 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
-  **Jump to latest** takes you to the end. If you’re reading older messages, new replies
-  stay unread until you reach the end.
+  **Jump to latest** takes you to the end, and so does sending a message. If you’re reading older
+  messages, new replies stay unread until you reach the end.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
 - Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
@@ -282,7 +282,8 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 ## Steer, queue and stop
 
-You can write while the agent works. **Stop** is available only while connected.
+You can write while the agent works. **Stop** is available only while connected. On the phone it
+stays beside Send while you write, and pressing it keeps your words.
 Here is what Send does by default.
 
 | What you want                      | Desktop      | Phone                                      |

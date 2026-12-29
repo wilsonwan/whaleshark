@@ -23,9 +23,9 @@ class MissionWordsTest {
 
     @Test
     fun theProgressCountsParts() {
-        assertEquals("No parts yet", progressWords(0, 0))
-        assertEquals("0 of 1 part done", progressWords(0, 1))
-        assertEquals("14 of 19 parts done", progressWords(14, 19))
+        assertEquals("No threads yet", progressWords(0, 0))
+        assertEquals("0 of 1 thread done", progressWords(0, 1))
+        assertEquals("14 of 19 threads done", progressWords(14, 19))
     }
 
     @Test

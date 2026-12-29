@@ -51,6 +51,7 @@ internal fun NewMission(
     fun move(id: String) {
         draft.computer = id
         draft.folders = emptyList()
+        draft.choseFolders = false
         draft.coordinator = null
         draft.worker = null
         draft.mode = null
@@ -157,7 +158,7 @@ private fun MissionForm(
     val names = draft.goalIsOptional(sessions.missions.names)
     val chosenByItself = draft.before == null && !names
     val projects = directory.orderedChoices(connection).filter { it.id != null }
-    val only = projects.singleOrNull()?.id?.takeIf { chosenByItself }
+    val only = projects.singleOrNull()?.id?.takeIf { chosenByItself && !draft.choseFolders }
     val folders = draft.folders.ifEmpty { listOfNotNull(only) }
     val settings =
         directory.entities[EntityKey("settings", "machine")]?.data as? EntityData.Settings

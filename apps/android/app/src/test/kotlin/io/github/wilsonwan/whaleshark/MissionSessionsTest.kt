@@ -102,7 +102,7 @@ class MissionSessionsTest {
     fun theLineUnderTheTitleSaysHowFarTheProjectIsOrWhichOneItIs() {
         val directory = snapshot("shop" to mission(icon = "🌱"), *sessions)
         fun line(id: String) = directory.missionLine(checkNotNull(directory.missionOf(id)), id)
-        assertEquals("1 of 3 parts done", line("chat"))
+        assertEquals("1 of 3 threads done", line("chat"))
         assertEquals("🌱 New shop", line("worker"))
         assertEquals("🌱 New shop", line("helper"))
         val reached = snapshot("shop" to mission(reached = true), *sessions)

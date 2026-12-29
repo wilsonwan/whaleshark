@@ -224,17 +224,18 @@ internal fun Composer(
         ) {
             send(action)
         }
+    val stopEnd =
+        EndAction(
+            EndLook.STOP,
+            "Stop",
+            "stop",
+            disabled = offline ?: "Stopping the agent.".takeIf { stopping },
+            act = stop,
+        )
     val end =
         when {
             talking && controls.dictating -> null
-            session.running && (action == null || !draft.sendable && !listening) ->
-                EndAction(
-                    EndLook.STOP,
-                    "Stop",
-                    "stop",
-                    disabled = offline ?: "Stopping the agent.".takeIf { stopping },
-                    act = stop,
-                )
+            session.running && (action == null || !draft.sendable && !listening) -> stopEnd
             action == null || talking && !something -> null
             something || listening || editing || speech == null -> sendEnd(action)
             else ->
@@ -300,6 +301,7 @@ internal fun Composer(
                     if (session.coordinates) "Message the coordinator" else "Message",
                     room,
                     enabled = !reserved,
+                    shortPlaceholder = "Message",
                     attachable = known?.files == true || known?.images == true,
                     unattachable =
                         "Files can be attached when $name is connected."
@@ -330,6 +332,8 @@ internal fun Composer(
                         ModelButton(choices, choosing, share = it)
                     },
                 ) {
+                    val writing = !talking && !controls.dictating
+                    if (session.running && writing && end?.look == EndLook.SEND) EndButton(stopEnd)
                     end?.let { EndButton(it) }
                 }
             }

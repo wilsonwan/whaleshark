@@ -257,7 +257,7 @@ internal fun Conversation(
             }
         }
     var returning by rememberSaveable { mutableStateOf(false) }
-    var toEnd by remember(store) { mutableStateOf(false) }
+    var shownAtEnd by remember(store) { mutableStateOf<Page?>(null) }
     val going by rememberUpdatedState(machine.place?.session == store.session)
     LaunchedEffect(store, list, chat) {
         store.snapshot
@@ -277,7 +277,7 @@ internal fun Conversation(
                         fresh.cursor != null &&
                         (old.items !== fresh.items || returning)
                 )
-                    toEnd = true
+                    shownAtEnd = next
                 page = next
             }
     }
@@ -299,11 +299,10 @@ internal fun Conversation(
             messagesOf(displayed).rows
         }
     val rows = remember(messages, cards?.places) { rowsOf(displayed) }
-    DisposableEffect(toEnd) {
-        if (toEnd) {
+    DisposableEffect(shownAtEnd) {
+        if (shownAtEnd != null) {
             list.requestScrollToItem(counted(page))
             returning = false
-            toEnd = false
         }
         onDispose {}
     }
@@ -528,8 +527,12 @@ internal fun Conversation(
         if (spoken != 0) jumpToLatest()
     }
     val sent = controls?.sent
-    LaunchedEffect(sent) {
-        if (sent != null && (going || state.detached)) jumpToLatest()
+    DisposableEffect(sent) {
+        if (sent != null && !sent.followed) {
+            sent.followed = true
+            jumpToLatest()
+        }
+        onDispose {}
     }
     val onTheirWay = controls?.held?.onTheirWay(state.items).orEmpty()
     val arriving = remember(rows, sent) { sent?.let { rows.lastOrNull(it::isIn)?.key } }
@@ -589,7 +592,7 @@ internal fun Conversation(
     LaunchedEffect(newest?.key) {
         if (newest == null || !resting || page.snapshot.detached) return@LaunchedEffect
         delay(SHOWN_AFTER)
-        list.requestScrollToItem(counted(page))
+        if (resting) list.requestScrollToItem(counted(page))
     }
     ShowVisuals(visuals)
     if (visuals != null) visuals.appSlots.Run(visuals.connection()?.connectionNumber)
@@ -892,6 +895,9 @@ private val ConversationRow.opensInPlace
 /** What the person just sent, until it stands in the conversation. */
 internal class Sent(text: String, private val after: Long) {
     private val text = text.trim()
+
+    /** Whether the conversation went to its end for it, which it does once. */
+    var followed = false
 
     fun isIn(row: ConversationRow) =
         row.part == RowPart.ITEM &&

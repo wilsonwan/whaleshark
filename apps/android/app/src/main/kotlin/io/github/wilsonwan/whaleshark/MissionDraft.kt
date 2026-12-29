@@ -68,6 +68,9 @@ internal class MissionDraft(
     var goal by
         mutableStateOf(before?.goal.orEmpty().takeUnless { StandIn.GOAL in standIn }.orEmpty())
     var folders by mutableStateOf(before?.folders.orEmpty() - setOfNotNull(privateFolder))
+
+    /** Whether the person chose the folders. Until then a new project may have the only one. */
+    var choseFolders by mutableStateOf(before != null)
     var coordinator by mutableStateOf(before?.coordinator)
     var worker by mutableStateOf(before?.worker)
     var maxSessions by mutableStateOf(before?.maxSessions ?: DEFAULT_MISSION_SESSIONS)
@@ -105,7 +108,14 @@ internal class MissionDraft(
     /** Adds a folder to the ones that are [shown]. */
     fun add(folder: String, shown: List<String> = folders) {
         step = null
+        choseFolders = true
         folders = (shown + folder).distinct()
+    }
+
+    /** Takes a folder out of the ones that are [shown]. */
+    fun takeOut(folder: String, shown: List<String> = folders) {
+        choseFolders = true
+        folders = shown - folder
     }
 
     /** Whether it can be without a goal, on a server that [names] a project from only its name. */

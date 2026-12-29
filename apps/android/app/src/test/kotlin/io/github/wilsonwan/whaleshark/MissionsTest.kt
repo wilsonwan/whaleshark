@@ -5,8 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
@@ -149,6 +151,29 @@ class MissionsTest : ShellFixture() {
         fake.change(member("chat"))
         settle()
         tag("overview").assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    fun theHintOfTheMessageBoxIsNeverCut() = runTest {
+        open()
+        go("place-MISSIONS", "project-${id("shop")}")
+        fun assertSeen(words: String) {
+            compose.onNodeWithTag("message").assertTextEquals("Message the coordinator", "")
+            val laidOut = mutableListOf<TextLayoutResult>()
+            compose
+                .onNodeWithText("Message the coordinator", useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
+                    check(it(laidOut))
+                }
+            val shown = laidOut.single()
+            assertEquals(words, shown.layoutInput.text.text)
+            assertFalse(shown.isLineEllipsized(0))
+        }
+        assertSeen("Message")
+        tap("message")
+        settle()
+        assertSeen("Message the coordinator")
     }
 
     @Test
@@ -860,7 +885,7 @@ class MissionsTest : ShellFixture() {
         overview()
         go("overview-RULES")
         compose.onNodeWithText("People can order in the new shop.").assertExists()
-        tag("project-progress").assertTextEquals("1 of 3 parts done")
+        tag("project-progress").assertTextEquals("1 of 3 threads done")
         above("project-progress", "text-rules")
     }
 
@@ -1169,6 +1194,43 @@ class MissionsTest : ShellFixture() {
         tag("overview").assertDoesNotExist()
         tag("project-starting").assertExists()
         compose.onNodeWithText("The coordinator has not started yet.").assertExists()
+    }
+
+    @Test
+    fun theOnlyFolderOfANewProjectCanBeTakenOut() = runTest {
+        val fake = open()
+        go("place-MISSIONS", "project-new")
+        tag("project-title").performTextInput("Kite school")
+        tag("project-goal").performTextInput("People can book a lesson.")
+        tag("project-folder-p").assertExists()
+        go("project-folder-out-p")
+        tag("project-folder-p").assertDoesNotExist()
+        go("project-send")
+        tag("project-form-problem").assertExists()
+        assertTrue(fake.params("missions.create").isEmpty())
+        go("project-context", "project-add-folder", "project-folder-agree", "project-in-p")
+        tag("project-folder-p").assertExists()
+        go("project-send")
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("p"))),
+            fake.params("missions.create").single()["folders"],
+        )
+    }
+
+    @Test
+    fun theLastFolderCanBeTakenOutWhileAProjectIsChanged() = runTest {
+        open()
+        val machine = shell.machines.value!!.single()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme { ChangeMission(machine.source(), id("shop")) {} }
+            }
+        }
+        settle()
+        go("project-folder-out-p")
+        tag("project-folder-p").assertDoesNotExist()
+        go("project-context", "project-add-folder", "project-folder-agree", "project-in-p")
+        tag("project-folder-p").assertExists()
     }
 
     @Test
