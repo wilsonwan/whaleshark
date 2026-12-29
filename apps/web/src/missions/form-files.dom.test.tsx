@@ -1,5 +1,5 @@
 import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { missionNamesFeature, missionsFeature } from "@whaleshark/protocol";
+import { missionLibraryFeature, missionNamesFeature, missionsFeature } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop";
 import { failed, MissionError } from "../sessions";
@@ -138,6 +138,13 @@ function holdUploads(source: Source) {
 }
 
 describe("the menu", () => {
+  const entriesWithFiles = [
+    "FolderThreads work in it directly.",
+    "Repository",
+    "Files…",
+    "A copy of a folder…Its files are copied into the project.",
+  ];
+  const allEntries = [...entriesWithFiles, "SessionsThey move in as threads."];
   const entries = async () =>
     (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
 
@@ -145,12 +152,7 @@ describe("the menu", () => {
     const { user } = await open();
     act(() => plus().focus());
     await user.keyboard("{Enter}");
-    expect(await entries()).toEqual([
-      "FolderThreads work in it directly.",
-      "Repository",
-      "Files…",
-      "A copy of a folder…Its files are copied into the project.",
-    ]);
+    expect(await entries()).toEqual(allEntries);
     await waitFor(() => expect(focused()?.textContent).toMatch(/^Folder/));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(focused()).toBe(plus()));
@@ -201,35 +203,44 @@ describe("the menu", () => {
     expect(await entries()).toEqual(["Folder", "Repository"]);
   });
 
+  test("a computer that keeps files but cannot move sessions offers four choices", async () => {
+    const { user, source } = await open();
+    sync(source, [missionLibraryFeature]);
+    await user.click(plus());
+    expect(await entries()).toEqual(entriesWithFiles);
+  });
+
   test("files can be chosen while the computer is away", async () => {
     const { user, source } = await open();
     away(source);
     await user.click(plus());
-    expect(await entries()).toHaveLength(4);
+    expect(await entries()).toEqual(allEntries);
     await user.keyboard("{Escape}");
     await choose([text("plan.md")]);
     expect(rows()).toEqual(["plan.md7 bytes"]);
   });
 
   test("with 20 folders only the entries for folders are grey", async () => {
-    const projects = Array.from({ length: 21 }, (_, index) => trusted(`p${index}`, `f${index}.`));
-    const { user } = await open(createMockSource({ projects, sessions: [session("mine")] }));
-    for (let at = 0; at < 20; at++) {
-      await user.click(plus());
-      await user.click(await screen.findByRole("menuitem", { name: /^Folder/ }));
-      if (at === 0) await user.click(await screen.findByRole("button", { name: "Choose" }));
-      const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
-      await user.click(list.getByRole("button", { name: `f${at}.` }));
+    const projects = Array.from({ length: 21 }, (_, i) => trusted(`p${i + 1}`, `Folder ${i + 1}`));
+    await open(createMockSource({ projects, sessions: [session("mine")] }));
+    const add = plus();
+    const openMenu = () => {
+      fireEvent.click(add);
+      const items = screen.getAllByRole("menuitem");
+      expect(items.map((item) => item.textContent)).toEqual(allEntries);
+      return items;
+    };
+    const chosen = projects.slice(0, 20).map(({ name }) => name);
+    for (const [index, folder] of chosen.entries()) {
+      const items = openMenu();
+      expect(items.map((item) => item.ariaDisabled)).toEqual([null, null, null, null, null]);
+      fireEvent.click(items[0]!);
+      if (index === 0) fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+      const list = within(screen.getByRole("dialog", { name: "Add a folder" }));
+      fireEvent.click(list.getByRole("button", { name: folder }));
     }
-    expect(rows()).toHaveLength(20);
-    await user.click(plus());
-    const items = await screen.findAllByRole("menuitem");
-    expect(items.map((item) => item.getAttribute("aria-disabled"))).toEqual([
-      "true",
-      "true",
-      null,
-      null,
-    ]);
+    expect(rows()).toEqual(chosen);
+    expect(openMenu().map((item) => item.ariaDisabled)).toEqual(["true", "true", null, null, null]);
   });
 });
 
