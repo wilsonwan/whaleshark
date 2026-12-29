@@ -27,7 +27,7 @@ import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
-import { readMark } from "./open";
+import { readMark } from "./opening";
 import { isWithoutFolder, useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
 import type { Section, Session } from "./model";

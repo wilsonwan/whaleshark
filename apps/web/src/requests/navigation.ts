@@ -198,7 +198,9 @@ export function showCard(place: CardTarget) {
     const chat = source && coordinatorOf(source, { kind: "mission", ...place });
     if (chat)
       requestAnimationFrame(() =>
-        focusOnceShown(() => ownRequestCard(chat) ?? undefined, isOnPage),
+        focusOnceShown(() => ownRequestCard(chat) ?? undefined, isOnPage, undefined, {
+          focusVisible: true,
+        }),
       );
   };
   const view = currentView(getHistory());
@@ -245,7 +247,7 @@ export function focusRequestAfterPalette() {
   // Focus the card ourselves after the dialog releases it so Enter can't approve.
   queueMicrotask(() => {
     const view = currentView(getHistory());
-    if (view.kind === "session") requestCard(view.id)?.focus();
+    if (view.kind === "session") requestCard(view.id)?.focus({ focusVisible: true });
     else if (view.kind === "mission" && led && projectKey(view) === projectKey(led)) showCard(led);
   });
   return null;

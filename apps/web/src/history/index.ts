@@ -15,6 +15,7 @@ export {
   type MissionPlace,
   onHistoryMove,
   openThreadView,
+  placeVisit,
   type ProjectView,
   seenView,
   showView,

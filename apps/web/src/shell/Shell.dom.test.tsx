@@ -1,8 +1,9 @@
 import { handledShortcut } from "../test/keys";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { openSettings } from "./overlays";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { openNewProject } from "./new-project";
+import { closeSettings, openSettings } from "./overlays";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import { goBack } from "../history/history";
 import { getLayout, setToolsWidth } from "../layout/layout";
@@ -12,7 +13,9 @@ import { fakeDesktopWindow, renderApp, setWindowSize, showView } from "../test/a
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
 import { agentItem } from "../test/timeline";
+import { friendsSource, missionId } from "../test/missions";
 import { project, session } from "../test/sessions";
+import { layerVisible } from "../ui/dialog-open";
 import {
   arrangementFor,
   closeToolTab,
@@ -1117,5 +1120,112 @@ describe("tool tabs", () => {
     resetToolTabs();
     expect(arrangementFor("a")).toEqual({ open: ["git"] });
     expect(arrangementFor("b")).toEqual({ open: [], width: 400 });
+  });
+});
+
+describe("the focus after the settings close", () => {
+  const project = { kind: "mission", machine: "local", id: missionId } as const;
+  const message = () => screen.getByRole("textbox", { name: "Message" });
+  const hasFocus = (element: () => Element) =>
+    waitFor(() => expect(document.activeElement).toBe(element()));
+
+  const frames = () =>
+    act(async () => {
+      for (let count = 0; count < 5; count++) await new Promise(requestAnimationFrame);
+    });
+
+  /** Notes what gets the focus while something around it is hidden, which a browser refuses. */
+  function watchHidden() {
+    const hidden: HTMLElement[] = [];
+    const note = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLElement && !layerVisible(target)) hidden.push(target);
+    };
+    document.addEventListener("focusin", note);
+    onTestFinished(() => document.removeEventListener("focusin", note));
+    return hidden;
+  }
+
+  async function open(view: Parameters<typeof showView>[0]) {
+    const { user } = renderApp({ source: friendsSource() });
+    act(() => showView(view));
+    const hidden = watchHidden();
+    async function enterSettings() {
+      await user.keyboard("{Control>},{/Control}");
+      await screen.findByRole("group", { name: "General" });
+      await waitFor(() =>
+        expect(document.activeElement!.closest("[data-settings-page]")).toBeTruthy(),
+      );
+    }
+    return { user, hidden, enterSettings };
+  }
+
+  test("is in the message box of the project", async () => {
+    const { user, hidden, enterSettings } = await open(project);
+    await user.click(await screen.findByRole("textbox", { name: "Message" }));
+    await enterSettings();
+    await user.keyboard("{Escape}");
+    await hasFocus(message);
+    expect(hidden).toEqual([]);
+  });
+
+  test("is on the card of the page of projects", async () => {
+    const { user, hidden, enterSettings } = await open({ kind: "missions" });
+    const card = () =>
+      within(screen.getByRole("region", { name: "Projects" })).getByRole("button", {
+        name: "First release for friends",
+      });
+    act(() => card().focus());
+    await enterSettings();
+    await user.keyboard("{Escape}");
+    await hasFocus(card);
+    expect(hidden).toEqual([]);
+  });
+
+  test("is in the message box of a session whose button in the header had it", async () => {
+    const { user, hidden, enterSettings } = await open({ kind: "session", id: "mine" });
+    await screen.findByRole("textbox", { name: "Message" });
+    act(() => button("Session menu", region("Main")!).focus());
+    await enterSettings();
+    await user.keyboard("{Escape}");
+    await hasFocus(message);
+    expect(hidden).toEqual([]);
+  });
+
+  test("stays with what took it meanwhile, and on a page that was opened next", async () => {
+    const { user, enterSettings } = await open(project);
+    await user.click(await screen.findByRole("textbox", { name: "Message" }));
+    await enterSettings();
+    act(() => {
+      closeSettings();
+      button("Settings").focus();
+    });
+    await frames();
+    expect(document.activeElement).toBe(button("Settings"));
+    act(() => message().focus());
+    await enterSettings();
+    act(() => {
+      closeSettings();
+      showView({ kind: "missions" });
+    });
+    await frames();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  test("is in the form for a new project that waited behind them", async () => {
+    const { user, hidden, enterSettings } = await open(project);
+    await user.click(await screen.findByRole("textbox", { name: "Message" }));
+    act(() => openNewProject());
+    const form = () => screen.getByRole("dialog", { name: "New project" });
+    await waitFor(() => expect(form().contains(document.activeElement)).toBe(true));
+    await user.keyboard("Kites");
+    await enterSettings();
+    const taken: Element[] = [];
+    const note = ({ target }: FocusEvent) => taken.push(target as Element);
+    document.addEventListener("focusin", note);
+    onTestFinished(() => document.removeEventListener("focusin", note));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(form().contains(document.activeElement)).toBe(true));
+    expect(taken.filter((element) => element.closest("main"))).toEqual([]);
+    expect(hidden).toEqual([]);
   });
 });

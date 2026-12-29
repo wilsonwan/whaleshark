@@ -4,7 +4,7 @@ import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import type { NotesFailure, ReleaseNotes } from "./desktop";
-import { closeHelp } from "./dialogs";
+import { closeHelp, focusAfterHelp } from "./dialogs";
 import { openPage, releasePage, releases } from "./links";
 import { markNotesRead } from "./notes";
 
@@ -62,6 +62,7 @@ export function WhatsNew() {
       open
       size="large"
       title={version ? `What's new in ${version}` : "What's new"}
+      finalFocus={focusAfterHelp}
       onOpenChange={(open) => !open && closeHelp()}
       footer={
         <Button onClick={() => openPage(released ? releasePage(version) : releases)}>

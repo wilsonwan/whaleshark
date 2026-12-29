@@ -26,6 +26,7 @@ export {
   commandsWith,
   openAfterSend,
   runCommand,
+  shownComposer,
 } from "./registry";
 export { eventKey, matchesShortcut } from "./shortcuts";
 export { handleShortcut } from "./keyboard";

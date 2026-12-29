@@ -24,7 +24,7 @@ import { KeyCaps } from "../ui/KeyHint";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { Switch } from "../ui/Switch";
 import { canCheck, check, useUpdate } from "../update/current";
-import { closeHelp, openHelp, useHelpDialog } from "./dialogs";
+import { closeHelp, focusAfterHelp, openHelp, useHelpDialog } from "./dialogs";
 import { useNotesUnread } from "./notes";
 import { guideLink } from "./guide";
 import { openPage, releases } from "./links";
@@ -157,6 +157,7 @@ function ShortcutsSheet() {
       open
       size="sheet"
       title="Keyboard shortcuts"
+      finalFocus={focusAfterHelp}
       onOpenChange={(open) => !open && closeHelp()}
     >
       <input
@@ -253,6 +254,7 @@ function ReportProblem() {
       open
       size="large"
       title="Report a problem"
+      finalFocus={focusAfterHelp}
       onOpenChange={(open) => !open && closeHelp()}
       footer={
         <>

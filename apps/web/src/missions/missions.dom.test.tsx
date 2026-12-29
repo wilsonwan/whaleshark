@@ -1,7 +1,7 @@
 import { reviewOf, resetReviews } from "../proofs";
 import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { approvalRequest, questionRequest } from "../test/requests";
 import {
@@ -13,7 +13,7 @@ import {
   session,
   useFakeClock,
 } from "../test/sessions";
-import { openSessionAt, type Session, showSession } from "../sessions";
+import { openSessionAt, openThread, type Session, showSession } from "../sessions";
 import { queryChatCard, settledCard } from "../test/cards";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, createAgentSource, deferred } from "../test/agents";
@@ -281,6 +281,43 @@ test("a thread opens as a page, and Back leads to the project", async () => {
     machine: "local",
     id: missionId,
     thread: "laptop".padEnd(22, "_"),
+  });
+});
+
+describe("the name of the project above the session of a thread", () => {
+  async function openWithMark(width: number) {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => focus.mockRestore());
+    const source = friendsSource();
+    const { user } = renderApp({ source, width });
+    const setMark = () =>
+      act(async () => {
+        await source.markUnread("chat");
+      });
+    await setMark();
+    act(() => showView({ kind: "session", id: "invite" }));
+    const marked = vi.spyOn(source, "markRead");
+    await user.click(await screen.findByRole("button", { name: `Project: ${title}` }));
+    expect(view()).toMatchObject({ kind: "mission", thread: "invite".padEnd(22, "_") });
+    const isMarked = () => source.getState()!.sessions.find(({ id }) => id === "chat")!.unread;
+    return { user, setMark, isMarked, marked: () => marked.mock.calls.map(([id]) => id) };
+  }
+
+  test("takes away the mark of the chat, and another thread there does not", async () => {
+    const { setMark, isMarked, marked } = await openWithMark(1280);
+    expect(isMarked()).toBe(false);
+    expect(marked()).toEqual(["chat"]);
+    await setMark();
+    act(() => openThread("local", missionId, "laptop".padEnd(22, "_")));
+    expect(isMarked()).toBe(true);
+  });
+
+  test("keeps the mark in a narrow window until the thread does not cover the chat", async () => {
+    const { user, isMarked, marked } = await openWithMark(600);
+    expect(isMarked()).toBe(true);
+    await user.click(await screen.findByRole("button", { name: "Show the chat" }));
+    await waitFor(() => expect(isMarked()).toBe(false));
+    expect(marked()).toEqual(["chat"]);
   });
 });
 

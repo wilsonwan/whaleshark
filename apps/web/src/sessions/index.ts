@@ -147,19 +147,22 @@ export {
 export { arePlaceCapsShown, showPlaceCaps } from "./place-caps";
 export { useMinuteClock } from "./minute-clock";
 export {
-  watchVisible,
   openSession,
-  readMark,
   placeOf as placeOfSession,
   showSession,
   openSessionPage,
   showSessionPage,
   shownAs,
-  clearOpeningRead,
-  wasOpenedUnread,
   placeVisit,
 } from "./open";
-export { leaveThread, openMission, openThread, showOpenThread } from "./open-thread";
+export { clearOpeningRead, readMark, watchVisible, wasOpenedUnread } from "./opening";
+export {
+  leaveThread,
+  openMission,
+  openMissionWithThread,
+  openThread,
+  showOpenThread,
+} from "./open-thread";
 export { coordinatorOf, missionsOf, projectKey, threadOf, threadSession } from "./thread-session";
 export {
   isFocusUnmoved,

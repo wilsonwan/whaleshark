@@ -24,6 +24,7 @@ import { useAgentName, useModelName } from "../new-session";
 import { isPermissionMode, modeItems, type PermissionMode } from "../permissions";
 import { FieldError, Line } from "../schedules";
 import { SourceProvider, splitId, useSource, useSourceState } from "../sessions";
+import { focusAfterNewProject } from "../shell";
 import { Button } from "../ui/Button";
 import { cx, fieldLook } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
@@ -304,7 +305,7 @@ function NewMissionDialog({
       open
       title="New project"
       initialFocus={titleField}
-      finalFocus={() => !isDone.current}
+      finalFocus={() => !isDone.current && focusAfterNewProject()}
       onOpenChange={(next) => !next && leave()}
       footer={
         <>

@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { Session } from "../sessions";
-import { currentView, getHistory, renderApp } from "../test/app";
+import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { friends } from "../test/missions";
 import { createMockSource, minute, project, session } from "../test/sessions";
@@ -381,4 +381,55 @@ describe("the search in one project", () => {
     await closed();
     expect(left).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("from the message box of a project", () => {
+  const message = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const form = () => screen.queryByRole("dialog", { name: "New project" });
+  const hasFocus = (element: () => Element) =>
+    waitFor(() => expect(document.activeElement).toBe(element()));
+
+  async function openForm() {
+    const { user } = start();
+    act(() => showView({ kind: "mission", machine: "local", id: idOf("new") }));
+    await user.click(await screen.findByRole("textbox", { name: "Message" }));
+    await openPalette(user, "new project");
+    await waitFor(() => expect(highlighted()).toBe("New project"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(form()).toBeTruthy());
+    const name = () => within(form()!).getByRole<HTMLInputElement>("textbox", { name: "Name" });
+    await hasFocus(name);
+    return { user, name };
+  }
+
+  test("the form for a new project has the focus, and Escape gives it back", async () => {
+    const { user } = await openForm();
+    await user.keyboard("{Escape}");
+    await closed();
+    await hasFocus(message);
+  });
+
+  test("what is typed stands in the form, and Discard gives the focus back", async () => {
+    const { user, name } = await openForm();
+    await user.keyboard("Kites");
+    expect(name().value).toBe("Kites");
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    await closed();
+    await hasFocus(message);
+    expect(message().value).toBe("");
+  });
+});
+
+test("a project that the search opens loses the mark that a person set", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { user, source } = start();
+  await act(async () => {
+    await source.markUnread("new-chat");
+  });
+  await openPalette(user, "the new shop");
+  await waitFor(() => expect(highlighted()).toBe("The new shop"));
+  await user.keyboard("{Enter}");
+  await closed();
+  expect(source.getState()!.sessions.find(({ id }) => id === "new-chat")!.unread).toBe(false);
 });

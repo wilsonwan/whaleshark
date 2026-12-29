@@ -3,7 +3,7 @@ import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { commandById, runCommand } from "../commands/registry";
 import { currentView, getHistory } from "../history/history";
 import { toggleSidebar } from "../layout/layout";
-import { ownRequestCard } from "./navigation";
+import { ownRequestCard, requestCard } from "./navigation";
 import { createMachinesStore } from "../machines/store";
 import { mergedSource } from "../sessions/merged-source";
 import { createAgentSource, openSession, startApp } from "../test/agents";
@@ -204,6 +204,13 @@ describe("in projects", () => {
   const isFocused = (name: string) =>
     waitFor(() => expect(document.activeElement).toBe(chatCard(name)));
 
+  const own = approvalRequest("own");
+  const withOwnRequest = ({ sample }: ReturnType<typeof friendsAsked>) => {
+    const { title, mission } = sample.sessions.find(({ id }) => id === "chat")!;
+    sample.sessions = [needing("chat", "approval", 1, { title, mission: mission! }, own, 90)];
+    sample.timelines.chat = [...sample.timelines.chat, openItem(own)];
+  };
+
   test("the key goes round all that waits, the longest first, with a card focused as a whole", async () => {
     const { user } = await open();
     expect(
@@ -283,18 +290,60 @@ describe("in projects", () => {
   });
 
   test("the coordinator's own request has the focus above the message box", async () => {
-    const own = approvalRequest("own");
-    const { user } = await open({
-      change: ({ sample }) => {
-        const chat = sample.sessions.find(({ id }) => id === "chat")!;
-        const { title, mission } = chat;
-        sample.sessions = [needing("chat", "approval", 1, { title, mission: mission! }, own, 90)];
-        sample.timelines.chat = [...sample.timelines.chat, openItem(own)];
-      },
-    });
+    const { user } = await open({ change: withOwnRequest });
     await user.keyboard(key);
     expect(view()).toEqual(place);
     await waitFor(() => expect(document.activeElement).toBe(ownRequestCard("chat")));
+  });
+
+  test("the focus that it gives a card shows, unlike that of a click", async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    onTestFinished(() => focus.mockRestore());
+    const visibly = () =>
+      focus.mock.contexts.filter((_, at) => focus.mock.calls[at]![0]?.focusVisible);
+    const { user } = await open();
+    act(() => showView(place));
+    await findChatCard(colours);
+    await user.click(chatCard(colours));
+    await isFocused(colours);
+    expect(visibly()).toEqual([]);
+    await user.keyboard(key);
+    await isFocused(windows);
+    expect(visibly()).toContain(chatCard(windows));
+    await user.click(screen.getByRole("button", { name: next.title }));
+    await waitFor(() => expect(document.activeElement).toBe(requestCard("mine")));
+    expect(visibly()).toContain(requestCard("mine"));
+  });
+
+  test("the focus on the coordinator's own request shows too", async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    onTestFinished(() => focus.mockRestore());
+    const { user } = await open({ change: withOwnRequest });
+    await user.keyboard(key);
+    await waitFor(() => expect(document.activeElement).toBe(ownRequestCard("chat")));
+    const at = focus.mock.contexts.lastIndexOf(ownRequestCard("chat")!);
+    expect(focus.mock.calls[at]).toEqual([{ focusVisible: true }]);
+  });
+
+  test("a mark that a person set goes when it leads there from elsewhere, and not inside", async () => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => focus.mockRestore());
+    const { user, source } = await open();
+    const isUnread = () => source.getState()!.sessions.find(({ id }) => id === "chat")!.unread;
+    const mark = () =>
+      act(async () => {
+        await source.markUnread("chat");
+      });
+    await mark();
+    await user.keyboard(key);
+    await isFocused(windows);
+    expect(isUnread()).toBe(false);
+    await mark();
+    act(() => showView({ ...place }));
+    await user.click(screen.getByRole("textbox", { name: "Message" }));
+    await user.keyboard(key);
+    await isFocused(windows);
+    expect(isUnread()).toBe(true);
   });
 
   test("an archived project and an automation are left out", async () => {

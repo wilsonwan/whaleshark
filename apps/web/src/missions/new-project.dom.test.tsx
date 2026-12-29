@@ -486,6 +486,15 @@ describe("closing", () => {
     expect(name().value).toBe("Kites");
   });
 
+  test("the button that opened the form gets the focus back", async () => {
+    const { user } = await open();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(focused()).toBe(screen.getByRole("button", { name: "New project" })),
+    );
+  });
+
   test("Keep editing gives the focus and the caret back", async () => {
     const { user } = await open();
     await user.keyboard("Kites{ArrowLeft>2/}{Escape}");

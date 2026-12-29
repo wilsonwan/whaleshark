@@ -341,3 +341,24 @@ test("while a computer is away its projects can only be opened, and their links 
       !/^(Copy link|Project settings)/.test(entry.textContent),
     );
 });
+
+test("a card that is opened loses the mark that a person set", async () => {
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { user, source } = open();
+  const isNew = () => own("Letters").queryByLabelText("Something new") !== null;
+  const setMark = () =>
+    act(async () => {
+      await source.markUnread("Letters");
+    });
+  await setMark();
+  expect(isNew()).toBe(true);
+  await user.click(card("Letters"));
+  act(() => showView({ kind: "missions" }));
+  expect(isNew()).toBe(false);
+  await user.click(card("Letters"));
+  await screen.findByRole("textbox", { name: "Message" });
+  await setMark();
+  act(() => showView({ kind: "missions" }));
+  expect(isNew()).toBe(true);
+  hasFocus.mockRestore();
+});
