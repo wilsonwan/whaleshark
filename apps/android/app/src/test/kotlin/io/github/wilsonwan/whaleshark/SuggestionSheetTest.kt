@@ -421,6 +421,8 @@ class SuggestionSheetTest : SuggestionFixture() {
         fun keep() {
             settle()
             assertTrue(has("Discard your changes?"))
+            tag("confirm").assertTextEquals("Discard")
+            tag("cancel").assertTextEquals("Keep writing")
             press("cancel")
             written("Still writing.")
         }

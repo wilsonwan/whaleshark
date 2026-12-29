@@ -58,17 +58,8 @@ internal fun Confirm(
     label: String,
     dismiss: () -> Unit,
     problem: String?,
+    look: Look = Look.FILLED,
     cancel: String = "Cancel",
-    confirm: () -> Unit,
-) = Confirm(message, label, dismiss, problem, Look.FILLED, confirm)
-
-@Composable
-internal fun Confirm(
-    message: String,
-    label: String,
-    dismiss: () -> Unit,
-    problem: String?,
-    look: Look,
     confirm: () -> Unit,
 ) {
     CoverConversation()
