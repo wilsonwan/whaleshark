@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
@@ -154,8 +155,10 @@ class MissionsTest : ShellFixture() {
         compose.onNodeWithText("Message the coordinator").assertExists()
         tag("project-overview").assertContentDescriptionEquals("Overview, 2 for you")
         go("project-overview")
-        tag("project-progress").assertTextEquals("1 of 3 parts done")
-        compose.onNodeWithText("People can order in the new shop.").assertExists()
+        tag("overview-THREADS")
+            .assertIsSelected()
+            .assertContentDescriptionEquals("Threads, 2 for you")
+        tag("project-progress").assertDoesNotExist()
         systemBack()
         settle()
         tag("overview").assertDoesNotExist()
@@ -169,7 +172,7 @@ class MissionsTest : ShellFixture() {
     fun aRowOpensItsSessionAndBackLeadsToTheProject() = runTest {
         open()
         overview()
-        scrollTo("part-${id("pay")}").performClick()
+        scrollTo("thread-${id("pay")}").performClick()
         settle()
         tag("overview").assertDoesNotExist()
         tag("project-overview").assertDoesNotExist()
@@ -289,15 +292,26 @@ class MissionsTest : ShellFixture() {
         tag("asking-child").assertDoesNotExist()
     }
 
+    private fun waits(group: ThreadGroup, count: Int) =
+        scrollTo("threads-$group").assert(hasText("${group.title} · $count"))
+
+    private fun above(first: String, second: String) {
+        val top = tag(first).fetchSemanticsNode().boundsInRoot
+        assertTrue(top.bottom <= tag(second).fetchSemanticsNode().boundsInRoot.top)
+    }
+
     @Test
-    fun aRequestOfASessionIsAnsweredOnTheOverview() = runTest {
+    fun aRequestIsAnsweredBelowItsRowWhichMovesByItself() = runTest {
         val fake = open()
         overview()
+        waits(ThreadGroup.WORKING, 1)
         fake.play("worker", Turn.APPROVAL)
         settle()
+        tag("threads-WORKING").assertDoesNotExist()
+        waits(ThreadGroup.WAITING, 2)
         scrollTo("request").assertExists()
-        tag("asking-worker").assert(hasText("The payment page"))
-        tag("part-${id("pay")}").assertDoesNotExist()
+        above("thread-${id("pay")}", "request")
+        tag("asked-by-worker").assertDoesNotExist()
         scrollTo("choice-0")
         compose.mainClock.advanceTimeBy(ANSWER_DELAY)
         tag("choice-0").performClick()
@@ -306,7 +320,390 @@ class MissionsTest : ShellFixture() {
             JsonPrimitive("worker"),
             fake.params("sessions.answer").single()["session"],
         )
-        tag("asking-worker").assertDoesNotExist()
+        tag("request").assertDoesNotExist()
+        waits(ThreadGroup.WAITING, 1)
+        waits(ThreadGroup.WORKING, 1)
+        scrollTo("thread-${id("pay")}")
+        above("threads-WORKING", "thread-${id("pay")}")
+    }
+
+    @Test
+    fun theRequestOfASubagentSaysWhoseItIs() = runTest {
+        val fake = open()
+        fake.change(member("child", "pay").sessionData { put("parent", "worker") })
+        fake.play("child", Turn.QUESTION)
+        overview()
+        scrollTo("asked-by-child").assert(hasText("Asked by Session child"))
+        above("thread-${id("pay")}", "asked-by-child")
+        scrollTo("written-0").performTextInput("index.md")
+        scrollTo("send-answer").performClick()
+        settle()
+        assertEquals(JsonPrimitive("child"), fake.params("sessions.answer").single()["session"])
+        tag("asked-by-child").assertDoesNotExist()
+        scrollTo("thread-${id("pay")}").performClick()
+        settle()
+        compose.onNodeWithText("Session worker").assertExists()
+    }
+
+    @Test
+    fun aRequestOfAPartThatIsNotReadYetIsARowOfItsOwn() = runTest {
+        val fake = open()
+        fake.change(member("early", "unknown"))
+        fake.play("early", Turn.APPROVAL)
+        overview()
+        waits(ThreadGroup.WAITING, 2)
+        scrollTo("asking-early").assert(hasText("Session early"))
+        scrollTo("request").assertExists()
+    }
+
+    private fun FakeMachine.shopOf(
+        parts: List<JsonObject>,
+        asks: List<JsonObject> = emptyList(),
+        archivedAt: Long? = null,
+        reached: JsonObject? = null,
+    ) =
+        missions.add(
+            "shop",
+            "New shop",
+            "🌱",
+            session = "chat",
+            parts = parts,
+            asks = asks,
+            archivedAt = archivedAt,
+            reached = reached,
+        )
+
+    private suspend fun FakeMachine.sixPieces() {
+        missions(
+            shopOf(
+                listOf(
+                    part("ask", "The payment page", "working", session = "asks"),
+                    part("work", "The cart", "working", session = "works"),
+                    part("review", "The search", "checking", session = "reviews"),
+                    part("rest", "The photos", "working", session = "rests"),
+                    part("next", "The mail after an order", "next", "Waits for the texts"),
+                    part("done", "The logo", "done", "Merged", session = "finished"),
+                )
+            )
+        )
+        change(member("asks", "ask", "working"))
+        change(
+            member("works", "work", "working").sessionData {
+                put("unread", true)
+                putJsonObject("line") {
+                    put("kind", "step")
+                    put("text", "Runs the tests of the checkout")
+                }
+            }
+        )
+        change(
+            member("reviews", "review", "done").sessionData {
+                putJsonObject("pullRequest") {
+                    put("number", 12)
+                    put("state", "open")
+                    put("checks", "passed")
+                    put("failed", 0)
+                    put("pending", 0)
+                }
+            }
+        )
+        change(member("rests", "rest", "done"))
+        change(member("finished", "done", "done"))
+        play("asks", Turn.APPROVAL)
+    }
+
+    private val sixGroups =
+        mapOf(
+            "ask" to ThreadGroup.WAITING,
+            "review" to ThreadGroup.REVIEW,
+            "work" to ThreadGroup.WORKING,
+            "rest" to ThreadGroup.IDLE,
+            "next" to ThreadGroup.SUGGESTED,
+            "done" to ThreadGroup.RESOLVED,
+        )
+
+    @Test
+    fun everyPieceOfWorkStandsOnceInItsGroup() = runTest {
+        open { sixPieces() }
+        overview()
+        for ((part, group) in sixGroups) {
+            waits(group, 1)
+            val folded = group == ThreadGroup.RESOLVED
+            tag("threads-$group").assertHasClickAction()
+            assertEquals(
+                if (folded) "Collapsed" else "Expanded",
+                tag("threads-$group")
+                    .fetchSemanticsNode()
+                    .config[androidx.compose.ui.semantics.SemanticsProperties.StateDescription],
+            )
+            if (folded) tag("thread-${id(part)}").assertDoesNotExist()
+            else {
+                scrollTo("thread-${id(part)}")
+                above("threads-$group", "thread-${id(part)}")
+            }
+        }
+        scrollTo("thread-${id("work")}")
+            .assertContentDescriptionEquals(
+                "The cart, working, Runs the tests of the checkout, unread, just now"
+            )
+        scrollTo("thread-${id("review")}")
+            .assertContentDescriptionEquals(
+                "The search, ready for review, 1 pull request, open, just now"
+            )
+        scrollTo("thread-${id("next")}")
+            .assertContentDescriptionEquals(
+                "The mail after an order, suggested, Waits for the texts"
+            )
+            .assertHasNoClickAction()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun everyRowCanBePressedWithLargeTextOnASmallPhone() = runTest {
+        org.robolectric.RuntimeEnvironment.setFontScale(2f)
+        open { sixPieces() }
+        overview()
+        everyRowOpensItsSession(320f)
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h500dp")
+    fun everyRowCanBePressedInAWideWindow() = runTest {
+        open { sixPieces() }
+        overview()
+        everyRowOpensItsSession(1000f)
+    }
+
+    private fun TestScope.everyRowOpensItsSession(width: Float) {
+        for (group in sixGroups.values) scrollTo("threads-$group").assertHeightIsAtLeast(48.dp)
+        go("threads-${ThreadGroup.RESOLVED}")
+        for ((part, session) in
+            mapOf(
+                "ask" to "asks",
+                "work" to "works",
+                "review" to "reviews",
+                "done" to "finished",
+            )) {
+            val row = scrollTo("thread-${id(part)}")
+            row.assertHeightIsAtLeast(48.dp)
+            val bounds = row.getBoundsInRoot()
+            assertTrue(bounds.left >= 0.dp && bounds.right <= width.dp)
+            row.performClick()
+            settle()
+            tag("overview").assertDoesNotExist()
+            assertEquals(session, shell.machines.value!!.single().sessions!!.selected.value)
+            systemBack()
+            settle()
+            tag("overview").assertExists()
+        }
+    }
+
+    @Test
+    fun foldsAndTheScrollPlaceStayWhileAThreadIsOpen() = runTest {
+        open {
+            val done = (1..30).map { part("d$it", "Part $it", "done", session = "rests") }
+            change(member("rests", "d1", "done"))
+            missions(shopOf(done + part("pay", "The payment page", "working", session = "worker")))
+        }
+        overview()
+        go("threads-WORKING")
+        tag("thread-${id("pay")}").assertDoesNotExist()
+        go("threads-RESOLVED")
+        val row = "thread-${id("d9")}"
+        val top = scrollTo(row).getBoundsInRoot().top
+        tag("overview-THREADS").assertDoesNotExist()
+        tag(row).performClick()
+        settle()
+        tag("overview").assertDoesNotExist()
+        systemBack()
+        settle()
+        assertEquals(top, tag(row).getBoundsInRoot().top)
+        tag("overview-list").performScrollToNode(hasTestTag("threads-WORKING"))
+        tag("thread-${id("pay")}").assertDoesNotExist()
+        go("threads-RESOLVED")
+        tag(row).assertDoesNotExist()
+    }
+
+    @Test
+    fun thePlaceStaysWhenTheFirstRowMovesToAnotherGroup() = runTest {
+        val names = (1..30).map { "w%02d".format(it) }
+        val fake = open {
+            missions(shopOf(names.map { part(it, "Part $it", "working", session = it) }))
+            for ((index, name) in names.withIndex()) change(
+                member(name, name, "working").sessionData { put("lastActivity", now - index) }
+            )
+        }
+        overview()
+        scrollTo("thread-${id("w30")}")
+        val list = tag("overview-list").getBoundsInRoot().top
+        val first = names.first { name ->
+            val shown = compose.onAllNodesWithTag("thread-${id(name)}")
+            shown.fetchSemanticsNodes().isNotEmpty() &&
+                tag("thread-${id(name)}").getBoundsInRoot().top >= list
+        }
+        val hidden = names[names.indexOf(first) - 1]
+        val top = tag("thread-${id(first)}").getBoundsInRoot().top
+        fake.change(member(hidden, hidden, "done"))
+        settle()
+        assertEquals(top, tag("thread-${id(first)}").getBoundsInRoot().top)
+        waits(ThreadGroup.IDLE, 1)
+    }
+
+    private fun theFirstRowMoves(state: String, whileOpen: Boolean) = runTest {
+        val works = (1..15).map { "w%02d".format(it) }
+        val rests = (1..40).map { "r%02d".format(it) }
+        val names = works + rests
+        val fake = open {
+            missions(shopOf(names.map { part(it, "Part $it", "working", session = it) }))
+            for ((index, name) in names.withIndex()) change(
+                member(name, name, if (name in works) "working" else "idle").sessionData {
+                    put("lastActivity", now - index)
+                }
+            )
+        }
+        overview()
+        tag("overview-list").performScrollToKey("thread-${id("r14")}")
+        val next = "thread-${id("r15")}"
+        val top = tag(next).getBoundsInRoot().top
+        if (whileOpen) go("thread-${id("r14")}")
+        fake.change(member("r14", "r14", state).sessionData { put("lastActivity", now + 1) })
+        settle()
+        if (whileOpen) {
+            tag("overview").assertDoesNotExist()
+            systemBack()
+            settle()
+        }
+        assertEquals(top, tag(next).getBoundsInRoot().top)
+        tag("thread-${id("w01")}").assertDoesNotExist()
+        scrollTo("thread-${id("r14")}")
+        above("thread-${id("r14")}", "thread-${id(if (state == "working") "w01" else "r01")}")
+    }
+
+    @Test
+    fun thePlaceStaysWhenTheOpenThreadMovesToAnotherGroup() =
+        theFirstRowMoves("working", whileOpen = true)
+
+    @Test
+    fun thePlaceStaysWhenTheOpenThreadMovesInItsGroup() = theFirstRowMoves("idle", whileOpen = true)
+
+    @Test
+    fun thePlaceStaysWhenTheFirstRowMovesInItsGroup() = theFirstRowMoves("idle", whileOpen = false)
+
+    @Test
+    fun writtenWordsStayWhenTheRowMovesAndWhenItsGroupIsFolded() = runTest {
+        val fake = open()
+        overview()
+        val words = "ask-words-${id("look")}"
+        scrollTo(words).performTextInput("A bit larger")
+        settle()
+        above("threads-REVIEW", words)
+        fake.change(member("worker", "pay", "done"))
+        settle()
+        above("thread-${id("pay")}", words)
+        scrollTo(words).assertTextContains("A bit larger")
+        fake.play("worker", Turn.QUESTION)
+        settle()
+        scrollTo("written-0").performTextInput("index.md")
+        settle()
+        above("threads-WAITING", words)
+        repeat(2) {
+            scrollTo("threads-WAITING").performClick()
+            settle()
+        }
+        scrollTo("written-0").assertTextContains("index.md")
+        scrollTo(words).assertTextContains("A bit larger")
+        go("overview-DECISIONS", "overview-THREADS")
+        scrollTo("thread-${id("pay")}").performClick()
+        settle()
+        systemBack()
+        settle()
+        scrollTo(words).assertTextContains("A bit larger")
+    }
+
+    @Test
+    fun finishedWorkToLookAtIsNotHiddenInResolved() = runTest {
+        val fake = open {
+            missions(
+                shopOf(
+                    listOf(part("cart", "The cart", "done", session = "worker")),
+                    listOf(ask("look", "The new cart", look = true, part = "cart")),
+                )
+            )
+            change(member("worker", "cart", "done"))
+        }
+        overview()
+        waits(ThreadGroup.REVIEW, 1)
+        tag("thread-${id("cart")}").assertDoesNotExist()
+        scrollTo("ask-${id("look")}")
+            .assert(hasAnyDescendant(hasText("The cart", substring = true)))
+        scrollTo("ask-look-${id("look")}").performClick()
+        settle()
+        tag("overview").assertDoesNotExist()
+        systemBack()
+        settle()
+        scrollTo("ask-good-${id("look")}").performClick()
+        settle()
+        assertEquals(JsonPrimitive(id("look")), fake.params("missions.answer").single()["ask"])
+        tag("threads-REVIEW").assertDoesNotExist()
+        waits(ThreadGroup.RESOLVED, 1)
+    }
+
+    @Test
+    fun theGoalStandsWithTheRulesAndWhatCameOfItWithTheThreads() = runTest {
+        open {
+            missions(
+                shopOf(
+                    emptyList(),
+                    reached =
+                        buildJsonObject {
+                            put("at", 5)
+                            put("how", "Ordered a kite.")
+                            putJsonArray("next") { add("Sell reefs") }
+                        },
+                )
+            )
+        }
+        overview()
+        compose.onNodeWithText("Goal reached").assertExists()
+        compose.onNodeWithText("Ordered a kite.").assertExists()
+        compose.onNodeWithText("No threads yet", substring = true).assertExists()
+        compose.onNodeWithText("People can order in the new shop.").assertDoesNotExist()
+        go("overview-RULES")
+        compose.onNodeWithText("Goal reached").assertDoesNotExist()
+        compose.onNodeWithText("People can order in the new shop.").assertExists()
+        go("overview-THREADS", "project-next-0")
+        tag("overview").assertDoesNotExist()
+        tag("message").assertTextContains("Go on with this: Sell reefs")
+    }
+
+    @Test
+    fun theRulesBeginWithTheGoalAndTheProgress() = runTest {
+        open()
+        overview()
+        go("overview-RULES")
+        compose.onNodeWithText("People can order in the new shop.").assertExists()
+        tag("project-progress").assertTextEquals("1 of 3 parts done")
+        above("project-progress", "text-rules")
+    }
+
+    @Test
+    fun anArchivedProjectShowsItsThreadsAndTakesNoAnswer() = runTest {
+        open {
+            missions(
+                shopOf(
+                    listOf(part("pay", "The payment page", "working", session = "gone")),
+                    listOf(ask("name", "What is the shop called?", choices = listOf("Kite"))),
+                    archivedAt = now,
+                )
+            )
+            change(member("late", "pay"))
+            play("late", Turn.APPROVAL)
+        }
+        go("place-MISSIONS", "projects-archived", "project-${id("shop")}", "project-overview")
+        waits(ThreadGroup.ARCHIVED, 1)
+        scrollTo("thread-${id("pay")}").assertHasNoClickAction()
+        tag("request").assertDoesNotExist()
+        scrollTo("ask-choice-${id("name")}-0").assertIsNotEnabled()
     }
 
     @Test

@@ -78,6 +78,9 @@ internal fun EntityData.Session.status(): Status =
         }
     }
 
+/** What the session itself says about how it goes, in one line. */
+internal fun EntityData.Session.saying() = line?.text?.oneLine() ?: sentence()
+
 /** What an older server, which sends no line, still tells about a session. */
 private fun EntityData.Session.sentence() =
     when (state) {
@@ -126,7 +129,7 @@ internal data class SessionRow(
     val background = session.hold?.let { "In the background: ${it.reason}" }
 
     /** What goes on in the session, in one sentence, or null when there is nothing to say. */
-    val sentence = session.runningBelow() ?: session.line?.text?.oneLine() ?: session.sentence()
+    val sentence = session.runningBelow() ?: session.saying()
     val mark =
         when {
             session.state == SessionState.NEEDS_YOU -> RowMark.NEEDS_YOU
