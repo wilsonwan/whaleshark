@@ -55,6 +55,18 @@ internal val itemExamples
 
 class SessionExamplesTest {
     @Test
+    fun thePhoneReadsBothBrowserNoticesWithoutFollowingTheDesktopPage() {
+        val notice = itemExamples.first { it.str("kind") == "notice" }
+        val opened = "The agent opened a page on port 5050 in Browser."
+        val ended = "The agent stopped using its browser page."
+        assertEquals(
+            ItemContent.Notice(opened),
+            notice.with("text", opened).with("browserPage", "a".repeat(32)).item().content,
+        )
+        assertEquals(ItemContent.Notice(ended), notice.with("text", ended).item().content)
+    }
+
+    @Test
     fun noticesCountUnicodeCodePoints() {
         val notice = itemExamples.first { it.str("kind") == "notice" }
         for (size in listOf(0, 1, 4000, 4001)) {

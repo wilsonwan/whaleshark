@@ -159,6 +159,47 @@ test("reverse ids stop at the last safe integer without wrapping", async () => {
   );
 });
 
+test("opening a page requires all three features, shares the read limit and releases only this generation", async () => {
+  const features = ["clientRequests", "browserActions", "browserOpen"];
+  const share = { session: params.session, generation: params.generation };
+  const input = { ...share, page: "b".repeat(32), url: "http://localhost:5000/" };
+  const controller = new AbortController();
+  const { signal } = controller;
+  for (const missing of features) {
+    const old = setup(features.filter((item) => item !== missing));
+    await expect(old.requester.open!(input, signal)).rejects.toHaveProperty("code");
+    old.requester.release!(share);
+    expect(old.sent).toHaveLength(1);
+  }
+  const { requester, sent, read, reply, clock } = setup(features);
+  await expect(
+    requester.open!({ ...input, url: "https://example.test/" }, signal),
+  ).rejects.toMatchObject({ code: "not_allowed" });
+  expect(sent).toHaveLength(1);
+  const dispatched = vi.fn();
+  const opening = requester.open!(input, signal, dispatched);
+  expect(sent.at(-1)).toEqual({ type: "request", method: "browser.open", id: 0, params: input });
+  expect(dispatched).toHaveBeenCalledOnce();
+  await expect(read()).rejects.toMatchObject({ code: "limit_reached" });
+  const data = { url: "http://127.0.0.1:5000/", title: "Ready" };
+  reply({ type: "reply", id: 0, result: { ...data, other: "untrusted" } });
+  await expect(opening).resolves.toEqual(data);
+  const bad = requester.open!(input, signal);
+  reply({ type: "reply", id: 1, result: { ...data, url: data.url + "?private" } });
+  await expect(bad).rejects.toMatchObject({ code: "browser_unavailable" });
+  const elsewhere = requester.open!(input, signal);
+  reply({ type: "reply", id: 2, result: { ...data, url: "http://127.0.0.1:3000/" } });
+  await expect(elsewhere).rejects.toMatchObject({ code: "browser_unavailable" });
+  const pending = requester.open!(input, signal);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ code: "browser_unavailable" });
+  expect(sent.at(-1)).toEqual({ type: "event", name: "browser.cancel", data: { id: 3 } });
+  reply({ type: "reply", id: 3, result: data });
+  expect(clock.pending).toBe(0);
+  requester.release!(share);
+  expect(sent.at(-1)).toEqual({ type: "event", name: "browser.release", data: share });
+});
+
 test("actions require both features, share the read slot and redact untrusted errors", async () => {
   const signal = new AbortController().signal;
   const action = {

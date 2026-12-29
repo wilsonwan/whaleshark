@@ -16,6 +16,7 @@ const announce = {
   result: [{}, {}, {}],
 };
 const cancel = [{ id: 2 }];
+const release = [share];
 const filmEnded = {
   params: [
     { transfer: 2147483650, reason: "asked" },
@@ -61,6 +62,10 @@ export const clientMethodExamples = {
     ],
   },
   "browser.film": { params: [{ ...share, transfer: 2147483650 }], result: [{}] },
+  "browser.open": {
+    params: [{ ...share, page: "8".repeat(32), url: "http://localhost:5050/preview" }],
+    result: [{ url: "http://127.0.0.1:5050/preview", title: "Preview" }],
+  },
   "browser.act": {
     params: [
       { ...share, input: { document: documentHandle, action: "click", ref: elementHandle } },
@@ -8045,7 +8050,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     {
       type: "hello",
       protocol: 1,
-      features: ["clientRequests", "browserActions", "browserFilm"],
+      features: ["clientRequests", "browserActions", "browserFilm", "browserOpen"],
       app: { name: "desktop", version: "1" },
     },
     {
@@ -8071,6 +8076,12 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   request: [
     ...requests("browser.announce", 3400, announce.params),
     ...requests("browser.filmEnded", 3410, filmEnded.params),
+    {
+      type: "request",
+      method: "browser.open",
+      id: 6,
+      params: clientMethodExamples["browser.open"].params[0],
+    },
     {
       type: "request",
       method: "browser.read",
@@ -8326,9 +8337,14 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(3400, announce.result),
     ...replies(3410, filmEnded.result),
     ...replies(3, clientMethodExamples["browser.act"].result),
+    ...replies(6, clientMethodExamples["browser.open"].result),
     ...replies(1, clientMethodExamples["browser.read"].result),
     ...replies(4, clientMethodExamples["visual.check"].result),
-    refusal(2, "browser_not_shared", "Ask the person to open Browser and share."),
+    refusal(
+      2,
+      "browser_not_shared",
+      "Use browser_open for your own page. Ask for sharing only to use the person’s page.",
+    ),
     refusal(3, "browser_unavailable", "The browser is unavailable."),
     ...Object.values(mcpExamples).flatMap((examples, index) =>
       replies(1500 + index * 10, examples.result),
@@ -8642,6 +8658,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
   ],
   event: [
     ...cancel.map((data) => ({ type: "event", name: "browser.cancel", data })),
+    ...release.map((data) => ({ type: "event", name: "browser.release", data })),
     ...endFilm.map((data) => ({ type: "event", name: "browser.endFilm", data })),
     ...moveDirectory.map((data) => ({ type: "event", name: "directory.changed", data })),
     ...directoryChanged.map((data) => ({ type: "event", name: "directory.changed", data })),
@@ -9755,6 +9772,7 @@ export const methodExamples: Record<
 
 export const eventExamples: Record<EventName, readonly unknown[]> = {
   "browser.cancel": cancel,
+  "browser.release": release,
   "browser.endFilm": endFilm,
   "directory.changed": [
     ...directoryChanged,

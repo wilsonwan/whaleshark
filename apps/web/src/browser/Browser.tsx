@@ -1,5 +1,6 @@
 import { endCommandPage } from "./command-pages";
 import { Pane } from "./Pane";
+import { useAgentPage } from "./AgentPage";
 import { List } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useDesktop, UpdateHere } from "../connection";
@@ -28,6 +29,7 @@ export function useBrowserTab(session: Session | null) {
   const pane = (desktop.browser ?? sample)?.pane;
   const route = machine?.route ?? (sample ? 1 : undefined);
   const id = session?.id;
+  const agentPage = useAgentPage(id);
   const [shared, setShared] = useState<string>();
   useLayoutEffect(() => {
     setShared(undefined);
@@ -47,8 +49,14 @@ export function useBrowserTab(session: Session | null) {
       },
     );
   }, [pane, id, route, machine?.active]);
+  const label =
+    agentPage?.sharing === "shared"
+      ? agentPage.filming
+        ? "Agent is recording a page"
+        : "Agent is using a page"
+      : shared;
   return {
-    label: shared ? <span className="text-accent">Browser · {shared}</span> : "Browser",
+    label: label ? <span className="text-accent">Browser · {label}</span> : "Browser",
     close() {
       const parsed = id && splitId(id);
       if (id) endCommandPage(id);

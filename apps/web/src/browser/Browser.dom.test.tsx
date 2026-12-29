@@ -13,13 +13,14 @@ import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory, showView } from "../history/history";
 import { MachinesProvider } from "../machines";
 import { createWorkspace, type Workspace } from "../machines/workspace";
-import { ok, SourceProvider, useSourceState } from "../sessions";
+import { ConversationSession, ok, SourceProvider, useSourceState } from "../sessions";
 import { showToolsTab } from "../shell/tools-tab";
 import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import { Popover } from "../ui/Popover";
 import { TooltipProvider } from "../ui/Tooltip";
 import { Browser } from "./Browser";
+import { ShowAgentPage } from "./AgentPage";
 import { forwardAddress } from "./forward-address";
 import { reasons, type Snapshot } from "./desktop";
 
@@ -69,12 +70,18 @@ function PaneOf({ id }: { id: string }) {
   return <Browser session={state?.sessions.find((session) => session.id === id) ?? null} />;
 }
 
-const paneOf = (workspace: Workspace, browser: unknown, session: string) => (
+const paneOf = (workspace: Workspace, browser: unknown, session: string, page?: string) => (
   <SourceProvider source={workspace.source}>
     <MachinesProvider store={workspace.store}>
       <SetupProvider desktop={readDesktop({ browser })}>
         <TooltipProvider>
           <SourceProvider source={workspace.source.forMachine!(target.machine)}>
+            {page && (
+              <ConversationSession.Provider value={target.machine + "/" + session}>
+                <ShowAgentPage page={page} />
+                <ShowAgentPage page={"d".repeat(32)} />
+              </ConversationSession.Provider>
+            )}
             <PaneOf id={target.machine + "/" + session} />
           </SourceProvider>
         </TooltipProvider>
@@ -326,6 +333,123 @@ async function startView(
   return { user, request, emit, field: addressField(), bindings };
 }
 
+const agentPage = {
+  ...shown,
+  view: 7,
+  load: 8,
+  agentPage: "b".repeat(32),
+  address: "http://127.0.0.1:42368/preview",
+  title: "Preview",
+  sharing: "shared",
+  actions: true,
+};
+
+test("an agent page waits behind its tab, keeps the address draft and has one Stop", async () => {
+  const { user, emit, field, request } = await startView();
+  emit(shown);
+  await user.click(field);
+  fireEvent.change(field, { target: { value: "5050" } });
+  emit(agentPage);
+  expect(document.activeElement).toBe(field);
+  expect(field.value).toBe("5050");
+  expect(button("Your page").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("Shop")).toBeTruthy();
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ view: 7, action: "place" }));
+  expect(
+    screen.getByRole("switch", { name: "Share with agent" }).hasAttribute("data-disabled"),
+  ).toBe(true);
+  await user.click(button("Agent page"));
+  expect(field.value).toBe(agentPage.address);
+  expect(field.readOnly).toBe(true);
+  expect(screen.getByText("The agent opened this page and is using it.")).toBeTruthy();
+  expect(screen.queryByRole("switch", { name: "Share with agent" })).toBeNull();
+  await user.click(field);
+  await user.keyboard("{Enter}");
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "load" }));
+  await user.click(button("Stop agent access"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "unshare" });
+  emit({ ...agentPage, sharing: "stopped", actions: undefined });
+  expect(screen.getByText(/Its access has stopped/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop agent access" })).toBeNull();
+  await user.click(button("Close agent page"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "dismiss" });
+  emit({ ...agentPage, state: "empty", load: 9 });
+  expect(field.value).toBe("5050");
+  expect(field.readOnly).toBe(false);
+  expect(screen.queryByRole("button", { name: "Agent page" })).toBeNull();
+});
+
+test("an agent opening and filming a page leaves the active tool in front", async () => {
+  const { emit, request } = await startView(start);
+  act(() => showToolsTab("files"));
+  const files = screen.getByRole("tab", { name: "Files", selected: true });
+  files.focus();
+  request.mockClear();
+  emit(agentPage);
+  expect(
+    screen.getByRole("tab", { name: /Browser .*Agent is using a page/, selected: false }),
+  ).toBeTruthy();
+  emit({ ...agentPage, filming: true });
+  expect(
+    screen.getByRole("tab", { name: /Browser .*Agent is recording a page/, selected: false }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(files);
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "focus" }));
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "place", view: 7 }));
+  emit({ ...agentPage, state: "empty", sharing: "stopped", load: 9 });
+  expect(screen.getByRole("tab", { name: "Browser", selected: false })).toBeTruthy();
+  expect(files.getAttribute("aria-selected")).toBe("true");
+});
+
+test("the person can stop recording or access on the agent page without leaving their own", async () => {
+  const { user, emit, request, field } = await startView();
+  emit(shown);
+  emit({ ...agentPage, filming: true });
+  expect(screen.getByText("Recording agent page")).toBeTruthy();
+  await user.click(button("Stop recording"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "stopFilm" });
+  emit(agentPage);
+  expect(screen.queryByRole("button", { name: "Stop recording" })).toBeNull();
+  await user.click(button("Stop agent access"));
+  expect(request).toHaveBeenCalledWith({ ...views, view: 7, load: 8, action: "unshare" });
+  expect(field.value).toBe(shown.address);
+  expect(button("Your page").getAttribute("aria-pressed")).toBe("true");
+});
+
+test("only the notice for the live page can show it, without loading a URL into the person's tab", async () => {
+  const workspace = createWorkspace({});
+  onTestFinished(() => workspace.close());
+  onTestFinished(workspace.store.start());
+  const user = setupUser();
+  let emit!: (event: unknown) => void;
+  const request = vi.fn(async ({ action }: { action: string }) => {
+    if (action === "list") return { ...snapshot, ...views };
+    if (action === "agentPage") return agentPage;
+    if (action === "status") return shown;
+  });
+  const browser = {
+    request,
+    onChange: () => {},
+    onView(fn: typeof emit) {
+      emit = fn;
+    },
+  };
+  render(paneOf(workspace, browser, views.session, agentPage.agentPage));
+  const show = await screen.findByRole("button", { name: "Show in Browser" });
+  await waitFor(() => expect(addressField().value).toBe(shown.address));
+  expect(request.mock.calls.filter(([call]) => call.action === "agentPage")).toHaveLength(1);
+  await user.click(show);
+  expect(button("Agent page").getAttribute("aria-pressed")).toBe("true");
+  expect(addressField().value).toBe(agentPage.address);
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "load" }));
+  act(() => emit({ ...shown, load: 10, title: "Personal update" }));
+  expect(addressField().value).toBe(agentPage.address);
+  act(() => emit({ ...agentPage, state: "empty", load: 9 }));
+  expect(screen.queryByRole("button", { name: "Show in Browser" })).toBeNull();
+  expect(screen.getByText("Personal update")).toBeTruthy();
+  expect(addressField().value).toBe(shown.address);
+});
+
 test("the toolbar is off without a page, and shows a page's title with its hidden characters marked", async () => {
   const { user, request, emit, field } = await startView();
   expect(button("Reload").disabled).toBe(true);
@@ -546,6 +670,8 @@ test("view updates are scoped and bounded and hidden views cannot dispatch comma
     { title: "x".repeat(121) },
     { shortcut: -1 },
     { shortcut: "key" },
+    { agentPage: false },
+    { agentPage: "bad" },
     { forward: null },
   ])
     emit({ ...view, ...invalid });

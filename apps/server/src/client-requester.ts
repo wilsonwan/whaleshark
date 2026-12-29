@@ -2,6 +2,8 @@ import { randomInt } from "node:crypto";
 import {
   browserDeadlineMs,
   browserFilmFeature,
+  browserOpenInUse,
+  checkedBrowserOpenResult,
   BrowserReadError,
   checkedBrowserResult,
   clientMethods,
@@ -13,6 +15,8 @@ import {
   type BrowserActParams,
   type BrowserActResult,
   type BrowserFilmParams,
+  type BrowserOpenParams,
+  type BrowserOpenResult,
   type BrowserReadParams,
   type BrowserReadResult,
   type Reply,
@@ -24,7 +28,7 @@ import {
 } from "@whaleshark/protocol";
 import type { Clock, Transfers } from "./connection.ts";
 
-export type FilmedShare = Omit<BrowserFilmParams, "transfer">;
+type BrowserShare = Pick<BrowserReadParams, "session" | "generation">;
 
 export interface RequestedFilm {
   transfer: number;
@@ -37,6 +41,12 @@ export interface RequestedFilm {
 
 export interface ClientRequester {
   readonly features: readonly string[];
+  open?(
+    params: BrowserOpenParams,
+    signal: AbortSignal,
+    dispatched?: () => void,
+  ): Promise<BrowserOpenResult>;
+  release?(share: BrowserShare): void;
   act?(
     params: BrowserActParams,
     signal: AbortSignal,
@@ -44,7 +54,7 @@ export interface ClientRequester {
   ): Promise<BrowserActResult>;
   read(params: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult>;
   /** `take` gets the data of the film, each valid only during the call. */
-  film?(share: FilmedShare, take: (data: Uint8Array) => void, signal: AbortSignal): RequestedFilm;
+  film?(share: BrowserShare, take: (data: Uint8Array) => void, signal: AbortSignal): RequestedFilm;
   checkVisual?(params: VisualCheckParams, signal: AbortSignal): Promise<VisualCheckResult>;
 }
 
@@ -76,6 +86,26 @@ export class ClientRequests implements ClientRequester {
     this.#write = write;
   }
 
+  async open(input: BrowserOpenParams, signal: AbortSignal, dispatched?: () => void) {
+    const parsed = clientMethods["browser.open"].params.safeParse(input);
+    if (!parsed.success || !browserOpenInUse(this.features))
+      throw new BrowserReadError("not_allowed");
+    return this.#request(
+      "browser.open",
+      parsed.data,
+      signal,
+      (value) => checkedBrowserOpenResult(value, parsed.data.url),
+      dispatched,
+    );
+  }
+
+  release({ session, generation }: BrowserShare): void {
+    if (!this.#closed && browserOpenInUse(this.features))
+      this.#write(
+        encodeMessage({ type: "event", name: "browser.release", data: { session, generation } }),
+      );
+  }
+
   async read(input: BrowserReadParams, signal: AbortSignal): Promise<BrowserReadResult> {
     const parsed = clientMethods["browser.read"].params.safeParse(input);
     if (!parsed.success || (input.part === "outline" && !this.features.includes("browserActions")))
@@ -102,7 +132,7 @@ export class ClientRequests implements ClientRequester {
     );
   }
 
-  film(share: FilmedShare, take: (data: Uint8Array) => void, signal: AbortSignal): RequestedFilm {
+  film(share: BrowserShare, take: (data: Uint8Array) => void, signal: AbortSignal): RequestedFilm {
     if (this.#closed || !this.features.includes(browserFilmFeature)) throw new BrowserReadError();
     let transfer: number;
     do transfer = randomInt(maxUploadTransfer + 1, maxUploadTransfer * 2);
@@ -132,7 +162,12 @@ export class ClientRequests implements ClientRequester {
 
   #request<T>(
     method: keyof typeof clientMethods,
-    params: BrowserReadParams | BrowserActParams | BrowserFilmParams | VisualCheckParams,
+    params:
+      | BrowserReadParams
+      | BrowserActParams
+      | BrowserFilmParams
+      | BrowserOpenParams
+      | VisualCheckParams,
     signal: AbortSignal,
     check: (value: unknown) => T | undefined,
     dispatched?: () => void,

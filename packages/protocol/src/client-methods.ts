@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { browserAddress } from "./browser-address.ts";
 import { entityIdSchema } from "./directory.ts";
 import { jsonObject, safeCount, type ReplyError } from "./messages.ts";
 import { transferSchema } from "./terminals.ts";
@@ -14,10 +15,16 @@ const handle = z
   .meta({ maxLength: 32 });
 const share = { session: entityIdSchema, generation: handle };
 export const browserAnnounce = {
-  params: z.object({ ...share, shared: z.boolean(), actions: z.literal(true).optional() }),
+  params: z.object({
+    ...share,
+    shared: z.boolean(),
+    actions: z.literal(true).optional(),
+    failed: z.literal(true).optional(),
+  }),
   result: z.object({}),
 };
 export const browserCancel = { data: z.object({ id: safeCount() }) };
+export const browserRelease = { data: z.object(share) };
 
 const offset = safeCount().max(1_048_576);
 const visible = (limit: number) =>
@@ -35,7 +42,7 @@ const metadata = {
     if (!address) return false;
     return (
       (address.protocol === "http:" || address.protocol === "https:") &&
-      address.hostname === "127.0.0.1" &&
+      (address.hostname === "127.0.0.1" || address.hostname === "[::1]") &&
       address.origin + address.pathname === value
     );
   }),
@@ -182,7 +189,15 @@ export const browserActInput = z
   );
 export type BrowserActInput = z.output<typeof browserActInput>;
 
+export const browserOpenInput = z.strictObject({
+  url: url.refine((text) => !!browserAddress(text, true)).meta({ maxLength: 2048 }),
+});
+
 export const clientMethods = {
+  "browser.open": {
+    params: browserOpenInput.extend({ ...share, page: handle }),
+    result: bounded.pipe(z.object(metadata)),
+  },
   "browser.read": {
     params: z
       .object({ ...share, part: z.enum(["text", "outline"]), from: offset })
@@ -200,11 +215,25 @@ export const clientMethods = {
   },
   "visual.check": visualCheck,
 };
+export type BrowserOpenParams = z.output<(typeof clientMethods)["browser.open"]["params"]>;
+export type BrowserOpenResult = z.output<(typeof clientMethods)["browser.open"]["result"]>;
 export type BrowserFilmParams = z.output<(typeof clientMethods)["browser.film"]["params"]>;
 export type BrowserActParams = z.output<(typeof clientMethods)["browser.act"]["params"]>;
 export type BrowserActResult = z.output<(typeof clientMethods)["browser.act"]["result"]>;
 export type BrowserReadParams = z.output<(typeof clientMethods)["browser.read"]["params"]>;
 export type BrowserReadResult = z.output<typeof result>;
+
+export function checkedBrowserOpenResult(
+  value: unknown,
+  requested: string,
+): BrowserOpenResult | undefined {
+  const page = clientMethods["browser.open"].result.safeParse(value).data;
+  const address = browserAddress(requested, true);
+  if (!page || !address) return;
+  const shown = new URL(page.url);
+  if (address.hostname === "localhost") address.hostname = shown.hostname;
+  if (address.origin === shown.origin) return page;
+}
 
 export function checkedBrowserResult(value: unknown, from: number): BrowserReadResult | undefined {
   const parsed = clientMethods["browser.read"].result.safeParse(value);
@@ -224,7 +253,8 @@ const failures = {
   not_found: "The document or target changed. Read the page again.",
   not_allowed: "This browser action is not allowed.",
   too_large: "The browser request is too large.",
-  browser_not_shared: "Ask the person to open Browser and share it with this session's agent.",
+  browser_not_shared:
+    "Use browser_open to open a page of your own. Ask the person to open Browser and share only if you need the page they already have open.",
   browser_unavailable:
     "The shared browser is unavailable. Ask the person to show the page and try again.",
   limit_reached: "A browser call is already running or the connection is busy.",

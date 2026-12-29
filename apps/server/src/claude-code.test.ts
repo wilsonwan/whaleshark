@@ -1752,7 +1752,7 @@ describe("Whaleshark's tools", () => {
     }
   });
 
-  test.each(["browser_act", "pull_request_merge", "pull_request_watch"])(
+  test.each(["browser_open", "browser_act", "pull_request_merge", "pull_request_watch"])(
     "%s asks the person itself, so Claude Code does not ask as well",
     async (name) => {
       const { asksPerson } = catalogueOf(firstTools());

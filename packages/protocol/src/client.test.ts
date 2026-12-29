@@ -24,6 +24,19 @@ function setup(browserPreview = false) {
   const leftOut: number[] = [];
   const client = new ClientConnection({
     browserPreview,
+    browserAct: browserPreview
+      ? async () => {
+          throw new Error("Unexpected browser action");
+        }
+      : undefined,
+    browserOpen: browserPreview
+      ? {
+          async open() {
+            throw new Error("Unexpected browser open");
+          },
+          release() {},
+        }
+      : undefined,
     browserRead: browserPreview
       ? async () => {
           throw new Error("Unexpected browser read");
@@ -256,11 +269,13 @@ describe("client connection", () => {
           "git-text-rules",
           ...(preview
             ? [
+                "browserOpen",
                 "portForwardStreams",
                 "portForwardFamily",
                 "phoneDoor",
                 "hub-reach",
                 "clientRequests",
+                "browserActions",
                 "browserPreview",
               ]
             : []),

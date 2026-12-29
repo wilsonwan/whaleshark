@@ -2,10 +2,13 @@ import { randomBytes } from "node:crypto";
 import {
   BrowserReadError,
   browserDeadlineMs,
+  browserOpenFeature,
+  maxBrowserCalls,
   type BrowserActParams,
   type BrowserActResult,
   type BrowserFilmEnding,
   type BrowserFilmParams,
+  type BrowserOpenParams,
   type BrowserReadParams,
   type BrowserReadResult,
   type ClientConnection,
@@ -35,14 +38,15 @@ const maxFilmUnsentBytes = 512 * 1024;
 
 interface Route {
   agent: string;
-  generation: string;
+  session: string;
+  opened: boolean;
   read?: Reader;
   act?: Actor;
   film?: Filmer;
   /** By their transfers. */
   films: Map<number, Film>;
   client: Pick<ClientConnection, "call" | "sendDataAfter">;
-  stop: () => void;
+  stop: (state?: "failed" | "stopped", notify?: boolean) => void;
 }
 export class BrowserShares {
   #routes = new Map<string, Route>();
@@ -55,29 +59,34 @@ export class BrowserShares {
       if (number !== this.#listing) return;
       this.#supported = new Set(agents.filter((a) => a.tools).map((a) => a.id));
       for (const route of this.#routes.values())
-        if (!this.#supported.has(route.agent)) route.stop();
+        if (!this.#supported.has(route.agent)) route.stop(route.opened ? "failed" : "stopped");
     };
   }
 
+  #route({ session, generation }: Pick<BrowserReadParams, "session" | "generation">) {
+    const route = this.#routes.get(generation);
+    if (route?.session === session) return route;
+  }
+
+  release = (params: Pick<BrowserOpenParams, "session" | "generation">) => {
+    this.#route(params)?.stop("stopped", false);
+  };
+
   act: Actor = async (params, signal) => {
-    const route = this.#routes.get(params.session);
-    if (!route?.act || route.generation !== params.generation)
-      throw new BrowserReadError("browser_not_shared");
+    const route = this.#route(params);
+    if (!route?.act) throw new BrowserReadError("browser_not_shared");
     const result = await route.act(params, signal);
-    if (this.#routes.get(params.session) !== route)
-      throw new BrowserReadError("browser_not_shared");
+    if (this.#route(params) !== route) throw new BrowserReadError("browser_not_shared");
     signal.throwIfAborted();
     return result;
   };
 
   read: Reader = async (params, signal) => {
-    const route = this.#routes.get(params.session);
-    if (!route?.read || route.generation !== params.generation)
-      throw new BrowserReadError("browser_not_shared");
+    const route = this.#route(params);
+    if (!route?.read) throw new BrowserReadError("browser_not_shared");
     if (params.part === "outline" && !route.act) throw new BrowserReadError("not_allowed");
     const result = await route.read(params, signal);
-    if (this.#routes.get(params.session) !== route)
-      throw new BrowserReadError("browser_not_shared");
+    if (this.#route(params) !== route) throw new BrowserReadError("browser_not_shared");
     signal.throwIfAborted();
     return result;
   };
@@ -87,9 +96,8 @@ export class BrowserShares {
       { session, generation, transfer }: BrowserFilmParams,
       signal: AbortSignal,
     ): Promise<void> => {
-      const route = this.#routes.get(session);
-      if (!route?.film || route.generation !== generation)
-        throw new BrowserReadError("browser_not_shared");
+      const route = this.#route({ session, generation });
+      if (!route?.film) throw new BrowserReadError("browser_not_shared");
       const { client, films } = route;
       const over = new AbortController();
       const film: Film = { over };
@@ -129,29 +137,39 @@ export class BrowserShares {
     update: (state: "shared" | "failed" | "stopped") => void,
     act?: Actor,
     film?: Filmer,
+    opened?: string,
   ) {
     if (
       !client.features.includes("clientRequests") ||
       (act && !client.features.includes("browserActions")) ||
       client.end ||
-      this.#routes.has(session) ||
-      !this.#supported.has(agent) ||
+      this.#routes.size >= maxBrowserCalls ||
+      (opened
+        ? !act || !client.features.includes(browserOpenFeature) || this.#routes.has(opened)
+        : !this.#supported.has(agent) ||
+          [...this.#routes.values()].some((r) => r.session === session)) ||
       directory.agent(session) !== agent
     )
       return;
     const mode = directory.mode(session);
     const eligible = () =>
       directory.agent(session) === agent && (!act || directory.mode(session) === mode);
-    const generation = randomBytes(16).toString("hex");
+    const generation = opened ?? randomBytes(16).toString("hex");
     const start = new AbortController();
-    const current = () => this.#routes.get(session) === route;
-    const announce = async (shared: boolean) => {
+    const current = () => this.#routes.get(generation) === route;
+    const announce = async (shared: boolean, failed = false) => {
       const controller = shared ? start : new AbortController();
       const timer = setTimeout(() => controller.abort(), browserDeadlineMs);
       try {
         await client.call(
           "browser.announce",
-          { session, generation, shared, ...(act && shared ? { actions: true } : {}) },
+          {
+            session,
+            generation,
+            shared,
+            ...(act && shared ? { actions: true } : {}),
+            ...(opened && failed ? { failed: true } : {}),
+          },
           { signal: controller.signal },
         );
         return true;
@@ -161,9 +179,9 @@ export class BrowserShares {
         clearTimeout(timer);
       }
     };
-    const stop = (state: "failed" | "stopped" = "stopped") => {
+    const stop = (state: "failed" | "stopped" = "stopped", notify = true) => {
       if (!current()) return;
-      this.#routes.delete(session);
+      this.#routes.delete(generation);
       for (const film of route.films.values()) {
         film.sendPendingStop?.();
         film.over.abort();
@@ -172,21 +190,23 @@ export class BrowserShares {
       off();
       start.abort();
       update(state);
-      if (!client.end) void announce(false);
+      if (!client.end && notify) void announce(false, state === "failed");
     };
-    const route: Route = { generation, agent, client, films: new Map(), stop };
-    this.#routes.set(session, route);
+    const route: Route = { session, opened: !!opened, agent, client, films: new Map(), stop };
+    this.#routes.set(generation, route);
     const off = directory.onChange(() => {
-      if (!eligible()) stop();
+      if (!eligible()) stop(opened ? "failed" : "stopped");
     });
-    void announce(true).then((accepted) => {
+    const accept = (accepted: boolean) => {
       if (!current()) return;
       if (!accepted || client.end || !eligible()) return stop("failed");
       route.read = read;
       route.act = act;
       route.film = act && film;
       update("shared");
-    });
+    };
+    if (opened) accept(true);
+    else void announce(true).then(accept);
     return stop;
   }
 }

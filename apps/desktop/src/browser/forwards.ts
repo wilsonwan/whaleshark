@@ -1,5 +1,11 @@
 import { createServer, type Server, type ServerOpts, type Socket } from "node:net";
-import { entityIdSchema, maxForwardStreams, portForwardFamilyFeature } from "@whaleshark/protocol";
+import {
+  BrowserReadError,
+  browserOpenInput,
+  entityIdSchema,
+  maxForwardStreams,
+  portForwardFamilyFeature,
+} from "@whaleshark/protocol";
 import { address, validPort } from "./address";
 import type { Platform } from "../platform";
 import type { ServerConnection } from "../server-connection";
@@ -12,6 +18,10 @@ export interface Target {
   route: number;
   session: string;
 }
+export type Choice = NonNullable<ReturnType<Forwards["select"]>> & {
+  serverOrigin?: string;
+  release?: () => void;
+};
 type Action = Target &
   (
     | { action: "list" }
@@ -34,6 +44,7 @@ interface Forward extends Target {
   local: number | null;
   status: State;
   retire: () => void;
+  agentUses?: number;
 }
 interface Options {
   registry: MachineRegistry;
@@ -94,6 +105,7 @@ export class Forwards {
   #options: Options;
   #windows: boolean;
   #records = new Set<Forward>();
+  #waiting = new Set<() => void>();
   #streams = new Set<{ record: Forward; abort: AbortController }>();
   #revision = 1;
   #next = 1;
@@ -111,6 +123,7 @@ export class Forwards {
 
   #changed() {
     this.#options.changed(++this.#revision);
+    for (const check of this.#waiting) check();
   }
 
   #log(record: Forward, outcome: string) {
@@ -182,7 +195,7 @@ export class Forwards {
     if (directory && !directory.watching) directory.watch();
   }
 
-  select(scope: Target, connection: number, text: string) {
+  select(scope: Target, connection: number, text: string, forAgent = false) {
     const target = this.#target(scope);
     if (!target) return;
     const local = this.#direct(scope);
@@ -227,6 +240,7 @@ export class Forwards {
       );
     };
     if (!current()) return;
+    if (record && !forAgent) record.agentUses = undefined;
     const url = parsed ?? new URL("http://localhost:" + actual);
     if (!local) url.hostname = "127.0.0.1";
     return {
@@ -238,7 +252,69 @@ export class Forwards {
     };
   }
 
-  async request(input: unknown) {
+  async selectAgent(
+    scope: Target,
+    connection: number,
+    text: string,
+    signal: AbortSignal,
+  ): Promise<Choice | undefined> {
+    signal.throwIfAborted();
+    if (!browserOpenInput.safeParse({ url: text }).success)
+      throw new BrowserReadError("not_allowed");
+    if (this.#direct(scope)) return this.select(scope, connection, text, true);
+    const address = new URL(text);
+    const remote = Number(address.port || (address.protocol === "https:" ? 443 : 80));
+    const family =
+      address.hostname === "[::1]" ? 6 : address.hostname === "127.0.0.1" ? 4 : undefined;
+    const id = await this.request(
+      {
+        ...scope,
+        action: "create",
+        connection,
+        remote,
+        ...(family && { family }),
+      },
+      true,
+    );
+    const record = [...this.#records].find((r) => r.id === id && same(r, scope));
+    if (!record) return;
+    if (record.agentUses !== undefined) record.agentUses++;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (record.agentUses !== undefined && --record.agentUses === 0) this.#remove(record);
+    };
+    if (record.status.state === "starting")
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          if (!signal.aborted && this.#records.has(record) && record.status.state === "starting")
+            return;
+          this.#waiting.delete(check);
+          signal.removeEventListener("abort", check);
+          resolve();
+        };
+        this.#waiting.add(check);
+        signal.addEventListener("abort", check);
+        check();
+      });
+    if (
+      !signal.aborted &&
+      this.#records.has(record) &&
+      record.status.state === "open" &&
+      record.local
+    ) {
+      if (address.hostname === "localhost") address.hostname = "127.0.0.1";
+      const serverOrigin = address.origin;
+      address.hostname = "127.0.0.1";
+      address.port = String(record.local);
+      const choice = this.select(scope, connection, address.href, true);
+      if (choice) return { ...choice, serverOrigin, release };
+    }
+    release();
+  }
+
+  async request(input: unknown, forAgent = false) {
     if (this.#closed || !valid(input) || this.#direct(input)) return;
     const target = this.#target(input);
     if (!target) return;
@@ -279,6 +355,7 @@ export class Forwards {
       const { family } = input;
       const existing = rows.find((r) => r.remote === input.remote && r.family === family);
       if (existing) {
+        if (!forAgent) existing.agentUses = undefined;
         if (existing.status.state === "failed") this.#start(existing, input.connection);
         return existing.id;
       }
@@ -286,6 +363,7 @@ export class Forwards {
       const retire = () => this.#remove(record);
       const record: Forward = {
         ...scope,
+        agentUses: forAgent ? 0 : undefined,
         id: this.#next++,
         remote: input.remote,
         family,

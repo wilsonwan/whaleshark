@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   browserFilmFeature,
+  browserOpenFeature,
   BrowserReadError,
   encodeDevicePicture,
   encodeDeviceSize,
@@ -63,11 +64,19 @@ async function setup({
     films.push({ film: made, take });
     return made;
   });
+  const open = vi.fn<NonNullable<ClientRequester["open"]>>(async () => ({
+    url: secretPage.url,
+    title: secretPage.title,
+  }));
   const peer: ClientRequester = {
-    features: ["clientRequests", "browserActions", ...(isOld ? [] : [browserFilmFeature])],
+    features: [
+      "clientRequests",
+      "browserActions",
+      ...(isOld ? [] : [browserFilmFeature, browserOpenFeature]),
+    ],
     read: async () => secretPage,
     act: vi.fn(),
-    ...(!isOld && { film }),
+    ...(!isOld && { film, open }),
   };
   const on = { session, generation, shared: true, ...(use && { actions: true as const }) };
   const share = () => s.browser.announce(on, peer);
@@ -120,6 +129,7 @@ async function setup({
     films,
     film,
     peer,
+    open,
     on,
     share,
     last,
@@ -134,6 +144,43 @@ async function setup({
 }
 
 const runs = { text: JSON.stringify({ browser: true, recording: "runs" }) };
+
+test("an agent films its own page without a share and loses the film on Stop", async () => {
+  const s = await setup();
+  s.browser.apps.connect(s.peer, "whaleshark-desktop");
+  await s.result("browser_open", { url: secretPage.url });
+  const { session, generation } = s.open.mock.calls[0]![0];
+  expect(await s.begin()).toEqual(runs);
+  expect(s.film.mock.calls[0]![0]).toEqual({ session, generation });
+  await s.pass(500);
+  s.browser.announce({ session, generation, shared: false }, s.peer);
+  expect(s.last().film.close).toHaveBeenCalledOnce();
+  expect(await s.stop()).toMatchObject({
+    seconds: 0.5,
+    note: "The recording ended because you no longer have access to the page you opened.",
+  });
+  expect(await s.call("record_start", { browser: true })).toMatchObject({
+    error: expect.stringMatching(/^browser_not_shared/),
+  });
+});
+
+test("approval to open an agent page does not also approve filming", async () => {
+  const s = await setup({ mode: "ask" });
+  s.browser.apps.connect(s.peer, "whaleshark-desktop");
+  const opening = s.result("browser_open", { url: secretPage.url });
+  await tick();
+  s.answer("allow");
+  await opening;
+  const film = s.call("record_start", { browser: true });
+  await tick();
+  expect(s.sessions.fetch({ session: s.session }).items.at(-1)).toMatchObject({
+    kind: "request",
+    details: { kind: "approval", title: "Let the agent film the page it opened in Browser?" },
+  });
+  s.answer("deny");
+  expect(await film).toHaveProperty("error");
+  expect(s.film).not.toHaveBeenCalled();
+});
 
 test("an agent films the shared browser and speaks about it", async () => {
   const s = await setup();

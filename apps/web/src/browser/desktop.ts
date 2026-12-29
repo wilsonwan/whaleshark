@@ -211,6 +211,7 @@ export const messages = {
   timeout: "The server did not load within 30 seconds.",
 };
 export interface View extends Target {
+  agentPage?: string;
   preview?: BrowserPreview;
   scale?: number;
   scheme?: "light" | "dark";
@@ -258,6 +259,7 @@ interface Pane {
     target: Target,
     bindings: unknown[] | undefined,
     listener: (view: View) => void,
+    agent?: boolean,
   ): () => void;
   load(target: Target, connection: number, text: string): Promise<boolean>;
   control(view: View, action: Control): void;
@@ -277,6 +279,8 @@ function isView(value: unknown, target: Target): value is View {
     v.machine === target.machine &&
     v.route === target.route &&
     v.session === target.session &&
+    (v.agentPage === undefined ||
+      (typeof v.agentPage === "string" && /^[a-f0-9]{32}$/.test(v.agentPage))) &&
     (v.preview === undefined || browserPreview.safeParse(v.preview).success) &&
     (v.scale === undefined || (Number.isFinite(v.scale) && v.scale > 0 && v.scale <= 1)) &&
     (v.scheme === undefined || v.scheme === "light" || v.scheme === "dark") &&
@@ -324,6 +328,17 @@ function readPane(
     });
   }
   const subscribers = new Set<(value: unknown) => void>();
+  const pendingAgentSnapshots = new Map<string, Promise<unknown>>();
+  function agentSnapshot(target: Target) {
+    const key = JSON.stringify(target);
+    const waiting = pendingAgentSnapshots.get(key);
+    if (waiting) return waiting;
+    const answer = send({ ...target, action: "agentPage" }).finally(() =>
+      pendingAgentSnapshots.delete(key),
+    );
+    pendingAgentSnapshots.set(key, answer);
+    return answer;
+  }
   let off: unknown;
   return {
     async find(v, text, direction) {
@@ -397,7 +412,7 @@ function readPane(
       if (
         !target ||
         !isView(v, target) ||
-        (agent !== null && !agentIdSchema.safeParse(agent).success)
+        (agent !== null && (v.agentPage !== undefined || !agentIdSchema.safeParse(agent).success))
       )
         return;
       void send({
@@ -409,12 +424,18 @@ function readPane(
           : { action: "share", agent, ...(actions && { actions: true }) }),
       });
     },
-    watch(target, bindings, listener) {
+    watch(target, bindings, listener, agent = false) {
       let active = true,
         latest = 0;
-      if (!scope(target)) return () => {};
+      const address = scope(target);
+      if (!address) return () => {};
       const deliver = (value: unknown) => {
-        if (active && isView(value, target) && value.load >= latest) {
+        if (
+          active &&
+          isView(value, target) &&
+          !!value.agentPage === agent &&
+          value.load >= latest
+        ) {
           latest = value.load;
           listener(value);
         }
@@ -429,7 +450,10 @@ function readPane(
         return () => {};
       }
       if (bindings) void send({ action: "bindings", bindings });
-      void send({ ...scope(target), action: bindings ? "status" : "peek" }).then((value) => {
+      const snapshot = agent
+        ? agentSnapshot(address)
+        : send({ ...address, action: bindings ? "status" : "peek" });
+      void snapshot.then((value) => {
         if (!latest) deliver(value);
       });
       return () => {

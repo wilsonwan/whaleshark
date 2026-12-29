@@ -55,6 +55,7 @@ describe("the catalogue check", () => {
   test("the production catalogue passes, with its six core tools", () => {
     const catalogue = catalogueOf(firstTools());
     expect(catalogueProblem([...catalogue.entries.values()])).toBeUndefined();
+    expect(catalogue.entries.has("browser_open")).toBe(true);
     expect(catalogue.entries.has("browser_act")).toBe(true);
     expect(catalogue.entries.has("browser_read")).toBe(true);
     expect(catalogue.entries.has("mission_folder")).toBe(true);
@@ -81,7 +82,7 @@ describe("the catalogue check", () => {
       "show_proof",
     ]);
     expect(catalogue.entries.size).toBe(
-      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 103 : 96,
+      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 104 : 97,
     );
   });
 

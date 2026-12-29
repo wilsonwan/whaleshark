@@ -612,10 +612,26 @@ Open the card again to finish your review.
 If the connection drops while you send, try again in the same review. With a server that supports
 retries, the agent gets your reply once. Changing your notes sends a new message.
 
-A video shows the screen of an Android device, or the page in the browser that you share, while the
-agent uses it, for at most 3 minutes. What the
-agent says about it is below the picture. The button at the end of the line of time reads it aloud with
-your voice for **Read aloud**, and the video waits for a sentence that takes longer.
+A video shows the screen of an Android device or a page in **Browser** while the agent uses it,
+for at most 3 minutes. What the agent says about it is below the picture.
+The button at the end of the line of time reads it aloud with your voice for **Read aloud**,
+and the video waits for a sentence that takes longer.
+
+Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
+session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.
+
+### Try a page with the agent
+
+With a desktop app connected, the agent can open a local HTTP or HTTPS page on the session’s
+computer, such as `http://localhost:3000`. In modes that ask first, you see the address before it opens.
+Choose **Show in Browser** in the conversation to see **Agent page**. It has its own cookies
+and storage. The agent can read, use and film it. To give it access to **Your page**, use
+**Share with agent**.
+
+Press **Stop** beside the agent’s page to keep it for yourself, or close it to clear its storage.
+Either way, the agent cannot open another page until your next message. The page stays open
+after the agent replies and closes when you archive the session. The phone shows the notices
+when the agent opens a page and when its access ends.
 
 On the computer, open **Page size and colour** in the browser bar to try a phone, a tablet or your
 own size, turn the page on its side or see it in light or dark. The page shrinks to fit, and the agent
@@ -625,13 +641,11 @@ In **Browser** on the desktop, choose **Point at something**, press a place and 
 different. You can switch tools or lose the connection without losing the picture or your words.
 Press Enter to add them to your message, or Escape to discard them.
 
-The agent can film the browser only while you share it with **Share with agent** and let it use the page.
+The agent can film a page you opened only while you share it for use.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
 browser says **Recording** in red. Press **Stop** beside it to end the film. The agent then does not film
-the browser again before your next message. The film also ends when you stop sharing or change the page size, including when you turn it on its side.
-
-Notes that you have not sent stay while the window is open. The pictures and videos stay on the computer of the
-session and are deleted with it. When all of them take more than 2 GiB, the oldest are removed first.
+the browser again before your next message. The film also ends when you stop the agent’s access
+or change the page size, including when you turn it on its side.
 
 ## Run a command again
 

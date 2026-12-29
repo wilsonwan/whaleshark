@@ -203,6 +203,7 @@ export type TimelineItem =
   | (ItemFields & {
       kind: "notice";
       text: string;
+      browserPage?: string;
       startsTurn?: true;
       rules?: MissionRulesChange;
     })

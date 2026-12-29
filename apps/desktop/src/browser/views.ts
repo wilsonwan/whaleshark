@@ -1,12 +1,15 @@
 import {
   agentIdSchema,
   browserPreview,
+  browserOpenInput,
   type BrowserPreview,
   BrowserReadError,
   browserDeadlineMs,
   type BrowserActInput,
   type BrowserActResult,
   type BrowserFilmEnding,
+  type BrowserOpenParams,
+  type BrowserOpenResult,
   type BrowserReadResult,
 } from "@whaleshark/protocol";
 import { picture, pointedAt } from "./point";
@@ -24,14 +27,22 @@ import { randomBytes } from "node:crypto";
 import { showScheme, isolatedView, restrictPageSession } from "../page-view";
 import { placeView, shortcuts } from "../view-placement";
 import { browserChannels } from "../server-channels";
-import { positive, targetValid, type Target, type Forwards } from "./forwards";
+import { positive, targetValid, type Target, type Forwards, type Choice } from "./forwards";
 import { bounded, destination } from "./address";
 import { filmPage, type PageFilm } from "./film";
 import type { FilmedLine } from "./shares";
 import { newWindows } from "./new-window";
 import { guard, keepDocument, pin, requests, sink } from "./network";
 
-type Choice = NonNullable<ReturnType<Forwards["select"]>>;
+interface AgentPage {
+  id: string;
+  agent: string;
+  generation: string;
+  opening?: {
+    loaded: (result: BrowserOpenResult) => void;
+    failed: (error: BrowserReadError) => void;
+  };
+}
 type State =
   | "loading"
   | "loaded"
@@ -56,6 +67,7 @@ interface Film {
 }
 interface View {
   target: Target;
+  agentPage?: AgentPage;
   choice: Choice;
   slot: Slot;
   view: number;
@@ -87,16 +99,16 @@ interface View {
     placed: () => void;
     navigation: (url: string) => void;
   };
-  withdraw?: () => void;
+  withdraw?: (state?: "failed" | "stopped", notify?: boolean) => void;
   film?: Film;
   reading?: { cancel: () => void; timer: ReturnType<typeof setTimeout> };
   retire: () => void;
 }
-function tabKey(t: Target) {
-  return JSON.stringify([t.machine, t.session]);
+function tabKey(t: Target, agent = false) {
+  return JSON.stringify([t.machine, t.session, agent]);
 }
-function key(t: Target) {
-  return JSON.stringify([t.machine, t.route, t.session]);
+function key(t: Target, agent = false) {
+  return JSON.stringify([t.machine, t.route, t.session, agent]);
 }
 function bounds(value: unknown): value is Rectangle | null {
   if (value === null) return true;
@@ -118,7 +130,7 @@ export async function clean(partition: Session) {
 
 export function browsers(
   win: BrowserWindow,
-  forwards: Pick<Forwards, "select" | "request" | "watch">,
+  forwards: Pick<Forwards, "select" | "selectAgent" | "request" | "watch">,
   devPort: number,
 ) {
   const live = new Map<string, View>();
@@ -131,7 +143,7 @@ export function browsers(
   let closed = false;
   let reservedPort: number | undefined;
   function current(row: View) {
-    return live.get(key(row.target)) === row && row.choice.current();
+    return live.get(key(row.target, !!row.agentPage)) === row && row.choice.current();
   }
   function allowed(row: View, url: string) {
     return current(row) && destination(url, row.choice.url.origin);
@@ -146,6 +158,7 @@ export function browsers(
     const active = !!row.wc && !row.wc.isDestroyed() && current(row);
     return {
       ...row.target,
+      ...(row.agentPage && { agentPage: row.agentPage.id }),
       view: row.view,
       load: row.load,
       state: row.state,
@@ -166,17 +179,22 @@ export function browsers(
   }
   /** The film holds what the agent could not read now. */
   function holdFilm(row: View, isHidden = false) {
-    row.film?.page.hold(isHidden || !readable(row));
+    row.film?.page.hold((isHidden && !row.agentPage) || !readable(row));
   }
   function send(row: View, shortcut?: number | "escape") {
     holdFilm(row);
+    if (row.agentPage && row.wc && readable(row)) {
+      if (row.sharing === "shared")
+        row.agentPage.opening?.loaded(metadata(row.wc, row.choice.serverOrigin));
+      row.action?.placed();
+    }
     if (!win.isDestroyed() && !win.webContents.isDestroyed())
       win.webContents.send(browserChannels.view, { ...snapshot(row), shortcut });
   }
   function readable(row: View) {
     return (
       row.state === "loaded" &&
-      row.placement?.visible() &&
+      (row.placement?.visible() || (row.agentPage && row.sharing === "shared")) &&
       row.wc &&
       !row.wc.isDestroyed() &&
       row.wc.getURL() === row.address &&
@@ -211,7 +229,14 @@ export function browsers(
         clearTimeout(timer);
         row.reading = undefined;
       };
-      void readPage(row.wc, from, document.signal, part, row.document).then(
+      void readPage(
+        row.wc,
+        from,
+        document.signal,
+        part,
+        row.document,
+        row.choice.serverOrigin,
+      ).then(
         (page) => {
           finish();
           if (!signal.aborted && row.sharing === "shared" && readable(row)) resolve(page);
@@ -253,7 +278,7 @@ export function browsers(
         if (row.action !== pending) return;
         if (signal.aborted || !readable(row) || !row.wc || !row.actions) return cancel();
         finish();
-        resolve({ ...metadata(row.wc), changed: before !== row.address });
+        resolve({ ...metadata(row.wc, row.choice.serverOrigin), changed: before !== row.address });
       }
       function navigation(url: string) {
         if (phase === "performing" && !observed) {
@@ -292,12 +317,20 @@ export function browsers(
       }
       function dispatch(wc: WebContents, deadline: number) {
         switch (input.action) {
-          case "navigate":
-            if (!allowed(row, input.url)) return cancel("not_allowed");
-            const address = new URL(input.url).href;
-            expectLoad(address);
-            navigate(row, address);
+          case "navigate": {
+            const server = row.choice.serverOrigin;
+            if (!destination(input.url, server ?? row.choice.url.origin))
+              return cancel("not_allowed");
+            const address = new URL(input.url);
+            if (server) {
+              address.hostname = row.choice.url.hostname;
+              address.port = row.choice.url.port;
+            }
+            if (!allowed(row, address.href)) return cancel("not_allowed");
+            expectLoad(address.href);
+            navigate(row, address.href);
             break;
+          }
           case "back":
           case "forward":
           case "reload":
@@ -363,7 +396,7 @@ export function browsers(
     throw new BrowserReadError();
   }
   function share(row: View, agent: string, actions?: true) {
-    if (row.withdraw || !readable(row)) return;
+    if (row.withdraw || (!row.agentPage && !readable(row))) return;
     row.sharing = "starting";
     row.actions = actions;
     row.withdraw = row.choice.browser?.(
@@ -373,6 +406,7 @@ export function browsers(
       (state) => {
         row.sharing = state;
         if (state !== "shared") {
+          row.agentPage?.opening?.failed(new BrowserReadError("browser_not_shared"));
           row.withdraw = undefined;
           if (row.document && row.wc && !row.wc.isDestroyed() && current(row))
             discard(row.wc, row.document);
@@ -387,6 +421,7 @@ export function browsers(
       },
       actions ? ({ input }, signal) => act(row, input, signal) : undefined,
       actions ? (line, signal) => film(row, line, signal) : undefined,
+      row.agentPage?.generation,
     );
     if (!row.withdraw) {
       row.actions = undefined;
@@ -394,12 +429,17 @@ export function browsers(
     }
     send(row);
   }
-  function end(row: View, state: State) {
-    const id = key(row.target);
+  function end(row: View, state: State, by: "person" | "retry" | "app" = "app") {
+    const id = key(row.target, !!row.agentPage);
     if (live.get(id) !== row) return;
     stopFind(row);
     live.delete(id);
-    row.withdraw?.();
+    if (row.agentPage) {
+      if (by !== "retry") row.agentPage.opening?.failed(new BrowserReadError());
+      row.withdraw?.(by === "person" ? "stopped" : "failed", by !== "retry");
+      previews.delete(tabKey(row.target, true));
+      state = "empty";
+    } else row.withdraw?.();
     clearTimeout(row.reading?.timer);
     row.choice.signal.removeEventListener("abort", row.retire);
     clearTimeout(row.timer);
@@ -421,6 +461,7 @@ export function browsers(
       if (!row.placement) wc.close({ waitForBeforeUnload: false });
     }
     row.placement?.end();
+    row.choice.release?.();
     slot.busy = false;
     slot.ready = slot.ready
       .then(async (ok) => {
@@ -462,6 +503,7 @@ export function browsers(
   }
   function report(row: View, state: "blocked" | "certificate" | "login") {
     if (!current(row)) return;
+    row.agentPage?.opening?.failed(new BrowserReadError("not_allowed"));
     row.reading?.cancel();
     row.action?.cancel("not_allowed");
     if (state === "blocked") {
@@ -513,6 +555,10 @@ export function browsers(
     const view = isolatedView(partition);
     row.shown = view;
     const wc = view.webContents;
+    if (row.agentPage) {
+      wc.setBackgroundThrottling(false);
+      view.setBounds({ x: 0, y: 0, width: 1280, height: 720 });
+    }
     row.placement = placeView(
       win,
       view,
@@ -521,6 +567,7 @@ export function browsers(
         if (current(row)) send(row, shortcut);
       },
       () => {
+        if (row.agentPage) return;
         row.reading?.cancel();
         holdFilm(row, true);
         if (!row.pending) row.action?.cancel();
@@ -682,27 +729,95 @@ export function browsers(
     }
     return slot;
   }
-  function open(target: Target, connection: number, text: string, ipv6 = false): true | undefined {
+  function open(target: Target, connection: number, text: string): true | undefined {
     if (closed) return;
     const choice = forwards.select(target, connection, text);
-    if (!choice) return;
+    if (choice && loadPage(target, choice, text)) return true;
+  }
+  async function openAgent(
+    target: Target,
+    connection: number,
+    agent: string,
+    { session, generation, url, page: id }: BrowserOpenParams,
+    signal: AbortSignal,
+  ) {
+    if (target.session !== session || !browserOpenInput.safeParse({ url }).success)
+      throw new BrowserReadError("not_allowed");
+    if (closed || signal.aborted) throw new BrowserReadError();
+    const choice = await forwards.selectAgent(target, connection, url, signal);
+    if (!choice) throw new BrowserReadError();
+    const page: AgentPage = { id, agent, generation };
+    const cancel = () => {
+      const row = live.get(key(target, true));
+      if (row?.agentPage === page) end(row, "empty");
+    };
+    try {
+      if (!choice.browser || closed || signal.aborted || !choice.current())
+        throw new BrowserReadError();
+      signal.addEventListener("abort", cancel, { once: true });
+      return await new Promise<BrowserOpenResult>((loaded, failed) => {
+        page.opening = { loaded, failed };
+        if (!loadPage(target, choice, url, page)) throw new BrowserReadError();
+      });
+    } catch (error) {
+      cancel();
+      throw error;
+    } finally {
+      page.opening = undefined;
+      signal.removeEventListener("abort", cancel);
+      if (live.get(key(target, true))?.choice !== choice) choice.release?.();
+    }
+  }
+  function loadPage(target: Target, choice: Choice, text: string, page?: AgentPage) {
     const port = Number(choice.url.port || (choice.url.protocol === "https:" ? 443 : 80));
     if (port === devPort || port === reservedPort) return;
-    const id = key(target);
-    const automatic = choice.url.hostname === "localhost";
-    if (automatic) choice.url.hostname = ipv6 ? "[::1]" : "127.0.0.1";
-    const retry = automatic && !ipv6 ? () => open(target, connection, text, true) : undefined;
+    const id = key(target, !!page);
     const old = live.get(id);
+    const automatic = choice.url.hostname === "localhost";
+    const keepIPv6 =
+      automatic &&
+      page &&
+      old &&
+      old.agentPage?.generation === page.generation &&
+      old.choice.url.hostname === "[::1]";
+    if (automatic) choice.url.hostname = keepIPv6 ? "[::1]" : "127.0.0.1";
+    const retry = (): true | undefined => {
+      if (page && (!page.opening || live.get(id)?.sharing !== "shared")) return;
+      const url = new URL(choice.url);
+      url.hostname = "[::1]";
+      if (loadPage(target, { ...choice, url }, text, page)) return true;
+    };
     if (old) {
-      if (current(old) && old.wc && old.choice.url.origin === choice.url.origin) {
+      const samePage = old.agentPage?.generation === page?.generation;
+      if (
+        page &&
+        samePage &&
+        (!old.agentPage ||
+          old.agentPage.agent !== page.agent ||
+          old.agentPage.id !== page.id ||
+          old.sharing !== "shared")
+      )
+        throw new BrowserReadError("browser_not_shared");
+      if (
+        current(old) &&
+        old.wc &&
+        samePage &&
+        old.choice.url.origin === choice.url.origin &&
+        old.choice.serverOrigin === choice.serverOrigin
+      ) {
+        old.agentPage = page;
         old.action?.cancel();
         navigate(old, choice.url.href, text);
-        old.retryIPv6 = retry;
-        return true;
+        if (automatic && !keepIPv6) old.retryIPv6 = retry;
+        return old;
       }
-      end(old, "empty");
+      if (page && samePage && old.agentPage) {
+        old.agentPage = { ...old.agentPage, opening: undefined };
+        end(old, "empty", "retry");
+      } else end(old, "empty");
     }
     if (slots.length === 4 && !slots.some((s) => !s.busy && !s.broken)) {
+      if (page) throw new BrowserReadError("limit_reached");
       const oldest = live.values().next().value;
       if (oldest) end(oldest, "evicted");
     }
@@ -714,12 +829,14 @@ export function browsers(
     }
     if (!slot) return;
     slot.busy = true;
-    const saved = choice.preview ? previews.get(tabKey(target)) : undefined;
-    for (const [previous, notice] of ended)
-      if (notice.machine === target.machine && notice.session === target.session)
-        ended.delete(previous);
+    const saved = choice.preview ? previews.get(tabKey(target, !!page)) : undefined;
+    if (!page)
+      for (const [previous, notice] of ended)
+        if (notice.machine === target.machine && notice.session === target.session)
+          ended.delete(previous);
     const row: View = {
       target,
+      agentPage: page,
       choice,
       preview: choice.preview ? (saved?.preview ?? { size: null, scheme: "app" }) : undefined,
       scheme: saved?.scheme,
@@ -734,7 +851,14 @@ export function browsers(
     live.set(id, row);
     choice.signal.addEventListener("abort", row.retire, { once: true });
     start(row, choice.url.href, text);
-    row.retryIPv6 = retry;
+    if (automatic && !keepIPv6) row.retryIPv6 = retry;
+    if (page) {
+      share(row, page.agent, true);
+      if (!row.withdraw) {
+        end(row, "failed");
+        return;
+      }
+    }
     const proxy = (listener ??= sink().then((active) => {
       reservedPort = active.port;
       return active;
@@ -753,7 +877,7 @@ export function browsers(
         end(row, "failed");
         return !slot.broken;
       });
-    return true;
+    return row;
   }
   async function request(input: unknown) {
     if (closed || !input || typeof input !== "object") return;
@@ -767,8 +891,11 @@ export function browsers(
     if (!targetValid(input)) return;
     const { machine, route, session } = input;
     const target = { machine, route, session };
-    const id = key(target);
     sync();
+    const agentView = live.get(key(target, true));
+    if (action === "agentPage" && count === 4) return agentView && snapshot(agentView);
+    const forAgent = !!agentView && agentView.view === view;
+    const id = key(target, forAgent);
     const row = live.get(id);
     if ((action === "status" || action === "peek") && count === 4) {
       if (action === "status") forwards.watch(target);
@@ -778,9 +905,11 @@ export function browsers(
       return open(target, connection, text);
     if (action === "closeTab" && count === 4) {
       const tab = tabKey(target);
-      if (!row && [...live.values()].some((other) => tabKey(other.target) === tab)) return;
+      if (!row && !agentView && [...live.values()].some((other) => tabKey(other.target) === tab))
+        return;
       previews.delete(tab);
-      if (row) end(row, "empty");
+      if (row) end(row, "empty", "person");
+      if (agentView) end(agentView, "empty", "person");
       ended.delete(id);
       return;
     }
@@ -806,7 +935,7 @@ export function browsers(
         if (!next.size) row.wc.disableDeviceEmulation();
         row.scale = undefined;
       }
-      previews.set(tabKey(target), { preview: next, scheme });
+      previews.set(tabKey(target, forAgent), { preview: next, scheme });
       row.preview = next;
       if (row.scheme !== scheme) {
         row.scheme = scheme;
@@ -829,7 +958,7 @@ export function browsers(
         return;
       }
       const agent = agentIdSchema.safeParse(data.agent);
-      if (row.load === load && agent.success) {
+      if (!row.agentPage && row.load === load && agent.success) {
         if (count === 7) share(row, agent.data);
         if (count === 8 && data.actions === true) share(row, agent.data, true);
       }
@@ -896,11 +1025,11 @@ export function browsers(
     if (typeof action !== "string") return;
     if (!["place", "focus", "back", "forward", "reload", "dismiss"].includes(action))
       return forwards.request(input);
-    if (!row || row.view !== view || row.load !== load || count !== (action === "place" ? 7 : 6))
-      return;
+    if (!row || row.view !== view || count !== (action === "place" ? 7 : 6)) return;
+    if (row.load !== load && !(row.agentPage && action === "dismiss" && positive(load))) return;
     if (action === "dismiss") {
-      previews.delete(tabKey(target));
-      return end(row, "empty");
+      previews.delete(tabKey(target, forAgent));
+      return end(row, "empty", "person");
     }
     if (action === "place") {
       if (!bounds(rect) || row.state === "loading") return row.placement?.place(null);
@@ -961,6 +1090,7 @@ export function browsers(
   win.webContents.on("destroyed", clear);
   function hide() {
     for (const row of live.values()) {
+      if (row.agentPage) continue;
       row.reading?.cancel();
       row.action?.cancel();
       holdFilm(row, true);
@@ -974,5 +1104,5 @@ export function browsers(
   win.on("show", reveal);
   win.on("restore", reveal);
   win.on("closed", close);
-  return { open, sync, request, close };
+  return { open, openAgent, sync, request, close };
 }
