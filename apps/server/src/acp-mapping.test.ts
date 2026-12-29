@@ -934,6 +934,16 @@ describe("the mapping", () => {
   });
 
   describe("what is dropped", () => {
+    test("optional cursor and token updates add no conversation items", () => {
+      const run = start(hooks);
+      run.feed(
+        note({ sessionUpdate: "cursor_update", cursor: "here" }),
+        note({ sessionUpdate: "token_usage", usage: { totalTokens: 20 } }),
+      );
+      expect(run.events).toEqual([]);
+      expect(run.drops).toEqual([]);
+    });
+
     test("an update that cannot be read is dropped, reports nothing, and the turn goes on", () => {
       for (const params of [
         "text",
@@ -1177,6 +1187,15 @@ describe("the mapping", () => {
         () => {},
       );
       expect(long.outcome === "failed" && Array.from(long.error)).toHaveLength(2000);
+    });
+
+    test.each([
+      [-32800, "cancelled the request"],
+      [-32003, "reached a usage limit"],
+      [-32004, "is busy"],
+    ] as const)("an empty error still explains code %i", (code, words) => {
+      const end = promptAnswerEnd(name, { error: { code, message: " " } }, plainText, () => {});
+      expect(end).toEqual({ outcome: "failed", error: expect.stringContaining(words) });
     });
 
     test("the authentication error fails the turn with the signed-out text and never the agent's", () => {

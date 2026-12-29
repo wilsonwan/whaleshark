@@ -18,6 +18,7 @@ import {
   type PermissionResult,
   type Query,
   type SDKMessage,
+  type SDKSessionWritesLostMessage,
   type SpawnedProcess,
   type SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -156,6 +157,19 @@ const backgroundStopMs = 3000;
  */
 const conversationGoneLine = "No conversation found with session ID:";
 const pointGoneText = "No message found with message.uuid of:";
+
+function saveWarning(message: SDKSessionWritesLostMessage): string | undefined {
+  if (!Array.isArray(message.lost)) return;
+  const parts = [];
+  if (message.lost.includes("transcript"))
+    parts.push("Claude Code could not save part of the conversation.");
+  if (message.lost.includes("global_config"))
+    parts.push("Claude Code could not save changes to its settings.");
+  if (!parts.length) return;
+  if (message.error_code === "ENOSPC") parts.push("The disk was full.");
+  if (message.error_code === "EDQUOT") parts.push("The disk quota was used up.");
+  return parts.join(" ");
+}
 
 const maxErrorLength = 2000;
 
@@ -440,6 +454,7 @@ class ClaudeCodeSession implements AdapterSession {
   #referenceReported = false;
   #gone = false;
   #exitReported = false;
+  #exitNotice?: string;
   #finished: Promise<void>;
   #cancelsQueued: boolean | undefined;
   #steersAwaitingInit: (() => void)[] = [];
@@ -499,7 +514,8 @@ class ClaudeCodeSession implements AdapterSession {
       compactionEnded: () => this.#context.ask(),
     });
     // Claude Code reads CLAUDE_CODE_RESUME_INTERRUPTED_TURN to re-run an interrupted turn by itself.
-    const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...environment } = open.env;
+    const { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: _rerun, ...env } = open.env;
+    const environment = { ...env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1" };
     this.#conversation = open.reference ?? randomUUID();
     const upTo = open.copyOf?.upTo;
     const copiedUpTo = upTo && "after" in upTo ? upTo.after : undefined;
@@ -507,6 +523,7 @@ class ClaudeCodeSession implements AdapterSession {
     const only = open.onlyTools && onlyToolsOptions(tools?.preAllowed ?? []);
     const options: Options = {
       ...((open.ultracode || open.fast || only) && {
+        settingsDelivery: "argv",
         settings: {
           ...(only && only.settings),
           ...(open.ultracode && { ultracode: true }),
@@ -522,10 +539,9 @@ class ClaudeCodeSession implements AdapterSession {
       ...(only && only.options),
       ...(tools && token !== undefined && toolOptions(tools.url, token)),
       canUseTool: (toolName, input, callOptions) => this.#ask(toolName, input, callOptions),
-      hooks:
-        only && !tools?.preAllowed.length
-          ? only.options.hooks
-          : { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
+      hooks: only
+        ? only.options.hooks
+        : { PreToolUse: [{ matcher: "Bash", hooks: [(input) => this.#commandComes(input)] }] },
       disallowedTools: ["EnterPlanMode", "ExitPlanMode"],
       extraArgs: { "thinking-display": "summarized", ...(only && only.extraArgs) },
       systemPrompt: { type: "preset", preset: "claude_code" },
@@ -902,8 +918,11 @@ class ClaudeCodeSession implements AdapterSession {
     if (this.#open.onlyTools)
       return Promise.resolve({ behavior: "deny", message: "Only reading is possible here." });
     if (
-      preAllowed(this.#preAllowed, toolName, options.mcpServer) ||
-      (letsThrough(this.#mode) && preAllowed(this.#asksPerson, toolName, options.mcpServer))
+      !options.matchedAskRule &&
+      !options.autoModeUnchecked &&
+      !options.defaultToNo &&
+      (preAllowed(this.#preAllowed, toolName, options.mcpServer) ||
+        (letsThrough(this.#mode) && preAllowed(this.#asksPerson, toolName, options.mcpServer)))
     ) {
       return Promise.resolve({ behavior: "allow", updatedInput: input });
     }
@@ -1018,6 +1037,8 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #startupFailed(reason: string, text: string): void {
+    if (reason === "resume_target_not_found" && (this.#open.reference || this.#open.copyOf))
+      return this.#conversationGone();
     if (reason !== bypassRootReason || this.#mode !== "full-access") return;
     this.#report({ type: "mode-refused", mode: "full-access", text });
   }
@@ -1124,7 +1145,12 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #stderrLine(line: string): void {
-    if (this.#gone || !line.startsWith(conversationGoneLine)) return;
+    if (line.startsWith(conversationGoneLine)) this.#conversationGone();
+  }
+
+  #conversationGone(): void {
+    if (this.#gone) return;
+    this.#clearTurn();
     this.#report({ type: "conversation-gone" });
     this.#gone = true;
   }
@@ -1151,6 +1177,10 @@ class ClaudeCodeSession implements AdapterSession {
       let checkTools = this.#preAllowed !== undefined;
       for await (const message of this.#query) {
         if (this.#abandoned || this.#turnEndAtExit !== undefined) break;
+        if (message.type === "system" && message.subtype === "session_writes_lost") {
+          this.#exitNotice = saveWarning(message);
+          continue;
+        }
         if (message.type === "system" && message.subtype === "init")
           this.#servers?.check(message.mcp_servers);
         if (checkTools && message.type === "system" && message.subtype === "init") {
@@ -1237,7 +1267,11 @@ class ClaudeCodeSession implements AdapterSession {
     this.#mapping.tasks.close();
     if (this.#turnRunning && this.#turnEndAtExit) this.#report(this.#turnEndAtExit);
     const exit = this.#exit ?? { code: null, signal: null };
-    this.#output.report({ type: "exited", ...exit });
+    this.#output.report({
+      type: "exited",
+      ...exit,
+      ...(this.#exitNotice && { notice: this.#exitNotice }),
+    });
   }
 
   #report(event: AdapterEvent): void {
@@ -1248,14 +1282,13 @@ class ClaudeCodeSession implements AdapterSession {
         this.#open.copyOf?.upTo &&
         event.error.includes(pointGoneText)
       ) {
-        this.#clearTurn();
-        this.#output.report({ type: "conversation-gone" });
-        this.#gone = true;
-        return;
+        return this.#conversationGone();
       }
       this.#reportPoint();
-      const limit = this.#limits.stop();
-      if (event.outcome === "failed" && limit) event = { ...event, limit };
+      if (event.outcome === "failed") {
+        const limit = this.#limits.stop(event.limit !== undefined);
+        if (limit) event = { ...event, limit };
+      }
       this.#clearTurn();
     }
     this.#output.report(event);

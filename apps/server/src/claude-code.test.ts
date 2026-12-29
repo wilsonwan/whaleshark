@@ -1693,6 +1693,7 @@ describe("Whaleshark's tools", () => {
   test.each([
     ["mcp-failed", [], "failed"],
     ["mcp-not-applied", ["mcp-not-applied"], "not applied"],
+    ["mcp-not-applied", ["mcp-omitted"], "not applied"],
     ["mcp-user-server", [], "user configuration"],
   ] satisfies [string, StandInFlag[], string][])(
     "%s with %j gives one notice and log line",

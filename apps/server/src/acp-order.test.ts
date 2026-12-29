@@ -1841,6 +1841,59 @@ const optionState = (model: string, mode = "accept-edits") => ({
 const updateOf = (update: object, sessionId = "a1") =>
   line({ method: "session/update", params: { sessionId, update } });
 
+test("only the active session can contribute token updates to a prompt", async () => {
+  const call = {
+    sessionUpdate: "token_usage",
+    model: "one",
+    usage: { inputTokens: 8, outputTokens: 2, totalTokens: 10 },
+  };
+  const run = await peer(
+    optionState("one"),
+    ({ method, id }) => {
+      if (method === "session/new") return updateOf(call);
+      if (method !== "session/prompt") return "";
+      return (
+        updateOf(call, "other") +
+        updateOf(call) +
+        response(id, { stopReason: "end_turn" }) +
+        updateOf(call)
+      );
+    },
+    "session/new",
+    { ...conversationHooks, promptUsage: copilot.promptUsage },
+  );
+  await run.session.startTurn("work", []);
+  await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+  expect(run.sent[0]?.params.clientCapabilities).toMatchObject({
+    session: { tokenUsage: {}, notices: {}, compaction: {} },
+  });
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { input: 8, output: 2, model: "one" },
+  ]);
+  await run.session.close();
+});
+
+test.each([true, false])(
+  "a request cancellation follows a stop only when sent (%s)",
+  async (stop) => {
+    const run = await peer(optionState("one"), () => "", "session/new", conversationHooks);
+    await run.session.startTurn("work", []);
+    await settle(() => expect(run.count("session/prompt")).toBe(1));
+    if (stop) {
+      run.session.interrupt();
+      await settle(() => expect(run.count("session/cancel")).toBe(1));
+    }
+    const id = run.sent.find((message) => message.method === "session/prompt")!.id;
+    run.send(line({ id, error: { code: -32800, message: "Shutting down" } }));
+    await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+    expect(run.events.at(-1)).toEqual({
+      type: "turn-ended",
+      ...(stop ? { outcome: "interrupted" } : { outcome: "failed", error: "Shutting down" }),
+    });
+    await run.session.close();
+  },
+);
+
 test("a conflicting ordered model update cannot confirm a switch, nor can an old reply", async () => {
   const run = await peer(optionState("one"), () => "", "session/new", {
     ...conversationHooks,

@@ -345,9 +345,11 @@ class AcpFailure extends Error {}
 export function initializeParams(hooks: AcpHooks, promptSuggestions = false) {
   const capabilities: UnstableClientCapabilities = {
     ...clientCapabilities,
-    ...(promptSuggestions && {
-      session: { ...clientCapabilities.session, promptSuggestions: {} },
-    }),
+    session: {
+      ...clientCapabilities.session,
+      ...(promptSuggestions && { promptSuggestions: {} }),
+      ...(hooks.promptUsage && { tokenUsage: {} }),
+    },
   };
   if (hooks.clientMeta) capabilities._meta = { ...capabilities._meta, ...hooks.clientMeta };
   return {
@@ -1148,6 +1150,7 @@ class AcpSession implements AdapterSession {
         if (this.#answered) return;
         if (
           update.sessionUpdate === "usage_update" ||
+          update.sessionUpdate === "token_usage" ||
           update.sessionUpdate === "compaction_update"
         ) {
           this.#mapping.conversation(update, !!this.#hooks.contextUsage);
@@ -1206,6 +1209,8 @@ class AcpSession implements AdapterSession {
   #promptFailed(error: unknown): void {
     if (error instanceof RequestError) {
       if (this.#phase.type !== "prompting") return;
+      if (this.#phase.cancelSent && error.code === -32800)
+        return this.#promptAnswered({ stopReason: "cancelled" });
       const limit = this.#phase.cancelSent ? undefined : quotaStop(this.#hooks.limitStop, error);
       const message =
         this.#hooks.opening && isObject(error.data) && typeof error.data.message === "string"

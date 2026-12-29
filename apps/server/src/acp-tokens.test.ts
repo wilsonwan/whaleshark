@@ -1,0 +1,229 @@
+import { expect, test, vi } from "vite-plus/test";
+import type { UsageEvent, UsageSoFar } from "./adapter.ts";
+import { initializeParams } from "./acp.ts";
+import { AcpUsage } from "./acp-usage.ts";
+import { copilot } from "./copilot.ts";
+import { copilotUsage } from "./copilot-usage.ts";
+import { acpTest } from "./test-acp-hooks.ts";
+
+const one = { totalTokens: 20, inputTokens: 14, outputTokens: 6 };
+const two = { totalTokens: 30, inputTokens: 22, outputTokens: 8 };
+const full = { ...one, cachedReadTokens: 3, cachedWriteTokens: 1, thoughtTokens: 2 };
+const usd = { amount: 1, currency: "USD" };
+
+function track(usageSoFar?: UsageSoFar, reportsCost = false, reference?: string) {
+  const events: UsageEvent[] = [];
+  const drop = vi.fn();
+  const usage = new AcpUsage(
+    "conversation",
+    {
+      reference: reference ?? (usageSoFar && "conversation"),
+      usageSoFar,
+      drop,
+      report(event) {
+        if (event.type === "usage") events.push(event);
+      },
+    },
+    copilotUsage,
+    reportsCost,
+  );
+  usage.start("selected");
+  function finish(result?: unknown) {
+    usage.prompt(result);
+    usage.flush();
+    const rows = events.splice(0);
+    usage.start("selected");
+    events.length = 0;
+    return rows;
+  }
+  return { usage, drop, finish };
+}
+
+test("only adapters that already read prompt usage request model calls", () => {
+  expect(initializeParams(acpTest).clientCapabilities.session).not.toHaveProperty("tokenUsage");
+  expect(initializeParams(copilot, true).clientCapabilities.session).toEqual({
+    notices: {},
+    compaction: {},
+    promptSuggestions: {},
+    tokenUsage: {},
+  });
+});
+
+test("per-call token counts combine by model, with cost on the matching row", () => {
+  const { usage, finish, drop } = track(undefined, true);
+  usage.call("selected", full);
+  usage.call("second", { totalTokens: 10, outputTokens: 3, thoughtTokens: null });
+  usage.call("selected", full);
+  usage.read(usd);
+  const rows = finish({ usage: full });
+  expect(rows).toMatchObject([
+    {
+      model: "selected",
+      input: 20,
+      cacheRead: 6,
+      cacheWrite: 2,
+      output: 12,
+      reasoning: 4,
+      cost: 1_000_000,
+      more: true,
+    },
+    { model: "second", input: 7, output: 3, reasoning: null, cost: null, totals: { cost: "1" } },
+  ]);
+  expect(rows[0]).not.toHaveProperty("totals");
+  expect(drop).not.toHaveBeenCalled();
+});
+
+test("the last total replaces earlier reports and covers calls on child sessions too", () => {
+  const { usage, finish } = track();
+  usage.cumulative(one);
+  usage.call("local", one);
+  usage.cumulative(two);
+  usage.cumulative(undefined);
+  expect(finish({ usage: full })).toMatchObject([
+    { model: null, input: 22, output: 8, reasoning: null },
+  ]);
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+  usage.cumulative({ ...two, totalTokens: 32, inputTokens: 24 });
+  usage.call("actual", { totalTokens: 2, inputTokens: 2 });
+  expect(finish()).toMatchObject([{ model: "actual", input: 2, output: 0 }]);
+});
+
+test("a total can omit a breakdown, reset or be explicitly cleared", () => {
+  const { usage, finish } = track();
+  usage.cumulative(two);
+  finish();
+  usage.cumulative(one);
+  expect(finish()).toMatchObject([{ input: 14, output: 6 }]);
+  usage.cumulative(undefined);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ input: 8, output: 2 }]);
+  usage.cumulative(two);
+  usage.cumulative(null);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+});
+
+test("a reset is still a reset if the next reading has caught up by the end of the turn", () => {
+  const { usage, finish } = track();
+  usage.cumulative(one);
+  finish();
+  usage.cumulative({ totalTokens: 0 });
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ input: 22, output: 8 }]);
+});
+
+test("a complete model split can supply the counts and label for a reported cost", () => {
+  const { usage, finish } = track(undefined, true);
+  usage.cumulative({ totalTokens: 20, models: [{ model: "actual", usage: full }] });
+  usage.read(usd);
+  expect(finish()).toMatchObject([
+    { model: "actual", input: 10, output: 6, cacheRead: 3, cacheWrite: 1, cost: 1_000_000 },
+  ]);
+});
+
+test("a complete model split keeps cache and reasoning counts omitted from the total", () => {
+  const { usage, finish } = track();
+  usage.cumulative({ ...one, models: [{ model: "actual", usage: full }] });
+  expect(finish()).toMatchObject([
+    { model: "actual", input: 10, output: 6, cacheRead: 3, cacheWrite: 1, reasoning: 2 },
+  ]);
+  usage.cumulative({
+    ...two,
+    models: [{ model: "actual", usage: { ...full, ...two, thoughtTokens: 3 } }],
+  });
+  expect(finish()).toMatchObject([
+    { model: "actual", input: 8, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 1 },
+  ]);
+});
+
+test("missing optional counters keep the input and output differences intact", () => {
+  const { usage, finish, drop } = track();
+  usage.cumulative(full);
+  finish();
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ input: 8, output: 2, reasoning: null }]);
+  usage.cumulative({ ...full, totalTokens: 34, inputTokens: 24, outputTokens: 10 });
+  expect(finish()).toMatchObject([
+    { input: 2, output: 2, reasoning: null, cacheRead: 0, cacheWrite: 0 },
+  ]);
+  expect(drop).not.toHaveBeenCalled();
+});
+
+test("a malformed optional update leaves a valid reading intact", () => {
+  const { usage, finish, drop } = track();
+  usage.cumulative(one);
+  usage.cumulative({ totalTokens: -1 });
+  expect(finish()).toMatchObject([{ input: 14, output: 6 }]);
+  expect(drop).toHaveBeenCalledOnce();
+});
+
+test("partial model totals and unknown reasoning survive resume without billing history again", () => {
+  const run = track(undefined, true);
+  run.usage.cumulative({ ...two, models: [{ model: "actual", usage: one }] });
+  const rows = run.finish();
+  expect(rows).toMatchObject([
+    { model: "actual", input: 14, output: 6, more: true },
+    { model: null, input: 8, output: 2, reasoning: null },
+  ]);
+  const saved = rows.at(-1)!.totals!;
+  expect(JSON.stringify(saved)).not.toContain("actual");
+  const next = track(saved, true);
+  next.usage.cumulative({
+    totalTokens: 40,
+    outputTokens: 10,
+    models: [{ model: "actual", usage: two }],
+  });
+  expect(next.finish()).toMatchObject([
+    { totalsOnly: true, input: 0, output: 0 },
+    { model: "actual", input: 8, output: 2 },
+  ]);
+  const other = track(saved, true, "different");
+  other.usage.cumulative(two);
+  expect(other.finish()).toMatchObject([{ totalsOnly: true }]);
+});
+
+test("calls on a resumed turn can count even without a known session total", () => {
+  const { usage, finish } = track(undefined, false, "conversation");
+  usage.call(null, one);
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ model: null, input: 14, output: 6 }]);
+  usage.call("auto", one);
+  expect(finish()).toMatchObject([{ model: null, input: 14, output: 6 }]);
+  usage.cumulative({ totalTokens: 50, outputTokens: 14 });
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+});
+
+test("unsafe counts and impossible splits never turn into charges", () => {
+  const { usage, finish, drop } = track();
+  for (const value of [
+    { ...one, outputTokens: -1 },
+    { ...one, totalTokens: 19 },
+    { ...one, cachedReadTokens: 15 },
+    { ...one, thoughtTokens: 7 },
+    { totalTokens: Number.MAX_SAFE_INTEGER + 1, outputTokens: 1 },
+    { totalTokens: 9 },
+  ])
+    usage.call("one", value);
+  expect(drop).toHaveBeenCalledTimes(6);
+  usage.cumulative({ ...one, models: [{ model: "wrong", usage: two }] });
+  expect(finish()).toMatchObject([{ model: "selected", input: 14, output: 6 }]);
+});
+
+test("model groups are bounded and calls with no valid model remain unattributed", () => {
+  const { usage, finish } = track();
+  for (let index = 0; index < 34; index++) usage.call(String(index), one);
+  usage.call("x".repeat(101), one);
+  const rows = finish();
+  expect(rows).toHaveLength(32);
+  expect(rows.at(-1)).toMatchObject({ model: null, input: 56, output: 24 });
+});
+
+test("a legacy prompt reply is still cumulative when there are no usage updates", () => {
+  const { finish } = track();
+  expect(finish({ usage: full })).toMatchObject([{ input: 10, output: 6, reasoning: 2 }]);
+  expect(finish({ usage: full })).toMatchObject([{ totalsOnly: true }]);
+  expect(finish({ usage: { ...full, ...two } })).toMatchObject([{ input: 8, output: 2 }]);
+});

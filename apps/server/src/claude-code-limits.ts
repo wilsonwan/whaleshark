@@ -1,5 +1,6 @@
 import { planAccount } from "./usage/identity.ts";
 import { createHash } from "node:crypto";
+import type { SDKControlGetUsageResponse } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { maxLimitWindows, type Limits, type LimitWindow } from "@whaleshark/protocol";
 import type { ReportedLimits } from "./adapter.ts";
@@ -24,6 +25,17 @@ const windows = {
 
 function milliseconds(value: number) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function percentUsed(utilization: number | null, precise?: number | null) {
+  // The display value can still be below 100 when the SDK reports a blocked account.
+  if (typeof utilization === "number" && Number.isFinite(utilization) && utilization >= 100)
+    return 100;
+  const value =
+    typeof precise === "number" && precise >= 0 && precise <= 100 ? precise : utilization;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value * 10) / 10
+    : null;
 }
 
 const iso = z.iso.datetime({ offset: true });
@@ -80,18 +92,13 @@ export async function readClaudeLimits(
   const result: LimitWindow[] = [];
   function add(
     info: ReturnType<typeof weekly>,
-    row: { utilization: number | null; resets_at: string | null } | undefined | null,
+    row: NonNullable<SDKControlGetUsageResponse["rate_limits"]>["five_hour"],
   ) {
     if (!row || typeof row !== "object" || Array.isArray(row)) return;
     const time = iso.safeParse(row.resets_at);
     result.push({
       ...info,
-      percentUsed:
-        typeof row.utilization === "number" &&
-        Number.isFinite(row.utilization) &&
-        row.utilization >= 0
-          ? Math.min(100, Math.round(row.utilization * 10) / 10)
-          : null,
+      percentUsed: percentUsed(row.utilization, row.utilization_precise),
       resetsAt: time.success ? milliseconds(Date.parse(time.data)) : null,
     });
   }
@@ -150,6 +157,7 @@ export class ClaudeLimits {
   #latest?: () => Limits | null | undefined;
   #blocked?: "assistant" | "rejected";
   #reset: number | null = null;
+  #fiveHourReset: number | null = null;
   #next = 0;
   #timer?: unknown;
   #pending = new Map<string, { window: LimitWindow; order: number }>();
@@ -169,11 +177,28 @@ export class ClaudeLimits {
       if (message.error === "rate_limit") this.#blocked ??= "assistant";
       return;
     }
+    if (message.subtype === "api_retry") {
+      const limit = message.usage_limit;
+      if (!limit || typeof limit !== "object" || this.#blocked === "rejected") return;
+      const { resets_at, rate_limit_type } = limit as Record<string, unknown>;
+      if (
+        typeof resets_at !== "number" ||
+        (rate_limit_type !== undefined &&
+          (typeof rate_limit_type !== "string" || !Object.hasOwn(windows, rate_limit_type)))
+      )
+        return;
+      const reset = milliseconds(resets_at * 1000);
+      if (reset === null) return;
+      this.#reset = reset;
+      if (!rate_limit_type || rate_limit_type === "five_hour") this.#fiveHourReset = reset;
+      return;
+    }
     const info = message.rate_limit_info;
     if (!info || typeof info !== "object") return;
     const { status, resetsAt, rateLimitType } = info as Record<string, unknown>;
-    const reset = typeof resetsAt === "number" ? milliseconds(resetsAt * 1000) : null;
     if (typeof rateLimitType !== "string" || !Object.hasOwn(windows, rateLimitType)) return;
+    const reset = typeof resetsAt === "number" ? milliseconds(resetsAt * 1000) : null;
+    if (rateLimitType === "five_hour") this.#fiveHourReset = reset;
     if (status === "rejected") {
       this.#blocked = "rejected";
       this.#reset = reset;
@@ -207,13 +232,15 @@ export class ClaudeLimits {
     this.#pending.clear();
   }
 
-  stop() {
+  stop(fiveHourReached = false) {
+    if (fiveHourReached && this.#blocked !== "rejected") return { resetsAt: this.#fiveHourReset };
     return this.#blocked ? { resetsAt: this.#reset } : undefined;
   }
 
   clearTurn() {
     this.#blocked = undefined;
     this.#reset = null;
+    this.#fiveHourReset = null;
   }
 
   close() {

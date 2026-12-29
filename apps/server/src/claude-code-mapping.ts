@@ -1,4 +1,5 @@
 import { ClaudeCodeBackground } from "./claude-code-background.ts";
+import type { TerminalReason } from "@anthropic-ai/claude-agent-sdk";
 import { diffLines } from "./claude-code-permissions.ts";
 import { boundedId, ClaudeCodeTasks } from "./claude-code-tasks.ts";
 import type { SessionClock } from "./timeline.ts";
@@ -6,6 +7,7 @@ import { ClaudeCodeUsage } from "./claude-code-usage.ts";
 import type { AdapterEvent, ReportedTurnEnd, UsageSoFar } from "./adapter.ts";
 import {
   maxCompactionErrorLength,
+  maxNoticeLength,
   type DiffLine,
   type Hunk,
   type ItemContent,
@@ -81,6 +83,22 @@ const syntheticModel = "<synthetic>";
 export const compactionFailedText = "Compaction failed";
 export const compactCommand = "/compact";
 const unknownError = "Claude Code reported an error";
+const terminalErrors: Partial<Record<TerminalReason, string>> = {
+  blocking_limit: "Claude Code reached a limit and could not continue.",
+  rapid_refill_breaker: "Claude Code stopped because its context filled up again too quickly.",
+  prompt_too_long: "The prompt was too long for Claude Code.",
+  image_error: "Claude Code could not process an image.",
+  model_error: "Claude Code could not get a response from the model.",
+  api_error: "Claude Code could not complete the API request.",
+  malformed_tool_use_exhausted: "Claude Code could not make a valid tool call after retrying.",
+  max_turns: "Claude Code reached its turn limit.",
+  budget_exhausted: "Claude Code reached its spending limit.",
+  five_hour_line_reached: "Claude Code reached its five-hour usage limit.",
+  structured_output_retry_exhausted:
+    "Claude Code could not produce the requested format after retrying.",
+  tool_deferred_unavailable: "Claude Code could not defer the tool call.",
+  turn_setup_failed: "Claude Code could not start the turn.",
+};
 const summaryFields = [
   "description",
   "subject",
@@ -98,7 +116,6 @@ const silentTypes = new Set([
   "tool_progress",
   "auth_status",
   "tool_use_summary",
-  "conversation_reset",
   "keep_alive",
   "command_lifecycle",
 ]);
@@ -121,6 +138,7 @@ export class ClaudeCodeMapping {
   #compaction: { key: string; trigger: CompactionTrigger } | undefined;
   #compactions = 0;
   #localOutputs = 0;
+  #notices = 0;
 
   constructor(sink: MappingSink) {
     this.#sink = sink;
@@ -133,7 +151,7 @@ export class ClaudeCodeMapping {
         const tool = this.#tools.get(id)?.tool;
         return tool?.kind === "command" ? tool.command : undefined;
       },
-      subagent: (id) => this.tasks.keyOf(id),
+      subagent: (id, run) => this.tasks.keyOf(id, run),
     });
     this.#usage = new ClaudeCodeUsage(sink.usageSoFar);
   }
@@ -210,6 +228,7 @@ export class ClaudeCodeMapping {
       if (this.#discarding) return;
     }
     if (type === "rate_limit_event") return this.#sink.limitMessage?.(message);
+    if (type === "conversation_reset") return this.#echoed(message);
     if (type === "assistant" && message.error === "rate_limit") this.#sink.limitMessage?.(message);
     if (type === "stream_event" || type === "assistant" || type === "result") this.#echoed(message);
     if (type === "stream_event") return this.#streamEvent(message);
@@ -237,8 +256,8 @@ export class ClaudeCodeMapping {
     this.#reset();
   }
 
-  #reset(): void {
-    this.tasks.endTurn(this.#interrupted);
+  #reset(interrupted = this.#interrupted): void {
+    this.tasks.endTurn(interrupted);
     this.#messages.clear();
     this.#streamingMessage = null;
     this.#textItems.clear();
@@ -250,11 +269,7 @@ export class ClaudeCodeMapping {
     this.#compaction = undefined;
   }
 
-  /**
-   * Claude Code stamps a turn's UUIDs on its `init`, on the `status` before each model request, on
-   * its result, and on the first assistant message and the first stream event only. The Agent SDK
-   * declares the list on the last three alone.
-   */
+  // The CLI also echoes UUIDs on init and status, where the SDK does not declare them.
   #echoed(message: Fields): void {
     const { user_message_uuids: list, user_message_uuid: single } = message;
     if (Array.isArray(list)) this.#sink.consumed(list as unknown[]);
@@ -534,6 +549,10 @@ export class ClaudeCodeMapping {
       return;
     }
     switch (message.subtype) {
+      case "api_retry":
+        return this.#sink.limitMessage?.(message);
+      case "thinking_tokens":
+        return this.#echoed(message);
       case "permission_denied":
         return this.#permissionDenied(message);
       case "status":
@@ -542,12 +561,31 @@ export class ClaudeCodeMapping {
         return this.#compactBoundary(message);
       case "local_command_output":
         return this.#localOutput(message);
+      case "informational":
+        if (message.level === "info" && message.prevent_continuation !== true) return;
+        return this.#notice(message.content);
+      case "model_refusal_fallback":
+      case "model_refusal_no_fallback":
+        return this.#notice(message.content);
+      case "notification":
+        return this.#notice(message.text);
       case "commands_changed":
         if (!Array.isArray(message.commands)) {
           return this.#sink.drop("a list of commands that does not match its schema");
         }
         return this.#sink.commands(message.commands as unknown[]);
     }
+  }
+
+  #notice(content: unknown): void {
+    if (this.#sink.inTurn?.() === false || typeof content !== "string") return;
+    const text = this.#sink.clean.cut(content, maxNoticeLength);
+    if (!/\S/u.test(text)) return;
+    this.#sink.report({
+      type: "item-added",
+      key: `notice/${this.#notices++}`,
+      content: { kind: "notice", text },
+    });
   }
 
   #status(message: Fields): void {
@@ -664,26 +702,46 @@ export class ClaudeCodeMapping {
     if (end.outcome === "failed" && typeof reason === "string") {
       this.#sink.startupFailed(reason, end.error);
     }
-    this.#reset();
+    this.#reset(end.outcome === "interrupted");
     const { origin } = message;
     const own = isObject(origin) && origin.kind !== "human";
     this.#sink.report({ type: "turn-ended", ...end, ...(own && { own }) });
   }
 
   #turnEnd(message: Fields): ReportedTurnEnd {
-    if (this.#interrupted) return { outcome: "interrupted" };
-    if (message.subtype === "success" && message.is_error !== true)
-      return this.#manualFailure === undefined
-        ? { outcome: "done" }
-        : { outcome: "failed", error: this.#manualFailure };
-    if (typeof message.result === "string" && /\S/u.test(message.result)) {
-      return { outcome: "failed", error: message.result };
+    const reason = message.terminal_reason;
+    if (this.#interrupted || reason === "aborted_streaming" || reason === "aborted_tools")
+      return { outcome: "interrupted" };
+    const failure =
+      typeof reason === "string" && Object.hasOwn(terminalErrors, reason)
+        ? terminalErrors[reason as TerminalReason]
+        : undefined;
+    const limit = reason === "five_hour_line_reached" ? { resetsAt: null } : undefined;
+    if (message.subtype === "success" && message.is_error !== true) {
+      const error = this.#manualFailure ?? failure;
+      return error ? { outcome: "failed", error, ...(limit && { limit }) } : { outcome: "done" };
     }
-    const errors = Array.isArray(message.errors)
-      ? (message.errors as unknown[]).filter((error): error is string => typeof error === "string")
-      : [];
-    return { outcome: "failed", error: errors.length > 0 ? errors.join("\n") : unknownError };
+    const error = resultError(message) ?? failure ?? unknownError;
+    return { outcome: "failed", error, ...(limit && { limit }) };
   }
+}
+
+function resultError(message: Fields): string | undefined {
+  // With an unchecked denial, a success result flagged as an error holds the assistant's reply.
+  if (message.subtype === "success" && Array.isArray(message.permission_denials)) {
+    for (const denial of message.permission_denials as unknown[]) {
+      if (!isObject(denial) || typeof denial.auto_mode_unchecked !== "string") continue;
+      if (denial.auto_mode_unchecked === "nobody_to_ask")
+        return "Claude Code could not ask for approval, so it declined an action.";
+      return "Auto mode could not check an action, so Claude Code declined it.";
+    }
+  }
+  if (typeof message.result === "string" && /\S/u.test(message.result)) return message.result;
+  if (!Array.isArray(message.errors)) return;
+  const errors = (message.errors as unknown[]).filter(
+    (error): error is string => typeof error === "string" && /\S/u.test(error),
+  );
+  return errors.length > 0 ? errors.join("\n") : undefined;
 }
 
 function isObject(value: unknown): value is Fields {

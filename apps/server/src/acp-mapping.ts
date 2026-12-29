@@ -106,6 +106,8 @@ const silentTypes = new Set([
   "current_mode_update",
   "config_option_update",
   "session_info_update",
+  "cursor_update",
+  "token_usage",
   "usage_update",
   "compaction_update",
   "compaction_summary_chunk",
@@ -158,8 +160,10 @@ export class AcpMapping {
       this.#compactions.update(update, this.#turn, this.#manual, maxToolCalls, () =>
         this.#finishText(),
       );
+    else if (update.sessionUpdate === "token_usage") this.#usage?.call(update.model, update.usage);
     else if (update.sessionUpdate === "usage_update") {
       this.#usage?.read(update.cost);
+      this.#usage?.cumulative(update.cumulativeUsage);
       this.#compactions.usage(update, context);
     }
   }
@@ -952,13 +956,16 @@ export function promptAnswerEnd(
 ): ReportedTurnEnd {
   if ("error" in answer) {
     const { code, message } = answer.error;
+    const text = clean.cut(message, 2000);
     return {
       outcome: "failed",
       ...(answer.limit && { limit: answer.limit }),
       error:
         code === -32000 && !conversationHeld.test(message)
           ? acpTexts.signedOutTurn(name)
-          : clean.cut(message, 2000),
+          : /\S/u.test(text)
+            ? text
+            : requestFailure(name, code),
     };
   }
   const reason = answer.stopReason as StopReason;
@@ -979,6 +986,13 @@ export function promptAnswerEnd(
       );
       return { outcome: "failed", error: acpTexts.unknownStopReason(name) };
   }
+}
+
+function requestFailure(name: string, code: number): string {
+  if (code === -32800) return `${name} cancelled the request.`;
+  if (code === -32003) return `${name} reached a usage limit.`;
+  if (code === -32004) return `${name} is busy. Try again later.`;
+  return acpTexts.noAnswer(name);
 }
 
 function printable(value: unknown): string {

@@ -1,13 +1,27 @@
 import { hash } from "node:crypto";
 import { modelIdSchema } from "@whaleshark/protocol";
-import type { AdapterOpenOptions, Usage, UsageEvent, UsageSoFar } from "./adapter.ts";
+import type { AdapterOpenOptions, UsageEvent, UsageSoFar } from "./adapter.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
+import {
+  cumulativeDifference,
+  difference,
+  modelKey,
+  readCumulative,
+  recordCall,
+  splitDelta,
+  total,
+  validCounts,
+  type Counts,
+  type Cumulative,
+  type TokenRow,
+} from "./acp-tokens.ts";
 import { dollarMicros } from "./claude-code-usage.ts";
 import { isObject } from "./acp-updates.ts";
 
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null };
 const maxCost = 1_000_000_000_000n;
 const keyFor = (id: string) => hash("sha256", id, "hex");
+type AcpTotals = UsageSoFar & { cumulativeUsage?: true };
 
 export class AcpUsage {
   readonly #key: string;
@@ -15,7 +29,8 @@ export class AcpUsage {
   readonly #drop: AdapterOpenOptions["drop"];
   readonly #promptUsage: AcpHooks["promptUsage"];
   readonly #reportsCost: boolean;
-  #snapshot?: Omit<Usage<number>, "cost">;
+  #snapshot?: Counts;
+  #byModel?: Map<string, Counts>;
   #highestCost?: number;
   #tokenBaseline: boolean;
   #costBaseline: boolean;
@@ -26,6 +41,8 @@ export class AcpUsage {
     mixed: boolean;
     latest?: number;
     result?: unknown;
+    cumulative?: Cumulative;
+    calls: TokenRow[];
     rows: Map<string | null, number>;
   };
 
@@ -42,23 +59,20 @@ export class AcpUsage {
     this.#drop = open.drop;
     this.#costBaseline = this.#tokenBaseline = open.reference === undefined;
     if (open.reference !== id) return;
-    const saved = open.usageSoFar;
+    const saved: AcpTotals | undefined = open.usageSoFar;
     const row = saved?.models.find((entry) => entry.key === this.#key);
     if (!row || !saved) return;
     const high = Number(saved.cost);
     if (!Number.isFinite(high) || high < 0 || String(high) !== saved.cost) return;
-    if (promptUsage && (!reportsCost || row.reasoning !== null)) {
+    if (promptUsage && (saved.cumulativeUsage || !reportsCost || row.reasoning !== null)) {
       const { input, output, cacheRead, cacheWrite, reasoning } = row;
-      if (
-        ![input, output, cacheRead, cacheWrite, reasoning].every(
-          (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
-        ) ||
-        reasoning === null ||
-        reasoning > output ||
-        !Number.isSafeInteger(input + output + cacheRead + cacheWrite)
-      )
-        return;
+      if ((reasoning === null && !saved.cumulativeUsage) || !validCounts(row)) return;
       this.#snapshot = { input, output, cacheRead, cacheWrite, reasoning };
+      if (saved.cumulativeUsage) {
+        this.#byModel = new Map();
+        for (const entry of saved.models)
+          if (entry !== row && validCounts(entry)) this.#byModel.set(entry.key, entry);
+      }
     }
     this.#highestCost = high;
     this.#costBaseline = row.cost === saved.cost;
@@ -73,10 +87,12 @@ export class AcpUsage {
     return null;
   }
 
-  #totals(costKnown: boolean, tokensKnown = false): UsageSoFar {
+  #totals(costKnown: boolean, tokensKnown = false): AcpTotals {
     const cost = String(this.#highestCost ?? 0);
+    const breakdown = tokensKnown && this.#byModel;
     return {
       cost,
+      ...(breakdown && { cumulativeUsage: true }),
       models: [
         {
           ...zero,
@@ -84,6 +100,7 @@ export class AcpUsage {
           key: this.#key,
           cost: costKnown ? cost : null,
         },
+        ...(breakdown ? [...breakdown].map(([key, row]) => ({ ...row, key, cost: null })) : []),
       ],
     };
   }
@@ -102,6 +119,7 @@ export class AcpUsage {
       model: this.#model(id),
       measured: false,
       mixed: false,
+      calls: [],
       rows: new Map(),
     };
   }
@@ -118,6 +136,30 @@ export class AcpUsage {
 
   prompt(result: unknown) {
     if (this.#turn && this.#promptUsage) this.#turn.result = result;
+  }
+
+  call(model: unknown, usage: unknown) {
+    if (this.#promptUsage && this.#turn && !recordCall(this.#turn.calls, model, usage))
+      this.#drop("unusable ACP token usage");
+  }
+
+  cumulative(value: unknown) {
+    if (!this.#promptUsage || !this.#turn || value === undefined) return;
+    if (value === null) {
+      this.#turn.cumulative = undefined;
+      this.#snapshot = undefined;
+      this.#byModel = undefined;
+      this.#tokenBaseline = false;
+      return;
+    }
+    const next = readCumulative(value);
+    if (!next) return this.#drop("unusable ACP cumulative usage");
+    const prior = this.#turn.cumulative?.counts ?? this.#snapshot;
+    if (prior && total(next.counts) < total(prior)) {
+      this.#snapshot = undefined;
+      this.#byModel = undefined;
+    }
+    this.#turn.cumulative = next;
   }
 
   read(cost: unknown) {
@@ -164,58 +206,71 @@ export class AcpUsage {
     const turn = this.#turn;
     if (!turn) return;
     this.#turn = undefined;
-    const next = this.#promptUsage?.(turn.result, turn.mixed ? null : turn.model);
     this.#highestCost = turn.latest ?? this.#highestCost;
     this.#costBaseline = turn.measured;
-    if (this.#promptUsage) {
-      const prior = this.#snapshot ?? zero;
-      if (next) {
-        const { model, ...snapshot } = next;
-        const input = next.input - prior.input;
-        const output = next.output - prior.output;
-        const cacheRead = next.cacheRead - prior.cacheRead;
-        const cacheWrite = next.cacheWrite - prior.cacheWrite;
-        const reasoning = next.reasoning === null ? null : next.reasoning - (prior.reasoning ?? 0);
-        if (
-          Math.min(input, output, cacheRead, cacheWrite, reasoning ?? 0) >= 0 &&
-          (reasoning ?? 0) <= output
-        ) {
-          const count =
-            this.#tokenBaseline && (!this.#snapshot || input + output + cacheRead + cacheWrite > 0);
-          this.#tokenBaseline = true;
-          this.#snapshot = snapshot;
-          if (!count) return this.#emit(turn.rows);
-          const cost = turn.rows.get(model) ?? null;
-          turn.rows.delete(model);
-          return this.#emit(turn.rows, {
-            type: "usage",
-            model,
-            input,
-            output,
-            cacheRead,
-            cacheWrite,
-            reasoning,
-            cost,
-          });
-        }
-        this.#drop("invalid ACP token delta");
-        if (this.#reportsCost) this.#snapshot = snapshot;
-      }
-      if (!next) this.#snapshot = undefined;
-      this.#tokenBaseline = this.#reportsCost && !!next;
+    const model = turn.mixed ? null : turn.model;
+    const { calls, cumulative, rows } = turn;
+    if (cumulative) {
+      const tokens = this.#cumulativeDelta(cumulative, model, calls);
+      return this.#emit(rows, tokens);
     }
-    this.#emit(turn.rows);
+    const next = this.#promptUsage?.(turn.result, model);
+    if (next) {
+      const { model, ...snapshot } = next;
+      const delta = difference(snapshot, this.#snapshot);
+      const count = this.#tokenBaseline && (!this.#snapshot || (delta && total(delta) > 0));
+      this.#byModel = undefined;
+      this.#tokenBaseline = !!delta || this.#reportsCost;
+      if (this.#tokenBaseline) this.#snapshot = snapshot;
+      if (!delta) this.#drop("invalid ACP token delta");
+      else if (count && !calls.length) calls.push({ model, ...delta });
+    } else if (this.#promptUsage && (!this.#byModel || calls.length)) {
+      this.#tokenBaseline = false;
+      this.#snapshot = undefined;
+      this.#byModel = undefined;
+    }
+    this.#emit(rows, calls);
   }
 
-  #emit(rows: Map<string | null, number>, tokens?: UsageEvent) {
+  #cumulativeDelta(current: Cumulative, model: string | null, calls: TokenRow[]) {
+    const { counts, models } = current;
+    const prior = this.#snapshot;
+    const previous = this.#byModel;
+    const known = this.#tokenBaseline;
+    this.#snapshot = counts;
+    this.#tokenBaseline = true;
+    this.#byModel = new Map(models.map(({ model, ...row }) => [modelKey(model), row]));
+    if (!known) return calls;
+    const delta = cumulativeDifference(counts, prior);
+    if (!delta) {
+      this.#drop("invalid ACP token delta");
+      return calls;
+    }
+    if (!total(delta)) return [];
+    // The session total includes child sessions. Per-call updates cover only the caller.
+    const split = splitDelta(delta, calls) ?? splitDelta(delta, models, previous);
+    if (split) return split;
+    const id = models.length || calls.length || model?.toLowerCase() === "auto" ? null : model;
+    return [{ model: id, ...delta }];
+  }
+
+  #emit(rows: Map<string | null, number>, tokens: TokenRow[]) {
     const totals = this.#totals(
       this.#reportsCost ? this.#costBaseline : this.#tokenBaseline,
       this.#tokenBaseline,
     );
+    if (this.#costBaseline && tokens.length === 1 && tokens[0]?.model && rows.size === 1) {
+      const [cost] = rows.values();
+      this.#report({ type: "usage", ...tokens[0], cost: cost!, totals });
+      return;
+    }
     const events: UsageEvent[] = [];
     for (const [model, amount] of rows)
-      events.push({ type: "usage", model, ...zero, cost: amount });
-    const last = tokens ?? events.pop();
+      if (!tokens.some((row) => row.model === model))
+        events.push({ type: "usage", model, ...zero, cost: amount });
+    for (const row of tokens)
+      events.push({ type: "usage", ...row, cost: rows.get(row.model) ?? null });
+    const last = events.pop();
     for (const event of events) this.#report({ ...event, more: true });
     if (last) this.#report({ ...last, totals });
     else this.#baseline(totals);
