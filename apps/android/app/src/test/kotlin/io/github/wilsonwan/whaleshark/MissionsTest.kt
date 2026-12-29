@@ -1197,6 +1197,43 @@ class MissionsTest : ShellFixture() {
     }
 
     @Test
+    fun theOnlyFolderOfANewProjectCanBeTakenOut() = runTest {
+        val fake = open()
+        go("place-MISSIONS", "project-new")
+        tag("project-title").performTextInput("Kite school")
+        tag("project-goal").performTextInput("People can book a lesson.")
+        tag("project-folder-p").assertExists()
+        go("project-folder-out-p")
+        tag("project-folder-p").assertDoesNotExist()
+        go("project-send")
+        tag("project-form-problem").assertExists()
+        assertTrue(fake.params("missions.create").isEmpty())
+        go("project-context", "project-add-folder", "project-folder-agree", "project-in-p")
+        tag("project-folder-p").assertExists()
+        go("project-send")
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive("p"))),
+            fake.params("missions.create").single()["folders"],
+        )
+    }
+
+    @Test
+    fun theLastFolderCanBeTakenOutWhileAProjectIsChanged() = runTest {
+        open()
+        val machine = shell.machines.value!!.single()
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme { ChangeMission(machine.source(), id("shop")) {} }
+            }
+        }
+        settle()
+        go("project-folder-out-p")
+        tag("project-folder-p").assertDoesNotExist()
+        go("project-context", "project-add-folder", "project-folder-agree", "project-in-p")
+        tag("project-folder-p").assertExists()
+    }
+
+    @Test
     fun aNewProjectKeepsItsFieldsWhenTheComputerReturns() = runTest {
         val fake = open()
         val machine = shell.machines.value!!.single()
