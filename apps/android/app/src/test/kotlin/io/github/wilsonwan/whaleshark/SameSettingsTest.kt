@@ -801,6 +801,52 @@ class SameSettingsTest : ShellFixture() {
     }
 
     @Test
+    fun howCommitsAndPullRequestsAreWrittenIsNamedWhenItDiffers() = runTest {
+        val onForge =
+            listOf(
+                "gitTextStyle" to JsonPrimitive("conventional"),
+                "gitTextRules" to JsonPrimitive("Name the ticket"),
+                "pullRequestTemplate" to JsonPrimitive(true),
+                "dropAgentCredit" to JsonPrimitive(true),
+            )
+        val onKiln =
+            listOf(
+                "gitTextStyle" to JsonPrimitive("custom"),
+                "gitTextRules" to JsonPrimitive("Be brief"),
+                "pullRequestTemplate" to JsonPrimitive(false),
+                "dropAgentCredit" to JsonPrimitive(false),
+            )
+        val forge = computer(*onForge.toTypedArray())
+        val kiln = computer(*onKiln.toTypedArray())
+        for ((name, value) in onForge) forge.savedSettings.keep(
+            "server.$name",
+            value,
+            2000,
+            by = ON_FORGE,
+        )
+        for ((name, value) in onKiln) kiln.savedSettings.keep(
+            "server.$name",
+            value,
+            1000,
+            by = ON_KILN,
+        )
+        open("forge" to forge, "kiln" to kiln)
+        for (words in
+            listOf(
+                "style of commits and pull requests",
+                "rules for commits and pull requests",
+                "using a pull request template",
+                "leaving out agent credit",
+            )) compose.onNodeWithText(words, substring = true).assertExists()
+        tap("settings-met-undo")
+        flush()
+        assertEquals(
+            listOf(JsonObject(onKiln.toMap() + ("scope" to JsonPrimitive("here")))),
+            kiln.updates(),
+        )
+    }
+
+    @Test
     fun theModelsOfOneComputerCanBeItsOwn() = runTest {
         val preferences = buildJsonObject {
             putJsonObject("fake") { putJsonArray("hidden") { add("b") } }
