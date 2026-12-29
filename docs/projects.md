@@ -354,6 +354,9 @@ stays folded in that project, on this phone. **Resolved** and **Archived** are f
 the app starts. **Go back** from a session leads to where you opened it: the overview, the chat or
 the search.
 
+To find a thread by its name, press the magnifying glass above the list and type a part of the name. It
+also finds threads that are resolved or archived.
+
 On your phone, the goal and the progress stand at the top of **Rules**. Once the goal is reached,
 **Threads** begins with how that was checked and what could come next.
 
