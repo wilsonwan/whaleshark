@@ -5,7 +5,7 @@ import { ok, failed, type ConnectionStatus } from "../sessions";
 import { record } from "./test-data";
 import { tooMuchPaste } from "./input";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { createMockSource } from "../sessions/mock";
 import { openSession } from "../test/git";
 import { deferred } from "../test/agents";
@@ -229,6 +229,95 @@ test("closing a terminal asks first, unless that is turned off", async () => {
   await user.click(button("Close Terminal 1"));
   expect(screen.queryByRole("dialog", { name: "Close Terminal 1?" })).toBeNull();
   await waitFor(() => expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull());
+});
+describe("closing a terminal by its key", () => {
+  const closeByKey = () => fireEvent.keyDown(document.activeElement!, { key: "j", altKey: true });
+  const answer = async (name: string) => {
+    const dialog = await screen.findByRole("dialog", { name: /^Close Terminal/ });
+    await waitFor(() => expect(document.activeElement).toBe(button("Cancel")));
+    fireEvent.click(within(dialog).getByText(name));
+  };
+  const message = () => screen.getByRole("textbox", { name: "Message" });
+  async function pass(frames: number) {
+    for (let i = 0; i < frames; i++) await act(async () => void vi.advanceTimersToNextFrame());
+  }
+  /** Session `s1` with this many terminals and the focus in the last, and an answer to a close that takes `ms`. */
+  async function opened(count: number, ms = 0) {
+    writeSavedSetting("keyboard.shortcuts", { "terminal.close": "Alt+J" });
+    const source = createMockSource({ projects: [project("p1")], sessions: [session("s1")] });
+    const terminals = createMockTerminalSource(source);
+    const app = renderApp({
+      source,
+      terminals: (...place) => {
+        const port = terminals(...place);
+        const close: TerminalPort["close"] = async (id) => {
+          if (ms) await new Promise((done) => setTimeout(done, ms));
+          return port.close(id);
+        };
+        return { ...port, close };
+      },
+    });
+    await openSession("s1");
+    await app.user.click(toggle());
+    await ready();
+    for (let i = 2; i <= count; i++) {
+      await app.user.click(button("New terminal"));
+      await ready("Terminal " + i);
+    }
+    await waitFor(() => expect(document.activeElement).toBe(input()));
+    return { ...app, terminals };
+  }
+
+  test.each([
+    { asks: true, ms: 0 },
+    { asks: true, ms: 3000 },
+    { asks: false, ms: 0 },
+    { asks: false, ms: 3000 },
+  ])(
+    "the next terminal gets the focus, and after the last one the message box: $asks, $ms ms",
+    async ({ asks, ms }) => {
+      await opened(2, ms);
+      writeSavedSetting("ask.closeTerminal", asks);
+      closeByKey();
+      if (asks) await answer("Close");
+      await pass(300);
+      expect(input().getAttribute("aria-label")).toBe("Terminal 1");
+      expect(document.activeElement).toBe(input());
+      closeByKey();
+      if (asks) await answer("Close");
+      await pass(300);
+      expect(screen.queryByRole("tablist", { name: "Terminals" })).toBeNull();
+      expect(document.activeElement).toBe(message());
+    },
+  );
+
+  test("Cancel leaves the focus in the terminal", async () => {
+    await opened(1);
+    closeByKey();
+    await answer("Cancel");
+    await pass(100);
+    expect(document.activeElement).toBe(input());
+  });
+
+  test("from the message box the focus stays there", async () => {
+    const { user } = await opened(2);
+    await user.click(message());
+    closeByKey();
+    await answer("Close");
+    await pass(100);
+    expect(input().getAttribute("aria-label")).toBe("Terminal 1");
+    expect(document.activeElement).toBe(message());
+  });
+
+  test("a next terminal that cannot be typed in leaves the focus in the message box", async () => {
+    const { terminals } = await opened(2);
+    act(() => terminals.change("sample-1", { state: "lost" }));
+    closeByKey();
+    await answer("Close");
+    await pass(100);
+    expect(screen.getByText(/^This terminal was lost/)).toBeTruthy();
+    expect(document.activeElement).toBe(message());
+  });
 });
 test("the terminal passes the shortcuts of the app on", async () => {
   const { user } = await start();
