@@ -1131,11 +1131,11 @@ test("bringing a project back turns on the automations of the sessions that come
   const schedules = h.sessions.schedules!;
   const create = async (session: string) => {
     const time = {
-      kind: "daily",
+      kind: "daily" as const,
       days: [...weekdays],
       times: ["09:00"],
       zone: "Europe/London",
-    } as const;
+    };
     const { schedule } = await schedules.create(
       {
         name: "Check",
