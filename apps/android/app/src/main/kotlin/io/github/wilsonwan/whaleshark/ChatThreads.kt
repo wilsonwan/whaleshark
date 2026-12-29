@@ -31,6 +31,8 @@ internal data class ThreadFace(
     val stopped: Boolean = false,
     /** The session to open, or null when the computer lists none. */
     val session: String? = null,
+    /** Whether something can be done to it, so that holding its line opens a menu. */
+    val hasMenu: Boolean = false,
 )
 
 /**
@@ -41,6 +43,7 @@ internal data class ThreadFace(
 internal class ChatThreads(
     private val machine: MachineSessions,
     val mission: String,
+    val menu: ThreadMenuPlace,
     val open: (String) -> Unit,
     openRules: () -> Unit,
 ) {
@@ -65,7 +68,9 @@ internal class ChatThreads(
         get() = machine.missions.desk(mission).detail
 
     fun face(thread: ThreadMention): State<ThreadFace> =
-        faces.getOrPut(thread) { mutableStateOf(directory.face(mission, thread, detail)) }
+        faces.getOrPut(thread) {
+            mutableStateOf(directory.face(mission, thread, detail, machine::hasThreadMenu))
+        }
 
     /** Whether no thread of the project began before [since]. False while that is not known. */
     fun areFirst(since: Long): State<Boolean> =
@@ -89,19 +94,31 @@ internal class ChatThreads(
         still = machine.connection == null
         rules.observe()
         val threads = lazy { detail?.let { missionThreads(it, directory).threads }.orEmpty() }
-        for ((thread, face) in faces) face.value = directory.face(mission, thread, threads)
+        for ((thread, face) in faces) face.value =
+            directory.face(mission, thread, threads, machine::hasThreadMenu)
         for ((since, first) in firsts) first.value = directory.beganAfter(mission, since)
         lookFor(directory, shown)
     }
 }
 
-private fun DirectorySnapshot.face(mission: String, thread: ThreadMention, detail: MissionDetail?) =
-    face(mission, thread, lazy { detail?.let { missionThreads(it, this).threads }.orEmpty() })
+private fun DirectorySnapshot.face(
+    mission: String,
+    thread: ThreadMention,
+    detail: MissionDetail?,
+    hasMenu: (ThreadNow) -> Boolean,
+) =
+    face(
+        mission,
+        thread,
+        lazy { detail?.let { missionThreads(it, this).threads }.orEmpty() },
+        hasMenu,
+    )
 
 private fun DirectorySnapshot.face(
     mission: String,
     thread: ThreadMention,
     threads: Lazy<List<MissionThread>>,
+    hasMenu: (ThreadNow) -> Boolean,
 ): ThreadFace {
     fun listed(id: String?) = id?.takeIf { session(it) != null }
     val now = threadOf(mission, thread.id)
@@ -114,6 +131,7 @@ private fun DirectorySnapshot.face(
         state,
         state == ThreadState.IDLE && works?.state == SessionState.STOPPED,
         own ?: listed(thread.session),
+        (listedThread(mission, thread.id) ?: read?.now(mission))?.let(hasMenu) == true,
     )
 }
 
@@ -140,20 +158,24 @@ internal fun rememberChatThreads(
     if (mission == null) return null
     val open by rememberUpdatedState(openSession)
     val openPage by rememberUpdatedState(LocalCardDesk.current?.openPage)
+    val menu = rememberThreadMenu()
     val threads =
-        remember(machine, mission) {
-            ChatThreads(machine, mission, { id -> open?.invoke(id) }) {
+        remember(machine, mission, menu) {
+            ChatThreads(machine, mission, menu, { id -> open?.invoke(id) }) {
                 openPage?.let {
                     machine.missions.desk(mission).wantedTab = MissionTab.RULES
                     it(OVERVIEW)
                 }
             }
         }
+    ThreadMenu(machine, mission, menu, marksRead = false, threads.open)
     LaunchedEffect(threads) {
         combine(
                 machine.link.directory.snapshot,
                 machine.link.state,
-                snapshotFlow { machine.missions.desk(mission).detail },
+                snapshotFlow {
+                    machine.missions.desk(mission).detail to machine.missions.threads.features
+                },
             ) { _, _, _ ->
             }
             .collect { threads.observe() }

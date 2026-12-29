@@ -343,7 +343,7 @@ your phone, press **Overview** above the chat. That button also shows how many t
 On your phone, the permissions and questions also stand in the list of **Threads** itself. A thread is one
 part with the session that works on it. The threads stand in groups, by what each one needs:
 
-- **Pinned**: the threads whose session you pinned, until they are done.
+- **Pinned**: the threads that you pinned, until they are resolved or archived.
 - **Waiting on you**: a session asks for something or stopped with an error, or the coordinator has a
   question. Answer right below the row, or in the chat: both are the same. A thread that stopped with
   an error stays here until somebody writes to it, resolves it or archives it.
@@ -361,7 +361,8 @@ part with the session that works on it. The threads stand in groups, by what eac
 Press a thread to open its session, and the name of a group to fold or open it. A group that you fold
 stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
 the app starts. **Go back** from a session leads to where you opened it: the overview, the chat or
-the search.
+the search. To pin, rename or resolve a thread, swipe its row to the left or hold it. See
+[the menu of a thread](#the-menu-of-a-thread).
 
 To find a thread by its name, press the magnifying glass above the list and type a part of the name. It
 also finds threads that are resolved or archived.
@@ -510,9 +511,13 @@ Runs of [automations](#follow-it) that wait for room come after them.
 
 A blue dot means that there is something you have not read.
 
-Press a thread to open it in the pane, beside the chat. You can read and write in both. The arrow
-**Back to the threads**, or another press on **Threads**, leads to the list. Ctrl+Alt+J moves the
-cursor between the message boxes of the chat and the thread, and shows what is hidden.
+On your phone, the threads stand in the **Overview** of the project, and a press opens the page of a
+thread. If its agent keeps a list of what it wants to do, the line under the name says how far it is,
+such as "2 of 5 steps". Press that to see the steps: what is done, what it does now and what is left.
+
+On a computer, press a thread to open it in the pane, beside the chat. You can read and write in both.
+The arrow **Back to the threads**, or another press on **Threads**, leads to the list. Ctrl+Alt+J
+moves the cursor between the message boxes of the chat and the thread, and shows what is hidden.
 
 Press **Open as a page** to see the session of the thread with its files, changes, terminal and
 browser. In a narrow pane this is in the **Thread menu**. **Go back** leads to the project with the
@@ -529,7 +534,22 @@ counts for all projects. Which groups are folded is kept for each project.
 
 #### The menu of a thread
 
-On a computer, each row has a menu: point at the row and press the three dots, right-click it, or
+**On your phone**, swipe the row of a thread to the left. That shows **Pin**, **Rename** and
+**Resolve**, or **Rename** and **Open again** for a resolved thread. Nothing happens until you press
+one of them. Hold the row, or a line about the thread in the chat, for the whole menu:
+
+- **Resolve** or **Open again**, **Rename**, and **Pin** or **Unpin**. When a thread cannot be
+  resolved, the menu says why.
+- **Mark as unread** or **Mark as read**, in the overview only.
+- **Suggest a new name** gives the thread a written name, when a name can be written. A line at the
+  bottom offers **Undo**.
+- **Earlier sessions** lists the sessions that worked on the thread before.
+
+The menu on the page of a thread has **Resolve** or **Open again**, and **Pin** or **Unpin**, too.
+Whatever you change shows on all your devices. A computer with an older version of the server offers
+only what it can do.
+
+**On a computer**, each row has a menu: point at the row and press the three dots, right-click it, or
 press Shift+F10. While it is open, a letter presses an entry:
 
 - **Open as a page** (O).
@@ -546,20 +566,22 @@ The **Thread menu** of the open thread has these entries too, except **Mark as u
 
 #### Resolving threads
 
-**Resolve** asks nothing. A notice with **Undo** stays for 8 seconds, and Ctrl+Z in the list does
-the same. A thread cannot be resolved while it works or asks for a permission. If it waits for an
-answer, its question is closed, and **Undo** does not bring that back. A pinned thread leaves
-**Pinned** when it is resolved, and is there again when it is opened again.
+**Resolve** asks nothing. A notice with **Undo** stays for 8 seconds, on your phone at the bottom of
+the screen, and Ctrl+Z in the list on a computer does the same. A thread cannot be resolved while it
+works or asks for a permission. If it waits for an answer, its question is closed, and **Undo** does
+not bring that back. A pinned thread leaves **Pinned** when it is resolved, and is there again when it
+is opened again.
 
 What you were to look at in the thread, and what the coordinator asked you about it, goes with it. It
 is there again when the thread is opened again. When the coordinator resolves a thread, its questions
 to you stay.
 
-To resolve several threads, point at a row and tick the box in the place of its sign. Then press
-**Resolve** in the bar at the lower edge. A thread that cannot be resolved stays ticked, and the app
-says why. Escape takes the ticks away.
+To resolve several threads on a computer, point at a row and tick the box in the place of its sign.
+Then press **Resolve** in the bar at the lower edge. A thread that cannot be resolved stays ticked,
+and the app says why. Escape takes the ticks away.
 
-Above the message box of a resolved thread stands **Open again**. A message to it does the same.
+Above the message box of a resolved thread stands a bar with **Open again**, also on your phone. A
+message to the thread does the same. Opening a thread again writes nothing and starts nothing.
 
 #### Keys for threads
 
@@ -590,6 +612,10 @@ its line is darker than the others.
 The coordinator can also name a thread in its text as a link. It has a speech bubble before it, or the
 sign of the thread while that waits, failed or is resolved. An entry of a list that begins with such a
 link has a line through it while its thread is resolved, so an older summary still shows what is open.
+This is the same on your phone. When you copy such an entry, you get its words without the line.
+
+On your phone, a press on a line opens the thread, and holding the line opens
+[the menu of the thread](#the-menu-of-a-thread). The line of a resolved thread has a tick.
 
 #### Threads that the coordinator suggests
 

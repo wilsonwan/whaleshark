@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -128,6 +129,8 @@ sealed interface EntityData {
         val limitAction: LimitAction? = null,
         val wentBack: WentBack? = null,
         val move: SessionMove? = null,
+        /** The steps that its agent wants to do, in their order. */
+        val plan: List<PlanStep> = emptyList(),
         /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
         val wokeAt: Long? = null,
     ) : EntityData {
@@ -357,6 +360,16 @@ enum class SessionLineKind(val wire: String) {
  * that each only read, or only edit, files: how many files they are about together.
  */
 data class SessionLine(val kind: SessionLineKind, val text: String, val files: Long? = null)
+
+enum class StepState(internal val wire: String) {
+    TODO("todo"),
+    DOING("doing"),
+    DONE("done"),
+}
+
+private const val MAX_PLAN_STEPS = 30
+
+data class PlanStep(val text: String, val state: StepState)
 
 /** What the server does with a session when its usage limit ends. */
 enum class LimitAction {
@@ -655,8 +668,30 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.nullable("wentBack") { _, _ ->
                 WentBack(data.fields("wentBack").boolean("files"))
             },
+        plan = readPlan(data.json["plan"]),
     )
 }
+
+/** Leaves out each step without words, and every step after the last that a list can have. */
+private fun readPlan(value: JsonElement?): List<PlanStep> =
+    (value as? JsonArray)
+        .orEmpty()
+        .mapNotNull { step ->
+            fun word(name: String) =
+                ((step as? JsonObject)?.get(name) as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.content
+            val state = word("state")
+            word("text")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { text ->
+                    PlanStep(
+                        text,
+                        StepState.entries.find { it.wire == state } ?: StepState.TODO,
+                    )
+                }
+        }
+        .take(MAX_PLAN_STEPS)
 
 /** Null for a line this version does not know. */
 private fun readSessionLine(value: JsonElement?): SessionLine? {

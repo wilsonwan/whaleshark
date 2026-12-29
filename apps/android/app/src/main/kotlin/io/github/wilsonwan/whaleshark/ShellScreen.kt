@@ -2209,10 +2209,7 @@ internal fun ShellScreen(shell: Shell) {
                                             },
                                     )
                                 FloatingLines(floating, if (barShown) barHeight * share else 0.dp) {
-                                    for (choice in all) choice.sessions?.let {
-                                        UndoLine(it)
-                                        LibraryUndoLine(it)
-                                    }
+                                    UndoLines(all.mapNotNull { it.sessions })
                                 }
                             }
                         }

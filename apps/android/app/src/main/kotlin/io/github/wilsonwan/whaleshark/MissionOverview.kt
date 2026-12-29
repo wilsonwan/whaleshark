@@ -105,6 +105,9 @@ internal class MissionView(
     val threads: ThreadsPlace,
     val doors: MissionDoors,
     val now: Long,
+    val rows: ThreadRowActs,
+    /** The sessions of each thread that are not archived. */
+    val members: Map<String, List<EntityData.Session>>,
     val files: LibraryHost? = null,
 ) {
     val id
@@ -170,8 +173,23 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             Unread(source, desk)
             return@Page
         }
+        val menu = rememberThreadMenu()
+        val rows = rememberThreadRowActs(sessions, id, threads.list, menu, doors.session)
+        val members = remember(source.directory, id) { source.directory.threadMembers(id) }
         val view =
-            MissionView(source, sessions, desk, detail, row, threads, doors, now, files?.host)
+            MissionView(
+                source,
+                sessions,
+                desk,
+                detail,
+                row,
+                threads,
+                doors,
+                now,
+                rows,
+                members,
+                files?.host,
+            )
         val archived = row.archivedAt != null
         val ownList = if (inFiles) files?.trail?.list else threads.list
         val list =
@@ -188,8 +206,16 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         val shown = remember(found, open) { found.shown(open) }
         if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
         val scheduled = if (tab == MissionTab.SCHEDULED) rememberScheduled(view, list) else null
+        val acts = sessions.missions.threads
+        acts.failure?.let { Problem(it, acts::dismissFailure) }
+        LearnsTitleApi(sessions, source.connected) { acts.apiReady = it }
+        ThreadMenu(sessions, id, menu, marksRead = true, doors.session)
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth().testTag("overview-list"),
+            Modifier.weight(1f)
+                .fillMaxWidth()
+                .endsAboveUndo()
+                .closesSwipes(rows.swipes)
+                .testTag("overview-list"),
             list,
             contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
             verticalArrangement = scheduled?.arrangement ?: Arrangement.Top,

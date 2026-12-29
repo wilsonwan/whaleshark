@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,8 +114,18 @@ internal fun ThreadLineRow(
         modifier
             .clip(MaterialTheme.shapes.small)
             .then(
-                if (session == null) Modifier
-                else Modifier.clickable(role = Role.Button) { threads.open(session) }
+                if (session == null && !face.hasMenu) Modifier
+                else
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onLongClickLabel = OPEN_THREAD_MENU.takeIf { face.hasMenu },
+                        onLongClick = { if (face.hasMenu) threads.menu.open(line.thread.id) },
+                        hapticFeedbackEnabled = face.hasMenu,
+                        onClick = {
+                            if (session != null) threads.open(session)
+                            else threads.menu.open(line.thread.id)
+                        },
+                    )
             )
             .testTag(tag)
             .clearAndSetSemantics { contentDescription = label }

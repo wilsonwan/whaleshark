@@ -23,6 +23,10 @@ const val MISSION_USAGE = "mission-usage"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
 const val MISSION_RULE_CHANGES = "mission-rule-changes"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
+
+/** With it, the name that a person gives the session of a thread is the name of the thread too. */
+const val MISSION_THREAD_NAMES = "mission-thread-names"
+
 const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"

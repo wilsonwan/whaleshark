@@ -271,6 +271,40 @@ class DirectoryTest {
     }
 
     @Test
+    fun readsTheStepsOfASessionAndLeavesOutWhatIsWrong() {
+        fun plan(json: String) = readSession(""","plan":$json""").plan
+        fun step(text: String, state: String) = """{"text":"$text","state":"$state"}"""
+        assertEquals(
+            listOf(
+                PlanStep("Read it", StepState.DONE),
+                PlanStep("Change it", StepState.DOING),
+                PlanStep("Test it", StepState.TODO),
+                PlanStep("Ship it", StepState.TODO),
+            ),
+            plan(
+                listOf(
+                        step("Read it", "done"),
+                        step("Change it", "doing"),
+                        step("Test it", "todo"),
+                        step("Ship it", "later"),
+                    )
+                    .toString()
+            ),
+        )
+        assertEquals(emptyList<PlanStep>(), readSession().plan)
+        for (wrong in listOf("null", "3", "\"todo\"", "{}")) assertEquals(
+            emptyList<PlanStep>(),
+            plan(wrong),
+        )
+        assertEquals(
+            listOf(PlanStep("Read it", StepState.TODO)),
+            plan("""[4,{"state":"done"},{"text":" "},{"text":7},{"text":"Read it","state":1}]"""),
+        )
+        val many = List(31) { step("Step $it", "todo") }.toString()
+        assertEquals(List(30) { "Step $it" }, plan(many).map { it.text })
+    }
+
+    @Test
     fun aSessionRequestMayBeNullButNoOtherOptionalField() {
         assertEquals(null, readSession(""","request":null""").request)
         assertLeftOut(session(""","mode":null"""))

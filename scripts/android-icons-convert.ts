@@ -112,6 +112,7 @@ export const lucideIcons = {
   plus: "plus",
   quote: "quote",
   refreshCw: "refresh-cw",
+  rotateCcw: "rotate-ccw",
   rotateCwSquare: "rotate-cw-square",
   router: "router",
   scanLine: "scan-line",
