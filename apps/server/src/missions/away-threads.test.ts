@@ -330,6 +330,35 @@ test("a long update that cannot reach this turn leaves the question open and not
   expect(agent.answers[0]?.answer).toMatchObject({ answers: [{ written: "Blue" }] });
 });
 
+test.each([false, true])(
+  "a follow-up restores the rules after a queued change runs on Desk, with an intervening answer: %s",
+  async (answers) => {
+    const rules = "Ask before changing prices";
+    const h = await world({ rules });
+    const { part, session } = await h.start();
+    const follow = (text: string) =>
+      h.lamp.result("mission_follow_up", { thread: part, text }, h.chief);
+    const changed = "Apply the new prices";
+    await h.lamp.ask("missions.update", { id: h.id, rules: changed });
+    expect(await follow("Review the prices")).toMatchObject({ delivery: "queued" });
+    if (answers) {
+      await h.lamp.ask("missions.update", { id: h.id, rules });
+      asksOnDesk(h.desk, session, question);
+      await settle();
+      expect(await follow("Blue")).toMatchObject({ delivery: "answered" });
+    }
+    await h.desk.end(session);
+    expect(h.desk.chat(session).at(-1)?.text).toContain(changed);
+    await h.desk.end(session);
+    if (!answers) await h.lamp.ask("missions.update", { id: h.id, rules });
+    expect(await follow("Check the receipts")).toMatchObject({ delivery: "started" });
+    expect(h.desk.chat(session).at(-1)?.text).toContain(rules);
+    await h.desk.end(session);
+    await follow("Check the totals");
+    expect(h.desk.chat(session).at(-1)?.text).toBe("Check the totals");
+  },
+);
+
 test("an answer includes changed rules even when a later turn is queued with them", async () => {
   const h = await world();
   Object.assign(h.desk.agent.adapter.capabilities, { steer: false });
@@ -704,6 +733,26 @@ test.each([
   h.comesBack();
   await settle();
   expect(await h.news()).toEqual([]);
+});
+
+test("a Desk without start identities cannot release a thread's place after a lost reply", async () => {
+  let h = await world({ maxSessions: 1 });
+  h.link.claim = ({ startId: _, ...claim }) => claim;
+  h.link.isAnswerLost = true;
+  expect(await h.refused({ title: "Tests" })).toEqual(refusal("Nobody knows yet"));
+  const [part] = Object.keys(await h.threads()) as [string];
+  expect(h.visitors.all(lampId)).toMatchObject([{ state: "working" }]);
+  h.link.isAnswerLost = false;
+  h.breaks();
+  h.comesBack();
+  await settle();
+  expect(h.link.asked.map(({ tool }) => tool)).toEqual(["start", "start_status"]);
+  expect(await h.thread(part)).toMatchObject({ state: "working", on: { session: null } });
+  expect(await h.news()).toEqual([]);
+  h = await restarted(h);
+  expect(await h.refused({ title: "Docs" })).toEqual(refusal("limit_reached"));
+  expect(await h.refused({ part })).toEqual(refusal("mission_follow_up"));
+  expect(h.link.asked).toEqual([]);
 });
 
 test("it counts against the limit, and a refusal leaves nothing behind", async () => {
@@ -1170,6 +1219,30 @@ test("the end of the link leaves the thread idle and is told once", async () => 
   );
 });
 
+test("unlinking warns about work resolved while Desk was away", async () => {
+  const h = await world();
+  const finished = await h.start("Prices");
+  await h.desk.end(finished.session);
+  await h.news();
+  const { part } = await h.start();
+  h.breaks();
+  await h.lamp.wake(awayMs);
+  await h.lamp.result(
+    "mission_resolve",
+    { threads: [finished.part, part], resolved: true },
+    h.chief,
+  );
+  h.link.isLinked = false;
+  h.away.unlinked(deskId);
+  expect(await h.thread(part)).toMatchObject({ state: "resolved", on: { name: "Desk" } });
+  const told = await h.news();
+  expect(told).toEqual([expect.stringContaining("ended the link to Desk")]);
+  expect(told[0]).toContain("may still be worked on there");
+  expect(told[0]).toContain(`[Tests](thread:${part})`);
+  expect(told[0]).not.toContain("Prices");
+  expect(await h.news()).toEqual([]);
+});
+
 test("one unlink notice covers both threads and keeps the report that just arrived", async () => {
   const h = await world();
   const first = await h.start("Tests");
@@ -1252,6 +1325,30 @@ test("a new one makes room in a full plan, and one that left the plan comes back
   expect((await plan()).get(first.part)).toBe("working");
   expect(h.desk.data(first.session)?.state).toBe("working");
 });
+
+test.each(["reconnects", "is unlinked"])(
+  "weekly cleanup after a restart waits until Desk %s",
+  async (event) => {
+    const before = await world({ endless: true });
+    const { part, session } = await before.start();
+    await before.desk.end(session, "Done");
+    await before.news();
+    before.breaks();
+    const lamp = { db: before.lamp.db, now: before.lamp.clock.now() + quietWeekMs };
+    const h = await world({}, { lamp, desk: { db: before.desk.db } }, before);
+    h.breaks();
+    expect((await h.thread(part)).state).toBe("idle");
+    await h.lamp.wake(awayMs);
+    expect(await h.thread(part)).toMatchObject({ state: "idle", on: { unreachable: true } });
+    if (event === "reconnects") h.comesBack();
+    else {
+      h.link.isLinked = false;
+      h.away.unlinked(deskId);
+    }
+    await h.lamp.wake(quietLookMs);
+    expect(await h.thread(part)).toMatchObject({ state: "resolved", resolvedBy: "quiet" });
+  },
+);
 
 test("a quiet week resolves it, but not while its computer is away or it has a draft there", async () => {
   const h = await world({ endless: true });

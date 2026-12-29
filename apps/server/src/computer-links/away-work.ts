@@ -112,8 +112,8 @@ export interface AwayThreadsHook {
   has(id: string): boolean;
   /** A start that a thread waits for made this session. */
   began(startId: string, row: AwaySessionRow): void;
-  /** No such start was made, or nobody can tell any more. */
-  neverBegan(startId: string, isKnown: boolean): void;
+  awaitsStart(startId: string): boolean;
+  neverBegan(startId: string): void;
   /** `row` has what was known before. False for a session that is no thread. */
   changed(row: AwaySessionRow, news: News): boolean;
   /** Its computer said how the session stands, also when that is as before. */
@@ -315,6 +315,12 @@ export class AwayWork implements ToolComputers {
     return !!this.#breaks.get(computer)?.isSaid;
   }
 
+  awaitsConnection(computer: string): boolean {
+    return (
+      !this.#open.has(computer) && this.#options.linked().some((one) => one.computer === computer)
+    );
+  }
+
   async list(caller: string, signal: AbortSignal): Promise<ToolOutcome> {
     return this.#answer(caller, async () => {
       const { linked, projects, conversation } = this.#options;
@@ -410,10 +416,12 @@ export class AwayWork implements ToolComputers {
         new AbortController().signal,
         startId,
       );
-      if ("error" in answer && answer.error.startsWith("unsupported:")) {
+      if (
+        "error" in answer &&
+        answer.error.startsWith("unsupported:") &&
+        !threads?.awaitsStart(startId)
+      )
         store.forgetStart(startId);
-        threads?.neverBegan(startId, false);
-      }
       if (!("text" in answer) || !store.findStart(startId, computer, session)) continue;
       const unsent =
         answer.text === "true" && store.withStart(startId, computer)?.news.state === "idle";
@@ -422,7 +430,7 @@ export class AwayWork implements ToolComputers {
       for (const row of store.working(computer))
         if (row.news.startId === startId && row.starter === session)
           this.#end(row, "is no longer among the sessions there: it was archived or removed");
-      threads?.neverBegan(startId, true);
+      threads?.neverBegan(startId);
     }
   }
 

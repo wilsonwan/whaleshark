@@ -39,7 +39,7 @@ export interface AwayThread {
   id: string | null;
   /** Its start, until it is known what came of that. */
   startId: string | null;
-  /** What it was told last of the goal and the rules, as `knownOf` gives it. */
+  /** The digest of the goal and rules last received, or "queued" while delivery is uncertain. */
   told: string;
   /** When its open request arrived here. */
   askedAt: number | null;
@@ -56,6 +56,7 @@ export interface Elsewhere {
   id: string | null;
   session: ThreadSession;
   on: NonNullable<MissionThread["on"]>;
+  awaitsConnection: boolean;
   hasOpenPullRequest: boolean;
   hasDraft: boolean;
 }
@@ -162,7 +163,7 @@ export class AwayThreads implements AwayThreadsHook {
       if (this.#sessions.isPending(startId!)) continue;
       const row = this.#sessions.withStart(startId!, computer);
       if (row && row.news.state !== "idle") this.began(startId!, row);
-      else this.neverBegan(startId!, true);
+      else this.neverBegan(startId!);
     }
   }
 
@@ -295,6 +296,7 @@ export class AwayThreads implements AwayThreadsHook {
         ...placeOf(thread),
         ...(this.#work?.isAway(computer) && { unreachable: true }),
       },
+      awaitsConnection: this.#work?.awaitsConnection(computer) ?? true,
       hasOpenPullRequest: news?.pull?.state === "open",
       hasDraft: news?.pull?.state === "draft",
     };
@@ -427,13 +429,17 @@ export class AwayThreads implements AwayThreadsHook {
     this.#host.changed(mission, [key], true);
   }
 
-  neverBegan(startId: string, isKnown: boolean): void {
+  awaitsStart(startId: string): boolean {
+    return this.#read("a.start_id=?", startId).length > 0;
+  }
+
+  neverBegan(startId: string): void {
     const [thread] = this.#read("a.start_id=?", startId);
     if (thread)
-      this.#backToPlan(thread, (link) =>
-        isKnown
-          ? `The thread ${link} did not begin on ${thread.name}, as the word about its start got lost.`
-          : `Nobody can tell whether the thread ${link} began on ${thread.name}, as Whaleshark there is too old to say. Look there with session_list before you start it again.`,
+      this.#backToPlan(
+        thread,
+        (link) =>
+          `The thread ${link} did not begin on ${thread.name}, as the word about its start got lost.`,
       );
   }
 
@@ -580,6 +586,7 @@ export class AwayThreads implements AwayThreadsHook {
       const part = this.#host.store.part(mission, key);
       if (id === null || !part) continue;
       const row = this.#sessions.get(id);
+      const wasWorking = row && isWorking(row.news);
       if (row)
         this.#sessions.set(
           id,
@@ -592,12 +599,12 @@ export class AwayThreads implements AwayThreadsHook {
           },
           undefined,
         );
-      if (row && isWorking(row.news)) {
+      if (wasWorking) {
         this.#host.store.forgetStand(mission, id);
         this.#host.forgetWake(mission, key);
       }
       this.#host.changed(mission, [key], true);
-      if (part.state !== "done")
+      if (part.state !== "done" || wasWorking)
         links.set(mission, [...(links.get(mission) ?? []), threadLink(part)]);
     }
     for (const [mission, threads] of links)
@@ -623,8 +630,11 @@ export class AwayThreads implements AwayThreadsHook {
 
   #accepted(thread: AwayThread, known: string, reply: string) {
     const { delivery = "answered" } = JSON.parse(reply) as { delivery?: string };
+    const queuedUpdate =
+      delivery !== "started" &&
+      (thread.told === "queued" || (delivery === "queued" && thread.told !== known));
     this.#set(thread, {
-      ...(delivery !== "queued" && { told: known }),
+      told: queuedUpdate ? "queued" : known,
       cut_at: null,
       cut_told_at: null,
     });

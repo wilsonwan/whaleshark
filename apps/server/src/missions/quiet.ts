@@ -155,7 +155,7 @@ export class QuietWeeks {
             cutElsewhere.has(part.id) || own.some(({ session }) => this.#options.isCutOff(session)),
           hasQueuedMessage: own.some(({ session }) => written.queued.has(session)),
           hasAutomation: own.some(({ session }) => written.automated.has(session)),
-          isOutOfReach: !!away?.on.unreachable,
+          isOutOfReach: !!away?.awaitsConnection,
         },
         now,
       );
