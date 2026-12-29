@@ -99,6 +99,11 @@ export const pullRequestSummarySchema = z.object({
   held: safeCount().optional(),
   pending: safeCount().max(99_999),
   watch: watchSummarySchema.nullable().optional(),
+  /**
+   * Present while an open pull request merges without anyone: automatic merging is on, or it is in
+   * a merge queue. Absent when it does not, or when the server does not know.
+   */
+  landing: z.literal(true).optional(),
 });
 export type PullRequestSummary = z.output<typeof pullRequestSummarySchema>;
 

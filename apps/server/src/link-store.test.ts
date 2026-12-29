@@ -159,6 +159,47 @@ test("details stay when a reading lacks them, but not the merge state of an olde
   expect(links.pull("s", key(1))?.details).toEqual({ ...details, mergeable: "unknown" });
 });
 
+test("only an open pull request is landing, whatever is stored", () => {
+  const { links } = setup();
+  const landing = () => links.summaries("s").pullRequest;
+  links.savePull("s", { ...pull(1), details: { landing: true } }, "named");
+  expect(landing()).toHaveProperty("landing", true);
+  for (const state of ["draft", "merged", "closed"] as const) {
+    links.savePull("s", pull(1, { state }), "update");
+    expect(links.pull("s", key(1))?.details.landing).toBe(true);
+    expect(landing()).toMatchObject({ state });
+    expect(landing()).not.toHaveProperty("landing");
+  }
+  links.savePull("s", pull(1), "update");
+  expect(landing()).toHaveProperty("landing", true);
+});
+
+test("landing stays without a new answer, also on a new head, until a reading says no", () => {
+  const { links } = setup();
+  const landing = () => links.summaries("s").pullRequest?.landing;
+  const next = pull(1, { headCommit: "b".repeat(40) });
+  links.savePull("s", { ...pull(1), details: { mergeable: "clean" } }, "named");
+  expect(links.summaries("s").pullRequest).not.toHaveProperty("landing");
+  links.savePull("s", { ...pull(1), details: { landing: true } }, "update");
+  links.savePull("s", pull(1), "update");
+  expect(landing()).toBe(true);
+  links.savePull("s", next, "update");
+  expect(landing()).toBe(true);
+  expect(links.pull("s", key(1))?.details).toEqual({ mergeable: "unknown", landing: true });
+  links.savePull("s", { ...next, details: { landing: false } }, "update");
+  expect(links.summaries("s").pullRequest).not.toHaveProperty("landing");
+});
+
+test("only the main pull request says whether it is landing", () => {
+  const { links } = setup();
+  links.savePull("s", { ...pull(1), details: { landing: true } }, "named");
+  links.savePull("s", { ...pull(2), details: { landing: false } }, "named");
+  expect(links.summaries("s").pullRequest).toMatchObject({ number: 2 });
+  expect(links.summaries("s").pullRequest).not.toHaveProperty("landing");
+  links.setCheckout("s", { branch: "h1", forge: "github", repository });
+  expect(links.summaries("s").pullRequest).toMatchObject({ number: 1, landing: true });
+});
+
 test("the migration keeps links, watches and what sessions were started from", () => {
   const db = new DatabaseSync(":memory:");
   const at = migrations.findIndex(

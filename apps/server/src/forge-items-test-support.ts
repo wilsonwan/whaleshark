@@ -22,6 +22,7 @@ function itemOf(repo, number, json, checks, statuses) {
     headRefName: json.head.ref, headRefOid: json.head.sha, baseRefName: json.base.ref,
     isCrossRepository: json.head.repo?.full_name?.toLowerCase() !== repo.toLowerCase(),
     reviewDecision: null, mergeStateStatus: "UNKNOWN", reviewRequests: { nodes: [] }, stack: null,
+    autoMergeRequest: null, isInMergeQueue: false,
     commits: { nodes: [{ commit: { statusCheckRollup: { contexts: {
       nodes: contexts.slice(0, 100), checkRunCountsByState: count("CheckRun"), statusContextCountsByState: count("StatusContext"),
     } } } }] },

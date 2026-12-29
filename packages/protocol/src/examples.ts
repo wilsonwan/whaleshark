@@ -1673,7 +1673,21 @@ const directoryChanged = [
     epoch,
     previous: 23,
     seq: 24,
-    entities: [listedSession(24, otherSessionId, "done", { snoozedUntil: 1765522800000 })],
+    entities: [
+      listedSession(24, otherSessionId, "done", {
+        snoozedUntil: 1765522800000,
+        parent: null,
+        pullRequest: {
+          number: 43,
+          state: "open",
+          checks: "pending",
+          failed: 0,
+          pending: 2,
+          watch: null,
+          landing: true,
+        },
+      }),
+    ],
   },
   {
     epoch,
