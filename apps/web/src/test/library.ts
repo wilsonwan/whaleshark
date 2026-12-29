@@ -5,10 +5,19 @@ import {
   type Result,
 } from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
-import type { ConnectionStatus, SessionSource } from "../sessions";
-import { createMissions, type MissionMethod } from "../sessions/mission-store";
-import { isLibraryMethod, MockLibrary, type MockFile } from "../sessions/mock-library";
-import { appFailures, failed, ok, type Outcome } from "../sessions/project-actions";
+import {
+  appFailures,
+  type ConnectionStatus,
+  createMissions,
+  failed,
+  isLibraryMethod,
+  type MissionMethod,
+  type MockFile,
+  MockLibrary,
+  ok,
+  type Outcome,
+  type SessionSource,
+} from "../sessions";
 import { missionId } from "./missions";
 import { connectedState } from "./server";
 

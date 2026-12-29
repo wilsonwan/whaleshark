@@ -2,9 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { mediaPageBytes, missionsFeature } from "@whaleshark/protocol";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop";
-import { mockLibraryLimits, sampleLibrary, type MockFile } from "../sessions/mock-library";
-import { MissionError } from "../sessions/mission-store";
-import { failed } from "../sessions/project-actions";
+import { failed, MissionError, type MockFile, mockLibraryLimits, sampleLibrary } from "../sessions";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { friends, missionId } from "../test/missions";
@@ -611,7 +609,7 @@ describe("looking", () => {
     expect(await dialog.findByRole("columnheader", { name: "Cup" })).toBeTruthy();
     await user.click(dialog.getByRole("button", { name: "Raw" }));
     expect(dialog.queryByRole("table")).toBeNull();
-    expect(dialog.getByText(/Small,200/)).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).toContain("Small,200");
     await user.click(dialog.getByRole("button", { name: "Copy the text" }));
     expect(await navigator.clipboard.readText()).toBe("Cup,Size\nSmall,200\nLarge,350\n");
     await user.keyboard("{Escape}");

@@ -2,7 +2,7 @@ import { errorCode } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
 import { sendFile } from "../composer";
 import { mayHaveArrived, type MissionError, type Missions, type SessionSource } from "../sessions";
-import { begin } from "../update/current";
+import { begin } from "../update";
 import type { Chosen, NotAdded } from "./chosen-files";
 import { planAdding, type PlannedFile } from "./library-plan";
 import { libraryOf, onePerProject, withEntry } from "./library-store";

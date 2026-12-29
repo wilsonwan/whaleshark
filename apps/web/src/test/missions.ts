@@ -4,8 +4,7 @@ import {
   type MissionPart,
 } from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
-import type { Session } from "../sessions";
-import { sampleLibrary } from "../sessions/mock-library";
+import { sampleLibrary, type Session } from "../sessions";
 import { approvalRequest } from "./requests";
 import { type ItemDraft, needing, openItem, project, session } from "./sessions";
 

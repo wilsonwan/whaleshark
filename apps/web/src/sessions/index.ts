@@ -70,6 +70,13 @@ export {
   placesOf,
   type SearchedMission,
 } from "./conversation-search";
+export {
+  isLibraryMethod,
+  type MockFile,
+  MockLibrary,
+  mockLibraryLimits,
+  sampleLibrary,
+} from "./mock-library";
 export { mockNetwork } from "./mock-network";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
@@ -166,6 +173,7 @@ export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";
 export {
+  createMissions,
   type LibraryState,
   type MissionDetail,
   MissionError,

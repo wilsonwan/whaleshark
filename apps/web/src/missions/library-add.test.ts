@@ -1,6 +1,6 @@
 import { missionLimits } from "@whaleshark/protocol";
 import { describe, expect, test } from "vite-plus/test";
-import { failed } from "../sessions/project-actions";
+import { failed } from "../sessions";
 import { serverWithFiles, settle } from "../test/library";
 import { missionId } from "../test/missions";
 import { fromDialog, fromDrop, type Chosen } from "./chosen-files";
