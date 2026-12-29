@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -24,7 +23,6 @@ import io.github.wilsonwan.whaleshark.protocol.SessionCall
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -271,18 +269,6 @@ internal class LibraryBook(private val machine: MachineSessions) {
         viewers.merge(id, 1, Int::plus)
         observe()
         return { viewers.compute(id) { _, count -> count?.minus(1)?.takeIf { it > 0 } } }
-    }
-
-    /** Adds the files [picks] to the project [id], which was just made. */
-    fun give(id: String, picks: List<LibraryPick<OpenFile>>) {
-        if (picks.isEmpty()) return
-        val desk = desk(id)
-        val close = open(id)
-        desk.adding.choose { LibraryChosen(picks, fromFolder = picks.any { '/' in it.path }) }
-        machine.scope.launch {
-            snapshotFlow { desk.limits }.filterNotNull().first()
-            close()
-        }
     }
 
     fun observe() {

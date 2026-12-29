@@ -1,5 +1,6 @@
 import { maxFileBytes, missionLimits } from "@whaleshark/protocol";
 import { useSyncExternalStore } from "react";
+import { plainText } from "../git";
 import type { Chosen, ChosenFile } from "./chosen-files";
 import type { AddingReport, Answer } from "./library-add";
 import { foldersAbove, planAdding, type Held, type PlannedFile } from "./library-plan";
@@ -80,7 +81,7 @@ function withFiles(
   }
   for (const [name, leftOut] of folders) {
     const row = next.get(name.normalize("NFC"));
-    if (row) row.leftOut = Math.max(row.leftOut, leftOut);
+    if (row?.isFolder) row.leftOut = Math.max(row.leftOut, leftOut);
   }
   return [...next.values()].map((row) => ({ ...row, files: [...row.files.values()] }));
 }
@@ -122,7 +123,8 @@ export class FormFiles {
   stop = () => {
     this.#waiting.length = 0;
     this.#stop.abort();
-    this.#publish({ isAwaited: false });
+    this.#reply?.("cancel");
+    if (this.#state.isAwaited) this.setAwaited(false);
   };
 
   answer = (answer: Answer) => this.#reply?.(answer);
@@ -162,7 +164,12 @@ export class FormFiles {
         signal.addEventListener("abort", () => resolve(undefined), { once: true }),
       );
       this.#publish({ isReading: true, said: "" });
-      const chosen = await Promise.race([read(signal), stopped]);
+      let chosen: Chosen | undefined;
+      try {
+        chosen = await Promise.race([read(signal), stopped]);
+      } catch {
+        if (!signal.aborted) this.#report(["What you chose could not be read. Try again."], []);
+      }
       if (chosen && !signal.aborted) await this.#take(chosen);
     }
     this.#isRunning = false;
@@ -171,29 +178,36 @@ export class FormFiles {
 
   async #take({ files: chosen, notAdded, folders }: Chosen) {
     if (!chosen.length && !notAdded.length) return this.#report([noFiles], []);
-    const plan = planAdding(heldIn(this.#state.rows), "", chosen);
-    if (plan.refusal) {
-      const words = ["Nothing was added.", plan.refusal, ...(folders.size ? [useTheFolder] : [])];
-      return this.#report([words.join(" ")], notAdded);
-    }
-    const empty = [...folders.keys()].filter(
-      (name) => ![...chosen, ...notAdded].some(({ path }) => path.startsWith(`${name}/`)),
-    );
+    const held = heldIn(this.#state.rows);
+    const plan = planAdding(held, "", chosen);
+    const refusal = (reason: string) =>
+      ["Nothing was added.", reason, ...(folders.size ? [useTheFolder] : [])].join(" ");
+    const found = new Set([...chosen, ...notAdded].map(({ path }) => path.split("/")[0]));
+    const empty = [...folders.keys()].filter((name) => !found.has(name));
     this.#report(
-      empty.map((name) => `There are no files in “${name}”.`),
+      [
+        ...empty.map((name) => `There are no files in “${name}”.`),
+        ...(plan.refusal ? [refusal(plan.refusal)] : []),
+      ],
       [...notAdded, ...plan.notAdded],
     );
+    if (plan.refusal) return;
     const taken = plan.files.filter(({ isTaken }) => isTaken);
     const others = plan.files.filter(({ isTaken }) => !isTaken);
     const answer = taken.length ? await this.#ask(taken, others.length > 0) : "replace";
-    const added = answer === "cancel" ? [] : answer === "others" ? others : plan.files;
+    if (answer === "cancel") return;
+    if (answer === "others") {
+      const rest = planAdding(held, "", others);
+      if (rest.refusal) return this.#report([refusal(rest.refusal)], []);
+    }
+    const added = answer === "others" ? others : plan.files;
     if (!added.length) return;
     const [first] = added;
     this.#publish({
       rows: withFiles(this.#state.rows, added, folders),
       said:
         added.length === 1 && !first!.isFromFolder
-          ? `Added ${first!.path}`
+          ? `Added ${plainText(first!.path)}`
           : `Added ${fileCount(added.length)}`,
     });
   }

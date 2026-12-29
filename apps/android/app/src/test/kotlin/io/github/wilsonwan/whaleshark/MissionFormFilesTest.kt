@@ -139,6 +139,16 @@ class MissionFormFilesTest : LibraryFixture() {
     }
 
     @Test
+    fun cancellingThePickerReturnsToAddContext() = runTest {
+        form()
+        picked.cancel(pick())
+        settle()
+        tag("project-context").assertIsFocused()
+        tag("project-files").assertDoesNotExist()
+        tag("project-folder-question").assertDoesNotExist()
+    }
+
+    @Test
     fun theCrossTakesOutAFileOrAWholeFolder() = runTest {
         val fake = form()
         choose(picked.files("plan.md"))
@@ -147,6 +157,7 @@ class MissionFormFilesTest : LibraryFixture() {
         untilRow("Brand")
         tag("project-file-out-Brand").assertContentDescriptionEquals("Take out Brand")
         press("project-file-out-Brand")
+        tag("project-context").assertIsFocused()
         tag("project-file-Brand").assertDoesNotExist()
         tag("project-file-plan.md").assertExists()
         write()
@@ -154,6 +165,16 @@ class MissionFormFilesTest : LibraryFixture() {
         until("the file") { library.paths.isNotEmpty() }
         settle()
         assertEquals(listOf("plan.md"), fake.added())
+    }
+
+    @Test
+    fun hiddenCharactersAreNamedInTheLabelToo() = runTest {
+        form()
+        val name = "guide\u202Etxt"
+        choose(picked.files(name))
+        untilRow(name)
+        tag("project-file-out-$name")
+            .assertContentDescriptionEquals("Take out guidehidden character U+202Etxt")
     }
 
     @Test
@@ -291,11 +312,52 @@ class MissionFormFilesTest : LibraryFixture() {
             listOf("plan.md", "Brand/logo.svg", "Brand/colours.csv", "Brand/Type/words.md"),
             fake.added(),
         )
+        val calls = fake.asked("missions.libraryAdd")
+        assertFalse("fromFolder" in calls.first())
+        assertTrue(calls.drop(1).all { it["fromFolder"] == JsonPrimitive(true) })
         assertTrue(
             fake.calls.indexOfFirst { it.method == "missions.create" } <
                 fake.calls.indexOfFirst { it.method == "attachments.upload" }
         )
         assertTrue(fake.asked("missions.libraryPin").isEmpty())
+    }
+
+    @Test
+    fun aRefusalKeepsTheFilesAndTheNextTryWaitsForTheAnswer() = runTest {
+        val fake = form()
+        write()
+        choose(picked.files("plan.md"))
+        untilRow("plan.md")
+        fake.failNext("missions.create", "busy", "Try again later.")
+        press("project-send")
+        untilShown("Try again later.")
+        tag("project-file-plan.md").assertExists()
+        val gate = fake.hold("missions.create")
+        press("project-send")
+        tag("project-send").assertTextEquals("Creating…")
+        assertTrue(fake.asked("attachments.upload").isEmpty())
+        gate.complete(Unit)
+        until("one upload") { library.paths == listOf("plan.md") }
+        assertEquals(1, fake.asked("attachments.upload").size)
+    }
+
+    @Test
+    fun aFailedFirstReadCanBeTriedAgainFromTheChat() = runTest {
+        val fake = form()
+        write()
+        choose(picked.files("plan.md"))
+        untilRow("plan.md")
+        val read = fake.hold("missions.library")
+        fake.failNext("missions.library", "busy", "Try again later.")
+        press("project-send")
+        chat(fake)
+        untilShown("Getting the files ready…")
+        tag("message").assertExists()
+        read.complete(Unit)
+        untilShown("The files could not be read.")
+        go("adding-in-chat", "files-retry")
+        until("the chosen file") { library.paths == listOf("plan.md") }
+        assertEquals(1, fake.asked("missions.create").size)
     }
 
     @Test
@@ -378,6 +440,8 @@ class MissionFormFilesTest : LibraryFixture() {
         until("the end") { "Added 2 files" in said() }
         tag("adding-in-chat").assertDoesNotExist()
         assertEquals(1, said().count { it == "Added 2 files" })
+        go("project-overview", "overview-FILES")
+        assertFalse("Added 2 files" in said())
     }
 
     private fun shot(name: String) {

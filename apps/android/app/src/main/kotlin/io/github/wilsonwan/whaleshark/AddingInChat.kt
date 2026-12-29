@@ -7,15 +7,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 
 private const val TAG = "adding-in-chat"
@@ -46,19 +43,14 @@ internal fun AddingInChat(
     val desk = sessions.library.desk(id)
     if (desk.shown) return
     val adding = desk.adding
-    val before = remember(adding) { adding.said }
-    Box(
-        Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-            contentDescription = adding.said.takeUnless { it == before }.orEmpty()
-        }
-    )
+    AddingAnnouncement(adding)
     fun show() {
         sessions.missions.desk(id).wantedTab = MissionTab.FILES
         openPage?.invoke(OVERVIEW)
     }
     val question = adding.question
     val failed = adding.failures.sumOf { it.files }
+    val waiting = adding.looking && desk.limits == null
     when {
         question != null -> {
             val taken = question.choice.taken.size
@@ -83,6 +75,15 @@ internal fun AddingInChat(
                 if (!adding.paused)
                     Box(Modifier.padding(horizontal = 16.dp)) { ProgressBar(adding.share) }
             }
+        waiting && sessions.link.state.collectAsState().value !is Connected ->
+            SlimLine(
+                "Waiting for the connection. ${wereAdded(0, adding.offered)}",
+                "Show",
+                TAG,
+                onClick = ::show,
+            )
+        waiting && desk.failure != null ->
+            SlimLine("The files could not be read.", "Show", TAG, onClick = ::show)
         adding.looking ->
             Box(
                 Modifier.fillMaxWidth()

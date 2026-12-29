@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Progress } from "../ui/Progress";
@@ -8,6 +8,21 @@ import type { AddingReport, AddingState, Adder, Answer } from "./library-add";
 import { fileCount } from "./library-words";
 
 const mostNamed = 10;
+
+/** Announces a finished choice once, in whichever view first shows the result. */
+export function Added({ said, adder }: { said: string; adder: Adder }) {
+  const [words, say] = useState("");
+  useEffect(() => {
+    if (!said || adder.snapshot().said !== said) return;
+    say(said);
+    adder.spoken();
+  }, [adder, said]);
+  return (
+    <p role="status" className="sr-only">
+      {words}
+    </p>
+  );
+}
 
 /** How far the adding of files is, and what was not added. */
 export function AddingLine({
@@ -21,9 +36,7 @@ export function AddingLine({
 }) {
   return (
     <>
-      <p role="status" className="sr-only">
-        {said}
-      </p>
+      {step.kind === "idle" && <Added said={said} adder={adder} />}
       {step.kind === "comparing" && (
         <Line words="Looking through what you chose…">
           <Button size="small" onClick={adder.stop}>
@@ -92,7 +105,7 @@ function Names({ paths, className }: { paths: readonly string[]; className?: str
       {paths.slice(0, mostNamed).map((path, index) => (
         <li key={index} className="wrap-anywhere">
           <bdi>
-            <Revealed text={path} />
+            <Revealed text={path} controls />
           </bdi>
         </li>
       ))}
@@ -161,21 +174,21 @@ export function ReplaceQuestion({
   const replace = useRef<HTMLButtonElement>(null);
   const count = taken.length;
   const where = isInForm ? "in the list" : "here";
+  const title =
+    count > 1
+      ? `${count} of these files are ${where} already`
+      : hasOthers
+        ? `1 of these files is ${where} already`
+        : `This file is ${where} already`;
   return (
     <Dialog
       open
-      title={
-        count > 1
-          ? `${count} of these files are ${where} already`
-          : hasOthers
-            ? `1 of these files is ${where} already`
-            : `This file is ${where} already`
-      }
+      title={<span className="whitespace-normal">{title}</span>}
       initialFocus={replace}
       finalFocus={() => opener() ?? true}
       onOpenChange={(open) => !open && onAnswer("cancel")}
       footer={
-        <>
+        <div className="flex min-w-0 flex-wrap justify-end gap-2">
           <Button variant="quiet" onClick={() => onAnswer("cancel")}>
             Cancel
           </Button>
@@ -183,7 +196,7 @@ export function ReplaceQuestion({
           <Button ref={replace} variant="primary" onClick={() => onAnswer("replace")}>
             Replace
           </Button>
-        </>
+        </div>
       }
     >
       <Names paths={taken} className="flex flex-col gap-1" />

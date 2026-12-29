@@ -287,6 +287,7 @@ export class Missions {
   constructor(options: Options) {
     this.#options = options;
     this.#store = new MissionStore(options.db);
+    this.#firstFiles = new FirstFiles(options.clock);
     this.library = new Library({
       ...options.library,
       db: options.db,
@@ -295,14 +296,10 @@ export class Missions {
       find: (id) => void this.#store.get(id),
       active: (id) => void this.#openMission(id),
       titles: (id) => this.#store.titles(id),
-      changed: (id) => {
-        this.#publish(id);
-        if (this.#firstFiles.look(id)) this.#arm(id);
+      publish: (id) => this.#publish(id),
+      changed: (id, rows) => {
+        if (this.#firstFiles.changed(id, rows)) this.#arm(id);
       },
-    });
-    this.#firstFiles = new FirstFiles({
-      now: () => options.clock.now(),
-      there: (id) => this.library.files(id).filter(({ origin }) => origin === "person").length,
     });
     this.#untold = new Untold(this.#store);
     this.#telling = new Telling(options.db);
@@ -2808,8 +2805,10 @@ export class Missions {
     const data = this.#data(session);
     if (data && this.#isFull(data) && (await sessions.startAfresh(session)))
       log(`Gave the coordinator ${session} a fresh conversation`);
-    if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id)))
+    if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id))) {
+      if (this.#firstFiles.until(id) > clock.now()) return;
       return this.#sendFirstTurn(id, session);
+    }
     const found = await this.#newsFiles.find(
       this.#endedThreads(this.#store.news(id)).map(({ session: from }) => ({
         session: from,
@@ -2976,7 +2975,8 @@ export class Missions {
         errorCode.limitReached,
         `This computer already has ${maxMissions} projects. Archive one first.`,
       );
-    const beginsAtOnce = !hasGreeting && goal !== undefined && named.length > 0;
+    const beginsAtOnce =
+      !hasGreeting && (files !== undefined || (goal !== undefined && named.length > 0));
     const folders = this.#checkFolders(named);
     const [project = noFolderFeature] = folders;
     const coordinator = this.#options.sessions.checkStart(
@@ -3017,7 +3017,8 @@ export class Missions {
         createdAt: created,
         updatedAt: created,
       });
-      if (files !== undefined) this.#firstFiles.await(mission.id, files, created);
+      if (files !== undefined)
+        this.#firstFiles.await(mission.id, files, created, begins && !beginsAtOnce);
     });
     if (beginsAtOnce) await this.#send(session, beginText, noNews);
     else this.#arm(mission.id);

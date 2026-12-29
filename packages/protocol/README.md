@@ -3479,21 +3479,24 @@ they are not in the entity `mission`.
 
 A client that announces `mission-names` says that it shows something useful in a
 mission whose coordinator is silent. The apps do, with a greeting above the
-chat. A mission has `opening` when such a client made it, or when it was made
-without a goal or folders. The turn of `begins` comes five seconds after the
-mission was made, unless the person writes first. Until the person has written,
+chat. Without that announcement, a mission with both a goal and a folder, or
+with `files`, begins at once and has no `opening`. Until the person has written
 or a thread has a session, the coordinator of a mission with `opening` cannot
 start sessions.
 
-`files` in `missions.create` says how many files the client adds to the
-[files of the mission](#the-files-of-a-mission) right after it was made, from 1
-to 500. Leave it out without files. The turn of `begins` then waits until so many
-were added. When some do not come, it goes ahead 60 seconds after the last one, or
-after the mission was made when there is none, and at the latest 10 minutes after
-it was made. While files are still to come, the server tells the coordinator so
-with each message. Nothing else depends on the number: no result has it, it is
-not kept through a restart of the server, and it limits nothing. An older server
-drops it, so a client sends it without asking for a feature.
+The optional `files` in `missions.create` is the number of
+[files of the mission](#the-files-of-a-mission) the client intends to add at
+once, an integer from 1 to 500. Omit it when there are none. It limits nothing,
+appears in no result and is forgotten on a server restart. Older servers ignore
+it. The client need not check for a feature.
+
+The turn of `begins` comes five seconds after creation or when the last of
+those files arrives, whichever is later. If some never arrive, the turn goes
+ahead 60 seconds after the last addition (or creation if none arrived), with
+a maximum wait of ten minutes from creation. While files are on their way,
+the server tells the coordinator how many with each message. If the person
+writes first, that message goes through at once and takes the place of the
+automatic turn.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get` and those that were done when they left the plan, so not what was

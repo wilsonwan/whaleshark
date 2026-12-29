@@ -313,7 +313,7 @@ internal class MissionBook(private val machine: MachineSessions) {
             val call = Missions.create(plan, files.size)
             when (val result = machine.actions.missions(connection, call)) {
                 is SessionResult.Success -> {
-                    machine.library.give(result.value.id, files)
+                    if (files.isNotEmpty()) machine.library.desk(result.value.id).adding.give(files)
                     desk(result.value.id).made(result.value)
                     made = result.value
                 }

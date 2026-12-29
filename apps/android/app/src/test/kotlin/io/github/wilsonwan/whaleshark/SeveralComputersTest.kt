@@ -104,9 +104,11 @@ class SeveralComputersTest : ComputersFixture() {
         tag("project-takes-no-files").assertExists()
         press("project-send")
         tag("project-form-problem").assertExists()
+        tag("project-takes-no-files").assertIsFocused()
         assertTrue(office.params("missions.create").isEmpty())
         press("project-file-out-plan.md")
         tag("project-takes-no-files").assertDoesNotExist()
+        tag("project-form-problem").assertDoesNotExist()
         press("project-send")
         assertEquals(1, office.params("missions.create").size)
     }

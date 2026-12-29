@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,14 +13,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -39,37 +49,55 @@ private fun leftOutWords(count: Int) =
     if (count == 1) "1 hidden file or folder of packages was left out."
     else "$count hidden files or folders of packages were left out."
 
-/**
- * The files that the form of a new project holds, and why some could not be taken. [refused] is new
- * each time the project was not made because its computer [takes] none.
- */
 @Composable
-internal fun MissionFiles(
+internal fun ContextRows(
+    folders: List<String>,
     files: MissionDraftFiles,
-    takes: Boolean,
-    refused: Any?,
     enabled: Boolean,
+    toPlus: () -> Unit,
+    folderRow: @Composable (String) -> Unit,
 ) {
+    if (folders.isEmpty() && files.rows.isEmpty()) return
+    LazyColumn(
+        Modifier.fillMaxWidth()
+            .heightIn(max = rowHeight * ROWS_SHOWN * LocalDensity.current.fontScale)
+            .testTag("project-files")
+    ) {
+        items(folders, { "folder-$it" }) { folderRow(it) }
+        items(files.rows, { "file-${it.name}" }) { row ->
+            FileInForm(row, enabled) {
+                files.takeOut(row)
+                toPlus()
+            }
+        }
+    }
+}
+
+/** [refused] is new each time the project was not made because its computer takes no files. */
+@Composable
+internal fun FileProblems(files: MissionDraftFiles, takes: Boolean, refused: MissionProblem?) {
     Box(
         Modifier.semantics {
             liveRegion = LiveRegionMode.Polite
-            contentDescription = files.said
+            contentDescription = revealHidden(files.said).text
         }
     )
-    if (files.rows.isNotEmpty())
-        LazyColumn(
-            Modifier.fillMaxWidth().heightIn(max = rowHeight * ROWS_SHOWN).testTag("project-files")
-        ) {
-            items(files.rows, { it.name }) { FileInForm(it, enabled) { files.takeOut(it) } }
-        }
     if (files.picks.isNotEmpty() && !takes) {
         val place = remember { BringIntoViewRequester() }
-        LaunchedEffect(refused) { if (refused != null) place.bringIntoView() }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(refused) {
+            if (refused != null) {
+                focus.requestFocus()
+                place.bringIntoView()
+            }
+        }
         Text(
             TAKES_NO_FILES,
             missionSide
                 .padding(vertical = 8.dp)
                 .bringIntoViewRequester(place)
+                .focusRequester(focus)
+                .focusable()
                 .testTag("project-takes-no-files"),
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
@@ -102,6 +130,21 @@ internal fun MissionFiles(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FileTip(label: String, content: @Composable () -> Unit) =
+    TooltipBox(
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = {
+            PlainTooltip {
+                FileWords(label, MaterialTheme.typography.bodySmall, lines = Int.MAX_VALUE)
+            }
+        },
+        state = rememberTooltipState(),
+        content = content,
+    )
+
 @Composable
 private fun FileInForm(row: DraftRow, enabled: Boolean, takeOut: () -> Unit) {
     val kind =
@@ -120,19 +163,23 @@ private fun FileInForm(row: DraftRow, enabled: Boolean, takeOut: () -> Unit) {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Column(Modifier.weight(1f)) {
-            FileWords(row.name, MaterialTheme.typography.bodyLarge, lines = rowLines())
+            FileTip(row.name) {
+                FileWords(row.name, MaterialTheme.typography.bodyLarge, lines = rowLines())
+            }
             val size = fileSize(row.size)
             QuietWords(if (row.folder) "${filesCounted(row.picks.size.toLong())} · $size" else size)
             if (row.leftOut > 0) QuietWords(leftOutWords(row.leftOut))
         }
-        val name = remember(row.name) { revealHidden(row.name.oneLine()).text }
-        IconAction(
-            LineIcons.x,
-            "Take out $name",
-            "project-file-out-${row.name}",
-            enabled = enabled,
-            onClick = takeOut,
-        )
+        val label = "Take out ${row.name}"
+        FileTip(label) {
+            IconAction(
+                LineIcons.x,
+                remember(label) { revealHidden(label.oneLine()).text },
+                "project-file-out-${row.name}",
+                enabled = enabled,
+                onClick = takeOut,
+            )
+        }
     }
 }
 

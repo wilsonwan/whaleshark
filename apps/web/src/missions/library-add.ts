@@ -112,6 +112,8 @@ export class Adder {
 
   dismissReport = () => this.#publish({ report: undefined });
 
+  spoken = () => this.#publish({ said: "" });
+
   #publish(change: Partial<AddingState>) {
     this.#state = { ...this.#state, ...change };
     for (const listener of this.#listeners) listener();
@@ -202,6 +204,7 @@ export class Adder {
         const list = await libraryOf(this.#store, this.#id).latest();
         return signal.aborted ? undefined : list;
       } catch (problem) {
+        if (signal.aborted) return undefined;
         const { message, code } = problem as MissionError;
         if (code !== "lost") {
           this.#report({ refusals: [`Nothing was added. ${message}`], missing: this.#size });

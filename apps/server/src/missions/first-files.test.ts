@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,19 +34,23 @@ function open(options: Parameters<typeof setup>[0] = {}) {
   let transfers = 0;
   const add = async (id: string, path: string) => {
     const transfer = ++transfers;
-    const bytes = randomBytes(20);
+    const bytes = Buffer.from(path === "plan.md" ? "The colour is teal" : path);
     const { result, error } = await h.request(
       "attachments.upload",
-      { name: "Picked.bin", size: bytes.length, transfer, asFile: true },
+      { name: "Picked.md", size: bytes.length, transfer, asFile: true },
       async () => {
         h.peer.connection.receive(encodeDataFrame(transfer, bytes));
         await settle();
       },
     );
     if (!result) throw new Error(JSON.stringify(error));
-    await h.ask("missions.libraryAdd", { id, path, attachment: result.attachment.id });
-    h.clock.advance(announceMs);
+    const { entry } = await h.ask("missions.libraryAdd", {
+      id,
+      path,
+      attachment: result.attachment.id,
+    });
     await settle();
+    return entry!;
   };
   const turns = (session: string) =>
     h.agent.opened
@@ -69,7 +72,7 @@ test("the first turn comes after the last file, and knows them all", async () =>
   const { id, chief } = await h.create(2);
   await h.wake(quietMs * 2);
   await h.add(id, "plan.md");
-  await h.wake(filesQuietMs - announceMs - 1);
+  await h.wake(filesQuietMs - 1);
   expect(h.turns(chief)).toEqual([]);
   await h.add(id, "Brand/logo.svg");
   await h.wake(0);
@@ -78,6 +81,9 @@ test("the first turn comes after the last file, and knows them all", async () =>
   expect(turn).toContain("“Brand/logo.svg”");
   expect(turn!.endsWith(firstTurn)).toBe(true);
   expect(turn).not.toContain("on the way");
+  expect(await h.result("mission_file", { action: "read", path: "plan.md" }, chief)).toMatchObject({
+    text: "The colour is teal",
+  });
   await h.end(chief, "Shall I begin?");
   await h.wake(longestFilesMs);
   expect(h.turns(chief)).toHaveLength(1);
@@ -87,7 +93,7 @@ test("files that come at once do not shorten the first five seconds", async () =
   const h = open();
   const { id, chief } = await h.create(1);
   await h.add(id, "plan.md");
-  await h.wake(quietMs - announceMs - 1);
+  await h.wake(quietMs - 1);
   expect(h.turns(chief)).toEqual([]);
   await h.wake(1);
   expect(h.turns(chief)).toHaveLength(1);
@@ -98,9 +104,9 @@ test("when some never come, the turn goes ahead a minute after the last one and 
   const { id, chief } = await h.create(3);
   await h.wake(quietMs * 4);
   await h.add(id, "plan.md");
-  await h.wake(filesQuietMs - announceMs - 1);
+  await h.wake(filesQuietMs - 1);
   expect(h.turns(chief)).toEqual([]);
-  await h.wake(announceMs);
+  await h.wake(1);
   const [turn] = h.turns(chief);
   expect(turn!.endsWith(filesMissed(2))).toBe(true);
   expect(turn).not.toContain("on the way");
@@ -122,12 +128,48 @@ test("without any file it waits a minute", async () => {
   expect(h.turns(chief)[0]!.endsWith(filesMissed(1))).toBe(true);
 });
 
+test("folders and pinning do not count as files or give the others more time", async () => {
+  const h = open();
+  const { id, chief } = await h.create(2);
+  const file = await h.add(id, "Brand/picture.png");
+  await h.wake(quietMs);
+  await h.ask("missions.libraryFolder", { id, path: "Plans" });
+  await h.ask("missions.libraryPin", { id, entry: file.id, pinned: true });
+  await h.wake(filesQuietMs - quietMs - 1);
+  expect(h.turns(chief)).toEqual([]);
+  await h.wake(1);
+  expect(h.turns(chief)[0]).toContain(filesMissed(1));
+});
+
+test("files added between two announcements count at once, also in a message", async () => {
+  const h = open();
+  const { id, chief } = await h.create(2);
+  await h.add(id, "plan.md");
+  await h.add(id, "Brand/logo.svg");
+  const turn = await h.say(chief, "Begin");
+  expect(turn).toContain("“Brand/logo.svg”");
+  expect(turn).not.toContain("on the way");
+});
+
+test("after a burst the minute runs from the last file added", async () => {
+  const h = open();
+  const { id, chief } = await h.create(3);
+  await h.add(id, "plan.md");
+  await h.wake(announceMs - 1);
+  await h.add(id, "picture.png");
+  await h.wake(1);
+  await h.wake(filesQuietMs - 2);
+  expect(h.turns(chief)).toEqual([]);
+  await h.wake(1);
+  expect(h.turns(chief)[0]).toContain(filesMissed(1));
+});
+
 test("it never waits longer than ten minutes", async () => {
   const h = open();
   const { id, chief } = await h.create(500);
   const step = 50_000;
   for (let at = step; at < longestFilesMs; at += step) {
-    await h.wake(step - announceMs);
+    await h.wake(step);
     await h.add(id, `${at}.md`);
   }
   await h.wake(step - 1);
@@ -227,4 +269,12 @@ test("an app that shows no greeting begins at once, and says what is on its way"
   await vi.waitFor(() => expect(h.turns(mission.session!)).toHaveLength(1));
   expect(h.turns(mission.session!)[0]).toContain(beginText);
   expect(h.turns(mission.session!)[0]).toContain(filesComing(1));
+});
+
+test("without a greeting a project with only files also begins at once", async () => {
+  const h = open({ features: [] });
+  const { mission } = await h.ask("missions.create", { ...only, files: 2 });
+  expect(mission).not.toHaveProperty("opening");
+  await vi.waitFor(() => expect(h.turns(mission.session!)).toHaveLength(1));
+  expect(h.turns(mission.session!)[0]).toContain(filesComing(2));
 });

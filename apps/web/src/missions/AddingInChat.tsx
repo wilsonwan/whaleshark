@@ -2,6 +2,7 @@ import { focusComposer } from "../composer";
 import { showFiles } from "../layout";
 import { Button } from "../ui/Button";
 import { Progress } from "../ui/Progress";
+import { Added } from "./AddingLine";
 import { useAdder, type AddingReport, type AddingStep } from "./library-add";
 import { fileCount } from "./library-words";
 import { isAway, useOnDesk, useOnStore, type ThreadDesk } from "./thread-desk";
@@ -54,9 +55,7 @@ export function AddingInChat({ desk, chat }: { desk: ThreadDesk; chat: string })
   const words = wordsOf(step, report);
   return (
     <>
-      <p role="status" className="sr-only">
-        {said}
-      </p>
+      {step.kind === "idle" && <Added said={said} adder={adder} />}
       {words && (
         <div
           role="group"
@@ -68,7 +67,7 @@ export function AddingInChat({ desk, chat }: { desk: ThreadDesk; chat: string })
               {words}
             </p>
             {step.kind !== "comparing" && (
-              <span className="flex shrink-0 items-center gap-1">
+              <span className="flex flex-wrap items-center gap-1">
                 {step.kind === "paused" && (
                   <Button size="small" disabled={isOff} focusableWhenDisabled onClick={adder.goOn}>
                     Go on

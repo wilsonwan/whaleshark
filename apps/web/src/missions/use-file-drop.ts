@@ -22,8 +22,11 @@ export function useFileDrop(
   useEffect(() => {
     const tab = inside.current?.closest<HTMLElement>(place);
     if (!tab || !isOn) return;
+    const covered = () =>
+      tab.getAttribute("role") === "dialog" &&
+      tab.closest('[inert], [aria-hidden="true"], [data-nested-dialog-open]');
     function onDragOver(event: DragEvent) {
-      if (!holdsFiles(event)) return;
+      if (!holdsFiles(event) || covered()) return;
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer!.dropEffect = "copy";
@@ -35,7 +38,7 @@ export function useFileDrop(
     }
     function onDropped(event: DragEvent) {
       setOver(null);
-      if (!holdsFiles(event)) return;
+      if (!holdsFiles(event) || covered()) return;
       event.preventDefault();
       event.stopPropagation();
       const { target } = event;
@@ -59,5 +62,22 @@ export function useFileDrop(
       tab.removeEventListener("drop", onDropped);
     };
   }, [inside, isOn, place]);
+  useEffect(() => {
+    if (!over || over.getAttribute("role") !== "dialog") return;
+    const end = () => setOver(null);
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      end();
+    };
+    const view = over.ownerDocument.defaultView;
+    view?.addEventListener("keydown", cancel, true);
+    view?.addEventListener("dragend", end);
+    return () => {
+      view?.removeEventListener("keydown", cancel, true);
+      view?.removeEventListener("dragend", end);
+    };
+  }, [over]);
   return over;
 }

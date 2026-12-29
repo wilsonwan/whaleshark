@@ -128,6 +128,45 @@ class MissionDraftTest {
     }
 
     @Test
+    fun theFolderLimitCountsTheOnesThatAreInTheFormAlready() = runTest {
+        val files = MissionDraftFiles()
+        files.choose(this) { chosen("Brand/logo.svg", folder = "Brand") }
+        runCurrent()
+        val more = Array(199) { "Notes/$it/plan.md" }
+        files.choose(this) { chosen(*more, folder = "Notes") }
+        runCurrent()
+        assertTrue(files.refusals.single().contains("200 folders"))
+        assertEquals(listOf("Brand"), files.rows.map { it.name })
+        files.choose(this) { chosen("Brand", "bad\nname", "tea.md") }
+        runCurrent()
+        assertEquals(listOf("Brand/logo.svg", "tea.md"), files.picks.map { it.path })
+        assertEquals(3, files.refusals.size)
+    }
+
+    @Test
+    fun onlyAddingTheOthersCannotUseTheRoomAReplacementWouldMake() = runTest {
+        val files = MissionDraftFiles()
+        files.choose(this) { room ->
+            val picks =
+                List(51) { number ->
+                    LibraryPick<OpenFile>("$number", room.fileBytes) { error("Nothing is read.") }
+                }
+            LibraryChosen(picks)
+        }
+        runCurrent()
+        files.choose(this) { room ->
+            val replacement = chosen("0").picks.single()
+            val another = replacement.copy(path = "more", size = room.fileBytes)
+            LibraryChosen(listOf(replacement, another))
+        }
+        runCurrent()
+        assertTrue(files.question?.others == true)
+        files.answer(replace = false)
+        assertTrue(files.refusals.single().contains("1 GB"))
+        assertEquals(51, files.picks.size)
+    }
+
+    @Test
     fun aProjectThatWaitsForAChoiceIsNotMadeWithoutAWordOfIt() = runTest {
         val files = MissionDraftFiles()
         val gate = CompletableDeferred<LibraryChosen>()

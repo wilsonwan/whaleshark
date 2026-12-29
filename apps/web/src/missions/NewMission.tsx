@@ -7,6 +7,7 @@ import {
 } from "@whaleshark/protocol";
 import { ChevronRight, LoaderCircle } from "lucide-react";
 import {
+  Activity,
   useEffect,
   useEffectEvent,
   useId,
@@ -31,7 +32,7 @@ import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 import { useCall } from "./act";
 import { coordinatorOf, whenListed } from "./acts";
-import { AddContext, noContext, type Context } from "./AddContext";
+import { AddContext, filesTooOld, noContext, type Context } from "./AddContext";
 import { agentIn, AgentLine, coordinatorProblem, unable, useStartingAgent } from "./AgentLine";
 import { DiscardQuestion } from "./DiscardQuestion";
 import { filesOf, FormFiles, useFormFiles } from "./form-files";
@@ -98,11 +99,13 @@ const holdsSomething = (
 
 export function NewMission({
   machine,
+  isHidden,
   onComputer,
   machines,
   onClose,
 }: {
   machine: string;
+  isHidden: boolean;
   onComputer: (machine: string) => void;
   /** The computers that can have a project. */
   machines: readonly string[];
@@ -111,10 +114,11 @@ export function NewMission({
   const source = useSource();
   const [draft, setDraft] = useState(emptyDraft);
   const [files] = useState(() => new FormFiles());
+  useEffect(() => files.stop, [files]);
   const known = useSourceState()?.machines ?? [];
   const computers = machines.includes(machine) ? machines : [machine, ...machines];
   const scope = source.forMachine?.(machine) ?? source;
-  return (
+  const dialog = (
     <SourceProvider source={scope}>
       <NewMissionDialog
         key={machine}
@@ -131,6 +135,7 @@ export function NewMission({
         setDraft={setDraft}
         files={files}
         onComputer={(id) => {
+          files.setAwaited(false);
           setDraft((before) => ({
             ...before,
             context: { ...before.context, folders: [], clones: [] },
@@ -141,13 +146,11 @@ export function NewMission({
           }));
           onComputer(id);
         }}
-        onClose={() => {
-          files.stop();
-          onClose();
-        }}
+        onClose={onClose}
       />
     </SourceProvider>
   );
+  return <Activity mode={isHidden ? "hidden" : "visible"}>{dialog}</Activity>;
 }
 
 /** The model of the coordinator, or its agent when that chooses the model. */
@@ -238,13 +241,13 @@ function NewMissionDialog({
   }
 
   async function create() {
-    if (isCreating.current) return;
+    if (isCreating.current || isAsking) return;
+    if (rows.length > 0 && !takesFiles) return show({ files: filesTooOld });
     const found: Problems = {
       ...check({ title, goal, folders }, { goal: !isShort, folder: !isShort }),
       ...(context.clones.length > 0 && {
         clones: "Wait until it is here, or take it out of the list.",
       }),
-      ...(rows.length > 0 && !takesFiles && { files: "This computer keeps no files." }),
       ...(Array.from(rules).length > missionLimits.rules && { rules: "The rules are too long." }),
     };
     if (Object.keys(found).length) return show(found);
@@ -303,6 +306,7 @@ function NewMissionDialog({
   const canGoOn = isAwaited ? !isReading : doing === "waits" && from.list.status !== "loading";
   useEffect(() => {
     if (!canGoOn) return;
+    setDoing(undefined);
     files.setAwaited(false);
     goOn();
   }, [canGoOn, files]);
@@ -319,6 +323,8 @@ function NewMissionDialog({
 
   function leave() {
     if (isCreating.current) return;
+    if (isAwaited) files.setAwaited(false);
+    setDoing(undefined);
     if (rows.length > 0 || isReading || holdsSomething(draft, from.starting)) setAsking(true);
     else onClose();
   }
@@ -389,7 +395,7 @@ function NewMissionDialog({
           projects={projects}
           files={files}
           takesFiles={takesFiles}
-          isBusy={isBusy}
+          isBusy={isBusy || isAsking}
           onDropped={() => titleField.current?.focus()}
           error={problems.folders}
           cloneError={problems.clones}

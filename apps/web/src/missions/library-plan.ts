@@ -43,24 +43,28 @@ export function planAdding(list: Held, folder: string, chosen: readonly ChosenFi
   const files: PlannedFile[] = [];
   const notAdded: NotAdded[] = [];
   const seen = new Set<string>();
+  const folders = new Set<string>();
   for (const one of chosen) {
     const path = (folder ? `${folder}/${one.path}` : one.path).normalize("NFC");
-    const isRepeated = seen.has(path);
-    seen.add(path);
-    const inTheWay = [...foldersAbove(path)].find((above) => known.get(above)?.kind === "file");
+    const parents = [...foldersAbove(path)];
+    const inTheWay = parents.find((above) => seen.has(above) || known.get(above)?.kind === "file");
     const reason = !missionLibraryPathSchema.safeParse(path).success
       ? badPath(path)
       : one.file.size > list.limits.fileBytes
         ? `One file can have at most ${amount(list.limits.fileBytes)}.`
-        : known.get(path)?.kind === "folder"
+        : folders.has(path) || known.get(path)?.kind === "folder"
           ? "A folder has this name."
           : inTheWay !== undefined
             ? `A file has the name of the folder “${inTheWay}”.`
-            : isRepeated
+            : seen.has(path)
               ? "It was chosen twice."
               : "";
     if (reason) notAdded.push({ path, reason });
-    else files.push({ ...one, path, isTaken: known.has(path) });
+    else {
+      seen.add(path);
+      for (const parent of parents) folders.add(parent);
+      files.push({ ...one, path, isTaken: known.has(path) });
+    }
   }
   return { files, notAdded, refusal: refusalOf(list, known, files) };
 }

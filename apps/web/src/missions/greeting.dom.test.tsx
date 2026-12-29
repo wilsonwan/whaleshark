@@ -83,6 +83,8 @@ describe("what it says", () => {
       { opening: "begins", standIn: ["folder"] },
       /^The coordinator of Tea timer first looks at what you gave it, and suggests where to begin\. Nothing starts before you say so\. You can write at any time\.$/,
     ],
+    [{ opening: "begins", standIn: ["goal"] }, /first looks at what you gave it, and/],
+    [{ opening: "begins" }, /first looks at what you gave it, and/],
     [{ opening: "begins", standIn: ["goal", "folder"] }, /first looks at what you gave it, and/],
     [{ opening: "a word of tomorrow" }, /^Tea timer is ready\./],
   ])("the opening %j", async (fields, wanted) => {

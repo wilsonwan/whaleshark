@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useState } from "react";
+import { plainText } from "../git";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
@@ -71,15 +72,22 @@ function Row({ row, onTakeOut }: { row: FormRow; onTakeOut: (name: string) => vo
               <Isolated>{name}</Isolated>
             </span>
           </Tooltip>
-          <span className="shrink-0 text-small text-muted tabular-nums">
+          <span className="max-w-full text-small text-muted tabular-nums">
             {isFolder ? `${fileCount(files.length)} · ${size}` : size}
           </span>
         </div>
         {leftOut > 0 && <span className="text-small text-muted">{leftOutWords(leftOut)}</span>}
       </div>
       <IconButton
-        label={`Take out ${name}`}
-        tooltip={<Revealed text={`Take out ${name}`} />}
+        label={`Take out ${plainText(name)}`}
+        tooltip={
+          <>
+            Take out{" "}
+            <bdi className="wrap-anywhere">
+              <Revealed text={name} />
+            </bdi>
+          </>
+        }
         icon={<X />}
         onClick={() => onTakeOut(name)}
       />

@@ -173,6 +173,20 @@ describe("the menu", () => {
     expect(form().getByLabelText("A folder to add").hasAttribute("webkitdirectory")).toBe(true);
   });
 
+  test("Space and the arrows reach the picker, and cancelling gives the plus focus", async () => {
+    const { user } = await open();
+    const input = form().getByLabelText<HTMLInputElement>("Files to add");
+    const asked = vi.spyOn(input, "click").mockImplementation(() => {});
+    act(() => plus().focus());
+    await user.keyboard(" ");
+    await waitFor(() => expect(focused()?.textContent).toMatch(/^Folder/));
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(asked).toHaveBeenCalledOnce();
+    fireEvent(input, new Event("cancel", { bubbles: true }));
+    await waitFor(() => expect(focused()).toBe(plus()));
+    expect(rows()).toEqual([]);
+  });
+
   test("a computer that keeps no files offers the entries of before", async () => {
     const { user, source } = await open();
     sync(source, []);
@@ -246,6 +260,19 @@ describe("the rows", () => {
     await open();
     await choose([text("a\u202Exe.txt")]);
     expect(dialog().querySelector('li [data-hidden-character="U+202E"]')).toBeTruthy();
+    expect(button("Take out a[U+202E]xe.txt")).toBeTruthy();
+    expect(context().getByText("Added a[U+202E]xe.txt")).toBeTruthy();
+  });
+
+  test("the tooltip of the X gives the whole name", async () => {
+    const { user } = await open();
+    const long = `${"long".repeat(50)}.md`;
+    await choose([text(long)]);
+    const label = `Take out ${long}`;
+    act(() => plus().focus());
+    await user.tab();
+    expect(focused()).toBe(button(label));
+    expect((await screen.findByText("Take out")).textContent).toBe(label);
   });
 
   test("of 500 files a row is drawn when its place comes near", async () => {
@@ -300,6 +327,38 @@ describe("the rows", () => {
     expect(focused()).toBe(plus());
     expect(sent("missions.create")).toEqual([]);
   });
+
+  test("finishing a read behind the discard question cannot create the project", async () => {
+    const { user, sent, source } = await open();
+    const upload = vi.spyOn(source, "upload");
+    let read = () => {};
+    const hold = new Promise<void>((resolve) => (read = resolve));
+    await drop(dialog(), dragged(folderEntry("Brand", [fileEntry(text("a.svg"))], hold)));
+    await user.keyboard("Tea{Enter}{Escape}");
+    const asked = await question("Discard this project?");
+    await act(async () => read());
+    await user.click(within(asked).getByRole("button", { name: "Discard" }));
+    await isGone("New project");
+    expect(sent("missions.create")).toEqual([]);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  test("Discard stops a folder before the next page is read", async () => {
+    const { user } = await open();
+    let read = () => {};
+    const hold = new Promise<void>((resolve) => (read = resolve));
+    const folder = folderEntry("Brand", [fileEntry(text("a.svg"))], hold);
+    const reader = folder.createReader();
+    const pages = vi.spyOn(reader, "readEntries");
+    const held = { ...folder, createReader: () => reader };
+    await drop(dialog(), dragged(held));
+    await user.keyboard("{Escape}");
+    const asked = await question("Discard this project?");
+    await user.click(within(asked).getByRole("button", { name: "Discard" }));
+    await isGone("New project");
+    await act(async () => read());
+    expect(pages).toHaveBeenCalledOnce();
+  });
 });
 
 describe("dropping", () => {
@@ -330,18 +389,35 @@ describe("dropping", () => {
     expect(fireEvent.drop(name(), { dataTransfer })).toBe(true);
   });
 
+  test("Escape ends the drag and leaves the dialog open", async () => {
+    const { user } = await open();
+    await user.keyboard("Tea");
+    const dataTransfer = dragged(fileEntry(text("plan.md")));
+    fireEvent.dragOver(name(), { dataTransfer });
+    expect(target()).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(target()).toBeNull();
+    expect(name().value).toBe("Tea");
+    expect(screen.queryByRole("dialog", { name: "Discard this project?" })).toBeNull();
+  });
+
   test("a dropped folder is a copy, and no folder is added to the app", async () => {
     const droppedPath = vi.fn(() => "/code/Brand");
     await open(empty(), readDesktop({ platform: "linux", droppedPath }));
     const brand = folderEntry("Brand", [
       fileEntry(text("logo.svg", "123")),
       folderEntry(".git", []),
+      folderEntry("node_modules", []),
     ]);
-    await drop(dialog(), dragged(brand, fileEntry(text("plan.md"))));
+    const picture = (name: string) => fileEntry(text(name));
+    await drop(dialog(), dragged(picture("a.png"), brand, picture("b.png"), picture("c.png")));
     expect(rows()).toEqual([
-      "plan.md7 bytes",
-      "Brand1 file · 3 bytes1 hidden file or folder of packages was left out.",
+      "a.png5 bytes",
+      "Brand1 file · 3 bytes2 hidden files or folders of packages were left out.",
+      "b.png5 bytes",
+      "c.png5 bytes",
     ]);
+    expect(context().getAllByText("Added 4 files")).toHaveLength(1);
     expect(droppedPath).not.toHaveBeenCalled();
     expect(screen.queryAllByRole("dialog")).toHaveLength(1);
   });
@@ -384,11 +460,20 @@ describe("dropping", () => {
   });
 
   test("there is no target while a question lies over the form", async () => {
-    const { user } = await open();
+    const droppedPath = vi.fn(() => "/code/Brand");
+    const { user } = await open(empty(), readDesktop({ platform: "linux", droppedPath }));
+    const behind = name();
     await user.keyboard("Tea{Escape}");
     const asked = await question("Discard this project?");
-    fireEvent.dragOver(asked, { dataTransfer: dragged(fileEntry(text("plan.md"))) });
+    const dataTransfer = dragged(fileEntry(text("plan.md")));
+    fireEvent.dragOver(asked, { dataTransfer });
+    fireEvent.dragOver(behind, { dataTransfer });
     expect(target()).toBeNull();
+    await drop(behind, dataTransfer);
+    await drop(asked, dragged(folderEntry("Brand", [fileEntry(text("a.svg"))])));
+    expect(droppedPath).not.toHaveBeenCalled();
+    await user.click(within(asked).getByRole("button", { name: "Keep editing" }));
+    expect(rows()).toEqual([]);
   });
 });
 
@@ -425,6 +510,27 @@ describe("what does not fit", () => {
     expect(said().textContent).toMatch(/^Nothing was added\. .*500 files/);
     expect(said().textContent).not.toContain(useTheFolder);
     expect(rows()).toEqual([]);
+  });
+
+  test("the folder limit counts folders from earlier choices", async () => {
+    await open();
+    await chooseFolder(text("Brand/logo.svg"));
+    await chooseFolder(...Array.from({ length: 199 }, (_, i) => text(`Notes/${i}/plan.md`)));
+    expect(said().textContent).toContain("at most 200 folders");
+    expect(said().textContent).toContain(useTheFolder);
+    expect(rows()).toEqual(["Brand1 file · 14 bytes"]);
+  });
+
+  test("a file and a folder in the same drop cannot claim the same name", async () => {
+    await open();
+    const brand = folderEntry("Brand", [fileEntry(text("a.svg")), folderEntry(".git", [])]);
+    await drop(dialog(), dragged(fileEntry(text("Brand")), brand));
+    expect(said().textContent).toContain("A file has the name of the folder “Brand”.");
+    expect(said().textContent).toContain("Brand/a.svg");
+    expect(rows()).toEqual(["Brand5 bytes"]);
+    await choose([text("a".repeat(256)), text("plan.md")]);
+    expect(said().textContent).toContain("Its name or path is too long");
+    expect(rows()).toEqual(["Brand5 bytes", "plan.md7 bytes"]);
   });
 
   test("a folder without files that count says so", async () => {
@@ -475,6 +581,18 @@ describe("the same path twice", () => {
     await isGone(title);
     expect(rows()).toEqual(["plan.md7 bytes", "a.txt3 bytes"]);
   });
+
+  test("keeping the old file may leave too little room for the others", async () => {
+    const { user } = await open();
+    const full = 20 * 1024 * 1024;
+    await choose(Array.from({ length: 51 }, (_, i) => sized(`${i}.mp4`, full)));
+    await choose([text("0.mp4"), sized("more.mp4", full)]);
+    const asked = await question("1 of these files is in the list already");
+    await user.click(within(asked).getByRole("button", { name: "Only add the others" }));
+    expect(context().getByRole("alert").textContent).toContain("at most 1 GiB together");
+    expect(rows()[0]).toBe("0.mp420 MiB");
+    expect(context().queryByRole("button", { name: "Take out more.mp4" })).toBeNull();
+  });
 });
 
 describe("the draft", () => {
@@ -501,14 +619,31 @@ describe("the draft", () => {
     expect(rows()).toEqual(["plan.md7 bytes"]);
   });
 
+  test("a folder keeps being read during a visit to Settings", async () => {
+    const { user } = await open();
+    let read = () => {};
+    const hold = new Promise<void>((resolve) => (read = resolve));
+    await drop(dialog(), dragged(folderEntry("Brand", [fileEntry(text("a.svg"))], hold)));
+    await user.keyboard("{Control>},{/Control}");
+    await screen.findByRole("group", { name: "General" });
+    await act(async () => read());
+    await user.keyboard("{Escape}");
+    await screen.findByRole("dialog", { name: "New project" });
+    expect(rows()).toEqual(["Brand1 file · 5 bytes"]);
+  });
+
   test("a creation that fails keeps them", async () => {
-    const { user, call } = await open();
+    const { user, call, sent } = await open();
     await choose([text("plan.md")]);
     act(() => name().focus());
     call.mockRejectedValueOnce(new Error("The disk is full."));
     await user.keyboard("Tea{Enter}");
     expect((await form().findByRole("alert")).textContent).toBe("The disk is full.");
     expect(rows()).toEqual(["plan.md7 bytes"]);
+    expect(sent("missions.libraryAdd")).toEqual([]);
+    await user.click(button("Create project"));
+    await isShown();
+    await waitFor(() => expect(sent("missions.libraryAdd")).toMatchObject([{ path: "plan.md" }]));
   });
 
   test("a computer that keeps no files keeps the rows, and says what to do", async () => {
@@ -528,6 +663,25 @@ describe("the draft", () => {
 });
 
 describe("creating", () => {
+  test("the answer starts adding even after the page has gone", async () => {
+    const source = empty();
+    const request = source.missions!.call;
+    const { user, call, sent, unmount } = await open(source);
+    let finish = () => {};
+    const hold = new Promise<void>((resolve) => (finish = resolve));
+    call.mockImplementationOnce(async (method, params) => {
+      await hold;
+      return request(method, params);
+    });
+    await choose([text("plan.md")]);
+    await user.type(name(), "Tea{Enter}");
+    expect(sent("missions.create")).toMatchObject([{ files: 1 }]);
+    expect(sent("missions.libraryAdd")).toEqual([]);
+    unmount();
+    await act(async () => finish());
+    await waitFor(() => expect(sent("missions.libraryAdd")).toMatchObject([{ path: "plan.md" }]));
+  });
+
   test("sends the number of files, then the files in their order below their paths", async () => {
     const { user, source, sent } = await open();
     const uploads = holdUploads(source);
@@ -560,13 +714,46 @@ describe("creating", () => {
     await isShown();
     expect(sent("missions.create")[0]).not.toHaveProperty("files");
   });
+
+  test("a message goes through during 200 uploads that pause after 50 and resume", async () => {
+    const { user, source, sent } = await open();
+    const send = vi.spyOn(source, "send");
+    const { upload } = source;
+    let give = () => {};
+    const hold = new Promise<void>((resolve) => (give = resolve));
+    source.upload = async (...args) => {
+      if (args[0] === "50.txt") await hold;
+      return upload(...args);
+    };
+    await choose(many(200));
+    await user.type(name(), "Tea{Enter}");
+    await isShown();
+    expect(sent("missions.create")).toMatchObject([{ files: 200 }]);
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    await screen.findByText("Adding 51 of 200 files");
+    expect(focused()).toBe(message);
+    await user.type(message, "Read the plan{Enter}");
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(send.mock.calls[0]![1]).toBe("Read the plan");
+    expect(sent("missions.libraryAdd")).toHaveLength(50);
+    away(source);
+    await act(async () => give());
+    await screen.findByText("Waiting for the connection. 50 of 200 files were added.");
+    back(source);
+    await user.click(screen.getByRole("button", { name: "Go on" }));
+    await screen.findByText("Added 200 files.");
+    const view = currentView(getHistory());
+    if (view.kind !== "mission") throw new Error("The chat closed");
+    const { entries } = await source.missions!.call("missions.library", { id: view.id });
+    expect(entries).toHaveLength(200);
+  });
 });
 
 describe("the line above the message box", () => {
-  async function chat() {
+  async function chat(width = 1440) {
     const { sample, mission } = friends();
     const source = createMockSource(sample, { missions: [mission] });
-    const app = renderApp({ source });
+    const app = renderApp({ source, width });
     act(() => showView({ kind: "mission", machine: "local", id: missionId }));
     await screen.findByRole("region", { name: "Conversation" });
     const add = (...files: File[]) =>
@@ -613,6 +800,11 @@ describe("the line above the message box", () => {
     await says("Adding 2 of 2 files");
     await uploads.end(1);
     await isAway();
+    expect(screen.getAllByText("Added 2 files.")).toHaveLength(1);
+    await user.click(tab("Context"));
+    expect(screen.queryByText("Added 2 files.")).toBeNull();
+    await user.click(screen.getByRole("tab", { name: /^Threads/ }));
+    expect(screen.queryByText("Added 2 files.")).toBeNull();
   });
 
   test("the files are made ready first", async () => {
@@ -624,6 +816,19 @@ describe("the line above the message box", () => {
     await add(text("a.txt"));
     await says("Getting the files ready…");
     expect(await buttons()).toEqual([]);
+  });
+
+  test("in a narrow window Show opens Context with the same progress", async () => {
+    const { user, source, add } = await chat(320);
+    const uploads = holdUploads(source);
+    await add(text("plan.md"));
+    await says("Adding 1 of 1 file");
+    await user.click(within(await line()).getByRole("button", { name: "Show" }));
+    await isAway();
+    expect(await screen.findByText("Adding 1 of 1")).toBeTruthy();
+    expect(tab("Context").getAttribute("aria-selected")).toBe("true");
+    await uploads.end(0);
+    expect(await screen.findByText("Added 1 file.")).toBeTruthy();
   });
 
   test("it waits for a connection that went away, and Go on adds the rest", async () => {

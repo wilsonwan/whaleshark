@@ -93,6 +93,14 @@ class ProjectGreetingTest : ProjectChatFixture() {
     }
 
     @Test
+    fun aProjectWithOnlyFilesNamesNeitherAGoalNorAFolder() = runTest {
+        begin { greets("begins") }
+        assertTrue("first looks at what you gave it" in words())
+        assertFalse("goal" in words())
+        assertFalse("folder" in words())
+    }
+
+    @Test
     fun aWordOfALaterServerIsReadAsWaits() = runTest {
         begin { greets("sings") }
         assertTrue(words().startsWith("“New shop” is ready."))

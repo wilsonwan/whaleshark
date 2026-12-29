@@ -80,6 +80,12 @@ internal class AddingFailure(
 internal class AddingQuestion(val chosen: LibraryChosen, val choice: LibraryChoice<OpenFile>) {
     val all
         get() = choice.ready.size
+
+    val others
+        get() = all > choice.taken.size
+
+    fun picks(replace: Boolean) =
+        if (replace) choice.ready else choice.ready.filter { it.path !in choice.taken }
 }
 
 /** The files that go into one project, one after the other, while the app runs. */
@@ -127,6 +133,10 @@ internal class LibraryAdding(
     var said by mutableStateOf("")
         private set
 
+    fun spoken() {
+        said = ""
+    }
+
     /** How many of [total] are there. */
     var added by mutableIntStateOf(0)
         private set
@@ -145,16 +155,24 @@ internal class LibraryAdding(
                 ?: failure.reason
     }
 
+    /** Files from the form of a new project, where only a copy has a folder above it. */
+    fun give(picks: List<LibraryPick<OpenFile>>) {
+        offered = picks.size
+        choose { LibraryChosen(picks, fromFolder = picks.any { '/' in it.path }) }
+    }
+
     /** Looks at what was chosen with [read], and offers it. */
     fun choose(read: suspend (LibraryRoom) -> LibraryChosen) {
         if (looking || question != null) return
         looking = true
         look =
             machine.scope.launch {
+                val close = if (desk.limits == null) machine.library.open(desk.id) else null
                 try {
                     val limits = snapshotFlow { desk.limits }.filterNotNull().first()
                     offer(read(limits), limits)
                 } finally {
+                    close?.invoke()
                     looking = false
                 }
             }
@@ -192,11 +210,10 @@ internal class LibraryAdding(
     fun answer(replace: Boolean) {
         val asked = question ?: return
         question = null
-        val choice = asked.choice
-        val picks = if (replace) choice.ready else choice.ready.filter { it.path !in choice.taken }
+        val picks = asked.picks(replace)
         val problem = desk.limits?.let { roomProblem(picks, places(), it) }
         if (problem != null) refuse(problem, picks.size)
-        else if (picks.isNotEmpty()) begin(picks, choice.taken, asked.chosen.fromFolder)
+        else if (picks.isNotEmpty()) begin(picks, asked.choice.taken, asked.chosen.fromFolder)
     }
 
     private fun begin(
@@ -207,7 +224,8 @@ internal class LibraryAdding(
         offered += picks.size
         enqueue(
             picks.map {
-                AddingFile(it.path, it.size ?: 0, it.path in taken, fromFolder, it.source)
+                val copied = fromFolder && '/' in it.path
+                AddingFile(it.path, it.size ?: 0, it.path in taken, copied, it.source)
             }
         )
     }
@@ -410,6 +428,7 @@ internal suspend fun readFiles(context: Context, uris: List<Uri>, folder: String
     withContext(Dispatchers.IO) {
         val refused = mutableListOf<LibraryRefusal>()
         val picks = uris.mapNotNull { uri ->
+            ensureActive()
             var name = ""
             try {
                 if (!ofAnotherApp(context, uri)) throw IOException()
@@ -471,6 +490,12 @@ internal suspend fun readFolder(
             if (!ofAnotherApp(context, tree)) throw IOException()
             val root = DocumentsContract.getTreeDocumentId(tree)
             val name = context.nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, root))
+            if ('/' in name)
+                return@withContext LibraryChosen(
+                    emptyList(),
+                    listOf(LibraryRefusal(name, "“$name” has a name that cannot be used here.")),
+                    fromFolder = true,
+                )
             val refused = mutableListOf<LibraryRefusal>()
             val picks = mutableListOf<LibraryPick<OpenFile>>()
             var leftOut = 0
@@ -479,6 +504,7 @@ internal suspend fun readFolder(
                 ensureActive()
                 val (id, path) = folders.removeFirst()
                 for (child in context.children(tree, id)) {
+                    ensureActive()
                     val below = "$path/${child.name}"
                     when {
                         isLeftOutOfLibrary(below) -> leftOut++

@@ -132,6 +132,15 @@ internal class PickedFiles(
     /** The picker that the app opened last. */
     fun request(): Int = shadowOf(test.compose.activity).nextStartedActivityForResult.requestCode
 
+    fun cancel(request: Int) =
+        test.compose.runOnUiThread {
+            test.compose.activity.activityResultRegistry.dispatchResult(
+                request,
+                Activity.RESULT_CANCELED,
+                null,
+            )
+        }
+
     fun give(request: Int, uris: List<Uri>) {
         val clip = ClipData.newRawUri(null, uris.first())
         uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }

@@ -12,17 +12,17 @@ function ignoreFiles(event: DragEvent) {
 
 /**
  * Takes files and folders that are dropped anywhere on the dialog that `inside` is in, while it
- * `isOn`. With `takes`, what is dropped beside the dialog does nothing, and a folder never opens the
+ * `isOn`. What is dropped beside the dialog does nothing, and a folder never opens the
  * dialog for adding a folder. Gives whether files are over the dialog.
  */
 export function useDialogDrop(
   inside: RefObject<HTMLElement | null>,
-  { takes, isOn }: { takes: boolean; isOn: boolean },
+  isOn: boolean,
   onDrop: Parameters<typeof useFileDrop>[2],
 ): boolean {
   useEffect(() => {
     const layer = inside.current?.closest(dialog)?.parentElement;
-    if (!layer || !takes) return;
+    if (!layer) return;
     layer.setAttribute(takesFolders, "");
     layer.addEventListener("dragover", ignoreFiles);
     layer.addEventListener("drop", ignoreFiles);
@@ -31,6 +31,6 @@ export function useDialogDrop(
       layer.removeEventListener("dragover", ignoreFiles);
       layer.removeEventListener("drop", ignoreFiles);
     };
-  }, [inside, takes]);
-  return useFileDrop(inside, takes && isOn, onDrop, dialog) !== null;
+  }, [inside]);
+  return useFileDrop(inside, isOn, onDrop, dialog) !== null;
 }

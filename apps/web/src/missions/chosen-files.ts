@@ -48,14 +48,14 @@ export function fromDialog(list: Iterable<File>): Chosen {
   return { files, leftOut: leftOut.size, folders, notAdded: [] };
 }
 
-async function childrenOf(folder: FileSystemDirectoryEntry) {
+async function childrenOf(folder: FileSystemDirectoryEntry, signal: AbortSignal) {
   const reader = folder.createReader();
   const all: FileSystemEntry[] = [];
   for (;;) {
     const some = await new Promise<FileSystemEntry[]>((resolve, reject) =>
       reader.readEntries(resolve, reject),
     );
-    if (!some.length) return all;
+    if (!some.length || signal.aborted) return all;
     all.push(...some);
   }
 }
@@ -63,9 +63,12 @@ async function childrenOf(folder: FileSystemDirectoryEntry) {
 const fileOf = (entry: FileSystemFileEntry) =>
   new Promise<File>((resolve, reject) => entry.file(resolve, reject));
 
-async function readFolder(top: FileSystemDirectoryEntry, signal: AbortSignal): Promise<Chosen> {
-  const files: ChosenFile[] = [];
-  const notAdded: NotAdded[] = [];
+async function readFolder(
+  top: FileSystemDirectoryEntry,
+  signal: AbortSignal,
+  files: ChosenFile[],
+  notAdded: NotAdded[],
+) {
   let leftOut = 0;
   const waiting: { entry: FileSystemEntry; path: string }[] = [{ entry: top, path: top.name }];
   for (let next = waiting.pop(); next && !signal.aborted; next = waiting.pop()) {
@@ -76,17 +79,17 @@ async function readFolder(top: FileSystemDirectoryEntry, signal: AbortSignal): P
     }
     try {
       if (entry.isDirectory) {
-        const children = await childrenOf(entry as FileSystemDirectoryEntry);
-        waiting.push(
-          ...children.map((child) => ({ entry: child, path: `${path}/${child.name}` })).reverse(),
-        );
+        const children = await childrenOf(entry as FileSystemDirectoryEntry, signal);
+        if (signal.aborted) break;
+        for (const child of children.reverse())
+          waiting.push({ entry: child, path: `${path}/${child.name}` });
       } else
         files.push({ path, file: await fileOf(entry as FileSystemFileEntry), isFromFolder: true });
     } catch {
       notAdded.push({ path, reason: "It could not be read." });
     }
   }
-  return { files, leftOut, folders: new Map([[top.name, leftOut]]), notAdded };
+  return leftOut;
 }
 
 /**
@@ -94,34 +97,31 @@ async function readFolder(top: FileSystemDirectoryEntry, signal: AbortSignal): P
  * afterwards. The returned call goes through the folders.
  */
 export function fromDrop({ items, files }: DataTransfer): (signal: AbortSignal) => Promise<Chosen> {
-  const single: File[] = [];
-  const folders: FileSystemDirectoryEntry[] = [];
+  const entries: (File | FileSystemDirectoryEntry)[] = [];
   const dropped = [...items].filter(({ kind }) => kind === "file");
   for (const item of dropped) {
     const entry = item.webkitGetAsEntry?.();
     if (entry?.isDirectory) {
-      folders.push(entry as FileSystemDirectoryEntry);
+      entries.push(entry as FileSystemDirectoryEntry);
       continue;
     }
     const file = item.getAsFile();
-    if (file) single.push(file);
+    if (file) entries.push(file);
   }
-  if (!dropped.length) single.push(...files);
+  if (!dropped.length) entries.push(...files);
   return async (signal) => {
-    const parts: Chosen[] = [
-      {
-        files: single.map((file) => ({ path: file.name, file, isFromFolder: false })),
-        leftOut: 0,
-        folders: new Map(),
-        notAdded: [],
-      },
-    ];
-    for (const folder of folders) parts.push(await readFolder(folder, signal));
-    return {
-      files: parts.flatMap((part) => part.files),
-      leftOut: parts.reduce((sum, part) => sum + part.leftOut, 0),
-      folders: new Map(parts.flatMap((part) => [...part.folders])),
-      notAdded: parts.flatMap((part) => part.notAdded),
-    };
+    const chosen: ChosenFile[] = [];
+    const folders = new Map<string, number>();
+    const notAdded: NotAdded[] = [];
+    let leftOut = 0;
+    for (const entry of entries) {
+      if (signal.aborted) break;
+      if ("isDirectory" in entry) {
+        const skipped = await readFolder(entry, signal, chosen, notAdded);
+        folders.set(entry.name, (folders.get(entry.name) ?? 0) + skipped);
+        leftOut += skipped;
+      } else chosen.push({ path: entry.name, file: entry, isFromFolder: false });
+    }
+    return { files: chosen, leftOut, folders, notAdded };
   };
 }

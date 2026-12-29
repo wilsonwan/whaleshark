@@ -30,6 +30,8 @@ export interface Context {
 }
 
 export const noContext: Context = { folders: [], clones: [], isAgreed: false };
+export const filesTooOld =
+  "The Whaleshark on this computer is too old to keep files. Take them out, or choose another computer.";
 
 /** What agents get access to where it is. */
 type Place = "folder" | "repository";
@@ -127,7 +129,8 @@ export function AddContext({
     },
     [files],
   );
-  const isTarget = useDialogDrop(box, { takes: takesFiles, isOn: !isBusy }, (given) => {
+  const mayDrop = takesFiles && !isBusy && !isOpen && !layer && !question;
+  const isTarget = useDialogDrop(box, mayDrop, (given) => {
     files.add(given);
     onDropped();
   });
@@ -272,8 +275,7 @@ export function AddContext({
           role="alert"
           className="pr-1.5 pb-1.5 text-small text-error"
         >
-          The Whaleshark on this computer is too old to keep files. Take them out, or choose another
-          computer.
+          {filesTooOld}
         </p>
       )}
       {isReading && (

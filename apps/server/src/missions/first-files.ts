@@ -1,18 +1,16 @@
-/** How long no file may come before the first turn goes ahead without the rest. */
+import type { SessionClock } from "../timeline.ts";
+import type { LibraryRow } from "./library-store.ts";
+
+/** How long the first turn waits after the last file arrives, in milliseconds. */
 export const filesQuietMs = 60_000;
 /** The longest that the first turn waits for files, from when the project was made. */
 export const longestFilesMs = 600_000;
 
-interface Options {
-  now: () => number;
-  /** How many files of the person the project has. */
-  there: (mission: string) => number;
-}
-
 interface Awaited {
   files: number;
   createdAt: number;
-  there: number;
+  begins: boolean;
+  there: Set<string>;
   lastAt: number;
 }
 
@@ -21,26 +19,34 @@ interface Awaited {
  * number, so after a restart nothing is awaited.
  */
 export class FirstFiles {
-  readonly #options: Options;
+  readonly #clock: SessionClock;
   readonly #awaited = new Map<string, Awaited>();
 
-  constructor(options: Options) {
-    this.#options = options;
+  constructor(clock: SessionClock) {
+    this.#clock = clock;
   }
 
-  await(mission: string, files: number, createdAt: number): void {
-    this.#awaited.set(mission, { files, createdAt, there: 0, lastAt: createdAt });
+  await(mission: string, files: number, createdAt: number, begins: boolean): void {
+    for (const [id, other] of this.#awaited)
+      if (!other.begins && this.#isOver(other)) this.forget(id);
+    this.#awaited.set(mission, { files, createdAt, begins, there: new Set(), lastAt: createdAt });
   }
 
-  /** Looks what came. Returns whether the project awaited files. */
-  look(mission: string): boolean {
+  /** Returns whether to set the timer for the first turn again. */
+  changed(mission: string, rows: readonly LibraryRow[]): boolean {
     const awaited = this.#awaited.get(mission);
     if (!awaited) return false;
-    const there = this.#options.there(mission);
-    if (there >= awaited.files) this.#awaited.delete(mission);
-    else if (there > awaited.there && !this.#isOver(awaited)) awaited.lastAt = this.#options.now();
-    awaited.there = there;
-    return true;
+    const { there } = awaited;
+    const before = there.size;
+    for (const row of rows) {
+      if (row.kind !== "file" || row.origin !== "person") continue;
+      if (row.removedAt === null) there.add(row.id);
+      else there.delete(row.id);
+    }
+    if (there.size <= before) return false;
+    if (there.size >= awaited.files) this.forget(mission);
+    else if (!this.#isOver(awaited)) awaited.lastAt = this.#clock.now();
+    return awaited.begins;
   }
 
   /** Until when the first turn waits. */
@@ -52,13 +58,13 @@ export class FirstFiles {
   /** How many files are still on their way. After the wait there are none. */
   coming(mission: string): number {
     const awaited = this.#awaited.get(mission);
-    return awaited && !this.#isOver(awaited) ? awaited.files - awaited.there : 0;
+    return awaited && !this.#isOver(awaited) ? awaited.files - awaited.there.size : 0;
   }
 
   /** How many files did not come in time. */
   missed(mission: string): number {
     const awaited = this.#awaited.get(mission);
-    return awaited ? awaited.files - awaited.there : 0;
+    return awaited ? awaited.files - awaited.there.size : 0;
   }
 
   forget(mission: string): void {
@@ -70,7 +76,7 @@ export class FirstFiles {
   }
 
   #isOver(awaited: Awaited): boolean {
-    return this.#options.now() >= this.#end(awaited);
+    return this.#clock.now() >= this.#end(awaited);
   }
 }
 

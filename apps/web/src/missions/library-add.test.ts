@@ -45,7 +45,13 @@ describe("what is chosen", () => {
     );
     await finish(server);
     expect(server.paths()).toEqual(["site", "site/img", "site/img/logo.svg", "site/index.html"]);
-    expect(report(server)).toMatchObject({ refusals: [], notAdded: [], leftOut: 3 });
+    expect(report(server)).toEqual({
+      refusals: [],
+      notAdded: [],
+      leftOut: 3,
+      total: 2,
+      missing: 0,
+    });
     expect(server.calls.at(-1)?.params).toHaveProperty("fromFolder", true);
   });
 
@@ -333,6 +339,19 @@ describe("sending", () => {
 });
 
 describe("a lost connection", () => {
+  test("a stopped choice stays stopped if the first list of files never arrives", async () => {
+    const server = serverWithFiles();
+    server.holds = true;
+    await add(server, chosen("plan.md"));
+    expect(step(server).kind).toBe("comparing");
+    adderFor(server).stop();
+    await server.connect(false);
+    await server.release();
+    expect(step(server).kind).toBe("idle");
+    expect(report(server)).toBeUndefined();
+    expect(server.uploads).toHaveLength(0);
+  });
+
   test("Go on begins with the file that was under way", async () => {
     const server = serverWithFiles();
     await add(server, chosen("a", "b", "c"));

@@ -38,12 +38,6 @@ internal class DraftRow(
     val size = picks.sumOf { it.size ?: 0 }
 }
 
-/** Some of what was chosen last is in the form already. */
-internal class DraftQuestion(val chosen: LibraryChosen, val choice: LibraryChoice<OpenFile>) {
-    val others
-        get() = choice.ready.size > choice.taken.size
-}
-
 private fun topOf(path: String) = path.substringBefore('/')
 
 /** The files for a project that is not made yet. They stay on the phone until it is. */
@@ -70,7 +64,7 @@ internal class MissionDraftFiles {
     var looking by mutableStateOf(false)
         private set
 
-    var question by mutableStateOf<DraftQuestion?>(null)
+    var question by mutableStateOf<AddingQuestion?>(null)
         private set
 
     /** Whether the project is to be made as soon as the choice was looked through. */
@@ -90,6 +84,7 @@ internal class MissionDraftFiles {
     fun choose(scope: CoroutineScope, read: suspend (LibraryRoom) -> LibraryChosen) {
         if (looking || question != null) return
         looking = true
+        said = ""
         val own = ++turn
         job = scope.launch {
             try {
@@ -124,7 +119,7 @@ internal class MissionDraftFiles {
         (chosen.refused + choice.refused).forEach { refuse(it.reason) }
         if (choice.ready.isEmpty() || !fits(choice.ready, chosen)) return
         if (choice.taken.isEmpty()) return take(choice.ready, chosen)
-        question = DraftQuestion(chosen, choice)
+        question = AddingQuestion(chosen, choice)
         sends = false
     }
 
@@ -141,8 +136,7 @@ internal class MissionDraftFiles {
     fun answer(replace: Boolean) {
         val asked = question ?: return
         question = null
-        val (ready, taken) = asked.choice.run { ready to taken }
-        val picks = if (replace) ready else ready.filter { it.path !in taken }
+        val picks = asked.picks(replace)
         if (picks.isNotEmpty() && fits(picks, asked.chosen)) take(picks, asked.chosen)
     }
 

@@ -47,6 +47,23 @@ private fun Modifier.overWhatIsAbove() = layout { measurable, constraints ->
     layout(placed.width, 0) { placed.place(0, -placed.height) }
 }
 
+/** Says each change in the page that is on the screen when it comes. */
+@Composable
+internal fun AddingAnnouncement(adding: LibraryAdding) {
+    var words by remember(adding) { mutableStateOf("") }
+    LaunchedEffect(adding, adding.said) {
+        if (adding.said.isEmpty()) return@LaunchedEffect
+        words = revealHidden(adding.said).text
+        adding.spoken()
+    }
+    Box(
+        Modifier.semantics {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = words
+        }
+    )
+}
+
 /** The round button that adds to the open folder, with the dialogs that belong to it. */
 @Composable
 internal fun LibraryPlus(tab: LibraryTab, folders: (() -> Unit)?) {
@@ -54,12 +71,7 @@ internal fun LibraryPlus(tab: LibraryTab, folders: (() -> Unit)?) {
     val desk = host.desk
     val adding = desk.adding
     DisposableEffect(desk) { onDispose(desk.shows()) }
-    Box(
-        Modifier.semantics {
-            liveRegion = LiveRegionMode.Polite
-            contentDescription = adding.said
-        }
-    )
+    AddingAnnouncement(adding)
     BackHandler(tab.trail.deep && tab.trail.search == null, tab.trail::back)
     if (tab.archived) return
     var naming by rememberSaveable { mutableStateOf<String?>(null) }
@@ -78,7 +90,7 @@ internal fun LibraryPlus(tab: LibraryTab, folders: (() -> Unit)?) {
             if (one) "“$name” is already here. Replace it?"
             else "${choice.taken.size} of ${question.all} files are already here.",
             if (one) "The old one can be brought back." else "The old ones can be brought back.",
-            "Leave them out".takeIf { question.all > choice.taken.size },
+            "Leave them out".takeIf { question.others },
             adding::cancelQuestion,
             adding::answer,
         )
