@@ -129,6 +129,7 @@ class ScriptedMissions {
         archivedAt: Long? = null,
         createdAt: Long = ++clock,
         notify: String? = "coordinator-and-needs-you",
+        color: String? = null,
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -137,6 +138,7 @@ class ScriptedMissions {
                 put("id", id)
                 put("title", title)
                 put("icon", icon)
+                color?.let { put("color", it) }
                 put("goal", goal)
                 put("endless", endless)
                 putJsonArray("folders") { folders.forEach(::add) }
@@ -192,6 +194,7 @@ class ScriptedMissions {
                     "archivedAt",
                 )) put(key, mission.getValue(key))
             mission["notify"]?.let { put("notify", it) }
+            mission["color"]?.let { put("color", it) }
             put("done", parts.count { it["state"] == JsonPrimitive("done") })
             put("total", parts.size)
             counts.getValue(id).forEach(::put)
@@ -239,7 +242,7 @@ class ScriptedMissions {
         return when (method) {
             "missions.get" -> detail to null
             "missions.update" -> {
-                change(id, params - "id")
+                change(id, params - "id" - "ifUnchanged")
                 mission(id) to entity(id)
             }
             "missions.archive" -> {

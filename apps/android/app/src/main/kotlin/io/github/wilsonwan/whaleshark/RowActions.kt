@@ -45,7 +45,8 @@ internal enum class Snooze {
 
 private val MORNING = LocalTime.of(9, 0)
 
-internal enum class RowAction(val label: String, val icon: ImageVector) {
+internal enum class RowAction(override val label: String, override val icon: ImageVector) :
+    SwipeChoice {
     PIN("Pin", LineIcons.pin),
     UNPIN("Unpin", LineIcons.pin),
     KEEP("Keep in the list", LineIcons.messagesSquare),
@@ -61,6 +62,10 @@ internal enum class RowAction(val label: String, val icon: ImageVector) {
     DELETE("Delete", LineIcons.trash),
 }
 
+/** Whether this is the chat of a project. */
+private val SessionRow.coordinates
+    get() = (owner as? MissionOf)?.let { it.part == null && it.session == id } == true
+
 /** [keeps] says whether the server can put the session of a run among the person's own. */
 internal fun SessionRow.choices(
     section: Section,
@@ -69,7 +74,9 @@ internal fun SessionRow.choices(
     deletes: Boolean = false,
 ) = buildList {
     if (session.move.blocksWriting) return@buildList
-    if ((owner as? MissionOf)?.let { it.part == null && it.session == id } == true) {
+    if (coordinates) {
+        if (section != Section.ARCHIVED)
+            add(if (session.pinnedAt == null) RowAction.PIN else RowAction.UNPIN)
         add(if (session.unread) RowAction.READ else RowAction.UNREAD)
         return@buildList
     }
@@ -157,15 +164,18 @@ internal val RowAction.undo
             else -> null
         }
 
-internal val JustDone.text
-    get() =
-        when (action) {
-            RowAction.SUGGEST -> "Session renamed"
-            RowAction.PIN -> "Session pinned"
-            RowAction.UNPIN -> "Session unpinned"
-            RowAction.SNOOZE -> "Session snoozed"
-            else -> "Session archived"
-        }
+internal val JustDone.text: String
+    get() {
+        val done =
+            when (action) {
+                RowAction.SUGGEST -> "renamed"
+                RowAction.PIN -> "pinned"
+                RowAction.UNPIN -> "unpinned"
+                RowAction.SNOOZE -> "snoozed"
+                else -> "archived"
+            }
+        return if (row.coordinates) "Project $done" else "Session $done"
+    }
 
 internal class RowActions(
     private val machine: MachineSessions,

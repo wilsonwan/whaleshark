@@ -291,6 +291,70 @@ class MissionsTest {
     }
 
     @Test
+    fun aNewTitleIsSentAloneAndCheckedWhenTheServerCan() {
+        val plain = Missions.rename(id, "Kites")
+        assertEquals("missions.update", plain.method.name)
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("title", "Kites")
+            },
+            plain.params,
+        )
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("title", "Kites")
+                putJsonObject("ifUnchanged") { put("title", "Shop") }
+            },
+            Missions.rename(id, "Kites", expected = "Shop").params,
+        )
+    }
+
+    @Test
+    fun aNewLookIsSentAlone() {
+        val sent = params("missions.update")
+        assertTrue(Missions.look(id, icon = "", color = "").params in sent)
+        assertEquals("missions.update", Missions.look(id, icon = "").method.name)
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("icon", "")
+            },
+            Missions.look(id, icon = "").params,
+        )
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("color", "red")
+            },
+            Missions.look(id, color = MissionColor.RED.wire).params,
+        )
+        assertThrows(IllegalArgumentException::class.java) { Missions.look(id) }
+    }
+
+    @Test
+    fun aColourIsReadAndAnyOtherValueIsNone() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun listed(value: JsonObject) = (entity("mission", value) as EntityData.Mission).color
+        fun read(value: JsonObject) = detail(whole.with("mission", value)).mission.color
+        val raw = whole.obj("mission")
+        for (color in MissionColor.entries) {
+            assertEquals(color, listed(data.with("color", color.wire)))
+            assertEquals(color, read(raw.with("color", color.wire)))
+        }
+        val others =
+            listOf("", "light-green", "RED").map(::JsonPrimitive) +
+                listOf(JsonNull, JsonPrimitive(1), JsonArray(emptyList()), JsonObject(emptyMap()))
+        for (other in others) {
+            assertNull(listed(JsonObject(data + ("color" to other))))
+            assertNull(read(JsonObject(raw + ("color" to other))))
+        }
+        assertNull(listed(JsonObject(data - "color")))
+        assertNull(read(JsonObject(raw - "color")))
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")

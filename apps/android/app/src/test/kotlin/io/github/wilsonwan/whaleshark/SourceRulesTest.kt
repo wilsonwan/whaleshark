@@ -53,6 +53,14 @@ class SourceRulesTest {
     }
 
     @Test
+    fun whatTheServerSaysOfItselfNeedsNoAnnouncement() {
+        assertEquals(
+            listOf("SOME_FEATURE"),
+            featureChecks("OTHER in open.serverHello.features && SOME_FEATURE in open.features"),
+        )
+    }
+
+    @Test
     fun hasChecksLiteralFeaturesButJsonFieldsAreNotFeatures() {
         val source =
             """
@@ -152,6 +160,7 @@ private val jsonReader = Regex("""(?m)^private fun JSONObject\..*(?:\n[ \t].*)*"
 private fun featureChecks(source: String) =
     featureCheck
         .findAll(source)
+        .filterNot { it.value.endsWith("serverHello.features") }
         .filterNot { match ->
             match.value.startsWith("has(") &&
                 jsonReader.findAll(source).any { match.range.first in it.range }

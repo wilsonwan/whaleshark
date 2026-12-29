@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
 import kotlin.time.Duration.Companion.days
@@ -112,6 +113,18 @@ class MachineStateTest {
             phone.noAttempt()
             assertTrue(machine.state.value is MachineState.Connected)
         }
+    }
+
+    @Test
+    fun theColoursOfProjectsNeedOnlyTheServer() = phoneTest { phone ->
+        phone.server.greeting =
+            (phone.server.greeting as Hello).copy(features = listOf(MISSION_LOOKS))
+        val machine = phone.machine()
+        machine.start()
+        phone.attach(phone.next())
+        val state = machine.reaches<MachineState.Connected>()
+        assertTrue(state.missionLooks)
+        assertEquals(emptyList<String>(), state.features)
     }
 
     @Test

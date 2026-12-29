@@ -247,6 +247,7 @@ sealed interface EntityData {
          * [MISSION_NOTICES].
          */
         val notify: String? = null,
+        val color: MissionColor? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission"

@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -51,17 +52,24 @@ private const val RESISTANCE = 0.25f
 /** After this, a row that still stands in the list, as in a search, comes back into it. */
 private const val STAYS_MS = 600L
 
+/** Something that a swipe of a row can do. */
+internal interface SwipeChoice {
+    val name: String
+    val label: String
+    val icon: ImageVector
+}
+
 /** What a swipe of a row does. [far] is what a swipe all the way to the end does. */
-internal class SwipeSides(
-    val start: RowAction?,
-    val end: List<RowAction>,
-    val far: RowAction?,
+internal class SwipeSides<A : SwipeChoice>(
+    val start: A?,
+    val end: List<A>,
+    val far: A?,
 ) {
     val any
         get() = start != null || end.isNotEmpty()
 }
 
-internal fun swipeSides(choices: List<RowAction>, running: Boolean): SwipeSides {
+internal fun swipeSides(choices: List<RowAction>, running: Boolean): SwipeSides<RowAction> {
     val end =
         listOf(RowAction.SNOOZE, RowAction.WAKE, RowAction.ARCHIVE).filter {
             it in choices && (it != RowAction.ARCHIVE || !running)
@@ -113,7 +121,7 @@ private class SwipeState(private val swipes: Swipes, private val key: Any) {
         if (!isOpen) swipes.open = null
     }
 
-    fun drag(by: Float, sides: SwipeSides) {
+    fun drag(by: Float, sides: SwipeSides<*>) {
         pulled += by
         val open = isOpen
         offset =
@@ -125,7 +133,7 @@ private class SwipeState(private val swipes: Swipes, private val key: Any) {
             }.coerceIn(-width, width)
     }
 
-    fun far(sides: SwipeSides) =
+    fun far(sides: SwipeSides<*>) =
         sides.far != null && -offset >= maxOf(width * ARCHIVE_SHARE, buttons * 1.25f)
 
     fun rest(scope: CoroutineScope, open: Boolean, velocity: Float = 0f) {
@@ -166,11 +174,11 @@ private class SwipeState(private val swipes: Swipes, private val key: Any) {
  * second argument.
  */
 @Composable
-internal fun SwipeRow(
+internal fun <A : SwipeChoice> SwipeRow(
     swipes: Swipes,
     key: Any,
-    sides: SwipeSides,
-    act: (action: RowAction, done: (succeeded: Boolean) -> Unit) -> Unit,
+    sides: SwipeSides<A>,
+    act: (action: A, done: (succeeded: Boolean) -> Unit) -> Unit,
     row: @Composable (openedOr: (() -> Unit) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -188,7 +196,7 @@ internal fun SwipeRow(
     LaunchedEffect(state) {
         snapshotFlow { state.isOpen }.collect { if (!it) state.close(scope) }
     }
-    fun far(action: RowAction) {
+    fun far(action: A) {
         state.leave(scope)
         perform(action) { succeeded ->
             scope.launch {
@@ -312,7 +320,7 @@ private fun Modifier.beside(state: SwipeState, end: Boolean) = layout { actions,
 
 @Composable
 private fun SwipeAction(
-    action: RowAction,
+    action: SwipeChoice,
     armed: Boolean,
     modifier: Modifier,
     click: () -> Unit,
