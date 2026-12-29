@@ -27,6 +27,10 @@ export interface AddingReport {
   refusals: readonly string[];
   notAdded: readonly NotAdded[];
   leftOut: number;
+  /** How many files the choices had that it tells of. */
+  total: number;
+  /** How many of them were not added. */
+  missing: number;
 }
 
 export interface AddingState {
@@ -71,6 +75,9 @@ export class Adder {
   #state: AddingState = { step: { kind: "idle" }, report: undefined, said: "" };
   #stop = new AbortController();
   #isRunning = false;
+  /** How many files the choice under way has, and whether the report counts them. */
+  #size = 0;
+  #isCounted = false;
   /** Ends the wait for the person: for the answer to the question, or for Go on. */
   #reply: ((answer: Answer) => void) | undefined;
 
@@ -110,14 +117,23 @@ export class Adder {
     for (const listener of this.#listeners) listener();
   }
 
-  #report({ refusals = [], notAdded = [], leftOut = 0 }: Partial<AddingReport>) {
+  #report({
+    refusals = [],
+    notAdded = [],
+    leftOut = 0,
+    missing = notAdded.length,
+  }: Partial<Omit<AddingReport, "total">>) {
     if (!refusals.length && !notAdded.length && !leftOut) return;
     const before = this.#state.report;
+    const isCounted = before !== undefined && this.#isCounted;
+    this.#isCounted = true;
     this.#publish({
       report: {
         refusals: [...(before?.refusals ?? []), ...refusals],
         notAdded: [...(before?.notAdded ?? []), ...notAdded],
         leftOut: (before?.leftOut ?? 0) + leftOut,
+        total: (before?.total ?? 0) + (isCounted ? 0 : this.#size),
+        missing: (before?.missing ?? 0) + missing,
       },
     });
   }
@@ -148,11 +164,18 @@ export class Adder {
   async #addChoice(choice: Choice, signal: AbortSignal): Promise<number> {
     const { files: chosen, notAdded, leftOut } = await choice.chosen(signal);
     if (signal.aborted) return 0;
+    this.#size = chosen.length + notAdded.length;
+    this.#isCounted = false;
     const list = await this.#latest(chosen.length, signal);
     if (!list) return 0;
     const plan = planAdding(list, choice.folder, chosen);
     if (plan.refusal) {
-      this.#report({ refusals: [`Nothing was added. ${plan.refusal}`], notAdded, leftOut });
+      this.#report({
+        refusals: [`Nothing was added. ${plan.refusal}`],
+        notAdded,
+        leftOut,
+        missing: this.#size,
+      });
       return 0;
     }
     this.#report({ notAdded: [...notAdded, ...plan.notAdded], leftOut });
@@ -181,7 +204,7 @@ export class Adder {
       } catch (problem) {
         const { message, code } = problem as MissionError;
         if (code !== "lost") {
-          this.#report({ refusals: [`Nothing was added. ${message}`] });
+          this.#report({ refusals: [`Nothing was added. ${message}`], missing: this.#size });
           return undefined;
         }
         if ((await this.#ask({ kind: "paused", added: 0, total })) === "cancel") return undefined;
@@ -193,12 +216,12 @@ export class Adder {
   async #send(choice: Choice, files: readonly Sent[], signal: AbortSignal): Promise<number> {
     let added = 0;
     let finished = begin("upload");
+    const waiting = [...files];
     const isRestarting = () => {
-      if (!finished) this.#report({ refusals: [updating] });
+      if (!finished) this.#report({ refusals: [updating], missing: waiting.length });
       return !finished;
     };
     if (isRestarting()) return 0;
-    const waiting = [...files];
     while (waiting.length && !signal.aborted) {
       const [file] = waiting;
       const at = files.length - waiting.length + 1;
@@ -279,7 +302,7 @@ export class Adder {
       libraryOf(this.#store, this.#id).apply(withEntry(pinned.entry));
     } catch (problem) {
       const reason = `It was added, but not pinned. ${(problem as Error).message}`;
-      this.#report({ notAdded: [{ path, reason }] });
+      this.#report({ notAdded: [{ path, reason }], missing: 0 });
     }
   }
 }

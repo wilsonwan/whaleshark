@@ -69,6 +69,7 @@ export const lucideIcons = {
   fileType: "file-type",
   film: "film",
   folder: "folder",
+  folderInput: "folder-input",
   folderPlus: "folder-plus",
   funnel: "funnel",
   gauge: "gauge",

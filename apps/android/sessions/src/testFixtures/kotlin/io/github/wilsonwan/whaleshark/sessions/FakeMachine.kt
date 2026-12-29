@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
@@ -669,6 +670,7 @@ class FakeMachine(
                 nextConnection++,
                 throughHub = throughHub,
                 missionLooks = MISSION_LOOKS in features,
+                missionLibrary = MISSION_LIBRARY in features,
             )
     }
 

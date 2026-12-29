@@ -17,6 +17,16 @@ const { id } = mission;
 const update = (params: object) =>
   missionMethods["missions.update"].params.safeParse({ id, ...params }).success;
 
+test("a new project names how many files the app will add, and the answer does not", () => {
+  const { params, result } = missionMethods["missions.create"];
+  const [given] = missionExamples["missions.create"].params;
+  const accepts = (files: unknown) => params.safeParse({ ...given, files }).success;
+  for (const files of [undefined, 1, missionLimits.library]) expect(accepts(files)).toBe(true);
+  for (const files of [0, missionLimits.library + 1, 1.5, "1"]) expect(accepts(files)).toBe(false);
+  const answer = { mission: { ...mission, files: 3 } };
+  expect(result.parse(answer).mission).not.toHaveProperty("files");
+});
+
 test("a change of a thread says one thing", () => {
   const { params } = missionMethods["missions.changeThread"];
   const thread = { id: "m".repeat(22), thread: "t".repeat(22) };

@@ -189,9 +189,7 @@ test("a new project keeps its words when changing computers", async () => {
   await user.click(await screen.findByRole("option", { name: "Forge" }));
   for (const value of ["Shop", "Sell kites", "Ask first"])
     expect(screen.getByDisplayValue(value)).toBeTruthy();
-  expect(
-    screen.getByText("Folders and repositories help the agents to know the subject."),
-  ).toBeTruthy();
+  expect(screen.getByText(/^Drop files or folders here, or add them with the plus\./)).toBeTruthy();
 });
 
 test("opening a project of another computer takes away the mark that a person set", async () => {

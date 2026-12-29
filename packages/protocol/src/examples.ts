@@ -2322,6 +2322,7 @@ export const missionExamples = {
         folders: [apiId],
         coordinator: missionWorker,
         worker: missionWorker,
+        files: 12,
       },
       { title: "Kites", icon: "", coordinator: missionWorker, worker: missionWorker },
     ],

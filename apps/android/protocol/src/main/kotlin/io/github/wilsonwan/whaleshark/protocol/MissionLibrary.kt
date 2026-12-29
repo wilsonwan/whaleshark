@@ -18,6 +18,7 @@ object LibraryLimits {
     const val DEPTH = 10
     const val NAME = 255
     const val PAGE = 100
+    const val BYTES = 1024L * 1024 * 1024
 }
 
 /** How many [files] the library of a mission shows, and when it last changed: 0 for never. */

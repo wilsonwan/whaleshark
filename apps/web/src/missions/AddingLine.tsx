@@ -59,7 +59,7 @@ export function AddingLine({
   );
 }
 
-function Line({
+export function Line({
   words,
   name,
   isAlert = false,
@@ -101,16 +101,16 @@ function Names({ paths, className }: { paths: readonly string[]; className?: str
   );
 }
 
-const leftOutWords = (count: number) =>
+export const leftOutWords = (count: number) =>
   count === 1
     ? "1 hidden file or folder of packages was left out."
     : `${count} hidden files or folders of packages were left out.`;
 
-function Report({
+export function Report({
   report: { refusals, notAdded, leftOut },
   onDismiss,
 }: {
-  report: AddingReport;
+  report: Pick<AddingReport, "refusals" | "notAdded" | "leftOut">;
   onDismiss: () => void;
 }) {
   const byReason = new Map<string, string[]>();
@@ -147,25 +147,29 @@ function Report({
 export function ReplaceQuestion({
   taken,
   hasOthers,
+  isInForm = false,
   opener,
   onAnswer,
 }: {
   taken: readonly string[];
   hasOthers: boolean;
+  /** Whether they are only in the form of a new project, where the old ones cannot come back. */
+  isInForm?: boolean;
   opener: () => HTMLElement | null;
   onAnswer: (answer: Answer) => void;
 }) {
   const replace = useRef<HTMLButtonElement>(null);
   const count = taken.length;
+  const where = isInForm ? "in the list" : "here";
   return (
     <Dialog
       open
       title={
         count > 1
-          ? `${count} of these files are here already`
+          ? `${count} of these files are ${where} already`
           : hasOthers
-            ? "1 of these files is here already"
-            : "This file is here already"
+            ? `1 of these files is ${where} already`
+            : `This file is ${where} already`
       }
       initialFocus={replace}
       finalFocus={() => opener() ?? true}
@@ -183,9 +187,11 @@ export function ReplaceQuestion({
       }
     >
       <Names paths={taken} className="flex flex-col gap-1" />
-      <p className="text-muted">
-        {count === 1 ? "The old one" : "The old ones"} can be brought back from Removed files.
-      </p>
+      {!isInForm && (
+        <p className="text-muted">
+          {count === 1 ? "The old one" : "The old ones"} can be brought back from Removed files.
+        </p>
+      )}
     </Dialog>
   );
 }

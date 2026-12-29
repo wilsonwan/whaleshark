@@ -34,6 +34,7 @@ import { coordinatorOf, whenListed } from "./acts";
 import { AddContext, noContext, type Context } from "./AddContext";
 import { agentIn, AgentLine, coordinatorProblem, unable, useStartingAgent } from "./AgentLine";
 import { DiscardQuestion } from "./DiscardQuestion";
+import { filesOf, FormFiles, useFormFiles } from "./form-files";
 import {
   check,
   focusProblem,
@@ -44,6 +45,7 @@ import {
   type Problems,
 } from "./Fields";
 import type { Look } from "./IconPicker";
+import { adderOf } from "./library-add";
 import { Failure } from "./rows";
 import { WorkFields, type Work } from "./WorkFields";
 
@@ -108,6 +110,7 @@ export function NewMission({
 }) {
   const source = useSource();
   const [draft, setDraft] = useState(emptyDraft);
+  const [files] = useState(() => new FormFiles());
   const known = useSourceState()?.machines ?? [];
   const computers = machines.includes(machine) ? machines : [machine, ...machines];
   const scope = source.forMachine?.(machine) ?? source;
@@ -126,6 +129,7 @@ export function NewMission({
         }
         draft={draft}
         setDraft={setDraft}
+        files={files}
         onComputer={(id) => {
           setDraft((before) => ({
             ...before,
@@ -137,7 +141,10 @@ export function NewMission({
           }));
           onComputer(id);
         }}
-        onClose={onClose}
+        onClose={() => {
+          files.stop();
+          onClose();
+        }}
       />
     </SourceProvider>
   );
@@ -154,6 +161,7 @@ function LeaderName({ leader }: { leader: MissionAgent }) {
 function NewMissionDialog({
   draft,
   setDraft,
+  files,
   machine,
   computers,
   onComputer,
@@ -162,6 +170,7 @@ function NewMissionDialog({
   machine: string;
   draft: Draft;
   setDraft: (change: SetStateAction<Draft>) => void;
+  files: FormFiles;
   computers: { value: string; label: string }[];
   onComputer: (machine: string) => void;
   onClose: () => void;
@@ -190,6 +199,8 @@ function NewMissionDialog({
   const isAway = snapshot?.connection === undefined;
   const isShort = snapshot?.takesOnlyNames ?? true;
   const hasLooks = snapshot?.hasLooks ?? false;
+  const takesFiles = snapshot?.hasLibrary ?? false;
+  const { rows, isReading, isAwaited } = useFormFiles(files);
   const { failure, call } = useCall(store);
 
   const { title, goal, context, work, mode, rules } = draft;
@@ -233,10 +244,12 @@ function NewMissionDialog({
       ...(context.clones.length > 0 && {
         clones: "Wait until it is here, or take it out of the list.",
       }),
+      ...(rows.length > 0 && !takesFiles && { files: "This computer keeps no files." }),
       ...(Array.from(rules).length > missionLimits.rules && { rules: "The rules are too long." }),
     };
     if (Object.keys(found).length) return show(found);
     if (isAway) return setRefused(true);
+    if (isReading) return files.setAwaited(true);
     if (from.list.status === "loading") return setDoing("waits");
     const lacking = agentProblems();
     if (Object.keys(lacking).length || !leads || !works) {
@@ -245,6 +258,7 @@ function NewMissionDialog({
     }
     isCreating.current = true;
     setDoing("creates");
+    const chosen = filesOf(rows);
     const made = await call("missions.create", {
       title: title.trim(),
       icon: look.icon,
@@ -258,6 +272,7 @@ function NewMissionDialog({
       maxSessions: work.maxSessions,
       rules,
       ...(mode && { mode }),
+      ...(chosen.length && { files: chosen.length }),
     });
     if (!made) {
       isCreating.current = false;
@@ -266,6 +281,12 @@ function NewMissionDialog({
       return;
     }
     const { id, session } = made.mission;
+    if (chosen.length)
+      adderOf(store!, id).add({
+        source,
+        folder: "",
+        chosen: () => ({ files: chosen, leftOut: 0, folders: new Map(), notAdded: [] }),
+      });
     await whenListed(
       source,
       () =>
@@ -279,10 +300,12 @@ function NewMissionDialog({
   }
 
   const goOn = useEffectEvent(() => void create());
-  const canGoOn = doing === "waits" && from.list.status !== "loading";
+  const canGoOn = isAwaited ? !isReading : doing === "waits" && from.list.status !== "loading";
   useEffect(() => {
-    if (canGoOn) goOn();
-  }, [canGoOn]);
+    if (!canGoOn) return;
+    files.setAwaited(false);
+    goOn();
+  }, [canGoOn, files]);
 
   function onKeyDown(event: KeyboardEvent<HTMLFieldSetElement>) {
     if (event.key !== "Enter" || event.nativeEvent.isComposing || event.altKey) return;
@@ -296,9 +319,11 @@ function NewMissionDialog({
 
   function leave() {
     if (isCreating.current) return;
-    if (holdsSomething(draft, from.starting)) setAsking(true);
+    if (rows.length > 0 || isReading || holdsSomething(draft, from.starting)) setAsking(true);
     else onClose();
   }
+
+  const isBusy = doing !== undefined || isAwaited;
 
   return (
     <Dialog
@@ -314,11 +339,11 @@ function NewMissionDialog({
           </Button>
           <Button
             variant="primary"
-            aria-disabled={doing ? true : undefined}
-            icon={doing && <LoaderCircle aria-hidden className="motion-safe:animate-spin" />}
+            aria-disabled={isBusy || undefined}
+            icon={isBusy && <LoaderCircle aria-hidden className="motion-safe:animate-spin" />}
             onClick={() => void create()}
           >
-            {doing ? "Creating…" : "Create project"}
+            {isBusy ? "Creating…" : "Create project"}
           </Button>
         </>
       }
@@ -362,6 +387,10 @@ function NewMissionDialog({
           value={{ ...context, folders }}
           filledIn={context.folders.length ? undefined : only[0]}
           projects={projects}
+          files={files}
+          takesFiles={takesFiles}
+          isBusy={isBusy}
+          onDropped={() => titleField.current?.focus()}
           error={problems.folders}
           cloneError={problems.clones}
           isOptional={isShort}

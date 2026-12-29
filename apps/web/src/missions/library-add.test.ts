@@ -45,7 +45,7 @@ describe("what is chosen", () => {
     );
     await finish(server);
     expect(server.paths()).toEqual(["site", "site/img", "site/img/logo.svg", "site/index.html"]);
-    expect(report(server)).toEqual({ refusals: [], notAdded: [], leftOut: 3 });
+    expect(report(server)).toMatchObject({ refusals: [], notAdded: [], leftOut: 3 });
     expect(server.calls.at(-1)?.params).toHaveProperty("fromFolder", true);
   });
 
@@ -203,8 +203,22 @@ describe("the limits", () => {
       { path: "b", reason },
       { path: "c", reason },
     ]);
+    expect(report(server)).toMatchObject({ total: 3, missing: 2 });
     expect(server.uploads).toHaveLength(2);
     expect(step(server).kind).toBe("idle");
+  });
+
+  test("the report counts each choice once, and all of its files when nothing was added", async () => {
+    const server = limited({ files: 3 });
+    const large = sized("large", server.library.limits.fileBytes + 1);
+    await add(server, fromDialog([large, text("a")]));
+    await server.uploads[0]!.end(failed("The server could not store it.", "failed"));
+    expect(report(server)).toMatchObject({ total: 2, missing: 2 });
+    await add(server, chosen("b", "c", "d"));
+    expect(report(server)).toMatchObject({ total: 5, missing: 5 });
+    await add(server, chosen("e", "g/.hidden/f"));
+    await finish(server, 1);
+    expect(report(server)).toMatchObject({ total: 6, missing: 5, leftOut: 1 });
   });
 });
 

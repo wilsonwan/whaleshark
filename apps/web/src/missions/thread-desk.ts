@@ -47,6 +47,8 @@ interface DeskState {
   troubles: readonly Trouble[];
   /** Whether the pane of the project is on the screen, where notices stand. */
   hasPane: boolean;
+  /** Whether that pane shows the files. */
+  hasFiles: boolean;
 }
 
 const nobody: ReadonlySet<string> = new Set();
@@ -113,6 +115,7 @@ function createDesk(
     isResolving: false,
     troubles: [],
     hasPane: false,
+    hasFiles: false,
   };
   let stops: (() => void)[] = [];
 

@@ -10,6 +10,7 @@ import io.github.wilsonwan.whaleshark.protocol.DirectoryStore
 import io.github.wilsonwan.whaleshark.protocol.Event
 import io.github.wilsonwan.whaleshark.protocol.Hub
 import io.github.wilsonwan.whaleshark.protocol.ListedComputer
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
 import io.github.wilsonwan.whaleshark.protocol.Phones
@@ -1120,6 +1121,7 @@ internal constructor(
                                     clockAhead =
                                         open.serverHello.now?.let { it - parts.now() } ?: 0,
                                     missionLooks = MISSION_LOOKS in open.serverHello.features,
+                                    missionLibrary = MISSION_LIBRARY in open.serverHello.features,
                                 ),
                                 target,
                             )

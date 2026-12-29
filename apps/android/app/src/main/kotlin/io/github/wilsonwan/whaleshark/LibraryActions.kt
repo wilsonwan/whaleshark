@@ -177,12 +177,8 @@ internal class LibraryHost(
 
     private suspend fun folder() = (context.applicationContext as WhalesharkApp).captures.await()
 
-    private fun type(entry: LibraryEntry): String {
-        val ending = nameOf(entry.path).substringAfterLast('.', "").lowercase()
-        return entry.mediaType
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ending)
-            ?: "application/octet-stream"
-    }
+    private fun type(entry: LibraryEntry) =
+        entry.mediaType ?: typeByName(entry.path) ?: "application/octet-stream"
 
     fun share(entry: LibraryEntry) =
         read(entry, "Reading…") {
@@ -321,3 +317,7 @@ internal fun rememberLibraryHost(
     }
     return host
 }
+
+/** What Android takes a file for that has only this name. */
+internal fun typeByName(path: String): String? =
+    MimeTypeMap.getSingleton().getMimeTypeFromExtension(endingOf(path))

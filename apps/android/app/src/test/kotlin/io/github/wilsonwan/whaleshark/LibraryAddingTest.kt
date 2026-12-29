@@ -1,15 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
-import android.app.Activity
-import android.content.ClipData
-import android.content.ContentProvider
-import android.content.ContentValues
-import android.content.Intent
-import android.database.MatrixCursor
 import android.net.Uri
-import android.provider.DocumentsContract
-import android.provider.DocumentsContract.Document
-import android.provider.OpenableColumns
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
@@ -23,126 +14,30 @@ import kotlinx.serialization.json.*
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-
-private const val AUTHORITY = "picks"
-private const val TREES = "trees"
-
-/** The files of another app by their number, and a tree of folders by the path in it. */
-internal class OtherFiles(private val tree: List<String> = emptyList()) : ContentProvider() {
-    val names = mutableListOf<Pair<String, Long?>>()
-
-    override fun onCreate() = true
-
-    override fun getType(uri: Uri): String? = null
-
-    private fun document(path: String, folder: Boolean): Array<Any?> =
-        arrayOf(
-            path,
-            path.substringAfterLast('/'),
-            if (folder) Document.MIME_TYPE_DIR else "text/plain",
-            if (folder) null else path.length.toLong(),
-        )
-
-    override fun query(
-        uri: Uri,
-        projection: Array<out String>?,
-        selection: String?,
-        selectionArgs: Array<out String>?,
-        sortOrder: String?,
-    ): MatrixCursor {
-        if (uri.authority == AUTHORITY) {
-            val (name, size) = names[uri.lastPathSegment!!.toInt()]
-            return MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
-                addRow(arrayOf<Any?>(name, size))
-            }
-        }
-        if (uri.lastPathSegment != "children")
-            return MatrixCursor(arrayOf(Document.COLUMN_DISPLAY_NAME)).apply {
-                addRow(arrayOf(DocumentsContract.getDocumentId(uri).substringAfterLast('/')))
-            }
-        val of = DocumentsContract.getDocumentId(uri)
-        val columns =
-            arrayOf(
-                Document.COLUMN_DOCUMENT_ID,
-                Document.COLUMN_DISPLAY_NAME,
-                Document.COLUMN_MIME_TYPE,
-                Document.COLUMN_SIZE,
-            )
-        return MatrixCursor(columns).apply {
-            val below = tree.filter { it.startsWith("$of/") }.map { it.removePrefix("$of/") }
-            for ((name, files) in below.groupBy { it.substringBefore('/') }) addRow(
-                document("$of/$name", folder = files.first() != name)
-            )
-        }
-    }
-
-    override fun insert(uri: Uri, values: ContentValues?): Uri = error("Unexpected insert")
-
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
-        error("Unexpected delete")
-
-    override fun update(
-        uri: Uri,
-        values: ContentValues?,
-        selection: String?,
-        selectionArgs: Array<out String>?,
-    ): Int = error("Unexpected update")
-}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @Config(qualifiers = "w400dp-h900dp")
 class LibraryAddingTest : LibraryFixture() {
     private val firstRun = appRun
-    private var others = OtherFiles()
+    private val picked = PickedFiles(this)
 
     @After
     fun sameRun() {
         appRun = firstRun
     }
 
-    private fun uri(index: Int) = Uri.parse("content://$AUTHORITY/$index")
-
-    /** Lets the other app have files with these names, whose text is the name. */
-    private fun others(vararg names: String): List<Uri> {
-        install(AUTHORITY, others)
-        return names.map { name ->
-            val uri = uri(others.names.size)
-            others.names += name to name.length.toLong()
-            readable(uri, name)
-            uri
-        }
-    }
-
-    private fun readable(uri: Uri, text: String) =
-        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) { text.byteInputStream() }
+    private fun others(vararg names: String) = picked.files(*names)
 
     private fun book() = shell.machines.value!!.single().sessions!!.library
 
     private fun TestScope.launch(entry: String): Int {
         go("files-add", entry)
-        return shadowOf(compose.activity).nextStartedActivityForResult.requestCode
+        return picked.request()
     }
-
-    private fun give(request: Int, result: Intent) = compose.runOnUiThread {
-        compose.activity.activityResultRegistry.dispatchResult(
-            request,
-            Activity.RESULT_OK,
-            result,
-        )
-    }
-
-    private fun chosen(uris: List<Uri>) =
-        Intent().apply {
-            clipData =
-                ClipData.newRawUri(null, uris.first()).also { clip ->
-                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
-                }
-        }
 
     private fun TestScope.choose(uris: List<Uri>, entry: String = "add-files") =
-        give(launch(entry), chosen(uris))
+        picked.give(launch(entry), uris)
 
     private fun FakeMachine.added() =
         asked("missions.libraryAdd").map { it.getValue("path").jsonPrimitive.content }
@@ -194,25 +89,20 @@ class LibraryAddingTest : LibraryFixture() {
 
     @Test
     fun aWholeFolderIsAddedWithoutWhatIsHidden() = runTest {
-        others =
-            OtherFiles(
+        val picked =
+            PickedFiles(
+                this@LibraryAddingTest,
                 listOf(
                     "root/Recipes/tea.txt",
                     "root/Recipes/.git/config",
                     "root/Recipes/node_modules/a/b.js",
                     "root/Recipes/Hot/milk.txt",
                     "root/Recipes/.hidden",
-                )
+                ),
             )
-        install(TREES, others)
-        val tree = DocumentsContract.buildTreeDocumentUri(TREES, "root/Recipes")
-        for (path in listOf("root/Recipes/tea.txt", "root/Recipes/Hot/milk.txt")) readable(
-            DocumentsContract.buildDocumentUriUsingTree(tree, path),
-            path,
-        )
         val fake = open()
         files()
-        give(launch("add-folder"), Intent().setData(tree))
+        picked.give(launch("add-folder"), picked.folder("root/Recipes"))
         untilAdded(4)
         assertEquals(listOf("Recipes/tea.txt", "Recipes/Hot/milk.txt"), fake.added())
         assertTrue(
@@ -408,7 +298,7 @@ class LibraryAddingTest : LibraryFixture() {
         endApp()
         settle()
         loaded("files-path")
-        give(request, chosen(uris))
+        picked.give(request, uris)
         untilAdded(2)
         assertEquals(listOf("Drinks/menu.pdf"), fake.added())
     }

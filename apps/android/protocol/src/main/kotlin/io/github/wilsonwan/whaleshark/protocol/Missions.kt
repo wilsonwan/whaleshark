@@ -726,9 +726,10 @@ object Missions {
     /**
      * Makes a mission and its coordinator, which begins at once. An empty goal and no folders are
      * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end. Only
-     * a server with [MISSION_LOOKS] takes a color.
+     * a server with [MISSION_LOOKS] takes a color. The app adds so many [files] right after it,
+     * which the first turn of the coordinator waits for. An older server drops the number.
      */
-    fun create(plan: MissionPlan) =
+    fun create(plan: MissionPlan, files: Int = 0) =
         SessionCall(
             creating,
             buildJsonObject {
@@ -743,6 +744,7 @@ object Missions {
                 put("maxSessions", plan.maxSessions)
                 put("rules", plan.rules)
                 plan.mode?.let { put("mode", it.wire) }
+                if (files > 0) put("files", files.also { require(it <= LibraryLimits.FILES) })
             },
         )
 

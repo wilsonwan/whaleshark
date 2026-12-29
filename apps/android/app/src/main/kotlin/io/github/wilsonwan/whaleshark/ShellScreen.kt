@@ -1453,14 +1453,15 @@ internal fun ShellScreen(shell: Shell) {
                         lastProject = ownProject
                         chatPlace = null
                     }
+                    val missionDraft =
+                        retain(missions.makes) {
+                            MissionDraft(originalComputer = sources.find { it.takesMissions }?.id)
+                        }
+                    RetainedEffect(missionDraft) { onRetire { missionDraft.files.stop() } }
                     val missionActions =
                         MissionActions(
                             missionList,
-                            retain(missions.makes) {
-                                MissionDraft(
-                                    originalComputer = sources.find { it.takesMissions }?.id
-                                )
-                            },
+                            missionDraft,
                             refreshAll,
                             back,
                             {

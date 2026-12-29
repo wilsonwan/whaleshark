@@ -1,4 +1,8 @@
-import { missionLibraryPathSchema, missionLimits } from "@whaleshark/protocol";
+import {
+  missionLibraryPathSchema,
+  missionLimits,
+  type MissionLibraryEntry,
+} from "@whaleshark/protocol";
 import type { ChosenFile, NotAdded } from "./chosen-files";
 import type { Library } from "./library-store";
 import { folderOf } from "./library-view";
@@ -16,7 +20,7 @@ export interface Plan {
   refusal: string;
 }
 
-function* foldersAbove(path: string) {
+export function* foldersAbove(path: string) {
   for (let folder = folderOf(path); folder; folder = folderOf(folder)) yield folder;
 }
 
@@ -26,10 +30,15 @@ function badPath(path: string) {
     : "Its name or path is too long, or has characters that a project cannot keep.";
 }
 
+/** What a project has, or a form that makes one. */
+export interface Held extends Pick<Library, "bytes" | "limits"> {
+  entries: readonly Pick<MissionLibraryEntry, "kind" | "path" | "size">[];
+}
+
 const folderCount = (count: number) => (count === 1 ? "1 folder" : `${count} folders`);
 
 /** Compares what was chosen for a folder with what the project has. */
-export function planAdding(list: Library, folder: string, chosen: readonly ChosenFile[]): Plan {
+export function planAdding(list: Held, folder: string, chosen: readonly ChosenFile[]): Plan {
   const known = new Map(list.entries.map((entry) => [entry.path, entry]));
   const files: PlannedFile[] = [];
   const notAdded: NotAdded[] = [];
@@ -57,8 +66,8 @@ export function planAdding(list: Library, folder: string, chosen: readonly Chose
 }
 
 function refusalOf(
-  { entries, bytes, limits }: Library,
-  known: ReadonlyMap<string, Library["entries"][number]>,
+  { entries, bytes, limits }: Held,
+  known: ReadonlyMap<string, Held["entries"][number]>,
   files: readonly PlannedFile[],
 ): string {
   const sum = (sizes: readonly number[]) => sizes.reduce((all, size) => all + size, 0);

@@ -8,18 +8,19 @@ export const pinsDropped = "data-pins-dropped";
 const holdsFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
 
 /**
- * Takes files and folders of the computer that are dropped anywhere on the tab that `inside` is
- * in. Gives that tab while they are over it.
+ * Takes files and folders of the computer that are dropped anywhere on the tab, or other `place`,
+ * that `inside` is in. Gives that place while they are over it.
  */
 export function useFileDrop(
   inside: RefObject<HTMLElement | null>,
   isOn: boolean,
   onDrop: (chosen: ReturnType<typeof fromDrop>, pins: boolean) => void,
+  place = '[role="tabpanel"]',
 ): HTMLElement | null {
   const [over, setOver] = useState<HTMLElement | null>(null);
   const take = useEffectEvent(onDrop);
   useEffect(() => {
-    const tab = inside.current?.closest<HTMLElement>('[role="tabpanel"]');
+    const tab = inside.current?.closest<HTMLElement>(place);
     if (!tab || !isOn) return;
     function onDragOver(event: DragEvent) {
       if (!holdsFiles(event)) return;
@@ -57,6 +58,6 @@ export function useFileDrop(
       tab.removeEventListener("dragleave", onDragLeave);
       tab.removeEventListener("drop", onDropped);
     };
-  }, [inside, isOn]);
+  }, [inside, isOn, place]);
   return over;
 }

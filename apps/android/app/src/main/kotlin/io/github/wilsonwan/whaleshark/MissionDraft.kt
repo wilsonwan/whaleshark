@@ -20,6 +20,7 @@ internal enum class MissionField {
     TITLE,
     GOAL,
     FOLDERS,
+    FILES,
     COORDINATOR,
     WORKER,
     RULES;
@@ -68,6 +69,7 @@ internal class MissionDraft(
     var goal by
         mutableStateOf(before?.goal.orEmpty().takeUnless { StandIn.GOAL in standIn }.orEmpty())
     var folders by mutableStateOf(before?.folders.orEmpty() - setOfNotNull(privateFolder))
+    val files = MissionDraftFiles()
 
     /** Whether the person chose the folders. Until then a new project may have the only one. */
     var choseFolders by mutableStateOf(before != null)
@@ -132,6 +134,7 @@ internal class MissionDraft(
                     title.isNotBlank() ||
                     goal.isNotBlank() ||
                     folders.isNotEmpty() ||
+                    !files.empty ||
                     coordinator != null ||
                     worker != null ||
                     maxSessions != DEFAULT_MISSION_SESSIONS ||

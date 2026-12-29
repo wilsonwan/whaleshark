@@ -16,6 +16,8 @@ export interface Chosen {
   files: readonly ChosenFile[];
   /** How many hidden files, and folders that are hidden or hold packages, were left out. */
   leftOut: number;
+  /** The names of the chosen folders, each with what was left out of it. */
+  folders: ReadonlyMap<string, number>;
   notAdded: readonly NotAdded[];
 }
 
@@ -31,14 +33,19 @@ function leftOutAt(path: string): string | undefined {
 export function fromDialog(list: Iterable<File>): Chosen {
   const files: ChosenFile[] = [];
   const leftOut = new Set<string>();
+  const folders = new Map<string, number>();
   for (const file of list) {
     const isFromFolder = !!file.webkitRelativePath;
     const path = file.webkitRelativePath || file.name;
     const hidden = isFromFolder ? leftOutAt(path) : undefined;
+    const isNew = hidden !== undefined && !leftOut.has(hidden);
     if (hidden === undefined) files.push({ path, file, isFromFolder });
     else leftOut.add(hidden);
+    if (!isFromFolder) continue;
+    const [folder = ""] = path.split("/");
+    folders.set(folder, (folders.get(folder) ?? 0) + Number(isNew));
   }
-  return { files, leftOut: leftOut.size, notAdded: [] };
+  return { files, leftOut: leftOut.size, folders, notAdded: [] };
 }
 
 async function childrenOf(folder: FileSystemDirectoryEntry) {
@@ -79,7 +86,7 @@ async function readFolder(top: FileSystemDirectoryEntry, signal: AbortSignal): P
       notAdded.push({ path, reason: "It could not be read." });
     }
   }
-  return { files, leftOut, notAdded };
+  return { files, leftOut, folders: new Map([[top.name, leftOut]]), notAdded };
 }
 
 /**
@@ -105,6 +112,7 @@ export function fromDrop({ items, files }: DataTransfer): (signal: AbortSignal) 
       {
         files: single.map((file) => ({ path: file.name, file, isFromFolder: false })),
         leftOut: 0,
+        folders: new Map(),
         notAdded: [],
       },
     ];
@@ -112,6 +120,7 @@ export function fromDrop({ items, files }: DataTransfer): (signal: AbortSignal) 
     return {
       files: parts.flatMap((part) => part.files),
       leftOut: parts.reduce((sum, part) => sum + part.leftOut, 0),
+      folders: new Map(parts.flatMap((part) => [...part.folders])),
       notAdded: parts.flatMap((part) => part.notAdded),
     };
   };

@@ -3471,11 +3471,11 @@ they are not in the entity `mission`.
 - `opening`: how the mission began. It never changes. Read another word as
   `waits`.
 
-| `opening` | Means                                                                            |
-| --------- | -------------------------------------------------------------------------------- |
-| absent    | The coordinator began at once, or the mission is older.                          |
-| `waits`   | The coordinator is silent until the person writes.                               |
-| `begins`  | The first mission of this computer, with a goal or a folder: one turn by itself. |
+| `opening` | Means                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------- |
+| absent    | The coordinator began at once, or the mission is older.                                   |
+| `waits`   | The coordinator is silent until the person writes.                                        |
+| `begins`  | The first mission of this computer, with a goal, a folder or `files`: one turn by itself. |
 
 A client that announces `mission-names` says that it shows something useful in a
 mission whose coordinator is silent. The apps do, with a greeting above the
@@ -3484,6 +3484,16 @@ without a goal or folders. The turn of `begins` comes five seconds after the
 mission was made, unless the person writes first. Until the person has written,
 or a thread has a session, the coordinator of a mission with `opening` cannot
 start sessions.
+
+`files` in `missions.create` says how many files the client adds to the
+[files of the mission](#the-files-of-a-mission) right after it was made, from 1
+to 500. Leave it out without files. The turn of `begins` then waits until so many
+were added. When some do not come, it goes ahead 60 seconds after the last one, or
+after the mission was made when there is none, and at the latest 10 minutes after
+it was made. While files are still to come, the server tells the coordinator so
+with each message. Nothing else depends on the number: no result has it, it is
+not kept through a restart of the server, and it limits nothing. An older server
+drops it, so a client sends it without asking for a feature.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get` and those that were done when they left the plan, so not what was

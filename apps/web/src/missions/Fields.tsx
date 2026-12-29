@@ -9,7 +9,15 @@ import { GoalExample } from "./GoalExample";
 import { MissionIcon } from "./Icon";
 import { IconPicker, type Look } from "./IconPicker";
 
-export type Field = "title" | "goal" | "folders" | "clones" | "coordinator" | "worker" | "rules";
+export type Field =
+  | "title"
+  | "goal"
+  | "folders"
+  | "clones"
+  | "files"
+  | "coordinator"
+  | "worker"
+  | "rules";
 
 /** What is wrong with each field, in words. */
 export type Problems = Partial<Record<Field, string>>;
@@ -42,6 +50,7 @@ const fields: readonly Field[] = [
   "goal",
   "folders",
   "clones",
+  "files",
   "coordinator",
   "worker",
   "rules",
@@ -51,7 +60,7 @@ const fields: readonly Field[] = [
 export function focusProblem(form: HTMLElement | null, problems: Problems) {
   const first = fields.find((field) => problems[field]);
   const place = form?.querySelector<HTMLElement>(`[data-field="${first}"]`);
-  const target = place?.matches("input, textarea, button")
+  const target = place?.matches("input, textarea, button, [tabindex]")
     ? place
     : place?.querySelector<HTMLElement>("button");
   target?.focus();

@@ -45,7 +45,7 @@ export const beginning = (suggests: boolean) =>
     "This project is new. Until you have written in this chat, the following goes before the general instructions above:",
     "- The goal says what the person wants in the end. It is not yet an order to begin.",
     "- Answer the message. If it asks for work, do that work as usual. If it does not, offer in one sentence to begin, and start nothing.",
-    "- First read what the goal, the rules and the folders say, and the files that the goal names. Never ask for something that stands there.",
+    "- First read what the goal, the rules and the folders say, and the files that the goal names or that the project keeps, as far as they matter for the goal or the message. Never ask for something that stands there.",
     "- Read nothing outside of this project unless the person asks for it: no other sessions, projects or folders.",
     ...(suggests
       ? [
@@ -57,7 +57,7 @@ export const beginning = (suggests: boolean) =>
 /** The message of the turn that the first project of a computer gets by itself. */
 export const firstTurn = [
   "The person just made this project and has not written yet. No person wrote this.",
-  "- Look at the goal and into the folders. Then suggest one to four first pieces of work with mission_suggest. Give each a clear title, and say in its text what done looks like. The person sees them as suggestions.",
+  "- Look at the goal, into the folders and at the files that the project keeps. Then suggest one to four first pieces of work with mission_suggest. Give each a clear title, and say in its text what done looks like. The person sees them as suggestions.",
   "- Ask at most one question, and only if the answer changes what to do first.",
   "- Start no session and no automation, and change no files. The person decides.",
   "- End with a few sentences: what you found, and what you suggest.",

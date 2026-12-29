@@ -26,11 +26,15 @@ Two things in the form help the coordinator, and both can come later:
 - **Goal**: what is true when the work is done, such as "Three friends use it every day without help
   from me". The coordinator reads it with your first message and stops when it is reached. A project
   without a goal has no end.
-- **Context**: folders on the computer, and repositories of yours on GitHub, which are cloned first.
-  Before the first one, the form says what threads may do in a folder.
+- **Context**: what the agents need to know the subject. Press the plus to add folders on the computer,
+  and repositories of yours on GitHub, which are cloned first. Before the first one, the form says what
+  threads may do in a folder. **Files…** and **A copy of a folder…** give the project
+  [files of its own](#give-a-project-files) instead. You can also drop files and folders anywhere on the
+  form, and a folder is then copied. What the project cannot take is named at once, with the reason.
 
-The first project of a computer is different when it has a goal or a folder: its coordinator looks at
-them by itself and suggests where to begin. It starts nothing else before you say so.
+The first project of a computer is different when it has a goal, a folder or files: its coordinator
+looks at them by itself and suggests where to begin. It waits until your files are there, and starts
+nothing else before you say so.
 
 **Create project** or Ctrl+Enter (Command+Enter on a Mac) creates the project from every field. When you
 close the form with something in it, it asks before that is lost.
@@ -60,7 +64,8 @@ and press **Create project**.
 
 - The icon stands in the field of the name. Press it to choose another one and its colour. From then on
   it stays as it is when you change the name.
-- **Add context** offers a folder on the computer or a repository on GitHub.
+- **Add context** offers a folder on the computer, a repository on GitHub, and photos, files or a whole
+  folder on your phone. What comes from the phone is copied into the project.
 - When a project needs a goal and a folder because the server on the computer is older, the page says
   so.
 
@@ -429,7 +434,9 @@ file. On a computer, the files are in the tab **Context** of the project pane. O
 in the tab **Files** of the **Overview**.
 
 To add some, press **+** in the tab. They go into the folder that is open there, and **New folder**
-makes an empty one.
+makes an empty one. You can also give files in the form of a new project already, on a computer by
+dropping them there too. They are added right after the project is made, and a line above the message
+box says how far that is.
 
 - On a computer, choose **Files…** or **A folder…**, or drop them on the tab. On your phone, choose
   **Photos**, **Files** or **Whole folder**.

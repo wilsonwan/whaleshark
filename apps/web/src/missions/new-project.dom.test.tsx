@@ -545,7 +545,8 @@ describe("closing", () => {
   });
 });
 
-const menuEntry = (label: string) => screen.findByRole("menuitem", { name: label });
+const menuEntry = (label: string) =>
+  screen.findByRole("menuitem", { name: (name) => name.startsWith(label) });
 const list = (label: string) => screen.findByRole("dialog", { name: label });
 
 async function openChoice({ user }: Pick<App, "user">, kind: "Folder" | "Repository") {
@@ -598,9 +599,7 @@ describe("the context", () => {
     expect(made()).toEqual([]);
     await user.click(button("Take out website"));
     expect(rows()).toEqual([]);
-    expect(
-      form().getByText("Folders and repositories help the agents to know the subject."),
-    ).toBeTruthy();
+    expect(form().getByText(/^Drop files or folders here/)).toBeTruthy();
   });
 
   test("a new folder joins the form, and the folder of a new session stays", async () => {

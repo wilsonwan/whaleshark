@@ -36,6 +36,8 @@ import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.MissionPlan
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
+private const val CREATING = "Creating…"
+
 /** Makes a project on one of the [sources]. The form is [closed] while its page goes. */
 @Composable
 internal fun NewMission(
@@ -69,7 +71,7 @@ internal fun NewMission(
     DisposableEffect(book) { onDispose(book::forgetStart) }
     MissionForm(
         "New project",
-        if (book.starting || closed) "Creating…" else "Create project",
+        if (book.starting || closed) CREATING else "Create project",
         source,
         sessions,
         draft,
@@ -171,7 +173,7 @@ private fun MissionForm(
         }
     LaunchedEffect(connection) { connection?.let(sessions.agents::refresh) }
     var problem by remember(draft) { mutableStateOf<MissionProblem?>(null) }
-    val enabled = !busy
+    val enabled = !busy && !draft.files.sends
     fun submit() {
         val none = MissionAgent("")
         val whole = draft.plan(start ?: none, start ?: none, folders)
@@ -183,9 +185,17 @@ private fun MissionForm(
             missionProblem(plan, draft.before, preferred, names) { id ->
                 sessions.agents.cached.find { it.id == id }
             }
+                ?: MissionProblem(MissionField.FILES, TAKES_NO_FILES).takeIf {
+                    draft.files.picks.isNotEmpty() && !sessions.missions.keepsFiles
+                }
         problem = found
         if (found?.field?.folded == true) draft.showsMore = true
-        if (found == null) send(plan)
+        if (found == null) if (draft.files.looking) draft.files.sends = true else send(plan)
+    }
+    LaunchedEffect(draft.files.sends, draft.files.looking) {
+        if (!draft.files.sends || draft.files.looking) return@LaunchedEffect
+        draft.files.sends = false
+        submit()
     }
     fun wrong(field: MissionField) = problem?.field == field
     val looks = draft.looks.run { if (sessions.missions.looks) this else copy(color = null) }
@@ -205,7 +215,7 @@ private fun MissionForm(
                 else if (message != null)
                     Box(Modifier.testTag("project-form-problem")) { MessageLine(message) }
                 Action(
-                    action,
+                    if (draft.files.sends) CREATING else action,
                     "project-send",
                     Modifier.fillMaxWidth(),
                     enabled = connection != null && enabled && draft.title.isNotBlank(),
@@ -230,7 +240,15 @@ private fun MissionForm(
                     "The server on this computer needs a goal and a folder.",
                     missionSide.testTag("project-needs-both"),
                 )
-            MissionContext(source, sessions, draft, projects, folders, enabled)
+            MissionContext(
+                source,
+                sessions,
+                draft,
+                projects,
+                folders,
+                enabled,
+                problem.takeIf { wrong(MissionField.FILES) },
+            )
             if (computers.isNotEmpty()) ComputerRow(source, computers, enabled, move)
             NavRow(
                 "Models, limits and rules",

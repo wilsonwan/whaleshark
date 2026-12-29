@@ -445,6 +445,8 @@ export const missionMethods = {
         rules: definition.shape.rules.optional(),
         /** The permission mode of the coordinator, and the most that its sessions may have. */
         mode: permissionModeSchema.optional(),
+        /** How many files the app adds right after this, which only the first turn waits for. */
+        files: z.int().min(1).max(missionLimits.library).optional(),
       })
       .refine(
         ({ title, goal, endless }) =>

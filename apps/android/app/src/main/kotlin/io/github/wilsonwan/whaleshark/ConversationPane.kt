@@ -318,6 +318,7 @@ private fun ConversationBody(
         val inCard = sessions?.cards?.chat?.takeIf { it.chat == id }?.writing != null
         if (!low || !inCard)
             Column {
+                AddingInChat(sessions, directory, row, openPage)
                 ConversationFiles(sessions, directory, id, row, openSession)
                 val move = row?.session?.move
                 val moving = sessions?.moving

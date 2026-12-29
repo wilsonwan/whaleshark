@@ -1,10 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
-import android.Manifest
 import android.app.Activity
-import android.content.ContentProvider
 import android.content.Intent
-import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.os.CancellationSignal
@@ -23,7 +20,6 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.shadows.ShadowContentResolver
 
 /** Where Android puts new documents. It refuses a plain delete of one. */
 internal class OtherDocuments : DocumentsProvider() {
@@ -148,19 +144,6 @@ abstract class LibraryFixture : ShellFixture() {
     protected fun TestScope.files(archived: Boolean = false) {
         overview(archived)
         go("overview-FILES")
-    }
-
-    protected fun install(authority: String, provider: ContentProvider) {
-        val info =
-            ProviderInfo().apply {
-                this.authority = authority
-                exported = true
-                grantUriPermissions = true
-                readPermission = Manifest.permission.MANAGE_DOCUMENTS
-                writePermission = Manifest.permission.MANAGE_DOCUMENTS
-            }
-        provider.attachInfo(app, info)
-        ShadowContentResolver.registerProviderInternal(authority, provider)
     }
 
     /** Chooses the new document [id] as the place that is asked for to save [name]. */
