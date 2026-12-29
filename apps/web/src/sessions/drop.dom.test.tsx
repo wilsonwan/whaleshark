@@ -1,9 +1,10 @@
-import { maxMessageAttachments } from "@whaleshark/protocol";
+import { maxMessageAttachments, maxMessageLength } from "@whaleshark/protocol";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { sessionDraft, uploaded } from "../composer";
 import { readDesktop } from "../desktop";
 import { takesFolders } from "../projects";
+import { createAgentSource } from "../test/agents";
 import { createMockSource, createWorkspace, folder, renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { project, session } from "../test/sessions";
@@ -19,6 +20,7 @@ const files = {
 };
 const directory = {
   dataTransfer: {
+    types: ["Files"],
     items: [{ webkitGetAsEntry: () => ({ isDirectory: true }) }],
     files: [new File([], "Meadow")],
   },
@@ -115,21 +117,69 @@ test("an agent without attachments gives the message field's reason", async () =
 });
 
 const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+const places = [
+  { where: "on the box", target: box },
+  { where: "beside the box", target: () => screen.getByRole("region", { name: "Conversation" }) },
+];
 
-test("a folder over the message is named in it, and one beside the box opens Add folder", async () => {
+test.each(places)(
+  "a folder dropped $where replaces the selection and leaves the caret after the quoted path",
+  async ({ target }) => {
+    const source = sourceFor();
+    const add = vi.spyOn(source, "addProject");
+    const upload = vi.spyOn(source, "upload");
+    const path = vi.fn(async () => "/code/Spring Meadow");
+    const { user } = renderApp({ source, desktop: { droppedPath: path } });
+    await user.click(row());
+    await user.type(box(), "Check this first");
+    act(() => {
+      box().setSelectionRange(5, 10);
+      box().blur();
+    });
+    expect(fireEvent.drop(target(), directory)).toBe(false);
+    const head = 'Check @"/code/Spring Meadow" ';
+    await waitFor(() => expect(box().value).toBe(head + "first"));
+    expect(path).toHaveBeenCalledOnce();
+    expect(path).toHaveBeenCalledWith(directory.dataTransfer.files[0]);
+    expect(document.activeElement).toBe(box());
+    expect([box().selectionStart, box().selectionEnd]).toEqual([head.length, head.length]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(upload).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
+  },
+);
+
+test("dropping the same folder over a selected mention still moves the caret beyond it", async () => {
+  const source = sourceFor();
+  const { user } = renderApp({ source, desktop });
+  await user.click(row());
+  const mention = "@/code/Meadow";
+  await user.type(box(), mention + " first");
+  act(() => {
+    box().setSelectionRange(0, mention.length);
+    box().blur();
+  });
+  await act(
+    async () =>
+      void fireEvent.drop(screen.getByRole("region", { name: "Conversation" }), directory),
+  );
+  expect(box().value).toBe(mention + " first");
+  expect(document.activeElement).toBe(box());
+  expect([box().selectionStart, box().selectionEnd]).toEqual([
+    mention.length + 1,
+    mention.length + 1,
+  ]);
+});
+
+test("a folder on a sidebar row still opens Add folder with its path and leaves the draft alone", async () => {
   const source = sourceFor();
   const add = vi.spyOn(source, "addProject");
   const upload = vi.spyOn(source, "upload");
   const { user } = renderApp({ source, desktop });
   await user.click(row());
   await user.type(box(), "Look at");
-  fireEvent.drop(box(), directory);
-  await waitFor(() => expect(box().value).toBe("Look at @/code/Meadow "));
-  expect(document.activeElement).toBe(box());
-  expect(box().selectionStart).toBe(box().value.length);
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(upload).not.toHaveBeenCalled();
-  fireEvent.drop(screen.getByRole("region", { name: "Conversation" }), directory);
+  fireEvent.drop(row(), directory);
+  expect(await screen.findByRole("dialog", { name: "Add folder" })).toBeTruthy();
   expect(
     (await screen.findByLabelText<HTMLInputElement>("A folder, or owner/name on GitHub")).value,
   ).toBe("/code/Meadow");
@@ -138,7 +188,7 @@ test("a folder over the message is named in it, and one beside the box opens Add
   expect(upload).not.toHaveBeenCalled();
   await user.click(found);
   expect(add).toHaveBeenCalledWith("/code/Meadow");
-  expect(sessionDraft(source, "a").read().text).toBe("Look at @/code/Meadow ");
+  expect(sessionDraft(source, "a").read().text).toBe("Look at");
 });
 
 test("a folder is named on New session too", async () => {
@@ -147,84 +197,160 @@ test("a folder is named on New session too", async () => {
   await waitFor(() => expect(box().value).toBe("@/code/Meadow "));
 });
 
-test("a box of another computer says where the folder is", async () => {
-  const workspace = createWorkspace({});
-  const droppedPath = vi.fn(async () => "/code/Meadow");
-  const { user } = renderApp({ workspace, desktop: { droppedPath } });
-  await machinesConnected(workspace.source, 2);
-  await user.click(row("000000000001/s01"));
-  fireEvent.drop(box(), directory);
-  expect(
-    screen.getByText(/^This folder is on this computer, but the agent works on /),
-  ).toBeTruthy();
-  expect(droppedPath).not.toHaveBeenCalled();
-  expect(box().value).toBe("");
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
-test("a browser or an older desktop app points to the menu", async () => {
-  const { user } = renderApp({ source: sourceFor() });
-  await user.click(row());
-  fireEvent.drop(box(), directory);
-  expect(screen.getByText("Use + to name a folder on the computer.")).toBeTruthy();
-  expect(box().value).toBe("");
-});
-
-test("a path that cannot be read, two folders and a folder with files stay out", async () => {
-  const { user } = renderApp({
-    source: sourceFor(),
-    desktop: { droppedPath: async () => Promise.reject(new Error("gone")) },
-  });
-  await user.click(row());
-  fireEvent.drop(box(), directory);
-  expect(await screen.findByText("The folder path could not be read.")).toBeTruthy();
-  const [meadow] = directory.dataTransfer.files;
-  for (const other of [new File([], "Second"), notes]) {
-    fireEvent.drop(box(), { dataTransfer: { ...directory.dataTransfer, files: [meadow, other] } });
-    expect(screen.getByText("Drop one folder at a time, without files.")).toBeTruthy();
-  }
-  expect(box().value).toBe("");
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
-test("a box that is busy ignores a folder", async () => {
-  const source = sourceFor();
-  const { user } = renderApp({ source, desktop });
-  await user.click(row());
-  const draft = sessionDraft(source, "a");
-  const recording = { kind: "recording", since: 0, stop: () => {}, cancel: () => {} } as const;
-  for (const busy of [{ taking: "send" }, { dictation: recording }] as const) {
-    act(() => draft.update({ taking: null, dictation: undefined, ...busy }));
-    fireEvent.drop(box(), directory);
-    await act(async () => {});
+test.each(places)(
+  "a folder dropped $where for another computer says where to name it",
+  async ({ target }) => {
+    const workspace = createWorkspace({});
+    const droppedPath = vi.fn(async () => "/code/Meadow");
+    const { user } = renderApp({ workspace, desktop: { droppedPath } });
+    await machinesConnected(workspace.source, 2);
+    await user.click(row("000000000001/s01"));
+    fireEvent.drop(target(), directory);
+    expect(
+      screen.getByText(
+        "This folder is on this computer, but the agent works on build-linux. Use + to name a folder there.",
+      ),
+    ).toBeTruthy();
+    expect(droppedPath).not.toHaveBeenCalled();
     expect(box().value).toBe("");
-    expect(draft.read().failure).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-  }
-});
+  },
+);
 
-test("a slow path reaches the box it was dropped on, not the one that is open", async () => {
-  const source = sourceFor();
-  let found!: (path: string) => void;
-  const { user } = renderApp({
-    source,
-    desktop: { droppedPath: () => new Promise((resolve) => (found = resolve)) },
-  });
-  await user.click(row());
-  await user.type(box(), "Look at");
-  fireEvent.drop(box(), directory);
-  await user.click(row("b"));
-  await act(async () => found("/code/Meadow"));
-  expect(box().value).toBe("");
-  expect(sessionDraft(source, "a").read().text).toBe("Look at @/code/Meadow ");
+test.each(places)(
+  "a folder dropped $where in a browser or older desktop app points to the menu",
+  async ({ target }) => {
+    const { user } = renderApp({ source: sourceFor() });
+    await user.click(row());
+    fireEvent.drop(target(), directory);
+    expect(screen.getByText("Use + to name a folder on the computer.")).toBeTruthy();
+    expect(box().value).toBe("");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
 
-  await user.click(row());
-  fireEvent.drop(box(), directory);
-  await user.click(row("b"));
-  act(() => sessionDraft(source, "a").update({ text: "Other words" }));
-  await act(async () => found("/code/Meadow"));
-  expect(sessionDraft(source, "a").read().text).toBe("Other words");
-});
+test.each(places)(
+  "an unreadable path, two folders and a mixed drop $where take nothing",
+  async ({ target }) => {
+    const source = sourceFor();
+    const upload = vi.spyOn(source, "upload");
+    const path = vi.fn(async () => {
+      throw new Error("gone");
+    });
+    const draft = sessionDraft(source, "a");
+    const { user } = renderApp({ source, desktop: { droppedPath: path } });
+    await user.click(row());
+    await user.type(box(), "Keep this");
+    fireEvent.drop(target(), directory);
+    expect(await screen.findByText("The folder path could not be read.")).toBeTruthy();
+    for (const other of [new File([], "Second"), notes]) {
+      act(() => draft.update({ failure: null }));
+      const entry = { webkitGetAsEntry: () => ({ isDirectory: other !== notes }) };
+      fireEvent.drop(target(), {
+        dataTransfer: {
+          types: ["Files"],
+          items: [entry, ...directory.dataTransfer.items],
+          files: [other, ...directory.dataTransfer.files],
+        },
+      });
+      const why = "Drop one folder at a time, without files.";
+      expect(screen.getAllByText(why)).toHaveLength(1);
+      expect(draft.read()).toMatchObject({
+        text: "Keep this",
+        chips: [],
+        failure: why,
+      });
+    }
+    expect(path).toHaveBeenCalledOnce();
+    expect(upload).not.toHaveBeenCalled();
+    expect(box().value).toBe("Keep this");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test.each(places)(
+  "a folder dropped $where while the box is busy is ignored",
+  async ({ target }) => {
+    const source = sourceFor();
+    const { user } = renderApp({ source, desktop });
+    await user.click(row());
+    const draft = sessionDraft(source, "a");
+    const recording = { kind: "recording", since: 0, stop: () => {}, cancel: () => {} } as const;
+    for (const busy of [{ taking: "send" }, { dictation: recording }] as const) {
+      act(() => draft.update({ taking: null, dictation: undefined, ...busy }));
+      fireEvent.drop(target(), directory);
+      await act(async () => {});
+      expect(box().value).toBe("");
+      expect(draft.read().failure).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+  },
+);
+
+test.each(places)(
+  "a slow path dropped $where stays with the original draft after switching sessions",
+  async ({ target }) => {
+    const source = sourceFor();
+    let found!: (path: string) => void;
+    const { user } = renderApp({
+      source,
+      desktop: { droppedPath: () => new Promise((resolve) => (found = resolve)) },
+    });
+    await user.click(row());
+    await user.type(box(), "Look at this first");
+    act(() => box().setSelectionRange(8, 12));
+    fireEvent.drop(target(), directory);
+    await user.click(row("b"));
+    await user.type(box(), "Another draft");
+    await act(async () => found("/code/Meadow"));
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("Another draft");
+    expect(sessionDraft(source, "b").read().text).toBe("Another draft");
+    expect(sessionDraft(source, "a").read().text).toBe("Look at @/code/Meadow first");
+
+    await user.click(row());
+    fireEvent.drop(target(), directory);
+    await user.click(row("b"));
+    act(() => sessionDraft(source, "a").update({ text: "Other words" }));
+    await act(async () => found("/code/Meadow"));
+    expect(sessionDraft(source, "a").read().text).toBe("Other words");
+    expect(box().value).toBe("Another draft");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test.each(places)(
+  "a folder dropped $where while the computer is unavailable is refused before reading the path",
+  async ({ target }) => {
+    const source = createAgentSource({ sessions: [session("a")] });
+    const path = vi.fn(async () => "/code/Meadow");
+    const { user } = renderApp({ source, desktop: { droppedPath: path } });
+    await user.click(row());
+    act(() => source.disconnect());
+    fireEvent.drop(target(), directory);
+    expect(screen.getByText(/is not connected\. Name a folder when it is\./)).toBeTruthy();
+    expect(path).not.toHaveBeenCalled();
+    expect(box().value).toBe("");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test.each(places)(
+  "a folder dropped $where cannot make the message too long",
+  async ({ target }) => {
+    const source = sourceFor();
+    const text = "a".repeat(maxMessageLength - 1);
+    sessionDraft(source, "a").update({ text });
+    const { user } = renderApp({ source, desktop });
+    await user.click(row());
+    fireEvent.drop(target(), directory);
+    expect(
+      await screen.findByText("The message would be too long with this folder in it."),
+    ).toBeTruthy();
+    expect(box().value).toBe(text);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
 
 test("in a browser or older shell the row ignores files and a folder gives one reason", () => {
   renderApp({ source: sourceFor() });

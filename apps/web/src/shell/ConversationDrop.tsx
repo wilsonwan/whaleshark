@@ -7,27 +7,24 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from "react";
-import { canDropFiles, dropFiles, HasDropSignAround, takesFiles } from "../composer";
-import { missionsOf, type Session, type SessionSource, useSource } from "../sessions";
-import { type AnswerLock, useAnswerLock } from "../ui/AnswerLock";
+import { canDropFiles, dropFiles, folderBoxAt, HasDropSignAround, takesFiles } from "../composer";
+import { useDesktop } from "../connection";
+import { dropOwner, includesFolder } from "../projects";
+import { missionsOf, type Session, useSource } from "../sessions";
+import { useAnswerLock } from "../ui/AnswerLock";
 
 const Refusal = createContext<{ key: number; text: string } | null>(null);
 
 const onItsPage = { onItsPage: true };
 
-/** Says why files cannot be attached to a conversation that has something else than a box. */
-function whyNoBox(source: SessionSource, { machine, mission }: Session, lock: AnswerLock | null) {
-  const rows = mission && missionsOf(source, machine)?.snapshot().rows;
-  const isArchived = !!rows?.get(mission!.id)?.data.archivedAt;
-  const state = isArchived ? "This project is archived." : lock?.words;
-  return [state, "Files cannot be attached here now."].filter(Boolean).join(" ");
-}
-
 /** Elements that are drawn elsewhere on the page pass their events on to here as well. */
 const isInside = ({ currentTarget, target }: DragEvent) =>
   target instanceof Node && currentTarget.contains(target);
 
-/** The whole of a conversation, which takes the files that are dropped on it. */
+const takesDrop = ({ currentTarget, target, defaultPrevented }: DragEvent) =>
+  !defaultPrevented && dropOwner(target) === currentTarget;
+
+/** The whole of a conversation, which takes the files and folders dropped on it. */
 export function ConversationDrop({
   session,
   hasBox: isGiven,
@@ -41,6 +38,7 @@ export function ConversationDrop({
 }) {
   const lock = useAnswerLock();
   const hasBox = isGiven && !lock;
+  const desktop = useDesktop();
   const current = useSource();
   const source = current.forMachine?.(session.machine) ?? current;
   const [offers, setOffers] = useState(false);
@@ -72,14 +70,28 @@ export function ConversationDrop({
       setOffers(accepts);
     });
   };
+  const refuse = (reason: string) => {
+    const { machine, mission } = session;
+    const archived =
+      mission && missionsOf(current, machine)?.snapshot().rows.get(mission.id)?.data.archivedAt;
+    const state = archived ? "This project is archived." : lock?.words;
+    const text = state ? `${state} ${reason}` : reason;
+    setRefusal((before) => ({ key: (before?.key ?? 0) + 1, text }));
+  };
+  const capture = (event: DragEvent) => {
+    leave();
+    if (!takesDrop(event) || !includesFolder(event.dataTransfer)) return;
+    event.preventDefault();
+    const box = folderBoxAt(event.target);
+    if (box) box.drop(event.dataTransfer.files, desktop);
+    else refuse("A folder cannot be named here now.");
+  };
   const drop = (event: DragEvent) => {
-    if (event.defaultPrevented || !isInside(event)) return;
-    if (!event.dataTransfer.types?.includes("Files")) return;
+    if (!takesDrop(event) || !event.dataTransfer.types?.includes("Files")) return;
     event.preventDefault();
     if (hasBox)
       return void dropFiles(source, session, Array.from(event.dataTransfer.files), onItsPage);
-    const text = whyNoBox(current, session, lock);
-    setRefusal((before) => ({ key: (before?.key ?? 0) + 1, text }));
+    refuse("Files cannot be attached here now.");
   };
   return (
     <div
@@ -91,7 +103,7 @@ export function ConversationDrop({
       onDragLeave={(event) => {
         if (event.target === over.current) leave();
       }}
-      onDropCapture={leave}
+      onDropCapture={capture}
       onDrop={drop}
     >
       <HasDropSignAround.Provider value>
@@ -108,7 +120,7 @@ export function ConversationDrop({
   );
 }
 
-/** Why the files that were dropped last on a conversation without a message box went nowhere. */
+/** Why the latest drop on a conversation without a message box went nowhere. */
 export function DropRefusal() {
   const refusal = useContext(Refusal);
   return (

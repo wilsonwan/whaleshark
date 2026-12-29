@@ -38,11 +38,17 @@ interface FolderBox {
 
 const boxes = new Map<Element, FolderBox>();
 
-/** The message box that something was dropped on. */
+/** The box in the nearest conversation, or the box itself for a direct drop elsewhere. */
 export function folderBoxAt(target: EventTarget | null) {
-  for (const [element, box] of boxes)
-    if (target instanceof Node && element.contains(target)) return box;
-  return undefined;
+  if (!(target instanceof Node)) return;
+  const at = target instanceof Element ? target : target.parentElement;
+  const conversation = at?.closest("[data-conversation]");
+  for (const [element, box] of boxes) {
+    const matches = conversation
+      ? element.closest("[data-conversation]") === conversation
+      : element.contains(target);
+    if (matches) return box;
+  }
 }
 
 interface Writing {
@@ -99,7 +105,10 @@ export function useNamedFolder(field: RefObject<HTMLTextAreaElement | null>, wri
       return;
     }
     closeList();
-    if (field.current) caret.current = at;
+    if (field.current) {
+      if (text === value) field.current.setSelectionRange(at, at);
+      else caret.current = at;
+    }
     onChange(text, undefined, start);
   };
 
