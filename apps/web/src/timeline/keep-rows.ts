@@ -75,6 +75,8 @@ export function rowKey(row: PlacedRow): string {
       return "made:" + row.message;
     case "card":
       return "card:" + row.card.key;
+    case "failures":
+      return "failures:" + rowKey(row.steps.at(-1)!);
   }
 }
 

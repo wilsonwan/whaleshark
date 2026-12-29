@@ -107,7 +107,15 @@ internal class PhoneSettings(
     var fullScreenSessions by mutableStateOf(false)
         private set
 
+    /**
+     * Whether the chats of projects show what their coordinators think and do. It stays on this
+     * phone.
+     */
+    var projectSteps by mutableStateOf(false)
+        private set
+
     private var fullScreenChosen = false
+    private var projectStepsChosen = false
     private var loaded = false
 
     init {
@@ -143,9 +151,11 @@ internal class PhoneSettings(
 
     suspend fun load() {
         shared.load()
+        var steps = false
         val (fetch, theme, fullScreen) =
             store.read {
                 if (it.contains(FORMER_ICON)) it.edit { remove(FORMER_ICON) }
+                steps = it.getBoolean(PROJECT_STEPS, false)
                 Triple(
                     if (it.contains(FETCH)) it.getBoolean(FETCH, true) else null,
                     it.getString(THEME, null),
@@ -158,6 +168,7 @@ internal class PhoneSettings(
         }
         loaded = true
         if (!fullScreenChosen) fullScreenSessions = fullScreen
+        if (!projectStepsChosen) projectSteps = steps
     }
 
     fun choose(theme: Theme) {
@@ -179,11 +190,18 @@ internal class PhoneSettings(
         store.save { putBoolean(FULL_SCREEN_SESSIONS, fullScreen) }
     }
 
+    fun projectSteps(show: Boolean) {
+        projectStepsChosen = true
+        projectSteps = show
+        store.save { putBoolean(PROJECT_STEPS, show) }
+    }
+
     private companion object {
         /** A choice that earlier versions stored. */
         const val FORMER_ICON = "session-icon"
         const val FETCH = "fetch-before-worktree"
         const val FULL_SCREEN_SESSIONS = "full-screen-sessions"
+        const val PROJECT_STEPS = "project-steps"
         const val THEME = "theme"
     }
 }

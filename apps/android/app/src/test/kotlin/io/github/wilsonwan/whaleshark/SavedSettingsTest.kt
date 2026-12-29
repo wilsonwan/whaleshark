@@ -118,6 +118,7 @@ private val stateNames =
                 "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
                 "fullScreenSessions" to emptySet(),
+                "projectSteps" to emptySet(),
             ),
         ReadingSettings::class.java to
             mapOf(

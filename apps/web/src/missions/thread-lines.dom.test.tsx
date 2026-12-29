@@ -444,6 +444,7 @@ describe("news", () => {
   });
 
   test("about several threads opens to their lines, the reports and the steps", async () => {
+    localStorage.setItem("whaleshark.project-chat", JSON.stringify({ steps: true }));
     const step = draft({
       kind: "tool",
       tool: {

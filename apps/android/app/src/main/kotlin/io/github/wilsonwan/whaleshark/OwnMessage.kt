@@ -66,7 +66,14 @@ internal fun rememberWayToOwnMessage(
         }
     val hidden by remember(list) { derivedStateOf { list.canScrollBackward } }
     var seeking by remember(store) { mutableStateOf(false) }
-    LaunchedEffect(seeking, rows, notLoaded, state.loadingOlder, state.problem) {
+    LaunchedEffect(
+        seeking,
+        rows,
+        notLoaded,
+        state.loadingOlder,
+        state.pageBoundary,
+        state.problem,
+    ) {
         if (!seeking || state.loadingOlder) return@LaunchedEffect
         if (notLoaded && state.problem == null) store.loadOlder()
         else {

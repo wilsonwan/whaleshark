@@ -1,6 +1,7 @@
 import type { CardPlace } from "../missions";
 import { type Answer, answersIn, lastAnswerFor } from "./answers";
 import { rowKey } from "./keep-rows";
+import type { FailureRow } from "./project-steps";
 import {
   beginsTurn,
   endsTurn,
@@ -30,7 +31,7 @@ export interface CardRow {
 }
 
 /** A row of the chat, once the cards stand among those of the conversation. */
-export type PlacedRow = TimelineRow | CardRow;
+export type PlacedRow = TimelineRow | CardRow | FailureRow;
 
 export interface Loaded {
   /** Whether there are messages before the rows. */

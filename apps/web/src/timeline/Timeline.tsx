@@ -72,7 +72,7 @@ import { SendingMessages, useSendingMessages } from "./SendingMessages";
 import { openedPulls } from "./opened-pulls";
 import { PullsReader } from "./OpenedPulls";
 import { createRestReader } from "./rest";
-import { createRowGrouper, type RowGroup } from "./row-groups";
+import { createRowGrouper, placeOf, type RowGroup } from "./row-groups";
 import { hasCard, RowGroupView } from "./RowGroupView";
 import { AskContext, QuoteAction } from "./selection";
 import {
@@ -87,8 +87,10 @@ import {
 import { foldEarlier } from "./news";
 import { firstLines } from "./thread-notes";
 import { type Coordinator, CoordinatorContext } from "./CoordinatorMessage";
+import { StepsItem } from "./StepsItem";
 import { useCards } from "./use-cards";
 import { useNewLine } from "./use-new-line";
+import { useFailures, useHidesSteps, useStepsInPlace } from "./use-project-steps";
 import { itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { useFeed, useSubagentStop } from "./use-feed";
@@ -98,6 +100,7 @@ import { keepPlace, keptPlace, type KeptPlace } from "./kept-place";
 const intentWindow = 250;
 const targetMargin = 48;
 const screensAhead = 5;
+const noSteps: readonly StepRow[] = [];
 
 function useToday() {
   const today = new Date().setHours(0, 0, 0, 0);
@@ -188,7 +191,8 @@ export function Timeline({
     () => ({ id: session.agent, name: session.agentName }),
     [session.agent, session.agentName],
   );
-  const { view, feed, said, loadOlder, loadTo } = useFeed(session.id);
+  const chatThreads = useChatThreads(session);
+  const { view, feed, said, loadOlder, loadTo } = useFeed(session.id, useHidesSteps(chatThreads));
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items: all, loaded, gap, versions } = view.timeline;
   const live = useMemo(
@@ -213,7 +217,14 @@ export function Timeline({
     [foldsEarlier, earlierShown, loaded, gap, all, now, view.timeline.hasOlder],
   );
   const items = useMemo(() => (fold ? all.slice(fold.from) : all), [all, fold]);
-  const [mode] = useSavedSetting("reader.mode");
+  const [readerMode] = useSavedSetting("reader.mode");
+  const scroller = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const {
+    isHidden: areStepsHidden,
+    mode,
+    restore: restoreSteps,
+  } = useStepsInPlace(chatThreads, readerMode, items, scroller, content);
   const [reasoning] = useSavedSetting("reader.expandReasoning");
   const source = useSource();
   const citations = useMemo(
@@ -347,7 +358,6 @@ export function Timeline({
   const [groupRows] = useState(createRowGrouper);
   const working = session.state === "working" || session.hold !== null;
   const sending = useSendingMessages(session.id, machineOf(connection), items);
-  const scroller = useRef<HTMLElement>(null);
   const reading = useMemo(
     () => ({ session: session.id, machine: session.machine }),
     [session.id, session.machine],
@@ -357,7 +367,6 @@ export function Timeline({
     scroller.current = element;
     setScrollRoot(element);
   }, []);
-  const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [followingShown, setFollowingShown] = useState(true);
   const [endInView, setEndInView] = useState(true);
@@ -388,6 +397,7 @@ export function Timeline({
           mode,
           active,
           rested,
+          steps: !areStepsHidden,
           names,
           requestSeq,
           revealed,
@@ -403,6 +413,7 @@ export function Timeline({
       mode,
       active,
       rested,
+      areStepsHidden,
       names,
       requestSeq,
       revealed,
@@ -411,10 +422,9 @@ export function Timeline({
       moments,
     ],
   );
-  const chatThreads = useChatThreads(session);
   const {
     store: cardStore,
-    rows,
+    rows: withCards,
     placed,
     cards: cardPlaces,
   } = useCards(chatThreads, session.id, shown, {
@@ -423,10 +433,17 @@ export function Timeline({
     hasNewer: !!gap,
     rested,
   });
+  const rows = useFailures(withCards, items, areStepsHidden, { active, hasNewer: !!gap });
   const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
   const greeting = useGreeting(chatThreads);
+  const isBeforeHidden = areStepsHidden && items.length > 0 && (hasOlder || !!fold);
   const empty =
-    loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0 && greeting === null;
+    !isBeforeHidden &&
+    loaded &&
+    rows.length === 0 &&
+    !view.loadingOlder &&
+    sending.length === 0 &&
+    greeting === null;
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newestRef = useRef(newest);
   const anchor = useRef<{ seq: number; offset: number } | null>(null);
@@ -599,7 +616,14 @@ export function Timeline({
 
   const settle = useCallback(() => {
     const element = scroller.current;
-    if (!element || (keepsPlace && goBack(element))) return;
+    const haveStepsChanged = restoreSteps();
+    if (haveStepsChanged && endShown.current && !feed?.getView().timeline.gap)
+      follow({ kind: "jump" });
+    if (!element) return;
+    if (keepsPlace && goBack(element)) {
+      if (areStepsHidden && !entryFrom(firstRow(content.current))) loadNearEdge();
+      return;
+    }
     const scrolled = element.scrollTop - lastTop.current;
     const tall = cardPlaces.takeTall(element);
     if (following.current && !feed?.getView().timeline.gap) {
@@ -608,15 +632,17 @@ export function Timeline({
         element.scrollTop += tall.getBoundingClientRect().top - element.getBoundingClientRect().top;
         follow({ kind: "user-away" });
       }
-    } else {
+    } else if (!haveStepsChanged) {
       const cutShort = scrolled < 0 && distanceFromEnd(element) < 1;
       restoreAnchor(element, cutShort ? 0 : scrolled);
     }
     lastTop.current = element.scrollTop;
     noteView(element);
-    recordAnchor(scrolled);
+    recordAnchor(haveStepsChanged ? 0 : scrolled);
     loadNearEdge();
   }, [
+    areStepsHidden,
+    restoreSteps,
     recordAnchor,
     restoreAnchor,
     loadNearEdge,
@@ -845,7 +871,10 @@ export function Timeline({
   useLayoutEffect(() => {
     if (isPlaceFolded) setEarlierShown(true);
   }, [isPlaceFolded]);
-  const retryArrival = useArrival(session.id, view, loadTo, isPlaceFolded, (seq, answer) => {
+  const isPlaceHidden = (seq: number) =>
+    areStepsHidden && rows.every((row) => (placeOf(row) ?? Infinity) > seq);
+  const arrival = { isFolded: isPlaceFolded, isHidden: isPlaceHidden };
+  const retryArrival = useArrival(session.id, view, loadTo, arrival, (seq, answer) => {
     const shownAt = answer
       ? entryAt(content.current, seq)
         ? seq
@@ -963,6 +992,7 @@ export function Timeline({
   );
   const dot = newestAtStop !== null && newest > newestAtStop;
 
+  const stepsShown = areStepsHidden ? noSteps : steps;
   const look = { mode, reasoning, now };
 
   const cards = { session, links };
@@ -995,7 +1025,14 @@ export function Timeline({
     <>
       <PageError retry={retryArrival} retryNewer={view.retryNewer} />
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
+        <PageHeader
+          menu={
+            <>
+              <MessageListItem onClick={() => setMessagesOpen(true)} />
+              {chatThreads && <StepsItem />}
+            </>
+          }
+        >
           <MessageList
             open={messagesOpen}
             setOpen={setMessagesOpen}
@@ -1156,7 +1193,7 @@ export function Timeline({
                     limit={limit}
                     session={session}
                     items={live}
-                    steps={steps}
+                    steps={stepsShown}
                     stop={stop}
                     since={since}
                     onShow={toggleWork}

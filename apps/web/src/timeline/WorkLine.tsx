@@ -58,12 +58,18 @@ export function WorkLine({
     </span>
   );
   const line = "flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 text-small text-muted";
-  if (!hasMore(steps)) return <p className={line}>{words}</p>;
+  if (!hasMore(steps))
+    return (
+      <p data-step="" className={line}>
+        {words}
+      </p>
+    );
   return (
     <button
       type="button"
       aria-expanded={open}
       data-work=""
+      data-step=""
       onClick={onToggle}
       className={cx(line, "-mx-1.5 rounded-row px-1.5 text-left hover:bg-hover hover:text-primary")}
     >

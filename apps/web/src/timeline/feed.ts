@@ -38,6 +38,8 @@ export interface Feed {
 export interface FeedOptions {
   /** Called with the text to announce when a reply finishes, a turn ends early or a command fails. */
   announce?: (text: string) => void;
+  /** Whether nothing is announced about the steps of the agent, asked each time. */
+  hidesSteps?: () => boolean;
   /** Runs a callback on the next animation frame. Returns a way to cancel it. */
   frame?: (callback: () => void) => () => void;
 }
@@ -100,7 +102,7 @@ export function announcements(
 export function openFeed(
   source: Pick<SessionSource, "fetchTimeline" | "subscribeTimeline">,
   session: string,
-  { announce, frame = animationFrame }: FeedOptions = {},
+  { announce, hidesSteps = () => false, frame = animationFrame }: FeedOptions = {},
 ): Feed {
   let view: FeedView = { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
   let closed = false;
@@ -122,7 +124,8 @@ export function openFeed(
     cancelFrame = null;
     const received = [...queue.values()];
     queue.clear();
-    const texts = announcements(view.timeline.versions, [...notices.values()]);
+    const heard = [...notices.values()].filter((item) => item.kind !== "tool" || !hidesSteps());
+    const texts = announcements(view.timeline.versions, heard);
     notices.clear();
     const timeline = mergeTimeline(view.timeline, received);
     if (timeline !== view.timeline) set({ ...view, timeline });

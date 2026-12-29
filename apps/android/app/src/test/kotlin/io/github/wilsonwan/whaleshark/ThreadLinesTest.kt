@@ -354,6 +354,7 @@ class ThreadLinesTest : ProjectChatFixture() {
                 say(9, "The cart is done and merged."),
             )
         )
+        app.phone.projectSteps(true)
         openChat()
         assertEquals("News from the thread The cart, working", heard("cart"))
         assertTrue(top("thread-line-${id("cart")}") < top("item-a9"))
