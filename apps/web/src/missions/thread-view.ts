@@ -10,6 +10,7 @@ export const groupings = [
 export const sorts = [
   { value: "created", label: "Date created" },
   { value: "active", label: "Last activity" },
+  { value: "name", label: "Name" },
 ] as const;
 
 export interface ThreadView {

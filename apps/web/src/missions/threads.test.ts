@@ -458,6 +458,45 @@ test("by date and without groups, what has not begun or is over stays last", () 
   ]);
 });
 
+describe("sorted by name", () => {
+  const titled = (id: string, title: string, fields: Partial<Thread> = {}) =>
+    thread(id, "idle", { title, ...fields });
+
+  test("every group goes from A to Z, and the same names from new to old", () => {
+    const threads = [
+      titled("ten", "Step 10"),
+      titled("nine", "Step 9", { created: 1 }),
+      titled("tills", "tills"),
+      titled("basket", "Basket"),
+      titled("old", "tills", { created: 1 }),
+      titled("apples", "apples"),
+      titled("wave", "Wave", { pinned: true }),
+      titled("sea", "sea", { pinned: true, created: 1 }),
+      thread("d", "suggested", { title: "Try it" }),
+      thread("c", "suggested", { title: "Guide" }),
+    ];
+    expect(shown(threads, { sort: "name" })).toEqual([
+      "pinned: sea wave",
+      "idle: apples basket nine ten tills old",
+      "suggested: c d",
+    ]);
+    expect(shown(threads)).toContain("suggested: d c");
+  });
+
+  test("a day is that of the creation, with the names in order", () => {
+    const threads = [
+      titled("b", "B", { active: 1 }),
+      titled("c", "C", { created: T0 - day }),
+      titled("a", "A", { created: T0 - 1, active: 1 }),
+      titled("d", "D", { created: T0 - day - 1 }),
+    ];
+    expect(shown(threads, { group: "date", sort: "name" })).toEqual([
+      "today: a b",
+      "yesterday: c d",
+    ]);
+  });
+});
+
 test("a day begins at midnight", () => {
   const midnight = new Date(T0).setHours(0, 0, 0, 0);
   const threads = [

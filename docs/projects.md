@@ -478,8 +478,8 @@ else waits for you in the list, or is new there. **Show the chat** changes to th
 thread open behind it.
 
 Type in **Search threads** to find one by its name. With the button beside it you can group the
-threads by date or not at all, sort them by their last activity, and leave out the resolved or
-archived ones. How you group and sort the threads and what you leave out stays on this device and
+threads by date or not at all, sort them by their last activity or their name, and leave out the
+resolved or archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
 
 #### The menu of a thread

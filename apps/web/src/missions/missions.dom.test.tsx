@@ -752,6 +752,42 @@ test("what is folded and how the threads are shown stays after another page, and
   expect(rowsIn("Working")).toEqual([]);
 });
 
+test("the threads can be sorted by name, which stays after a restart and can be reset", async () => {
+  const { user, source, unmount } = await open();
+  await user.click(await screen.findByRole("button", { name: /^Resolved · 14/ }));
+  const first = "Join the hub with a code";
+  expect(rowsIn("Resolved")[0]).toBe(first);
+  await user.click(button("View of the threads"));
+  await chooseIn(user, /^Sort by.*Date created/, "menuitemradio", "Name");
+  await user.keyboard("{Escape}{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(rowsIn("Resolved")).toEqual([
+    "Find a session",
+    "First start without an account",
+    "Icons of the installers",
+    "Installer for Linux",
+    "Installer for macOS",
+  ]);
+  expect(rowsIn("Suggested")).toEqual([
+    "First-run guide on the phone",
+    "Try it on a clean computer",
+  ]);
+  change(source, session("laptop", { ...inLaptop(source), state: "done" }));
+  expect(rowsIn("Idle")).toEqual(["Invite a friend by link", laptop]);
+  await act(() => source.rename("laptop", "Between two networks", laptop));
+  await waitFor(() =>
+    expect(rowsIn("Idle")).toEqual(["Between two networks", "Invite a friend by link"]),
+  );
+
+  unmount();
+  const again = await open();
+  await again.user.click(await screen.findByRole("button", { name: "View of the threads" }));
+  expect(await screen.findByRole("menuitem", { name: /^Sort by.*Name/ })).toBeTruthy();
+  await again.user.click(screen.getByRole("menuitem", { name: "Reset to defaults" }));
+  await again.user.click(button("View of the threads"));
+  expect(await screen.findByRole("menuitem", { name: /^Sort by.*Date created/ })).toBeTruthy();
+});
+
 test("the view leaves out the resolved threads when they are switched off", async () => {
   const { user } = await open();
   await user.click(await screen.findByRole("button", { name: "View of the threads" }));
