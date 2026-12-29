@@ -340,7 +340,7 @@ class UsageChoiceTest : ShellFixture() {
     @Test
     fun theFirstNumbersWaitAMomentForTheCard() = runTest {
         val fake = computer()
-        fake.hold("usage.sources")
+        val sources = fake.hold("usage.sources")
         show("office" to fake)
         assertEquals(1, fake.params("usage.report").size)
         tag("usage-total").assertDoesNotExist()
@@ -348,6 +348,14 @@ class UsageChoiceTest : ShellFixture() {
         settle()
         tag("usage-total").assertExists()
         tag("usage-question").assertDoesNotExist()
+        sources.complete(Unit)
+        settle()
+        text("Which agents may Usage read?").assertIsDisplayed()
+        tag("usage-ask-pi").assertIsDisplayed()
+        tap("usage-ask-pi")
+        settle()
+        tag("usage-ask-pi").assertIsOff()
+        assertTrue(fake.saved().isEmpty())
     }
 
     @Config(qualifiers = "w320dp-h640dp-mdpi", fontScale = 2f)

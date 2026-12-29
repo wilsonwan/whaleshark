@@ -462,7 +462,7 @@ private fun LazyListScope.overview(
     progress: UsageProgress,
     asking: Boolean,
 ) {
-    item("usage-range") {
+    item {
         Segments(
             usageRanges.map { Segment(rangeLabel(it), "usage-range-$it") },
             usageRanges.indexOf(state.days),

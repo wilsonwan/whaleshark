@@ -124,10 +124,9 @@ internal fun outsideComputers(
         ReadOutside(sessions, connection)
         val answers = choices[sessions]
         val listed = sessions.outside.listed
-        val lost =
-            connection == null &&
-                (sessions !in state.answered || sessions.serverSettings.failure == null)
-        if (answers == null || listed == null || lost) null
+        val settings = sessions.serverSettings
+        val unfinished = sessions in state.answered && (settings.saving || settings.failure != null)
+        if (answers == null || listed == null || connection == null && !unfinished) null
         else remember(source, listed, answers) { OutsideComputer(source, listed, answers) }
     }
 }
