@@ -112,7 +112,7 @@ export const changedRules = (goal: string | undefined, rules: string) =>
 
 /** A part with what the person did to it beside the chat. */
 export interface MarkedPart extends StoredPart {
-  resolvedBy?: "person" | undefined;
+  resolvedBy?: "person" | "quiet" | undefined;
   /** The state word of its thread, as the apps show it. */
   thread?: string | undefined;
   /** When the person turned it down, while that still counts. */
@@ -150,6 +150,7 @@ export function threadNews(acts: readonly Told[]): string {
       read,
     ],
     ["The person resolved", parts("resolved")],
+    ["Resolved because nothing happened in them for a week", parts("resolved", "quiet")],
     ["The person opened again", parts("reopened")],
     ["A message of a schedule or of another session opened again", parts("reopened", "message")],
     ["The person turned down", parts("dismissed"), " Do not start them unless the person asks."],
@@ -163,10 +164,26 @@ export function threadNews(acts: readonly Told[]): string {
   ].join("\n");
 }
 
-export function uncheckedText(parts: readonly StoredPart[]): string {
+/** `earlier` counts those that left the plan. */
+export function uncheckedText(parts: readonly StoredPart[], earlier: number): string {
   const short = parts.map(({ id, title }) => ({ id, title: cutString(title, 60) }));
-  return `The person resolved threads, and may have given them up instead of finishing them. Look whether the goal is reached without anything missing there. If it is, call mission_reached again with their part ids in checked: ${named(short)}`;
+  return [
+    "The person resolved threads, or a week without anything happening did. They may have been given up instead of finished. Look whether the goal is reached without anything missing there.",
+    ...(earlier
+      ? [
+          `${earlier} of them left the plan: mission_read with the view earlier lists them, with resolvedBy.`,
+        ]
+      : []),
+    parts.length
+      ? `If it is, call mission_reached again with these part ids in checked: ${named(short)}`
+      : "If it is, call mission_reached again with an empty checked",
+  ].join(" ");
 }
+
+const resolvedWords = {
+  person: "resolved by the person",
+  quiet: "resolved after a quiet week",
+};
 
 interface Folder {
   id: string;
@@ -213,7 +230,7 @@ const partLine = ({
     state,
     ...(thread === undefined ? [] : [`thread ${thread}`]),
     ...(isSuggestion ? ["waits for a yes of the person"] : []),
-    ...(resolvedBy ? ["resolved by the person"] : []),
+    ...(resolvedBy ? [resolvedWords[resolvedBy]] : []),
     ...(session ? [`session ${session}`] : []),
   ].join(", ")})${note ? `: ${note}` : ""}`;
 
@@ -233,6 +250,8 @@ const foldersAndFiles = [
 export function coordinatorBrief(
   around: Around & {
     parts: readonly MarkedPart[];
+    /** How many threads left the plan. */
+    earlier: number;
     asks: readonly MissionAsk[];
     /** The newest first. */
     items: Iterable<TimelineItem>;
@@ -242,7 +261,7 @@ export function coordinatorBrief(
     beginning?: string;
   },
 ): string {
-  const { mission, asks, items, news, beginning } = around;
+  const { mission, earlier, asks, items, news, beginning } = around;
   const said: string[] = [];
   for (const item of items) {
     const who = speaker(item);
@@ -267,7 +286,14 @@ export function coordinatorBrief(
     ...(around.library ? [around.library] : []),
     open.length || done.length
       ? `Parts, ${done.length} of ${parts.length} done:\n${[...open, ...done.slice(-20)].map(partLine).join("\n")}`
-      : "There are no parts yet.",
+      : earlier
+        ? "The plan has no parts now."
+        : "There are no parts yet.",
+    ...(earlier
+      ? [
+          `${earlier} more ${earlier === 1 ? "thread was" : "threads were"} done or turned down earlier. mission_read with the view earlier lists them.`,
+        ]
+      : []),
     ...(turnedDown.length
       ? [
           `Suggestions that the person turned down. Do not start them unless the person asks:\n${turnedDown.map(partLine).join("\n")}`,

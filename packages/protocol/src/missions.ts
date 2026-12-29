@@ -410,7 +410,10 @@ export const missionMethods = {
     params: one,
     result: z.object({
       mission: missionSchema,
-      /** In the order of the plan, without the suggestions that the person turned down. */
+      /**
+       * In the order of the plan, without the suggestions that the person turned down. In a long
+       * mission those at rest longest leave the plan, and `missions.threads` still has them.
+       */
       parts: z.array(missionPartSchema).max(missionLimits.parts),
       /** The newest first. */
       decisions: z.array(missionDecisionSchema).max(missionLimits.decisions),
@@ -419,8 +422,8 @@ export const missionMethods = {
     }),
   },
   /**
-   * Every thread of the mission, the one made last first, also those that the directory does not
-   * hold and those of an archived mission.
+   * Every thread of the mission, the one made last first, also those that left the plan or that the
+   * directory does not hold, and those of an archived mission.
    */
   "missions.threads": {
     params: one.extend({

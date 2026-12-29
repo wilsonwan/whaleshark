@@ -1,8 +1,10 @@
-import type { ParsedParams, Result } from "@whaleshark/protocol";
+import type { LinkedPullRequest, MissionThread, ParsedParams, Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
+import type { PullDetails } from "../forge.ts";
 import { tick } from "../tools/test-secrets.ts";
 import { project, setup as sessionSetup } from "../tools/test-session-tools.ts";
 import { quietMs } from "./missions.ts";
+import { MissionStore, newId } from "./store.ts";
 
 type MissionMethod = Extract<keyof typeof methodNames, string>;
 const methodNames = {
@@ -47,6 +49,9 @@ const methodNames = {
   "sessions.compact": 1,
   "sessions.rename": 1,
   "sessions.suggestName": 1,
+  "sessions.pin": 1,
+  "schedules.create": 1,
+  "schedules.update": 1,
 } as const;
 
 export const settle = async () => {
@@ -153,6 +158,112 @@ export async function launchPart(h: Harness, chief: string, part: string, input:
   );
   await settle();
   return session.id;
+}
+
+interface Written {
+  state?: "done" | "next";
+  title?: string;
+  /** When the first of them came to rest. Each other did a millisecond after the one before. */
+  from?: number;
+  by?: "person" | "coordinator" | "quiet";
+}
+
+/** Writes parts without a session to the end of the plan, as many as there are. */
+export function writeParts(h: Harness, id: string, count: number, written: Written = {}): string[] {
+  const { state = "done", title = "Old", from = h.clock.now(), by = "coordinator" } = written;
+  const store = new MissionStore(h.db);
+  return Array.from({ length: count }, (_, index) => {
+    const at = from + index;
+    const part = { id: newId(), title: `${title} ${index}`, detail: "", note: "", updatedAt: at };
+    store.savePart(id, { ...part, state });
+    store.keepThread(id, part, at);
+    if (state === "done") store.resolveThread(id, part.id, by, at, at);
+    return part.id;
+  });
+}
+
+/** Links a pull request to a session, or changes the one with its number. */
+export function savePull(h: Harness, session: string) {
+  return (
+    state: LinkedPullRequest["state"],
+    {
+      failed = 0,
+      held = 0,
+      passed = 0,
+      number = 7,
+      details,
+    }: {
+      failed?: number;
+      held?: number;
+      passed?: number;
+      number?: number;
+      details?: PullDetails;
+    } = {},
+  ) =>
+    h.sessions.saveLinks(
+      session,
+      {
+        pulls: [
+          {
+            forge: "github",
+            repository: { host: "github.com", owner: "acme", name: "widget" },
+            linkedAt: 1,
+            details,
+            pullRequest: {
+              number,
+              state,
+              title: "Basket",
+              url: null,
+              head: "basket",
+              base: "main",
+              checks: {
+                summary: failed ? "failed" : passed ? "passed" : "pending",
+                held,
+                counts: { failed, passed, pending: failed || passed ? 0 : 1, skipped: 0 },
+                items: [],
+                truncated: false,
+              },
+              linkedBy: "tool",
+              checkedAt: 1,
+              headCommit: "a".repeat(40),
+            },
+          },
+        ],
+      },
+      "named",
+    );
+}
+
+type Sent = MissionThread | { removed: true };
+
+let lastWatch = 902;
+
+/** What the directory sends of threads and projects. */
+export async function watchThreads(h: Harness) {
+  const request = ++lastWatch;
+  h.peer.request(request, "directory.subscribe", {});
+  const { result } = await h.peer.reply(request);
+  type Entity =
+    | { kind: "mission-thread"; id: string; data: Sent }
+    | { kind: "mission"; id: string; data: { done: number; total: number; updatedAt: number } };
+  const { entities } = result as { entities: Entity[] };
+  const later = () =>
+    h.peer.sent.flatMap((message) =>
+      message.type === "event" && message.name === "directory.changed"
+        ? (message.data as { entities: Entity[] }).entities
+        : [],
+    );
+  const threadsIn = (all: Entity[]) =>
+    all.flatMap((one) => (one.kind === "mission-thread" ? [one] : []));
+  const sent = () => threadsIn(later());
+  const first = threadsIn(entities);
+  return {
+    first: new Map(first.map(({ id, data }) => [id, data])),
+    sent,
+    of: (id: string) => [...first, ...sent()].findLast((entity) => entity.id === id)?.data,
+    missions: () =>
+      [...entities, ...later()].flatMap((one) => (one.kind === "mission" ? [one] : [])),
+  };
 }
 
 export const question = {

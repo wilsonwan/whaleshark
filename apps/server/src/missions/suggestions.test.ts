@@ -9,6 +9,7 @@ import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
 import { MethodError } from "../method-error.ts";
 import { migrations } from "../migrations.ts";
 import { newsQuietMs } from "./hold.ts";
+import { fullPlan } from "./old-parts.ts";
 import { newId } from "./store.ts";
 import { problemWords, roomRetryMs } from "./suggestions.ts";
 import {
@@ -19,6 +20,7 @@ import {
   settle,
   setup,
   withFolders,
+  writeParts,
 } from "./test-missions.ts";
 
 interface Row {
@@ -309,17 +311,10 @@ test("one bad folder, model or branch writes none of them", async () => {
   expect(lines(h, chief)).toEqual([]);
 });
 
-test("only the coordinator suggests, and at most 200 parts fit", async () => {
+test("only the coordinator suggests, and at most 180 open ones fit", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
-  for (let made = 0; made < missionLimits.parts - 1; made += 20)
-    await addParts(
-      h,
-      chief,
-      ...Array.from({ length: Math.min(20, missionLimits.parts - 1 - made) }, (_, i) =>
-        String(made + i),
-      ),
-    );
+  writeParts(h, id, fullPlan - 1, { state: "next" });
   expect(await refusedSuggestion(h, chief, work("One"), work("Two"))).toMatch(/^limit_reached/);
   expect(cardsOf(h, chief)).toEqual([]);
   const [last] = await suggest(h, chief, "Last");

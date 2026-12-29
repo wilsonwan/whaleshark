@@ -11,6 +11,7 @@ import {
   type PermissionMode,
 } from "@whaleshark/protocol";
 import { MethodError } from "../method-error.ts";
+import { OldParts } from "./old-parts.ts";
 
 /** Fits where the protocol takes the id of a request too, as a notice about an ask has one. */
 export function newId() {
@@ -48,6 +49,8 @@ export interface Definition {
   pausedAt?: number | null;
   /** On when absent. */
   continueAfterLimit?: boolean;
+  /** Since when a week without anything happening counts. */
+  quietFrom?: number;
 }
 
 export interface StoredMission extends Definition {
@@ -106,6 +109,7 @@ export interface ThreadRow {
   resolvedAt: number | null;
   resolvedBy: string | null;
   createdAt: number;
+  updatedAt: number;
 }
 
 export interface PartSession {
@@ -120,6 +124,7 @@ export interface PartSession {
   hasOpenPullRequest: boolean;
   /** Whether an open one does not merge by itself, as far as is known. */
   hasPullToMerge: boolean;
+  hasDraft: boolean;
 }
 
 const readMission = (row: Row): StoredMission => ({
@@ -159,11 +164,21 @@ const readAsk = (row: Row): MissionAsk => ({
   at: Number(row.at),
 });
 
+const inList = "IN (SELECT value FROM json_each(?))";
+
+/**
+ * What is stored of the missions. The parts of a mission are those of its plan, and what takes ids
+ * also finds the parts that left it.
+ */
 export class MissionStore {
   #db: DatabaseSync;
+  readonly old: OldParts;
+  /** The parts that may have something untold, by mission, so that the others are not read. */
+  readonly #maybeUntold = new Map<string, Set<string>>();
 
   constructor(db: DatabaseSync) {
     this.#db = db;
+    this.old = new OldParts(db);
     db.exec(`CREATE TABLE IF NOT EXISTS mission_threads (
       mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
       part TEXT NOT NULL,
@@ -265,59 +280,120 @@ export class MissionStore {
       .get(session);
   }
 
+  /**
+   * The sessions of a part in the order in which they joined. Whoever holds them in memory puts a
+   * quicker way here, as no index of the table has the part.
+   */
+  sessionsOf = (mission: string, part: string): string[] =>
+    this.#db
+      .prepare("SELECT session FROM mission_sessions WHERE mission=? AND part=? ORDER BY rowid")
+      .all(mission, part)
+      .map(({ session }) => String(session));
+
+  #readPart = (row: Row): StoredPart => ({
+    id: String(row.id),
+    title: String(row.title),
+    detail: String(row.detail),
+    state: String(row.state),
+    note: String(row.note),
+    session: this.sessionsOf(String(row.mission), String(row.id)).at(-1) ?? null,
+    updatedAt: Number(row.updated),
+  });
+
   parts(mission: string): StoredPart[] {
     return this.#db
-      .prepare(
-        `SELECT p.*, (SELECT session FROM mission_sessions s
-          WHERE s.mission=p.mission AND s.part=p.id ORDER BY s.rowid DESC LIMIT 1) AS session
-        FROM mission_parts p WHERE mission=? ORDER BY position`,
-      )
+      .prepare("SELECT * FROM mission_parts WHERE mission=? ORDER BY position")
       .all(mission)
-      .map((row) => ({
-        id: String(row.id),
-        title: String(row.title),
-        detail: String(row.detail),
-        state: String(row.state),
-        note: String(row.note),
-        session: text(row.session),
-        updatedAt: Number(row.updated),
-      }));
+      .map(this.#readPart);
   }
 
+  planIds(mission: string): string[] {
+    return this.#db
+      .prepare("SELECT id FROM mission_parts WHERE mission=? ORDER BY position")
+      .all(mission)
+      .map(({ id }) => String(id));
+  }
+
+  /** Those of the ids that there are, in the order in which they were made. */
+  partsOf(mission: string, ids: Iterable<string>): StoredPart[] {
+    const wanted = new Set(ids);
+    if (!wanted.size) return [];
+    const rows = this.#db
+      .prepare(`SELECT * FROM mission_parts WHERE mission=? AND id ${inList}`)
+      .all(mission, JSON.stringify([...wanted]));
+    if (rows.length < wanted.size) rows.push(...this.old.rows(mission, [...wanted]));
+    return rows
+      .sort((a, b) => Number(a.position) - Number(b.position))
+      .map((row) => this.#readPart(row));
+  }
+
+  part(mission: string, id: string): StoredPart | undefined {
+    return this.partsOf(mission, [id])[0];
+  }
+
+  /** The titles of all threads by their id. Those outside of the plan are read one by one. */
+  titles(mission: string): Pick<ReadonlyMap<string, string>, "get"> {
+    const plan = new Map(this.parts(mission).map(({ id, title }) => [id, title]));
+    return { get: (id) => plan.get(id) ?? this.part(mission, id)?.title };
+  }
+
+  /** The ids of the plan and of what left it. */
+  everyId(mission: string): string[] {
+    return [...this.old.ids(mission), ...this.planIds(mission)];
+  }
+
+  /** Changes a part where it stands, or puts a new one at the end of the plan. */
   savePart(mission: string, part: Omit<StoredPart, "session">): void {
+    const { id, title, detail, state, note, updatedAt } = part;
+    const { changes } = this.#db
+      .prepare(
+        `UPDATE mission_parts SET title=?,detail=?,state=?,note=?,updated=?
+        WHERE mission=? AND id=?`,
+      )
+      .run(title, detail, state, note, updatedAt, mission, id);
+    if (changes || this.old.save(mission, part)) return;
     this.#db
       .prepare(
         `INSERT INTO mission_parts (mission,id,position,title,detail,state,note,updated)
-        VALUES (?1,?2,(SELECT coalesce(max(position),0)+1 FROM mission_parts WHERE mission=?1),?3,?4,?5,?6,?7)
-        ON CONFLICT(mission,id) DO UPDATE SET title=excluded.title,detail=excluded.detail,
-        state=excluded.state,note=excluded.note,updated=excluded.updated`,
+        VALUES (?1,?2,1+max(
+          coalesce((SELECT max(position) FROM mission_parts WHERE mission=?1),0),
+          coalesce((SELECT max(position) FROM mission_old_parts WHERE mission=?1),0)
+        ),?3,?4,?5,?6,?7)`,
       )
-      .run(mission, part.id, part.title, part.detail, part.state, part.note, part.updatedAt);
+      .run(mission, id, title, detail, state, note, updatedAt);
   }
 
   hasPart(mission: string, part: string): boolean {
-    return !!this.#db
-      .prepare("SELECT 1 FROM mission_parts WHERE mission=? AND id=?")
-      .get(mission, part);
+    return (
+      !!this.#db
+        .prepare("SELECT 1 FROM mission_parts WHERE mission=? AND id=?")
+        .get(mission, part) || this.old.has(mission, part)
+    );
   }
 
   removePart(mission: string, part: string): void {
     this.#db.prepare("DELETE FROM mission_parts WHERE mission=? AND id=?").run(mission, part);
+    this.old.remove(mission, part);
   }
 
-  /** The parts before a position, the one made last first. */
+  /** The parts before a position, the one made last first, also those that left the plan. */
   lastParts(mission: string, before: number, limit: number): { id: string; position: number }[] {
     return this.#db
       .prepare(
-        `SELECT id, position FROM mission_parts WHERE mission=? AND position<?
-        ORDER BY position DESC LIMIT ?`,
+        `SELECT id, position FROM (
+          SELECT id, position FROM mission_parts WHERE mission=?1
+          UNION ALL SELECT id, position FROM mission_old_parts WHERE mission=?1
+            AND id NOT IN (SELECT id FROM mission_parts WHERE mission=?1)
+        ) WHERE position<?2 ORDER BY position DESC LIMIT ?3`,
       )
       .all(mission, before, limit)
       .map((row) => ({ id: String(row.id), position: Number(row.position) }));
   }
 
-  threads(mission: string): Map<string, ThreadRow> {
-    const rows = this.#db.prepare("SELECT * FROM mission_threads WHERE mission=?").all(mission);
+  threads(mission: string, ids: Iterable<string> = this.planIds(mission)): Map<string, ThreadRow> {
+    const rows = this.#db
+      .prepare(`SELECT * FROM mission_threads WHERE mission=? AND part ${inList}`)
+      .all(mission, JSON.stringify([...ids]));
     return new Map(
       rows.map((row) => [
         String(row.part),
@@ -329,22 +405,31 @@ export class MissionStore {
           resolvedAt: time(row.resolved_at),
           resolvedBy: text(row.resolved_by),
           createdAt: Number(row.created),
+          updatedAt: Number(row.updated),
         },
       ]),
     );
   }
 
+  thread(mission: string, part: string): ThreadRow | undefined {
+    return this.threads(mission, [part]).get(part);
+  }
+
   /** The suggestions that the person turned down, with when. */
-  dismissed(mission: string): Map<string, number> {
+  dismissed(mission: string, ids: Iterable<string> = this.planIds(mission)): Map<string, number> {
     const rows = this.#db
       .prepare(
-        `SELECT t.part, t.dismissed_at FROM mission_threads t
-        JOIN mission_parts p ON p.mission=t.mission AND p.id=t.part
-        WHERE t.mission=? AND t.dismissed_at IS NOT NULL AND p.state<>'done' AND NOT EXISTS (
-          SELECT 1 FROM mission_sessions s WHERE s.mission=t.mission AND s.part=t.part)`,
+        `SELECT part, dismissed_at FROM mission_threads
+        WHERE mission=? AND part ${inList} AND dismissed_at IS NOT NULL`,
       )
-      .all(mission);
-    return new Map(rows.map((row) => [String(row.part), Number(row.dismissed_at)]));
+      .all(mission, JSON.stringify([...ids]));
+    const times = new Map(rows.map((row) => [String(row.part), Number(row.dismissed_at)]));
+    const parts = this.partsOf(mission, times.keys());
+    return new Map(
+      parts
+        .filter(({ state, session }) => state !== "done" && session === null)
+        .map(({ id }) => [id, times.get(id)!]),
+    );
   }
 
   /** Makes the row of a thread that has none, with the age that it showed without one. */
@@ -354,14 +439,21 @@ export class MissionStore {
     now: number,
     origin: "coordinator" | "schedule" = "coordinator",
   ): void {
+    if (this.thread(mission, part.id)) return;
     this.#db
       .prepare(
         `INSERT INTO mission_threads (mission,part,origin,created,updated)
-        VALUES (?1,?2,?5,coalesce((SELECT min(s.created) FROM mission_sessions m
-          JOIN sessions s ON s.id=m.session WHERE m.mission=?1 AND m.part=?2),?3),?4)
-        ON CONFLICT(mission,part) DO NOTHING`,
+        VALUES (?,?,?,
+          coalesce((SELECT min(created) FROM sessions WHERE id ${inList}),?),?)`,
       )
-      .run(mission, part.id, part.updatedAt, now, origin);
+      .run(
+        mission,
+        part.id,
+        origin,
+        JSON.stringify(this.sessionsOf(mission, part.id)),
+        part.updatedAt,
+        now,
+      );
   }
 
   resolveThread(mission: string, part: string, by: string, at: number, now: number): void {
@@ -393,17 +485,28 @@ export class MissionStore {
 
   /** What the coordinator was not told yet, by the part. */
   untold(mission: string): Map<string, string> {
+    let maybe = this.#maybeUntold.get(mission);
+    if (!maybe) {
+      const rows = this.#db
+        .prepare("SELECT part FROM mission_threads WHERE mission=? AND untold IS NOT NULL")
+        .all(mission);
+      maybe = new Set(rows.map(({ part }) => String(part)));
+      this.#maybeUntold.set(mission, maybe);
+    }
+    if (!maybe.size) return new Map();
     const rows = this.#db
       .prepare(
-        `SELECT t.part, t.untold FROM mission_threads t
-        JOIN mission_parts p ON p.mission=t.mission AND p.id=t.part
-        WHERE t.mission=? AND t.untold IS NOT NULL ORDER BY p.position`,
+        `SELECT part, untold FROM mission_threads
+        WHERE mission=? AND part ${inList} AND untold IS NOT NULL`,
       )
-      .all(mission);
-    return new Map(rows.map((row) => [String(row.part), String(row.untold)]));
+      .all(mission, JSON.stringify([...maybe]));
+    const acts = new Map(rows.map((row) => [String(row.part), String(row.untold)]));
+    if (!this.#db.isTransaction) this.#maybeUntold.set(mission, new Set(acts.keys()));
+    return new Map(this.partsOf(mission, acts.keys()).map(({ id }) => [id, acts.get(id)!]));
   }
 
   setUntold(mission: string, part: string, act: string | null): void {
+    if (act !== null) this.#maybeUntold.get(mission)?.add(part);
     this.#db
       .prepare("UPDATE mission_threads SET untold=? WHERE mission=? AND part=?")
       .run(act, mission, part);
@@ -440,6 +543,7 @@ export class MissionStore {
 
   /** Clears what the parts and their sessions contradict, as after an older server ran. */
   tidyThreads(now: number): void {
+    this.old.mendPositions();
     this.#db
       .prepare(
         `UPDATE mission_threads AS t SET resolved_at=NULL, resolved_by=NULL, updated=?
@@ -477,8 +581,10 @@ export class MissionStore {
       .run(now);
   }
 
-  /** In the order in which they joined. */
-  partSessions(mission: string): PartSession[] {
+  /** The sessions of parts in the order in which they joined. */
+  partSessions(mission: string, parts: Iterable<string> = this.planIds(mission)): PartSession[] {
+    const sessions = [...parts].flatMap((part) => this.sessionsOf(mission, part));
+    if (!sessions.length) return [];
     return this.#db
       .prepare(
         `SELECT m.session, m.part, m.put_away, s.state, s.created, s.last_activity, s.archived_at,
@@ -486,11 +592,13 @@ export class MissionStore {
             WHERE p.session_id=m.session AND p.state='open') AS open_pull,
           EXISTS (SELECT 1 FROM session_pull_requests p
             WHERE p.session_id=m.session AND p.state='open'
-              AND json_extract(p.details, '$.landing') IS NOT 1) AS pull_to_merge
-        FROM mission_sessions m JOIN sessions s ON s.id=m.session
-        WHERE m.mission=? AND m.part IS NOT NULL ORDER BY m.rowid`,
+              AND json_extract(p.details, '$.landing') IS NOT 1) AS pull_to_merge,
+          EXISTS (SELECT 1 FROM session_pull_requests p
+            WHERE p.session_id=m.session AND p.state='draft') AS draft
+        FROM json_each(?) j CROSS JOIN mission_sessions m ON m.session=j.value
+        JOIN sessions s ON s.id=m.session WHERE m.mission=? ORDER BY m.rowid`,
       )
-      .all(mission)
+      .all(JSON.stringify(sessions), mission)
       .map((row) => ({
         session: String(row.session),
         part: String(row.part),
@@ -501,6 +609,7 @@ export class MissionStore {
         isPutAway: !!row.put_away,
         hasOpenPullRequest: !!row.open_pull,
         hasPullToMerge: !!row.pull_to_merge,
+        hasDraft: !!row.draft,
       }));
   }
 

@@ -16,9 +16,14 @@ export interface SentWords {
   forwarded?: Forwarded | undefined;
 }
 
-export interface KnownThread {
+interface Nameable {
   id: string;
   title: string;
+  /** Whether it left the plan. A name then means it only when no thread of the plan fits. */
+  isOld?: boolean;
+}
+
+export interface KnownThread extends Nameable {
   /** The state word of the thread. */
   state: string;
   session: string | null;
@@ -27,14 +32,18 @@ export interface KnownThread {
 /** The most files, unclear names, and threads of one unclear name that are listed. */
 const maxListed = 20;
 
+/** Each name in a text with the threads that it can mean. */
+export const threadsNamed = <Thread extends Nameable>(text: string, all: readonly Thread[]) =>
+  findThreads(text, all).map(({ name, threads }) => {
+    const planned = threads.filter(({ isOld }) => !isOld);
+    return { name, threads: planned.length ? planned : threads };
+  });
+
 /** The threads that a message of the person names. A name that fits several names none. */
-export function namesIn(
-  text: string,
-  threads: readonly { id: string; title: string }[],
-): NamedThreads | undefined {
+export function namesIn(text: string, threads: readonly Nameable[]): NamedThreads | undefined {
   if (startsWithCommand(text)) return undefined;
   const names = new Map(
-    findThreads(text, threads).flatMap(({ name, threads: [thread, ...others] }) =>
+    threadsNamed(text, threads).flatMap(({ name, threads: [thread, ...others] }) =>
       thread && !others.length ? [[name, { id: thread.id, name }] as const] : [],
     ),
   );
@@ -78,7 +87,7 @@ export function namedNote(
     return thread ? { name, thread } : [];
   });
   const unclear = new Map(
-    findThreads(text, threads).flatMap(({ name, threads }) =>
+    threadsNamed(text, threads).flatMap(({ name, threads }) =>
       known.has(name) ? [] : [[name, threads] as const],
     ),
   );
