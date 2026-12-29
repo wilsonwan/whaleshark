@@ -1,13 +1,12 @@
 import { Plus } from "lucide-react";
 import { useRef, useState } from "react";
-import { newMachine } from "../new-session";
+import { commandById, runCommand } from "../commands/registry";
 import { useMinuteClock, useSourceState } from "../sessions";
 import { PageHeader } from "../shell";
 import { Button } from "../ui/Button";
 import { cardOrder, isNamedLike } from "./arrange";
 import { changeListView, useListView } from "./list-view";
 import { ListViewMenu } from "./ListViewMenu";
-import { NewMission } from "./NewMission";
 import { NoProjects } from "./NoProjects";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectSearch } from "./ProjectSearch";
@@ -19,8 +18,6 @@ import { cardWords } from "./words";
 /** Every project there is, and the way to a new one. */
 export function MissionsPage() {
   const { projects, machines } = useProjects();
-  const [creating, setCreating] = useState<string>();
-  const [chosen, choose] = useState<string>();
   const [text, setText] = useState("");
   const [isSearching, setSearching] = useState(false);
   const { archived } = useListView();
@@ -31,13 +28,7 @@ export function MissionsPage() {
       icon={<Plus />}
       className={className}
       disabled={!machines.length}
-      onClick={() => {
-        setCreating(
-          [chosen, newMachine(), machines[0]].find(
-            (id) => id !== undefined && machines.includes(id),
-          ),
-        );
-      }}
+      onClick={() => runCommand(commandById("missions.new"))}
     >
       <span className={isInHeader ? "@max-[25em]:sr-only" : undefined}>New project</span>
     </Button>
@@ -72,17 +63,6 @@ export function MissionsPage() {
           <Cards projects={projects} text={text} />
         )}
       </div>
-      {creating !== undefined && (
-        <NewMission
-          machine={creating}
-          machines={machines}
-          onComputer={(id) => {
-            choose(id);
-            setCreating(id);
-          }}
-          onClose={() => setCreating(undefined)}
-        />
-      )}
     </section>
   );
 }

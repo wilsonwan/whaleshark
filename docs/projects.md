@@ -1,14 +1,15 @@
 # Projects
 
-A project is a stream of work that you give to one agent, the **coordinator**. It splits the work
-into parts, starts a session for each part, follows them, and comes to you only when it needs you.
+A project is a stream of work that you give to one agent, the **coordinator**. It splits the work into
+parts, starts a session for each part, follows them, and comes to you only when it needs you.
 
 Take a project for work with several parts. For one task, a [session](working-in-a-session.md) is
 enough.
 
 ## Start a project
 
-1. Open **Projects** in the sidebar, or at the bottom on your phone, and press **New project**.
+1. Open **Projects** in the sidebar, or at the bottom on your phone, and press **New project**. On a
+   computer, the plus beside **Projects** in the sidebar does it from anywhere.
 2. Give it a title, and an emoji as its icon if you like.
 3. Write the goal: what is true when the work is done, such as "Three friends use it every day without
    help from me". The coordinator stops when it is reached.
@@ -46,18 +47,35 @@ Press the magnifier to search by name. With the button beside it you can sort by
 the date a project was created, or the name, and hide the archived projects. The sorting stays on
 this device and does not change the sidebar.
 
+### In the sidebar
+
+The pinned projects stand first, in your own order, and the newest others below them, eight in all.
+A project further down shows as well while it needs you, has something new or is open. The sign at
+the end of a row is the first of these that is true:
+
+- **An amber number**: so many things wait for you.
+- **A dot that moves softly**: the coordinator or a thread works.
+- **A blue dot**: there is something you have not read. Reading the chat clears it on every device.
+
+To put the pinned projects in order, drag a row with the mouse. A project that you drop among them
+is pinned there. With the keyboard, press Alt+Up or Alt+Down on a row, or choose **Move** in its
+menu and press Up, Down and then Enter. The order follows you to your other devices. A new pin
+stands on top.
+
+The arrow beside **Projects** folds the rows. One sign then stands for all of them.
+
 ### The menu of a project
 
-The three dots on a card and above an open project hold everything you can do with it. A right click
-on the card opens the same menu. While it is open, the letter at the end of an entry does the same
-as pressing it.
+The three dots on a card, on a row of the sidebar and above an open project hold everything you can
+do with it. A right click on the card or the row opens the same menu. While it is open, the letter
+at the end of an entry does the same as pressing it.
 
 - **Pin** (P) and **Mark as unread** (U) are the pin and the mark of the chat with the coordinator, so
   they are the same on every device.
-- **Rename** (R) turns the name into a field. Pressing the name above an open project does the
-  same, and so does F2 on a card. Enter saves, and
-  Escape gives the old name back. If the name changed on another device meanwhile, yours stays in the
-  field with the new one beside it, and Enter saves it.
+- **Rename** (R) turns the name into a field. Pressing the name above an open project does the same,
+  and so does F2 on a card or a row. Enter saves, and Escape gives the old name back. If the name
+  changed on another device meanwhile, yours stays in the field with the new one beside it, and Enter
+  saves it.
 - **Icon and colour** is described below.
 - **Change the project** (S) opens the title, the goal, the folders and the limits.
 - **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
@@ -70,7 +88,12 @@ list, on the icon in the sidebar and above the chat, and behind your own message
 project. An emoji keeps its own colours. A colour never means anything: it only helps you to tell
 projects apart.
 
-A computer with an older version of the server offers no colours. The phone shows none yet.
+A computer with an older version of the server offers no colours.
+
+### On your phone
+
+The list on the phone has no search, sorting, pins, colours or order of your own yet. There, a
+project is renamed in **Change the project**, and archiving does not ask first.
 
 ## Follow it
 
@@ -163,15 +186,15 @@ archived ones. Your choices stay on this device and count for all projects.
 
 ## When it needs you
 
-A project that needs you has an amber mark in the sidebar. You get a notice when work needs your
+A project that needs you has an amber number in the sidebar. You get a notice when work needs your
 help or the project reaches its goal. If a subagent asks a question only you can answer, you get
 a notice right away. The coordinator can keep working on other parts while you decide.
 
 The coordinator can remove a part from the plan only after its sessions stop. You can still read
 those sessions, but you cannot restart them. Their pull request watches stop too.
 
-The coordinator cannot answer a permission for you, change your rules, or start more sessions at
-once than you allowed.
+The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
+than you allowed.
 
 ## When it is done
 

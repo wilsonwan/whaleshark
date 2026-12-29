@@ -88,7 +88,7 @@ test("unfinished rules survive a visit to Settings", async () => {
 test("the sessions of a project are only inside it, and it says when it needs the person", async () => {
   const { user } = renderApp({ source: friendsSource() });
   const entry = sidebar().getByRole("button", { name: title });
-  expect(entry.getAttribute("aria-description")).toBe("Needs you");
+  expect(entry.getAttribute("aria-description")).toBe("2 for you");
   expect(screen.getByText("Tidy the settings page")).toBeTruthy();
   for (const hidden of ["Pairing a phone", "Windows installer", "Laptop between two networks"])
     expect(screen.queryByText(hidden)).toBeNull();

@@ -89,7 +89,8 @@ export function useListActs({
   const [layer, setLayer] = useState<{ key: string; kind: LayerKind; control: Control }>();
   const [renaming, setRenaming] = useState<string>();
   const [failure, setFailure] = useState<ListActs["failure"]>();
-  const isElsewhere = useRef(false);
+  /** What gets the focus when the menu closes. Undefined while something else takes it. */
+  const opener = useRef<{ key: string; control: Control }>(undefined);
   const focusNext = useRef<{ key: string; control: Control }>(undefined);
   const leaving = useRef<{ key: string; next: string | undefined }>(undefined);
   const keys = projects.map(({ key }) => key);
@@ -144,7 +145,7 @@ export function useListActs({
         if (project) showView({ kind: "mission", machine: project.machine, id: project.id });
       },
       menu: (key, from) => {
-        isElsewhere.current = false;
+        opener.current = { key, control: from.control };
         setMenu({ key, ...from });
       },
       pin: (key, isPinned, byKey) => {
@@ -174,7 +175,7 @@ export function useListActs({
   const under = projectOf(layer?.key);
   /** Does what takes the focus itself, so that the closing menu leaves it alone. */
   const leaveTo = (next: () => void) => () => {
-    isElsewhere.current = true;
+    opener.current = undefined;
     next();
   };
   const begin = (kind: LayerKind) =>
@@ -187,8 +188,8 @@ export function useListActs({
         onClose={() => setMenu(undefined)}
         anchor={menu?.point ? at(menu.point) : ((menu && find(menu.key, menu.control)) ?? null)}
         finalFocus={() => {
-          if (isElsewhere.current || !menu) return false;
-          return target(menu.key, menu.control) ?? true;
+          const from = opener.current;
+          return from ? (target(from.key, from.control) ?? true) : false;
         }}
       >
         {shown && (

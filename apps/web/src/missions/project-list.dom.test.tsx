@@ -90,7 +90,7 @@ test("pinning keeps the card in place until the pointer leaves", async () => {
 test("an open menu keeps the cards in place as well", async () => {
   const { user, source } = open();
   await user.hover(card("Café"));
-  await user.click(own("Café").getByRole("button", { name: "Project menu" }));
+  await user.click(own("Café").getByRole("button", { name: "Actions" }));
   await screen.findByRole("menu");
   fireEvent.pointerMove(document.body);
   act(() =>

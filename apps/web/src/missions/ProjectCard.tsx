@@ -132,7 +132,15 @@ function NameField({ id, title, handlers }: ProjectCardProps) {
   );
 }
 
-function Actions({ id, isPinned, isArchived, canPin, isMenuOpen, handlers }: ProjectCardProps) {
+function Actions({
+  id,
+  title,
+  isPinned,
+  isArchived,
+  canPin,
+  isMenuOpen,
+  handlers,
+}: ProjectCardProps) {
   return (
     <div
       className={cx(
@@ -154,7 +162,9 @@ function Actions({ id, isPinned, isArchived, canPin, isMenuOpen, handlers }: Pro
       )}
       <IconButton
         data-control="menu"
-        label="Project menu"
+        label="Actions"
+        aria-description={title}
+        tooltip="Project menu"
         aria-haspopup="menu"
         aria-expanded={isMenuOpen}
         icon={<Ellipsis />}

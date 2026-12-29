@@ -81,6 +81,7 @@ import {
   toggleTerminals,
   terminalFocus,
 } from "../terminals";
+import { canStartProject, openNewProject } from "../missions/new-project";
 import { showsDark, systemDark } from "../theme";
 import { projectOnPage, toggleProjectPane } from "../layout";
 import { toggleSidebar, toggleTools } from "../layout/layout";
@@ -276,6 +277,13 @@ const definitions: readonly Command[] = [
     words: ["clone", "project", "folder", "repo", "git", "url", "download", "new"],
     available: always,
     run: () => openAddProject(),
+  },
+  {
+    id: "missions.new",
+    title: "New project",
+    words: ["create", "start", "coordinator", "goal"],
+    available: canStartProject,
+    run: () => openNewProject(),
   },
   {
     id: "missions.open",
