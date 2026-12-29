@@ -500,7 +500,7 @@ class ThreadLinesTest : ProjectChatFixture() {
         settle()
         go("place-MISSIONS")
         for (name in fakes.keys) {
-            compose.onNodeWithText("Shop of $name").performClick()
+            compose.onNodeWithContentDescription("Shop of $name", substring = true).performClick()
             settle()
             find("item-a9")
             assertEquals("Started the thread Cart of $name, working", heard("cart"))
