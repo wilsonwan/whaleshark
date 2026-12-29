@@ -158,13 +158,32 @@ export function readCumulative(value: unknown): Cumulative | undefined {
 
 export const modelKey = (model: string | null) => "model/" + hash("sha256", JSON.stringify(model));
 
+export function withModelDetails(
+  calls: TokenRow[],
+  models: TokenRow[],
+  previous?: ReadonlyMap<string, Counts>,
+) {
+  if (!models.length || !calls.length) return calls;
+  return calls.map((call) => {
+    if (call.model === null) return call;
+    const row = models.find((entry) => entry.model === call.model);
+    const part = row && cumulativeDifference(row, previous?.get(modelKey(row.model)));
+    if (!part || total(part) !== total(call) || part.output !== call.output) return call;
+    const cacheRead = call.cacheRead || part.cacheRead;
+    const cacheWrite = call.cacheWrite || part.cacheWrite;
+    const input = total(call) - call.output - cacheRead - cacheWrite;
+    if (input < 0) return call;
+    return { ...call, input, cacheRead, cacheWrite, reasoning: call.reasoning ?? part.reasoning };
+  });
+}
+
 export function withCallDetails(
   { counts, readReported, writeReported }: Cumulative,
   calls: TokenRow[],
   prior?: Counts,
   counted?: Counts,
 ): Counts {
-  if (!calls.length && !counted) return counts;
+  if (!prior && !calls.length && !counted) return counts;
   const sum = { ...empty, ...prior };
   if (counted && !combine(sum, counted)) return counts;
   for (const call of calls) if (!combine(sum, call)) return counts;
@@ -217,16 +236,12 @@ export function splitDelta(
   calls: TokenRow[],
   models: TokenRow[],
   previous?: ReadonlyMap<string, Counts>,
+  detailed = withModelDetails(calls, models, previous),
 ) {
-  const direct = matchingRows(delta, calls);
+  let direct = matchingRows(delta, detailed);
+  if (!direct && detailed !== calls) direct = matchingRows(delta, calls);
   const unnamedCall = direct?.find((row) => row.model === null);
-  if (direct && !unnamedCall) {
-    if (delta.reasoning === null || direct.every((row) => row.reasoning !== null)) return direct;
-    const detailed = matchingRows(delta, models, previous);
-    return detailed?.every((row) => row.model !== null && row.reasoning !== null)
-      ? detailed
-      : direct;
-  }
+  if (direct && !unnamedCall) return direct;
   if (models.length === 1)
     return [{ ...(direct?.length === 1 ? direct[0]! : delta), model: models[0]!.model }];
   const split = matchingRows(delta, models, previous);

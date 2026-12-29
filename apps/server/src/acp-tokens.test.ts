@@ -9,6 +9,7 @@ import { acpTest } from "./test-acp-hooks.ts";
 const one = { totalTokens: 20, inputTokens: 14, outputTokens: 6 };
 const two = { totalTokens: 30, inputTokens: 22, outputTokens: 8 };
 const full = { ...one, cachedReadTokens: 3, cachedWriteTokens: 1, thoughtTokens: 2 };
+const legacy = { usage: { ...two, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0 } };
 const usd = { amount: 1, currency: "USD" };
 
 function track(usageSoFar?: UsageSoFar, reportsCost = false, reference?: string) {
@@ -115,14 +116,19 @@ test("a repeated total does not count earlier calls twice or mark a reset", () =
   expect(finish()).toMatchObject([{ totalsOnly: true }]);
 });
 
+function afterThirtyTokens() {
+  const run = track();
+  run.usage.cumulative(one);
+  expect(run.finish()).toMatchObject([{ input: 14, output: 6 }]);
+  run.usage.modelCall("first", { totalTokens: 10, outputTokens: 2 });
+  expect(run.finish()).toMatchObject([{ model: "first", input: 8, output: 2 }]);
+  return run;
+}
+
 test.each([one, two])(
   "a reading of $totalTokens after 30 tokens leaves the next call to count once",
   (reading) => {
-    const run = track();
-    run.usage.cumulative(one);
-    run.finish();
-    run.usage.modelCall("first", { totalTokens: 10, outputTokens: 2 });
-    run.finish();
+    const run = afterThirtyTokens();
     run.usage.cumulative(reading);
     run.usage.modelCall("second", { totalTokens: 5, outputTokens: 1 });
     const rows = run.finish();
@@ -135,6 +141,120 @@ test.each([one, two])(
     }
   },
 );
+
+test("a legacy reply still at 30 preserves the five tokens counted since then", () => {
+  const run = afterThirtyTokens();
+  run.usage.cumulative(two);
+  run.usage.modelCall("second", { totalTokens: 5, outputTokens: 1 });
+  expect(run.finish()).toMatchObject([{ model: "second", input: 4, output: 1 }]);
+  const rows = run.finish(legacy);
+  expect(rows).toMatchObject([{ totalsOnly: true }]);
+  for (const next of [run, track(rows[0]!.totals!)]) {
+    next.usage.cumulative({ totalTokens: 40, outputTokens: 10 });
+    expect(next.finish().at(-1)).toMatchObject({ input: 4, output: 1 });
+  }
+  expect(run.drop).not.toHaveBeenCalled();
+});
+
+test("a legacy reply that only covers earlier calls leaves the latest one pending", () => {
+  const { usage, finish, drop } = afterThirtyTokens();
+  usage.modelCall("second", { totalTokens: 5, outputTokens: 1 });
+  expect(finish(legacy)).toMatchObject([{ model: "second", input: 4, output: 1 }]);
+  usage.cumulative({ totalTokens: 40, outputTokens: 10 });
+  expect(finish()).toMatchObject([{ input: 4, output: 1 }]);
+  expect(drop).not.toHaveBeenCalled();
+});
+
+test("a legacy reply can include more work than the calls reported with it", () => {
+  const { usage, finish, drop } = afterThirtyTokens();
+  const latest = { ...legacy.usage, totalTokens: 40, inputTokens: 30, outputTokens: 10 };
+  usage.modelCall("second", { totalTokens: 5, outputTokens: 1 });
+  expect(finish({ usage: latest })).toMatchObject([{ model: null, input: 8, output: 2 }]);
+  usage.cumulative(latest);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+  expect(drop).not.toHaveBeenCalled();
+});
+
+test("a total between two calls preserves both when the next reply catches up", () => {
+  const run = track();
+  run.usage.cumulative(one);
+  run.finish();
+  const call = { totalTokens: 5, outputTokens: 1 };
+  run.usage.modelCall("first", call);
+  run.usage.cumulative({ totalTokens: 25, outputTokens: 7 });
+  run.usage.modelCall("second", call);
+  const rows = run.finish();
+  expect(rows).toMatchObject([
+    { model: "first", input: 4, output: 1 },
+    { model: "second", input: 4, output: 1 },
+  ]);
+  for (const next of [run, track(rows.at(-1)!.totals!)]) {
+    next.usage.modelCall("first", call);
+    const usage = { ...legacy.usage, totalTokens: 35, inputTokens: 26, outputTokens: 9 };
+    expect(next.finish({ usage }).at(-1)).toMatchObject({ model: "first", input: 4, output: 1 });
+    next.usage.cumulative({ totalTokens: 40, outputTokens: 10 });
+    expect(next.finish()).toMatchObject([{ input: 4, output: 1 }]);
+  }
+});
+
+test("a drop from the delayed reading is a reset even with a pending call", () => {
+  const { usage, finish } = afterThirtyTokens();
+  usage.cumulative(two);
+  usage.modelCall("second", { totalTokens: 5, outputTokens: 1 });
+  finish();
+  usage.cumulative({ totalTokens: 25, outputTokens: 7 });
+  expect(finish()).toMatchObject([{ input: 18, output: 7 }]);
+});
+
+test("a delayed breakdown identifies the next model even after a legacy reply and resume", () => {
+  const { usage, finish } = afterThirtyTokens();
+  const first = { model: "first", usage: two };
+  usage.cumulative({ ...two, models: [first] });
+  usage.modelCall("second", { totalTokens: 5, outputTokens: 1 });
+  finish();
+  const next = track(finish(legacy)[0]!.totals!);
+  next.usage.cumulative({
+    totalTokens: 40,
+    models: [first, { model: "second", usage: { totalTokens: 10, outputTokens: 2 } }],
+  });
+  expect(next.finish().at(-1)).toMatchObject({ model: "second", input: 4, output: 1 });
+});
+
+test.each([one, two])(
+  "a delayed total of $totalTokens without optional fields cannot charge earlier cache reads again",
+  (reading) => {
+    const { usage, finish } = track();
+    usage.cumulative(full);
+    finish();
+    usage.modelCall("first", { totalTokens: 10, outputTokens: 2, thoughtTokens: 1 });
+    finish();
+    usage.cumulative(reading);
+    usage.modelCall("second", { totalTokens: 5, outputTokens: 1, thoughtTokens: 1 });
+    finish();
+    usage.cumulative({
+      ...full,
+      totalTokens: 40,
+      inputTokens: 30,
+      outputTokens: 10,
+      thoughtTokens: 4,
+    });
+    expect(finish()).toMatchObject([
+      { input: 4, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+    ]);
+  },
+);
+
+test("a repeated total without optional fields keeps the last cache and reasoning counts", () => {
+  const { usage, finish } = track();
+  usage.cumulative(full);
+  finish();
+  usage.cumulative(one);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+  usage.cumulative({ ...full, ...two });
+  expect(finish()).toMatchObject([
+    { input: 8, output: 2, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+  ]);
+});
 
 test("a total can omit a breakdown, reset or be explicitly cleared", () => {
   const { usage, finish } = track();
@@ -197,6 +317,116 @@ test("matching model totals can supply reasoning that individual calls omit", ()
   usage.cumulative({ totalTokens: 40, models });
   expect(finish()).toMatchObject([
     { model: "first", reasoning: 2 },
+    { model: "second", reasoning: 2 },
+  ]);
+});
+
+test("a partial breakdown keeps the known reasoning and both model names", () => {
+  const { usage, finish } = track();
+  usage.modelCall("first", one);
+  usage.modelCall("second", one);
+  usage.cumulative({
+    totalTokens: 40,
+    outputTokens: 12,
+    thoughtTokens: 4,
+    models: [{ model: "first", usage: { ...one, thoughtTokens: 2 } }],
+  });
+  const rows = finish();
+  expect(rows).toMatchObject([
+    { model: "first", input: 14, output: 6, reasoning: 2 },
+    { model: "second", input: 14, output: 6, reasoning: null },
+  ]);
+  expect(rows.at(-1)?.totals?.models[0]?.reasoning).toBe(4);
+});
+
+test("calls and model totals can supply each other's missing reasoning", () => {
+  const { usage, finish } = track();
+  usage.modelCall("first", { ...one, thoughtTokens: 1 });
+  usage.modelCall("second", one);
+  usage.cumulative({
+    totalTokens: 40,
+    models: [
+      { model: "second", usage: { ...one, thoughtTokens: 0 } },
+      { model: "first", usage: one },
+    ],
+  });
+  expect(finish()).toMatchObject([
+    { model: "first", reasoning: 1 },
+    { model: "second", reasoning: 0 },
+  ]);
+});
+
+test("cache details on a call do not hide reasoning in a matching model total", () => {
+  const { usage, finish } = track();
+  usage.modelCall("first", { ...one, cachedReadTokens: 3 });
+  usage.modelCall("second", one);
+  usage.cumulative({
+    totalTokens: 40,
+    outputTokens: 12,
+    thoughtTokens: 4,
+    models: [{ model: "first", usage: { ...one, thoughtTokens: 2 } }],
+  });
+  expect(finish()).toMatchObject([
+    { model: "first", input: 11, cacheRead: 3, reasoning: 2 },
+    { model: "second", input: 14, cacheRead: 0, reasoning: null },
+  ]);
+});
+
+test.each([{}, { cachedReadTokens: 3, cachedWriteTokens: 1 }])(
+  "a partial model breakdown supplies cache counts once with session details %j",
+  (cache) => {
+    const { usage, finish } = track();
+    usage.modelCall("first", one);
+    usage.modelCall("second", one);
+    usage.cumulative({
+      totalTokens: 40,
+      outputTokens: 12,
+      thoughtTokens: 4,
+      models: [{ model: "first", usage: full }],
+      ...cache,
+    });
+    const rows = finish();
+    expect(rows).toMatchObject([
+      { model: "first", input: 10, cacheRead: 3, cacheWrite: 1, reasoning: 2 },
+      { model: "second", input: 14, cacheRead: 0, cacheWrite: 0, reasoning: null },
+    ]);
+    const next = track(rows.at(-1)!.totals!);
+    next.usage.modelCall("first", one);
+    next.usage.modelCall("second", one);
+    next.usage.cumulative({
+      totalTokens: 80,
+      outputTokens: 24,
+      thoughtTokens: 7,
+      models: [
+        {
+          model: "first",
+          usage: { ...full, totalTokens: 40, inputTokens: 28, outputTokens: 12, thoughtTokens: 3 },
+        },
+      ],
+    });
+    expect(next.finish().slice(-2)).toMatchObject([
+      { model: "first", input: 14, cacheRead: 0, cacheWrite: 0, reasoning: 1 },
+      { model: "second", input: 14, cacheRead: 0, cacheWrite: 0, reasoning: null },
+    ]);
+  },
+);
+
+test.each([
+  { totalTokens: 19, outputTokens: 6, thoughtTokens: 1 },
+  { totalTokens: 20, outputTokens: 5, thoughtTokens: 1 },
+  { totalTokens: 20, outputTokens: 6, thoughtTokens: 3 },
+])("a conflicting model breakdown %j cannot move reasoning between calls", (part) => {
+  const { usage, finish } = track();
+  usage.modelCall("first", one);
+  usage.modelCall("second", { ...one, thoughtTokens: 2 });
+  usage.cumulative({
+    totalTokens: 40,
+    outputTokens: 12,
+    thoughtTokens: 4,
+    models: [{ model: "first", usage: part }],
+  });
+  expect(finish()).toMatchObject([
+    { model: "first", reasoning: null },
     { model: "second", reasoning: 2 },
   ]);
 });

@@ -13,6 +13,7 @@ import {
   total,
   validCounts,
   withCallDetails,
+  withModelDetails,
   type Counts,
   type Cumulative,
   type TokenRow,
@@ -218,30 +219,23 @@ export class AcpUsage {
     this.#costBaseline = turn.measured;
     const model = turn.mixed ? null : turn.model;
     const { calls, cumulative, rows } = turn;
-    if (cumulative) {
-      const tokens = this.#cumulativeDelta(cumulative, model, calls);
-      if (tokens.length || !calls.length) return this.#emit(rows, tokens);
-    }
-    const next = !cumulative && this.#promptUsage?.(turn.result, model);
+    if (cumulative) return this.#emit(rows, this.#cumulativeDelta(cumulative, model, calls));
+    const next = this.#promptUsage?.(turn.result, model);
     if (next) {
       const { model, ...snapshot } = next;
-      const change = difference(snapshot, this.#snapshot);
-      const delta = change && cumulativeDifference(change, this.#countedCalls);
-      this.#countedCalls = undefined;
+      if (this.#countedCalls || calls.length) {
+        const reading = { counts: snapshot, models: [], readReported: true, writeReported: true };
+        return this.#emit(rows, this.#cumulativeDelta(reading, model, calls));
+      }
+      const delta = difference(snapshot, this.#snapshot);
       const count = this.#tokenBaseline && (!this.#snapshot || (delta && total(delta) > 0));
       this.#byModel = undefined;
       this.#tokenBaseline = !!delta || this.#reportsCost;
       if (this.#tokenBaseline) this.#snapshot = snapshot;
       if (!delta) this.#drop("invalid ACP token delta");
-      else if (count && !calls.length) calls.push({ model, ...delta });
+      else if (count) calls.push({ model, ...delta });
     } else if (calls.length && this.#tokenBaseline) {
-      this.#byModel ??= new Map();
-      this.#countedCalls = accountCalls(calls, this.#byModel, this.#countedCalls);
-      if (!this.#countedCalls) {
-        this.#tokenBaseline = false;
-        this.#clearCounts();
-        this.#drop("invalid ACP token delta");
-      }
+      this.#countCalls(calls);
     } else if (this.#promptUsage && !this.#byModel) {
       this.#tokenBaseline = false;
       this.#clearCounts();
@@ -249,15 +243,46 @@ export class AcpUsage {
     this.#emit(rows, calls);
   }
 
+  #coversCalls(reading: Counts, calls: TokenRow[]) {
+    if (!this.#tokenBaseline || (!this.#countedCalls && !calls.length)) return true;
+    const increase = total(reading) - total(this.#snapshot ?? zero);
+    const pending = total(this.#countedCalls ?? zero);
+    return increase - pending >= calls.reduce((sum, call) => sum + total(call), 0);
+  }
+
+  #countCalls(calls: TokenRow[], reading?: Counts) {
+    this.#byModel ??= new Map();
+    this.#countedCalls = accountCalls(calls, this.#byModel, this.#countedCalls);
+    if (!this.#countedCalls) {
+      this.#tokenBaseline = false;
+      this.#clearCounts();
+      return this.#drop("invalid ACP token delta");
+    }
+    if (!reading) return;
+    const increase = cumulativeDifference(reading, this.#snapshot);
+    if (!increase || !total(increase)) return;
+    const pending = cumulativeDifference(this.#countedCalls, increase);
+    if (pending) {
+      this.#snapshot = reading;
+      this.#countedCalls = pending;
+    }
+  }
+
   #cumulativeDelta(current: Cumulative, model: string | null, calls: TokenRow[]) {
     const { models } = current;
     const prior = this.#snapshot;
-    const counts = withCallDetails(current, calls, prior, this.#countedCalls);
     const previous = this.#byModel;
+    const complete = this.#coversCalls(current.counts, calls);
+    const detailed = complete ? withModelDetails(calls, models, previous) : [];
+    const counts = withCallDetails(current, detailed, prior, this.#countedCalls);
     const known = this.#tokenBaseline;
     const change = cumulativeDifference(counts, prior);
-    if (change && this.#countedCalls && total(change) < total(this.#countedCalls)) return [];
     const delta = change && cumulativeDifference(change, this.#countedCalls);
+    const caughtUp = delta && total(delta) === 0;
+    if (!complete && !caughtUp) {
+      this.#countCalls(calls, counts);
+      return calls;
+    }
     this.#countedCalls = undefined;
     this.#snapshot = counts;
     this.#tokenBaseline = true;
@@ -267,8 +292,11 @@ export class AcpUsage {
       this.#drop("invalid ACP token delta");
       return calls;
     }
-    if (!total(delta)) return [];
-    const split = splitDelta(delta, calls, models, previous);
+    if (caughtUp) {
+      if (calls.length) this.#countCalls(calls);
+      return calls;
+    }
+    const split = splitDelta(delta, calls, models, previous, detailed);
     if (split) return split;
     const id = models.length || calls.length || model?.toLowerCase() === "auto" ? null : model;
     return [{ model: id, ...delta }];

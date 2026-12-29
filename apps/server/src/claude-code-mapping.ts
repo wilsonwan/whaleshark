@@ -228,7 +228,10 @@ export class ClaudeCodeMapping {
       if (this.#discarding) return;
     }
     if (type === "rate_limit_event") return this.#sink.limitMessage?.(message);
-    if (type === "conversation_reset") return this.#echoed(message);
+    if (type === "conversation_reset") {
+      if (message.trigger === "clear") this.#usage.resetTotals(this.#sink);
+      return this.#echoed(message);
+    }
     if (type === "assistant" && message.error === "rate_limit") this.#sink.limitMessage?.(message);
     if (type === "stream_event" || type === "assistant" || type === "result") this.#echoed(message);
     if (type === "stream_event") return this.#streamEvent(message);

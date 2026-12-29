@@ -1749,6 +1749,39 @@ describe("consumed messages", () => {
   });
 });
 
+test("a clear starts new usage totals even when the next result exceeds the old one", () => {
+  const run = start();
+  const result = (inputTokens: number, costUSD: number) => ({
+    ...success,
+    total_cost_usd: costUSD,
+    modelUsage: {
+      small: {
+        inputTokens,
+        outputTokens: 2,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        costUSD,
+      },
+    },
+  });
+  const empty = { ...success, total_cost_usd: 0, modelUsage: {} };
+  run.feed(
+    result(10, 1),
+    empty,
+    result(12, 2),
+    { type: "conversation_reset", trigger: "clear" },
+    empty,
+    result(14, 3),
+  );
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { input: 10, output: 2, cost: 1_000_000 },
+    { input: 2, output: 0, cost: 1_000_000 },
+    { totalsOnly: true, totals: { cost: "0", models: [] } },
+    { input: 14, output: 2, cost: 3_000_000 },
+  ]);
+  expect(run.drops).toEqual([]);
+});
+
 test("bad usage cannot prevent settlement or replace the last valid totals", () => {
   const run = start();
   const model = {
