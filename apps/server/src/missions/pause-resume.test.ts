@@ -351,6 +351,26 @@ test("a project paused at rest is found at rest after a restart", async () => {
   expect(turns(after, chief)).toBe(1);
 });
 
+test("what the restart ended stays stopped when it cannot be marked", async () => {
+  const db = sharedDatabase();
+  const before = await setup({ db });
+  const { id, chief } = await before.begin([]);
+  before.report(chief, question);
+  await before.pauseAll(id);
+  db.exec(`CREATE TRIGGER broken BEFORE INSERT ON mission_cut_off
+    BEGIN SELECT RAISE(ABORT, 'The disk is broken'); END`);
+
+  const after = await setup({ db });
+  after.clock.advance(minute);
+  await after.wake(goOnAfterMs * 3);
+  expect(after.logs).toContainEqual(expect.stringContaining("The disk is broken"));
+  expect(after.data(chief).state).toBe("stopped");
+  expect(after.agent.opened).toEqual([]);
+  expect(await after.refused("sessions.send", { session: chief, text: "Go" })).toBe(
+    "project_paused",
+  );
+});
+
 test("marks of sessions that worked under an older server are dropped, and what runs is stopped", async () => {
   const db = sharedDatabase();
   const before = await setup({ db });

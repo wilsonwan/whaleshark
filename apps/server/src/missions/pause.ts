@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { errorCode, type ParsedParams, type SessionEntity } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
+import { osReason } from "../exit.ts";
 import { requireDurableWrite } from "../full-disk.ts";
 import { cutString } from "../item-size.ts";
 import { turnRuns } from "../session-entity.ts";
-import { inDurableTransaction } from "../session-store.ts";
+import { inDurableTransaction, inTransaction } from "../session-store.ts";
 import { ActionError, type CutByPause, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import type { Member, MissionStore, StoredMission } from "./store.ts";
@@ -67,11 +68,15 @@ class CutOffMarks {
     return [...this.#marks.values()];
   }
 
-  /** Marks what is not marked yet, together with `write`. */
-  add(mission: string, cut: ReadonlyMap<string, CutByPause>, at: number, write = () => {}): void {
+  /** Marks what is not marked yet, in the transaction that `transact` runs. */
+  add(
+    mission: string,
+    cut: ReadonlyMap<string, CutByPause>,
+    at: number,
+    transact: (db: DatabaseSync, insert: () => void) => void = inTransaction,
+  ): void {
     const added = [...cut].filter(([session]) => !this.#marks.has(session));
-    inDurableTransaction(this.#db, () => {
-      write();
+    transact(this.#db, () => {
       const insert = this.#db.prepare(
         "INSERT OR REPLACE INTO mission_cut_off (mission,session,what,at) VALUES (?,?,?,?)",
       );
@@ -114,6 +119,7 @@ interface Options {
     "cutByPause" | "stopByPause" | "resumeQueues" | "sendNext" | "queue" | "goOn"
   >;
   clock: SessionClock;
+  log: (line: string) => void;
   /** The mission, or a refusal when there is none or it is archived. */
   open: (id: string) => StoredMission;
   members: (mission: string) => Member[];
@@ -148,13 +154,21 @@ export class Pauses {
   start(missions: readonly StoredMission[]): Promise<void>[] {
     for (const { session, at } of this.#marks.all()) {
       const data = this.#data(session);
-      if (data && data.lastActivity > at) this.#marks.remove(session);
+      if (data && data.lastActivity > at) this.#tryToSave(() => this.#marks.remove(session));
     }
     return missions.filter(isPaused).map(({ id }) => {
       const cut = this.#cut(id, true);
-      if (cut.size) this.#marks.add(id, cut, this.#options.clock.now());
+      if (cut.size) this.#tryToSave(() => this.#marks.add(id, cut, this.#options.clock.now()));
       return this.#stop(id, cut);
     });
+  }
+
+  #tryToSave(save: () => void): void {
+    try {
+      save();
+    } catch (error) {
+      this.#options.log(`Could not save what the pause of a project cut off: ${osReason(error)}`);
+    }
   }
 
   async set({ id, paused }: ParsedParams<"missions.pause">): Promise<void> {
@@ -169,7 +183,13 @@ export class Pauses {
     if (paused) {
       const cut = this.#cut(id);
       const isNew = !isPaused(mission);
-      if (isNew || cut.size) this.#marks.add(id, cut, now, () => isNew && save(now));
+      if (isNew || cut.size)
+        this.#marks.add(id, cut, now, (db, insert) =>
+          inDurableTransaction(db, () => {
+            if (isNew) save(now);
+            insert();
+          }),
+        );
       if (isNew) turned(id);
       else if (cut.size) this.#options.changed(id);
       await this.#stop(id, cut);
