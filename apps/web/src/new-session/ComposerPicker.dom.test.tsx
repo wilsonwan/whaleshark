@@ -1,6 +1,6 @@
 import { handledShortcut } from "../test/keys";
 import { openSettings } from "../shell";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
 import type { Entity, FavoriteModel } from "@whaleshark/protocol";
@@ -13,6 +13,7 @@ import {
   refusedText,
   unansweredText,
 } from "./favorites";
+import { deferred } from "../test/agents";
 import { renderApp } from "../test/app";
 import {
   closePicker,
@@ -25,7 +26,18 @@ import {
 import { project, session } from "../test/sessions";
 import { showView } from "../history/history";
 import { createMockSource, sampleSettings } from "../sessions/mock";
-import { type Session, noCapabilities, type Agent, type Model } from "../sessions";
+import {
+  type Session,
+  failed,
+  noCapabilities,
+  ok,
+  SourceProvider,
+  type Agent,
+  type Model,
+  type Outcome,
+} from "../sessions";
+import { AgentLine, useStartingAgent } from "../missions";
+import { TooltipProvider } from "../ui/Tooltip";
 
 beforeEach(useFastClock);
 
@@ -720,4 +732,99 @@ test("reset a stored custom model after model selection disappears", async () =>
   await user.click(await screen.findByRole("button", { name: /Agent and model/ }));
   await user.click(screen.getByRole("button", { name: "Agent's default" }));
   expect(change).toHaveBeenCalledWith("a", null, null);
+});
+
+describe("the name on the button", () => {
+  const large = {
+    id: "sample-large",
+    name: "Sample Large",
+    description: null,
+    isDefault: true,
+    levels: [],
+  };
+  const agent: Agent = {
+    id: "pi",
+    name: "Pi",
+    state: "ready",
+    version: null,
+    message: null,
+    modes: [],
+    capabilities: { ...noCapabilities, models: true },
+  };
+
+  function Form({ model }: { model: string | null }) {
+    const from = useStartingAgent();
+    const value = { agent: "pi", model, thinkingLevel: null };
+    return <AgentLine label="Model" from={from} value={value} onChange={change} />;
+  }
+  const change = vi.fn();
+  beforeEach(() => change.mockClear());
+
+  function open(model: string | null = large.id) {
+    const source = createMockSource({ projects: [project("p1")], sessions: [] });
+    const agents = deferred<Outcome<Agent[]>>();
+    const models = deferred<Outcome<Model[]>>();
+    const listAgents = vi.spyOn(source, "listAgents").mockReturnValue(agents.promise);
+    vi.spyOn(source, "listModels").mockReturnValue(models.promise);
+    const show = () =>
+      render(
+        <TooltipProvider>
+          <SourceProvider source={source}>
+            <Form model={model} />
+          </SourceProvider>
+        </TooltipProvider>,
+      );
+    const listed = () => act(async () => agents.resolve(ok([agent])));
+    const read = (outcome: Outcome<Model[]>) => act(async () => models.resolve(outcome));
+    return { source, listAgents, agents, listed, read, show, ...show() };
+  }
+  const text = () => screen.getByRole("button", { name: /^Agent and model/ }).textContent;
+
+  test("says that models are read until the name is there, and saves nothing", async () => {
+    const { listed, read } = open();
+    expect(text()).toBe("Loading models");
+    await listed();
+    expect(text()).toBe("Loading models");
+    await read(ok([large]));
+    expect(text()).toBe("Sample Large");
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  test("shows the id of a model that the list does not have", async () => {
+    const { listed, read } = open("older");
+    await listed();
+    await read(ok([large]));
+    expect(text()).toBe("older");
+  });
+
+  test("shows the id when the models or the agents could not be read", async () => {
+    const first = open();
+    await first.listed();
+    await first.read(failed("No answer."));
+    expect(text()).toBe("sample-large");
+    first.unmount();
+    const { agents } = open();
+    await act(async () => agents.resolve(failed("No answer.")));
+    expect(text()).toBe("sample-large");
+  });
+
+  test("keeps the agent's default as it was", async () => {
+    const { listed, read } = open(null);
+    expect(text()).toBe("Loading agents");
+    await listed();
+    expect(text()).toBe("Pi");
+    await read(ok([large]));
+    expect(text()).toBe("Sample Large");
+  });
+
+  test("has a name that is known at once while a form reads the agents again", async () => {
+    const { listed, read, unmount, show, listAgents } = open();
+    await listed();
+    await read(ok([large]));
+    unmount();
+    listAgents.mockReturnValue(new Promise(() => {}));
+    show();
+    expect(text()).toBe("Sample Large");
+    expect(screen.getByRole("button", { name: "Agent and model, Pi Sample Large" })).toBeTruthy();
+  });
 });

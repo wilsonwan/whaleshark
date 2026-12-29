@@ -73,6 +73,7 @@ export function AgentLine({
         <ComposerPicker
           list={from.list}
           agent={agent}
+          chosen={value?.agent}
           models={models.list}
           model={value?.model ?? null}
           level={value?.thinkingLevel ?? null}

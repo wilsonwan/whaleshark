@@ -36,7 +36,14 @@ import {
   unsetLevel,
 } from "../agent-line/choices";
 import { ModeIcon, modeName, PermissionRow, type PermissionMode } from "../permissions";
-import { useSource, useFromSource, type Agent, type Model } from "../sessions";
+import {
+  ready,
+  useConnection,
+  useSource,
+  useFromSource,
+  type Agent,
+  type Model,
+} from "../sessions";
 import {
   agentChoices,
   agentSetup,
@@ -48,7 +55,7 @@ import {
 import { choiceName } from "../ui";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
-import { listAgents, type AgentList } from "./agents";
+import { listAgents, useKnownAgent, type AgentList } from "./agents";
 import { openAgentSettings } from "../agents/open";
 import { states } from "../agents/setup";
 import { canRun, pickable } from "./choose";
@@ -105,6 +112,8 @@ interface Props {
   register?: typeof registerAgentPicker;
   list: AgentList;
   agent: Agent | undefined;
+  /** The agent that is chosen, also while it is not listed. */
+  chosen?: string | undefined;
   models: ModelList;
   model: string | null;
   level: string | null;
@@ -193,6 +202,7 @@ export function ComposerPicker({
   register,
   list,
   agent,
+  chosen,
   models,
   model,
   level,
@@ -262,17 +272,22 @@ export function ComposerPicker({
   const current = model === null && !writer ? defaultModel(models) : findModel(models, model);
   const selectedLevel = level ?? current?.defaultLevel ?? "";
   const effort = current?.levels.find((item) => item.id === selectedLevel);
-  const title =
-    label ??
-    (model && !current
-      ? model
-      : !agent && controls
-        ? controls.name
-        : agent
-          ? (current?.name ?? agentName(agent))
-          : list.status === "loading"
-            ? "Loading agents"
-            : "No agent available");
+  const known = useKnownAgent(source, chosen ?? "") ?? undefined;
+  const kept = useModelLists(source)(agentId ?? chosen ?? "");
+  const shownAgent = agent ?? (list.status === "loading" ? known : undefined);
+  const named =
+    current ?? (model === null ? !writer && defaultModel(kept) : findModel(kept, model));
+  const connection = useConnection();
+  const isReading =
+    (connection.source !== "server" || ready(connection)) &&
+    (list.status === "loading" || (!!agent?.capabilities.models && models.status === "loading"));
+  const title = label ?? titleOf();
+  function titleOf() {
+    if (model) return named ? named.name : isReading ? "Loading models" : model;
+    if (shownAgent) return named ? named.name : agentName(shownAgent);
+    if (controls) return controls.name;
+    return list.status === "loading" ? "Loading agents" : "No agent available";
+  }
   const writerName = writer && agent && model !== null ? agentName(agent) : null;
   const displayTitle = writerName ? `${writerName} · ${title}` : title;
   const providers = modelProviders(models);
@@ -561,7 +576,7 @@ export function ComposerPicker({
         disabled={disabled}
         aria-label={[
           `${pickerName},`,
-          agent && !writer ? agentName(agent) : "",
+          shownAgent && !writer ? agentName(shownAgent) : "",
           displayTitle + (provider ? `, ${provider}` : ""),
           effort?.name ?? "",
         ]
@@ -577,7 +592,7 @@ export function ComposerPicker({
           apiSelected && "max-w-64!",
         )}
       >
-        {agent && <AgentMark agent={agent.id} size="size-3.5" />}
+        {shownAgent && <AgentMark agent={shownAgent.id} size="size-3.5" />}
         <span className={cx("truncate", composer && agent && "@max-[19rem]/pickers:hidden")}>
           {writerName && (
             <>
