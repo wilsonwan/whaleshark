@@ -35,7 +35,7 @@ export function ActivityLine({
 }) {
   const [open, setOpen] = useState(false);
   const leave = () => setOpen(false);
-  const jobs = useJobs(session.id, leave);
+  const jobs = useJobs(session, leave);
   const background = useBackground(session, items, stop, open, leave, jobs?.records);
   const connection = useConnection();
   const machine = useMachineName(session.machine);

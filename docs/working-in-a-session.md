@@ -691,11 +691,15 @@ the agent finishes its reply. The line below each address names the terminal or 
 the program when known. **In the session folder** means a program works there but Whaleshark
 cannot tell who started it. You can open its page.
 
+On the desktop, choosing a terminal or page from a project chat or thread opens it in that
+session. **Back** returns to the project.
+
 To stop a server, point at its row or use Tab to reach the red square on the desktop. On the
 phone, tap **Stop** beside the address. One press asks the program to quit. Its other pages may
 disappear too. The terminal stays open with its output. If the program stays running, you can
 try again. Only a server that Whaleshark can identify and you can control has this button.
-An agent command has its own Stop button.
+If a program replaced the shell with `exec`, you can open its page, but stopping it would end
+the terminal, so there is no Stop button. An agent command has its own Stop button.
 
 In the computer’s settings, **Find local servers** looks for programs serving pages on that
 computer. Turn it off to clear the list and stop looking. Programs and open pages keep running,

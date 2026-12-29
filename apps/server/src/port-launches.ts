@@ -1,6 +1,9 @@
-import type { Terminal } from "@whaleshark/protocol";
 import { agentVariable } from "./agent-programs.ts";
-import { terminalLaunchVariable, terminalVariable } from "./terminals/host-protocol.ts";
+import {
+  terminalLaunchVariable,
+  terminalVariable,
+  type HostTerminal,
+} from "./terminals/host-protocol.ts";
 
 export interface PortLaunch {
   session: string;
@@ -8,6 +11,7 @@ export interface PortLaunch {
   terminal?: string;
   root: number;
   command?: boolean;
+  shellExecutable?: string;
   mark: string;
 }
 
@@ -21,7 +25,12 @@ export class PortLaunches {
   }
 
   terminal(
-    { target, id, command }: Pick<Terminal, "id" | "target" | "command">,
+    {
+      target,
+      id,
+      command,
+      shellExecutable,
+    }: Pick<HostTerminal, "id" | "target" | "command" | "shellExecutable">,
     root: number,
     value: string,
   ) {
@@ -34,6 +43,7 @@ export class PortLaunches {
       source: "terminal",
       terminal: id,
       command: !!command,
+      shellExecutable,
     });
   }
 

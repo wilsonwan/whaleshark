@@ -157,6 +157,7 @@ describe.runIf(process.platform === "linux")("servers in a session terminal", ()
     await api.call("terminals.list", { watch: true });
     const terminal = await createTerminal(client, { session });
     expect(terminal).not.toHaveProperty("shellPid");
+    expect(terminal).not.toHaveProperty("shellExecutable");
     expect(terminal).not.toHaveProperty("launchMark");
     await api.call("terminals.attach", { terminal: terminal.id, transfer: 1 });
     writeFileSync(
@@ -230,5 +231,18 @@ describe.runIf(process.platform === "linux")("servers in a session terminal", ()
         return terminals.map(({ id, state, foreground }) => ({ id, state, foreground }));
       })
       .toEqual([{ id: terminal.id, state: "running", foreground: undefined }]);
+    await input(client, terminal.id, `exec ${JSON.stringify(process.execPath)} page.cjs\r`);
+    await client.waitForEvent(
+      "terminals.changed",
+      ({ terminal: t }) => t.id === terminal.id && t.foreground === "page",
+    );
+    const page = { program: "page", source: "terminal", terminal: terminal.id };
+    await expect
+      .poll(() => list(), { timeout: 10_000 })
+      .toEqual([
+        { ...page, port: 4321 },
+        { ...page, port: expect.any(Number) },
+      ]);
+    expect(await list(second)).toEqual([]);
   }, 60_000);
 });

@@ -9,6 +9,7 @@ import {
   sessionOn,
   terminalWorking,
   useConnection,
+  useShowBeside,
   useSource,
   type Outcome,
   type Session,
@@ -143,12 +144,15 @@ function Row({
 }
 
 function TerminalRows({
+  session,
   terminals,
   onLeave,
 }: {
+  session: Session;
   terminals: readonly Terminal[];
   onLeave: () => void;
 }) {
+  const showBeside = useShowBeside(session);
   if (!terminals.length) return null;
   return (
     <section aria-label="Terminals" className="flex min-w-0 flex-col gap-1 py-1">
@@ -164,7 +168,7 @@ function TerminalRows({
             className="flex min-w-0 items-center gap-2 rounded-row px-1.5 py-1 text-left hover:bg-hover"
             onClick={() => {
               onLeave();
-              showTerminal(terminal.id);
+              showBeside(() => showTerminal(terminal.id));
             }}
           >
             <TerminalIcon
@@ -256,7 +260,7 @@ function BackgroundList({
 
   return (
     <>
-      <TerminalRows terminals={terminals} onLeave={onLeave} />
+      <TerminalRows session={session} terminals={terminals} onLeave={onLeave} />
       {!!rows.length && (
         <ul className="flex min-w-0 flex-col gap-1">
           {rows.map((row) => (

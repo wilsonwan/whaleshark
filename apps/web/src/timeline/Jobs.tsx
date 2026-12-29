@@ -11,7 +11,9 @@ import { machineOf } from "../composer/drafts";
 import {
   connectionId,
   type ConnectionStatus,
+  type Session,
   useConnection,
+  useShowBeside,
   useSource,
   splitId,
 } from "../sessions";
@@ -45,12 +47,13 @@ export function Elapsed({ start, step }: { start?: number; step?: number }) {
   return <span className="shrink-0 tabular-nums">{formatDuration(now - from)}</span>;
 }
 
-export function useJobs(session: string, leave: () => void) {
+export function useJobs(session: Session, leave: () => void) {
   const context = useTerminals();
+  const showBeside = useShowBeside(session);
   const status = useConnection();
   const connection = connectionId(status);
   const machine = machineOf(status);
-  const raw = useSource().forMachine ? splitId(session)?.id : session;
+  const raw = useSource().forMachine ? splitId(session.id)?.id : session.id;
   const list = useMemo(() => terminalList(raw ?? "", {}), [raw]);
   useSyncExternalStore(list.subscribe, list.snapshot);
   useEffect(() => {
@@ -73,7 +76,7 @@ export function useJobs(session: string, leave: () => void) {
               className="min-w-0 flex-1 truncate rounded-row text-left hover:bg-hover"
               onClick={() => {
                 leave();
-                showTerminal(t.id);
+                showBeside(() => showTerminal(t.id));
               }}
             >
               <Revealed text={t.name} /> ·{" "}

@@ -1,7 +1,9 @@
-import { openSessionPage, type Session, useSource } from "../sessions";
 import { useToolsPaneBeside } from "../shell";
+import { useSource } from "./data";
+import type { Session } from "./model";
+import { openSessionPage } from "./open";
 
-/** Runs what shows something in the tools pane, on the page of the session when there is no such pane here. */
+/** Opens the session page first when the current conversation has no room for its tools. */
 export function useShowBeside(session: Session) {
   const source = useSource();
   const isBeside = useToolsPaneBeside();

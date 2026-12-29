@@ -1,14 +1,15 @@
-import type { SessionPort, Terminal } from "@whaleshark/protocol";
+import { missionsFeature, type SessionPort, type Terminal } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type DesktopServer, type RequestOutcome } from "../desktop";
-import { showView } from "../history";
-import { getLayout } from "../layout";
+import { currentView, getHistory, goBack, showView } from "../history";
+import { getLayout, updateLayout } from "../layout";
 import { showToolsTab } from "../shell";
 import { createWorkspace, renderApp } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { useFastClock } from "../test/fast-clock";
 import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import { friends, missionId } from "../test/missions";
 import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
 import { deferred } from "../test/agents";
 import { terminalRecord } from "../test/terminals";
@@ -692,6 +693,90 @@ const page = {
   stopToken: "page",
 } as const;
 const browserTab = async () => act(async () => showToolsTab("browser"));
+
+async function projectActivity(session: string, { bottom = false, job = false } = {}) {
+  const app = await start({ features: [...servers, missionsFeature] });
+  const { there, user } = app;
+  const detail = friends().mission;
+  const part = { ...detail.parts![0]!, session: "s2" };
+  const mission = { ...detail.mission, session: "s1" };
+  const place = {
+    kind: "mission",
+    id: missionId,
+    machine: forgeId,
+    ...(session === "s2" && { thread: part.id }),
+  } as const;
+  await act(async () => {
+    there.fake.changed(1, "e", 1, 2, [
+      {
+        kind: "mission",
+        id: missionId,
+        seq: 2,
+        data: { ...mission, done: 1, total: 1, needsYou: 0, newDecisions: 0 },
+      },
+      sessionEntity("s1", 2, { mission: { id: missionId } }),
+      sessionEntity("s2", 2, { mission: { id: missionId, part: part.id } }),
+    ]);
+    there.changed(terminalRecord({ target: { session } }));
+    there.changed(
+      terminalRecord({
+        target: { session },
+        id: "t2",
+        name: "Preview",
+        ...(job && { job: "Web", startedBy: "agent" }),
+      }),
+    );
+    there.listen(page);
+  });
+  await act(async () => showView(place));
+  if (bottom) act(() => updateLayout((state) => ({ ...state, bottom: true })));
+  await waitFor(() => expect(there.fake.waiting()).toContain("missions.get"));
+  await act(async () =>
+    there.fake.replyTo("missions.get", result({ ...detail, mission, parts: [part], files: [] })),
+  );
+  const id = forgeId + "/" + session;
+  const conversation = document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!;
+  await user.click(
+    await within(conversation).findByRole("button", {
+      name: job ? "1 running" : "Terminals and servers",
+    }),
+  );
+  const dialog = within(await screen.findByRole("dialog", { name: "Running in the background" }));
+  return { ...app, dialog, place, id };
+}
+
+test.each([
+  { session: "s1", bottom: false, job: false },
+  { session: "s2", bottom: true, job: false },
+  { session: "s2", bottom: false, job: true },
+])(
+  "project activity opens the selected terminal on its session page ($session, bottom $bottom, job $job)",
+  async ({ session, bottom, job }) => {
+    const { user, dialog, id, place } = await projectActivity(session, { bottom, job });
+    await user.click(await dialog.findByRole("button", { name: /Preview/ }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id });
+    expect(getLayout().state.bottom).toBe(true);
+    expect(await screen.findByRole("tab", { name: /^Preview/, selected: true })).toBeTruthy();
+    act(goBack);
+    expect(currentView(getHistory())).toEqual(place);
+  },
+);
+
+test.each(["s1", "s2"])(
+  "project activity opens a forwarded page in its own session (%s)",
+  async (session) => {
+    const { user, dialog, id, place, request, loads } = await projectActivity(session);
+    await user.click(await dialog.findByRole("button", { name: "localhost:4321" }));
+    expect(currentView(getHistory())).toEqual({ kind: "session", id });
+    expect(await screen.findByRole("tab", { name: "Browser", selected: true })).toBeTruthy();
+    await waitFor(() => expect(loads).toEqual(["http://127.0.0.1:40001/"]));
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "load", machine: forgeId, session }),
+    );
+    act(goBack);
+    expect(currentView(getHistory())).toEqual(place);
+  },
+);
 
 test("selecting an address in activity opens the forwarded page, with a retry if loading fails", async () => {
   const { user, there, loads, request, refuseLoads } = await start({ features: servers });

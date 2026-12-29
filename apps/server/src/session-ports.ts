@@ -15,6 +15,7 @@ import type { Call, Handlers } from "./methods.ts";
 import { commandOf, programName, type RunningCommand } from "./port-command.ts";
 import { PortLaunches, type PortLaunch } from "./port-launches.ts";
 import { parseProcessStat } from "./process-stat.ts";
+import { replacedShell } from "./terminals/foreground.ts";
 
 export { programName };
 
@@ -72,6 +73,7 @@ interface Listener {
 
 interface Observed {
   row: SessionPort;
+  command?: { agent: number; identity: string };
   target?: { owner: Owner; inode: string; port: number; launch: PortLaunch; start: string };
 }
 
@@ -141,11 +143,18 @@ async function listeners(
       stat(dir).catch(() => undefined),
     ]);
     const launch = launches.identify(environment);
-    const root = launch?.root === pid && !launch.command;
+    const excludedRoot =
+      launch?.root === pid &&
+      !launch.command &&
+      (launch.source === "agent" || !(await replacedShell(dir, launch.shellExecutable)));
     const program = programName(command);
     const start = parseProcessStat(text)?.start;
     const protectedProcess =
-      !details || details.uid !== process.getuid?.() || pid <= 1 || excluded.has(name) || root;
+      !details ||
+      details.uid !== process.getuid?.() ||
+      pid <= 1 ||
+      excluded.has(name) ||
+      excludedRoot;
     const ports = Array.from(held.keys(), (socket) => socket.port);
     for (const [socket, file] of held) {
       socket.owners.push({
@@ -210,13 +219,25 @@ async function forSession(
       row.source = launch.source;
       if (launch.terminal) row.terminal = launch.terminal;
     }
-    if (listeners.length !== 1 || owners.length !== 1) continue;
-    if (verified && start)
+    if (!listeners.every((socket) => socket.owners.length === 1 && socket.owners[0]?.pid === pid))
+      continue;
+    if (verified && start && listeners.length === 1 && (launch.root !== pid || launch.command))
       entry.target = { owner, inode: listeners[0]!.inode, port, launch, start };
     if (
       background?.commands.length &&
       (!launch || (launch.source === "agent" && launch.root === background.agent))
     ) {
+      if (verified && start)
+        entry.command = {
+          agent: background.agent,
+          identity: JSON.stringify([
+            launch.mark,
+            pid,
+            start,
+            port,
+            listeners.map((socket) => socket.inode),
+          ]),
+        };
       const id = await commandOf(pid, background.agent, background.commands, proc, launch?.mark);
       if (id) row.background = id;
     }
@@ -368,12 +389,11 @@ export class SessionServers {
     const current = options.background(session);
     const remembered = this.#commands.get(session);
     const definite = new Map<string, string>();
-    for (const { row, target } of found) {
+    for (const { row, command } of found) {
       if (row.background && !current?.commands.some((command) => command.id === row.background))
         delete row.background;
-      if (!current || target?.launch.source !== "agent" || target.launch.root !== current.agent)
-        continue;
-      const identity = token(key, target);
+      if (!current || !command || command.agent !== current.agent) continue;
+      const { identity } = command;
       const id = row.background ?? remembered?.get(identity);
       if (id && current.commands.some((command) => command.id === id)) {
         row.background = id;

@@ -48,11 +48,13 @@ function given(argument: string, command: string): boolean {
   return argument === command || argument.includes(`eval ${quoted}`);
 }
 
+export const shellName = /^(?:sh|bash|dash|zsh|ash|ksh|fish|csh|tcsh|nu)$/;
+
 /** Whether a process with these arguments runs `command`: as its shell, or as the program itself. */
 export function runsCommand(argv: readonly string[], command: string): boolean {
   const [program = "", ...rest] = argv;
   const name = basename(program);
-  if (/^(?:sh|bash|dash|zsh|ash|ksh|fish|csh|tcsh|nu)$/.test(name)) {
+  if (shellName.test(name)) {
     for (const [index, option] of rest.entries()) {
       if (!option.startsWith("-") || option === "--") break;
       if (option === "--command" || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(option)) {

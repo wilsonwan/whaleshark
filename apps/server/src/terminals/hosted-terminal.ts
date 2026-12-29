@@ -1,4 +1,5 @@
 import { bestEffort } from "../best-effort.ts";
+import { realpathSync } from "node:fs";
 import { constants } from "node:os";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import headless from "@xterm/headless";
@@ -83,13 +84,17 @@ export class HostedTerminal {
     this.#input = new PtyInput((pty as unknown as { _fd: number })._fd, options.clock);
     pty.onData((data) => this.#read(data as unknown as Uint8Array));
     pty.onExit(({ exitCode, signal }) => this.#exited(exitCode, signal ?? 0));
-    if (process.platform === "linux" && this.record.target.session && !this.record.command)
+    if (process.platform === "linux" && this.record.target.session && !this.record.command) {
+      bestEffort(() => {
+        this.record.shellExecutable = realpathSync(options.shell);
+      });
       this.#followForeground(pty);
+    }
   }
 
   #followForeground(pty: IPty) {
     this.#foregroundTimer = this.#options.clock.setTimeout(() => {
-      void foregroundProgram(pty.pid).then((name) => {
+      void foregroundProgram(pty.pid, "/proc", this.record.shellExecutable).then((name) => {
         if (this.#pty !== pty || this.#foregroundTimer === undefined) return;
         if (this.record.foreground !== name) {
           if (name) this.record.foreground = name;

@@ -67,7 +67,7 @@ export type EventSender = <N extends EventName>(name: N, data: EventData<N>) => 
 export const unsupportedJobs = "This terminal host does not support jobs.";
 
 export interface TerminalsOptions {
-  launched?: (terminal: Terminal, pid: number, mark: string) => void;
+  launched?: (terminal: HostTerminal, pid: number, mark: string) => void;
   checkCreate?: (session: string, job: boolean, command?: FolderCommand) => void;
   /** The data folder, by its real path. */
   dataDir: string;
@@ -203,7 +203,7 @@ export class Terminals {
     const running = this.list().filter(({ state }) => state === "running");
     if (running.length === 0 || this.#host.kind !== "connected") return false;
     return (
-      running.some(({ job, command }) => job || command) ||
+      running.some(({ job, command, foreground }) => job || command || foreground) ||
       ((await runsProgram(this.#host.pid)) ?? true)
     );
   }
@@ -528,8 +528,8 @@ export class Terminals {
   }
 
   #keepTerminal(record: HostTerminal): Entry {
-    const { shellPid, number, exitedAt, launchMark, ...terminal } = record;
-    if (shellPid && launchMark) this.#options.launched?.(terminal, shellPid, launchMark);
+    const { shellPid, shellExecutable: _shell, number, exitedAt, launchMark, ...terminal } = record;
+    if (shellPid && launchMark) this.#options.launched?.(record, shellPid, launchMark);
     const entry: Entry = {
       shellPid,
       terminal,
@@ -559,8 +559,8 @@ export class Terminals {
       this.#detach(attachment);
       attachment.transfers.close(attachment.transfer);
     }
-    const { shellPid, number, exitedAt, launchMark, ...terminal } = record;
-    if (shellPid && launchMark) this.#options.launched?.(terminal, shellPid, launchMark);
+    const { shellPid, shellExecutable: _shell, number, exitedAt, launchMark, ...terminal } = record;
+    if (shellPid && launchMark) this.#options.launched?.(record, shellPid, launchMark);
     entry.exitedAt = exitedAt;
     entry.shellPid = shellPid;
     entry.number = number;
@@ -591,6 +591,7 @@ export class Terminals {
     if (this.#entries.get(record.id) !== entry) return;
     const {
       shellPid: _pid,
+      shellExecutable: _shell,
       number: _,
       offset: __,
       launchMark: _mark,

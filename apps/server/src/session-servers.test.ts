@@ -50,6 +50,13 @@ function fixture() {
     env(pid, from);
     writeFileSync(path(pid, "cmdline"), "node\0site.js\0--private-argument\0");
   };
+  const listenOnIpv6 = (pid: number) => {
+    symlinkSync("socket:[2]", path(pid, "fd/6"));
+    writeFileSync(
+      join(proc, "net", "tcp6"),
+      "header\n0: 00000000000000000000000001000000:10E1 0 0A 0:0 0:0 0 1000 0 2",
+    );
+  };
   const terminate = vi.fn((pid: number) => rmSync(path(pid, ""), { recursive: true }));
   const lookup = vi.fn(async () => folder);
   const control = vi.fn((_id: string) => {});
@@ -70,7 +77,11 @@ function fixture() {
   };
   const servers = new SessionServers(options);
   servers.launches.agent(session, 10, "a-private-mark");
-  servers.launches.terminal(terminal, 11, "other-private-mark");
+  servers.launches.terminal(
+    { ...terminal, shellExecutable: "/usr/bin/bash" },
+    11,
+    "other-private-mark",
+  );
   const list = async (id = session, call = current) =>
     (await servers.handlers["ports.list"]({ session: id }, call)).ports;
   const stop = async (stopToken: string, id = session, call = current) =>
@@ -80,6 +91,7 @@ function fixture() {
     start,
     env,
     listen,
+    listenOnIpv6,
     list,
     stop,
     path,
@@ -177,13 +189,26 @@ test("a known origin without a process start time or a unique socket is open onl
   expect(await f.list()).toEqual(openOnly);
   await expect(f.stop(token)).rejects.toMatchObject({ code: errorCode.changed });
   f.start(20, 30);
-  symlinkSync("socket:[2]", f.path(20, "fd/6"));
-  writeFileSync(
-    join(f.proc, "net", "tcp6"),
-    "header\n0: 00000000000000000000000001000000:10E1 0 0A 0:0 0:0 0 1000 0 2",
-  );
+  f.listenOnIpv6(20);
   expect(await f.list()).toEqual(openOnly);
   await expect(f.stop(token)).rejects.toMatchObject({ code: errorCode.changed });
+  expect(f.terminate).not.toHaveBeenCalled();
+});
+
+test("a server that replaces the interactive shell is visible but cannot be stopped", async () => {
+  const f = fixture();
+  f.tables([1, 4321]);
+  f.listen(11, shell, 1, join(root, "outside"));
+  symlinkSync("/usr/bin/bash", f.path(11, "exe"));
+  writeFileSync(f.path(11, "cmdline"), "bash\0");
+  expect(await f.list()).toEqual([]);
+  rmSync(f.path(11, "exe"));
+  symlinkSync("/usr/bin/python3", f.path(11, "exe"));
+  writeFileSync(f.path(11, "cmdline"), ["python3", "-m", "http.server", "4321", ""].join("\0"));
+  const row = { port: 4321, program: "http.server" };
+  expect(await f.list()).toEqual([{ ...row, source: "terminal", terminal: "t-1" }]);
+  expect(await f.list(session, older)).toEqual([row]);
+  expect(await f.list("second")).toEqual([]);
   expect(f.terminate).not.toHaveBeenCalled();
 });
 
@@ -245,7 +270,7 @@ test("a control port registered at the final permission check protects the other
   expect(await f.list()).toEqual([]);
 });
 
-test("a definite background command stays with the same listener when its runner exits", async () => {
+function backgroundServer() {
   const f = fixture();
   f.tables([1, 4321]);
   f.listen(20, mark, 1);
@@ -255,6 +280,23 @@ test("a definite background command stays with the same listener when its runner
   f.env(19, mark);
   writeFileSync(f.path(19, "stat"), "19 (runner) S 10 19");
   writeFileSync(f.path(19, "cmdline"), "bash\0-c\0pnpm dev\0");
+  return f;
+}
+
+test("one command listening on IPv4 and IPv6 keeps its background ID without a Stop", async () => {
+  const f = backgroundServer();
+  f.listenOnIpv6(20);
+  const row = { port: 4321, program: "site", background: "dev" };
+  expect(await f.list()).toEqual([{ ...row, source: "agent" }]);
+  rmSync(f.path(19, ""), { recursive: true });
+  f.start(20, 30);
+  expect(await f.list(session, older)).toEqual([row]);
+  f.listen(21, mark, 2);
+  expect(await f.list()).toEqual([{ port: 4321, program: "site", source: "agent" }]);
+});
+
+test("a definite background command stays with the same listener when its runner exits", async () => {
+  const f = backgroundServer();
   expect(await f.list()).toMatchObject([{ port: 4321, source: "agent", background: "dev" }]);
   rmSync(f.path(19, ""), { recursive: true });
   f.start(20, 30);

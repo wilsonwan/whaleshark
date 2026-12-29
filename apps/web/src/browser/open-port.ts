@@ -3,28 +3,30 @@ import { forwardAddress } from "./forward-address";
 import { selectPage } from "./AgentPage";
 import { useDesktop } from "../connection";
 import { useMachines, useMachinesStore } from "../machines";
-import { splitId, useConnection, useFromSource, type Session } from "../sessions";
-import { showToolsTab, useToolsPaneBeside } from "../shell";
+import { splitId, useConnection, useFromSource, useShowBeside, type Session } from "../sessions";
+import { showToolsTab } from "../shell";
 
 export function useOpenAddress(session: Session) {
   const browser = useSessionBrowser(session);
-  const beside = useToolsPaneBeside();
-  if (!browser || !beside || session.archivedAt !== null) return;
+  const showBeside = useShowBeside(session);
+  if (!browser || session.archivedAt !== null) return;
   const { target, connection, pane, forwarded } = browser;
-  const load = async (destination: URL | number, signal: AbortSignal) => {
-    if (typeof destination === "number" && (!forwarded || browser.sample))
-      return pane.load(target, connection, String(destination));
+  return async (destination: URL | number, signal: AbortSignal) => {
     const address =
       typeof destination === "number" ? new URL(`http://localhost:${destination}`) : destination;
-    const text = forwarded
-      ? await forwardAddress(browser.source, target, connection, address, signal)
-      : address.href;
-    return !!text && !signal.aborted && pane.load(target, connection, text);
-  };
-  return async (destination: URL | number, signal: AbortSignal) => {
-    selectPage();
-    showToolsTab("browser");
-    const opened = await load(destination, signal);
+    const text =
+      forwarded && !(browser.sample && typeof destination === "number")
+        ? await forwardAddress(browser.source, target, connection, address, signal)
+        : String(destination);
+    if (!text || signal.aborted) return false;
+    const opened = await new Promise<boolean>((resolve) => {
+      showBeside(() => {
+        if (signal.aborted) return resolve(false);
+        selectPage();
+        showToolsTab("browser");
+        resolve(pane.load(target, connection, text));
+      });
+    });
     if (opened) endCommandPage(session.id);
     return opened;
   };

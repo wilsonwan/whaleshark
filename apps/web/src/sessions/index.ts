@@ -165,6 +165,7 @@ export {
   shownAs,
   placeVisit,
 } from "./open";
+export { useShowBeside } from "./show-beside";
 export { clearOpeningRead, readMark, watchVisible, wasOpenedUnread } from "./opening";
 export {
   leaveThread,
