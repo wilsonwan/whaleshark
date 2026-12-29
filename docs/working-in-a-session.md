@@ -96,9 +96,13 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
 - Press **+**, then **A folder on the computer** to name a folder outside the folder of the session.
   Only its path goes into the message, and the agent reads the folder where it is. Nothing is copied
-  or added to Whaleshark. On the desktop, you can also drop one folder on the message box, if the
-  agent works on this computer. Dropped anywhere else in the app, it opens **Add folder** with its
-  path filled in.
+  or added to Whaleshark. On the desktop, when the agent works on this computer, you can drop
+  one folder by itself anywhere in the conversation. Drop it on a message, in empty space or on
+  the message box to put its path into the draft. In a project, the chat and the thread beside
+  it each take their own drops. The **New session** message box also takes a folder. If the agent
+  works on another computer, use **+** to name a folder there. Outside the conversation, drop a
+  folder on the sidebar to open **Add folder** with the path filled in. This works when you can
+  add folders on this computer.
 - A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
   if the agent takes files and there is room. Open it to read it or choose **Put in the message**,
   or paste straight into the box with Ctrl+Shift+V (Cmd+Shift+V on Mac).
