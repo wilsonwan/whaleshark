@@ -49,6 +49,15 @@ choices are shared separately, even if you make them offline.
 On your phone, swipe across the previews to see more themes, including ones you made on a computer.
 If you delete a theme on your computer, the phone uses **Original** in its place.
 
+Choose **Wallpaper** under **Light theme**, **Dark theme** or both to use this phone’s colours.
+For example, you can use **Wallpaper** by day and **Midnight** by night. Only this phone follows
+the wallpaper. Your shared themes still update, and the phone uses them if Android can’t supply
+wallpaper colours. Choose any other card in that row to share that choice again.
+
+Under **Message size** on the same **Appearance** page, try a size and read the sample conversation
+below it. The sample works offline and includes the text size you set on your phone. **Code size**
+and **Code font** have their own sample.
+
 On your computer, choose **Make your own** beside a theme. Give it a name and pick five colours. The preview shows
 any adjustments needed to keep text readable. Choose **Save theme**. Select a theme you made to
 edit, copy or delete it. To delete it, press **Delete**, then **Delete theme**. Each theme is shared separately, so choosing a theme on one computer
@@ -66,6 +75,7 @@ change colours a program sets by RGB value or by number from 16 to 255.
 
 ## What stays on each device
 
+- Whether the phone uses **Wallpaper** for its light theme, its dark theme or both.
 - Sizes: the zoom, the text sizes and the width of each part of the window.
 - How fast panels move. Set it on the web or desktop in **Settings → General → Look → Panel movement**,
   from none to 400 ms. If your system asks for less movement, panels never move, whatever you choose.

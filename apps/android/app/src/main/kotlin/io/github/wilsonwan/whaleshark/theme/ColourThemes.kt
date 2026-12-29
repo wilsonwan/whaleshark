@@ -78,12 +78,16 @@ internal data class ColourThemes(
     val dark: String = "Original",
     val own: Map<String, ColourTheme> = emptyMap(),
     val changes: ChangeColours = ChangeColours.RED_GREEN,
+    val lightOverride: ColourTheme? = null,
+    val darkOverride: ColourTheme? = null,
 ) {
     fun choices(night: Boolean) =
         presets.filter { it.dark == night }.associateBy { it.name } +
             own.filterValues { it.dark == night }
 
     fun chosen(night: Boolean): ColourTheme {
+        val local = if (night) darkOverride else lightOverride
+        if (local != null) return local
         val id = if (night) dark else light
         return own[id]?.takeIf { it.dark == night }
             ?: presets.firstOrNull { it.dark == night && it.name == id }

@@ -33,6 +33,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal val messagePadding = 8.dp
+
 @Composable
 internal fun ConversationItem(
     row: ConversationRow,
@@ -98,7 +100,7 @@ internal fun ConversationItem(
         Modifier.fillMaxWidth()
             .heightIn(min = 49.dp)
             .testTag("item-${item.id}")
-            .padding(vertical = if (item.content is ItemContent.Request) 0.dp else 8.dp)
+            .padding(vertical = if (item.content is ItemContent.Request) 0.dp else messagePadding)
     ) {
         when (val content = item.content) {
             is ItemContent.User -> {
@@ -271,6 +273,16 @@ private val longestMessage = 220.dp
 private const val WIDEST_MESSAGE = 0.86f
 
 @Composable
+internal fun AtMessageEnd(content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
+        Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) { content() }
+    }
+}
+
+internal fun Modifier.messageBubble(color: Color) =
+    background(color, RoundedCornerShape(24.dp)).padding(horizontal = 18.dp, vertical = 12.dp)
+
+@Composable
 internal fun QuickReplyLine(reply: QuickReply) {
     val (line, content) = rememberQuickReply(reply)
     Text(
@@ -340,12 +352,7 @@ internal fun UserText(
     fun Body() {
         Column(
             if (bare) Modifier
-            else
-                Modifier.background(
-                        color?.soft ?: MaterialTheme.colorScheme.primaryContainer,
-                        RoundedCornerShape(24.dp),
-                    )
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
+            else Modifier.messageBubble(color?.soft ?: MaterialTheme.colorScheme.primaryContainer)
         ) {
             if (author != null && !bare)
                 Text(
@@ -425,15 +432,13 @@ internal fun UserText(
         if (message.text.isEmpty()) Body() else Copyable(message.text) { Body() }
         return
     }
-    BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
-        Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {
-            val actions = LocalMessageActions.current
-            val own = author == null && message.forwarded == null
-            val prompt = own && message.automatic == null
-            if (actions != null && id != null && own)
-                OwnMessageMenu(id, message, actions, prompt) { Body() }
-            else if (message.text.isEmpty()) Body() else Copyable(message.text, prompt) { Body() }
-        }
+    AtMessageEnd {
+        val actions = LocalMessageActions.current
+        val own = author == null && message.forwarded == null
+        val prompt = own && message.automatic == null
+        if (actions != null && id != null && own)
+            OwnMessageMenu(id, message, actions, prompt) { Body() }
+        else if (message.text.isEmpty()) Body() else Copyable(message.text, prompt) { Body() }
     }
 }
 

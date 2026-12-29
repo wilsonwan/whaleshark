@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
@@ -236,6 +237,7 @@ internal fun ReadingSection() {
     ) {
         reading.messages(TextSize.entries[it])
     }
+    MessageText { ConversationSample() }
     Group("Code size")
     Segments(
         TextSize.entries.map { Segment(it.label, "code-size-$it") },
@@ -268,6 +270,38 @@ internal fun ReadingSection() {
         down = { reading.move(place, 1) }.takeIf { index < reading.order.lastIndex },
     ) {
         reading.show(place, it)
+    }
+}
+
+@Composable
+private fun ConversationSample() {
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = messagePadding)
+            .testTag("message-sample"),
+        Arrangement.spacedBy(messagePadding * 2),
+    ) {
+        AtMessageEnd {
+            Text(
+                "When is the next ferry?",
+                Modifier.messageBubble(MaterialTheme.colorScheme.primaryContainer)
+                    .testTag("message-sample-user"),
+                color = MaterialTheme.colorScheme.onSurface,
+                style = conversationText,
+            )
+        }
+        Column(verticalArrangement = replySpacing) {
+            ReplyProse(
+                AnnotatedString("Next sailing"),
+                title = true,
+                modifier = Modifier.testTag("message-sample-heading"),
+            )
+            ReplyProse(
+                AnnotatedString("The ferry leaves at ten. You can board from the end of the pier."),
+                title = false,
+                modifier = Modifier.testTag("message-sample-reply"),
+            )
+        }
     }
 }
 
