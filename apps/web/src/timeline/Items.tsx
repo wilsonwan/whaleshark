@@ -7,7 +7,7 @@ import { BuildCard } from "../devices";
 import { Revealed } from "../ui/Revealed";
 import { VisualItem } from "../pages/VisualItem";
 import { notesIn, ProofCard, SentNotes } from "../proofs";
-import { ReplyText, SentFiles } from "../pictures";
+import { ReplyText, SentFiles, ThreadLinks } from "../pictures";
 import {
   CircleAlert,
   CirclePause,
@@ -65,7 +65,8 @@ function watchLabel(id?: string) {
 
 function SentMessage({ item }: { item: UserMessage }) {
   const action = useContext(QuoteAction);
-  const { text, quotes } = item;
+  const { text, quotes, names } = item;
+  const named = { names, ThreadLink: useContext(ThreadLinks)?.Link };
   const parts: ReactNode[] = [];
   let start = 0;
   for (const link of quotes ?? []) {
@@ -79,7 +80,7 @@ function SentMessage({ item }: { item: UserMessage }) {
     )
       continue;
     const before = text.slice(start, link.start);
-    if (before.trim()) parts.push(<Markdown key={start} text={before} breaks />);
+    if (before.trim()) parts.push(<Markdown key={start} text={before} breaks {...named} />);
     const words = text.slice(link.start, link.end).replace(/^> /gm, "");
     parts.push(
       <button
@@ -94,11 +95,11 @@ function SentMessage({ item }: { item: UserMessage }) {
     );
     start = link.end;
   }
-  if (!start) return <Markdown text={text} breaks />;
+  if (!start) return <Markdown text={text} breaks {...named} />;
   return (
     <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
       {parts}
-      {start < text.length && <Markdown text={text.slice(start)} breaks />}
+      {start < text.length && <Markdown text={text.slice(start)} breaks {...named} />}
     </div>
   );
 }

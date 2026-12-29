@@ -7,11 +7,19 @@ import { cardWords, type Thread } from "./threads";
 const hasNews = ({ state, failed }: Thread) =>
   failed || state === "waiting" || state === "resolved";
 
-/** Words of the coordinator that lead to a thread of its project, or plain words without that. */
-export function ThreadLink({ id, children }: { id: string; children: ReactNode }) {
+/** Words that lead to a thread of the project, or `plain` ones when it does not have it. */
+export function ThreadLink({
+  id,
+  plain,
+  children,
+}: {
+  id: string;
+  plain?: ReactNode;
+  children: ReactNode;
+}) {
   const chat = useContext(ChatThreadsContext);
   const thread = useThread(id);
-  if (!thread) return children;
+  if (!thread) return plain ?? children;
   return (
     <button
       type="button"

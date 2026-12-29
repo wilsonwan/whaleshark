@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
+import type { SentWords } from "./missions/named.ts";
 import { passedOnText } from "./missions/passed-on.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
@@ -48,6 +49,7 @@ import {
   type ItemContent,
   type ThreadMention,
   type Forwarded,
+  type NamedThreads,
   type QuestionAnswer,
   type ParsedParams,
   type Delivery,
@@ -426,6 +428,10 @@ export interface SessionsOptions {
   beforePullChange?: (session: string) => (() => void) | undefined;
   brief?: (id: string, isNew: boolean) => string | undefined;
   forgetBrief?: (id: string) => void;
+  /** The threads that a message of the person to a session names. */
+  names?: (id: string, text: string) => NamedThreads | undefined;
+  /** What the agent reads before a message of the person, also one that was passed on to it. */
+  aside?: (id: string, message: SentWords) => string | undefined;
   cancelReopening?: (id: string) => void;
   finishNews?: (id: string, done: boolean) => void;
   /** Before the items from `from` on leave the conversation, or give way to those that left. */
@@ -4266,16 +4272,17 @@ export class Sessions implements ToolSessions {
     const left = this.#cutOff.left(id);
     if (replacing) return left?.works.length ? { works: left.works } : undefined;
     if (!left?.turn) return left;
-    const last = this.#lastTurn(id);
+    const last = this.#lastTurn(id, (message) => this.#options.aside?.(id, message));
     const isNew = this.#get(id).record.reference === undefined;
     return { ...left, ...last, again: isNew && last.message !== undefined };
   }
 
-  #lastTurn(id: string) {
+  #lastTurn(id: string, asideOf?: (message: SentWords) => string | undefined) {
     const { bodies } = this.#store.page(id);
     return lastTurn(
       bodies.map((body) => JSON.parse(body) as { kind?: string }),
       this.#cutOff.recovery(id),
+      asideOf,
     );
   }
 
@@ -5586,8 +5593,15 @@ export class Sessions implements ToolSessions {
       else {
         const person =
           !input.automatic && !input.origin && !input.forwarded && input.report === undefined;
-        const message = input.forwarded ? passedOnText(input.forwarded, input.text) : input.text;
+        const aside =
+          person || input.forwarded
+            ? this.#options.aside?.(live.record.id, { ...input, names: turn.names.get("start") })
+            : undefined;
+        const message = input.forwarded
+          ? passedOnText(input.forwarded, input.text, aside)
+          : input.text;
         let prompt = person ? this.#withNote(live, turn, "start", message) : message;
+        if (person && aside !== undefined) prompt = aside + "\n\n" + prompt;
         const { pendingHandover, id, agent } = live.record;
         if (pendingHandover !== undefined) {
           const handover = this.#store.handover(id, pendingHandover, agent);
@@ -7017,6 +7031,7 @@ export class Sessions implements ToolSessions {
     let cutOff: Turn["cutOff"];
     let queuedMessage: Turn["queuedMessage"];
     let messageSeq: number | undefined;
+    let names: NamedThreads | undefined;
     const broughtBack = live.record.archivedAt !== null && next.archivedAt === null;
     let publishSchedules: (() => void) | undefined;
     let publishAsked: (() => void) | undefined;
@@ -7141,6 +7156,8 @@ export class Sessions implements ToolSessions {
           ).seq;
         } else if (input.automatic !== "restart") {
           if (!entry && !input.origin) this.#resetWatch(live);
+          if (!input.origin && !input.forwarded && input.report === undefined)
+            names = this.#options.names?.(next.id, input.text);
           live.timeline.withSender(input.origin?.session ?? null, () =>
             live.timeline.addUser(
               input.text,
@@ -7150,6 +7167,7 @@ export class Sessions implements ToolSessions {
               entry ?? input.key,
               this.#store.quoteLinks(next.id, input.text, queuedLinks ?? input.quotes),
               input.forwarded,
+              names,
             ),
           );
         }
@@ -7195,6 +7213,7 @@ export class Sessions implements ToolSessions {
       requestKeys: new Set(),
       workingSince: now,
       told: new Map(),
+      names: new Map([["start", names]]),
       filesNewer: next.wentBack?.filesNewer === true,
       cutOff,
       record: new TurnRecord({
@@ -7478,20 +7497,25 @@ export class Sessions implements ToolSessions {
     }
     this.#options.attachments.hold(turn, ids(attachments));
     try {
-      const message = entry.forwarded ? passedOnText(entry.forwarded, text) : text;
-      const prompt =
-        entry.origin || entry.forwarded ? message : this.#withNote(live, turn, id, message);
       const session = live.record.id;
+      const isPersons =
+        !entry.origin && !entry.forwarded && !entry.schedule && !entry.job && !entry.watch;
+      const names = isPersons ? this.#options.names?.(session, text) : undefined;
+      turn.names.set(id, names);
+      const { forwarded } = entry;
+      const aside =
+        isPersons || forwarded
+          ? this.#options.aside?.(session, { text, names, forwarded })
+          : undefined;
+      const message = forwarded ? passedOnText(forwarded, text, aside) : text;
+      const noted = entry.origin || forwarded ? message : this.#withNote(live, turn, id, message);
+      const prompt = isPersons && aside !== undefined ? aside + "\n\n" + noted : noted;
       const adapter = this.adapter(live.record.agent);
       const canReply = () =>
         live.turn === turn && !turn.stop && !turn.requests.size && !live.beside?.requests.size;
       const quick =
         turn.quickMessages?.delete(id) &&
-        !entry.origin &&
-        !entry.forwarded &&
-        !entry.schedule &&
-        !entry.job &&
-        !entry.watch &&
+        isPersons &&
         canReply() &&
         !startsWithCommand(text) &&
         (text.trim() || attachments.length) &&
@@ -7572,6 +7596,7 @@ export class Sessions implements ToolSessions {
             entry.origin?.session ?? entry.scheduledBy,
             this.#store.quoteLinks(next.id, text, links),
             entry.forwarded,
+            turn.names.get(entry.id),
           ),
           ...automaticInput(entry),
         },

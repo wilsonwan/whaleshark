@@ -1,4 +1,4 @@
-import { mediaTypeFor } from "@whaleshark/protocol";
+import { mediaTypeFor, type NamedThreads } from "@whaleshark/protocol";
 import { Square, SquareCheck } from "lucide-react";
 import {
   type ComponentType,
@@ -67,6 +67,8 @@ export interface FileLinkProps {
 /** Words that lead to a thread of a project. Whether that has it is for the component to find out. */
 export interface ThreadLinkProps {
   id: string;
+  /** What stands there without the thread, when it is not the same words. */
+  plain?: ReactNode;
   children: ReactNode;
 }
 
@@ -153,12 +155,13 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
       case "thread": {
         const { ThreadLink } = options;
         const children = inlines(node.children, options, true);
+        const plain = node.isNamed ? <>@{children}</> : children;
         return ThreadLink ? (
-          <ThreadLink key={index} id={node.id}>
+          <ThreadLink key={index} id={node.id} plain={plain}>
             {children}
           </ThreadLink>
         ) : (
-          <Fragment key={index}>{children}</Fragment>
+          <Fragment key={index}>{plain}</Fragment>
         );
       }
       case "file": {
@@ -376,6 +379,7 @@ export const Markdown = memo(function Markdown({
   formulas = false,
   breaks = false,
   reveal = false,
+  names,
   Picture,
   FileLink,
   ThreadLink,
@@ -386,6 +390,8 @@ export const Markdown = memo(function Markdown({
   /** Whether a line ending inside a paragraph breaks the line, as people expect when they type. */
   breaks?: boolean;
   reveal?: boolean;
+  /** The threads that the text names with "@". */
+  names?: NamedThreads | undefined;
   /** While true, a fenced block whose closing fence has not arrived stays without colours. */
   streaming?: boolean;
   /** Draws the picture files that the text names. Without it, their words stand there. */
@@ -397,7 +403,10 @@ export const Markdown = memo(function Markdown({
   /** Draws the paragraphs of a list entry that is about one thread. Without it, as any other. */
   ThreadEntry?: ComponentType<ThreadEntryProps>;
 }) {
-  const tree = useMemo(() => parseMarkdown(text, formulas, streaming), [text, formulas, streaming]);
+  const tree = useMemo(
+    () => parseMarkdown(text, formulas, streaming, names),
+    [text, formulas, streaming, names],
+  );
   const [arriving, setArriving] = useState(text.length <= firstWords);
   useEffect(() => setArriving(true), []);
   return (

@@ -6,41 +6,56 @@ import {
   type FilesFindResult,
   type GitTarget,
 } from "@whaleshark/protocol";
-import { BookBookmark, File, SquareSlash, WandSparkles } from "lucide-react";
+import { BookBookmark, File, MessageSquare, SquareSlash, WandSparkles } from "lucide-react";
 import {
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
-import { hasFeature, useConnection, useSource, type Outcome } from "../sessions";
+import { agoText, hasFeature, useConnection, useSource, type Outcome } from "../sessions";
 import { Revealed } from "../ui/Revealed";
 import { offersOf, put, wordAt, type Offer } from "./offers";
 import { useSavedPrompts } from "./saved-prompts";
+import { type NamedByTitle, threadOffers, type ThreadsToName, titleAt } from "./thread-offers";
 
 const icons: Record<Offer["kind"], ReactNode> = {
   skill: <WandSparkles />,
   prompt: <BookBookmark />,
   command: <SquareSlash />,
+  thread: <MessageSquare />,
   file: <File />,
 };
 
+function wordsOf(offer: Offer): [name: string, about: string] {
+  if (offer.kind === "file") {
+    const split = offer.path.lastIndexOf("/") + 1;
+    return [offer.path.slice(split), offer.path.slice(0, split).replace(/\/$/u, "")];
+  }
+  if (offer.kind === "thread") {
+    const age = offer.active === null ? "" : agoText(offer.active, Date.now());
+    return [offer.title, [offer.about, age].filter(Boolean).join(" · ")];
+  }
+  return [offer.kind === "prompt" ? offer.name : `/${offer.name}`, offer.about];
+}
+
+const keyOf = (offer: Offer) =>
+  `${offer.kind} ${"id" in offer ? offer.id : offer.kind === "file" ? offer.path : offer.name}`;
+
 function Row({ offer }: { offer: Offer }) {
-  const split = offer.kind === "file" ? offer.path.lastIndexOf("/") + 1 : 0;
-  const [name, about] =
-    offer.kind === "file"
-      ? [offer.path.slice(split), offer.path.slice(0, split).replace(/\/$/u, "")]
-      : [offer.kind === "prompt" ? offer.name : `/${offer.name}`, offer.about];
+  const [name, about] = wordsOf(offer);
   return (
     <>
       <span aria-hidden className="flex shrink-0 text-muted [&_svg]:size-4">
         {icons[offer.kind]}
       </span>
+      {offer.kind === "thread" && <span className="sr-only">Thread </span>}
       <span data-testid="offer-name" className="max-w-[60%] shrink-0 truncate">
         <Revealed text={name} />
       </span>
@@ -133,6 +148,9 @@ function useFiles(target: GitTarget | null, query: string | undefined) {
   return paths.length ? { ok: true as const, value: { ...found.reply.value, paths } } : undefined;
 }
 
+const noThreads: readonly NamedByTitle[] = [];
+const nothing = () => () => {};
+
 export function useSuggestions(
   field: Field,
   value: string,
@@ -143,25 +161,43 @@ export function useSuggestions(
   reports: boolean,
   /** Whether there can be skills or commands to list. */
   skilled: boolean,
+  /** The threads that a message can name, in the chat of a project. */
+  toName?: ThreadsToName,
 ) {
   const id = useId();
   const prompts = useSavedPrompts();
   const [caret, setCaret] = useState<number | null>(null);
-  const [index, setIndex] = useState(0);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const readThreads = () => toName?.threads() ?? noThreads;
+  const threads = useSyncExternalStore(toName?.subscribe ?? nothing, readThreads, readThreads);
+  const [ages, setAges] = useState<ReadonlyMap<string, number>>(new Map());
+  const begin = () => {
+    setChosen(null);
+    if (toName) setAges(new Map(threads.map(({ id, active }) => [id, active])));
+  };
   const afterPick = useRef<number | null>(null);
   useLayoutEffect(() => {
     if (!target) setCaret(null);
   }, [target]);
-  const found = caret !== null && target ? wordAt(value, caret) : null;
+  const found =
+    caret !== null && target ? (wordAt(value, caret) ?? titleAt(value, caret, threads)) : null;
   const word = found?.sign === "/" && !skilled && !prompts.length ? null : found;
   const slash = word?.sign === "/";
   const query = word?.sign === "@" ? word.query : undefined;
+  const isTitle = query !== undefined && /\s/u.test(query);
   const tooLong = query !== undefined && Array.from(query).length > maxFindQueryLength;
+  const noFiles = tooLong || isTitle;
   const known = useCommands(slash, { agent, target, reports });
-  const files = useFiles(target, tooLong ? undefined : query);
-  const loading = slash ? !known : !tooLong && !files;
+  const files = useFiles(target, noFiles ? undefined : query);
+  const loading = slash ? !known : !noFiles && !files && !toName;
   const warning =
-    !slash && files?.ok && !files.value.complete ? "Not every file was searched." : null;
+    slash || !files
+      ? null
+      : files.ok
+        ? files.value.complete
+          ? null
+          : "Not every file was searched."
+        : files.failure.message;
   const rows: Offer[] = [];
   let message: string | undefined;
   if (slash) {
@@ -170,17 +206,23 @@ export function useSuggestions(
     if (loading || (!rows.length && !word.query))
       message = known ? (known.failure ?? "No skills found.") : "Loading…";
   } else if (word) {
+    if (toName) rows.push(...threadOffers(threads, word.query, ages));
     if (files?.ok)
       rows.push(
         ...files.value.paths.slice(0, maxFindPaths).map((path): Offer => ({ kind: "file", path })),
       );
-    if (tooLong) message = "No file matches.";
-    else if (!files) message = "Loading…";
-    else if (!files.ok) message = files.failure.message;
-    else if (!rows.length) message = warning ?? "No file matches.";
+    const none = toName ? "Nothing fits." : "No file matches.";
+    if (!rows.length) {
+      if (noFiles) message = none;
+      else if (files) message = warning ?? none;
+      else if (!toName) message = "Loading…";
+    }
   }
   const shown = !!word && (rows.length > 0 || message !== undefined);
-  const active = rows[index] === undefined ? 0 : index;
+  const active = Math.max(
+    rows.findIndex((row) => keyOf(row) === chosen),
+    0,
+  );
   const selected = rows.length ? `${id}-${active}` : undefined;
   useLayoutEffect(() => {
     const nearest = { block: "nearest", container: "nearest" } as const;
@@ -211,7 +253,7 @@ export function useSuggestions(
     const written = (/\S$/u.test(before) ? " " : "") + sign;
     afterPick.current = before.length + written.length;
     setCaret(afterPick.current);
-    setIndex(0);
+    begin();
     change(before + written + (/^\S/u.test(after) ? " " : "") + after);
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -221,17 +263,19 @@ export function useSuggestions(
     else if ((event.key === "Enter" && (row || loading)) || (event.key === "Tab" && row)) {
       if (row && !event.repeat) pick(row);
     } else if (row && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-      setIndex((active + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
+      const next = (active + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+      setChosen(keyOf(rows[next]!));
     } else return false;
     event.preventDefault();
     return true;
   };
   const move = (element: HTMLTextAreaElement) => {
     setCaret(element.selectionStart === element.selectionEnd ? element.selectionStart : null);
-    setIndex(0);
+    begin();
   };
   return {
     open: shown,
+    threads,
     start,
     keyDown,
     props: {
@@ -260,7 +304,7 @@ export function useSuggestions(
       <div
         role="listbox"
         id={id}
-        aria-label={slash ? "Skills" : "Files"}
+        aria-label={slash ? "Skills" : toName ? "Threads and files" : "Files"}
         className="-mx-1.5 min-h-9 max-h-72 overflow-y-auto border-b border-line px-1.5 pb-1.5 text-ui"
         onMouseDown={(event) => event.preventDefault()}
       >

@@ -32,5 +32,6 @@ export { ThreadCard } from "./ThreadCard";
 export { ThreadPageItem } from "./ThreadPageItem";
 export { Bubble, type CurveTo, lineButton, LineRow, ThreadButton } from "./ThreadLine";
 export { threadWords } from "./thread-words";
+export { useThreadsToName } from "./threads-to-name";
 export { useCoordinator } from "./use-coordinator";
 export type { ThreadNote } from "./thread-note";

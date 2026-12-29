@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -381,19 +380,18 @@ internal fun UserText(
                     MediaFile(machine, MediaSource.Upload(file.id), file.name)
             }
             quotes.forEachIndexed { index, quote ->
-                before[index]?.let { Text(it, style = style) }
+                before[index]?.let { SentWords(it, message.names) }
                 val go = links[index]?.let(LocalQuoteAction.current)
                 SentQuote(quote, index, expanded, go) { quoteOverflow = true }
             }
             val empty = message.attachments.isEmpty() && quotes.isEmpty() && notes == null
             if (text.isNotEmpty() || empty)
-                Text(
+                SentWords(
                     text,
+                    message.names,
                     Modifier.semantics { contentDescription = label },
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = if (expanded) Int.MAX_VALUE else limit.coerceAtLeast(1),
-                    overflow = TextOverflow.Ellipsis,
-                    style = style,
                     onTextLayout = {
                         overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
                     },

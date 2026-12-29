@@ -20,6 +20,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
         text: item.text,
         ...(item.from && { from: item.from }),
         ...(item.forwarded && { forwarded: item.forwarded }),
+        ...(item.names && { names: item.names }),
         ...(item.automaticId && { automaticId: item.automaticId }),
         ...(item.automatic && { automatic: item.automatic }),
         ...(item.news && { news: item.news }),

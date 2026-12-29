@@ -294,7 +294,7 @@ private val missionFile = Regex("[a-z0-9][a-z0-9-]{0,59}\\.md")
 
 fun isMissionId(id: String) = missionId.matches(id)
 
-private fun readMissionId(value: JsonElement, path: String) =
+internal fun readMissionId(value: JsonElement, path: String) =
     readString(value, path).also { if (!isMissionId(it)) invalid(path, "expected a mission id") }
 
 private fun entity(value: JsonElement, path: String) =

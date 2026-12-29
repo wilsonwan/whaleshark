@@ -4,6 +4,7 @@ import type {
   MissionNews,
   TimelineItem as ProtocolItem,
   Forwarded,
+  NamedThreads,
 } from "@whaleshark/protocol";
 import type { FileChange } from "../diff";
 import type { RequestRecord } from "../requests/model";
@@ -37,6 +38,8 @@ export interface UserMessage extends ItemFields {
   from?: { session: string };
   /** Present when the coordinator of a project passed on what the person wrote. */
   forwarded?: Forwarded;
+  /** The threads of its project that the text names. */
+  names?: NamedThreads;
   attachments?: readonly Attachment[];
 }
 

@@ -604,6 +604,26 @@ describe("threads items", () => {
     expect(result.items.map(({ kind }) => kind)).toEqual(["user", "unknown"]);
   });
 
+  test("a message has 1 to 20 names of threads, or none", () => {
+    const named = (names?: unknown) => ({
+      ...envelope,
+      kind: "user",
+      text: "@Cups page",
+      ...(names !== undefined && { names }),
+    });
+    const one = { id: "x7KdQa2Ws3Ed4Rf5Tg6Yh7", name: "a".repeat(210) };
+    for (const names of [undefined, [one], Array(20).fill(one)])
+      expect(read(named(names))).toEqual(named(names));
+    for (const names of [
+      [],
+      Array(21).fill(one),
+      [{ ...one, id: "short" }],
+      [{ ...one, name: "" }],
+      [{ ...one, name: "a".repeat(211) }],
+    ])
+      expect(read(named(names))).toEqual(unknown);
+  });
+
   test("a message that was passed on may have a note, which is never empty", () => {
     const passed = (forwarded?: unknown) => ({
       ...envelope,

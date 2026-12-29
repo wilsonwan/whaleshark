@@ -1,4 +1,5 @@
 import { useVisibleSession } from "../notifications";
+import { useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
 import { ConversationSchedules } from "../schedules";
@@ -124,6 +125,7 @@ function Conversation({
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
+  const threads = useThreadsToName(session);
   const isChat = as === "chat";
   const Page = isChat ? ChatPage : SummaryPage;
   return (
@@ -154,6 +156,7 @@ function Conversation({
                     <Composer
                       session={session}
                       {...boxWords[as]}
+                      threads={threads}
                       onSent={() => {
                         dismiss();
                         timeline.current?.followEnd();

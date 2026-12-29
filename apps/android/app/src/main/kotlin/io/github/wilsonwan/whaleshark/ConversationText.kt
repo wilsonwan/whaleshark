@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -465,6 +466,23 @@ private fun AnnotatedString.withoutPathsOf(opened: Set<String>): AnnotatedString
     }
 }
 
+/** The text with a link at each of the places, and what a tap on it does. */
+internal fun AnnotatedString.withLinks(
+    links: List<Pair<AnnotatedString.Range<String>, (String) -> Unit>>,
+    color: Color,
+): AnnotatedString =
+    if (links.isEmpty()) this
+    else
+        buildAnnotatedString {
+            append(this@withLinks)
+            val style = TextLinkStyles(SpanStyle(color, textDecoration = TextDecoration.Underline))
+            for ((link, follow) in links) addLink(
+                LinkAnnotation.Clickable(link.item, style) { follow(link.item) },
+                link.start,
+                link.end,
+            )
+        }
+
 @Composable
 private fun RichText(
     original: AnnotatedString,
@@ -506,22 +524,7 @@ private fun RichText(
                         val session = linked[link.item]?.session ?: return@mapNotNull null
                         link to { _: String -> threads?.open(session) ?: Unit }
                     }
-            if (links.isEmpty()) text
-            else
-                buildAnnotatedString {
-                    append(text)
-                    for ((link, follow) in links) {
-                        val style =
-                            TextLinkStyles(
-                                SpanStyle(color, textDecoration = TextDecoration.Underline)
-                            )
-                        addLink(
-                            LinkAnnotation.Clickable(link.item, style) { follow(link.item) },
-                            link.start,
-                            link.end,
-                        )
-                    }
-                }
+            text.withLinks(links, color)
         }
     @Composable
     fun piece(value: AnnotatedString) {
