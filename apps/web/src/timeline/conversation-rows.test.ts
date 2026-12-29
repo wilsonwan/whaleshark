@@ -2,7 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
 import { conversationRows, type ConversationParts, withTurnWork } from "./conversation-rows";
 import type { ThreadsItem, TimelineItem } from "./model";
-import { importedQuestions, type Mode } from "./reader";
+import type { Mode } from "./reader";
 import type { TimelineRow } from "./work";
 
 const modes = ["Minimal", "Balanced", "Full"] as const;
@@ -12,7 +12,7 @@ let place = 0;
 type Make = (seq: number) => TimelineItem;
 const turn = { model: null, effort: null };
 const asks: Make = (seq) => userItem(seq, "Ask", { turn });
-const steers: Make = (seq) => userItem(seq, "Also");
+const steers: Make = (seq) => userItem(seq, "Also", { continuesTurn: true });
 const says =
   (text: string, streaming = false): Make =>
   (seq) =>
@@ -292,45 +292,54 @@ test("Minimal keeps imported questions separate before a marked turn with a foll
 test("Minimal keeps an earlier answer when a question on a partial page needs no work", () => {
   const question: Make = (seq) => userItem(seq, "Next", { time: 0 });
   const items = itemsOf([works, says("First."), question, says("Second.")]);
-  const questions = importedQuestions(items, 1000, true);
-  const rows = conversationRows({ items, mode: "Minimal", active: false, questions });
-  expect(withTurnWork(rows, items, 0, questions).map(words)).toEqual([
-    "work",
-    "First.",
-    "Next",
-    "Second.",
-  ]);
+  const rows = conversationRows({ items, mode: "Minimal", active: false });
+  expect(withTurnWork(rows, items).map(words)).toEqual(["work", "First.", "Next", "Second."]);
 });
 
-test("an imported correction and the next question have independent boundaries", () => {
-  const imported =
-    (text: string): Make =>
-    (seq) =>
-      userItem(seq, text, { time: 0 });
+test("a correction keeps its steps while the next request keeps the title as an answer", () => {
   const items = itemsOf([
+    (seq) => userItem(seq, "Find the title"),
     works,
     says("Reading the catalogue"),
-    imported("Exclude the preface"),
+    (seq) => userItem(seq, "Exclude the preface", { continuesTurn: true }),
     works,
     says("Crossing the river"),
-    imported("Who wrote it?"),
+    (seq) => userItem(seq, "Find the author"),
     works,
     says("Robin"),
   ]);
-  for (const older of [true, false]) {
-    const questions = importedQuestions(items, 1000, older);
-    const rows = conversationRows({ items, mode: "Minimal", active: false, questions });
-    const shown = withTurnWork(rows, items, 0, questions);
+  for (const page of [items.slice(1), items]) {
+    const rows = conversationRows({ items: page, mode: "Minimal", active: false });
+    const shown = withTurnWork(rows, page);
     expect(shown.map(words)).toEqual([
+      ...(page === items ? ["Find the title"] : []),
       "Exclude the preface",
       "work",
       "Crossing the river",
-      "Who wrote it?",
+      "Find the author",
       "work",
       "Robin",
     ]);
-    expect(shown[1]).toMatchObject({ steps: [{ item: items[0] }, { item: items[3] }] });
-    expect(shown[4]).toMatchObject({ steps: [{ item: items[6] }] });
+    expect(shown.filter((row) => row.kind === "work")).toMatchObject([
+      { steps: [{ item: items[1] }, { item: items[4] }] },
+      { steps: [{ item: items[7] }] },
+    ]);
+  }
+});
+
+test("without a continuation mark every user message preserves the preceding answer", () => {
+  const next: Make = (seq) => userItem(seq, "Skip the header");
+  const items = itemsOf([asks, works, says("Checking the total"), next, works, says("Twelve")]);
+  for (const page of [items.slice(1), items]) {
+    const rows = conversationRows({ items: page, mode: "Minimal", active: false });
+    expect(withTurnWork(rows, page).map(words)).toEqual([
+      ...(page === items ? ["Ask"] : []),
+      "work",
+      "Checking the total",
+      "Skip the header",
+      "work",
+      "Twelve",
+    ]);
   }
 });
 

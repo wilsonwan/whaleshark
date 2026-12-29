@@ -9,7 +9,7 @@ import { GuestEye } from "../guests";
 import { MessageActionsContext, useMessageActions, WentBack } from "../going-back";
 import { composerColumn, machineOf, sessionDraft, SelectionBar, useWordActions } from "../composer";
 import { conversationRows, withTurnWork } from "./conversation-rows";
-import { importedQuestions, readerRows, turnNames } from "./reader";
+import { readerRows, turnNames } from "./reader";
 import { useSavedSetting } from "../saved-settings";
 import { DockedLimit, FailedEnd } from "./FailedEnd";
 import { FolderRecoveryCard } from "../projects";
@@ -452,15 +452,12 @@ export function Timeline({
     [isInProject, all, fold, hasOlder, seen],
   );
   const shown = useMemo(() => {
-    const questions =
-      mode === "Minimal" ? importedQuestions(all, session.created, hasOlder) : undefined;
     const rows = conversationRows({
       items:
         mode !== "Minimal" && running.size ? items.filter((item) => !running.has(item)) : items,
       mode,
       active,
       rested,
-      questions,
       steps: !areStepsHidden,
       names,
       requestSeq,
@@ -469,12 +466,10 @@ export function Timeline({
       made,
       moments,
     });
-    return keepRows(mode === "Minimal" ? withTurnWork(rows, all, fold?.from, questions) : rows);
+    return keepRows(mode === "Minimal" ? withTurnWork(rows, all, fold?.from) : rows);
   }, [
     keepRows,
     all,
-    session.created,
-    hasOlder,
     fold,
     items,
     running,

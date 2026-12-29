@@ -217,11 +217,10 @@ internal fun working(
     items: List<TimelineItem>,
     waiting: Set<String> = waitingSteps(items),
     mode: ReaderMode = ReaderMode.BALANCED,
-    questions: Set<Long> = emptySet(),
 ): Working? {
     val last = items.lastOrNull() ?: return null
     val turn = items.takeLastWhile {
-        if (mode == ReaderMode.MINIMAL) !it.splitsMinimalTurn(questions)
+        if (mode == ReaderMode.MINIMAL) !it.content.splitsMinimalTurn
         else !it.content.beginsTurn && it.content !is ItemContent.TurnEnd
     }
     val asked = items.getOrNull(items.size - turn.size - 1) ?: turn.firstOrNull() ?: last

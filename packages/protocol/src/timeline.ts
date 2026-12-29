@@ -650,6 +650,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       kind: z.literal("user"),
       quotes: quoteLinksSchema.optional(),
       turn: z.object({ model: z.string().nullable(), effort: z.string().nullable() }).optional(),
+      /** Present when the message joined a running turn. Older histories omit it. */
+      continuesTurn: z.literal(true).optional(),
       from: sessionAttributionSchema.optional(),
       automatic: z.enum(["limit-reset", "schedule", "job-ended", "watch"]).optional(),
       automaticId: z

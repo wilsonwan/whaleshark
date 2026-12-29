@@ -67,52 +67,12 @@ private class MinimalTurn(private val rows: List<ConversationRow>, previousKeys:
     }
 }
 
-private val progressLine =
-    Regex("""[a-z]+ing (?:an?|the|this|that|our|your) [^.!?\r\n]+""", RegexOption.IGNORE_CASE)
-private val questionEnd = Regex("[?？؟]$")
-
-private fun TimelineSnapshot.followsProgress(index: Int, message: ItemContent.User): Boolean {
-    val before = items.getOrNull(index - 2) ?: return false
-    val update = items[index - 1].content as? ItemContent.Agent ?: return false
-    val after = items.getOrNull(index + 1) ?: return false
-    return before.seq >= (pageBoundary ?: 0L) &&
-        before.content.isStep &&
-        after.content.isStep &&
-        progressLine.matches(update.text.trim()) &&
-        !questionEnd.containsMatchIn(message.text.trimEnd())
-}
-
-private fun TimelineSnapshot.importedQuestions(created: Long?): Set<Long> {
-    fun marked(item: TimelineItem) =
-        item.content.opensTurn ||
-            (older || detached) &&
-                created != null &&
-                item.content is ItemContent.User &&
-                item.time >= created
-    val first = items.firstOrNull(::marked) ?: liveTurn?.firstOrNull(::marked)
-    if (
-        created != null &&
-            first != null &&
-            first.time < created &&
-            (first.content as? ItemContent.User)?.startsTurn == true
-    )
-        return emptySet()
-    return buildSet {
-        for ((index, item) in items.withIndex()) {
-            if (first != null && item.seq >= first.seq) break
-            val message = item.content as? ItemContent.User ?: continue
-            if (!followsProgress(index, message)) add(item.seq)
-        }
-    }
-}
-
-internal fun TimelineItem.splitsMinimalTurn(questions: Set<Long>) =
-    content.opensTurn || content.endsTurn || content is ItemContent.User && seq in questions
+internal val ItemContent.splitsMinimalTurn
+    get() = opensTurn || endsTurn || this is ItemContent.User && !continuesTurn
 
 private fun List<ConversationRow>.minimalTurns(
     previousKeys: Set<String>,
     boundary: Long?,
-    questions: Set<Long>,
 ): List<MinimalTurn> = buildList {
     val rows = this@minimalTurns
     var start = 0
@@ -120,7 +80,7 @@ private fun List<ConversationRow>.minimalTurns(
         val row = rows[index]
         val gap =
             boundary != null && rows[index - 1].item.seq < boundary && row.item.seq >= boundary
-        if (gap || row.item.splitsMinimalTurn(questions)) {
+        if (gap || row.item.content.splitsMinimalTurn) {
             add(MinimalTurn(rows.subList(start, index), previousKeys))
             start = index
         }
@@ -130,11 +90,11 @@ private fun List<ConversationRow>.minimalTurns(
 
 private const val UPDATE_LENGTH = 200
 
-private fun List<TimelineItem>.latestUpdate(boundary: Long?, questions: Set<Long>): String? {
+private fun List<TimelineItem>.latestUpdate(boundary: Long?): String? {
     for (item in asReversed()) {
         if (boundary != null && item.seq < boundary) break
         val content = item.content
-        if (item.splitsMinimalTurn(questions)) break
+        if (content.splitsMinimalTurn) break
         if (content !is ItemContent.Agent || content.text.isBlank()) continue
         val text = content.text.trimStart()
         val preview =
@@ -155,22 +115,11 @@ internal class ConversationPage(
     val mode: ReaderMode = ReaderMode.BALANCED,
     coordinator: Boolean = false,
     side: Boolean = false,
-    created: Long? = null,
 ) {
     private val boundary = snapshot.pageBoundary.takeIf { mode == ReaderMode.MINIMAL }
-    private val questions: Set<Long> =
-        when {
-            mode != ReaderMode.MINIMAL -> emptySet()
-            side ->
-                snapshot.items.mapNotNullTo(HashSet()) {
-                    if (it.content is ItemContent.User) it.seq else null
-                }
-            else -> snapshot.importedQuestions(created)
-        }
     private val base = conversationRows(snapshot.items, previousKeys, mode, boundary)
     private val turns =
-        if (mode == ReaderMode.MINIMAL) base.minimalTurns(previousKeys, boundary, questions)
-        else null
+        if (mode == ReaderMode.MINIMAL) base.minimalTurns(previousKeys, boundary) else null
     private val rows = if (turns != null || side) base else base.withChanges()
     val keys =
         buildSet<String> {
@@ -181,15 +130,14 @@ internal class ConversationPage(
         }
 
     private val recent = snapshot.liveTurn ?: snapshot.items
-    val working = working(recent, mode = mode, questions = questions)
-    val update = if (turns != null) recent.latestUpdate(boundary, questions) else null
+    val working = working(recent, mode = mode)
+    val update = if (turns != null) recent.latestUpdate(boundary) else null
     val steps =
         when {
             turns != null -> {
                 val current =
                     snapshot.liveTurn?.let {
-                        conversationRows(it, mode = mode)
-                            .minimalTurns(previousKeys, null, questions)
+                        conversationRows(it, mode = mode).minimalTurns(previousKeys, null)
                     } ?: turns
                 current.lastOrNull()?.work
             }

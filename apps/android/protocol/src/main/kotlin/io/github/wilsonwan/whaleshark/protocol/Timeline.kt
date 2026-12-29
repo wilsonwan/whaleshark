@@ -51,12 +51,14 @@ sealed interface ItemContent {
         val quotes: List<QuoteLink> = emptyList(),
         /** Set when the coordinator of a project passed on what the person wrote. */
         val forwarded: Forwarded? = null,
-        /** Whether a turn starts here. Without it the message went into a running turn. */
+        /** Whether the message carries the settings for a new turn. */
         val startsTurn: Boolean = false,
         /** The threads of the project that the words name, in the order they first come. */
         val names: List<NamedThread> = emptyList(),
         /** Set in the first message of a thread that began as a suggestion. */
         val suggestion: StartedSuggestion? = null,
+        /** True for a message that joined a running turn. Older histories omit this mark. */
+        val continuesTurn: Boolean = false,
     ) : ItemContent
 
     data class Notice(
@@ -539,6 +541,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                         f.fields("suggestion").optional("changed", ::readBoolean) ?: false
                     )
                 },
+                f.optional("continuesTurn", ::readBoolean) ?: false,
             )
         "notice" ->
             ItemContent.Notice(

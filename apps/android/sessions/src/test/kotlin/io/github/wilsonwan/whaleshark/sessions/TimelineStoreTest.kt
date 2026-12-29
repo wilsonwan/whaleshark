@@ -281,17 +281,21 @@ class TimelineStoreTest {
     fun steeringWhileReadingHistoryKeepsTheLiveTurnUntilTheNextQuestion() = runTest {
         val turn = JsonObject(mapOf("model" to JsonNull, "effort" to JsonNull))
         fun ask(seq: Int) = JsonObject(row(seq) + ("turn" to turn))
-        val machine = fake(rows = (1..238).map { row(it) } + listOf(ask(239), row(240)))
+        fun steer(seq: Int) = JsonObject(row(seq) + ("continuesTurn" to JsonPrimitive(true)))
+        val machine = fake(rows = (1..238).map { row(it) } + listOf(ask(239), steer(240)))
         val store = testActions(machine).open("s")
         settle()
         assertTrue(store.loadTo(40))
         assertEquals(listOf(239L, 240L), store.view.liveTurn?.map { it.seq })
-        machine.publish("s", row(241))
+        machine.publish("s", steer(241))
         settle()
         assertEquals(listOf(239L, 240L, 241L), store.view.liveTurn?.map { it.seq })
         machine.publish("s", ask(242))
         settle()
         assertEquals(listOf(242L), store.view.liveTurn?.map { it.seq })
+        machine.publish("s", row(243))
+        settle()
+        assertEquals(listOf(243L), store.view.liveTurn?.map { it.seq })
     }
 
     @Test

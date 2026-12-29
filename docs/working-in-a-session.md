@@ -189,8 +189,10 @@ successful calls and reasoning. If you correct the agent while it works, the ste
 your correction open together. If the agent stops without answering, look for **Show steps** at the
 end of the turn.
 
-Some imported conversations lack turn boundaries. If a correction looks like a new question or
-an answer seems missing, switch to **Balanced** or **Full** to read every message.
+Earlier imports and some conversation sources do not record which messages joined a running
+turn. In that history, **Minimal** starts a new turn at each of your messages so you can still
+see the previous answer. You may see an extra update and two **Show steps** controls around
+a correction.
 
 On the phone you can also tap the activity line while the agent works. Close the sheet on the phone
 or press **Hide steps** on the desktop to return to the shorter view.

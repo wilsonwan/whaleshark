@@ -14,7 +14,7 @@ const mention = (id: string) => ({ id, session: null, title: id });
 
 type Make = (seq: number, time: number) => TimelineItem;
 const asks: Make = (seq, time) => userItem(seq, "Ask", { turn, time });
-const steers: Make = (seq, time) => userItem(seq, "Also", { time });
+const steers: Make = (seq, time) => userItem(seq, "Also", { time, continuesTurn: true });
 const says =
   (text: string): Make =>
   (seq, time) =>

@@ -101,6 +101,43 @@ class MinimalConversationTest : ReaderFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w400dp-h1000dp-mdpi")
+    fun aCorrectionKeepsBothCommandsWithTheTitleAndLeavesTheAuthorSeparate() = runTest {
+        reading.mode(ReaderMode.MINIMAL)
+        open(1, { row(it).changed { put("text", "Find the title") } }) {
+            publish("s", command(2), update(3, "Reading the catalogue."))
+            setQueue("s", listOf(queued("correction", "Exclude the preface", "steer")))
+            takeSteer("s", "correction")
+            publish(
+                "s",
+                command(5),
+                update(6, "Crossing the river"),
+                row(7).changed { put("text", "Find the author") },
+                command(8),
+                update(9, "Robin"),
+            )
+        }
+        settle()
+        await(hasText("Robin"))
+        text("Reading the catalogue.").assertDoesNotExist()
+        text("Exclude the preface").assertIsDisplayed()
+        text("Crossing the river").assertIsDisplayed()
+        val controls = compose.onAllNodesWithText("Show steps")
+        controls.assertCountEquals(2)
+        controls[0].performClick()
+        await(hasText("2 commands"))
+        text("check 2").assertIsDisplayed()
+        text("check 5").assertIsDisplayed()
+        text("check 8").assertDoesNotExist()
+        closeSteps()
+        controls[1].performClick()
+        await(hasText("1 command"))
+        text("check 8").assertIsDisplayed()
+        text("check 5").assertDoesNotExist()
+        closeSteps()
+    }
+
+    @Test
     fun followingAQuoteRevealsTheUpdateAndLeavesItsTurnClosed() = runTest {
         reading.mode(ReaderMode.MINIMAL)
         val question =

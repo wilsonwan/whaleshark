@@ -15,7 +15,7 @@ const turn = { model: null, effort: null };
 
 type Make = (seq: number) => TimelineItem;
 const asks: Make = (seq) => userItem(seq, "Ask", { turn });
-const steers: Make = (seq) => userItem(seq, "Also");
+const steers: Make = (seq) => userItem(seq, "Also", { continuesTurn: true });
 const says =
   (text: string): Make =>
   (seq) =>

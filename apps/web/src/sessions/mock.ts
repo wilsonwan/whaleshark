@@ -757,6 +757,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         id: `${context.prefix}message`,
         kind: "user",
         text: steer.text,
+        continuesTurn: true,
         ...(steer.from && { from: steer.from }),
         ...(steer.attachments && { attachments: steer.attachments }),
         time: Date.now(),

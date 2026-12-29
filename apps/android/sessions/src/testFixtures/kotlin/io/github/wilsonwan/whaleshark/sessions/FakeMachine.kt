@@ -582,6 +582,7 @@ class FakeMachine(
         setQueue(id, rows - steer)
         append(id, "user", entry) {
             put("text", steer.string("text"))
+            put("continuesTurn", true)
             steer["attachments"]?.let { put("attachments", it) }
         }
     }

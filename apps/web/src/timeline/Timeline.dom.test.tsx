@@ -3037,6 +3037,8 @@ describe("the timeline in the app", () => {
       ...userDraft("u1", text),
       turn: { model: null, effort: null },
     });
+    const continuation = (id: string, text: string, time?: number) =>
+      ({ ...userDraft(id, text, time), continuesTurn: true }) as const;
 
     function toolDraft(
       id: string,
@@ -3081,35 +3083,35 @@ describe("the timeline in the app", () => {
       setUp({
         sessions: [session("a", { created: T0 })],
         items: [
-          userDraft("u1", "Count rows", 0),
+          userDraft("u1", "Find the title", 0),
           ...Array.from({ length: earlier }, (_, i) => toolDraft(`p${i}`, command(`read ${i}`))),
-          toolDraft("c1", command("count rows")),
-          agentDraft("a1", "Twelve rows"),
-          userDraft("u2", "Count columns", 0),
-          toolDraft("c2", command("count columns")),
-          agentDraft("a2", "Three columns"),
+          toolDraft("c1", command("read title")),
+          agentDraft("a1", "Crossing the river"),
+          userDraft("u2", "Find the author", 0),
+          toolDraft("c2", command("read author")),
+          agentDraft("a2", "Robin"),
         ],
       });
       act(() => writeSavedSetting("reader.mode", "Minimal"));
       const region = await open();
       const chat = within(region);
       fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
-      expect(chat.queryByText("Count rows") === null).toBe(earlier > 0);
-      expect(chat.getByText("Twelve rows")).toBeTruthy();
-      expect(chat.getByText("Three columns")).toBeTruthy();
+      expect(chat.queryByText("Find the title") === null).toBe(earlier > 0);
+      expect(chat.getByText("Crossing the river")).toBeTruthy();
+      expect(chat.getByText("Robin")).toBeTruthy();
       const controls = chat.getAllByRole("button", { name: "Show steps" });
       expect(controls).toHaveLength(2);
       fireEvent.click(controls[1]!);
-      expect(chat.getByRole("button", { name: "Ran count columns, done" })).toBeTruthy();
-      expect(chat.queryByRole("button", { name: "Ran count rows, done" })).toBeNull();
+      expect(chat.getByRole("button", { name: "Ran read author, done" })).toBeTruthy();
+      expect(chat.queryByRole("button", { name: "Ran read title, done" })).toBeNull();
       expect(controls[0]!.getAttribute("aria-expanded")).toBe("false");
       fireEvent.wheel(region, { deltaY: -100 });
       fireEvent.scroll(region);
       await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
-      expect(chat.getByText("Count rows")).toBeTruthy();
-      expect(chat.getByText("Twelve rows")).toBeTruthy();
-      expect(chat.getByRole("button", { name: "Ran count columns, done" })).toBeTruthy();
-      expect(chat.queryByRole("button", { name: "Ran count rows, done" })).toBeNull();
+      expect(chat.getByText("Find the title")).toBeTruthy();
+      expect(chat.getByText("Crossing the river")).toBeTruthy();
+      expect(chat.getByRole("button", { name: "Ran read author, done" })).toBeTruthy();
+      expect(chat.queryByRole("button", { name: "Ran read title, done" })).toBeNull();
       expect(chat.getByRole("button", { name: "Show steps" })).toBeTruthy();
     });
 
@@ -3118,7 +3120,7 @@ describe("the timeline in the app", () => {
         items: [
           firstQuestion("Count the rows"),
           toolDraft("c1", command("count rows", "Missing file", 2)),
-          userDraft("correction", "Use the second file"),
+          continuation("correction", "Use the second file"),
           agentDraft("a1", "Twelve rows"),
         ],
       });
@@ -3149,8 +3151,8 @@ describe("the timeline in the app", () => {
               : userDraft("u1", text, 0),
           ...Array.from({ length: 50 }, (_, i) => toolDraft(`p${i}`, command(`read ${i}`))),
           toolDraft("c1", command("count rows")),
-          agentDraft("progress", "Checking the total"),
-          userDraft("correction", "Skip the header", 0),
+          agentDraft("progress", "Checking the total."),
+          continuation("correction", "Skip the header", 0),
           toolDraft("c2", command("count data")),
           agentDraft("a1", "Twelve rows"),
         ];
@@ -3175,7 +3177,7 @@ describe("the timeline in the app", () => {
         fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
         expect(chat.queryByText(text)).toBeNull();
         expect(chat.getByText("Skip the header")).toBeTruthy();
-        expect(chat.queryByText("Checking the total")).toBeNull();
+        expect(chat.queryByText("Checking the total.")).toBeNull();
         expect(chat.getByText("Twelve rows")).toBeTruthy();
         expect(chat.queryByText("Three") !== null).toBe(unmarkedNext);
         expect(chat.queryByText("Three columns") !== null).toBe(later);
@@ -3189,7 +3191,7 @@ describe("the timeline in the app", () => {
         fireEvent.scroll(region);
         await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
         expect(chat.getByText(text)).toBeTruthy();
-        expect(chat.queryByText("Checking the total")).toBeNull();
+        expect(chat.queryByText("Checking the total.")).toBeNull();
         expect(chat.getByText("Twelve rows")).toBeTruthy();
         expect(chat.queryByText("Three") !== null).toBe(unmarkedNext);
         expect(chat.getByText("Ran 52 commands")).toBeTruthy();
@@ -3209,7 +3211,7 @@ describe("the timeline in the app", () => {
           toolDraft("c2", command("count columns", "3")),
           toolDraft("c3", command("compare", "Totals differ", 2)),
           agentDraft("a2", "Trying again"),
-          userDraft("steer", "Include the last column"),
+          continuation("steer", "Include the last column"),
           toolDraft("c4", command("compare", "Equal")),
           toolDraft("c5", command("report", "Ready")),
           agentDraft("a3", "The totals match now"),
@@ -3343,7 +3345,7 @@ describe("the timeline in the app", () => {
       act(() => {
         source.write("a", toolDraft("c1", command("collect", "Collected")));
         source.write("a", agentDraft("a1", "Preparing the report"));
-        source.write("a", userDraft("steer", "Include all the rows"));
+        source.write("a", continuation("steer", "Include all the rows"));
       });
       await nextFrame();
       expect(chat.getByText("Include all the rows")).toBeTruthy();
@@ -3370,7 +3372,7 @@ describe("the timeline in the app", () => {
           firstQuestion("Read the report"),
           ...Array.from({ length: 55 }, (_, i) => toolDraft(`c${i}`, command(`count ${i}`))),
           agentDraft("progress", "Reading the report"),
-          userDraft("steer", "Include the summary"),
+          continuation("steer", "Include the summary"),
           toolDraft("missing", read, "failed"),
           toolDraft("found", read),
           agentDraft("a1", "Report ready"),

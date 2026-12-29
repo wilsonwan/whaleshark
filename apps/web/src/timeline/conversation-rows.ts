@@ -8,7 +8,6 @@ import { type OpenedPullsRow, withPulls } from "./opened-pulls";
 import { withoutSteps } from "./project-steps";
 import {
   type FileCall,
-  importedQuestions,
   type Mode,
   opensMinimalTurn,
   type ReaderRow,
@@ -27,8 +26,6 @@ export interface ConversationParts {
   active: boolean;
   /** The `seq` up to which the turns have ended, also while the agent works again. */
   rested?: number;
-  /** Imported questions, including the folded part of history. */
-  questions?: ReadonlySet<number> | undefined;
   /** Whether the steps of the agent are among the rows, which they are unless it says no. */
   steps?: boolean;
   names?: TurnNames | undefined;
@@ -66,7 +63,6 @@ export function conversationRows({
   mode,
   active,
   rested = -1,
-  questions,
   steps = true,
   names,
   requestSeq,
@@ -77,7 +73,7 @@ export function conversationRows({
 }: ConversationParts): readonly TimelineRow[] {
   const isJoined = mode === "Balanced";
   const read = (given: readonly TimelineItem[]) => {
-    const rows = readerRows(joinRequests(given), mode, active, names, revealed, rested, questions);
+    const rows = readerRows(joinRequests(given), mode, active, names, revealed, rested);
     return withRequest(mode === "Minimal" ? rows.filter(hasMinimalContent) : rows, requestSeq);
   };
   const first = read(items);
@@ -100,7 +96,6 @@ export function withTurnWork(
   rows: readonly TimelineRow[],
   items: readonly TimelineItem[],
   from = 0,
-  questions = importedQuestions(items),
 ) {
   const result: TimelineRow[] = [];
   let next = 0;
@@ -116,11 +111,10 @@ export function withTurnWork(
     answer = undefined;
   }
   let start = from;
-  while (start > 0 && !opensMinimalTurn(items[start], questions) && !endsTurn(items[start - 1]))
-    start--;
+  while (start > 0 && !opensMinimalTurn(items[start]) && !endsTurn(items[start - 1])) start--;
   for (let index = start; index < items.length; index++) {
     const item = items[index]!;
-    if (opensMinimalTurn(item, questions) || endsTurn(item)) finish(item.seq);
+    if (opensMinimalTurn(item) || endsTurn(item)) finish(item.seq);
     if (item.kind === "agent") answer = item.seq;
     if (item.kind === "user") answer = undefined;
     if (item.kind !== "thinking" && item.kind !== "tool") continue;
