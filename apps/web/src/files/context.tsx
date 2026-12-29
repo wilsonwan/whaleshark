@@ -22,6 +22,7 @@ function storesFor(source: FilesSource) {
 }
 type Stores = ReturnType<typeof storesFor>;
 const FilesContext = createContext<Stores | null>(null);
+export const SessionFolder = createContext<string | null>(null);
 let current: Stores | null = null;
 
 export function FilesProvider({ source, children }: { source?: FilesSource; children: ReactNode }) {
@@ -92,4 +93,14 @@ export function openFile(path: string, line?: number) {
   store.reveal(path);
   store.open(path, line);
   show(viewerTarget);
+}
+
+export const currentFiles = (store: FilesStore) => opened() === store;
+
+export function openFolder(path: string) {
+  const store = opened();
+  if (!store) return;
+  store.edit("");
+  store.reveal(path, true);
+  show(treeTarget);
 }

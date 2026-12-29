@@ -62,6 +62,7 @@ export interface PictureProps {
 /** Words that name a file. Whether it exists is for the component to find out. */
 export interface FileLinkProps {
   file: FileName;
+  label?: string;
   preview?: boolean;
   children: ReactNode;
 }
@@ -195,7 +196,7 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
         if (mediaTypeFor(node.file.name)) options.previews?.set(node.file.name, node.file);
         const children = inlines(node.children, options, true);
         return FileLink ? (
-          <FileLink key={index} file={node.file}>
+          <FileLink key={index} file={node.file} label={plain(node.children)}>
             {children}
           </FileLink>
         ) : (

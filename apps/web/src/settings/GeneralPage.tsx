@@ -111,6 +111,7 @@ export function GeneralPage() {
 function ConversationSettings() {
   const [mode, setMode] = useSavedSetting("reader.mode");
   const [expand, setExpand] = useSavedSetting("reader.expandReasoning");
+  const [fileLinks, setFileLinks] = useSavedSetting("reader.fileLinks");
   return (
     <SettingsGroup title="Conversations" caption="Only in this app">
       <SettingsRow
@@ -138,6 +139,21 @@ function ConversationSettings() {
             disabled={mode === "Minimal"}
             checked={expand}
             onCheckedChange={setExpand}
+          />
+        )}
+      />
+      <SettingsRow
+        name="Open file links in"
+        description="Choose where to read files named in answers"
+        control={(id) => (
+          <SegmentedControl
+            aria-labelledby={id}
+            options={[
+              { label: "Dialog", value: "dialog" },
+              { label: "Side pane", value: "pane" },
+            ]}
+            value={fileLinks}
+            onValueChange={setFileLinks}
           />
         )}
       />

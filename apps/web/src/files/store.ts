@@ -63,7 +63,10 @@ export class FilesStore {
   readonly source: FilesSource;
   readonly session: string;
   readonly #transfers: Transfers;
-  readonly #names = new WeakMap<object, NamedFiles>();
+  readonly #names = new WeakMap<
+    object,
+    { connection: number | null; folder: string | null; files: NamedFiles }
+  >();
   readonly #locator: LocatorState = { connection: null };
   readonly folders = new Map<string, Folder>();
   readonly expanded = new Set<string>();
@@ -97,12 +100,14 @@ export class FilesStore {
     this.session = session;
     this.#transfers = transfers;
   }
-  namedFiles(reply: object) {
-    let files = this.#names.get(reply);
-    if (!files) {
-      files = new NamedFiles((names) => this.source.locate(this.session, names), this.#locator);
-      this.#names.set(reply, files);
+  namedFiles(reply: object, connection: number | null, folder: string | null) {
+    const saved = this.#names.get(reply);
+    if (saved?.connection === connection) {
+      saved.folder ??= folder;
+      if (saved.folder === folder) return saved.files;
     }
+    const files = new NamedFiles((names) => this.source.locate(this.session, names), this.#locator);
+    this.#names.set(reply, { connection, folder, files });
     return files;
   }
   subscribe = (listener: () => void) => {
@@ -116,12 +121,15 @@ export class FilesStore {
     this.#revision++;
     for (const listener of this.#listeners) listener();
   }
-  attach() {
+  attach(view: "pane" | "file" = "pane") {
     this.#attached = true;
-    this.#refreshFiles();
-    if (this.#refreshPending) this.#resumeSearch();
-    else if (!this.results || this.#findPending) this.#scheduleSearch();
-    window.addEventListener("focus", this.refresh);
+    if (view === "file") this.more();
+    else {
+      this.#refreshFiles();
+      if (this.#refreshPending) this.#resumeSearch();
+      else if (!this.results || this.#findPending) this.#scheduleSearch();
+      window.addEventListener("focus", this.refresh);
+    }
     return () => {
       window.removeEventListener("focus", this.refresh);
       this.#attached = false;

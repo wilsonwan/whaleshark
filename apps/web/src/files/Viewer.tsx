@@ -17,6 +17,7 @@ import { plainText } from "../git/paths";
 import { PathText } from "../git/PathText";
 import { highlight, highlightedNow } from "../markdown";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
 import { fileSize, lineHeight, type OpenFile } from "./document";
 import { failureText } from "./failure";
@@ -198,15 +199,17 @@ export function Viewer({
   store,
   session,
   Picture,
+  inDialog = false,
 }: {
   file: OpenFile;
   store: FilesStore;
   session: string;
   Picture: ComponentType<FilePictureProps>;
+  inDialog?: boolean;
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
   const [isEndInSight, setEndInSight] = useState(false);
-  const { control, shown } = useFileView(file, store);
+  const { control, shown } = useFileView(file, store, !inDialog);
   const contents = useCopyContents(file, store);
   const isLines = file.kind === "text" && file.version !== undefined && !shown;
   const hasBar = isLines && !file.fitsInMemory;
@@ -214,7 +217,14 @@ export function Viewer({
   useLayoutEffect(() => {
     if (isOldPage) store.reload();
   }, [isOldPage, store]);
-  const hidden = file.kind === "text" ? null : <p className="px-2">{hiddenDiffText[file.kind]}</p>;
+  const hidden =
+    file.kind === "text" ? null : (
+      <p className="px-2">
+        {inDialog && file.kind === "binary"
+          ? "This binary file has no preview."
+          : hiddenDiffText[file.kind]}
+      </p>
+    );
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(file.path);
@@ -256,7 +266,7 @@ export function Viewer({
   return (
     <section
       aria-label={plainText(file.path)}
-      data-file-viewer=""
+      data-file-viewer={inDialog ? undefined : ""}
       tabIndex={0}
       onKeyDown={(event) => {
         const to = isLines && !event.defaultPrevented && endKey(event);
@@ -265,10 +275,26 @@ export function Viewer({
         if (to === "last") store.toEnd();
         else store.toStart();
       }}
-      className="@container flex min-h-0 flex-[2] flex-col text-small"
+      className={cx(
+        "@container flex flex-[2] flex-col text-small",
+        inDialog ? "min-h-48" : "min-h-0",
+      )}
     >
-      <div className="action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1">
-        <strong title={plainText(file.path)} className="min-w-0 flex-1 truncate">
+      <div
+        className={cx(
+          "action-row flex items-center gap-2 rounded-card bg-fill px-2 py-1",
+          inDialog && "flex-wrap",
+        )}
+      >
+        <strong
+          title={plainText(file.path)}
+          className={cx(
+            "min-w-0 flex-1",
+            inDialog
+              ? "max-h-24 overflow-auto select-text wrap-anywhere @max-[28rem]:basis-full"
+              : "truncate",
+          )}
+        >
           <PathText text={file.path} />
         </strong>
         {control}

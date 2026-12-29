@@ -22,7 +22,7 @@ function formatOf(file: OpenFile) {
   if (extension === "csv" || extension === "tsv") return extension;
 }
 
-export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">) {
+export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">, remember = true) {
   const format = hasFeature(useConnection(), fileViewsFeature) ? formatOf(file) : undefined;
   const [saved, save] = useSavedSetting(`files.${format ?? "markdown"}`);
   const raw = file.raw ?? saved;
@@ -36,7 +36,7 @@ export function useFileView(file: OpenFile, store: Pick<FilesStore, "showRaw">) 
       value={raw ? "Raw" : "Shown"}
       onValueChange={(choice) => {
         store.showRaw(choice === "Raw");
-        save(choice === "Raw");
+        if (remember) save(choice === "Raw");
       }}
     />
   ) : null;

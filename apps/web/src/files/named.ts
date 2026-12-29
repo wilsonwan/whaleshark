@@ -1,3 +1,4 @@
+import { splitPath } from "../git";
 import type { Outcome } from "../sessions";
 
 const askAgainAfterMs = 10_000;
@@ -16,9 +17,12 @@ export interface LocatorState {
 export class NamedFiles {
   readonly #locate: (names: string[]) => Promise<Outcome<readonly (string | null)[]>>;
   readonly #found = new Map<string, { path: string | null; at: number }>();
+  readonly #uniqueByName = new Map<string, string | null>();
+  readonly #folders = new Map<string, boolean>();
   readonly #asking = new Set<string>();
   #waiting = new Set<string>();
   #listeners = new Set<() => void>();
+  #revision = 0;
   readonly #server: LocatorState;
 
   constructor(
@@ -36,8 +40,39 @@ export class NamedFiles {
     };
   };
 
+  snapshot = () => this.#revision;
+
+  #publish() {
+    this.#revision++;
+    for (const listener of this.#listeners) listener();
+  }
+
+  missing(name: string) {
+    return this.#found.get(name)?.path === null;
+  }
+
   pathOf(name: string): string | null {
     return this.#found.get(name)?.path ?? null;
+  }
+
+  parentOf(path: string) {
+    const { name, folder } = splitPath(path);
+    if (this.#uniqueByName.get(name) === null) return folder || ".";
+  }
+
+  isFolder(path: string) {
+    return this.#folders.get(path) === true;
+  }
+
+  async wantFolder(path: string, list: () => Promise<Outcome<unknown>>) {
+    if (this.#folders.has(path)) return;
+    this.#folders.set(path, false);
+    if (!(await list()).ok) {
+      this.#folders.delete(path);
+      return;
+    }
+    this.#folders.set(path, true);
+    this.#publish();
   }
 
   want(name: string, connection: number) {
@@ -66,8 +101,18 @@ export class NamedFiles {
       const reply = await pending;
       if (reply.ok) {
         const at = Date.now();
-        some.forEach((name, i) => this.#found.set(name, { path: reply.value[i] ?? null, at }));
-        for (const listener of this.#listeners) listener();
+        some.forEach((name, i) => {
+          const path = reply.value[i] ?? null;
+          this.#found.set(name, { path, at });
+          if (!path) return;
+          const basename = splitPath(path).name;
+          const previous = this.#uniqueByName.get(basename);
+          this.#uniqueByName.set(
+            basename,
+            previous === undefined || previous === path ? path : null,
+          );
+        });
+        this.#publish();
       }
     }
     for (const name of names) this.#asking.delete(name);

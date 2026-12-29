@@ -57,6 +57,11 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Expand reasoning", terms: "conversations session thinking summaries" },
   {
     page: "general",
+    name: "Open file links in",
+    terms: "conversations answers files dialog side pane viewer",
+  },
+  {
+    page: "general",
     name: "At the top",
     terms: "sidebar entries at the top order hide forge bots automations",
   },

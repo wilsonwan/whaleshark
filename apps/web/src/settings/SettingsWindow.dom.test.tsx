@@ -1,5 +1,10 @@
 import { failed, ready } from "../sessions";
-import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import {
+  readSavedSetting,
+  resetSavedSettings,
+  storedSetting,
+  writeSavedSetting,
+} from "../saved-settings";
 import {
   archiveAfterMergeFeature,
   savedSettingsFeature,
@@ -15,6 +20,9 @@ import { createWorkspace } from "../machines/workspace";
 import { createMockSource, sampleSettings } from "../sessions/mock";
 import { openSettings, type SettingsPage } from "../shell/overlays";
 import { renderApp } from "../test/app";
+import { setup as withFiles } from "../test/files";
+import { openSession } from "../test/git";
+import { agentItem } from "../test/timeline";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { connectedState, fakeServer, onLocal, result } from "../test/server";
 import { asksFirst } from "./confirmations";
@@ -425,6 +433,47 @@ describe("a window too narrow for the list beside the page", () => {
 });
 
 describe("General page", () => {
+  test("file links follow the device's destination on the next click and after reopening", async () => {
+    const { source, user, unmount } = withFiles({ "notes.txt": { text: "Notes" } });
+    await openSession("s1");
+    await act(async () => source.write("s1", agentItem(1, "See notes.txt.")));
+    const link = async () => {
+      const conversation = await screen.findByRole("region", { name: "Conversation" });
+      return within(conversation).findByRole("button", { name: "notes.txt" });
+    };
+    expect(findSettings("file links", undefined)).toContainEqual(
+      expect.objectContaining({ page: "general", name: "Open file links in" }),
+    );
+    const options = async () => {
+      act(() => openSettings("general"));
+      const conversations = await screen.findByRole("region", { name: "Conversations" });
+      return within(within(conversations).getByRole("group", { name: "Open file links in" }));
+    };
+    const choose = async (before: string, after: string) => {
+      const group = await options();
+      expect(group.getByRole("button", { name: before }).getAttribute("aria-pressed")).toBe("true");
+      await user.click(group.getByRole("button", { name: after }));
+      await user.keyboard("{Escape}");
+    };
+    await choose("Dialog", "Side pane");
+    await user.click(await link());
+    expect(await screen.findByRole("region", { name: "notes.txt" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(storedSetting("reader.fileLinks")).toBe("pane");
+    await choose("Side pane", "Dialog");
+    await user.click(await link());
+    expect(await screen.findByRole("dialog", { name: /notes\.txt/ })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await choose("Dialog", "Side pane");
+    unmount();
+    resetSavedSettings();
+    renderApp();
+    const group = await options();
+    expect(group.getByRole("button", { name: "Side pane" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
   test("in the desktop app, how Ctrl+Q quits is the last row of Ask first and says what it does", async () => {
     const quitKey = { set: vi.fn(), onHint: () => () => {} };
     const { user } = renderApp({ desktop: { platform: "linux", quitKey } });

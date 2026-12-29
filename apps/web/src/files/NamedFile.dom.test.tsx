@@ -1,9 +1,11 @@
-import { act, screen, within } from "@testing-library/react";
-import { expect, test } from "vite-plus/test";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, test, vi } from "vite-plus/test";
+import { readSavedSetting } from "../saved-settings";
 import { failed, ok } from "../sessions";
 import { createMockSource, renderApp } from "../test/app";
-import { click, setup, viewer } from "../test/files";
-import { openSession } from "../test/git";
+import { click, enter, field, item, page, setup, start, type, viewer } from "../test/files";
+import { openSession, showTool } from "../test/git";
+import { connectedState } from "../test/server";
 import { project, session } from "../test/sessions";
 import { agentItem, userItem } from "../test/timeline";
 import { createMockFilesSource } from "./mock-source";
@@ -50,6 +52,7 @@ test("the files that an answer names open at their line, and other names stay wo
   await click(within(body).getByRole("button", { name: "src/pay/retry.ts:3" }));
   const marked = () => viewer("src/pay/retry.ts").querySelector('[aria-current="location"]');
   expect(marked()?.textContent).toContain("three");
+  await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
   await click(within(body).getByRole("button", { name: "retry.ts:2" }));
   expect(marked()?.textContent).toContain("two");
 });
@@ -61,7 +64,9 @@ test("an answer that is still written has no such links", async () => {
 });
 
 test("a server that cannot find files leaves plain words", async () => {
-  const body = await read(answer, { locate: async () => failed("Too old", "unknown_method") });
+  const body = await read(answer + " See [payments](src/pay/).", {
+    locate: async () => failed("Too old", "unknown_method"),
+  });
   expect(links(body)).toEqual([]);
   expect(body.textContent).toContain("I changed src/pay/retry.ts:3 and retry.ts:2, not");
 });
@@ -95,6 +100,250 @@ test("a short name opens the file named in its own answer", async () => {
   expect(short().map((link) => link.title)).toEqual([`Open ${pay}`, `Open ${orders}`]);
   await click(short()[1]!);
   expect(viewer(orders)).toBeTruthy();
+  await click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
   await click(short()[0]!);
   expect(viewer(pay)).toBeTruthy();
+});
+
+const linkTo = (name: string | RegExp) =>
+  within(screen.getByRole("region", { name: "Conversation" })).findByRole("button", { name });
+
+test("a new connection without lookup support cannot reuse earlier file or folder links", async () => {
+  const { source, files } = setup(folder);
+  const connection = vi.spyOn(source, "getConnection");
+  source.subscribeConnection = source.subscribe;
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See retry.ts and [payments](src/pay/).")));
+  await linkTo("retry.ts");
+  await linkTo("payments");
+  files.locate.mockResolvedValue(failed("Too old", "unknown_method"));
+  connection.mockReturnValue({
+    source: "server",
+    state: connectedState(1),
+    machine: "local",
+    live: true,
+    tooOld: false,
+  });
+  await act(async () => source.put({ sessions: [session("s1")] }));
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  expect(conversation.textContent).toContain("See retry.ts and payments.");
+  expect(within(conversation).queryByRole("button", { name: /^(retry\.ts|payments)$/ })).toBeNull();
+  expect(files.list).toHaveBeenCalledTimes(1);
+});
+
+test("Enter opens a file over Changes, keeps focus inside and Escape returns to the link", async () => {
+  const { source, files, user } = setup(folder);
+  await openSession("s1");
+  await showTool("changes");
+  await act(async () => source.write("s1", agentItem(1, "Read retry.ts:2.")));
+  const link = await linkTo("retry.ts:2");
+  const panel = screen.getByRole("tabpanel");
+  const conversation = screen.getByRole("region", { name: "Conversation" });
+  link.focus();
+  await user.keyboard("{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: /retry\.ts/ });
+  expect(dialog.textContent).toContain("/code/p1");
+  expect(dialog.textContent).toContain("src/pay/retry.ts");
+  expect(within(dialog).queryByRole("tree")).toBeNull();
+  expect(files.list).not.toHaveBeenCalled();
+  expect(panel.isConnected).toBe(true);
+  expect(conversation.isConnected).toBe(true);
+  await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+  for (const shift of [true, false]) {
+    for (let i = 0; i < 6; i++) {
+      await user.tab({ shift });
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+  }
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("tabpanel")).toBe(panel);
+  expect(screen.getByRole("region", { name: "Conversation" })).toBe(conversation);
+});
+
+test("Space and Close leave the Files search, reading position and selection alone", async () => {
+  const { source, user, files } = await start({
+    ...folder,
+    "other.txt": { text: "hello\n".repeat(200) },
+  });
+  await click(item(/^other\.txt/));
+  type("hello");
+  await enter();
+  const results = await screen.findByRole("list", { name: "Search results" });
+  const open = viewer("other.txt");
+  const lines = open.querySelector<HTMLElement>("[data-file-lines]")!;
+  fireEvent.scroll(lines, { target: { scrollTop: 600, scrollLeft: 8 } });
+  await act(async () => source.write("s1", agentItem(1, "Read retry.ts:3.")));
+  const link = await linkTo("retry.ts:3");
+  link.focus();
+  await user.keyboard(" ");
+  const dialog = await screen.findByRole("dialog", { name: /retry\.ts/ });
+  expect(open.isConnected).toBe(true);
+  expect(dialog.querySelector('[aria-current="location"]')?.textContent).toContain("three");
+  await user.click(within(dialog).getByRole("button", { name: "Copy contents" }));
+  expect(await navigator.clipboard.readText()).toBe("one\ntwo\nthree\n");
+  await user.click(within(dialog).getByRole("button", { name: "Copy path" }));
+  expect(await navigator.clipboard.readText()).toBe("src/pay/retry.ts");
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(link));
+  expect(field().value).toBe("hello");
+  expect(screen.getByRole("list", { name: "Search results" })).toBe(results);
+  expect(viewer("other.txt")).toBe(open);
+  expect([lines.scrollTop, lines.scrollLeft]).toEqual([600, 8]);
+  expect(files.read.mock.calls.map(([, path]) => path)).toEqual(["other.txt", "src/pay/retry.ts"]);
+});
+
+test("Open in Files reveals the file at the linked line and keeps the next link in a dialog", async () => {
+  const { source, user } = setup(folder);
+  await openSession("s1");
+  await showTool("changes");
+  await act(async () => source.write("s1", agentItem(1, "See retry.ts:2 and guide.md.")));
+  const link = await linkTo("retry.ts:2");
+  fireEvent.click(link, { ctrlKey: true, metaKey: true });
+  const dialog = await screen.findByRole("dialog", { name: /retry\.ts/ });
+  await user.click(within(dialog).getByRole("button", { name: "Open in Files" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(item(/^retry\.ts/).getAttribute("aria-selected")).toBe("true");
+  const destination = viewer("src/pay/retry.ts");
+  await waitFor(() => expect(document.activeElement).toBe(destination));
+  expect(destination.querySelector('[aria-current="location"]')?.textContent).toContain("two");
+  expect(readSavedSetting("reader.fileLinks")).toBe("dialog");
+  await user.click(await linkTo("guide.md"));
+  expect(await screen.findByRole("dialog", { name: /guide\.md/ })).toBeTruthy();
+});
+
+test("two links named alike show distinct parents and an ambiguous name stays plain", async () => {
+  const { source, user } = setup({
+    "src/pay/lib/index.ts": { text: "pay" },
+    "src/orders/lib/index.ts": { text: "first\norders" },
+  });
+  await openSession("s1");
+  await act(async () =>
+    source.write(
+      "s1",
+      agentItem(
+        1,
+        "[index.ts](src/pay/lib/index.ts) and [index.ts](src/orders/lib/index.ts#L2), or index.ts.",
+      ),
+    ),
+  );
+  const pay = await linkTo(/index\.ts.*pay\/lib/);
+  const orders = await linkTo(/index\.ts:2.*orders\/lib/);
+  expect(pay.title).toBe("Open src/pay/lib/index.ts");
+  expect(orders.title).toBe("Open src/orders/lib/index.ts:2");
+  expect(screen.queryByRole("button", { name: "index.ts" })).toBeNull();
+  await user.click(orders);
+  expect(
+    viewer("src/orders/lib/index.ts").querySelector('[aria-current="location"]')?.textContent,
+  ).toBe("orders");
+});
+
+test("a missing file keeps its folder and path, and retry reads it again", async () => {
+  const { source, files, user } = setup(folder);
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "Read retry.ts:2.")));
+  const link = await linkTo("retry.ts:2");
+  files.read.mockResolvedValueOnce(failed("Gone", "not_found"));
+  await user.click(link);
+  const dialog = await screen.findByRole("dialog", { name: /retry\.ts/ });
+  expect(dialog.textContent).toContain("/code/p1");
+  expect(dialog.textContent).toContain("src/pay/retry.ts");
+  expect(dialog.textContent).toContain("This file no longer exists");
+  expect(within(dialog).getByRole("button", { name: "Close" })).toBeTruthy();
+  files.read.mockResolvedValueOnce(ok(page("one\nback")));
+  await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+  expect(dialog.querySelector('[aria-current="location"]')?.textContent).toBe("back");
+});
+
+test("a binary without a preview still has its name, path and a way back", async () => {
+  const { source, user } = setup({ "bin/data.dat": { hidden: "binary", size: 21 } });
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See data.dat.")));
+  await user.click(await linkTo("data.dat"));
+  const dialog = await screen.findByRole("dialog", { name: /data\.dat/ });
+  expect(dialog.textContent).toMatch(/binary.*preview/i);
+  expect(dialog.textContent).toContain("bin/data.dat");
+  expect(within(dialog).getByRole("button", { name: "Copy path" })).toBeTruthy();
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a link to a folder goes straight to its tree without a file read", async () => {
+  const { source, user, files } = setup(folder);
+  await openSession("s1");
+  await act(async () =>
+    source.write("s1", agentItem(1, "See [payments](src/pay/) and [missing](absent/).")),
+  );
+  await user.click(await linkTo("payments"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(item("pay, folder").getAttribute("aria-expanded")).toBe("true");
+  expect(item(/^retry\.ts/)).toBeTruthy();
+  expect(files.read).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: "missing" })).toBeNull();
+});
+
+test("an exact folder path works inside the session and never probes outside it", async () => {
+  const { source, user, files } = setup(folder);
+  await openSession("s1");
+  await act(async () =>
+    source.write(
+      "s1",
+      agentItem(
+        1,
+        "See src/pay, [payments](src/pay/) and [docs](/code/p1/docs/), [outside](/elsewhere/docs/), [parent](../docs/) or [metadata](.git/).",
+      ),
+    ),
+  );
+  await linkTo("docs");
+  await linkTo("payments");
+  const pay = await linkTo("src/pay");
+  expect(files.list).toHaveBeenCalledTimes(2);
+  expect(new Set(files.list.mock.calls.map(([, path]) => path))).toEqual(
+    new Set(["docs", "src/pay"]),
+  );
+  await user.click(pay);
+  expect(item("pay, folder").getAttribute("aria-expanded")).toBe("true");
+  expect(files.read).not.toHaveBeenCalled();
+});
+
+test("the same session on a different worktree shows its new folder", async () => {
+  const { source, user } = setup(folder);
+  const details = source.worktreeDetails;
+  source.worktreeDetails = async (id) => {
+    const result = await details(id);
+    return result.ok
+      ? ok({ ...result.value, sessionFolder: "/work/" + result.value.branch })
+      : result;
+  };
+  const changeBranch = (branch: string) =>
+    act(async () =>
+      source.put({
+        sessions: [session("s1", { worktree: { branch, state: "ready" } })],
+      }),
+    );
+  await changeBranch("blue");
+  await openSession("s1");
+  await act(async () => source.write("s1", agentItem(1, "See retry.ts.")));
+  await user.click(await linkTo("retry.ts"));
+  expect(screen.getByRole("dialog").textContent).toContain("/work/blue");
+  await changeBranch("green");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(await linkTo("retry.ts"));
+  expect(screen.getByRole("dialog").textContent).toContain("/work/green");
+});
+
+test("the dialog's Raw choice does not change a Markdown preview in Files", async () => {
+  const { source, user } = await start({ ...folder, "open.md": { text: "# Open" } });
+  await click(item(/^open\.md/));
+  const heading = within(viewer("open.md")).getByRole("heading");
+  await act(async () => source.write("s1", agentItem(1, "Read guide.md.")));
+  await user.click(await linkTo("guide.md"));
+  const dialog = await screen.findByRole("dialog", { name: /guide\.md/ });
+  await user.click(within(dialog).getByRole("button", { name: "Raw" }));
+  expect(dialog.querySelector("[data-file-lines]")).toBeTruthy();
+  expect(heading.isConnected).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(within(viewer("open.md")).getByRole("heading")).toBe(heading);
+  expect(readSavedSetting("files.markdown")).toBe(false);
 });
