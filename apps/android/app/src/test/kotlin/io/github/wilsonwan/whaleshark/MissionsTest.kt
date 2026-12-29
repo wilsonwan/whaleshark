@@ -160,9 +160,7 @@ class MissionsTest : ShellFixture() {
         tag("place-MISSIONS").assertContentDescriptionEquals("Projects, 2 for you")
         go("place-MISSIONS")
         tag("project-${id("shop")}")
-            .assert(hasText("New shop"))
-            .assert(hasText("1 of 3 parts done"))
-            .assert(hasText("2 for you"))
+            .assertContentDescriptionContains("New shop, 2 for you, 1 working", substring = true)
         go("project-${id("shop")}")
         compose.onNodeWithText("Message the coordinator").assertExists()
         tag("project-overview").assertContentDescriptionEquals("Overview, 2 for you")
@@ -1031,7 +1029,7 @@ class MissionsTest : ShellFixture() {
         compose
             .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("overview")))
             .performClick()
-        go("project-archive")
+        go("project-archive", "confirm")
         assertEquals(JsonPrimitive(true), fake.params("missions.archive").single()["archived"])
         go("project-bring-back")
         assertEquals(JsonPrimitive(false), fake.params("missions.archive").last()["archived"])
@@ -1067,7 +1065,8 @@ class MissionsTest : ShellFixture() {
         compose.onNodeWithText("Give away a stream of work").assertIsDisplayed()
         tag("project-new").assertIsDisplayed().assertIsEnabled()
         go("projects-archived")
-        tag("project-${id("shop")}").assert(hasText("Archived"))
+        tag("project-${id("shop")}")
+            .assertContentDescriptionContains("New shop, archived", substring = true)
     }
 
     @Test
@@ -1387,7 +1386,9 @@ class MissionsTest : ShellFixture() {
     @Config(qualifiers = "w320dp-h480dp-mdpi", fontScale = 2f)
     fun theLevelsCanBeReadWithLargeText() = runTest {
         open()
-        overview()
+        go("place-MISSIONS")
+        tag("projects").performTouchInput { swipeUp() }
+        go("project-${id("shop")}", "project-overview")
         projectMenu()
         go("project-notices")
         for (level in allNotices) {

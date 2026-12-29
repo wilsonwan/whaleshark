@@ -92,10 +92,65 @@ projects apart.
 
 A computer with an older version of the server offers no colours.
 
-### On your phone
+## The list on your phone
 
-The list on the phone has no search, sorting, pins, colours or order of your own yet. There, a
-project is renamed in **Change the project**, and archiving does not ask first.
+**Projects** at the bottom shows all of them, with the last active one first. The projects that you
+pinned stand above the others.
+
+A row has the icon and the name. At its right end is a blue dot when the coordinator wrote something
+that you have not read, or else how long ago something last happened. Below the name stands only
+what there is to say:
+
+- **2 for you**: so many things wait for you. It stays until you answer them.
+- **3 working**: so many threads work or wait for room to start. **working** alone means that only
+  the coordinator does.
+- **Goal reached**, and the name of the computer when you have several.
+
+**New project** is the button at the lower right.
+
+### Search and filter
+
+Press the magnifying glass and type a part of the name. Capital letters and accents make no
+difference. When archived projects match too, the last line says how many. Press it to see them.
+
+The button beside the magnifying glass chooses what the list shows: **All projects**, **Pinned** or
+**Archived**. It is coloured while you do not see all of them.
+
+### Pin, mark and select
+
+Hold a row to select it, and press others to add them. **Archive** and a menu with the rest stand at
+the top: **Pin**, **Mark as unread**, and for one project also **Rename**, **Icon and colour** and
+**Notifications**. The cross ends it. While rows are selected, no row moves.
+
+For one project you can also swipe. To the right pins it or takes the pin away. To the left opens
+**Rename** and **Archive**. An archived project has only **Bring back**.
+
+A pin and the blue dot belong to the chat with the coordinator, so they are the same on all your
+devices. If something does not work, a line above the list names the project and says why.
+
+### Rename a project
+
+Choose **Rename**, type the new name and press **Save**. If somebody changed the name at the same
+time, you see that name, and your text stays until you save it or cancel. The menu of the
+**Overview** has it too, together with **Pin**.
+
+### Archive a project
+
+The phone always asks before it archives a project, because its sessions stop. To get the project
+back, choose the filter **Archived** and then **Bring back**, which does not ask. It is pinned again
+only if it was pinned before.
+
+### Choose an icon and a colour
+
+**Icon and colour** takes an emoji and one of the nine colours. A colour is saved as soon as you
+press it, and the emoji when you leave its field. **Reset** takes away both. If something cannot be
+saved, the sheet says why and shows what the project had. The menu of the **Overview** has this
+entry too.
+
+The colour stands behind the emoji in the list, or on the usual picture when there is no emoji. Your
+own messages in the chat with the coordinator and in the sessions of its threads have it too.
+
+If the server on the computer is older, the entry is called **Icon** and offers no colours.
 
 ## Follow it
 
@@ -335,7 +390,8 @@ than you allowed.
 ### Choose how much it notifies
 
 Open the menu of the project and choose **Notifications**. On your phone the menu is in the
-**Overview**. The choice is saved at once and counts on all your devices.
+**Overview**, or in the list once you select the project. The choice is saved at once and counts on
+all your devices.
 
 - **Everything**: also each time a thread ends a turn.
 - **Coordinator and what needs you**: the messages of the coordinator, and whatever waits for you.
@@ -354,9 +410,10 @@ When the goal is reached, the coordinator says how it checked that, and may sugg
 next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
 goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
-To put a project away, choose **Archive the project** in its menu. On a computer the app asks first.
-Its sessions stop and go with it, an answer in progress is cut off, and the automations that they made
-stop. Nothing is deleted. Under **Projects**, open the archived project to read everything in it, such
-as its rules and memory under **Rules**. On a computer, a bar stands in the place of the message box.
-Press **Bring back** to write, change the rules or answer questions again. That also turns on the
-automations that were on before. Times that passed in the meantime are not made up for.
+To put a project away, choose **Archive the project** in its menu, or **Archive** on your phone. The
+app asks first. Its sessions stop and go with it, an answer in progress is cut off, and the
+automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project
+to read everything in it, such as its rules and memory under **Rules**. On a computer, a bar stands
+in the place of the message box. Press **Bring back** to write, change the rules or answer questions
+again. That also turns on the automations that were on before. Times that passed in the meantime are
+not made up for.

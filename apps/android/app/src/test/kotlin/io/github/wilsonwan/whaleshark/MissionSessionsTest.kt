@@ -64,6 +64,21 @@ class MissionSessionsTest {
     }
 
     @Test
+    fun theChatOfAProjectIsPinnedAsTheProject() {
+        val directory = snapshot(project, *sessions)
+        val chat = directory.sessionRow(checkNotNull(directory.session("chat")))!!
+        assertEquals(listOf(RowAction.PIN, RowAction.UNREAD), chat.choices(Section.SESSIONS))
+        assertEquals(listOf(RowAction.UNREAD), chat.choices(Section.ARCHIVED))
+        val pinned = chat.copy(session = chat.session.copy(pinnedAt = 1))
+        assertEquals(listOf(RowAction.UNPIN, RowAction.UNREAD), pinned.choices(Section.SESSIONS))
+        fun words(row: SessionRow) =
+            JustDone(row, "e", RowAction.PIN, false, null, emptyList(), null).text
+        assertEquals("Project pinned", words(chat))
+        val mine = directory.sessionRow(checkNotNull(directory.session("mine")))!!
+        assertEquals("Session pinned", words(mine))
+    }
+
+    @Test
     fun aSubagentBelongsToTheProjectOfItsParent() {
         val directory = snapshot(project, *sessions)
         assertEquals(MissionOf("shop", "chat", null), directory.ownerOf("chat"))

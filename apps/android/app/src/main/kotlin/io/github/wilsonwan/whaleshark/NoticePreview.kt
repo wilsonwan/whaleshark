@@ -25,8 +25,6 @@ internal data class NoticePreview(
     val buttons: List<NoticeButton>,
 )
 
-private fun String.points() = codePointCount(0, length)
-
 private fun String.complete(limit: Int) =
     length <= limit * 2 && points() <= limit && none { it in hiddenCharacters || it.isISOControl() }
 

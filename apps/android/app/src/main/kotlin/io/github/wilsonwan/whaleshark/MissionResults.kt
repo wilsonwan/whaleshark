@@ -86,7 +86,7 @@ private fun <T> LazyListScope.group(
 private fun FoundMissionRow(found: FoundMission, list: MissionResults, open: () -> Unit) {
     val known = found.mission
     val source = list.sources.getValue(known.connection)
-    val row = MissionRow(source, known.at.mission, known.mission)
+    val row = source.missionRow(known.at.mission, known.mission, list.several)
     val archived = known.archivedAt != null
     Box(Modifier.alpha(if (row.stale) STALE_ALPHA else 1f)) {
         NavRow(
@@ -99,8 +99,8 @@ private fun FoundMissionRow(found: FoundMission, list: MissionResults, open: () 
                 )
                 .joinToString(" · ")
                 .ifEmpty { null },
-            selected = list.selected == "${source.id}/${row.mission.session}",
-            leading = { MissionIcon(row.mission.icon) },
+            selected = list.selected == "${source.id}/${known.mission.session}",
+            leading = { MissionIcon(row.icon, row.color) },
             trailing = {
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
@@ -108,13 +108,12 @@ private fun FoundMissionRow(found: FoundMission, list: MissionResults, open: () 
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    row.waits?.let {
+                    if (row.waits > 0)
                         Text(
-                            "$it for you",
+                            "${row.waits} for you",
                             color = LocalWhalesharkColors.current[ColorTokens.statusApprBadgeFg],
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                    }
                 }
             },
             quiet = archived,

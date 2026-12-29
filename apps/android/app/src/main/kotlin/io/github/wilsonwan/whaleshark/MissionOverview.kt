@@ -130,15 +130,16 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         }
     var choosing by rememberSaveable { mutableStateOf(false) }
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
+    val own = row?.let { ownChoices(source, id, it) }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
         row?.name ?: OF_PROJECT,
         doors.back,
         Modifier.testTag("overview"),
         menu =
-            if (row == null || desk == null) emptyList()
+            if (row == null || desk == null || own == null) emptyList()
             else
-                missionMenu(row, desk, source.connected != null && !desk.busy, doors) {
+                missionMenu(row, desk, source.connected != null && !desk.busy, doors, own) {
                     choosing = true
                 },
     ) {
@@ -168,6 +169,8 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             if (source.connected == null)
                 item("connection") { Box(missionSide) { ConnectionStatus(source.state) } }
             desk.problem?.let { item("problem") { Problem(it, desk::dismissProblem) } }
+            val changes = sessions.missions.changes
+            changes.failure?.let { item("failed") { Problem(it.text, changes::dismissFailure) } }
             if (row.session == null && !archived)
                 item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
             item("tabs") { Tabs(row, tab) { tab = it } }
@@ -183,69 +186,65 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         }
     }
     if (choosing && row != null && desk != null)
-        NoticesSheet(row, desk, source.connected != null && !desk.busy) { choosing = false }
+        NoticesSheet(
+            row.notify,
+            source.connected != null && !desk.busy,
+            { choosing = false },
+        ) { notices ->
+            if (notices.wire != row.notify) desk.act(Missions.notify(desk.id, notices))
+        }
 }
 
-internal fun archiveEntry(archived: Boolean, able: Boolean, act: () -> Unit) =
-    MenuEntry(
-        if (archived) "Bring back" else "Archive the project",
-        LineIcons.archive,
-        enabled = able,
-        tag = "project-archive",
-        act = act,
-    )
-
+/** Chooses how much a project notifies, which is [notify] now. */
 @Composable
-private fun NoticesSheet(
-    row: EntityData.Mission,
-    desk: MissionDesk,
+internal fun NoticesSheet(
+    notify: String?,
     able: Boolean,
     close: () -> Unit,
+    choose: (MissionNotices) -> Unit,
 ) =
     PickSheet(
         "Notifications",
         "notices",
         noticeLevels.map { it.copy(enabled = able) },
-        row.notify,
+        notify,
         close,
     ) { chosen ->
-        MissionNotices.entries
-            .find { it.wire == chosen && chosen != row.notify }
-            ?.let { desk.act(Missions.notify(desk.id, it)) }
+        MissionNotices.entries.find { it.wire == chosen }?.let(choose)
     }
+
+internal fun noticesEntry(notify: String?, able: Boolean, tag: String, act: () -> Unit) =
+    MenuEntry(
+        "Notifications",
+        LineIcons.bell,
+        enabled = able,
+        tag = tag,
+        detail = noticeLevels.find { it.id == notify }?.name,
+        act = act,
+    )
 
 private fun missionMenu(
     row: EntityData.Mission,
     desk: MissionDesk,
     able: Boolean,
     doors: MissionDoors,
+    own: OwnChoices,
     notices: () -> Unit,
 ): List<MenuEntry> {
-    val archived = row.archivedAt != null
-    val archive = archiveEntry(archived, able) { desk.act(Missions.archive(desk.id, !archived)) }
-    val level =
-        row.notify?.let {
+    val level = row.notify?.let { noticesEntry(it, able, "project-notices", notices) }
+    if (row.archivedAt != null) return listOfNotNull(level, own.archive)
+    return own.entries +
+        listOfNotNull(
             MenuEntry(
-                "Notifications",
-                LineIcons.bell,
-                enabled = able,
-                tag = "project-notices",
-                detail = noticeLevels.find { level -> level.id == it }?.name,
-                act = notices,
-            )
-        }
-    if (archived) return listOfNotNull(level, archive)
-    return listOfNotNull(
-        MenuEntry(
-            "Change the project",
-            LineIcons.pencil,
-            enabled = able && desk.detail != null && doors.change != null,
-            tag = "project-change",
-            act = doors.change ?: {},
-        ),
-        level,
-        archive,
-    )
+                "Change the project",
+                LineIcons.pencil,
+                enabled = able && desk.detail != null && doors.change != null,
+                tag = "project-change",
+                act = doors.change ?: {},
+            ),
+            level,
+            own.archive,
+        )
 }
 
 @Composable
