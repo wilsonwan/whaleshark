@@ -5,6 +5,7 @@ const inTerminal = [
   ...terminalOnly,
   "layout.bottom",
   "layout.tools",
+  "layout.thread",
   "settings.open",
   "files.show",
   "files.search",

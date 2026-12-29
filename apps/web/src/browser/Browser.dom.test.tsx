@@ -310,7 +310,13 @@ async function startView(
       .map(([call]) => call)
       .findLast((call) => call.action === "bindings") as {
       action: string;
-      bindings: { key: string; ctrl: boolean; release: boolean; commandF?: boolean }[];
+      bindings: {
+        key: string;
+        ctrl: boolean;
+        alt: boolean;
+        release: boolean;
+        commandF?: boolean;
+      }[];
     };
     return registration.bindings;
   }
@@ -708,7 +714,7 @@ test("a browser control taken over by the sidebar runs only the sidebar in the a
     }),
   );
   const keys = bindings();
-  expect(keys.some((k) => k.ctrl && k.key === "j")).toBe(false);
+  expect(keys.some((k) => k.ctrl && !k.alt && k.key === "j")).toBe(false);
   const sidebar = () => screen.queryByRole("complementary", { name: "Sidebar" });
   expect(sidebar()).toBeTruthy();
   fireEvent.keyDown(field, { key: "r", ctrlKey: true });

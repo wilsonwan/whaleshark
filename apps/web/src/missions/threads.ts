@@ -224,10 +224,14 @@ function requestLine(session: Session) {
   return said ?? requestLabels[session.request!.kind];
 }
 
+/** Why a thread has not started, in one line, or empty. */
+export const reasonOf = (part: MissionPart | undefined) =>
+  part?.note || firstLine(part?.detail ?? "");
+
 function lineOf(state: ThreadState, { part, session, members, asked }: Facts, about = "") {
   if (state === "resolved" || state === "archived") return "";
   if (state === "queued") return "Starts when there is room";
-  if (state === "suggested") return about || part?.note || firstLine(part?.detail ?? "");
+  if (state === "suggested") return about || reasonOf(part);
   const asking = oldestRequest(members);
   if (asking) return requestLine(asking);
   const pull = openPull(part) ?? landingPull(session);

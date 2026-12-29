@@ -11,7 +11,7 @@ import { abandonStart } from "../new-session/start";
 import {
   type MachineSettings,
   type SessionSource,
-  showSession,
+  showSessionPage,
   type SourceMachine,
 } from "../sessions";
 
@@ -86,7 +86,7 @@ export function keepConversations(source: SessionSource): () => void {
     const id = reopen;
     reopen = undefined;
     if (currentView(getHistory()).kind !== "new") return;
-    if (sessions.some((session) => session.id === id)) showSession(source, id);
+    if (sessions.some((session) => session.id === id)) showSessionPage(source, id);
   };
   follow();
   const ends = [

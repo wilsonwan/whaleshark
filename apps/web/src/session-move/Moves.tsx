@@ -17,7 +17,6 @@ import {
   messageReturnListeners,
   savedPlaces,
 } from "../composer";
-import { currentView, getHistory } from "../history";
 import {
   useSource,
   useSourceState,
@@ -25,6 +24,7 @@ import {
   moving,
   type Session,
   openSession,
+  shownAs,
   hasFeature,
   ready,
 } from "../sessions";
@@ -100,8 +100,8 @@ function followMoves(source: SessionSource, starting: ReadonlySet<string>) {
       pending.delete(row.id);
       moveDraft(draftFor(row.id, row.machine), draftFor(next.id, next.machine), next.project);
       if (!follow) continue;
-      const view = currentView(getHistory());
-      if (view.kind === "session" && view.id === row.id) openSession(source, next);
+      const shown = shownAs(source, row.id);
+      if (shown === "page" || shown === "thread") openSession(source, next);
     }
     if (joined.length) {
       for (const { session, machine } of savedPlaces())

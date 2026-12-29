@@ -125,6 +125,7 @@ const own: Record<string, LucideIcon> = {
   "session.dictate": Mic,
   "layout.sidebar": PanelLeft,
   "layout.tools": PanelRight,
+  "layout.thread": ArrowLeftRight,
   "layout.bottom": SquareTerminal,
   "terminal.close": X,
   "terminal.next": ArrowRight,

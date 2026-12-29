@@ -38,7 +38,7 @@ export { createWorkspace } from "../machines/workspace";
 export { resetToolTabs } from "../shell";
 export { openSettings } from "../shell/overlays";
 export { currentView, getHistory, goBack, showView } from "../history/history";
-export { toggleSidebar } from "../layout/layout";
+export { initLayout, toggleSidebar } from "../layout/layout";
 
 export const newSessionView = () => document.querySelector('[data-view="new-session"]');
 

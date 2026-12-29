@@ -1,25 +1,33 @@
-import { showView } from "../history";
-import { SourceProvider, useSource } from "../sessions";
+import { openMission, openThread, SourceProvider, useSource } from "../sessions";
 import { useMission } from "./use";
 
-/** Leads from a session of a project back to the project. */
-export function MissionOf({ machine, id }: { machine: string; id: string }) {
+interface MissionOfProps {
+  machine: string;
+  id: string;
+  /** The thread that the session belongs to, when it is the session of that. */
+  thread: string | undefined;
+}
+
+/** Leads from a session of a project back to the project, and to its thread there. */
+export function MissionOf(props: MissionOfProps) {
   const source = useSource();
   return (
-    <SourceProvider source={source.forMachine?.(machine) ?? source}>
-      <Named machine={machine} id={id} />
+    <SourceProvider source={source.forMachine?.(props.machine) ?? source}>
+      <Named {...props} />
     </SourceProvider>
   );
 }
 
-function Named({ machine, id }: { machine: string; id: string }) {
+function Named({ machine, id, thread }: MissionOfProps) {
   const title = useMission(id)?.row.data.title;
   return (
     <button
       type="button"
       aria-label={`Project: ${title ?? "unknown"}`}
       className="max-w-full truncate rounded-row hover:text-primary"
-      onClick={() => showView({ kind: "mission", machine, id })}
+      onClick={() =>
+        thread === undefined ? openMission(machine, id) : openThread(machine, id, thread)
+      }
     >
       {title ?? "Project"}
     </button>

@@ -7,8 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { showView } from "../history";
-import { forwarding } from "../sessions";
+import { forwarding, openMission } from "../sessions";
 import { AnchoredMenu } from "../ui/Menu";
 import { archive, chooseNotices, markUnread, pin, rename } from "./acts";
 import { ProjectItems } from "./ProjectItems";
@@ -146,7 +145,7 @@ export function useListActs({
     latest.current = {
       open: (key) => {
         const project = projectOf(key);
-        if (project) showView({ kind: "mission", machine: project.machine, id: project.id });
+        if (project) openMission(project.machine, project.id);
       },
       menu: (key, from) => {
         opener.current = { key, control: from.control };

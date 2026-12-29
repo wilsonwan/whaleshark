@@ -254,13 +254,19 @@ test("a result can be waved through, and then nothing asks for it any more", asy
   await waitFor(() => expect(screen.queryByText(/^Look at/)).toBeNull());
 });
 
-test("a part opens its session, and Back leads to the project", async () => {
+test("a thread opens as a page, and Back leads to the project", async () => {
   const { user } = await open();
   await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
+  await user.click(await screen.findByRole("button", { name: "Open as a page" }));
   expect(view()).toEqual({ kind: "session", id: "laptop" });
   expect(sidebar().getByRole("button", { name: title }).getAttribute("aria-current")).toBe("page");
   await user.click(button("Go back"));
-  expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
+  expect(view()).toEqual({
+    kind: "mission",
+    machine: "local",
+    id: missionId,
+    thread: "laptop".padEnd(22, "_"),
+  });
 });
 
 test("a decision that the person sees differently begins a message to the coordinator", async () => {
@@ -592,18 +598,24 @@ test.each(["Ask about this", "Ask in side chat"])(
     await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     markWords(review.getByText("Bigger digits"));
     await user.click(review.getByRole("button", { name: action }));
-    await vi.waitFor(() => expect(view()).toEqual({ kind: "session", id: "pairing" }));
-    const target =
-      action === "Ask about this"
-        ? screen
-        : within(await screen.findByRole("region", { name: "Side chat" }));
+    const isAsked = action === "Ask about this";
+    await vi.waitFor(() =>
+      expect(view()).toEqual(
+        isAsked
+          ? { kind: "mission", machine: "local", id: missionId, thread: "pairing".padEnd(22, "_") }
+          : { kind: "session", id: "pairing" },
+      ),
+    );
+    const target = isAsked
+      ? within(await screen.findByRole("region", { name: "Thread: Pairing a phone" }))
+      : within(await screen.findByRole("region", { name: "Side chat" }));
     expect(
       await target.findByRole("group", { name: "Words from note 1 on “Pairing a phone”" }),
     ).toBeTruthy();
     await vi.waitFor(() =>
       expect(
         document.activeElement ===
-          target.getByLabelText(action === "Ask about this" ? "Message" : "Ask a quick question"),
+          target.getByLabelText(isAsked ? "Reply in the thread" : "Ask a quick question"),
       ).toBe(true),
     );
   },
@@ -872,9 +884,9 @@ test("the arrow keys go through the rows, which are one stop of Tab", async () =
   expect(document.querySelectorAll('[data-thread][tabindex="0"]')).toHaveLength(1);
   expect(laptopRow().tabIndex).toBe(0);
   await user.keyboard("{Enter}");
-  expect(view()).toEqual({ kind: "session", id: "laptop" });
+  expect(view()).toMatchObject({ id: missionId, thread: "laptop".padEnd(22, "_") });
   await user.click(button("Go back"));
-  expect(view()).toMatchObject({ kind: "mission", id: missionId });
+  expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
   expect(await screen.findByRole("tab", { name: "Threads, 2 for you" })).toBeTruthy();
 });
 

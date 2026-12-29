@@ -103,6 +103,7 @@ import {
 } from "../shell";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
+import { hasOpenThread, switchChatAndThread } from "./chat-or-thread";
 import { acceptsFocus, overlap, refusal } from "./choices";
 import { matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
@@ -366,6 +367,15 @@ const definitions: readonly Command[] = [
     shortcut: "Ctrl+Alt+B",
     available: () => projectOnPage() !== null || toolsPaneFits(currentView(getHistory())),
     run: () => (projectOnPage() === null ? toggleTools() : toggleProjectPane()),
+  },
+  {
+    id: "layout.thread",
+    title: "Switch between the chat and the thread",
+    words: ["project", "coordinator", "message", "focus"],
+    shortcut: "Ctrl+Alt+J",
+    available: hasOpenThread,
+    run: () => switchChatAndThread(composerOf, () => getOverlays().palette),
+    focusAfter: () => null,
   },
   {
     id: "layout.bottom",

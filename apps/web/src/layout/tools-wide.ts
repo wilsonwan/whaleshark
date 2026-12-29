@@ -46,7 +46,10 @@ export function useFullScreenDialogOpen() {
   return useSyncExternalStore(subscribe, dialogOpen, dialogOpen);
 }
 
+/** Whether a dialog that fills the window or the sidebar lies over the page. */
+export const pageCovered = () => dialogOpen() || getLayout().state.sidebarOver;
+
 export function sessionCovered() {
   const { state, window } = getLayout();
-  return dialogOpen() || state.sidebarOver || (state.tools && (wide || toolsOverlay(window)));
+  return pageCovered() || (state.tools && (wide || toolsOverlay(window)));
 }

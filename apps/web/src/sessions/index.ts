@@ -2,6 +2,7 @@ export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
 export {
   ConversationSession,
+  conversationOf,
   currentConversationId,
   isConversationDrawn,
   isCoordinatorChat,
@@ -98,8 +99,20 @@ export {
   readMark,
   placeOf as placeOfSession,
   showSession,
+  openSessionPage,
+  showSessionPage,
+  shownAs,
   clearOpeningRead,
 } from "./open";
+export { leaveThread, openMission, openThread, showOpenThread } from "./open-thread";
+export { coordinatorOf, projectKey, threadOf, threadSession } from "./thread-session";
+export {
+  isFocusUnmoved,
+  type ThreadFocus,
+  useWantedThreadFocus,
+  wantedThreadFocus,
+  wantThreadFocus,
+} from "./thread-focus";
 export { openPlaceKey, returnToOpenPlace } from "./return";
 export { whenListed } from "./when-listed";
 export {

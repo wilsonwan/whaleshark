@@ -15,6 +15,7 @@ import {
   session,
 } from "../test/sessions";
 import { mergedSource } from "./merged-source";
+import { currentConversation } from "./current";
 import type { Session } from "./model";
 
 const title = "First release for friends";
@@ -67,7 +68,10 @@ test("a project on another computer shows with the sessions of that computer", a
   await user.click(await screen.findByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(there, "windows")).not.toBe("needs-you"));
   await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
-  expect(view()).toEqual({ kind: "session", id: `${forgeId}/laptop` });
+  const thread = "laptop".padEnd(22, "_");
+  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId, thread });
+  await screen.findByRole("textbox", { name: "Reply in the thread" });
+  expect(currentConversation()?.session.id).toBe(`${forgeId}/laptop`);
   await user.click(button("Go back"));
   expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
 });

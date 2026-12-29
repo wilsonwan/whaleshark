@@ -60,6 +60,7 @@ import {
   useFolderDrop,
 } from "./projects";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
+import { threadSession } from "./sessions";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
@@ -179,7 +180,10 @@ function useRetainHistory(source: SessionSource, forge: ForgeNavigation) {
   useEffect(() => {
     const retain = () => {
       forge.record();
-      const ids = getHistory().views.flatMap((view) => (view.kind === "session" ? [view.id] : []));
+      const ids = getHistory().views.flatMap((view) => {
+        if (view.kind === "session") return [view.id];
+        return (view.kind === "mission" && threadSession(source, view)) || [];
+      });
       source.retain([...new Set(ids)]);
     };
     retain();

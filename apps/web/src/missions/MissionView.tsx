@@ -21,9 +21,10 @@ export function MissionView({
   const session = shown?.row.data.session ?? null;
   useSessionReference(session === null ? null : sessions.whole(session));
   const isArchived = typeof shown?.row.data.archivedAt === "number";
+  const { machine, id } = view;
   const archived = useMemo(
-    () => (isArchived ? <ArchivedBar view={view} /> : undefined),
-    [isArchived, view],
+    () => (isArchived ? <ArchivedBar machine={machine} id={id} /> : undefined),
+    [isArchived, machine, id],
   );
   if (!shown)
     return <p className="p-5 text-muted">This project is not here. Its computer may be away.</p>;

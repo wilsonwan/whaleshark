@@ -24,6 +24,7 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
     names: {
       "layout.sidebar": "Sidebar",
       "layout.tools": "Side panel",
+      "layout.thread": "Chat or thread",
       "layout.bottom": "Terminal",
       "files.show": "Files",
       "files.go": "Go to a file",
