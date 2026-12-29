@@ -755,6 +755,7 @@ export class OpenCodeSession {
   async startTurn(
     text: string | undefined,
     attachments: readonly AdapterAttachment[] = [],
+    restartContext = 0,
   ): Promise<void> {
     if (this.#closed) throw new Error(lostTouch);
     this.#late = 0;
@@ -823,7 +824,9 @@ export class OpenCodeSession {
         }
       }
       const body =
-        text === undefined ? { id: turn.id } : openCodeInput(turn.id, text, attachments, command);
+        text === undefined
+          ? { id: turn.id }
+          : openCodeInput(turn.id, text, attachments, command, false, restartContext);
       if (this.#promptModel) Object.assign(body, { model: this.#promptModel });
       if (this.#closed || this.#turn !== turn) return;
       if (turn.stopping) return turn.mapping.end({ outcome: "interrupted" });
@@ -1440,13 +1443,22 @@ class OpenCodeAdapterSession implements AdapterSession {
     }
   }
 
-  startTurn(text: string, attachments: readonly AdapterAttachment[]) {
-    return this.#start(text, attachments);
+  startTurn(
+    text: string,
+    attachments: readonly AdapterAttachment[],
+    _messageStart = 0,
+    restartContext = 0,
+  ) {
+    return this.#start(text, attachments, restartContext);
   }
   compact() {
     return this.#start(undefined, []);
   }
-  async #start(text: string | undefined, attachments: readonly AdapterAttachment[]): Promise<void> {
+  async #start(
+    text: string | undefined,
+    attachments: readonly AdapterAttachment[],
+    restartContext = 0,
+  ): Promise<void> {
     if (this.#closing) throw new Error(lostTouch);
     if (!this.#connection) {
       const abort = new AbortController();
@@ -1466,7 +1478,7 @@ class OpenCodeAdapterSession implements AdapterSession {
       if (abort.signal.aborted)
         return this.#open.report({ type: "turn-ended", outcome: "interrupted" });
     }
-    return this.#connection.startTurn(text, attachments);
+    return this.#connection.startTurn(text, attachments, restartContext);
   }
 
   interrupt(): void {

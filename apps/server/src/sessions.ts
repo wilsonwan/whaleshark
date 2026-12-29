@@ -4638,6 +4638,16 @@ export class Sessions implements ToolSessions {
     return this.#lastTurn(id, (message) => this.#options.aside?.(id, message));
   }
 
+  #restartContext(id: string, prompt: string, message: CutMessage): number {
+    const seqs = message.combined ? this.#cutOff.missed(id) : [];
+    if (!seqs.length && message.seq !== undefined) seqs.push(message.seq);
+    const sent = this.#store.messagesAt(id, seqs);
+    const words = sent.length
+      ? sent.reduce((total, item) => total + characters(item.text), 0)
+      : characters(message.text);
+    return characters(prompt) - words;
+  }
+
   #lastTurn(id: string, asideOf?: (message: SentWords) => string | undefined) {
     const { bodies } = this.#store.page(id);
     return lastTurn(
@@ -6269,15 +6279,23 @@ export class Sessions implements ToolSessions {
         this.#join(live, turn, adapter, { text: lead.join("\n\n"), attachments });
         const joined = turn.together?.joined ?? [];
         const files = this.#handed([...attachments, ...joined.flatMap((one) => one.attachments)]);
-        const messageStart = prompt.length - message.length;
+        const replay = input.left?.byPerson ? input.left.message : undefined;
+        const messageStart = prompt.length - (replay?.text ?? message).length;
+        const context = replay && this.#restartContext(id, prompt, replay);
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(togetherText(prompt, joined), files, messageStart),
+          taker.startTurn(togetherText(prompt, joined), files, messageStart, context),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
-        turn.begun?.();
-        turn.begun = undefined;
+        if (turn.begun) {
+          const started = () => {
+            turn.begun?.();
+            turn.begun = undefined;
+          };
+          if (opened.whenTurnStarts) opened.whenTurnStarts(started);
+          else started();
+        }
         for (const entry of live.queue) {
           if (entry.kind === "steer")
             this.#handSteer(

@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { runningBackground } from "@whaleshark/protocol";
+import { maxMessageLength, runningBackground } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { goOnAfterMs, restartedNotice } from "../cut-off.ts";
 import { refuseWhenFull } from "../full-disk.ts";
@@ -108,8 +108,8 @@ test("a message that the agent never took is given again with the turn", async (
   expect(lastTurn(h, chief)).toBe("Thanks");
 });
 
-/** Two messages went to an agent together, and it has shown nothing since. */
-async function sentTogether() {
+/** Several messages went to an agent together, and it has shown nothing since. */
+async function sentTogether(more = ["And which file?"]) {
   const { h, id, chief } = await atWork();
   await h.end(chief, "I looked.");
   h.report(chief, { type: "exited", code: 0, signal: null });
@@ -117,11 +117,12 @@ async function sentTogether() {
   let open = () => {};
   h.agent.failures.hold = new Promise((resolve) => (open = resolve));
   await h.ask("sessions.send", { session: chief, text: "How many days?" });
-  await h.ask("sessions.send", { session: chief, text: "And which file?", delivery: "steer" });
+  for (const text of more)
+    await h.ask("sessions.send", { session: chief, text, delivery: "steer" });
   h.agent.failures.hold = undefined;
   open();
   await settle();
-  const both = `How many days?\n\n${togetherNote}\n\nAnd which file?`;
+  const both = `How many days?\n\n${togetherNote}\n\n${more.join("\n\n")}`;
   expect(lastTurn(h, chief)).toContain(both);
   return { h, id, chief, both };
 }
@@ -165,6 +166,31 @@ test("an agent that has no conversation yet gets the same first message once mor
   expect(lastTurn(h, chief).split(first)).toHaveLength(2);
   const notices = h.itemsOf(chief).filter(({ kind }) => kind === "notice");
   expect(notices).toEqual([expect.objectContaining({ text: restartedNotice })]);
+});
+
+test("a restart without a reference keeps the last word of the longest message", async () => {
+  const h = await setup();
+  const { id, chief } = await h.begin([]);
+  await h.end(chief);
+  const text = "a".repeat(maxMessageLength - 4) + " End";
+  await h.ask("sessions.send", { session: chief, text });
+  await restart(h, id, chief);
+  const prompt = lastTurn(h, chief);
+  expect(prompt).toContain(cutWords);
+  expect(prompt.endsWith(text)).toBe(true);
+  expect(h.agentOf(chief).messageStarts[0]).toBe(prompt.length - text.length);
+  expect(h.agentOf(chief).restartContext).toBe(prompt.length - maxMessageLength);
+});
+
+test("the restart explanation leaves room for every joined message at the limit", async () => {
+  const text = "b".repeat(maxMessageLength - "How many days?".length - 3);
+  const { h, id, chief, both } = await sentTogether([text, "End"]);
+  await restart(h, id, chief);
+  const prompt = lastTurn(h, chief);
+  expect(prompt).toContain(cutWords);
+  expect(prompt.endsWith(both)).toBe(true);
+  expect(h.agentOf(chief).messageStarts[0]).toBe(prompt.length - both.length);
+  expect(h.agentOf(chief).restartContext).toBe(prompt.length - maxMessageLength);
 });
 
 test("a turn that news had begun does not go on, and the news is told once more", async () => {
@@ -555,6 +581,43 @@ test("the next message tries again after a restart that failed", async () => {
   await h.ask("sessions.send", { session: chief, text: "Are you there?" });
   expect(lastTurn(h, chief)).toContain("Are you there?");
   expect(h.data(chief).state).toBe("working");
+});
+
+test.each(["starts", "fails", "hangs"])("restart waits while a turn %s", async (how) => {
+  const { h, id, chief } = await atWork();
+  const open = h.agent.adapter.open;
+  let started = () => {};
+  vi.spyOn(h.agent.adapter, "open").mockImplementationOnce(async (options) => ({
+    ...(await open(options)),
+    whenTurnStarts: (confirm: () => void) => {
+      started = confirm;
+    },
+  }));
+  const pending = (await beginRestart(h, id))();
+  await h.interrupted(chief);
+  expect(lastTurn(h, chief)).toContain(cutWords);
+  h.report(chief, { type: "reference", reference: "conversation" });
+  await h.wake(10 * second - 1);
+  expect(await Promise.race([pending, Promise.resolve(undefined)])).toBeUndefined();
+  if (how === "starts") {
+    started();
+    expect((await pending).result).toEqual({});
+    await h.wake(second);
+    expect(h.data(chief).state).toBe("working");
+    return;
+  }
+  if (how === "fails") {
+    await h.fail(chief);
+    expect((await pending).error).toMatchObject({ code: "agent_unavailable", message: "It broke" });
+  } else {
+    await h.wake(1);
+    expect((await pending).error?.code).toBe("timed_out");
+    expect(h.agentOf(chief).closes).toBe(1);
+    started();
+  }
+  expect(h.data(chief).state).toBe("stopped");
+  await h.ask("missions.restartCoordinator", { id });
+  expect(lastTurn(h, chief)).toContain("Look at the basket");
 });
 
 test("a queued message is not lost when the agent does not start again", async () => {

@@ -16,11 +16,11 @@ import {
   maxCommands,
   maxMessageAttachments,
   maxMessageAttachmentBytes,
-  maxMessageLength,
   maxPathLength,
   type AgentCommand,
 } from "@whaleshark/protocol";
 import type { AdapterAttachment } from "./adapter.ts";
+import { fitsMessage } from "./handover.ts";
 import { readId } from "./acp-answers.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import { maxLineBytes, promptBytes } from "./acp-stream.ts";
@@ -211,11 +211,13 @@ export async function acpInput(
   text: string,
   attachments: readonly AdapterAttachment[],
   metadata?: Record<string, unknown>,
+  restartContext = 0,
 ) {
   const command = /^\s*\/(\S+)/u.exec(text)?.[1];
   if (command && hidden(hooks, command)) throw new Error(acpTexts.hidden(hooks.name));
   const invalid = new Error(acpTexts.attachment(hooks.name));
-  if (attachments.length > maxMessageAttachments || tooLong(text, maxMessageLength)) throw invalid;
+  if (attachments.length > maxMessageAttachments || !fitsMessage(text, restartContext))
+    throw invalid;
   const blocks: ContentBlock[] = text ? [{ type: "text", text }] : [];
   const params = { sessionId, prompt: blocks, ...(metadata && { _meta: metadata }) };
   let total = 0;

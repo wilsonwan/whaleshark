@@ -46,8 +46,12 @@ export function piInput(
   text: string,
   attachments: readonly AdapterAttachment[],
   supportsImages: boolean,
+  restartContext = 0,
 ) {
-  if (attachments.length > maxMessageAttachments || !fitsPrompt(text, type === "steer"))
+  if (
+    attachments.length > maxMessageAttachments ||
+    !fitsPrompt(text, type === "steer", restartContext)
+  )
     throw new Error(unreadable);
   const lines = text ? [text] : [];
   const images: { type: "image"; data: string; mimeType: string }[] = [];

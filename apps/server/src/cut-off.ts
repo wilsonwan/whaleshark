@@ -196,8 +196,8 @@ export function lastTurn(
 const lostWords = "The last turn began with this message, which may not have reached you:";
 
 /**
- * What the agent is told. `message` is one that it may not have received, cut so that the whole
- * leaves space for `beside` characters more in a message.
+ * What the agent is told. A coordinator restarted by the person gets the whole missing message.
+ * When recovering after a server restart, leave space for `beside` characters more in a message.
  */
 export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string {
   const told = `[From Whaleshark, not written by the person] ${lines(cut, ({ kind, session }) =>
@@ -207,6 +207,7 @@ export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string 
   )}`;
   if (!message) return told;
   const head = `${told}\n\n${lostWords}\n\n`;
+  if (cut.byPerson) return head + message;
   const space = maxMessageLength - beside - head.length - 2;
   return space > 0 ? head + cutString(message, space) : told;
 }

@@ -79,10 +79,11 @@ export function openCodeInput(
   attachments: readonly AdapterAttachment[],
   command?: { name: string; text: string },
   steer = false,
+  restartContext = 0,
 ) {
   if (
     (!text && !attachments.length) ||
-    !fitsPrompt(text, steer) ||
+    !fitsPrompt(text, steer, restartContext) ||
     attachments.length > maxMessageAttachments
   )
     throw new OpenCodeError(unreadable);

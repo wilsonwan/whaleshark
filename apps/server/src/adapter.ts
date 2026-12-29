@@ -376,13 +376,20 @@ export interface AdapterSession {
    * server calls it only when it runs no turn, though the agent may have begun one of its own at
    * that moment, which the adapter then makes part of this turn. It calls it with attachments only of the kinds the adapter's
    * capabilities have. For both startTurn and steer, messageStart is the string index after any
-   * context prepended by the server. It defaults to zero.
+   * context prepended by the server. It defaults to zero. On replay, restartContext counts the
+   * code points added by the server, including notes between messages sent together.
    */
   startTurn(
     text: string,
     attachments: readonly AdapterAttachment[],
     messageStart?: number,
+    restartContext?: number,
   ): void | Promise<void>;
+  /**
+   * For adapters that return from startTurn before the agent confirms it. Calls started once on
+   * confirmation, immediately if already confirmed. A refusal comes through the usual turn end.
+   */
+  whenTurnStarts?(started: () => void): void;
   /**
    * Starts a turn that compacts the conversation, reported as a `compaction` item. The server
    * calls it only for an adapter whose capabilities have `compact`, only when no turn runs.

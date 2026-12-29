@@ -1,6 +1,11 @@
-import { maxMessageLength } from "@whaleshark/protocol";
+import { maxHandoverLength, maxMessageLength } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
+import { acpInput } from "./acp-input.ts";
 import { cutOffNotice, cutOffPrompt, lastTurn } from "./cut-off.ts";
+import { togetherNote } from "./missions/together.ts";
+import { openCodeInput } from "./opencode-input.ts";
+import { piInput } from "./pi-input.ts";
+import { conversationHooks } from "./test-acp-hooks.ts";
 
 const command = (text: string) => ({ kind: "command", text });
 
@@ -99,6 +104,27 @@ test("a message is given again only when the agent did nothing with it", () => {
   expect(cutOffPrompt({ works: [], turn: "goes-on" }, "Two")).toMatch(
     /not have reached you:\n\nTwo$/,
   );
+});
+
+test.each(["single", "combined"])("a full %s message fits on restart", async (kind) => {
+  const cut = { works: [], turn: "goes-on", byPerson: true } as const;
+  const join = kind === "combined" ? `\n\n${togetherNote}\n\nA\n\n` : "A";
+  const words = "🐋".repeat(maxMessageLength - 4) + join + "End";
+  const text = cutOffPrompt(cut, words);
+  const context = text.length - words.length + join.length - 1;
+  const pi = (prompt: string) => piInput("id", "prompt", prompt, [], false, context);
+  const open = (prompt: string) => openCodeInput("id", prompt, [], undefined, false, context);
+  const acp = (prompt: string) =>
+    acpInput(conversationHooks, { image: false }, "id", () => 1, prompt, [], undefined, context);
+  expect(pi(text).message).toBe(text);
+  expect(open(text)).toEqual({ id: "id", text });
+  expect((await acp(text)).prompt).toEqual([{ type: "text", text }]);
+  expect(() => pi(text + "!")).toThrow();
+  expect(() => open(text + "!")).toThrow();
+  await expect(acp(text + "!")).rejects.toThrow();
+  expect(() => piInput("id", "prompt", text, [], false)).toThrow();
+  expect(() => piInput("id", "steer", text, [], false, context)).toThrow();
+  expect(() => openCodeInput("id", text, [], undefined, false, maxHandoverLength + 1)).toThrow();
 });
 
 test("a long message is cut so that the next one still fits beside it", () => {

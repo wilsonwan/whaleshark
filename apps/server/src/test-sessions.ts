@@ -144,6 +144,7 @@ export interface Opened {
   options: AdapterOpenOptions;
   turns: string[];
   messageStarts: number[];
+  restartContext?: number;
   turnAttachments: (readonly AdapterAttachment[])[];
   interrupts: number;
   answers: { key: string; answer: Answer }[];
@@ -273,10 +274,11 @@ export function testAdapter(
       return {
         canResume: manual.canResume,
         ...(manual.replaces && { replacesProcessOnModeChange: true as const }),
-        startTurn(text, attachments, messageStart = 0) {
+        startTurn(text, attachments, messageStart = 0, restartContext) {
           if (failures.turn) throw failures.turn;
           record.turns.push(text);
           record.messageStarts.push(messageStart);
+          if (restartContext !== undefined) record.restartContext = restartContext;
           record.turnAttachments.push(attachments);
           return failures.holdTurn;
         },
