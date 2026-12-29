@@ -1,5 +1,9 @@
 import { useFolderOrder } from "../folder-pins";
-import { repositoryAddress, type ListedRepository } from "@whaleshark/protocol";
+import {
+  repositoryAddress,
+  withoutCloneCommand,
+  type ListedRepository,
+} from "@whaleshark/protocol";
 import { Folder, FolderPlus, GitBranch, House } from "lucide-react";
 import {
   useId,
@@ -225,7 +229,7 @@ export function FindProject({
   const id = useId();
   useLayoutEffect(() => field.current?.focus(), [field]);
 
-  const typed = text.trim();
+  const typed = withoutCloneCommand(text);
   const typedFolders = useTypedFolders(typed);
   const address = typedFolders || typed === "" ? null : repositoryAddress(typed);
   const offered = address && "url" in address ? address : null;

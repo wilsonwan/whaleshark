@@ -294,6 +294,8 @@ describe("a repository", () => {
   test.each([
     ["https://github.com/ada/engine/pull/7/files", "https://github.com/ada/engine.git"],
     ["ssh://git@forge.example/ada/engine", "ssh://git@forge.example/ada/engine"],
+    ["git clone --depth 1 https://github.com/ada/engine.git", "https://github.com/ada/engine.git"],
+    ["gh repo clone ada/engine -- --depth 1", "https://github.com/ada/engine.git"],
   ])("may be typed as %s", async (text, url) => {
     const { start } = await open();
     start.mockResolvedValue(failed("Not now"));
@@ -301,16 +303,59 @@ describe("a repository", () => {
     await act(async () => enter());
     expect(start).toHaveBeenLastCalledWith({ url });
     expect(form().getByRole("alert").textContent).toBe("Not now");
+    expect(field().value).toBe(text);
   });
 
-  test("with an address that names none is refused with the reason", async () => {
-    const { start } = await open();
-    type("https://github.com/settings");
-    await act(async () => enter());
-    expect(getOverlays().addProject).not.toBeNull();
-    expect(form().getByRole("alert").textContent).toContain("does not name a repository");
-    expect(start).not.toHaveBeenCalled();
+  test("in a clone command shows what its name alone shows, and the text stays", async () => {
+    const { lookUp } = await open({ repositories: { others } });
+    const shown = () => ({
+      heading: form().getByRole("heading", { name: /^Clone into/ }).textContent,
+      rows: rowsOf("Repository"),
+      detail: detail(row(/ada\/engine/)),
+    });
+    const command = "git clone -b fix/looms https://github.com/ada/engine.git my-copy";
+    type(command);
+    await wait(lookupDelayMs);
+    expect(lookUp).toHaveBeenCalledExactlyOnceWith({ owner: "ada", name: "engine" });
+    expect(field().value).toBe(command);
+    const withCommand = shown();
+    expect(withCommand.detail).toBe("Weaves algebraic patterns");
+    type("ada/engine");
+    await wait(lookupDelayMs);
+    expect(shown()).toEqual(withCommand);
   });
+
+  test("in a clone command that is a folder here already opens that one", async () => {
+    const { start } = await open(
+      { repositories: { others, projects: [{ project: "p1", owner: "ada", name: "engine" }] } },
+      [project("p0", "other", "/other"), project("p1", "engine", "/engine")],
+    );
+    type("gh repo clone ada/engine");
+    await wait(lookupDelayMs);
+    expect(row("Open ada/engine, Already added · Public")).toBeTruthy();
+    await act(async () => enter());
+    expect(start).not.toHaveBeenCalled();
+    expect(getMemory().project).toBe("p1");
+  });
+
+  test("of one's own is found by the name alone in a clone command", async () => {
+    await open({ repositories: { repositories: [repository("notes"), repository("paper")] } });
+    type("gh repo clone notes");
+    await act(async () => {});
+    expect(rowsOf("Your repositories")).toEqual(["Clone ada/notes, Public"]);
+  });
+
+  test.each(["https://github.com/settings", "git clone https://github.com/settings"])(
+    "with an address that names none is refused with the reason: %s",
+    async (text) => {
+      const { start } = await open();
+      type(text);
+      await act(async () => enter());
+      expect(getOverlays().addProject).not.toBeNull();
+      expect(form().getByRole("alert").textContent).toContain("does not name a repository");
+      expect(start).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("GitHub", () => {
