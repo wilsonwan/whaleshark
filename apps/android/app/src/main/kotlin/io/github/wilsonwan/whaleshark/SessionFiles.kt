@@ -102,13 +102,14 @@ private sealed interface Destination {
 
 /**
  * The files of a [session], or only the [first] one for a page that is opened to show it. The page
- * goes on [from] where it was left.
+ * goes on [from] where it was left. It reads while the conversation of [over] is the open one.
  */
 internal class SessionFiles(
     override val machine: MachineSessions,
     val session: String,
     first: FilePlace? = null,
     from: FolderPlace = FolderPlace(),
+    private val over: String = session,
 ) : FileReading {
     private val epoch = machine.link.directory.cursor?.epoch
     private val actions = machine.actions
@@ -203,7 +204,7 @@ internal class SessionFiles(
 
     private fun current(token: Long, connection: Connected) =
         revision == token &&
-            machine.selected.value == session &&
+            machine.selected.value == over &&
             machine.connection === connection &&
             machine.link.directory.cursor?.epoch == epoch
 

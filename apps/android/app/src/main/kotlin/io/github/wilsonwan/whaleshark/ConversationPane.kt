@@ -590,6 +590,11 @@ private fun rememberSessionFolder(
                     sessions.filesShowChanges = false
                     toPage?.invoke(FILES)
                 },
+            { file: ThreadFilePlace ->
+                toPage?.invoke(file.route)
+                Unit
+            }
+                .takeIf { opensFiles },
         )
     }
 }

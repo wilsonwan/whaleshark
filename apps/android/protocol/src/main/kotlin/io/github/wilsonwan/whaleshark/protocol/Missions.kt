@@ -116,12 +116,31 @@ data class ThreadMention(
     val about: String? = null,
 )
 
-/** What happened since the coordinator was woken up last, and the [threads] that it is about. */
+/**
+ * A file that a [thread] made or changed. The [path] is relative to the folder of the [session],
+ * the [size] is the one when it was told, and a null [mediaType] is not known. A [change] that this
+ * version does not know is read as modified.
+ */
+data class NewsFile(
+    val thread: String,
+    val session: String,
+    val path: String,
+    val change: ChangeKind,
+    val size: Long,
+    val mediaType: String?,
+)
+
+/**
+ * What happened since the coordinator was woken up last, the [threads] that it is about, and the
+ * [files] that came out of these. There were [moreFiles] beside those.
+ */
 data class MissionNews(
     val reported: Long,
     val merged: Long,
     val decided: Long,
     val threads: List<ThreadMention> = emptyList(),
+    val files: List<NewsFile> = emptyList(),
+    val moreFiles: Long = 0,
 ) {
     /** Each thread has its first place and is called what it was called last. */
     operator fun plus(other: MissionNews) =
@@ -130,6 +149,8 @@ data class MissionNews(
             merged + other.merged,
             decided + other.decided,
             (threads + other.threads).associateBy { it.id }.values.toList(),
+            files + other.files,
+            moreFiles + other.moreFiles,
         )
 }
 
@@ -350,8 +371,27 @@ internal fun readMissionNews(value: JsonElement, path: String): MissionNews {
         f.count("merged"),
         f.count("decided"),
         f.optional("threads") { _, _ -> f.threadMentions() }.orEmpty(),
+        (f.json["files"] as? JsonArray).orEmpty().mapNotNull(::readNewsFile),
+        f.optional("moreFiles", ::readCount) ?: 0,
     )
 }
+
+/** Null for one that cannot be read, so that the message about it stays. */
+private fun readNewsFile(value: JsonElement): NewsFile? =
+    try {
+        val f = Fields(readObject(value, ""), "")
+        val change = f.string("change")
+        NewsFile(
+            readMissionId(f.required("thread"), "thread"),
+            f.text("session", Limits.MAX_ENTITY_ID_LENGTH),
+            f.string("path").also { if (!validFilePath(it)) invalid("path", "expected a path") },
+            if (change == "added") ChangeKind.ADDED else ChangeKind.MODIFIED,
+            f.count("size"),
+            f.nullable("mediaType", ::readString),
+        )
+    } catch (_: JsonReadException) {
+        null
+    }
 
 internal fun Fields.threadMentions() =
     list("threads", min = 1, max = MissionLimits.THREAD_MENTIONS) {

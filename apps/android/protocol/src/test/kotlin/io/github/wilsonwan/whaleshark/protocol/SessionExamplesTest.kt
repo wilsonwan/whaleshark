@@ -345,8 +345,10 @@ class SessionExamplesTest {
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is StartedSuggestion && it.name == "changed" ->
                                     fields["changed"] ?: JsonPrimitive(false)
-                                value is MissionNews && it.name == "threads" ->
+                                value is MissionNews && it.name in listOf("threads", "files") ->
                                     fields[it.name] ?: JsonArray(emptyList())
+                                value is MissionNews && it.name == "moreFiles" ->
+                                    fields[it.name] ?: JsonPrimitive(0)
                                 value is QuestionAnswer && it.name == "attachments" ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail &&

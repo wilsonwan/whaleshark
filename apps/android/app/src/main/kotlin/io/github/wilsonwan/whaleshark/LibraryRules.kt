@@ -25,22 +25,23 @@ internal val drawnTypes = setOf("image/png", "image/jpeg", "image/gif", "image/w
 
 private val films = "mp4 m4v mov webm mkv ogv avi mpg mpeg wmv 3gp flv m2ts".split(" ").toSet()
 
-internal val LibraryEntry.kindShown: LibraryKind
-    get() {
-        val type = mediaType.orEmpty()
-        val ending = nameOf(path).substringAfterLast('.', "").lowercase()
-        return when {
-            folder -> LibraryKind.FOLDER
-            type in drawnTypes -> LibraryKind.PICTURE
-            type == "application/pdf" -> LibraryKind.PDF
-            type == "image/svg+xml" -> LibraryKind.DRAWING
-            type == "text/html" -> LibraryKind.PAGE
-            type == "text/csv" || type.startsWith("text/") && ending == "tsv" -> LibraryKind.TABLE
-            type.startsWith("text/") || type == "application/json" -> LibraryKind.TEXT
-            isMediaName(path) -> if (ending in films) LibraryKind.FILM else LibraryKind.SOUND
-            else -> LibraryKind.OTHER
-        }
+internal val LibraryEntry.kindShown
+    get() = if (folder) LibraryKind.FOLDER else kindOfFile(path, mediaType)
+
+internal fun kindOfFile(path: String, mediaType: String?): LibraryKind {
+    val type = mediaType.orEmpty()
+    val ending = nameOf(path).substringAfterLast('.', "").lowercase()
+    return when {
+        type in drawnTypes -> LibraryKind.PICTURE
+        type == "application/pdf" -> LibraryKind.PDF
+        type == "image/svg+xml" -> LibraryKind.DRAWING
+        type == "text/html" -> LibraryKind.PAGE
+        type == "text/csv" || type.startsWith("text/") && ending == "tsv" -> LibraryKind.TABLE
+        type.startsWith("text/") || type == "application/json" -> LibraryKind.TEXT
+        isMediaName(path) -> if (ending in films) LibraryKind.FILM else LibraryKind.SOUND
+        else -> LibraryKind.OTHER
     }
+}
 
 internal fun nameOf(path: String) = path.substringAfterLast('/')
 

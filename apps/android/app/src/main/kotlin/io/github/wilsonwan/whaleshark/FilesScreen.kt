@@ -129,7 +129,13 @@ internal fun FilesRoute(
                 }
             else ->
                 CompositionLocalProvider(LocalQuotes provides sessions.quoteActions(id, back)) {
-                    FilesScreen(files, project?.name ?: title, changes, row?.session?.project, back)
+                    FilesScreen(
+                        files,
+                        project?.name ?: title,
+                        changes,
+                        row?.session?.project,
+                        close = back,
+                    )
                 }
         }
     }
@@ -143,6 +149,8 @@ internal fun FilesScreen(
     place: String,
     changes: SessionChanges? = null,
     project: String? = null,
+    /** For the page of one file of a thread: opens that, or null when there is none to open. */
+    thread: ThreadOfFile? = null,
     close: () -> Unit,
 ) {
     val book = files.book
@@ -168,6 +176,7 @@ internal fun FilesScreen(
                     }
                 },
                 contents?.action(large = !book.fitsInMemory),
+                thread?.action(),
             ),
         detail = {
             Text(
@@ -188,10 +197,12 @@ internal fun FilesScreen(
         ) {
             if (opened == null) FileField(files)
             contents?.Problem()
+            val gone = thread?.takeIf { files.failure?.code in goneFiles }
             files.failure
-                ?.takeUnless { hasBar && files.failsHere }
+                ?.takeUnless { hasBar && files.failsHere && gone == null }
                 ?.let {
                     Column(Modifier.padding(8.dp)) {
+                        if (gone != null) return@Column gone.Gone()
                         MessageLine(files.message(it))
                         Action("Try again", "files-retry") { files.retry() }
                     }
@@ -217,7 +228,7 @@ internal fun FilesScreen(
                     Modifier.padding(8.dp).testTag("files-loading"),
                 )
             when {
-                book != null -> key(book) { FileLines(files, book) }
+                book != null -> key(book) { FileLines(files, book, thread != null) }
                 opened != null -> Unit
                 files.searching -> FileResults(files, results, changes)
                 else -> FileBrowser(files, browser, changes)
@@ -250,7 +261,7 @@ private fun showsLines(files: SessionFiles, book: FileBook) =
         offeredView(files, book)?.let { book.isRaw(it) } != false
 
 @Composable
-private fun FileLines(files: SessionFiles, book: FileBook) {
+private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
     val state = rememberLazyListState()
     val store = files.pictures
     val connection = store.connection
@@ -262,7 +273,7 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
     }
     if (book.changed && shown != FileView.Html) {
         Text("This file changed on disk.")
-        Action("Reload", "file-reload") { files.reload() }
+        Action(if (tries) "Try again" else "Reload", "file-reload") { files.reload() }
     }
     if (shown != null) LaunchedEffect(book) { files.stop() }
     if (isMedia(files, book)) {
