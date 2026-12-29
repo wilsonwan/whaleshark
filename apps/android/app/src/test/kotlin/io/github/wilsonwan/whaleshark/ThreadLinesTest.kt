@@ -59,6 +59,7 @@ class ThreadLinesTest : ProjectChatFixture() {
         val states =
             mapOf(
                 "waiting" to "waiting on you",
+                "landing" to "landing",
                 "review" to "ready for review",
                 "queued" to "starts when there is room",
                 "suggested" to "suggested",

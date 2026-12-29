@@ -20,6 +20,7 @@ internal enum class ThreadGroup(
     WAITING("waiting", "Waiting on you"),
     REVIEW("review", "Ready for review"),
     WORKING("working", "Working"),
+    LANDING("landing", "Landing"),
     IDLE("idle", "Idle"),
     SUGGESTED("suggested", "Suggested"),
     RESOLVED("resolved", "Resolved", folded = true),
@@ -33,6 +34,7 @@ internal enum class ThreadState(val group: ThreadGroup) {
     REVIEW(ThreadGroup.REVIEW),
     WORKING(ThreadGroup.WORKING),
     QUEUED(ThreadGroup.WORKING),
+    LANDING(ThreadGroup.LANDING),
     IDLE(ThreadGroup.IDLE),
     SUGGESTED(ThreadGroup.SUGGESTED),
     RESOLVED(ThreadGroup.RESOLVED),
@@ -57,6 +59,7 @@ private val shownStates =
         MissionThreadState.SUGGESTED to ThreadState.SUGGESTED,
         MissionThreadState.WAITING to ThreadState.WAITING,
         MissionThreadState.WORKING to ThreadState.WORKING,
+        MissionThreadState.LANDING to ThreadState.LANDING,
         MissionThreadState.REVIEW to ThreadState.REVIEW,
         MissionThreadState.IDLE to ThreadState.IDLE,
     )
