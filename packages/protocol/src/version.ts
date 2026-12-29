@@ -1,5 +1,6 @@
 import { gitTextRulesFeature } from "./git-text.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
+import { phoneSignOutFeature } from "./phones.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { webhooksFeature } from "./webhooks.ts";
 import { computerUseFeature } from "./computer-use.ts";
@@ -185,6 +186,7 @@ export const supportedFeatures: readonly string[] = [
   "session-links",
   "git-stop",
   "phones",
+  phoneSignOutFeature,
   "timeline-edits",
   forgeSignInFeature,
   forgeToolFeature,
@@ -364,6 +366,7 @@ export const androidAppName = "whaleshark-android";
  * place of a session. `session-links`: a session holds several pull requests and issues, with the
  * `links.*` methods and `links` in its directory entity. `phones`: it lets phones in with a code,
  * with the `phones.*` methods. `phone-names`: a phone tells it its name with `phones.introduce`.
+ * `phone-sign-out`: it identifies the current pairing and answers `phones.signOutOthers`.
  * `visualChecks`: it may ask the client to draw a visual out of sight,
  * with the client method `visual.check`. `grown-items`: to a client that also announces it, a
  * `timeline.changed` event sends only the text added to an item, in `grown`.
@@ -587,6 +590,7 @@ export const serverFeatures: readonly string[] = [
   "session-links",
   "git-stop",
   "phones",
+  phoneSignOutFeature,
   "phone-names",
   "visualChecks",
   "grown-items",

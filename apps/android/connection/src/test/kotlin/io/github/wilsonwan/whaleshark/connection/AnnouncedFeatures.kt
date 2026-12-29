@@ -9,6 +9,7 @@ internal val announcedFeatures =
         "favorites",
         "grown-items",
         "phones",
+        "phone-sign-out",
         "phone-names",
         "other-computers",
         "project-icons",

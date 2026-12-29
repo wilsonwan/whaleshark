@@ -469,6 +469,8 @@ object SessionMethods {
                 Phones.arrived,
                 Phones.introduce,
                 Phones.subscribe,
+                Phones.remove,
+                Phones.signOutOthers,
                 notifications,
                 schedule,
                 createSchedule,

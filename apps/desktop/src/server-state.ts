@@ -52,6 +52,7 @@ export type StateBody =
       message: string;
       /** The computer takes no password, only keys, and knows none of this computer's. */
       keysOnly?: true;
+      pairingEnded?: true;
     }
   /**
    * `old`: the server there cannot `attach`. `no-linux`: Windows has no Linux system to run it in.

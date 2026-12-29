@@ -98,6 +98,7 @@ describe("client connection", () => {
           "session-links",
           "git-stop",
           "phones",
+          "phone-sign-out",
           "timeline-edits",
           "github-sign-in",
           "github-tool",

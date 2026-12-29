@@ -58,6 +58,7 @@ describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 
     await attached.client.call("phones.introduce", { name: "Pixel 11", key });
     expect(await byHand((phones) => phones[0]?.name === "Pixel 11")).toEqual({
       phones: [],
+      currentId: null,
       byHand: [{ id: expect.any(Number), name: "Pixel 11", key }],
     });
     phone.close();

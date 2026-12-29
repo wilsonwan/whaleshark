@@ -258,6 +258,7 @@ const phoneHostKey = "AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ
 const phoneLists = [
   { phones: [] },
   {
+    currentId: null,
     phones: [
       {
         id: phoneId,
@@ -276,6 +277,7 @@ const phoneLists = [
     ],
   },
   {
+    currentId: phoneId,
     phones: [
       {
         id: phoneId,
@@ -285,11 +287,13 @@ const phoneLists = [
         connected: true,
         key: phonePublicKey,
         device: "phone",
+        byHub: true,
       },
     ],
     byHand: [
       { id: 1, name: "Pixel 11", key: phonePublicKey },
       { id: 2, name: "Phone" },
+      { id: 3, name: "Spare laptop", device: "computer" as const },
     ],
   },
 ];
@@ -360,6 +364,13 @@ const phoneExamples = {
   "phones.remove": {
     params: [{ id: phoneId }],
     result: [{ keyElsewhere: false }, { keyElsewhere: true }],
+  },
+  "phones.signOutOthers": {
+    params: [{}],
+    result: [
+      { removed: 0, keyElsewhere: false, keptByHub: 0 },
+      { removed: 2, keyElsewhere: true, keptByHub: 1 },
+    ],
   },
   "phones.ask": {
     params: [{ pairing: phoneId, key: phonePublicKey, name: "Pixel 11" }],
@@ -8691,6 +8702,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     { type: "bye", reason: "hello_timeout", message: "No hello arrived within 30 seconds" },
     { type: "bye", reason: "busy", message: "The server already has 256 connections" },
     { type: "bye", reason: "stopping", message: "The server is stopping" },
+    { type: "bye", reason: "pairing_ended", message: "This device's pairing has ended." },
   ],
 };
 

@@ -6,12 +6,17 @@ export interface PhonesAt {
   name: string;
   phones: readonly PairedPhone[];
   byHand: readonly PhoneByHand[];
+  currentId?: string | null;
+  /** On a remote server without caller IDs, the local app key or null if unavailable. */
+  legacyKey?: string | null;
 }
 
 export interface PhonePlace {
   computer: { id: string; name: string };
   /** The phone's line there, when Whaleshark wrote one. */
   listed?: PairedPhone;
+  current?: boolean;
+  removable?: boolean;
   /** Its connection there over a line that Whaleshark did not write. */
   byHand?: PhoneByHand;
 }
@@ -28,6 +33,12 @@ export interface PhoneRow {
 
 export const connectedAt = ({ listed, byHand }: PhonePlace) => !!byHand || !!listed?.connected;
 
+export function mayBeLegacyCaller(listed: PairedPhone, legacyKey?: string | null) {
+  if (legacyKey === undefined) return false;
+  if (legacyKey && listed.key) return listed.key === legacyKey;
+  return listed.connected && listed.device !== "phone";
+}
+
 /** One row for each public key, or for each phone and computer when the key is not known. */
 export function phoneRows(computers: readonly PhonesAt[]): PhoneRow[] {
   const places = new Map<string, PhonePlace[]>();
@@ -36,10 +47,18 @@ export function phoneRows(computers: readonly PhonesAt[]): PhoneRow[] {
     places.set(id, found);
     return found;
   };
-  for (const { id, name, phones, byHand } of computers) {
+  for (const { id, name, phones, byHand, currentId, legacyKey } of computers) {
     const computer = { id, name };
-    for (const listed of phones)
-      placesOf(listed.key ?? `${id} ${listed.id}`).push({ computer, listed });
+    const current = phones.find((phone) => phone.id === currentId);
+    for (const listed of phones) {
+      const isCurrent = listed.id === currentId || (!!listed.key && current?.key === listed.key);
+      placesOf(listed.key ?? `${id} ${listed.id}`).push({
+        computer,
+        listed,
+        current: isCurrent,
+        removable: !isCurrent && !listed.byHub && !mayBeLegacyCaller(listed, legacyKey),
+      });
+    }
     for (const phone of byHand) {
       const known = placesOf(phone.key ?? `${id} by hand ${phone.id}`);
       const here = known.find((place) => place.computer.id === id);
@@ -56,7 +75,11 @@ function rowOf(id: string, places: PhonePlace[]): PhoneRow {
   return {
     id,
     name: listed[0]?.name ?? places.flatMap(({ byHand }) => byHand?.name ?? [])[0]!,
-    device: listed.some(({ device }) => device === "computer") ? "computer" : "phone",
+    device: places.some(
+      ({ listed, byHand }) => listed?.device === "computer" || byHand?.device === "computer",
+    )
+      ? "computer"
+      : "phone",
     places,
     connectedTo: [...new Set(places.filter(connectedAt).map(({ computer }) => computer.name))],
     lastConnectedAt: times.length ? Math.max(...times) : null,

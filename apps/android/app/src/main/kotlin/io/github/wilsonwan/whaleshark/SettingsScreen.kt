@@ -453,6 +453,11 @@ internal fun ConnectionPage(
                     }
                 if (connected && state.warnings().isNotEmpty())
                     Action("Review", "review-key", look = Look.FILLED) { open("edit") }
+                if (
+                    refusal == ConnectionRefusal.PAIRING_ENDED ||
+                        refusal == ConnectionRefusal.NOT_LET_IN
+                )
+                    Action("Scan a code", "pair-again", icon = LineIcons.scanLine) { open("scan") }
                 machine.sessions?.let { ExpiredGitHubSignIn(it, machine.name) }
                 val start = LocalStart.current
                 if (connected && start.finished == false)
@@ -477,7 +482,7 @@ internal fun ConnectionPage(
                     state,
                     machine.connection?.currentAttach?.target?.address,
                 )
-                ConnectedPhones(machine)
+                ConnectedPhones(machine, keys)
                 InUseNow(machine, openSession)
                 if (state is MachineState.Incompatible) {
                     Text("Server version ${state.server.version.oneLine()}")

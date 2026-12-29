@@ -21,6 +21,40 @@ import {
 describe.skipIf(withoutSshd)("phones over a real SSH server", { timeout: 60_000 }, () => {
   registerPhoneHooks();
 
+  test("signing out two other devices leaves the caller connected and makes a code unusable", async () => {
+    await start("phones");
+    installProgram(home, entryPath, dataDir);
+    const app = await connect();
+    const [here, lost, desk] = [holder(), holder(), holder()];
+    await letIn(app, here, "Here");
+    await letIn(app, lost, "Other");
+    await letIn(app, desk, "Other");
+    const caller = await here.attach();
+    const others = [await lost.attach(), await desk.attach()];
+    for (const other of others) await other.client.call("ping", {});
+    const before = await caller.client.call("phones.subscribe", {});
+    expect(before.currentId).toBe(before.phones[0]!.id);
+    expect(before.phones.map((d) => d.connected)).toEqual([true, true, true]);
+    const unused = scan(await makeCode(app));
+    expect(await caller.client.call("phones.signOutOthers", {})).toEqual({
+      removed: 2,
+      keyElsewhere: false,
+      keptByHub: 0,
+    });
+    await withTimeout(
+      Promise.all(others.map((other) => other.ended)),
+      10_000,
+      "both devices to disconnect",
+    );
+    await change(app, "expired");
+    for (const revoked of [lost, desk, unused]) {
+      expect((await revoked.run("true")).stderr).toMatch(/Permission denied/);
+    }
+    expect(await list(app)).toMatchObject([{ id: before.currentId, connected: true }]);
+    await caller.client.call("ping", {});
+    expect((await here.run("true")).code).toBe(0);
+  });
+
   test("a phone is let in, connects, is listed, and is removed while it is connected", async () => {
     await start("phones");
     installProgram(home, entryPath, dataDir);

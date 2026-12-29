@@ -66,6 +66,8 @@ export function mockPhones(): PhonesSource {
     status: "available" as const,
     phones: [...samplePhones(), sampleLaptop()],
     byHand: [],
+    currentId: null,
+    canSignOut: true,
   };
   const listeners = new Set<() => void>();
   const step = { step: "code" as const, code: sampleCode() };
@@ -88,6 +90,12 @@ export function mockPhones(): PhonesSource {
       status = { ...status, phones: status.phones.filter((phone) => phone.id !== id) };
       for (const listener of listeners) listener();
       return ok({ keyElsewhere: false });
+    },
+    async signOutOthers() {
+      const removed = status.phones.length;
+      status = { ...status, phones: [] };
+      for (const listener of listeners) listener();
+      return ok({ removed, keyElsewhere: false, keptByHub: 0 });
     },
     close() {},
   };

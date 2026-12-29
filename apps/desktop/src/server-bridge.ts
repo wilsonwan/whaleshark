@@ -174,7 +174,7 @@ export function installMachinesBridge(
   answer(machinesChannels.keyCommand, (id) => machines.keyCommand(id));
   answer(machinesChannels.storeProblem, () => machines.storeProblem());
   answer(machinesChannels.device, () => machines.device());
-  answer(machinesChannels.join, (listed, way, attempt) => machines.join(listed, way, attempt));
+  answer(machinesChannels.join, (listed, way, ...args) => machines.join(listed, way, ...args));
   tell(machinesChannels.cancelJoin, (id, attempt) => machines.cancelJoin(id, attempt));
   tell(machinesChannels.connect, (id) => machines.connect(id));
   tell(machinesChannels.disconnect, (id) => machines.disconnect(id));

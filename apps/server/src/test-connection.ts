@@ -81,6 +81,7 @@ export interface HandlerSetupOptions {
   gitHubTool?: HandlerOptions["gitHubTool"];
   presenceFiles?: HandlerOptions["presenceFiles"];
   devices?: HandlerOptions["devices"];
+  phones?: HandlerOptions["phones"];
   movePacking?: HandlerOptions["movePacking"];
   linkedWork?: HandlerOptions["linkedWork"];
   runGit?: HandlerOptions["runGit"];
@@ -140,6 +141,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxQueued: options.maxQueued,
       gatherMs: options.gatherMs,
       devices: options.devices,
+      phones: options.phones,
       ...(options.movePacking && { movePacking: options.movePacking }),
       ...(options.linkedWork && { linkedWork: options.linkedWork }),
       ...(options.runGit && { runGit: options.runGit }),

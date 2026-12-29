@@ -5,11 +5,19 @@ import {
   deviceChange,
   maxPhones,
   pairingLifetimeMs,
+  phoneSignOutFeature,
   phoneSshPort,
 } from "@whaleshark/protocol";
 import { afterEach, beforeEach, expect, test } from "vite-plus/test";
 import { temporaryFolder } from "../test-support.ts";
-import { encodedKey, phoneLineText } from "./key-lines.ts";
+import { setupConnection, setupHandlers } from "../test-connection.ts";
+import {
+  computerLineText,
+  encodedKey,
+  instanceOf,
+  pairLineText,
+  phoneLineText,
+} from "./key-lines.ts";
 import { phoneNumber } from "./code.ts";
 import { phoneName } from "./phone-name.ts";
 import { fakeSsh, hostKey, phoneKey, PhonesWorld, TestPeer } from "./test-phones.ts";
@@ -242,8 +250,8 @@ test("Remove takes the key away and ends every open connection of that phone", a
   const cut: string[] = [];
   const lists: string[][] = [];
   world.phones.follow((phones) => lists.push(phones.map(({ name }) => name)));
-  for (const name of ["one", "two"]) world.phones.connected(pixel.id, () => cut.push(name));
-  world.phones.connected(other.id, () => cut.push("other"));
+  for (const name of ["one", "two"]) world.phones.connected(pixel.id, () => void cut.push(name));
+  world.phones.connected(other.id, () => void cut.push("other"));
   expect(await world.phones.remove({ id: pixel.id })).toEqual({ keyElsewhere: false });
   expect(cut).toEqual(["one", "two"]);
   expect(world.keys()).not.toContain(pixel.id);
@@ -260,10 +268,350 @@ test("Remove says when the person also added the phone's key by hand", async () 
   expect(world.keys()).toContain("by hand");
 });
 
+function phoneConnections() {
+  const handlers = setupHandlers({
+    home: world.home,
+    dataDir: join(root, "data"),
+    phones: {
+      home: world.home,
+      program: () => ({ node: "/p/node", entry: "/p/main.js", dataDir: undefined }),
+      ssh: fakeSsh(),
+      user: "sam",
+    },
+  });
+  return (id?: string, features = ["phones", phoneSignOutFeature]) => {
+    const peer = setupConnection({ handlers });
+    if (id) {
+      peer.connection.phone = id;
+      expect(
+        handlers.phoneConnected!(
+          id,
+          () => peer.connection.pairingEnded(),
+          () => peer.connection.closed(),
+        ),
+      ).toBeDefined();
+    }
+    peer.hello(features);
+    peer.request(1, "phones.subscribe", {});
+    return peer;
+  };
+}
+
+test("lists and changes identify each subscriber and only the authenticated pairing stays", async () => {
+  const first = await world.letIn(2, "Same");
+  const second = await world.letIn(3, "Same");
+  const connect = phoneConnections();
+  const a = connect(first.id);
+  const b = connect(second.id);
+  const older = connect(second.id, ["phones"]);
+  const local = connect();
+  a.request(2, "phones.introduce", { key: phoneKey(3), name: "Same" });
+  local.request(2, "phones.letIn", { key: phoneKey(4), name: "New" });
+  await local.reply(2);
+  for (const [peer, id] of [
+    [a, first.id],
+    [b, second.id],
+    [older, second.id],
+    [local, null],
+  ] as const) {
+    expect(await peer.reply(1)).toMatchObject({ result: { currentId: id } });
+    expect(
+      peer.sent.findLast((m) => m.type === "event" && m.name === "phones.changed"),
+    ).toMatchObject({ data: { currentId: id, phones: [{}, {}, { name: "New" }] } });
+  }
+  a.request(3, "phones.remove", { id: first.id });
+  expect((await a.reply(3)).error?.message).toMatch(/current pairing/);
+  a.request(4, "phones.signOutOthers", { currentId: second.id });
+  expect((await a.reply(4)).error).toBeDefined();
+  expect(world.phones.list().phones).toHaveLength(3);
+  a.request(5, "phones.signOutOthers", {});
+  b.request(2, "phones.letIn", { key: phoneKey(3), name: "Same" });
+  expect(await a.reply(5)).toMatchObject({
+    result: { removed: 2, keyElsewhere: false, keptByHub: 0 },
+  });
+  expect(b.sent.at(-1)).toMatchObject({ type: "bye", reason: "pairing_ended" });
+  expect(b.closes()).toBe(1);
+  expect(older.destroys()).toBe(1);
+  expect(world.phones.list().phones.map(({ id }) => id)).toEqual([first.id]);
+  for (const peer of [local, a]) {
+    peer.request(6, "ping", {});
+    expect((await peer.reply(6)).error).toBeUndefined();
+    peer.connection.closed();
+  }
+});
+
+test("a computer connected by hand stays connected but its introduction cannot exempt a managed key", async () => {
+  const paired = await world.letIn(2, "Desk");
+  const connect = phoneConnections();
+  const remote = connect(paired.id);
+  const byHand = connect();
+  const introduction = { name: "Desk", device: "computer", key: phoneKey(2) };
+  byHand.request(2, "phones.introduce", introduction);
+  await byHand.reply(2);
+  expect(await byHand.reply(1)).toMatchObject({ result: { currentId: null } });
+  byHand.request(3, "phones.signOutOthers", {});
+  expect(await byHand.reply(3)).toMatchObject({
+    result: { removed: 1, keyElsewhere: false, keptByHub: 0 },
+  });
+  expect(remote.closes()).toBe(1);
+  byHand.request(4, "phones.subscribe", {});
+  expect(await byHand.reply(4)).toMatchObject({
+    result: { currentId: null, phones: [], byHand: [introduction] },
+  });
+  byHand.connection.closed();
+});
+
+test("sign out keeps all connections of a replaced caller and ends all others, including replaced connections", async () => {
+  const cut: string[] = [];
+  const open = async (byte: number, name: string) => {
+    const { id } = await world.letIn(byte, name);
+    world.phones.connected(id, () => void cut.push(name));
+    return id;
+  };
+  const caller = await open(2, "Original");
+  world.phones.greeted(caller, "desktop");
+  const replacement = await open(2, "New");
+  await open(3, "Other");
+  const other = await open(3, "Replaced");
+  world.phones.connected(other, () => void cut.push("Again"));
+  await open(4, "Second");
+  expect(world.phones.currentId(caller, world.phones.list().phones)).toBe(replacement);
+  await expect(world.phones.remove({ id: replacement }, { phone: caller })).rejects.toThrow(
+    /current pairing/,
+  );
+  const call = { phone: caller };
+  expect(await world.phones.signOutOthers(call)).toEqual({
+    removed: 2,
+    keptByHub: 0,
+    keyElsewhere: false,
+  });
+  expect(cut.sort()).toEqual(["Again", "Other", "Replaced", "Second"]);
+  expect(world.phones.list().phones).toMatchObject([
+    { id: replacement, connected: true, device: "computer" },
+  ]);
+  expect(world.phones.connected(other, () => {})).toBeUndefined();
+  expect(await world.phones.signOutOthers(call)).toMatchObject({ removed: 0 });
+  expect((await world.letIn(3, "Back")).id).not.toBe(other);
+});
+
+test("only this server's one-time keys expire and the keys between computers stay intact", async () => {
+  const instance = instanceOf(join(root, "data"));
+  const id = "f".repeat(32);
+  const untouched = [
+    ...(["link", "hub"] as const).map((kind) =>
+      computerLineText({
+        instance,
+        kind,
+        id,
+        command: `run ${kind}-take ${id}`,
+        publicKey: Buffer.alloc(32, 3),
+      }),
+    ),
+    pairLineText({
+      instance: instanceOf(join(root, "another")),
+      id,
+      command: `run pair ${id}`,
+      publicKey: Buffer.alloc(32, 4),
+      expires: "20300101000000Z",
+    }),
+  ].join("\n");
+  await world.letIn(2, "Other");
+  appendFileSync(world.keysPath, "\n" + untouched);
+  await world.code(app);
+  expect(await world.phones.signOutOthers({})).toEqual({
+    removed: 1,
+    keyElsewhere: false,
+    keptByHub: 0,
+  });
+  expect(world.keys()).toBe(mine + "\n" + untouched);
+  expect(app.changes).toEqual([{ state: "expired" }]);
+});
+
+test("a local caller leaves handwritten entries and hub grants alone and reports both", async () => {
+  const hub = await world.letIn(2, "Shared");
+  const direct = await world.letIn(3, "Shared");
+  const hand = `ssh-ed25519 ${encodedKey(Buffer.alloc(32, 3))} hand`;
+  appendFileSync(world.keysPath, "\n" + hand);
+  world.phones.grantedByHub = () =>
+    new Map([
+      [phoneKey(2), "phone"],
+      [phoneKey(9), "computer"],
+    ] as const);
+  const cut: string[] = [];
+  world.phones.connected(hub.id, () => void cut.push("hub"));
+  world.phones.connected(direct.id, () => void cut.push("direct"));
+  await expect(world.phones.remove({ id: hub.id }, {})).rejects.toThrow(/hub/);
+  expect(await world.phones.signOutOthers({})).toEqual({
+    removed: 1,
+    keyElsewhere: true,
+    keptByHub: 1,
+  });
+  expect(world.keys()).toContain(hand);
+  expect(world.keys()).toContain(mine);
+  expect(cut).toEqual(["direct"]);
+  expect(world.phones.list().phones).toMatchObject([{ id: hub.id, byHub: true, connected: true }]);
+  expect(await world.phones.signOutOthers({ phone: hub.id })).toMatchObject({ keptByHub: 0 });
+});
+
+test("sign out expires codes and waiting approvals, including a phone let in but still connecting", async () => {
+  const accepted = new TestPeer();
+  const previous = await world.code(accepted);
+  ask("Connecting", 5, new TestPeer());
+  world.phones.answer({ pairing: previous.pairing, letIn: true }, accepted);
+  const { pairing } = await world.code(app);
+  ask();
+  const unused = new TestPeer();
+  await world.code(unused);
+  const id = world.onceId();
+  expect(await world.phones.signOutOthers({})).toMatchObject({ removed: 1 });
+  expect(world.keys()).toBe(mine);
+  for (const peer of [app, unused, accepted])
+    expect(peer.changes.at(-1)).toEqual({ state: "expired" });
+  expect(phone.answers).toEqual(["expired"]);
+  expect(world.clock.pending).toBe(0);
+  expect(ask("Late", 6, new TestPeer(), id)).toEqual({ state: "used" });
+  expect(() => world.phones.answer({ pairing, letIn: true }, app)).toThrow(/no longer waiting/);
+  expect(world.phones.list().phones).toHaveLength(0);
+});
+
+test.each(["expiry", "accepts"] as const)(
+  "late completion during %s cannot restore a signed-out code",
+  async (stage) => {
+    let ready!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => (ready = resolve));
+    const pause = new Promise<void>((resolve) => (finish = resolve));
+    const wait = async () => {
+      ready();
+      await pause;
+    };
+    world.restart({
+      ssh: fakeSsh(
+        stage === "expiry"
+          ? {
+              expiry: async () => {
+                await wait();
+                return "20300101000000Z";
+              },
+            }
+          : {
+              accepts: async () => {
+                await wait();
+                return "accepted";
+              },
+            },
+      ),
+    });
+    const made = world.phones.pair({}, app);
+    await started;
+    expect(await world.phones.signOutOthers({})).toMatchObject({ removed: 0 });
+    finish();
+    await expect(made).rejects.toThrow(/closed/);
+    expect(app.changes).toEqual([{ state: "expired" }]);
+    expect(world.keys()).toBe(mine);
+    expect(world.clock.pending).toBe(0);
+  },
+);
+
+test("unknown callers and failed key updates leave pairings and codes intact", async () => {
+  const caller = await world.letIn(2, "Here");
+  const other = await world.letIn(3, "Elsewhere");
+  const cut: string[] = [];
+  world.phones.connected(caller.id, () => void cut.push(caller.id));
+  world.phones.connected(other.id, () => void cut.push(other.id));
+  await world.code(app);
+  const before = world.keys();
+  await expect(world.phones.signOutOthers({ phone: "a".repeat(32) })).rejects.toThrow(/identify/);
+  expect(world.keys()).toBe(before);
+  world.write(before.replace(encodedKey(Buffer.alloc(32, 2)), encodedKey(Buffer.alloc(32, 4))));
+  await expect(world.phones.signOutOthers({ phone: caller.id })).rejects.toThrow(/identify/);
+  world.write(before);
+  chmodSync(world.keysPath, 0o400);
+  await expect(world.phones.signOutOthers({ phone: caller.id })).rejects.toThrow(/read-only/);
+  expect(world.keys()).toBe(before);
+  expect(cut).toEqual([]);
+  expect(app.changes).toEqual([]);
+  chmodSync(world.keysPath, 0o600);
+  expect(ask()).toEqual({ state: "waiting" });
+});
+
+test("sign out rechecks the caller and counts on competing edits", async () => {
+  const caller = await world.letIn(2, "Current");
+  await world.letIn(3, "Other");
+  const extra = phoneLineText("a".repeat(32), Buffer.alloc(32, 4));
+  let edited = false;
+  world.restart({
+    keysStep: (step) => {
+      if (step === "before" && !edited) {
+        edited = true;
+        appendFileSync(world.keysPath, "\n" + extra);
+      }
+    },
+  });
+  expect(await world.phones.signOutOthers({ phone: caller.id })).toMatchObject({ removed: 2 });
+  expect(world.phones.list().phones).toMatchObject([{ id: caller.id }]);
+});
+
+test("sign out withdraws requests first and waits for every transport to finish closing", async () => {
+  const { id } = await world.letIn(2, "On two connections");
+  let closing!: () => void;
+  let fail!: () => void;
+  const started = new Promise<void>((resolve) => (closing = resolve));
+  const gate = new Promise<void>((resolve) => (fail = resolve));
+  const order: string[] = [];
+  let stalled = true;
+  world.phones.connected(
+    id,
+    async () => {
+      order.push("first");
+      if (stalled) {
+        closing();
+        await gate;
+        throw new Error("socket did not close");
+      }
+    },
+    () => order.push("withdrawn"),
+  );
+  world.phones.connected(id, () => void order.push("second"));
+  const done = world.phones.signOutOthers({}).finally(() => order.push("finished"));
+  expect(order).toEqual(["withdrawn"]);
+  expect(world.phones.connected(id, () => {})).toBeUndefined();
+  await started;
+  expect(order).toEqual(["withdrawn", "first", "second"]);
+  fail();
+  await expect(done).rejects.toThrow(/some connections may still be open/);
+  stalled = false;
+  expect(await world.phones.signOutOthers({})).toMatchObject({ removed: 0 });
+  expect(order).toEqual(["withdrawn", "first", "second", "finished", "withdrawn", "first"]);
+});
+
+test("a failed disconnect does not prevent other cuts and can be retried after the key is gone", async () => {
+  const first = await world.letIn(2, "First");
+  const second = await world.letIn(3, "Second");
+  appendFileSync(world.keysPath, `\nssh-ed25519 ${encodedKey(Buffer.alloc(32, 2))} mine`);
+  const cut: string[] = [];
+  world.phones.connected(first.id, () => {
+    cut.push(first.id);
+    if (cut.length === 1) throw new Error("Cannot disconnect");
+  });
+  world.phones.connected(second.id, () => void cut.push(second.id));
+  await expect(world.phones.signOutOthers({})).rejects.toThrow(/still be open/);
+  expect(world.phones.list().phones).toEqual([]);
+  expect(cut).toEqual([first.id, second.id]);
+  expect(await world.phones.signOutOthers({})).toEqual({
+    removed: 0,
+    keyElsewhere: true,
+    keptByHub: 0,
+  });
+  expect(cut).toEqual([first.id, second.id, first.id]);
+});
+
 test("Remove that cannot write says so and does not claim that the phone is gone", async () => {
   const { id } = await world.letIn(2, "Pixel");
   let cut = false;
-  world.phones.connected(id, () => (cut = true));
+  world.phones.connected(id, () => {
+    cut = true;
+  });
   chmodSync(world.keysPath, 0o400);
   await expect(world.phones.remove({ id })).rejects.toThrow(/read-only.*by hand/);
   expect(cut).toBe(false);
@@ -551,7 +899,7 @@ test("removal by key clears duplicate device lines and leaves a handwritten line
   const hand = `ssh-ed25519 ${encodedKey(key)} mine\n`;
   world.write(hand + ids.map((id) => phoneLineText(id, key) + "\n").join(""));
   const ended: string[] = [];
-  for (const id of ids) world.phones.connected(id, () => ended.push(id));
+  for (const id of ids) world.phones.connected(id, () => void ended.push(id));
   expect(await world.phones.removeKeys([phoneKey(9)])).toEqual([phoneKey(9)]);
   expect(ended.sort()).toEqual(ids);
   expect(world.keys()).toBe(hand);

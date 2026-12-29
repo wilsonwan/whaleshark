@@ -83,6 +83,7 @@ describe("the machines part of the desktop interface", () => {
   test("invokes the main process for what returns an answer", async () => {
     const machines = exposed.machines!;
     expect(await machines.join!({ id: "x" }, "try", "one")).toBe("answer");
+    expect(await machines.join!({ id: "x" }, "let-in", "two", "saved")).toBe("answer");
     expect(await machines.list!()).toBe("answer");
     expect(await machines.save!({ name: "a" })).toBe("answer");
     expect(await machines.remove!("x")).toBe("answer");
@@ -91,6 +92,7 @@ describe("the machines part of the desktop interface", () => {
     expect(await machines.storeProblem!()).toBe("answer");
     expect(ipcRenderer.invoke.mock.calls).toEqual([
       [machinesChannels.join, { id: "x" }, "try", "one"],
+      [machinesChannels.join, { id: "x" }, "let-in", "two", "saved"],
       [machinesChannels.list],
       [machinesChannels.save, { name: "a" }],
       [machinesChannels.remove, "x"],

@@ -1,5 +1,6 @@
 import type { PairedPhone } from "@whaleshark/protocol";
 import { useState } from "react";
+import { inSentence } from "../machines";
 import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import type { PhonesSource } from "./source";
@@ -7,11 +8,13 @@ import type { PhonesSource } from "./source";
 export function RemovePhone({
   phone,
   name,
+  alsoByHand,
   source,
   onClose,
 }: {
   phone: PairedPhone;
   name: string;
+  alsoByHand: boolean;
   source: PhonesSource;
   onClose: () => void;
 }) {
@@ -23,14 +26,14 @@ export function RemovePhone({
     if (!reply.ok) {
       setFailure(reply.failure.message);
       setState("asking");
-    } else if (reply.value.keyElsewhere) setState("elsewhere");
+    } else if (reply.value.keyElsewhere || alsoByHand) setState("elsewhere");
     else onClose();
   };
   if (state === "elsewhere")
     return (
       <Dialog
         open
-        title={`${phone.name} was removed`}
+        title={`Removed the pairing for ${phone.name}`}
         onOpenChange={onClose}
         footer={
           <Button variant="primary" onClick={onClose}>
@@ -39,9 +42,9 @@ export function RemovePhone({
         }
       >
         <p>
-          The same key is also on a line that you added to{" "}
-          <code className="font-code text-code">~/.ssh/authorized_keys</code> on {name}. Remove that
-          line too, or it can still connect.
+          Access added by hand may remain on {inSentence(name)}. Check for this key in{" "}
+          <code className="font-code text-code">~/.ssh/authorized_keys</code>. Remove that line too,
+          or it can still connect.
         </p>
       </Dialog>
     );
@@ -49,12 +52,15 @@ export function RemovePhone({
     <Dialog
       open
       title={`Remove ${phone.name}?`}
-      onOpenChange={onClose}
-      description={`This takes its key away from ${name} and ends its open connections.`}
+      onOpenChange={() => {
+        if (state !== "removing") onClose();
+      }}
+      showClose={state !== "removing"}
+      description={`This removes the pairing on ${inSentence(name)} and ends connections using it. Other ways to connect may remain.`}
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button disabled={state === "removing"}>Cancel</Button>
           </DialogClose>
           <Button variant="danger" disabled={state === "removing"} onClick={() => void remove()}>
             Remove
@@ -62,6 +68,7 @@ export function RemovePhone({
         </>
       }
     >
+      {alsoByHand ? <p>Access added by hand is managed separately.</p> : null}
       {failure ? (
         <p role="alert" className="text-small text-error wrap-anywhere">
           {failure}

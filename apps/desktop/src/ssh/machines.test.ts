@@ -695,6 +695,18 @@ describe("removing", () => {
 });
 
 describe("connect, disconnect and Try again", () => {
+  test("a reconnect keeps the destination version until the SSH settings change", () => {
+    const t = setup({ entries: [machine(1)] });
+    const before = t.machines.list()[1]!;
+    t.machines.disconnect(before.id);
+    t.machines.connect(before.id);
+    const after = t.machines.list()[1]!;
+    expect(after.route).not.toBe(before.route);
+    expect(after.destinationVersion).toBe(before.destinationVersion);
+    expect(t.machines.save(machine(1, { identityFile: "/keys/alternate" })).ok).toBe(true);
+    expect(t.machines.list()[1]!.destinationVersion).not.toBe(after.destinationVersion);
+  });
+
   test("disconnect ends the link and reports Not connected; connect makes an attempt again", async () => {
     const t = setup({ entries: [machine(1)] });
     await connected(t, id(1));
@@ -1729,6 +1741,89 @@ describe("joining a computer of the list", () => {
     expect(findWay).not.toHaveBeenCalled();
     expect(attempts).toHaveLength(1);
     expect(registry.list()).toHaveLength(2);
+  });
+
+  test("pairing again updates only the selected connection to a shared server", async () => {
+    const first = machine(1, { serverId: kiln.id, connectAtStart: false });
+    const second = machine(2, {
+      serverId: kiln.id,
+      identityFile: "/keys/second",
+      connectAtStart: false,
+    });
+    const t = joining(access(true), {}, [first, second]);
+    const cancel = t.machines.join(kiln, "let-in", "cancel", first.id);
+    const pair = t.machines.join(kiln, "let-in", "pair", second.id);
+    t.machines.cancelJoin(first.id, "cancel");
+    expect(await cancel).toEqual({ state: "unreachable" });
+    expect(await pair).toEqual({
+      state: "joined",
+      id: second.id,
+    });
+    const [unchanged, paired] = t.store.read().data.machines;
+    expect(unchanged).toEqual(first);
+    expect(paired).toMatchObject({ id: second.id, name: second.name, ...at, ownKey: true });
+    expect(paired).not.toHaveProperty("identityFile");
+    expect(t.count(first.id)).toBe(0);
+    expect(t.count(second.id)).toBe(1);
+  });
+
+  test("an approval for a missing or redirected connection cannot update a different one", async () => {
+    const first = machine(1, { serverId: kiln.id, connectAtStart: false });
+    const second = machine(2, { serverId: kiln.id.replace("1", "2"), connectAtStart: false });
+    const t = joining(access(true), {}, [first, second]);
+    for (const selected of [second.id, id(3)]) {
+      expect(await t.machines.join(kiln, "let-in", "pair", selected)).toMatchObject({
+        state: "failed",
+      });
+    }
+    expect(t.findWay).not.toHaveBeenCalled();
+    expect(t.store.read().data.machines).toEqual([first, second]);
+  });
+
+  test("pairing again switches a saved connection to the approved app key", async () => {
+    const mine = machine(1, {
+      serverId: kiln.id,
+      user: "old",
+      identityFile: "/keys/personal",
+      connectAtStart: false,
+    });
+    const t = joining(access(true), {}, [mine]);
+    t.registry.connect(mine.id);
+    t.last(mine.id).events.failed({
+      message: "",
+      outcome: { state: "needs-person", reason: "auth", pairingEnded: true, message: "Pair again" },
+    });
+    expect(await join(t, "let-in")).toBe(mine.id);
+    expect(t.findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["own"]);
+    expect(t.store.read().data.machines).toEqual([
+      {
+        id: mine.id,
+        name: mine.name,
+        connectAtStart: false,
+        adding: true,
+        ...at,
+        serverId: kiln.id,
+        user: kiln.user,
+        hostKeys: kiln.hostKeys,
+        ownKey: true,
+      },
+    ]);
+    expect((await t.registry.keyCommand(mine.id))?.command).toContain(
+      new OwnSshFiles(folder).publicLine(),
+    );
+    expect(t.attempts).toEqual(["person", "person"]);
+  });
+
+  test("a failed check of the approved key leaves the saved connection alone", async () => {
+    const mine = machine(1, {
+      serverId: kiln.id,
+      identityFile: "/keys/personal",
+      connectAtStart: false,
+    });
+    const t = joining({ state: "other-key" }, {}, [mine]);
+    expect(await t.registry.join(kiln, "let-in")).toEqual({ state: "other-key" });
+    expect(t.store.read().data.machines).toEqual([mine]);
+    expect(t.attempts).toEqual([]);
   });
 
   test("a computer that is there already gets the server it lacks, and keeps the one it has", async () => {

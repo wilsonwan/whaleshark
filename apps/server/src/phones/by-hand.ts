@@ -2,7 +2,7 @@ import type { ParsedParams, PhoneByHand } from "@whaleshark/protocol";
 import type { Transfers } from "../connection.ts";
 import { phoneName, unnamedPhone } from "./phone-name.ts";
 
-/** The connected phones that got in without a line that Whaleshark wrote. */
+/** The remote devices that got in without a line that Whaleshark wrote. */
 export class PhonesByHand {
   #connected = new Map<Transfers, PhoneByHand>();
   #lastId = 0;
@@ -13,16 +13,14 @@ export class PhonesByHand {
     this.#changed();
   }
 
-  introduced(
-    connection: Transfers,
-    { name, key }: Pick<ParsedParams<"phones.introduce">, "name" | "key">,
-  ): void {
+  introduced(connection: Transfers, { name, key, device }: ParsedParams<"phones.introduce">): void {
     const phone = this.#connected.get(connection);
-    if (!phone) return;
+    if (!phone && device !== "computer") return;
     this.#connected.set(connection, {
-      id: phone.id,
+      id: phone?.id ?? ++this.#lastId,
       name: phoneName(name),
       ...(key !== undefined && { key }),
+      ...(device === "computer" && { device }),
     });
     this.#changed();
   }

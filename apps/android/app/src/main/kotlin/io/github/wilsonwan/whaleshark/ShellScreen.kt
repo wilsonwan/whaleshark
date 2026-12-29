@@ -59,6 +59,16 @@ internal fun Confirm(
     dismiss: () -> Unit,
     problem: String?,
     confirm: () -> Unit,
+) = Confirm(message, label, dismiss, problem, Look.FILLED, confirm)
+
+@Composable
+internal fun Confirm(
+    message: String,
+    label: String,
+    dismiss: () -> Unit,
+    problem: String?,
+    look: Look,
+    confirm: () -> Unit,
 ) {
     CoverConversation()
     AlertDialog(
@@ -74,7 +84,7 @@ internal fun Confirm(
                 label,
                 "confirm",
                 enabled = problem == null,
-                look = Look.FILLED,
+                look = look,
                 onClick = confirm,
             )
         },

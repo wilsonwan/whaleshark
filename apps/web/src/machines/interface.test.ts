@@ -98,6 +98,13 @@ describe("the list", () => {
     expect(await readMachines(raw)!.list()).toEqual([localSummary, sshSummary]);
   });
 
+  test("keeps the destination version separate from the current route", async () => {
+    const { raw } = rawMachines();
+    const reconnected = { ...sshSummary, route: 4, destinationVersion: 3 };
+    raw.list.mockResolvedValueOnce([reconnected]);
+    expect(await readMachines(raw)!.list()).toEqual([reconnected]);
+  });
+
   test("leaves out the optional fields that are not set", async () => {
     const { raw } = rawMachines();
     const bare = {

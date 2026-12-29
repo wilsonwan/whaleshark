@@ -52,6 +52,10 @@ internal fun RefusalText(
         ChangedHostKeys(state)
     }
     if (refusal == ConnectionRefusal.NOT_LET_IN) LineToLetIn(name, user, keys)
+    if (refusal == ConnectionRefusal.PAIRING_ENDED)
+        Quieter(
+            "Your saved connection and local data are still here. To pair again, choose Add a phone in Connections on a computer with access and scan the new code."
+        )
 }
 
 @Composable

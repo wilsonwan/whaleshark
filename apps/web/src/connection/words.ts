@@ -9,6 +9,7 @@ export type Refusal =
   | "stopped"
   | "sign-in"
   | "not-let-in"
+  | "pairing-ended"
   | "host-key-unknown"
   | "host-key-changed"
   | "not-listed"
@@ -58,6 +59,11 @@ export const refusalWords: Record<Refusal, RefusalWords> = {
   "not-let-in": {
     short: "Does not know this computer yet",
     sentence: (name) => `${name} does not know this computer yet.`,
+    button: tryAgain,
+  },
+  "pairing-ended": {
+    short: "Pairing ended",
+    sentence: (name) => `Access to ${inSentence(name)} through this pairing has ended.`,
     button: tryAgain,
   },
   "host-key-unknown": {
@@ -116,6 +122,7 @@ export function refusalOf(state: ServerState): Refusal | undefined {
     case "incompatible":
       return state.serverProtocol < state.appProtocol ? "server-old" : "app-old";
     case "needs-person":
+      if (state.pairingEnded) return "pairing-ended";
       if (state.reason === "auth") return state.keysOnly ? "not-let-in" : "sign-in";
       return state.reason;
     case "not-installed":

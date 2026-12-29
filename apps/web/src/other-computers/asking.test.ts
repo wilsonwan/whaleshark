@@ -26,8 +26,8 @@ function setup(answers: Partial<Record<string, JoinResult[]>> = {}, hasKey = tru
   const joined = vi.fn();
   const device = async () => (hasKey ? { name: "Bellows", key: accessRandom() } : undefined);
   const carrying = { "access.ask": () => ({ request, expiresInMs: 1000 }) };
-  const connect = (computers = [kiln]) =>
-    connectTo(computers, { links: net.links, desktop: { join, device }, joined });
+  const connect = (computers = [kiln], savedMachine?: string) =>
+    connectTo(computers, { links: net.links, desktop: { join, device }, savedMachine, joined });
   const offer = (link: Link, value = accessRandom(), to = request) => {
     net.tell(link, {
       kind: "event",
@@ -57,16 +57,26 @@ const numbered = (connecting: ReturnType<typeof connectTo>) =>
   vi.waitFor(() => expect(connecting.state()).toHaveProperty("number"));
 
 /** A request whose carrying server says by itself that this device was let in. */
-async function letInByServer(done = [kiln.id]) {
+async function letInByServer(done = [kiln.id], savedMachine?: string) {
   const t = setup();
   const link = t.add(lathe, t.carrying);
-  const connecting = t.connect();
+  const connecting = t.connect([kiln], savedMachine);
   await t.asked();
   t.offer(link);
   await numbered(connecting);
   t.end(link, { letIn: true, done });
   return { ...t, link, connecting, onlyTried: () => t.join.mock.calls.map(([, way]) => way) };
 }
+
+test("Pair again waits for approval and cannot succeed for a different connection", async () => {
+  const { connecting, join, joined } = await letInByServer([kiln.id], "second");
+  expect(join).not.toHaveBeenCalled();
+  join.mockResolvedValueOnce({ state: "joined", id: "first" });
+  connecting.compared(true);
+  expect(await ended(connecting)).toMatchObject({ end: "problems", connected: [] });
+  expect(joined).not.toHaveBeenCalled();
+  expect(connecting.remaining()).toEqual([kiln]);
+});
 
 test("closing ignores a successful join that arrives late", async () => {
   const { connect, joined } = setup({ Kiln: [{ state: "joined", id: "m1" }] });
