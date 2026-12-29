@@ -122,16 +122,21 @@ export function AddMenu({
   onNewFolder: () => void;
   onFoldersOfProject: () => void;
 }) {
-  const isNaming = useRef(false);
+  const isElsewhere = useRef(false);
+  /** Does what takes the focus itself, so that the closing menu leaves it alone. */
+  const leaveTo = (next: () => void) => () => {
+    isElsewhere.current = true;
+    next();
+  };
   return (
     <Menu
       align="end"
       wide
       trigger={<IconButton ref={ref} label="Add files" icon={<Plus />} />}
       onOpenChange={(open) => {
-        if (open) isNaming.current = false;
+        if (open) isElsewhere.current = false;
       }}
-      finalFocus={() => !isNaming.current}
+      finalFocus={() => !isElsewhere.current}
     >
       <MenuItem icon={<Upload />} onClick={onFiles}>
         Files…
@@ -139,20 +144,14 @@ export function AddMenu({
       <MenuItem icon={<FolderUp />} onClick={onFolder}>
         A folder…
       </MenuItem>
-      <MenuItem
-        icon={<FolderPlus />}
-        onClick={() => {
-          isNaming.current = true;
-          onNewFolder();
-        }}
-      >
+      <MenuItem icon={<FolderPlus />} onClick={leaveTo(onNewFolder)}>
         New folder
       </MenuItem>
       <MenuSeparator />
       <MenuItem
         icon={<FolderInput />}
         detail="Threads work in them directly. Nothing is copied."
-        onClick={onFoldersOfProject}
+        onClick={leaveTo(onFoldersOfProject)}
       >
         Folders of the project…
       </MenuItem>

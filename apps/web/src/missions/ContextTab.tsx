@@ -145,6 +145,8 @@ export function ContextTab({
   const successor = useRef(new Map<string, string | undefined>());
   /** The row whose menu was opened, until the list has the focus again. */
   const menuOf = useRef<string>(undefined);
+  /** Whether what the menu opened takes the focus itself. */
+  const isElsewhere = useRef(false);
   const wanted = useRef<Wanted>(undefined);
   const nearestTo = (key: string) =>
     rowElement(key) ?? rowElement(successor.current.get(key)) ?? wayBack();
@@ -271,6 +273,7 @@ export function ContextTab({
       },
       menu: (key, from) => {
         menuOf.current = key;
+        isElsewhere.current = false;
         setMenu({ key, ...from });
       },
       remove: (key) => {
@@ -504,14 +507,17 @@ export function ContextTab({
         open={!!pressed}
         onClose={() => setMenu(undefined)}
         anchor={menu ? anchorOf(menu, rowElement(menu.key)) : null}
-        finalFocus={() => nearestTo(menuOf.current ?? "") ?? true}
+        finalFocus={() => !isElsewhere.current && (nearestTo(menuOf.current ?? "") ?? true)}
       >
         {pressed && (
           <FileItems
             entry={pressed.entry}
             isArchived={disabled && !offline}
             isOffline={offline}
-            open={() => open(pressed)}
+            open={() => {
+              isElsewhere.current = pressed.entry.kind !== "folder";
+              open(pressed);
+            }}
             save={() =>
               void run(
                 pressed.entry.id,
@@ -530,7 +536,10 @@ export function ContextTab({
               void run(pressed.entry.id, () => navigator.clipboard.writeText(pressed.entry.path))
             }
             pin={() => void pin(pressed.entry, !pressed.entry.pinned)}
-            showDetails={() => setDetails({ entry: pressed.entry, key: pressed.key })}
+            showDetails={() => {
+              isElsewhere.current = true;
+              setDetails({ entry: pressed.entry, key: pressed.key });
+            }}
             remove={() => void remove(pressed)}
           />
         )}

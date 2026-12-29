@@ -74,10 +74,33 @@ async function choose(user: User, opener: string | RegExp, name: string | RegExp
   await user.click(button(opener));
   await user.click(await screen.findByRole("menuitem", { name }));
 }
+const menuHasFocus = () =>
+  vi.waitFor(() => expect(focused()?.closest('[role="menu"]')).toBeTruthy());
 /** Presses the letter of an item of the open menu. */
 async function key(user: User, letter: string) {
-  await vi.waitFor(() => expect(focused()?.closest('[role="menu"]')).toBeTruthy());
+  await menuHasFocus();
   await user.keyboard(letter);
+}
+/**
+ * Clicks an item of the open menu that opens a dialog. The opener gets the focus only at the end:
+ * a browser removes the menu after the dialog has opened, so it would take the focus out of it.
+ */
+async function clickForDialog(
+  user: User,
+  item: string | RegExp,
+  dialog: string,
+  opener: HTMLElement,
+) {
+  await menuHasFocus();
+  const focusBack = vi.fn();
+  opener.addEventListener("focus", focusBack);
+  await user.click(await screen.findByRole("menuitem", { name: item }));
+  const opened = await screen.findByRole("dialog", { name: dialog });
+  await vi.waitFor(() => expect(opened.contains(focused())).toBe(true));
+  await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(focusBack).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  await vi.waitFor(() => expect(focused()).toBe(opener));
 }
 const addFiles = (...files: File[]) =>
   act(async () => {
@@ -511,8 +534,9 @@ describe("adding", () => {
 
   test("folders of the project are chosen in its own form", async () => {
     const { user } = await shown();
-    await choose(user, "Add files", /^Folders of the project/);
-    expect(await screen.findByRole("dialog", { name: "Change the project" })).toBeTruthy();
+    const plus = button("Add files");
+    await user.click(plus);
+    await clickForDialog(user, /^Folders of the project/, "Change the project", plus);
   });
 });
 
@@ -552,6 +576,18 @@ describe("a row", () => {
     await user.click(button("More for Drinks"));
     await user.click(await screen.findByRole("menuitem", { name: "Copy the path" }));
     expect(await navigator.clipboard.readText()).toBe("Drinks");
+  });
+
+  test.each([
+    ["Open", "cups.csv"],
+    ["Details", "cups.csv"],
+    ["Details", "Drinks"],
+  ])("%s of %s with the mouse puts the focus into the dialog", async (item, name) => {
+    const { user } = await shown();
+    await user.pointer({ keys: "[MouseRight]", target: row(name) });
+    await clickForDialog(user, item, name, row(name));
+    await user.click(button(`More for ${name}`));
+    await clickForDialog(user, item, name, row(name));
   });
 
   test("a download says that it runs, and when it failed", async () => {
