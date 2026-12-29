@@ -145,8 +145,54 @@ test("a question is answered in the panel, which keeps the chat while another se
   expect(await screen.findByText(sideReply)).toBeTruthy();
 });
 
+test("a side reply uses the session agent's chosen name for its article and announcement", async () => {
+  const { user, source } = await start();
+  await shortcut();
+  await act(
+    async () =>
+      void source.updateSettings({ agentDetails: { "sample-ready": { name: "Gardener" } } }),
+  );
+  await user.type(await box(), "Which port?{Enter}");
+  const side = within(await panel());
+  const article = await side.findByRole("article", { name: "Gardener" });
+  expect(article.textContent).toContain(sideReply);
+  const notice = side.getByText("Gardener replied");
+  expect(notice.closest('[aria-live="polite"]')).toBeTruthy();
+  await act(async () => void source.updateSettings({ agentDetails: {} }));
+  expect(side.getByRole("article", { name: "Mock agent" })).toBe(article);
+  expect(side.getByText("Gardener replied")).toBe(notice);
+});
+
+test("switching the main agent never gives its new name to an existing side chat", async () => {
+  const source = createMockSource(
+    { projects: [project("p1")], sessions: [session("a")] },
+    { agents: [agentWith("sample-ready", allCapabilities), agentWith("other", allCapabilities)] },
+  );
+  await source.updateSettings({
+    agentDetails: { "sample-ready": { name: "Gardener" }, other: { name: "Keeper" } },
+  });
+  const { user } = renderApp({ source });
+  await act(async () => showView({ kind: "session", id: "a" }));
+  await shortcut();
+  await user.type(await box(), "First question{Enter}");
+  const side = within(await panel());
+  await side.findByRole("article", { name: "Gardener" });
+  await act(async () => expect((await source.switchAgent("a", "other")).ok).toBe(true));
+  expect(side.getByText(sideReply).closest("article")?.getAttribute("aria-label")).toBe(
+    "Mock agent",
+  );
+  await user.type(await box(), "Second question{Enter}");
+  await side.findByText("Mock agent replied");
+  expect(side.getAllByRole("article", { name: "Mock agent" })).toHaveLength(2);
+  expect(side.queryByText("Keeper replied")).toBeNull();
+});
+
 test("a chat that finishes while reopening accepts another question", async () => {
   const { user, source } = await start();
+  await act(
+    async () =>
+      void source.updateSettings({ agentDetails: { "sample-ready": { name: "Keeper" } } }),
+  );
   const first = await source.openSideChat("a");
   if (!first.ok) throw new Error(first.failure.message);
   await source.askSideChat(first.value.id, "Why?");
@@ -162,6 +208,7 @@ test("a chat that finishes while reopening accepts another question", async () =
   await act(async () => opening.resolve());
   const side = within(await panel());
   await side.findByText(sideReply);
+  expect(side.getByRole("article", { name: "Mock agent" }).textContent).toContain(sideReply);
   expect(side.queryByRole("button", { name: "Send" })).toBeTruthy();
   await user.type(await box(), "When?{Enter}");
   expect(await side.findByText("When?")).toBeTruthy();

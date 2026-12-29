@@ -955,6 +955,8 @@ export function createServerSource(
           judgeTimeline(session, follow, change);
           if (generation !== follow.generation) break;
         }
+        if (!page && generation === follow.generation)
+          for (const listener of follow.listeners) listener.caughtUp?.();
         void sendSeen(session, follow);
       } else if (outcome.outcome !== "error" && !connectionGone(outcome)) {
         follow.retryTimer = setTimeout(() => followTimeline(session, follow), subscribeRetryMs);
@@ -2541,6 +2543,7 @@ export function createServerSource(
       if (listener.quickReply)
         for (const reply of follow.replies.values()) listener.quickReply(reply);
       if (followed.cursor) listener.held?.(followed.items.page());
+      if (followed.state === "current") listener.caughtUp?.();
       return () => {
         if (!followed.listeners.delete(entry) || followed.listeners.size > 0) return;
         follows.delete(session);

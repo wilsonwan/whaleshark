@@ -283,6 +283,9 @@ export function routed(
           held: (page) => {
             if (!target.retired.aborted) listener.held?.(target.translate.page(page));
           },
+          caughtUp: () => {
+            if (!target.retired.aborted) listener.caughtUp?.();
+          },
           reload: (page) => {
             if (!target.retired.aborted) listener.reload(target.translate.page(page));
           },

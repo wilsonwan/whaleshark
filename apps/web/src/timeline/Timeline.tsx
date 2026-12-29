@@ -93,7 +93,7 @@ import { useNewLine } from "./use-new-line";
 import { useFailures, useHidesSteps, useStepsInPlace } from "./use-project-steps";
 import { itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
-import { useFeed, useSubagentStop } from "./use-feed";
+import { useConversationFeed, useSubagentStop } from "./use-feed";
 import { pageSize, type TimelineItem, type UserMessage } from "./model";
 import { keepPlace, keptPlace, type KeptPlace } from "./kept-place";
 
@@ -187,12 +187,12 @@ export function Timeline({
 }) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
-  const agent = useMemo(
-    () => ({ id: session.agent, name: session.agentName }),
-    [session.agent, session.agentName],
-  );
   const chatThreads = useChatThreads(session);
-  const { view, feed, said, loadOlder, loadTo } = useFeed(session.id, useHidesSteps(chatThreads));
+  const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(
+    session,
+    undefined,
+    useHidesSteps(chatThreads),
+  );
   const stop = useSubagentStop(session, feed, view.reloads);
   const { items: all, loaded, gap, versions } = view.timeline;
   const live = useMemo(

@@ -38,10 +38,18 @@ import {
   deferred,
   openSession,
 } from "../test/agents";
-import { renderApp, setWindowSize } from "../test/app";
+import { renderApp, sampleSettings, setWindowSize } from "../test/app";
 import { fakeMachines, localSummary } from "../test/machines";
 import { approvalRequest, questionRequest } from "../test/requests";
-import { agent, connectedState, fakeServer, machine, result, sessionEntity } from "../test/server";
+import {
+  agent,
+  connectedState,
+  fakeServer,
+  liveSource,
+  machine,
+  result,
+  sessionEntity,
+} from "../test/server";
 import { needing, openItem, project, session, T0 } from "../test/sessions";
 import { agentItem, compactionItem, toolItem, userItem } from "../test/timeline";
 import { initAppearance } from "../theme";
@@ -1756,6 +1764,111 @@ describe("the timeline in the app", () => {
   });
 
   describe("the live region", () => {
+    test.each(["no switch", "switch in response", "queued switch"])(
+      "a cached reply keeps its author until the timeline catches up (%s)",
+      async (scenario) => {
+        const agentDetails = { fake: { name: "Gardener" }, next: { name: "Keeper" } };
+        const { fake, source } = await liveSource({
+          entities: [
+            sessionEntity("a", 1),
+            { kind: "settings", id: "machine", seq: 1, data: { ...sampleSettings, agentDetails } },
+          ],
+        });
+        onTestFinished(() => source.close());
+        const show = () =>
+          render(
+            <SourceProvider source={source}>
+              <Timeline session={source.getState()!.sessions[0]!} />
+            </SourceProvider>,
+          );
+        const first = show();
+        const page = { epoch: "e", seq: 1, older: false };
+        const reply = agentItem(1, "Earlier reply", { author: "Original" });
+        await act(async () =>
+          fake.replyTo("timeline.subscribe", result({ ...page, reset: true, items: [reply] })),
+        );
+        expect(screen.getByRole("article", { name: "Gardener" })).toBeTruthy();
+        first.unmount();
+        if (scenario !== "no switch")
+          fake.changed(1, "e1", 1, 2, [sessionEntity("a", 2, { agent: "next" })]);
+        show();
+        await nextFrame();
+        const article = screen.getByText("Earlier reply").closest("article");
+        expect(article?.getAttribute("aria-label")).toBe("Original");
+        expect(fake.waiting()).not.toContain("timeline.fetch");
+        const change: AgentSwitch = {
+          kind: "agent-switch",
+          id: "switch",
+          seq: 2,
+          rev: 2,
+          time: T0,
+          from: { id: "fake", name: "First" },
+          to: { id: "next", name: "Second" },
+          handover: "Continue",
+          leftOut: 0,
+        };
+        const items = scenario === "switch in response" ? [change] : [];
+        await act(async () => {
+          if (scenario === "queued switch")
+            fake.emit({
+              kind: "event",
+              connection: 1,
+              name: "timeline.changed",
+              data: { session: "a", epoch: "e", previous: 1, seq: 2, items: [change] },
+            });
+          fake.replyTo(
+            "timeline.subscribe",
+            result({ ...page, reset: false, seq: 1 + items.length, items }),
+          );
+        });
+        expect(article?.getAttribute("aria-label")).not.toBe("Keeper");
+        await nextFrame();
+        expect(screen.getByRole("article", { name: "Gardener" })).toBe(article);
+        expect(document.querySelector('[aria-live="polite"]')!.textContent).toBe("");
+      },
+    );
+
+    test("renaming a streaming reply's agent changes its article and its one announcement", async () => {
+      const { source } = setUp({ items: [userDraft("u1")] });
+      const region = await open();
+      const live = region.parentElement!.querySelector('[aria-live="polite"]')!;
+      const reply = (name: string) => within(region).getByRole("article", { name });
+      const draft = agentDraft("a1", "The bulbs", { author: "Original", streaming: true });
+      source.write("a", draft);
+      await nextFrame();
+      const article = reply("Original");
+      const subscribe = vi.spyOn(source, "subscribeTimeline");
+      const fetch = vi.spyOn(source, "fetchTimeline");
+      await act(
+        async () =>
+          void source.updateSettings({ agentDetails: { "sample-ready": { name: "Gardener" } } }),
+      );
+      expect(reply("Gardener")).toBe(article);
+      expect(live.textContent).toBe("");
+      const done = agentDraft("a1", "The bulbs are planted.", { author: "Original" });
+      const stored = source.write("a", done);
+      await nextFrame();
+      expect(messageText(reply("Gardener"))).toBe("The bulbs are planted.");
+      expect(stored).toMatchObject(done);
+      expect(live.textContent).toBe("Gardener replied");
+      const notice = live.firstElementChild;
+      source.write("a", done);
+      await nextFrame();
+      await act(async () => void source.updateSettings({ agentDetails: {} }));
+      expect(reply("Original")).toBe(article);
+      expect(live.firstElementChild).toBe(notice);
+      expect(live.textContent).toBe("Gardener replied");
+      source.write("a", agentDraft("a2", "All done.", { author: "Usual name" }));
+      await nextFrame();
+      expect(messageText(reply("Usual name"))).toBe("All done.");
+      expect(Array.from(live.children, (entry) => entry.textContent)).toEqual([
+        "Gardener replied",
+        "Usual name replied",
+      ]);
+      expect(subscribe).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
     test('says nothing for items present on open or for thinking, "<author> replied" once a message stops streaming, and the outcome of a turn end', async () => {
       const { source } = setUp({
         items: [
@@ -2106,6 +2219,81 @@ describe("the timeline in the app", () => {
   });
 
   describe("older items", () => {
+    test("a second jump to a reply still uses the switch from the first page", async () => {
+      const items: ItemDraft[] = Array.from({ length: 200 }, (_, i) => userDraft("u" + i));
+      items[89] = agentDraft("answer", "Earlier reply", { author: "Original" });
+      items[94] = {
+        id: "switch",
+        kind: "agent-switch",
+        from: { id: "first", name: "First" },
+        to: { id: "sample-ready", name: "Second" },
+        time: T0,
+        handover: "Continue",
+        leftOut: 0,
+      };
+      const { source } = setUp({ items });
+      const region = await open();
+      await act(
+        async () => void source.updateSettings({ agentDetails: { first: { name: "Gardener" } } }),
+      );
+      const jump = async (seq: number) => {
+        act(() => openSessionAt(source, session("a"), seq));
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+        const reply = within(region).getByText("Earlier reply").closest("article");
+        expect(reply?.getAttribute("aria-label")).toBe("Gardener");
+      };
+      await jump(95);
+      fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+      expect(within(region).queryByText("Earlier reply")).toBeNull();
+      await jump(90);
+      expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
+    });
+
+    test("an earlier reply keeps its author until its switch loads, then follows that agent's name", async () => {
+      const { source } = setUp({
+        items: [
+          agentDraft("earlier", "First reply", { author: "Original" }),
+          {
+            id: "switch",
+            kind: "agent-switch",
+            from: { id: "sample-careful", name: "First" },
+            to: { id: "sample-ready", name: "Second" },
+            time: T0,
+            handover: "Keep going",
+            leftOut: 0,
+          },
+          ...Array.from({ length: 50 }, (_, i) => userDraft("u" + i)),
+          agentDraft("latest", "Second reply", { author: "Original" }),
+        ],
+      });
+      const region = await open();
+      const live = region.parentElement!.querySelector('[aria-live="polite"]')!;
+      const reply = (name: string) => within(region).getByRole("article", { name });
+      const current = { "sample-ready": { name: "Gardener" } };
+      await act(
+        async () =>
+          void source.updateSettings({
+            agentDetails: { ...current, "sample-careful": { name: "Keeper" } },
+          }),
+      );
+      expect(messageText(reply("Gardener"))).toBe("Second reply");
+      expect(within(region).queryByText("First reply")).toBeNull();
+      act(() => openSessionAt(source, session("a"), 1));
+      fakeScroll(region, { scrollHeight: 500, clientHeight: 500 });
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      const earlier = reply("Original");
+      expect(messageText(earlier)).toBe("First reply");
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(reply("Keeper")).toBe(earlier);
+      expect(messageText(reply("Gardener"))).toBe("Second reply");
+      const handover = within(region).getByRole("button", { name: "Show handover for Second" });
+      expect(handover.textContent).toBe("Switched from First to Second");
+      await act(async () => void source.updateSettings({ agentDetails: current }));
+      expect(reply("Original")).toBe(earlier);
+      expect(messageText(reply("Gardener"))).toBe("Second reply");
+      expect(live.textContent).toBe("");
+    });
+
     test.each(["answer", "gone"])(
       "a quote loads its place and only marks the same answer (%s)",
       async (item) => {

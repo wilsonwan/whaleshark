@@ -1189,6 +1189,50 @@ describe("an agent's settings and models", () => {
     expect(page.queryByRole("switch", { name: "Usage outside Whaleshark" })).toBeNull();
   });
 
+  test.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])("groups only the available switches (quick replies %s, usage %s)", async (quick, usage) => {
+    const agent = {
+      ...target,
+      capabilities: { ...noCapabilities, sideChat: true, steer: quick },
+    };
+    const source = createMockSource(
+      { projects: [], sessions: [] },
+      {
+        agents: [agent],
+        usageSources: usage
+          ? [{ agent: agent.id, name: agent.name, history: true, limits: false }]
+          : [],
+      },
+    );
+    render(
+      <SourceProvider source={source}>
+        <AgentsPage />
+      </SourceProvider>,
+    );
+    act(() => openAgentSettings(agent.id, undefined));
+    const detail = (await screen.findByText("Future offers no choice of model.")).parentElement!;
+    const switches = within(detail);
+    if (usage) await switches.findByRole("switch", { name: "Usage outside Whaleshark" });
+    const rows = [
+      switches.queryByRole("switch", { name: "Quick replies while it works" }),
+      switches.queryByRole("switch", { name: "Usage outside Whaleshark" }),
+    ];
+    expect(rows.map(Boolean)).toEqual([quick, usage]);
+    const groups = detail.querySelectorAll(":scope > section");
+    expect(groups).toHaveLength(quick || usage ? 1 : 0);
+    for (const row of rows) {
+      if (!row) continue;
+      expect(row.closest("section")).toBe(groups[0]);
+      expect(row.closest("[data-setting-name]")?.parentElement?.classList.contains("-mx-3.5")).toBe(
+        true,
+      );
+    }
+  });
+
   const startsWithClaude = {
     agent: "claudecode",
     model: "sonnet",
@@ -2725,6 +2769,27 @@ test("automatic updates can be changed before any agent is installed", async () 
   await screen.findByRole("heading", { name: "No agents installed yet" });
   await user.click(screen.getByRole("switch", { name: /Update agents/ }));
   expect(save.mock.calls[0]?.[0]).toMatchObject({ updateAgents: true });
+});
+
+test("Add agent is a visible button that opens its dialog from the keyboard", async () => {
+  const source = sample([target]);
+  const user = setupUser();
+  render(
+    <SourceProvider source={source}>
+      <AgentsPage />
+    </SourceProvider>,
+  );
+  const add = await screen.findByRole("button", { name: "Add agent" });
+  expect(add.classList.contains("bg-control")).toBe(true);
+  expect(add.classList.contains("self-start")).toBe(true);
+  expect(add.classList.contains("w-full")).toBe(false);
+  await user.tab();
+  expect(document.activeElement).toBe(add);
+  await user.keyboard("{Enter}");
+  const dialog = await screen.findByRole("dialog", { name: "Add agent" });
+  expect(within(dialog).getByRole("textbox", { name: "Search agents" })).toBeTruthy();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(add));
 });
 
 test("adding a command asks once before sending any secret", async () => {

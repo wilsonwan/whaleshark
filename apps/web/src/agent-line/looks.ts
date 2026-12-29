@@ -1,4 +1,5 @@
 import type { AgentDetails, AgentLook } from "@whaleshark/protocol";
+import { useCallback } from "react";
 import { connected, useMaybeFromSource, type SourceState } from "../sessions";
 import { useMarkColour } from "../theme";
 
@@ -20,7 +21,7 @@ const none: AgentLook = {};
 /** The name and the colour a person gave each agent. */
 export function useAgentLooks(): (agent: string) => AgentLook {
   const details = useMaybeFromSource(detailsOf);
-  return (agent) => details?.[agent] ?? none;
+  return useCallback((agent: string) => details?.[agent] ?? none, [details]);
 }
 
 /** The colours people gave agents, as marks are drawn in them. Undefined for the usual look. */

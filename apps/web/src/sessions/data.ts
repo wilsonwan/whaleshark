@@ -300,6 +300,8 @@ export interface TimelineListener {
     source still holds it. It may be behind: what was written since comes as items, or a reload.
   */
   held?: (page: TimelinePage) => void;
+  /** Confirms the held page is current, even when there were no new items. */
+  caughtUp?: () => void;
   /** Everything held before is stale: start over from this page, the newest. */
   reload: (page: TimelinePage) => void;
 }
