@@ -704,9 +704,10 @@ export class MachineRegistry {
         return { state: "other-key" };
       return { state: "joined", id: before.id };
     }
-    if (before) {
-      if (before.entry && !hasServer(before.connection.state)) {
-        before.entry = { ...before.entry, adding: true };
+    const saved = before?.entry && !hasServer(before.connection.state) ? before.entry : undefined;
+    if (before && (!saved || how !== "let-in")) {
+      if (saved) {
+        before.entry = { ...saved, adding: true };
         this.#persist(this.#entries(), this.#current?.id);
       }
       this.#activate(before);
@@ -725,29 +726,49 @@ export class MachineRegistry {
     )) ?? { state: "unreachable" as const };
     if (this.#closed || cancelled()) return { state: "unreachable" };
     if (fromHub && there()) return { state: "unreachable" };
-    if (how === "let-in" || (fromHub && found.state === "access")) {
+    if (
+      before &&
+      (before.entry !== saved || there() !== before || hasServer(before.connection.state))
+    )
+      return { state: "unreachable" };
+    if ((!saved && how === "let-in") || ((saved || fromHub) && found.state === "access")) {
       this.#remember(listed.id, { letIn: true, hostKeys });
-      this.#persist(this.#entries(), this.#current?.id);
+      if (!saved) this.#persist(this.#entries(), this.#current?.id);
     }
     if (found.state === "no-access") return { state: "no-access" };
     if (found.state !== "access") return found;
     const { host, port, own: withOwnKey } = found;
+    const entries = this.#entries();
     const checked = checkEntry(
       {
-        ...joinedEntry(newMachineId(), pinned, { host, port, own: withOwnKey }),
+        ...joinedEntry(saved?.id ?? newMachineId(), pinned, { host, port, own: withOwnKey }),
+        ...(saved && {
+          name: saved.name,
+          icon: saved.icon,
+          connectAtStart: saved.connectAtStart,
+          ways: saved.ways,
+        }),
         adding: true,
       },
-      this.#entries(),
+      entries.filter((entry) => entry !== saved),
       undefined,
       this.#options.store.platform,
     );
     if (!checked.ok) return { state: "failed", message: checked.message };
     const { entry } = checked;
-    if (!this.#persist([...this.#entries(), entry], this.#current?.id))
+    const next = saved ? entries.map((one) => (one === saved ? entry : one)) : [...entries, entry];
+    if (!this.#persist(next, this.#current?.id))
       return { state: "failed", message: saveFailedMessage };
-    const link = this.#addEntry(entry, true);
-    link.connection.start("background");
-    this.#changed();
+    if (before) {
+      before.entry = entry;
+      delete before.typed;
+      this.#reroute(before, endpointOf(entry));
+      this.#activate(before);
+    } else {
+      const link = this.#addEntry(entry, true);
+      link.connection.start("background");
+      this.#changed();
+    }
     return { state: "joined", id: entry.id };
   }
 

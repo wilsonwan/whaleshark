@@ -19,6 +19,9 @@ export interface Computer {
   /** Its connection. */
   id: string;
   name: string;
+  serverId?: string;
+  route?: number;
+  address?: string;
   active?: boolean;
   connected: boolean;
 }
@@ -59,8 +62,15 @@ export function PhonesProvider({
   );
   return (
     <Phones value={computers.map((computer) => ({ ...computer, read: reads.get(computer.id) }))}>
-      {computers.map(({ id, active }) =>
-        active === false ? null : <Follow key={id} machine={id} sample={sample} report={report} />,
+      {computers.map(({ id, route, address, active }) =>
+        active === false ? null : (
+          <Follow
+            key={JSON.stringify([id, route, address])}
+            machine={id}
+            sample={sample}
+            report={report}
+          />
+        ),
       )}
       {children}
     </Phones>

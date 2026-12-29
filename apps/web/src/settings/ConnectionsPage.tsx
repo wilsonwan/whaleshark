@@ -131,6 +131,8 @@ function Ways({ ways }: { ways: readonly MachineWay[] }) {
 interface Row {
   id: string;
   name: string;
+  serverId?: string;
+  route?: number;
   local: boolean;
   entry?: MachineSummary;
   state: ServerState;
@@ -379,6 +381,8 @@ export function ConnectionsPage() {
           return {
             id: machine.id,
             name: machine.name,
+            serverId: machine.serverId,
+            route: machine.route,
             local: machine.kind === "local" && !store.sample,
             ...(machine.kind === "ssh" ? { entry: machine } : {}),
             active: machine.active,
@@ -413,6 +417,9 @@ export function ConnectionsPage() {
   const computers = rows.map((row) => ({
     id: row.id,
     name: row.name,
+    serverId: row.serverId,
+    route: row.route,
+    address: row.entry && sshAddress(row.entry),
     active: row.active,
     connected: row.active && row.state.state === "connected",
   }));

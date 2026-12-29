@@ -6,16 +6,31 @@ import { Button } from "../ui/Button";
 import { Dialog, DialogClose } from "../ui/Dialog";
 import type { ComputerPhones } from "./context";
 
-type Target = Pick<ComputerPhones, "id" | "name">;
+type Target = Pick<ComputerPhones, "id" | "name" | "serverId" | "route" | "address">;
+const targetOf = ({ id, name, serverId, route, address }: Target): Target => ({
+  id,
+  name,
+  serverId,
+  route,
+  address,
+});
 type Progress = Target &
   (
     | { state: "working" }
+    | { state: "changed" }
     | { state: "failed"; message: string }
     | { state: "done"; result: Result<"phones.signOutOthers">; byHand: boolean }
   );
 
 async function signOut(target: Target, computer?: ComputerPhones): Promise<Progress> {
-  if (!computer?.connected)
+  if (
+    !computer ||
+    computer.route !== target.route ||
+    computer.address !== target.address ||
+    (target.serverId && target.serverId !== computer.serverId)
+  )
+    return { ...target, state: "changed" };
+  if (!computer.connected)
     return { ...target, state: "failed", message: "Offline. Connect to this computer first." };
   const read = computer.read;
   if (!read) return { ...target, state: "failed", message: "The connection is not ready." };
@@ -28,6 +43,12 @@ async function signOut(target: Target, computer?: ComputerPhones): Promise<Progr
 
 function OutcomeText({ progress }: { progress: Progress }) {
   if (progress.state === "working") return <>Signing out…</>;
+  if (progress.state === "changed")
+    return (
+      <span className="text-error">
+        Access may remain. The saved connection changed. Choose {action} again to confirm.
+      </span>
+    );
   if (progress.state === "failed")
     return <span className="text-error">Access may remain. {progress.message}</span>;
   const { removed, keyElsewhere, keptByHub } = progress.result;
@@ -63,16 +84,16 @@ export function useSignOutOthers(computers: readonly ComputerPhones[]) {
   const run = (targets: Target[], retry = false) => {
     if (busy) return;
     setAsking(undefined);
-    const working = ({ id, name }: Target): Progress => ({ id, name, state: "working" });
+    const working = (target: Target): Progress => ({ ...targetOf(target), state: "working" });
     setProgress(
       retry
         ? progress.map((item) => (item.state === "failed" ? working(item) : item))
         : targets.map(working),
     );
-    for (const { id, name } of targets) {
-      const computer = computers.find((item) => item.id === id);
-      void signOut({ id, name }, computer).then((outcome) => {
-        setProgress((before) => before.map((item) => (item.id === id ? outcome : item)));
+    for (const target of targets) {
+      const computer = computers.find((item) => item.id === target.id);
+      void signOut(targetOf(target), computer).then((outcome) => {
+        setProgress((before) => before.map((item) => (item.id === target.id ? outcome : item)));
       });
     }
   };
@@ -85,9 +106,7 @@ export function useSignOutOthers(computers: readonly ComputerPhones[]) {
           </Button>
         }
         open={!!asking}
-        onOpenChange={(open) =>
-          setAsking(open ? computers.map(({ id, name }) => ({ id, name })) : undefined)
-        }
+        onOpenChange={(open) => setAsking(open ? computers.map(targetOf) : undefined)}
         title={`${action}?`}
         description={`This applies to ${namesText((asking ?? []).map(({ name }) => inSentence(name)))}.`}
         footer={

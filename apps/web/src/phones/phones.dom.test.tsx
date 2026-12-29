@@ -689,6 +689,57 @@ test("all saved computers are named, independent and retried only on request whe
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
+test.each([
+  ["address", { host: "elsewhere.example" }],
+  ["route", { route: 2 }],
+  ["server", { serverId: "22222222-2222-4222-8222-222222222222" }],
+] as const)(
+  "retry requires fresh confirmation after a saved computer changes its %s",
+  async (change, edit) => {
+    const here = connectedState(1, "0.8.0", canSignOut);
+    const away = sshSummary(anvilId, "Anvil", undefined, {
+      active: false,
+      route: 1,
+      ...(change === "server" && { serverId: "11111111-1111-4111-8111-111111111111" }),
+    });
+    const machines = fakeMachines([localSummary(here), away]);
+    const fake = fakeServer(here);
+    const { user } = renderApp({
+      source: createServerSource(fake.server),
+      desktop: { server: fake.server, machines: machines.part },
+    });
+    act(() => openSettings("connections"));
+    await screen.findByRole("group", { name: "Connections" });
+    await flush();
+    await user.click(signOutButton());
+    await user.click(confirm());
+    const local = machines.fake("local");
+    await act(async () => local.replyTo("phones.signOutOthers", result(signedOut)));
+    expect(results().getByText(/Offline/)).toBeTruthy();
+
+    const back = {
+      ...away,
+      ...edit,
+      active: true,
+      state: connectedState(2, "0.8.0", canSignOut, anvilId),
+    };
+    await act(async () => machines.set([localSummary(here), back]));
+    await flush();
+    const remote = machines.fake(anvilId);
+    await act(async () => remote.replyTo("phones.subscribe", result({ phones: [] }, 2)));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(remote.waiting()).not.toContain("phones.signOutOthers");
+    expect(local.waiting()).not.toContain("phones.signOutOthers");
+    expect(results().getByText(/connection changed/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await user.click(signOutButton());
+    expect(signOutDialog().getByText(/this computer and Anvil/)).toBeTruthy();
+    expect(remote.waiting()).not.toContain("phones.signOutOthers");
+    await user.click(confirm());
+    expect(remote.waiting()).toContain("phones.signOutOthers");
+  },
+);
+
 test("a phone is added over SSH with the address the app reached the computer at", async () => {
   const state = sshState(forgeId, {
     state: "connected",

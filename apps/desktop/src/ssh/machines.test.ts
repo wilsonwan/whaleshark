@@ -1731,6 +1731,52 @@ describe("joining a computer of the list", () => {
     expect(registry.list()).toHaveLength(2);
   });
 
+  test("pairing again switches a saved connection to the approved app key", async () => {
+    const mine = machine(1, {
+      serverId: kiln.id,
+      user: "old",
+      identityFile: "/keys/personal",
+      connectAtStart: false,
+    });
+    const t = joining(access(true), {}, [mine]);
+    t.registry.connect(mine.id);
+    t.last(mine.id).events.failed({
+      message: "",
+      outcome: { state: "needs-person", reason: "auth", pairingEnded: true, message: "Pair again" },
+    });
+    expect(await join(t, "let-in")).toBe(mine.id);
+    expect(t.findWay).toHaveBeenCalledExactlyOnceWith(kiln, ["own"]);
+    expect(t.store.read().data.machines).toEqual([
+      {
+        id: mine.id,
+        name: mine.name,
+        connectAtStart: false,
+        adding: true,
+        ...at,
+        serverId: kiln.id,
+        user: kiln.user,
+        hostKeys: kiln.hostKeys,
+        ownKey: true,
+      },
+    ]);
+    expect((await t.registry.keyCommand(mine.id))?.command).toContain(
+      new OwnSshFiles(folder).publicLine(),
+    );
+    expect(t.attempts).toEqual(["person", "person"]);
+  });
+
+  test("a failed check of the approved key leaves the saved connection alone", async () => {
+    const mine = machine(1, {
+      serverId: kiln.id,
+      identityFile: "/keys/personal",
+      connectAtStart: false,
+    });
+    const t = joining({ state: "other-key" }, {}, [mine]);
+    expect(await t.registry.join(kiln, "let-in")).toEqual({ state: "other-key" });
+    expect(t.store.read().data.machines).toEqual([mine]);
+    expect(t.attempts).toEqual([]);
+  });
+
   test("a computer that is there already gets the server it lacks, and keeps the one it has", async () => {
     const mine = machine(1, { serverId: kiln.id });
     const t = joining({ state: "unreachable" }, {}, [mine]);
