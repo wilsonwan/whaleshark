@@ -91,6 +91,18 @@ class QueueRulesTest {
     }
 
     @Test
+    fun aMessageSaysWhetherItBeginsATurn() {
+        val user = itemExamples.first { it.str("kind") == "user" && "turn" !in it }
+        fun begins(item: JsonObject) = (item.item().content as ItemContent.User).startsTurn
+        assertFalse(begins(user))
+        val turn = buildJsonObject {
+            put("model", "large")
+            put("effort", JsonNull)
+        }
+        assertTrue(begins(user.with("turn", turn)))
+    }
+
+    @Test
     fun attachmentMetadataIsSharedWithTimelineRevisions() {
         val user = itemExamples.first { it.str("kind") == "user" }.with("text", "")
         val name = "🌊".repeat(255)

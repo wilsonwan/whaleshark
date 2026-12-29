@@ -76,6 +76,32 @@ class ScriptedMissions {
             put("at", at)
         }
 
+        /** A thread as the directory lists it. Its [id] is the one of its part. */
+        fun thread(
+            id: String,
+            title: String,
+            state: String = "working",
+            session: String? = null,
+            mission: String = "shop",
+            createdAt: Long = 1,
+        ) = buildJsonObject {
+            put("id", id(id))
+            put("seq", 1)
+            put("kind", "mission-thread")
+            putJsonObject("data") {
+                put("mission", id(mission))
+                put("title", title)
+                put("state", state)
+                put("since", createdAt)
+                put("session", session)
+                put("about", "")
+                put("origin", "coordinator")
+                put("resolvedAt", createdAt.takeIf { state == "resolved" })
+                put("resolvedBy", "coordinator".takeIf { state == "resolved" })
+                put("createdAt", createdAt)
+            }
+        }
+
         val agent = buildJsonObject {
             put("agent", "fake")
             put("model", null as String?)

@@ -197,7 +197,7 @@ private fun ThreadLine(view: MissionView, thread: MissionThread) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OneLine(
-                    thread.part.title,
+                    thread.title,
                     MaterialTheme.typography.bodyLarge,
                     Modifier.weight(1f),
                     weight = if (thread.unread) FontWeight.Medium else FontWeight.Normal,
@@ -355,7 +355,7 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
         "ask-${ask.id}",
         if (item.below) null else if (ask.look) ThreadState.REVIEW else ThreadState.WAITING,
         listOfNotNull(
-                item.thread?.part?.title?.takeUnless { item.below },
+                item.thread?.title?.takeUnless { item.below },
                 waiting(ask.at, view.now),
             )
             .joinToString(" · "),

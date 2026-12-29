@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -34,10 +35,15 @@ private val turning =
 
 /** How a thread stands. The signs differ by shape, as not everybody sees the colours. */
 @Composable
-internal fun ThreadSign(state: ThreadState, still: Boolean, modifier: Modifier = Modifier) {
+internal fun ThreadSign(
+    state: ThreadState,
+    still: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = signSize,
+) {
     val colors = LocalWhalesharkColors.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    val sign = modifier.size(signSize)
+    val sign = modifier.size(size)
     when (state) {
         ThreadState.WORKING -> Arc(colors[ColorTokens.statusWorking], still, sign)
         ThreadState.REVIEW ->
@@ -64,16 +70,18 @@ internal fun ThreadSign(state: ThreadState, still: Boolean, modifier: Modifier =
                     }
                 }
             }
+        ThreadState.QUEUED,
         ThreadState.SUGGESTED -> Canvas(sign) { ring(quiet) }
         ThreadState.RESOLVED,
         ThreadState.ARCHIVED ->
             Canvas(sign.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
                 drawCircle(quiet, radius + line / 2)
+                val (width, height) = this.size
                 val tick =
                     Path().apply {
-                        moveTo(size.width * 0.32f, size.height * 0.52f)
-                        lineTo(size.width * 0.45f, size.height * 0.65f)
-                        lineTo(size.width * 0.69f, size.height * 0.38f)
+                        moveTo(width * 0.32f, height * 0.52f)
+                        lineTo(width * 0.45f, height * 0.65f)
+                        lineTo(width * 0.69f, height * 0.38f)
                     }
                 drawPath(
                     tick,

@@ -51,7 +51,8 @@ internal fun namedWords(text: String, code: Boolean = false): List<NamedWord> =
 
 /** Marks the words that look like names of files, where no link of the text stands already. */
 internal fun AnnotatedString.withNames(): AnnotatedString {
-    val links = listOf("address", FILE, TARGET).flatMap { getStringAnnotations(it, 0, length) }
+    val links =
+        listOf("address", FILE, TARGET, THREAD).flatMap { getStringAnnotations(it, 0, length) }
     val codes = getStringAnnotations(CODE, 0, length)
     val names = buildList {
         addAll(

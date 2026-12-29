@@ -102,6 +102,24 @@ A project opens as a chat with its coordinator. You can write to it at any time.
 sessions are one grey line, such as "3 sessions reported · 2 parts merged". Press it to read them.
 The chat also has a line for each thread that the coordinator starts or writes to.
 
+On your phone, such a line shows the name of the thread and a sign for how it stands now, also in an
+older message. Its name is dark while the thread waits for you. Press the line to open the thread,
+and **Go back** to return to the same place in the chat.
+
+- Below a message stand the threads that the coordinator started with it.
+- Above a message stands the thread it is about: one that had news, or one that the coordinator
+  wrote to. The small arrow beside it opens what was reported. For several threads, one line says
+  "3 threads" and opens to each of them and to the reports. Until the coordinator answers, the line
+  says "3 threads reported".
+- Without a message that it belongs to, a line stands alone.
+
+A name that the coordinator writes as a link to a thread opens it too.
+
+On your phone, the chat and its threads also show when something was said. When you come back, the
+line **New** stands above the first message that you have not seen on this phone. In a thread, what
+the coordinator told it is one line, "Task from the coordinator" or "From the coordinator". Press it
+to read the words, and **Show the chat** to go to the coordinator.
+
 When a refresh shows that pending or failed checks have passed on a part’s pull request, the
 coordinator gets the news automatically.
 
@@ -134,7 +152,7 @@ part with the session that works on it. The threads stand in groups, by what eac
   question. Answer right below the row.
 - **Ready for review**: the pull request is open, or the coordinator has a result to show you.
 - **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
-  waits.
+  waits. A thread that waits for room to start is here too.
 - **Idle**: nothing goes on, and nothing waits for you.
 - **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.

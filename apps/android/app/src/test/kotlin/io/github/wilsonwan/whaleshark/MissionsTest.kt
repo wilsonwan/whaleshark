@@ -1236,47 +1236,45 @@ class MissionsTest : ShellFixture() {
         tag("timeline").performScrollToNode(hasText("Start with the cart"))
     }
 
-    private fun line(seq: Int, act: String, vararg titles: String) = buildJsonObject {
-        put("kind", "threads")
-        put("id", "l$seq")
-        put("seq", seq)
-        put("rev", seq)
-        put("time", now)
-        put("act", act)
-        putJsonArray("threads") {
-            for (title in titles) addJsonObject {
-                put("id", id("cart"))
-                put("session", null as String?)
-                put("title", title)
+    private fun line(seq: Int, act: String, vararg threads: Pair<String, String>) =
+        buildJsonObject {
+            put("kind", "threads")
+            put("id", "l$seq")
+            put("seq", seq)
+            put("rev", seq)
+            put("time", now)
+            put("act", act)
+            putJsonArray("threads") {
+                for ((name, title) in threads) addJsonObject {
+                    put("id", id(name))
+                    put("session", null as String?)
+                    put("title", title)
+                }
             }
         }
-    }
 
     @Test
     fun theChatSaysWhichThreadsWereStartedAndWrittenTo() = runTest {
         open(
             listOf(
-                line(1, "started", "The cart"),
-                line(2, "sent", "The cart", "The mails"),
-                line(3, "put-aside", "One\u202ETwo"),
+                line(1, "started", "cart" to "The cart"),
+                line(2, "sent", "mail" to "The mails"),
+                line(3, "put-aside", "other" to "One\u202ETwo"),
             )
         )
         go("place-MISSIONS", "project-${id("shop")}")
         for ((item, words) in
             listOf(
-                "item-l1" to "Started a thread: The cart",
-                "item-l2" to "Wrote to 2 threads: The cart, The mails",
+                "item-l1" to "Started the thread The cart, resolved",
+                "item-l2" to "Wrote to the thread The mail after an order, suggested",
             )) {
             tag("timeline").performScrollToNode(hasTestTag(item))
-            compose
-                .onNode(hasText(words))
-                .assertContentDescriptionEquals(words)
-                .assertHasNoClickAction()
+            compose.onNodeWithContentDescription(words).assertHasNoClickAction()
         }
         tag("timeline").performScrollToNode(hasTestTag("item-l3"))
         compose
-            .onNodeWithContentDescription("Thread: One", substring = true)
-            .assertTextContains("202E", substring = true)
+            .onNodeWithContentDescription("Thread One", substring = true)
+            .assert(hasContentDescription("202E", substring = true))
     }
 
     @Test

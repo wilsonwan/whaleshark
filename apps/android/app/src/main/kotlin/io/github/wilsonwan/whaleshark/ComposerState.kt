@@ -356,6 +356,7 @@ internal class ComposerState(
                 machine.drafts.endEdit(key)
                 input.moveCaret(draft.text.length)
             }
+            machine.unseen.sent(id)
         }
         return true
     }

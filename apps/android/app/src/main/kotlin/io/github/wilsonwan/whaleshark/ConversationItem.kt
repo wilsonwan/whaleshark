@@ -73,15 +73,21 @@ internal fun ConversationItem(
             val zone = remember { ZoneId.systemDefault() }
             return DayLine(item.day(zone), zone)
         }
+        RowPart.TIME -> return TimeLine(item.time)
+        RowPart.NEW -> return NewLine()
         RowPart.NEWS -> return NewsLine(row) { open(row.key) }
+        RowPart.THREADS -> return SentLine(row) { open(row.key) }
         RowPart.EARLIER ->
             return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
-        RowPart.ITEM ->
-            (item.content as? ItemContent.User)
-                ?.takeIf { it.news != null }
-                ?.let {
-                    return NewsText(it.text)
-                }
+        RowPart.ITEM -> {
+            val told = item.content as? ItemContent.User
+            if (told?.news != null) return NewsText(told.text)
+            if (told != null && row.words.isNotEmpty())
+                return ToldLine(row, told, subagents) { open(row.key) }
+            val threads = LocalChatThreads.current
+            if (threads != null && row.threads != null)
+                return ThreadsAlone(row, threads) { open(row.key) }
+        }
     }
     Column(
         Modifier.fillMaxWidth()
@@ -100,7 +106,11 @@ internal fun ConversationItem(
             is ItemContent.Proof -> ProofCard(content, item.id)
             is ItemContent.Threads -> ThreadsLine(content)
             is ItemContent.Agent ->
-                Answer(checkNotNull(row.markdown), cache, speech, lastAnswer, onParsed)
+                Answer(checkNotNull(row.markdown), cache, speech, lastAnswer, onParsed) {
+                    val threads = LocalChatThreads.current
+                    if (threads != null && row.lines.isNotEmpty())
+                        ThreadsBelow(row, threads) { open(row.key) }
+                }
             is ItemContent.Notice ->
                 Surface(
                     Modifier.fillMaxWidth(),
@@ -148,6 +158,7 @@ private fun Answer(
     speech: Speech?,
     last: Boolean,
     onParsed: () -> Unit,
+    below: @Composable () -> Unit,
 ) {
     val parsed = rememberMarkdown(source, cache, onParsed)
     val context = LocalContext.current
@@ -158,6 +169,7 @@ private fun Answer(
     ) {
         Markdown(parsed)
     }
+    below()
     if (last && parsed.blocks.isNotEmpty() && !source.streaming) AnswerActions(source.text, speech)
 }
 
@@ -258,6 +270,8 @@ internal fun UserText(
     message: ItemContent.User,
     id: String? = null,
     sessions: SubagentLinks = SubagentLinks(),
+    /** Whether a line above already says who sent it, so that it stands on the page in full. */
+    bare: Boolean = false,
 ) {
     val watch = message.watchAuthor()
     val origin = message.from?.let { senderOf(it, sessions) }
@@ -293,9 +307,9 @@ internal fun UserText(
                     if (text.isNotEmpty()) add(text)
                     files.forEach { add(revealHidden(it.description()).text) }
                 }
-                .joinToString("\n", prefix = "${author ?: "You"}: ")
+                .joinToString("\n", prefix = if (bare) "" else "${author ?: "You"}: ")
         }
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(bare) }
     var overflow by remember { mutableStateOf(false) }
     var quoteOverflow by remember { mutableStateOf(false) }
     val style = conversationText
@@ -304,13 +318,15 @@ internal fun UserText(
     @Composable
     fun Body() {
         Column(
-            Modifier.background(
-                    MaterialTheme.colorScheme.primaryContainer,
-                    RoundedCornerShape(24.dp),
-                )
-                .padding(horizontal = 18.dp, vertical = 12.dp)
+            if (bare) Modifier
+            else
+                Modifier.background(
+                        MaterialTheme.colorScheme.primaryContainer,
+                        RoundedCornerShape(24.dp),
+                    )
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
-            if (author != null)
+            if (author != null && !bare)
                 Text(
                     author,
                     Modifier.testTag(
@@ -362,8 +378,8 @@ internal fun UserText(
                 val go = links[index]?.let(LocalQuoteAction.current)
                 SentQuote(quote, index, expanded, go) { quoteOverflow = true }
             }
-            val bare = message.attachments.isEmpty() && quotes.isEmpty() && notes == null
-            if (text.isNotEmpty() || bare)
+            val empty = message.attachments.isEmpty() && quotes.isEmpty() && notes == null
+            if (text.isNotEmpty() || empty)
                 Text(
                     text,
                     Modifier.semantics { contentDescription = label },
@@ -387,6 +403,10 @@ internal fun UserText(
                     style = MaterialTheme.typography.labelLarge,
                 )
         }
+    }
+    if (bare && author != null) {
+        if (message.text.isEmpty()) Body() else Copyable(message.text) { Body() }
+        return
     }
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.CenterEnd) {
         Box(Modifier.widthIn(max = maxWidth * WIDEST_MESSAGE)) {

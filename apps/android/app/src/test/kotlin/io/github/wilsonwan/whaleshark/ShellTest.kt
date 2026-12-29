@@ -301,6 +301,7 @@ abstract class ShellFixture(
     }
 
     internal var commentStore = KeptComments()
+    internal val seenPlaces = KeptPlaces()
     internal var foldStore = KeptFolds()
     internal val drawings = ScriptedDrawings()
     internal val decoders = ScriptedDecoders()
@@ -468,6 +469,7 @@ abstract class ShellFixture(
                     comments = commentStore,
                     folds = foldStore,
                     clock = testScheduler.timeSource,
+                    places = seenPlaces,
                 )
                 .also {
                     it.fetchFirst = { phone.fetchBeforeWorktree }
