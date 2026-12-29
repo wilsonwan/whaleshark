@@ -1,7 +1,10 @@
 package io.github.wilsonwan.whaleshark
 
+import android.content.ClipboardManager
 import androidx.activity.ComponentDialog
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
@@ -40,6 +43,14 @@ class SuggestionSheetTest : SuggestionFixture() {
     private fun FakeMachine.tasks() =
         sent("changeTask").map { it.getValue("task").jsonPrimitive.content }
 
+    private fun savedOnce() {
+        assertEquals("Task saved", outcome())
+        tag("suggestion-outcome")
+            .assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+            )
+    }
+
     @Test
     fun theWholeTaskIsRead() = runTest {
         val long = "First line\n\n" + "A sentence of the task. ".repeat(100)
@@ -72,6 +83,35 @@ class SuggestionSheetTest : SuggestionFixture() {
         assertEquals(JsonPrimitive(original), call["ifUnchanged"])
         assertEquals(JsonPrimitive(next), call["task"])
         reads(revealHidden(next).text)
+    }
+
+    @Test
+    fun copyingTheTaskKeepsItsLineBreaksAndOriginalCharacters() = runTest {
+        val original = "\nA\u200bcart 🌱\u2060\n\nhidden character U+200B\n"
+        sheet { suggestions(planned(cart, original)) }
+        val shown =
+            tag("suggestion-task").fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        assertEquals(revealHidden(original).text, shown.text)
+        assertEquals(original, selectionText(listOf(shown)))
+        val end = shown.text.indexOf("\n\n")
+        assertEquals("A\u200bcart 🌱\u2060", selectionText(listOf(shown.subSequence(1, end))))
+        assertEquals("\n", selectionText(listOf(shown.subSequence(0, 1))))
+    }
+
+    @Test
+    fun theCopyButtonTakesTheCharacterBehindTheMark() = runTest {
+        val original = "Cart \u200b total"
+        sheet { suggestions(planned(cart, original)) }
+        tag("suggestion-task").performTouchInput {
+            down(Offset(4f, centerY))
+            advanceEventTime(1000)
+            for (step in 1..4) moveTo(Offset(right * step / 4, centerY), 100)
+            up()
+        }
+        awaits { shows("copy-selection") }
+        press("copy-selection")
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        assertEquals(original, clipboard.primaryClip!!.getItemAt(0).text.toString())
     }
 
     @Test
@@ -136,6 +176,7 @@ class SuggestionSheetTest : SuggestionFixture() {
         write("Build the cart well.")
         press("save-task")
         reads("Build the cart well.")
+        savedOnce()
         val sent = fake.sent("changeTask").single()
         assertEquals(JsonPrimitive(task), sent["ifUnchanged"])
         assertEquals(emptyList<List<String>>(), fake.starts())
@@ -154,6 +195,10 @@ class SuggestionSheetTest : SuggestionFixture() {
         settle()
         assertEquals(listOf(listOf("cart")), fake.starts())
         gone("suggestion-sheet")
+        gone("suggestion-outcome")
+        fake.change(listed(cart, "working", session = "one"))
+        pass(500)
+        assertEquals("Started the thread The cart", outcome())
     }
 
     @Test
@@ -287,6 +332,7 @@ class SuggestionSheetTest : SuggestionFixture() {
         assertEquals(listOf("Mine."), fake.tasks())
         assertFalse("ifUnchanged" in fake.sent("changeTask").single())
         reads("Mine.")
+        savedOnce()
         assertEquals(emptyList<List<String>>(), fake.starts())
     }
 
@@ -301,6 +347,7 @@ class SuggestionSheetTest : SuggestionFixture() {
         fake.failNext("missions.changeTask", "conflict", "It is another one now.")
         press("save-task")
         assertTrue(has(CHANGED_ELSEWHERE))
+        gone("suggestion-outcome")
         assertFalse(has("It is another one now."))
         written("Mine.")
         press("take-other")

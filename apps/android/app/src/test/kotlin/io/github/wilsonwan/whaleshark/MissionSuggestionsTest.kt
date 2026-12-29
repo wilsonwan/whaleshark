@@ -202,6 +202,28 @@ class MissionSuggestionsTest : SuggestionFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun retryingKeepsTheNextStartInPlace() = runTest {
+        val reason = "The folder for the cart is missing. ".repeat(5)
+        val fake = shop(threads = listOf(listed(cart, why = reason), listed(pay), listed(mail)))
+        openChat()
+        tag(start("cart")).assertTextEquals("Try again")
+        val next = top(start("pay"))
+        val last = top(start("mail"))
+        val held = fake.hold("missions.startThreads")
+        press(start("cart"))
+        gone(start("cart"))
+        assertEquals(next, top(start("pay")), 1f)
+        press(start("pay"))
+        held.complete(Unit)
+        fake.change(listed(cart, "working", session = "one"))
+        settle()
+        assertEquals(listOf(listOf("cart"), listOf("pay")), fake.starts())
+        assertEquals("The cart, Keeps what the person wants to buy., started", said("cart"))
+        assertEquals(last, top(start("mail")), 1f)
+    }
+
+    @Test
     fun twoPressedQuicklyBothStart() = runTest {
         val fake = shop()
         openChat()
@@ -585,6 +607,27 @@ class MissionSuggestionsTest : SuggestionFixture() {
         assertEquals(place, top("suggestion-${id("cart")}"), 1f)
         gone("start-suggestions")
         assertEquals("the card keeps its height", under, top("item-u26"), 1f)
+    }
+
+    @Test
+    fun startingFromTheSheetKeepsTheLastCardInPlace() = runTest {
+        val before = (1..24).map { say(it, "Message $it") }
+        val threads = listOf(listed(cart, card = 25), listed(pay, card = 25))
+        val fake = shop(before + suggests(25, cart, pay), threads)
+        openChat()
+        tag("start-suggestions").assertTextEquals("Start 2 threads").assertIsDisplayed()
+        val place = top("suggestion-${id("cart")}")
+        val next = top(start("pay"))
+        press("suggestion-${id("cart")}")
+        press("start-suggestion")
+        gone("suggestion-sheet")
+        gone("start-suggestions")
+        assertEquals(listOf(listOf("cart")), fake.starts())
+        assertEquals(place, top("suggestion-${id("cart")}"), 1f)
+        assertEquals(next, top(start("pay")), 1f)
+        fake.change(listed(cart, "working", session = "one"))
+        settle()
+        assertEquals(next, top(start("pay")), 1f)
     }
 
     @Test

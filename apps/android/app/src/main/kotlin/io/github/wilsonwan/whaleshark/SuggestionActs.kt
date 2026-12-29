@@ -337,7 +337,7 @@ internal class SuggestionActs(private val machine: MachineSessions) {
         for (thread in threads) watching[thread] = report
     }
 
-    private fun say(place: String, threads: List<String>, words: String) {
+    fun say(place: String, threads: List<String>, words: String) {
         val notice = SuggestionNotice(place, threads, words)
         notices += notice
         machine.scope.launch {

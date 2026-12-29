@@ -137,6 +137,10 @@ internal fun Selectable(
     }
 }
 
+internal fun selectionText(parts: List<AnnotatedString>): String? =
+    parts.singleOrNull()?.verbatim()
+        ?: parts.joinToString("\n") { it.written() }.trim('\n').takeIf { it.isNotBlank() }
+
 @Composable
 private fun SelectionBar(
     words: Rect,
@@ -164,9 +168,9 @@ private fun SelectionBar(
     val aside = if (source == null) LocalSideChat.current?.ask else cite(quotes?.aside)
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     fun take(use: (String) -> Unit) {
-        val text = selection.selectedTexts.joinToString("\n") { it.written() }.trim('\n')
+        val text = selectionText(selection.selectedTexts)
         selection.clear()
-        if (text.isNotBlank()) use(text)
+        if (text != null) use(text)
     }
     Popup(remember(words, gap) { BesideWords(words, gap) }) {
         Surface(

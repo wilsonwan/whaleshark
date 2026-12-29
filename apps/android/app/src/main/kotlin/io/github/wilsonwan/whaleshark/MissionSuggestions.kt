@@ -27,14 +27,13 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -50,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -103,17 +103,14 @@ internal fun SuggestionCard(row: ConversationRow) {
             }
         }
     val rest = remember(suggestions, card) { suggestions.rest(card) }
-    val height = remember { intArrayOf(0) }
-    var kept by remember(threads, later.taken) { mutableIntStateOf(0) }
     rest.Settles()
     Box(
         Modifier.fillMaxWidth()
             .onGloballyPositioned {
                 val top = it.positionInWindow().y
                 rest.placed(top, top + it.size.height, scrolls())
-                height[0] = it.size.height
             }
-            .heightIn(min = with(LocalDensity.current) { kept.toDp() })
+            .keepHeightOnStart(faces)
             .testTag("item-$card")
             .guarded(rest.guard)
             .semantics { isTraversalGroup = true }
@@ -124,15 +121,39 @@ internal fun SuggestionCard(row: ConversationRow) {
             LocalLookColors.current.box,
             border = BorderStroke(1.dp, LocalLookColors.current.boxLine),
         ) {
-            OnBox {
-                CardContent(suggestions, threads, faces, rest) { ids ->
-                    kept = height[0]
-                    suggestions.start(ids)
-                }
-            }
+            OnBox { CardContent(suggestions, threads, faces, rest) }
         }
     }
 }
+
+@Composable
+private fun Modifier.keepHeightOnStart(faces: List<State<SuggestionFace>>): Modifier =
+    then(
+        remember(faces, LocalDensity.current) {
+            val starting by derivedStateOf {
+                faces.count {
+                    val face = it.value
+                    face.act == SuggestionAct.CHANGE ||
+                        face.stand == SuggestionStand.STARTING ||
+                        face.stand == SuggestionStand.IN_LINE ||
+                        face.stand == SuggestionStand.STARTED
+                }
+            }
+            var previous = IntSize.Zero
+            var count = 0
+            var kept = 0
+            Modifier.layout { measurable, constraints ->
+                val now = starting
+                if (constraints.maxWidth != previous.width || now == 0) kept = 0
+                else if (now > count) kept = previous.height
+                count = now
+                val minimum = kept.coerceIn(constraints.minHeight, constraints.maxHeight)
+                val child = measurable.measure(constraints.copy(minHeight = minimum))
+                previous = IntSize(child.width, child.height)
+                layout(child.width, child.height) { child.place(0, 0) }
+            }
+        }
+    )
 
 @Composable
 private fun CardContent(
@@ -140,7 +161,6 @@ private fun CardContent(
     threads: List<ThreadMention>,
     faces: List<State<SuggestionFace>>,
     rest: CardRest,
-    start: (List<String>) -> Unit,
 ) {
     val shown by
         remember(faces) {
@@ -166,13 +186,13 @@ private fun CardContent(
         }
         for (index in shown) key(threads[index].id) {
             SuggestionRow(suggestions, threads[index], faces[index]) {
-                start(listOf(threads[index].id))
+                suggestions.start(listOf(threads[index].id))
             }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = cardSide)) {
             UnderRows(suggestions, threads, faces, shown)
             if (rest.guard.covered) MessageLine(COVERS_CARD)
-            StartAll(suggestions, threads, faces, Modifier.align(Alignment.End), start)
+            StartAll(suggestions, threads, faces, Modifier.align(Alignment.End))
         }
     }
 }
@@ -235,7 +255,6 @@ private fun StartAll(
     threads: List<ThreadMention>,
     faces: List<State<SuggestionFace>>,
     modifier: Modifier,
-    start: (List<String>) -> Unit,
 ) {
     val startable by
         remember(faces) {
@@ -251,7 +270,7 @@ private fun StartAll(
         enabled = suggestions.able,
         look = Look.FILLED,
     ) {
-        start(startable)
+        suggestions.start(startable)
     }
 }
 
@@ -351,6 +370,7 @@ private fun SuggestionRow(
                         )
             }
             .heightIn(min = touchTarget)
+            .keepHeightOnStart(remember(state) { listOf(state) })
             .padding(horizontal = cardSide, vertical = 4.dp),
         { Words(face.title, line, stand) },
         { SuggestionEnd(suggestions, thread, face, start) },

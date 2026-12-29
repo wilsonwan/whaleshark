@@ -69,6 +69,8 @@ internal class ChatSuggestions(
 
     fun putAway(thread: String, away: Boolean) = acts.putAway(mission, thread, away, place)
 
+    fun taskSaved(thread: String) = acts.say(place, listOf(thread), "Task saved")
+
     val outcomes
         get() = acts.outcomes(place)
 

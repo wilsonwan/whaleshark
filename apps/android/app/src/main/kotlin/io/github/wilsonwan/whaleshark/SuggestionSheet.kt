@@ -293,7 +293,7 @@ private class SheetActs(
     private val mission = suggestions.mission
 
     /** Saves over the task that the change was made from, or with [over] over any other. */
-    fun save(over: Boolean = false, then: () -> Unit = {}) {
+    fun save(over: Boolean = false, then: () -> Unit = { suggestions.taskSaved(thread) }) {
         val task = draft.text
         val before = draft.known
         acts.change(
@@ -426,7 +426,7 @@ private fun Written(name: String, text: String, tag: String) =
 @Composable
 private fun TaskText(text: String, tag: String) = Selectable {
     Text(
-        remember(text) { revealHidden(text) },
+        remember(text) { revealHidden(text, verbatim = true) },
         Modifier.testTag(tag),
         inlineContent = marks,
     )
