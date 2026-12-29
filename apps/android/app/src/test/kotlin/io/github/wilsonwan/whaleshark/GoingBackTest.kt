@@ -410,7 +410,7 @@ class GoingBackTest : ConversationFixture() {
                     row(i).changed {
                         put("kind", "agent")
                         put("author", "Agent")
-                        put("model", JsonNull)
+                        put("model", "model-${i % 2}")
                         put("streaming", false)
                     }
             },
@@ -420,6 +420,7 @@ class GoingBackTest : ConversationFixture() {
         await(hasText("message 40"))
         val store = sessions.timeline.value!!
         assertTrue(store.snapshot.value.detached)
+        assertEquals(240L, store.snapshot.value.newerUntil)
         hold("message 40")
         choose("message-go-back")
         box.assertTextContains("message 40")
