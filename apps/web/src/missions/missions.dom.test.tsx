@@ -484,14 +484,20 @@ test("a new project cannot use the only folder when it belongs to a private sess
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-  expect(dialog.getByRole("button", { name: "Add a folder" })).toBeTruthy();
+  await user.click(dialog.getByRole("button", { name: "Add context" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Folder" }));
+  await user.click(await screen.findByRole("button", { name: "Choose" }));
+  const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
+  expect(list.getAllByRole("button").map((row) => row.textContent)).toEqual([
+    "Find, make or clone another folder…",
+  ]);
 });
 
 test("a new project survives a visit to Settings", async () => {
   const { user } = renderApp({ source: friendsSource() });
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
-  await user.type(screen.getByRole("textbox", { name: "Title" }), "Kite");
+  await user.type(screen.getByRole("textbox", { name: "Name" }), "Kite");
   await user.type(screen.getByRole("textbox", { name: "Goal" }), "Fly");
   await user.keyboard("{Control>},{/Control}");
   await screen.findByRole("group", { name: "General" });
@@ -500,7 +506,7 @@ test("a new project survives a visit to Settings", async () => {
   await user.keyboard("{Escape}");
   await user.keyboard("{Escape}");
   await screen.findByRole("dialog", { name: "New project" });
-  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Kite");
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", "Kite");
   expect(screen.getByRole("textbox", { name: "Goal" })).toHaveProperty("value", "Fly");
 });
 
@@ -510,7 +516,7 @@ test("a new project survives losing the connection before the first project star
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const form = () => within(screen.getByRole("dialog", { name: "New project" }));
-  await user.type(form().getByRole("textbox", { name: "Title" }), "Kite school");
+  await user.type(form().getByRole("textbox", { name: "Name" }), "Kite school");
   await user.type(form().getByRole("textbox", { name: "Goal" }), "Book a lesson.");
   await user.click(form().getByRole("button", { name: "Models, limits and rules" }));
   const rules = form().getByRole("textbox", { name: "Rules" });
@@ -525,50 +531,15 @@ test("a new project survives losing the connection before the first project star
       tooOld: false,
     }),
   );
-  const start = () => form().getByRole("button", { name: "Start" });
-  expect(start().hasAttribute("disabled")).toBe(true);
+  const call = vi.spyOn(source.missions!, "call");
+  await user.click(form().getByRole("button", { name: "Create project" }));
+  expect(form().getByRole("alert").textContent).toMatch(/not connected/);
+  expect(call).not.toHaveBeenCalled();
   act(() => source.missions!.sync({ source: "sample" }));
-  expect(start().hasAttribute("disabled")).toBe(false);
+  expect(form().queryByRole("alert")).toBeNull();
   expect(form().getByDisplayValue("Ask first.")).toBeTruthy();
   expect(form().getByDisplayValue("Kite school")).toBeTruthy();
   expect(form().getByDisplayValue("Book a lesson.")).toBeTruthy();
-});
-
-test("a new project needs a title, a goal and a folder, and starts at once", async () => {
-  const source = createMockSource({
-    projects: [project("p1", "whale"), project("p2", "website")],
-    sessions: [session("mine")],
-  });
-  const { user } = renderApp({ source });
-  await user.click(sidebar().getByRole("button", { name: "Projects" }));
-  await user.click(await screen.findByRole("button", { name: "New project" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
-  await waitFor(() =>
-    expect(document.activeElement).toBe(dialog.getByRole("textbox", { name: "Title" })),
-  );
-  await user.click(dialog.getByRole("button", { name: "Start" }));
-  for (const problem of [
-    "Give it a title.",
-    "Say what the goal is.",
-    "Choose a folder to work in.",
-  ])
-    expect(dialog.getByText(problem)).toBeTruthy();
-  await user.type(dialog.getByRole("textbox", { name: "Title" }), "The new shop");
-  await user.type(dialog.getByRole("textbox", { name: "Goal" }), "People can order.");
-  await user.click(dialog.getByRole("combobox", { name: "Add a folder" }));
-  await user.click(await screen.findByRole("option", { name: /website/ }));
-  await user.click(dialog.getByRole("button", { name: "Start" }));
-  await waitFor(() => expect(view().kind).toBe("mission"));
-  const [row] = source.missions!.snapshot().rows.values();
-  const { mission } = await source.missions!.call("missions.get", { id: row!.id });
-  expect(mission).toMatchObject({
-    title: "The new shop",
-    goal: "People can order.",
-    folders: ["p2"],
-    maxSessions: 4,
-    endless: false,
-  });
-  expect(mission.rules).toContain("Ask before a release");
 });
 
 test("changing a project offers only ordinary folders", async () => {
@@ -576,9 +547,12 @@ test("changing a project offers only ordinary folders", async () => {
   act(() => source.put({ projects: [{ ...project("private"), withoutFolder: true }] }));
   await user.click(await screen.findByRole("button", { name: "Project menu" }));
   await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  await user.click(await screen.findByRole("combobox", { name: "Add a folder" }));
-  expect(await screen.findByRole("option", { name: /website/ })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: /private/ })).toBeNull();
+  await user.click(await screen.findByRole("button", { name: "Add context" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Folder" }));
+  await user.click(await screen.findByRole("button", { name: "Choose" }));
+  const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
+  expect(list.getByRole("button", { name: "website" })).toBeTruthy();
+  expect(list.queryByRole("button", { name: "private" })).toBeNull();
 });
 
 test("the coordinator's own session shows as its project", async () => {
@@ -633,36 +607,40 @@ test.each(["Ask about this", "Ask in side chat"])(
   },
 );
 
-test.each(["Start", "Save"])("%s prevents edits until the project is saved", async (action) => {
-  const source =
-    action === "Save"
-      ? friendsSource()
-      : createMockSource({ projects: [project("p1")], sessions: [] });
-  const { user } = renderApp({ source });
-  if (action === "Save") {
-    await user.click(sidebar().getByRole("button", { name: title }));
-    await user.click(await screen.findByRole("button", { name: "Project menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  } else {
-    await user.click(sidebar().getByRole("button", { name: "Projects" }));
-    await user.click(await screen.findByRole("button", { name: "New project" }));
-    await user.type(await screen.findByRole("textbox", { name: "Title" }), "Kite school");
-  }
-  const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
-  await user.clear(goal);
-  await user.type(goal, "Book a lesson");
-  vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
-  await user.click(button(action));
-  expect(button(action).hasAttribute("disabled")).toBe(true);
-  await user.type(goal, " later");
-  expect(goal.value).toBe("Book a lesson");
-});
+test.each(["Create project", "Save"])(
+  "%s prevents edits until the project is saved",
+  async (action) => {
+    const source =
+      action === "Save"
+        ? friendsSource()
+        : createMockSource({ projects: [project("p1")], sessions: [] });
+    const { user } = renderApp({ source });
+    if (action === "Save") {
+      await user.click(sidebar().getByRole("button", { name: title }));
+      await user.click(await screen.findByRole("button", { name: "Project menu" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+    } else {
+      await user.click(sidebar().getByRole("button", { name: "Projects" }));
+      await user.click(await screen.findByRole("button", { name: "New project" }));
+      await user.type(await screen.findByRole("textbox", { name: "Name" }), "Kite school");
+    }
+    const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
+    await user.clear(goal);
+    await user.type(goal, "Book a lesson");
+    vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
+    await user.click(button(action));
+    if (action === "Save") expect(button(action).hasAttribute("disabled")).toBe(true);
+    else expect(button("Creating…").ariaDisabled).toBe("true");
+    await user.type(goal, " later");
+    expect(goal.value).toBe("Book a lesson");
+  },
+);
 
 test("renaming a project keeps the goal saved on another device", async () => {
   const { user, source } = await open();
   await user.click(await screen.findByRole("button", { name: "Project menu" }));
   await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  const field = await screen.findByRole("textbox", { name: "Title" });
+  const field = await screen.findByRole("textbox", { name: "Name" });
   await act(async () => {
     await source.missions!.call("missions.update", { id: missionId, goal: "New goal" });
   });
@@ -685,7 +663,7 @@ test("saving an unchanged project closes without writing it", async () => {
   await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
   const call = vi.spyOn(source.missions!, "call");
   await user.click(button("Save"));
-  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull());
   expect(call).not.toHaveBeenCalledWith("missions.update", expect.anything());
 });
 

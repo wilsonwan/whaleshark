@@ -57,9 +57,9 @@ export function Part({
   );
 }
 
-export function FieldError({ error }: { error?: string | undefined }) {
+export function FieldError({ id, error }: { id?: string; error?: string | undefined }) {
   return error ? (
-    <p role="alert" className="text-small text-error">
+    <p id={id} role="alert" className="text-small text-error">
       {error}
     </p>
   ) : null;

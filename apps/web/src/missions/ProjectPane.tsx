@@ -21,7 +21,7 @@ import { Tabs, type TabItem } from "../ui/Tabs";
 import { beginMessage, openById } from "./act";
 import { ContextTab } from "./ContextTab";
 import { Decisions } from "./Decisions";
-import { Goal, GoalCard } from "./Goal";
+import { GoalCard, GoalOf } from "./Goal";
 import { NeedsYou } from "./NeedsYou";
 import { showCard } from "../requests";
 import { Rules } from "./Rules";
@@ -103,7 +103,7 @@ const paneTabs: readonly PaneTab[] = [
     isThere: ({ hasLibrary }) => !hasLibrary,
     Panel: ({ shown: { store, offline }, detail, disabled }) => (
       <>
-        {!hasCard(detail) && <Goal goal={detail.mission.goal} />}
+        {!hasCard(detail) && <GoalOf mission={detail.mission} />}
         <Rules store={store} detail={detail} offline={offline} disabled={disabled} />
       </>
     ),

@@ -1,13 +1,26 @@
-import { useOrderedFolders } from "../folder-pins";
 import {
   defaultMissionRules,
   defaultMissionSessions,
   missionLimits,
+  missionLookFor,
   type MissionAgent,
 } from "@whaleshark/protocol";
-import { ChevronRight } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type SetStateAction,
+} from "react";
+import { flushSync } from "react-dom";
+import { focusComposer } from "../composer";
+import { useOrderedFolders } from "../folder-pins";
 import { showView } from "../history";
+import { inSentence, useMachineName } from "../machines";
+import { useAgentName, useModelName } from "../new-session";
 import { isPermissionMode, modeItems, type PermissionMode } from "../permissions";
 import { FieldError, Line } from "../schedules";
 import { SourceProvider, splitId, useSource, useSourceState } from "../sessions";
@@ -16,22 +29,66 @@ import { cx, fieldLook } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 import { useCall } from "./act";
+import { coordinatorOf, whenListed } from "./acts";
+import { AddContext, noContext, type Context } from "./AddContext";
 import { agentIn, AgentLine, coordinatorProblem, unable, useStartingAgent } from "./AgentLine";
-import { BasicFields, check, type Basics, type Problems } from "./Fields";
+import { DiscardQuestion } from "./DiscardQuestion";
+import {
+  check,
+  focusProblem,
+  GoalField,
+  NameField,
+  without,
+  wrongLook,
+  type Problems,
+} from "./Fields";
+import type { Look } from "./IconPicker";
 import { Failure } from "./rows";
 import { WorkFields, type Work } from "./WorkFields";
 
-function useDraft() {
-  const [basics, setBasics] = useState<Basics>({ title: "", icon: "", goal: "", folders: [] });
-  const [work, setWork] = useState<Work>({
-    worker: null,
-    maxSessions: defaultMissionSessions,
-    endless: false,
-  });
-  const [rules, setRules] = useState(defaultMissionRules);
-  const [more, setMore] = useState(false);
-  return { basics, setBasics, work, setWork, rules, setRules, more, setMore };
+interface Draft {
+  title: string;
+  goal: string;
+  /** Null while it follows the name. */
+  look: Look | null;
+  context: Context;
+  coordinator: MissionAgent | null;
+  work: Work;
+  mode: PermissionMode | undefined;
+  rules: string;
 }
+
+const emptyDraft: Draft = {
+  title: "",
+  goal: "",
+  look: null,
+  context: noContext,
+  coordinator: null,
+  work: { worker: null, maxSessions: defaultMissionSessions, endless: false },
+  mode: undefined,
+  rules: defaultMissionRules,
+};
+
+const isSame = (one: MissionAgent | null, other: MissionAgent | null) =>
+  one === null ||
+  (one.agent === other?.agent &&
+    one.model === other.model &&
+    one.thinkingLevel === other.thinkingLevel);
+
+/** Whether the person would lose something. */
+const holdsSomething = (
+  { title, goal, look, context, coordinator, work, mode, rules }: Draft,
+  starting: MissionAgent | null,
+) =>
+  title !== "" ||
+  goal !== "" ||
+  !!(look?.icon || look?.color) ||
+  context.folders.length + context.clones.length > 0 ||
+  !isSame(coordinator, starting) ||
+  !isSame(work.worker, starting) ||
+  work.maxSessions !== defaultMissionSessions ||
+  mode !== undefined ||
+  rules !== defaultMissionRules;
 
 export function NewMission({
   machine,
@@ -46,7 +103,7 @@ export function NewMission({
   onClose: () => void;
 }) {
   const source = useSource();
-  const draft = useDraft();
+  const [draft, setDraft] = useState(emptyDraft);
   const known = useSourceState()?.machines ?? [];
   const computers = machines.includes(machine) ? machines : [machine, ...machines];
   const scope = source.forMachine?.(machine) ?? source;
@@ -64,9 +121,15 @@ export function NewMission({
             : []
         }
         draft={draft}
+        setDraft={setDraft}
         onComputer={(id) => {
-          draft.setBasics({ ...draft.basics, folders: [] });
-          draft.setWork({ ...draft.work, worker: null });
+          setDraft((before) => ({
+            ...before,
+            context: { ...before.context, folders: [], clones: [] },
+            coordinator: null,
+            work: { ...before.work, worker: null },
+            mode: undefined,
+          }));
           onComputer(id);
         }}
         onClose={onClose}
@@ -75,15 +138,25 @@ export function NewMission({
   );
 }
 
+/** The model of the coordinator, or its agent when that chooses the model. */
+function LeaderName({ leader }: { leader: MissionAgent }) {
+  const source = useSource();
+  const agent = useAgentName(source, leader.agent);
+  const model = useModelName(source, leader.agent, leader.model, null);
+  return leader.model === null ? agent : model;
+}
+
 function NewMissionDialog({
   draft,
+  setDraft,
   machine,
   computers,
   onComputer,
   onClose,
 }: {
   machine: string;
-  draft: ReturnType<typeof useDraft>;
+  draft: Draft;
+  setDraft: (change: SetStateAction<Draft>) => void;
   computers: { value: string; label: string }[];
   onComputer: (machine: string) => void;
   onClose: () => void;
@@ -95,79 +168,165 @@ function NewMissionDialog({
       (row) => !row.withoutFolder && (!source.forMachine || row.machine === machine),
     ) ?? [];
   const from = useStartingAgent();
-  const { basics, setBasics, work, setWork, rules, setRules, more, setMore } = draft;
-  const [coordinator, setCoordinator] = useState<MissionAgent | null>(null);
-  const [mode, setMode] = useState<PermissionMode>();
+  const computer = inSentence(useMachineName() ?? "this computer");
+  const [more, setMore] = useState(false);
   const [problems, report] = useState<Problems>({});
+  const [isAsking, setAsking] = useState(false);
+  const [isRefused, setRefused] = useState(false);
+  const [doing, setDoing] = useState<"waits" | "creates">();
+  const isCreating = useRef(false);
+  const isDone = useRef(false);
   const moreId = useId();
+  const form = useRef<HTMLFieldSetElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
+  const lastField = useRef<HTMLElement>(null);
   const store = source.missions;
   const snapshot = store?.snapshot();
-  const { busy, failure, call } = useCall(store);
-  const only = projects.length === 1 ? [projects[0]!.id] : [];
-  const folders = basics.folders.length ? basics.folders : only;
-  const leads = coordinator ?? from.starting;
+  const isAway = snapshot?.connection === undefined;
+  const isShort = snapshot?.takesOnlyNames ?? true;
+  const hasLooks = snapshot?.hasLooks ?? false;
+  const { failure, call } = useCall(store);
+
+  const { title, goal, context, work, mode, rules } = draft;
+  const only = !isShort && projects.length === 1 ? [projects[0]!.id] : [];
+  const folders = context.folders.length ? context.folders : only;
+  const hasGoal = goal.trim() !== "";
+  const look = draft.look ?? missionLookFor(title);
+  const leads = draft.coordinator ?? from.starting;
   const works = work.worker ?? from.starting;
   const leader = agentIn(from, leads);
-  const tooLong = Array.from(rules).length > missionLimits.rules;
-  async function start() {
-    const lacking = {
-      coordinator: coordinatorProblem(
-        leader,
-        mode,
-        projects.find((project) => project.id === folders[0])?.startMode ??
-          state?.settings?.defaultPermissionMode ??
-          null,
-      ),
-      worker: unable(agentIn(from, works), false),
-    };
+
+  const change = (next: Partial<Draft>, field?: keyof Problems) => {
+    setDraft((before) => ({ ...before, ...next }));
+    if (field) report((before) => without(before, field));
+  };
+
+  function show(found: Problems) {
+    flushSync(() => {
+      report(found);
+      if (found.coordinator || found.worker || found.rules) setMore(true);
+    });
+    focusProblem(form.current, found);
+  }
+
+  function agentProblems(): Problems {
+    const lead = coordinatorProblem(
+      leader,
+      mode,
+      projects.find((project) => project.id === folders[0])?.startMode ??
+        state?.settings?.defaultPermissionMode ??
+        null,
+    );
+    const worker = unable(agentIn(from, works), false);
+    return { ...(lead && { coordinator: lead }), ...(worker && { worker }) };
+  }
+
+  async function create() {
+    if (isCreating.current) return;
     const found: Problems = {
-      ...check({ ...basics, folders }),
-      ...(lacking.coordinator && { coordinator: lacking.coordinator }),
-      ...(lacking.worker && { worker: lacking.worker }),
+      ...check({ title, goal, folders }, { goal: !isShort, folder: !isShort }),
+      ...(context.clones.length > 0 && {
+        clones: "Wait until it is here, or take it out of the list.",
+      }),
+      ...(Array.from(rules).length > missionLimits.rules && { rules: "The rules are too long." }),
     };
-    report(found);
-    if (found.coordinator || found.worker || tooLong) setMore(true);
-    if (Object.keys(found).length || tooLong || !leads || !works) return;
+    if (Object.keys(found).length) return show(found);
+    if (isAway) return setRefused(true);
+    if (from.list.status === "loading") return setDoing("waits");
+    const lacking = agentProblems();
+    if (Object.keys(lacking).length || !leads || !works) {
+      setDoing(undefined);
+      return show(lacking);
+    }
+    isCreating.current = true;
+    setDoing("creates");
     const made = await call("missions.create", {
-      title: basics.title.trim(),
-      icon: basics.icon,
-      goal: basics.goal.trim(),
-      endless: work.endless,
-      folders: folders.map((id) => (source.forMachine ? splitId(id)!.id : id)),
+      title: title.trim(),
+      icon: look.icon,
+      ...(hasLooks && look.color && { color: look.color }),
+      ...(hasGoal && { goal: goal.trim(), endless: work.endless }),
+      ...(folders.length && {
+        folders: folders.map((id) => (source.forMachine ? splitId(id)!.id : id)),
+      }),
       coordinator: leads,
       worker: works,
       maxSessions: work.maxSessions,
       rules,
       ...(mode && { mode }),
     });
-    if (!made) return;
+    if (!made) {
+      isCreating.current = false;
+      flushSync(() => setDoing(undefined));
+      lastField.current?.focus();
+      return;
+    }
+    const { id, session } = made.mission;
+    await whenListed(
+      source,
+      () =>
+        !!store?.snapshot().rows.get(id)?.data.session && !!coordinatorOf(source, machine, session),
+      store,
+    );
+    isDone.current = true;
     onClose();
-    showView({ kind: "mission", machine, id: made.mission.id });
+    showView({ kind: "mission", machine, id });
+    if (session) focusComposer(source.forMachine ? `${machine}/${session}` : session, "end");
   }
+
+  const goOn = useEffectEvent(() => void create());
+  const canGoOn = doing === "waits" && from.list.status !== "loading";
+  useEffect(() => {
+    if (canGoOn) goOn();
+  }, [canGoOn]);
+
+  function onKeyDown(event: KeyboardEvent<HTMLFieldSetElement>) {
+    if (event.key !== "Enter" || event.nativeEvent.isComposing || event.altKey) return;
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    const isAlone = !event.ctrlKey && !event.metaKey && !event.shiftKey;
+    if (isAlone && event.target !== titleField.current) return;
+    if (!isAlone && !event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    void create();
+  }
+
+  function leave() {
+    if (isCreating.current) return;
+    if (holdsSomething(draft, from.starting)) setAsking(true);
+    else onClose();
+  }
+
   return (
     <Dialog
       open
-      size="large"
       title="New project"
       initialFocus={titleField}
-      onOpenChange={(next) => !next && onClose()}
+      finalFocus={() => !isDone.current}
+      onOpenChange={(next) => !next && leave()}
       footer={
         <>
-          <Button variant="quiet" onClick={onClose}>
+          <Button variant="quiet" onClick={leave}>
             Cancel
           </Button>
           <Button
             variant="primary"
-            disabled={busy || snapshot?.connection === undefined || !snapshot.supported}
-            onClick={() => void start()}
+            aria-disabled={doing ? true : undefined}
+            icon={doing && <LoaderCircle aria-hidden className="motion-safe:animate-spin" />}
+            onClick={() => void create()}
           >
-            Start
+            {doing ? "Creating…" : "Create project"}
           </Button>
         </>
       }
     >
-      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
+      <fieldset
+        ref={form}
+        disabled={doing !== undefined}
+        className="flex min-w-0 flex-col gap-4"
+        onKeyDown={onKeyDown}
+        onFocus={(event) => {
+          if (event.currentTarget.contains(event.target)) lastField.current = event.target;
+        }}
+      >
         {computers.length > 0 && (
           <Line label="Computer">
             <Select
@@ -179,75 +338,132 @@ function NewMissionDialog({
             />
           </Line>
         )}
-        <BasicFields
-          value={{ ...basics, folders }}
-          projects={projects}
-          problems={problems}
-          titleRef={titleField}
-          onChange={(next) => setBasics((before) => ({ ...before, folders, ...next }))}
+        <NameField
+          title={title}
+          look={look}
+          hasColours={hasLooks}
+          error={problems.title}
+          fieldRef={titleField}
+          onTitle={(next) => change({ title: next }, "title")}
+          onLook={(next) => change({ look: { ...look, ...next } })}
         />
-        <button
-          type="button"
-          aria-expanded={more}
-          aria-controls={moreId}
-          className="flex items-center gap-1.5 self-start text-muted hover:text-primary"
-          onClick={() => setMore(!more)}
-        >
-          Models, limits and rules
-          <ChevronRight
-            aria-hidden
-            className={cx("size-4 stroke-[1.75] transition-transform", more && "rotate-90")}
-          />
-        </button>
-        <div id={moreId} hidden={!more} className={more ? "flex flex-col gap-2" : undefined}>
-          <AgentLine
-            label="Model of the coordinator"
-            hint={
-              leader?.tools && (leader.id === "grok" || leader.id === "copilot")
-                ? "Project tools are available once the agent confirms its permissions."
-                : undefined
-            }
-            from={from}
-            value={leads}
-            error={problems.coordinator}
-            onChange={(next) => {
-              setCoordinator(next);
-              report(({ coordinator: _, ...rest }) => rest);
-            }}
-          />
-          <WorkFields
-            value={{ ...work, worker: works }}
-            from={from}
-            error={problems.worker}
-            onChange={(next) => setWork((before) => ({ ...before, ...next }))}
-          />
-          <Line label="Permissions" hint="No session of it may do more">
-            <Select
-              aria-label="Permissions"
-              className="w-auto! max-w-72!"
-              items={[{ value: "", label: "Default" }, ...modeItems(leader?.modes ?? [])]}
-              value={mode ?? ""}
-              onValueChange={(next) => {
-                setMode(isPermissionMode(next) ? next : undefined);
-                report(({ coordinator: _, ...rest }) => rest);
-              }}
-            />
-          </Line>
-          <label className="flex flex-col gap-1.5">
-            Rules
-            <textarea
-              className={cx(
-                fieldLook,
-                "field-sizing-content max-h-80 min-h-28 w-full resize-y px-3 py-2",
+        <GoalField
+          goal={goal}
+          isOptional={isShort}
+          error={problems.goal}
+          onGoal={(next) => change({ goal: next }, "goal")}
+        />
+        <AddContext
+          value={{ ...context, folders }}
+          projects={projects}
+          error={problems.folders}
+          cloneError={problems.clones}
+          isOptional={isShort}
+          onChange={(next) => {
+            setDraft((before) => {
+              const { folders: own } = before.context;
+              const shown = { ...before.context, folders: own.length ? own : only };
+              return { ...before, context: next(shown) };
+            });
+            report((before) => without(without(before, "folders"), "clones"));
+          }}
+        />
+        <div className="flex flex-col gap-2">
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <button
+              type="button"
+              aria-expanded={more}
+              aria-controls={moreId}
+              aria-describedby={`${moreId}-short`}
+              className="-ml-1 flex shrink-0 items-center gap-1.5 rounded-row pr-1.5 text-muted hover:text-primary"
+              onClick={() => setMore(!more)}
+            >
+              <ChevronRight
+                aria-hidden
+                className={cx("size-4 stroke-[1.75] transition-transform", more && "rotate-90")}
+              />
+              Models, limits and rules
+            </button>
+            <span
+              id={`${moreId}-short`}
+              className="flex min-w-0 gap-1 text-small whitespace-nowrap text-muted"
+            >
+              {leads && (
+                <span className="truncate">
+                  <LeaderName leader={leads} />
+                </span>
               )}
-              value={rules}
-              onChange={(event) => setRules(event.target.value)}
+              <span className="shrink-0">
+                {leads && " · "}
+                {work.maxSessions} at once
+              </span>
+            </span>
+          </div>
+          <div id={moreId} hidden={!more} className={more ? "flex flex-col gap-2" : undefined}>
+            <div data-field="coordinator">
+              <AgentLine
+                label="Model of the coordinator"
+                hint={
+                  leader?.tools && (leader.id === "grok" || leader.id === "copilot")
+                    ? "Project tools are available once the agent confirms its permissions."
+                    : undefined
+                }
+                from={from}
+                value={leads}
+                error={problems.coordinator}
+                onChange={(next) => change({ coordinator: next }, "coordinator")}
+              />
+            </div>
+            <WorkFields
+              value={{ ...work, worker: works }}
+              hasGoal={hasGoal}
+              from={from}
+              error={problems.worker}
+              onChange={(next) =>
+                change({ work: { ...work, ...next } }, next.worker ? "worker" : undefined)
+              }
             />
-          </label>
-          <FieldError error={tooLong ? "The rules are too long." : undefined} />
+            <Line label="Permissions" hint="No session of it may do more">
+              <Select
+                aria-label="Permissions"
+                className="w-auto! max-w-72!"
+                items={[{ value: "", label: "Default" }, ...modeItems(leader?.modes ?? [])]}
+                value={mode ?? ""}
+                onValueChange={(next) =>
+                  change({ mode: isPermissionMode(next) ? next : undefined }, "coordinator")
+                }
+              />
+            </Line>
+            <label className="flex flex-col gap-1.5">
+              Rules
+              <textarea
+                data-field="rules"
+                aria-invalid={problems.rules ? true : undefined}
+                className={cx(
+                  fieldLook,
+                  wrongLook,
+                  "field-sizing-content max-h-80 min-h-28 w-full resize-y px-3 py-2",
+                )}
+                value={rules}
+                onChange={(event) => change({ rules: event.target.value }, "rules")}
+              />
+            </label>
+            <FieldError error={problems.rules} />
+          </div>
         </div>
-        <Failure>{failure}</Failure>
+        <Failure>
+          {isRefused && isAway
+            ? `Nothing was sent, because ${computer} is not connected.`
+            : failure}
+        </Failure>
       </fieldset>
+      {isAsking && (
+        <DiscardQuestion
+          finalFocus={() => lastField.current ?? true}
+          onKeep={() => setAsking(false)}
+          onDiscard={onClose}
+        />
+      )}
     </Dialog>
   );
 }

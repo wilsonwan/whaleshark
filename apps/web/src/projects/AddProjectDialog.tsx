@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -24,12 +25,12 @@ import { bringTo } from "./bringing";
 import { FindProject } from "./FindProject";
 import { FolderDialog } from "./FolderDialog";
 import { FollowedClone } from "./FollowedClone";
-import { beginClone, goToProject } from "./followed-clones";
+import { cloneRepository, goToProject } from "./followed-clones";
 import { useOffersNewFolder, useOffersProjectPlaces, useOffersRepositories } from "./new-folder";
 import { folderReason, NewFolderForm } from "./NewFolderForm";
 import { useProjectPlaces } from "./project-places";
 import { TrustStep } from "./TrustStep";
-import { whenListed } from "./when-listed";
+import { asksForTrust } from "./when-listed";
 
 /** Each opening starts afresh. */
 export function AddProjectDialog() {
@@ -61,6 +62,21 @@ function AddTarget({ open }: { open: boolean }) {
   );
 }
 
+/** Gets the folder in place of a new session there. */
+interface Taker {
+  onFolder: (project: string) => void;
+  /** A repository that is being cloned, which the dialog does not wait for. */
+  onClone: (id: string, name: string) => void;
+  onClose: () => void;
+  finalFocus: () => HTMLElement | boolean;
+}
+
+/** The same dialog for a form, on the computer whose source is in use. It stands inside the form. */
+export function AddFolderDialog(taker: Taker) {
+  const [text, setText] = useState("");
+  return <AddDialog open text={text} setText={setText} taker={taker} />;
+}
+
 type View =
   | { kind: "find" }
   | { kind: "new folder" }
@@ -75,11 +91,13 @@ function AddDialog({
   text,
   setText,
   chooseMachine,
+  taker,
 }: {
   open: boolean;
   text: string;
   setText: (text: string) => void;
   chooseMachine?: (machine: string) => void;
+  taker?: Taker;
 }) {
   const source = useSource();
   const live = ready(useConnection());
@@ -94,6 +112,9 @@ function AddDialog({
   const [isBusy, setIsBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [browses, setBrowses] = useState(false);
+  const close = taker?.onClose ?? closeAddProject;
+  const finish = (project: string) =>
+    taker ? taker.onFolder(project) : goToProject(project, source);
   const field = useRef<HTMLInputElement>(null);
   const alsoOn = useAlsoOn(useOtherComputers());
   const state = useSourceState();
@@ -111,8 +132,9 @@ function AddDialog({
   if (owner.source !== source && owner.source.routeKey === source.routeKey)
     setOwner({ source, target });
   const abandoned = source !== owner.source || target !== owner.target;
+  const leave = useEffectEvent(close);
   useLayoutEffect(() => {
-    if (abandoned && open) closeAddProject();
+    if (abandoned && open) leave();
   }, [abandoned, open]);
   const mounted = useRef(true);
   useEffect(() => {
@@ -124,8 +146,7 @@ function AddDialog({
   const isGone = () =>
     !mounted.current ||
     owner.target !== source.getClones().target ||
-    getOverlays().addProject === null ||
-    opening !== getOverlays().addOpening;
+    (!taker && (getOverlays().addProject === null || opening !== getOverlays().addOpening));
 
   async function attempt<T>(run: () => Promise<T>): Promise<T | undefined> {
     if (!live || isBusy) return undefined;
@@ -137,20 +158,16 @@ function AddDialog({
     return outcome;
   }
 
-  /** Asks about trust where there is something to trust, and else opens a new session there. */
+  /** Asks about trust where there is something to trust, and else goes on with the folder. */
   async function arrive(project: string) {
     setIsBusy(true);
-    const listed = await whenListed(source, project);
+    const asks = await asksForTrust(source, project, offersPlaces);
     if (isGone()) return;
-    if (offersPlaces && listed?.trust === "ask") {
-      const reply = await source.holdsSomethingToTrust(project);
-      if (isGone()) return;
-      if (reply.ok && reply.value) {
-        setIsBusy(false);
-        return setView({ kind: "trust", project });
-      }
+    if (asks) {
+      setIsBusy(false);
+      return setView({ kind: "trust", project });
     }
-    goToProject(project, source);
+    finish(project);
   }
 
   function takeAdded(project: Project) {
@@ -171,14 +188,13 @@ function AddDialog({
   }
 
   async function clone(url: string, name: string) {
-    const begun = await attempt(async () => {
-      if (serverChooses) return beginClone(source, { url });
-      const home = await source.listFolder({ hidden: false });
-      return home.ok ? beginClone(source, { url, name, parent: home.value.home }) : home;
-    });
+    const begun = await attempt(() =>
+      cloneRepository(source, { url, name }, { serverChooses, isForForm: !!taker }),
+    );
     if (!begun) return;
     if (!begun.ok) return setProblem(begun.failure.message);
     bringTo(alsoOn.chosen, { name, address: url });
+    if (taker) return taker.onClone(begun.value, name);
     setView({ kind: "clone", id: begun.value, revision: source.getClones().revision });
   }
 
@@ -216,7 +232,7 @@ function AddDialog({
               problem={problem}
               disabled={!live || isBusy}
               onFolder={(path) => void addFolder(path)}
-              onProject={(id) => goToProject(id, source)}
+              onProject={finish}
               onRepository={(url, name) => void clone(url, name)}
               onElsewhere={() => setBrowses(true)}
               {...(offersNew && {
@@ -250,9 +266,7 @@ function AddDialog({
           />
         );
       case "trust":
-        return (
-          <TrustStep project={view.project} onDecided={() => goToProject(view.project, source)} />
-        );
+        return <TrustStep project={view.project} onDecided={() => finish(view.project)} />;
     }
   }
 
@@ -262,10 +276,10 @@ function AddDialog({
       size="large"
       open={open}
       onOpenChange={(next) => {
-        if (!next && !isBusy) closeAddProject();
+        if (!next && !isBusy) close();
       }}
       initialFocus={view.kind === "find" ? field : undefined}
-      finalFocus={focusAfterClose}
+      finalFocus={taker?.finalFocus ?? focusAfterClose}
     >
       <GitHubSignInHost>
         <div className="flex flex-col gap-3 wrap-anywhere">{content()}</div>

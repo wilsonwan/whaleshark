@@ -222,6 +222,7 @@ describe("client connection", () => {
           "mission-notices",
           "mission-library",
           "mission-pause",
+          "mission-names",
           "mcp-apps",
           "mcp-edits",
           "start-anew",

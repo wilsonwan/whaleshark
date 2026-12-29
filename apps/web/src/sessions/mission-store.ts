@@ -12,6 +12,7 @@ import {
   missionThreadsFeature,
   missionUsageFeature,
   type Entity,
+  type Mission,
   type missionMethods,
   type MissionThread,
   type Params,
@@ -82,6 +83,8 @@ export function createMissions(request: Request) {
   let hasLimits = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
+  const made = new Map<string, Mission>();
+  const coming = new Set<string>();
   const failures = new Map<string, string>();
   const reading = new Set<string>();
   const wanted = new Map<string, number>();
@@ -93,6 +96,7 @@ export function createMissions(request: Request) {
     connection,
     supported,
     hasLooks,
+    takesOnlyNames,
     /** Whether threads can be resolved and get a name here, kept while the connection is away. */
     editsThreads,
     namesThreads,
@@ -115,38 +119,40 @@ export function createMissions(request: Request) {
     checksEdits = hasFeature(status, missionEditsFeature);
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
-    takesOnlyNames = hasFeature(status, missionNamesFeature);
     hasPause = hasFeature(status, missionPauseFeature);
     hasLimits = hasFeature(status, missionLimitsFeature);
-    const looks = hasFeature(status, missionLooksFeature);
     const next =
       status.source === "sample"
         ? 0
         : status.live && status.state.state === "connected"
           ? status.state.connection
           : undefined;
+    const looks = next === undefined ? hasLooks : hasFeature(status, missionLooksFeature);
+    const names = next === undefined ? takesOnlyNames : hasFeature(status, missionNamesFeature);
     const has =
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
     const keepsFiles =
       hasFeature(status, missionLibraryFeature) || (next === undefined && hasLibrary);
     const edits =
       hasFeature(status, missionThreadEditsFeature) || (next === undefined && editsThreads);
-    const names =
+    const threadNames =
       hasFeature(status, missionThreadNamesFeature) || (next === undefined && namesThreads);
     const isSame =
       next === connection &&
       has === supported &&
       looks === hasLooks &&
+      names === takesOnlyNames &&
       edits === editsThreads &&
-      names === namesThreads &&
+      threadNames === namesThreads &&
       keepsFiles === hasLibrary;
     if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
     supported = has;
     hasLooks = looks;
+    takesOnlyNames = names;
     editsThreads = edits;
-    namesThreads = names;
+    namesThreads = threadNames;
     hasLibrary = keepsFiles;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
@@ -178,6 +184,7 @@ export function createMissions(request: Request) {
       if (entity.kind !== "mission" || !missionIdSchema.safeParse(entity.id).success) continue;
       const before = (changed ?? rows).get(entity.id);
       if (before && before.seq >= entity.seq) continue;
+      coming.delete(entity.id);
       if (!("removed" in entity.data)) {
         const { library, ...data } = entity.data;
         changedFiles ||= libraries.get(entity.id)?.changedAt !== library?.changedAt;
@@ -246,6 +253,11 @@ export function createMissions(request: Request) {
     }
     if (reply.outcome === "failure" || reply.connection !== on)
       throw new MissionError(lost, "lost");
+    if (method === "missions.create") {
+      const { mission } = reply.result as Result<"missions.create">;
+      made.set(mission.id, mission);
+      if (!rows.has(mission.id)) coming.add(mission.id);
+    }
     return reply.result;
   }
 
@@ -289,6 +301,10 @@ export function createMissions(request: Request) {
     missions: () => missions,
     /** The mission as last read, kept while its connection is away. */
     known: (id: string) => details.get(id),
+    /** The mission as last read, or else as it was made in this window. */
+    mission: (id: string) => details.get(id)?.mission ?? made.get(id),
+    /** Whether the mission was made in this window and is not listed yet. */
+    isComing: (id: string) => coming.has(id),
     /** Whether the mission changed since it was read. */
     isOutdated,
     /** The title of a thread that the directory tells of. */

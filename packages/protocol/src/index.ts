@@ -80,6 +80,7 @@ export * from "./side-chats.ts";
 export * from "./sessions.ts";
 export * from "./subagent-word.ts";
 export * from "./schedules.ts";
+export * from "./mission-icons.ts";
 export * from "./missions.ts";
 export * from "./schedule-time.ts";
 export * from "./saved-prompts.ts";

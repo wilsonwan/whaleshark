@@ -20,3 +20,11 @@ export function whenListed(source: SessionSource, id: string): Promise<Project |
     const timer = setTimeout(() => settle(undefined), longestWaitMs);
   });
 }
+
+/** Whether the person is still to say if agents may use what a new folder brings along. */
+export async function asksForTrust(source: SessionSource, project: string, offersPlaces: boolean) {
+  const listed = await whenListed(source, project);
+  if (!offersPlaces || listed?.trust !== "ask") return false;
+  const reply = await source.holdsSomethingToTrust(project);
+  return reply.ok && reply.value;
+}

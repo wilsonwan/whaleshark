@@ -96,17 +96,19 @@ export function projectOf({
 /** The longest that a source takes to list what its server has answered already. */
 const listedMs = 1000;
 
-function whenListed(source: SessionSource, isListed: () => boolean) {
+/** Waits until it is listed, but no longer than a source should take. */
+export function whenListed(source: SessionSource, isListed: () => boolean, projects?: Missions) {
   return new Promise<void>((resolve) => {
     if (isListed()) return resolve();
     const end = () => {
       clearTimeout(timer);
-      stop();
+      for (const stop of stops) stop();
       resolve();
     };
-    const stop = source.subscribe(() => {
+    const look = () => {
       if (isListed()) end();
-    });
+    };
+    const stops = [source.subscribe(look), ...(projects ? [projects.subscribe(look)] : [])];
     const timer = setTimeout(end, listedMs);
   });
 }

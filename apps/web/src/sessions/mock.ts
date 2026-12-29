@@ -45,6 +45,7 @@ import {
   type AgentVariable,
   type Attachment,
   type KeptWorktrees,
+  type Mission,
   type ProjectRemoval,
   type Result,
   type SessionLinks,
@@ -527,7 +528,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
   const queues = new Map<string, readonly QueueEntry[]>(Object.entries(sample.queues ?? {}));
   const uploads = mockUploads(maxSessions * maxMessageAttachments);
   const libraries = mockLibraries(uploads.bytesOf);
-  const missions = mockMissions(options.missions, libraries);
+  const missions = mockMissions(options.missions, startCoordinator, libraries);
   for (const queue of queues.values()) {
     for (const entry of queue) uploads.mark(entry.attachments ?? [], "queued");
   }
@@ -1580,6 +1581,62 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return done;
   }
 
+  function makePrivateFolder(session: string) {
+    const id = "private-" + session;
+    publish({
+      projects: [
+        {
+          machine: "local",
+          id,
+          name: "Without a folder",
+          path: "/data/without-folder/" + id,
+          trust: "ask",
+          withoutFolder: true,
+        },
+      ],
+    });
+    return id;
+  }
+
+  function startCoordinator({ id, title, folders, standIn, coordinator, createdAt }: Mission) {
+    const session = `coordinator-${id}`;
+    const folder = standIn?.includes("folder") ? makePrivateFolder(session) : folders[0]!;
+    const chosen = agents.find((agent) => agent.id === coordinator.agent);
+    const mode = startingMode(
+      chosen?.modes?.map((entry) => entry.mode) ?? [],
+      state.settings?.defaultPermissionMode ?? null,
+    );
+    publish({
+      sessions: [
+        {
+          machine: "local",
+          id: session,
+          project: folder,
+          agent: coordinator.agent,
+          agentName: chosen?.name ?? coordinator.agent,
+          mode,
+          title,
+          state: "idle",
+          unread: false,
+          pinnedAt: null,
+          snoozedUntil: null,
+          archivedAt: null,
+          created: createdAt,
+          lastActivity: createdAt,
+          queue: { count: 0, version: 0 },
+          model: coordinator.model,
+          thinkingLevel: coordinator.thinkingLevel,
+          context: null,
+          hold: null,
+          worktree: null,
+          pullRequest: null,
+          mission: { id },
+        },
+      ],
+    });
+    return { session, folder };
+  }
+
   function startSession({
     project,
     agent: agentId,
@@ -1621,21 +1678,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     let id: string;
     do id = `started-${++started}`;
     while (find(id));
-    if (project === "no-folder") {
-      project = "private-" + id;
-      publish({
-        projects: [
-          {
-            machine: "local",
-            id: project,
-            name: "Without a folder",
-            path: "/data/without-folder/" + project,
-            trust: "ask",
-            withoutFolder: true,
-          },
-        ],
-      });
-    }
+    if (project === "no-folder") project = makePrivateFolder(id);
     const created = worktree ? trees.create(id, project, worktree, text) : null;
     if (created && !created.ok)
       return Promise.resolve({ outcome: "not-started", failure: created.failure });

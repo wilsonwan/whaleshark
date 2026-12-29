@@ -772,7 +772,7 @@ test("the button beside the menu opens the dialog of the project", async () => {
   await waitFor(() => expect(toggle("Change the project").hasAttribute("disabled")).toBe(false));
   await user.click(toggle("Change the project"));
   expect(await screen.findByRole("dialog", { name: "Change the project" })).toBeTruthy();
-  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty("value", title);
+  expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", title);
 });
 
 describe("the place in the chat", () => {

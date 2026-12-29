@@ -276,7 +276,7 @@ test("the dialog of a project opens from its card", async () => {
   const { user } = open();
   fireEvent.contextMenu(card("Letters"));
   await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  const title = await screen.findByRole("textbox", { name: "Title" });
+  const title = await screen.findByRole("textbox", { name: "Name" });
   expect((title as HTMLInputElement).value).toBe("Letters");
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(card("Letters")));

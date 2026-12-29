@@ -37,10 +37,12 @@ import {
   ChatCardsView,
   ChatThreadsContext,
   NewCards,
+  ProjectGreeting,
   ThreadCard,
   threadWords,
   useChatThreads,
   useCoordinator,
+  useGreeting,
 } from "../missions";
 import { recoverAnswers, separateApproval, waitingTogether } from "../requests";
 import {
@@ -382,7 +384,9 @@ export function Timeline({
     hasNewer: !!gap,
   });
   const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
-  const empty = loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0;
+  const greeting = useGreeting(chatThreads);
+  const empty =
+    loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0 && greeting === null;
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newestRef = useRef(newest);
   const anchor = useRef<{ seq: number; offset: number } | null>(null);
@@ -996,6 +1000,8 @@ export function Timeline({
                   <LoaderCircle aria-hidden className="size-3.5 shrink-0 animate-spin" />
                   Loading earlier messages
                 </p>
+              ) : isWhole && greeting && chatThreads ? (
+                <ProjectGreeting greeting={greeting} chat={chatThreads} session={session.id} />
               ) : null}
               <ClockAhead value={clockAhead(connection)}>
                 <SessionAgentProvider value={agent}>

@@ -91,7 +91,7 @@ test("the plus opens the form over a session, and Escape gives the focus back", 
   await user.click(plus());
   expect(await screen.findByRole("dialog", { name: "New project" })).toBeTruthy();
   expect(currentView(getHistory())).toMatchObject({ kind: "session", id: "mine" });
-  await focused(() => screen.getByRole("textbox", { name: "Title" }));
+  await focused(() => screen.getByRole("textbox", { name: "Name" }));
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("dialog")).toBeNull();
   await focused(plus);
