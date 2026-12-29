@@ -144,7 +144,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         tag("overview-list").performScrollToNode(hasTestTag(name)).let { tag(name) }
 
     private fun TestScope.openWorker() {
-        scrollTo("part-${ScriptedMissions.id("pay")}").performClick()
+        scrollTo("thread-${ScriptedMissions.id("pay")}").performClick()
         settle()
         assertAt("worker")
     }
@@ -189,9 +189,15 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         overview()
         val words = "ask-words-${ScriptedMissions.id("name")}"
         scrollTo(words).performTextInput("Kite")
-        val row = "part-${ScriptedMissions.id("pay")}"
-        val before = scrollTo(row).getUnclippedBoundsInRoot().top
-        openWorker()
+        val row = "thread-${ScriptedMissions.id("pay")}"
+        tag("overview-list").performScrollToIndex(3)
+        settle()
+        val place = scrolled("overview-list")
+        assertTrue(place > 0)
+        val before = tag(row).assertIsDisplayed().getUnclippedBoundsInRoot().top
+        tag(row).performClick()
+        settle()
+        assertAt("worker")
         back()
         assertOverview()
         assertEquals(before, tag(row).getUnclippedBoundsInRoot().top)
@@ -204,6 +210,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         back()
         tag("projects").assertExists()
         go("project-$shop", "project-overview")
+        assertEquals(0f, scrolled("overview-list"))
         assertEquals(
             "",
             tag(words).fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
@@ -228,10 +235,10 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         assertChat()
         go("project-overview")
         tag("overview-RULES").assertIsSelected()
-        go("overview-NOW", "ask-look-${ScriptedMissions.id("look")}")
+        go("overview-THREADS", "ask-look-${ScriptedMissions.id("look")}")
         assertAt("worker")
         back()
-        tag("overview-NOW").assertIsSelected()
+        tag("overview-THREADS").assertIsSelected()
     }
 
     @Test
@@ -374,17 +381,17 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
     fun theTabSurvivesTheEndOfTheApp() = runTest {
         open()
         overview()
-        go("overview-DONE")
+        go("overview-DECISIONS")
         endApp()
         settle()
-        tag("overview-DONE").assertIsSelected()
-        go("overview-NOW")
+        tag("overview-DECISIONS").assertIsSelected()
+        go("overview-THREADS")
         openWorker()
         endApp()
         settle()
         back()
-        tag("overview-NOW").assertIsSelected()
-        tag("part-${ScriptedMissions.id("pay")}").assertIsDisplayed()
+        tag("overview-THREADS").assertIsSelected()
+        tag("thread-${ScriptedMissions.id("pay")}").assertIsDisplayed()
     }
 
     @Test
@@ -669,6 +676,57 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         tag("project-$made").assertIsSelected()
         go("project-new")
         tag("project-form").assertExists()
+    }
+
+    private fun scrolled(list: String) =
+        tag(list).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun theListOfAWideWindowKeepsItsPlace() = runTest {
+        val fake = open()
+        for (index in 1..30) {
+            fake.change(member("chat-$index", project = ScriptedMissions.id("many-$index")))
+            fake.change(fake.missions.add("many-$index", "Plan $index", session = "chat-$index"))
+        }
+        go("place-MISSIONS")
+        tag("projects").performScrollToIndex(18)
+        settle()
+        val before = scrolled("projects")
+        assertTrue(before > 0)
+        val row =
+            (1..30)
+                .map { "project-${ScriptedMissions.id("many-$it")}" }
+                .first { shows(it) && tag(it).isDisplayed() }
+        watch { tap(row) }
+        assertEquals(1, lists)
+        tag("conversation").assertExists()
+        back()
+        tag("conversation").assertDoesNotExist()
+        assertEquals(before, scrolled("projects"))
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun theArchivedGroupOfAWideWindowStaysOpen() = runTest {
+        val fake = open()
+        val old = "project-${ScriptedMissions.id("old")}"
+        go("place-MISSIONS", "projects-archived", "project-$shop")
+        assertChat()
+        back()
+        tag(old).assertExists()
+        fillIn()
+        go("project-send")
+        tag(STARTING).assertExists()
+        back()
+        tag(old).assertExists()
+        go("project-$made")
+        tag("overview").assertExists()
+        fake.coordinatorStarts()
+        settle()
+        assertCoach()
+        back()
+        tag(old).assertExists()
     }
 
     @Test

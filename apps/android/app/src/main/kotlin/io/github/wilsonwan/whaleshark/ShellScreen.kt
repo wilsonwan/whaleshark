@@ -1139,7 +1139,14 @@ internal fun ShellScreen(shell: Shell) {
                     LaunchedEffect(ownProject, leftProject) {
                         if (ownProject == lastProject || ownProject == null && !leftProject)
                             return@LaunchedEffect
-                        lastProject?.let(overviews::removeState)
+                        lastProject?.let { left ->
+                            overviews.removeState(left)
+                            sourceOf(sources, left)
+                                ?.sessions
+                                ?.missions
+                                ?.desk(left.substringAfterLast('/'))
+                                ?.leave()
+                        }
                         lastProject = ownProject
                         chatPlace = null
                     }
@@ -1610,25 +1617,52 @@ internal fun ShellScreen(shell: Shell) {
                                                                     route == "${Place.MISSIONS}" &&
                                                                     it.startsWith(PROJECT_STARTING)
                                                             }
+                                                    val opening: (@Composable () -> Unit)? =
+                                                        when {
+                                                            replacement != null &&
+                                                                current != null -> {
+                                                                {
+                                                                    OpeningSession(
+                                                                        current,
+                                                                        replacement,
+                                                                        !wide,
+                                                                        current.name.takeIf {
+                                                                            all.size > 1
+                                                                        },
+                                                                        toggle,
+                                                                    )
+                                                                }
+                                                            }
+                                                            startingProject != null -> {
+                                                                {
+                                                                    StartingProject(
+                                                                        startingProject,
+                                                                        missions,
+                                                                        latestSources.value,
+                                                                        back.takeIf { !wide },
+                                                                        toggle,
+                                                                    )
+                                                                }
+                                                            }
+                                                            else -> null
+                                                        }
                                                     when {
-                                                        replacement != null && current != null ->
-                                                            OpeningSession(
-                                                                current,
-                                                                replacement,
-                                                                !wide,
-                                                                current.name.takeIf {
-                                                                    all.size > 1
-                                                                },
-                                                                toggle,
-                                                            )
-                                                        startingProject != null ->
-                                                            StartingProject(
-                                                                startingProject,
-                                                                missions,
-                                                                latestSources.value,
-                                                                back.takeIf { !wide },
-                                                                toggle,
-                                                            )
+                                                        route == "${Place.MISSIONS}" -> {
+                                                            Box(
+                                                                if (opening == null) Modifier
+                                                                else Modifier.unplaced()
+                                                            ) {
+                                                                MissionsPlace(
+                                                                    routeFrame,
+                                                                    missions,
+                                                                    latestSources.value,
+                                                                    latestMissions.value,
+                                                                    side,
+                                                                )
+                                                            }
+                                                            opening?.invoke()
+                                                        }
+                                                        opening != null -> opening()
                                                         route == "home" ||
                                                             route.startsWith("archive/") ->
                                                             if (
@@ -1701,14 +1735,6 @@ internal fun ShellScreen(shell: Shell) {
                                                                         IN_AUTOMATIONS
                                                                     )
                                                                 }
-                                                            )
-                                                        route == "${Place.MISSIONS}" ->
-                                                            MissionsPlace(
-                                                                routeFrame,
-                                                                missions,
-                                                                latestSources.value,
-                                                                latestMissions.value,
-                                                                side,
                                                             )
                                                         route == OVERVIEW ||
                                                             route == CHANGE_PROJECT ->
