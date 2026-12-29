@@ -186,7 +186,7 @@ export class OpenFile {
       this.next = null;
       this.truncated = true;
     }
-    this.#add(text);
+    this.#append(text);
     if (this.truncated && this.#pieces.breaks >= maxHeldLines) this.rest = "full";
     this.#locate();
   }
@@ -209,7 +209,7 @@ export class OpenFile {
     let { text } = page.content;
     let bytes = end - page.start;
     if (end > maxHeldBytes) ({ text, bytes } = fitting(text, maxHeldBytes - page.start));
-    const added = this.#add(text, maxHeldLines);
+    const added = this.#append(text, maxHeldLines);
     if (added < text.length) bytes = encoder.encode(text.slice(0, added)).length;
     this.held = page.start + bytes;
     const isFull = end >= maxHeldBytes || this.#pieces.breaks >= maxHeldLines;
@@ -274,7 +274,7 @@ export class OpenFile {
     this.stop();
   }
 
-  #add(text: string, mostLines?: number) {
+  #append(text: string, mostLines?: number) {
     this.crlf ||=
       text.includes("\r\n") ||
       (text.startsWith("\n") && this.#at(this.#pieces.length - 1) === "\r");
