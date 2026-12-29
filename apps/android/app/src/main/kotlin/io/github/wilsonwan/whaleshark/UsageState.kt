@@ -241,8 +241,12 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
 
     private class Read(val question: UsageQuestion, val connection: Connected) {
         var scanning by mutableStateOf(false)
+        var retryingAgents by mutableStateOf(emptySet<String>())
         var job: Job? = null
         var pendingReset: Long? = null
+
+        fun waitsFor(agent: String?) =
+            agent == null || retryingAgents.isEmpty() || agent in retryingAgents
     }
 
     private data class View(val range: UsageRange?, val machine: String?)
@@ -283,7 +287,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     private val asked = mutableMapOf<MachineSessions, Connected>()
 
     val loading: Boolean
-        get() = reads.isNotEmpty() || memory.preparing
+        get() = memory.preparing || reads.values.any { it.waitsFor(agent) }
 
     /** How many rows and chart points are kept. */
     val kept
@@ -329,7 +333,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                 read?.scanning == true ||
                     (entry?.answer as? UsageAnswer.Report)?.report?.scanning == true,
                 old = failure?.old == true,
-                refreshing = read != null && entry?.answer != null,
+                refreshing = entry?.answer != null && read?.waitsFor(agent) == true,
             )
         }
     }
@@ -536,6 +540,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                             if (!current(read)) break
                             finish(read, result)
                             if (result !is SessionResult.Success) break
+                            read.retryingAgents = result.value.pending
                             if (!result.value.waiting) {
                                 val duringRead = (started + 1)..result.value.at
                                 if (

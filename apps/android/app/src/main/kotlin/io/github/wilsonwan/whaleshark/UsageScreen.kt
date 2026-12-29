@@ -393,7 +393,8 @@ internal class UsageProgress(
                 one.scanning || part?.scanning == true -> scanning += name
                 part == null || part.pending.any { agent == null || it == agent } -> waiting += name
                 part.moreRows -> rows += name
-                several && (one.refreshing || part.revision !== one.answer?.revision) ->
+                several && one.refreshing -> waiting += name
+                several && part.pending.isEmpty() && part.revision !== one.answer?.revision ->
                     waiting += name
             }
         }

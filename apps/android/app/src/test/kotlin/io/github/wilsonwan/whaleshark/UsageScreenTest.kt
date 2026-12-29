@@ -932,6 +932,53 @@ class UsageScreenTest : ShellFixture() {
     }
 
     @Test
+    fun filteredLimitsWaitOnlyForTheChosenAgent() = runTest {
+        val office = FakeMachine(backgroundScope).apply { connect() }
+        val laptop = FakeMachine(backgroundScope).apply { connect() }
+        fun limits(vararg entries: JsonObject) = buildJsonObject {
+            put("agents", JsonArray(entries.toList()))
+        }
+        fun empty(agent: String, state: String) =
+            laptop.usage.agentLimits(agent, null).changed {
+                put("state", state)
+                put("limits", JsonNull)
+                put("readAt", JsonNull)
+            }
+        val missing = empty("codex", "missing")
+        val waiting = empty("claudecode", "waiting")
+        office.usage.limits = limits(missing)
+        laptop.usage.limits = limits(laptop.usage.agentLimits("codex", "pro", banked = 1), waiting)
+        openBoth(mapOf("m" to office, "n" to laptop))
+        tap("usage-limits")
+        settle()
+        tag("usage-status").assertTextEquals("Waiting for laptop…")
+        tap("usage-filter")
+        tap("usage-agent-codex")
+        dismissSheet("Show usage for")
+        settle()
+        holds("usage-plan-codex", "laptop")
+        tag("usage-status").assertDoesNotExist()
+        tag("usage-reading").assertDoesNotExist()
+        laptop.usage.limits = limits(missing, waiting)
+        kotlinx.coroutines.delay(USAGE_SCAN_PAUSE_MS + 1)
+        settle()
+        assertEquals(2, laptop.params("usage.limits").size)
+        tag("usage-status").assertTextEquals("No plan limits reported")
+        val refresh = laptop.hold("usage.limits")
+        tap("usage-refresh")
+        settle()
+        tag("usage-status").assertTextEquals("Waiting for laptop…")
+        refresh.complete(Unit)
+        settle()
+        tag("usage-status").assertTextEquals("No plan limits reported")
+        tap("usage-filter")
+        tap("usage-agent-claudecode")
+        dismissSheet("Show usage for")
+        settle()
+        tag("usage-status").assertTextEquals("Waiting for laptop…")
+    }
+
+    @Test
     fun aScrolledBreakdownStaysOnTheSameModelAcrossRefreshAndReopen() = runTest {
         var leading = false
         val fake = usage {
