@@ -926,6 +926,11 @@ test("mission_read gives the state word of each thread", async () => {
   });
 });
 
+test("following up on a resolved thread requires its conversation", () => {
+  const text = instructions({ title: "Shop", maxSessions: 4, endless: true });
+  expect(text).toContain("Use mission_follow_up only if it has a conversation, even if resolved");
+});
+
 test("the instructions say how to propose, and that a wish to say yes first stays", () => {
   const text = instructions({ title: "Shop", maxSessions: 4, endless: true });
   for (const words of [

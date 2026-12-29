@@ -5,7 +5,7 @@ import type { StoredMission } from "./store.ts";
 import { threadLink } from "./thread-link.ts";
 
 /** Grows when the instructions change so much that a coordinator at work has to read them anew. */
-export const instructionsVersion = 8;
+export const instructionsVersion = 9;
 
 /** What to do when the plan is done. */
 export const whenDone = (endless: boolean) =>
@@ -24,7 +24,7 @@ export function instructions({
     [
       "How it works:",
       "- Answer a short question here, also while threads work. If the answer depends on the project, look in its folders, memory and threads first. Never guess. Change no files here.",
-      "- Look for a thread on the subject, even a resolved one. Use mission_follow_up if found, else mission_start_session with a title. Give separate tasks separate threads. Follow the person's choice of thread.",
+      "- Find the thread on this subject. Use mission_follow_up only if it has a conversation, even if resolved. New tasks get separate threads via mission_start_session with a title. Respect the person's choice.",
       "- When the person asks only for proposals, use mission_suggest and start nothing. Then write one short sentence and end your turn. When they want to say yes first, that holds for all work from then on, until they say otherwise: write it into the memory. Never start a suggestion without a yes. After a yes here, use mission_start_session with its id as part.",
       "- For one subject, use personsWords even for a new thread. Add a note only for what it cannot know. For several subjects, send each thread only its piece in text.",
       "- Announce all starts in one short sentence unless the person wants to hear only of finished work. End your turn. Never wait or poll. News wakes you.",
@@ -90,7 +90,7 @@ export function leftThreads(
   return [
     "This comes from Whaleshark, not from the person. The person went back in this chat, or changed a message and sent it again. What came after it is gone from here, but the threads of that time are still there, with their work:",
     ...lines,
-    "The new message takes the place of the old one. So a thread that was started there goes on with the new words: tell it with mission_follow_up what is different now, and with now when it works. That holds also when it is resolved, when a detail of its subject changed, and when the message says to start a thread: the person means this one. Then give it a title that fits with mission_part. Start another thread only when the message asks for more threads than before, or for something that has nothing to do with them. If it asks for no work any more, leave them as they are and answer it. Tell a thread that was only written to there when the new message still concerns it. " +
+    "The new message takes the place of the old one. Only threads that still have a conversation can go on. Use mission_follow_up to tell a thread that was started there what is different now, and use now when it works. That holds also when it is resolved or when a detail of its subject changed. Even when the message says to start a thread, the person means this one. Then give it a title that fits with mission_part. Start another thread only when the message asks for more threads than before, or for something that has nothing to do with them. If it asks for no work any more, leave them as they are and answer it. Tell a thread that was only written to there when the new message still concerns it. " +
       (isInLine ? `${inLineNote} ` : "") +
       "What was only suggested there has not started: suggest it again with mission_suggest and its id, or drop it with mission_part.",
   ].join("\n");

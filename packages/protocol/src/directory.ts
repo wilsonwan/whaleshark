@@ -548,9 +548,9 @@ export const missionThreadSchema = z.object({
   state: linkWordSchema,
   /** Since when it is in this state, in milliseconds since the epoch. */
   since: safeCount(),
-  /** The session that works on it, or did last. Null before it has started. */
+  /** Null before it has started or when its conversation was deleted. */
   session: entityIdSchema.nullable(),
-  /** Before it has started, why it could not start or else what it is about. Empty afterwards. */
+  /** What a suggestion is about or why it could not start. The last note for a deleted conversation. */
   about: z.string().max(maxThreadAboutLength),
   /**
    * Present while it has no session and was suggested, waits for room or could not start. Absent
@@ -561,7 +561,7 @@ export const missionThreadSchema = z.object({
   origin: linkWordSchema,
   /** Set while its part is done, whatever its state is. */
   resolvedAt: safeCount().nullable(),
-  /** `person`, `coordinator` or `quiet`: an open word. Null when `resolvedAt` is. */
+  /** An open word naming who resolved it. Null when no resolution or no resolver is known. */
   resolvedBy: linkWordSchema.nullable(),
   createdAt: safeCount(),
 });

@@ -26,22 +26,23 @@ type Named = ReadonlyMap<string, NamedThread>;
 type Entities = ReturnType<Missions["snapshot"]>["threads"];
 
 /**
- * What the server says of the threads that have not started or are at work, the same map while that
- * is the same. A thread is at work before its session is made, and before that session begins.
+ * What the server knows of working threads and those without a session. A thread is at work
+ * before its session is made, and before that session begins.
  */
 function namedByServer(
   threads: Entities,
   { mission, parts }: MissionDetail,
   before: Named | undefined,
 ): Named {
-  const started = new Set(parts.flatMap(({ id, session }) => (session === null ? [] : [id])));
+  const sessions = new Map(parts.map(({ id, session }) => [id, session]));
   const named = new Map<string, NamedThread>();
   for (const [id, thread] of threads) {
     if (thread.mission !== mission.id) continue;
     const { state, session } = thread;
-    const notStarted =
-      session === null && (state === "suggested" || state === "queued") && !started.has(id);
-    if (state === "working" || notStarted) named.set(id, thread);
+    const linked = sessions.get(id);
+    const pending = !linked && (state === "suggested" || state === "queued");
+    const inPlan = linked === null && (state === "resolved" || state === "waiting");
+    if (state === "working" || (session === null && (pending || inPlan))) named.set(id, thread);
   }
   const isSame =
     before?.size === named.size && [...named].every(([id, thread]) => before.get(id) === thread);

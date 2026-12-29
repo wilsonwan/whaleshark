@@ -219,6 +219,7 @@ export function ThreadPane({
   const shown = useMission(view.id);
   const arrow = useRef<HTMLButtonElement>(null);
   const desk = useThreadDesk(view.machine, view.id);
+  const standing = useThreadOf(desk, view.thread).thread?.state;
   const id = threadSession(source, view);
   useSessionReference(id);
   const session = id === undefined ? undefined : state?.sessions.find((row) => row.id === id);
@@ -234,8 +235,10 @@ export function ThreadPane({
   }, [isGone, view]);
 
   const hasFailed = !session && id === undefined && !detail && failure !== undefined;
-  const notStarted = id === undefined && !!part;
-  useThreadFocus(view, session, !session && !notStarted && !hasFailed && !offline, arrow);
+  const withoutSession = id === undefined && part?.session === null;
+  const deleted = withoutSession && standing === "resolved";
+  const notStarted = withoutSession && !deleted;
+  useThreadFocus(view, session, !session && !withoutSession && !hasFailed && !offline, arrow);
 
   const isArchived = typeof shown?.row.data.archivedAt === "number";
   const { machine, id: mission } = view;
@@ -276,6 +279,12 @@ export function ThreadPane({
                   Try again
                 </Button>
               </div>
+            ) : deleted ? (
+              <p>
+                {part.deletedWithFolder
+                  ? "This thread’s conversation was deleted when its folder was removed from Whaleshark."
+                  : "This thread’s conversation was deleted."}
+              </p>
             ) : notStarted ? (
               <>
                 <p>This thread has not started yet.</p>

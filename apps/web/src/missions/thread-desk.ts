@@ -101,14 +101,19 @@ subscribeHistory(() => {
 export const isResolved = ({ store, mission }: ThreadDesk, id: string) =>
   store.known(mission)?.parts.find((part) => part.id === id)?.state === "done";
 
+export const canUndoResolution = (desk: ThreadDesk, id: string) =>
+  isResolved(desk, id) && !!desk.board.thread(id)?.session;
+
 /** Whether a session, by its whole id, is not in the project any more. */
 export const hasLeft = ({ source, mission }: ThreadDesk, session: string) =>
   source.getState()?.sessions.find(({ id }) => id === session)?.mission?.id !== mission;
 
 function isTrue(desk: ThreadDesk, notice: ThreadNotice) {
   if (notice.kind === "left") return hasLeft(desk, notice.session);
-  if (notice.kind === "resolved") return notice.threads.some(({ id }) => isResolved(desk, id));
-  return desk.board.thread(notice.thread)?.title === notice.name;
+  if (notice.kind === "resolved")
+    return notice.threads.some(({ id }) => canUndoResolution(desk, id));
+  const thread = desk.board.thread(notice.thread);
+  return !!thread?.session && thread.title === notice.name;
 }
 
 function createDesk(

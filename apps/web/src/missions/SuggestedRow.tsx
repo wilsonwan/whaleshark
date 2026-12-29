@@ -7,7 +7,7 @@ import { IconButton } from "../ui/IconButton";
 import { useKeepInPlace } from "../ui/keep-in-place";
 import { Revealed } from "../ui/Revealed";
 import type { RowView, SuggestedDesk } from "./start-suggested";
-import { canStart, type CardPage, type Standing, type SuggestedItem } from "./suggested";
+import { canOpen, canStart, type CardPage, type Standing, type SuggestedItem } from "./suggested";
 import { SuggestedSign } from "./SuggestedSign";
 import { type Press, SuggestedTask } from "./SuggestedTask";
 import { useSteady } from "./use-steady";
@@ -53,7 +53,9 @@ function useRowFocus(row: RefObject<HTMLElement | null>, places: string) {
 /** What a press does and how the row stands, in words. */
 function pressName(standing: Standing, title: string, line: string) {
   if (canStart(standing)) return `Start the thread ${title}`;
-  return standing === "started" ? `Open the thread ${title}, ${line}` : `${title}, ${line}`;
+  if (standing === "resolved" && line !== "Resolved")
+    return `Open the thread ${title}, Resolved, ${line}`;
+  return canOpen(standing) ? `Open the thread ${title}, ${line}` : `${title}, ${line}`;
 }
 
 /** The title and the line of a row, with its sign. */
@@ -137,8 +139,9 @@ export const SuggestedRow = memo(function SuggestedRow({
   const canPutAway = putsAway && (isReady || standing === "waiting");
   const canBringBack = putsAway && standing === "put-away";
   const isOnItsWay = standing === "starting" || standing === "waiting";
-  const isPressable = isReady || standing === "started" || (isOnItsWay && !isReadOnly);
-  const cannot = standing === "started" ? isAway : isOff || isOnItsWay;
+  const opens = canOpen(standing);
+  const isPressable = isReady || opens || (isOnItsWay && !isReadOnly);
+  const cannot = opens ? isAway : isOff || isOnItsWay;
   const { onFocus, onBlur } = useRowFocus(
     row,
     [standing, isTaskShown, isChanged, isReadOnly, putsAway].join(),
@@ -180,7 +183,7 @@ export const SuggestedRow = memo(function SuggestedRow({
           aria-describedby={canStart(standing) ? lineId : undefined}
           aria-disabled={cannot || undefined}
           onClick={(event) => {
-            if (!cannot) press(standing === "started" ? () => open(thread) : start)(event);
+            if (!cannot) press(opens ? () => open(thread) : start)(event);
           }}
           className={cx(
             place,

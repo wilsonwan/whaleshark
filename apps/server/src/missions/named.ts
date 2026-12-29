@@ -50,17 +50,32 @@ export function namesIn(text: string, threads: readonly Nameable[]): NamedThread
   return names.size ? [...names.values()].slice(0, maxNamedThreads) : undefined;
 }
 
-const standing = (thread: KnownThread) =>
-  `${threadLink(thread)}, ${thread.state}${thread.session === null ? ", not started yet" : ""}`;
+function standing(thread: KnownThread) {
+  const name = `${threadLink(thread)}, ${thread.state}`;
+  if (thread.session !== null) return name;
+  if (thread.state === "resolved")
+    return `${name} (its conversation was deleted and it cannot receive messages or be started)`;
+  return `${name}, not started yet`;
+}
 
-const passingOn = [
-  "What the person wants from a named thread goes to exactly that thread: use mission_follow_up with personsWords, once for each named one, also for a resolved one, which opens by that.",
-  "Send it to no other thread, and to a new one only when the person asks for a new one.",
-  "Answer here what is a question about a thread and what you know or can read.",
-  `When you only passed something on, write only ${quietWords}.`,
-].join(" ");
-const starting =
-  "One that is not started yet you start with mission_start_session and its id as part.";
+function directions(threads: readonly KnownThread[]) {
+  const follows = threads.some((thread) => thread.session !== null);
+  const starts = threads.some((thread) => thread.session === null && thread.state === "suggested");
+  return [
+    follows &&
+      "For work in each named thread that still has a conversation, use mission_follow_up with personsWords once. This also reopens a resolved thread with a conversation.",
+    starts &&
+      "When the person asks, start a named suggestion with mission_start_session and its id as part.",
+    follows || starts
+      ? "Send it to no other thread, and to a new one only when the person asks for a new one."
+      : "Do not send the message to another thread.",
+    "Answer here what is a question about a thread and what you know or can read.",
+    (follows || starts) && `When you only passed something on, write only ${quietWords}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 const asking =
   "Whaleshark picks none of them. When the message does not make clear which one is meant, ask the person.";
 
@@ -98,9 +113,7 @@ export function namedNote(
           `With “@” the person names threads of this project:\n${named
             .map(({ name, thread }) => `- “@${name}” is ${standing(thread)}`)
             .join("\n")}`,
-          named.some(({ thread }) => thread.session === null)
-            ? `${passingOn} ${starting}`
-            : passingOn,
+          directions(named.map(({ thread }) => thread)),
         ]
       : []),
     ...(unclear.size

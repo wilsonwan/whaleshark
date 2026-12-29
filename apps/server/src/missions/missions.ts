@@ -10,6 +10,7 @@ import {
   missionIndexFile,
   missionLimits,
   noFolderFeature,
+  partHasRun,
   type LinkedPullRequest,
   type Mission,
   type MissionAsk,
@@ -34,6 +35,7 @@ import { cutString } from "../item-size.ts";
 import { isOpen } from "../link-state.ts";
 import { MethodError } from "../method-error.ts";
 import { isUnseen, noticeLevel, tells, type MissionMoment } from "../notifications/rules.ts";
+import { threadsDeletedWithFolder } from "../project-records.ts";
 import { inTransaction, type SessionStore } from "../session-store.ts";
 import type { Writer } from "../live-session.ts";
 import {
@@ -210,6 +212,10 @@ interface Wanted {
 }
 
 const runs = (state: string | undefined) => state === "working" || state === "needs-you";
+
+const lostConversation = (part: StoredPart) => part.session === null && partHasRun(part.state);
+const deletedConversation =
+  "This thread’s conversation was deleted. It cannot receive messages or be started";
 
 const refusedEdit = ({ id, title }: StoredPart, code: string, text: string) =>
   new ActionError(code, `“${title}” (part ${id}) ${text}`);
@@ -1563,7 +1569,8 @@ export class Missions {
   /** Whether a start has to wait in line. A part that had a session cannot, so it is refused. */
   mustWait(session: string, part: string | undefined): boolean {
     const { id } = this.coordinated(session);
-    const hadSession = part !== undefined && !!this.#part(id, part)?.session;
+    const known = part === undefined ? undefined : this.#part(id, part);
+    const hadSession = known && (known.session !== null || partHasRun(known.state));
     return !hadSession && !this.#hasRoom(id);
   }
 
@@ -1633,8 +1640,8 @@ export class Missions {
     };
   }
 
-  /** Refuses a session of a new project that the person has not asked for in any way yet. */
-  checkMayStart(session: string): void {
+  /** A part without a fresh task must still be able to receive the person's words or start. */
+  checkMayStart(session: string, partWithoutTask?: string): void {
     const { id, opening } = this.coordinated(session);
     if (
       opening !== undefined &&
@@ -1642,12 +1649,17 @@ export class Missions {
       !this.#store.hasPersonWritten(session)
     )
       throw new ActionError(errorCode.notAllowed, beforeTheFirstMessage);
+    const part = partWithoutTask === undefined ? undefined : this.#part(id, partWithoutTask);
+    if (part && lostConversation(part))
+      throw new ActionError(errorCode.notAllowed, deletedConversation);
   }
 
   /** The threads that a changed message had started, while the coordinator has to go on in them. */
   goOnFirst(session: string, asked: AskedStart): StoredPart[] {
     const { id } = this.coordinated(session);
-    return this.#left.goOnFirst(session, asked, (ids) => this.#store.partsOf(id, ids));
+    return this.#left.goOnFirst(session, asked, (ids) =>
+      this.#store.partsOf(id, ids).filter((part) => !lostConversation(part)),
+    );
   }
 
   /** The session that a thread shows, for a message of the coordinator. */
@@ -1656,6 +1668,7 @@ export class Missions {
     const part = this.#part(mission.id, thread);
     if (!part) throw new ActionError(errorCode.notFound, "The project has no thread with that id");
     if (part.session === null) {
+      if (lostConversation(part)) throw new ActionError(errorCode.notAllowed, deletedConversation);
       const row = this.#store.thread(mission.id, part.id);
       throw new ActionError(
         errorCode.notAllowed,
@@ -1816,7 +1829,7 @@ export class Missions {
    */
   #savePart(
     id: string,
-    before: SavedPart | undefined,
+    before: StoredPart | undefined,
     part: SavedPart,
     by: Actor,
   ): (() => void) | undefined {
@@ -1828,7 +1841,13 @@ export class Missions {
     this.#store.keepThread(id, before ?? part, now);
     if (wasDone && isDone) {
       if (this.#store.thread(id, part.id)?.resolvedAt === null)
-        this.#store.resolveThread(id, part.id, "coordinator", before.updatedAt, now);
+        this.#store.resolveThread(
+          id,
+          part.id,
+          before.session === null ? null : "coordinator",
+          before.updatedAt,
+          now,
+        );
       return undefined;
     }
     if (isDone) this.#store.resolveThread(id, part.id, by, now, now);
@@ -1861,6 +1880,8 @@ export class Missions {
         return this.#noteEdit(id, part.id, act, by);
       case "restored":
         this.#store.restoreThread(id, part.id, now);
+        if (part.state === "working" || part.state === "checking")
+          this.#store.savePart(id, { ...part, state: "next", updatedAt: now });
         return this.#noteEdit(id, part.id, act, by);
     }
   }
@@ -1916,7 +1937,9 @@ export class Missions {
     const dismissed = this.#store.dismissed(id, threads);
     const applies = (part: StoredPart, act: EditAct) =>
       ({
-        resolved: part.state !== "done",
+        resolved:
+          part.state !== "done" &&
+          (!lostConversation(part) || !!this.#starting.get(id)?.has(part.id)),
         reopened: part.state === "done",
         dismissed: !dismissed.has(part.id),
         restored: dismissed.has(part.id),
@@ -1974,7 +1997,7 @@ export class Missions {
       return working.map(({ session }) => session);
     }
     if (act === "dismissed") {
-      if (part.state === "done" || part.session !== null)
+      if (partHasRun(part.state) || part.session !== null)
         throw refusedEdit(
           part,
           errorCode.notAllowed,
@@ -3243,6 +3266,7 @@ export class Missions {
     const mission = this.#read(id);
     const dismissed = this.#store.dismissed(id);
     const starts = this.#startsOf(id);
+    const deletedWithFolder = threadsDeletedWithFolder(this.#options.db, id);
     return {
       mission,
       parts: withStarts(this.#parts(id), starts)
@@ -3250,6 +3274,9 @@ export class Missions {
         .slice(0, missionLimits.parts)
         .map((part) => ({
           ...asStarting(part, starts),
+          ...(lostConversation(part) &&
+            !starts.has(part.id) &&
+            deletedWithFolder.has(part.id) && { deletedWithFolder: true as const }),
           pullRequests: this.#members
             .ofPart(id, part.id)
             .flatMap(({ session }) => this.#options.sessions.links.pulls(session).map(partPull))

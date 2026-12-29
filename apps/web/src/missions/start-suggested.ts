@@ -2,6 +2,7 @@ import { plainText } from "../git";
 import { missionsOf, type Missions, projectKey, type SessionSource } from "../sessions";
 import { openLater } from "./open-later";
 import {
+  canOpen,
   canStart,
   type CardPage,
   type Known,
@@ -246,7 +247,7 @@ function createDesk(source: SessionSource, store: Missions, machine: string, mis
         isChanged: open && tasks.isChanged(thread),
         isOpen: open && opened.has(rowKey(item.id, thread)),
         isMoving: moving.has(thread),
-        failure: now === "started" || now === "starting" ? "" : (failures.get(thread) ?? ""),
+        failure: canOpen(now) || now === "starting" ? "" : (failures.get(thread) ?? ""),
       };
     },
     /** The threads of a card that can be started, in their order. */

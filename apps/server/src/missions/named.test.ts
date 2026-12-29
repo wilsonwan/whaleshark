@@ -169,8 +169,65 @@ test("a suggestion that is named alone starts with the words of the person", asy
   const [idea] = await addParts(h, chief, "An idea");
   await h.end(chief);
   await write(h, chief, "@An idea go");
+  const note = before(lastTurn(h, chief), "@An idea go");
+  expect(note).toContain("mission_start_session and its id as part");
+  expect(note).not.toContain("mission_follow_up");
   const input = { part: idea, personsWords: true };
   expect(await h.result("mission_start_session", input, chief)).toMatchObject({ thread: idea });
+});
+
+test("a named thread whose conversation was deleted gets no delivery instructions", async () => {
+  const h = setup();
+  const { id, chief, threads } = await resting(h, "Tea poem");
+  const poem = threads[0]!;
+  await h.ask("sessions.archive", { session: poem.session, archived: true });
+  h.sessions.deleteArchived(poem.session);
+  await settle();
+  expect(await threadOf(h, id, poem.id)).toMatchObject({ state: "resolved", session: null });
+  const words = "@Tea poem add a verse";
+  await write(h, chief, words);
+  const note = before(lastTurn(h, chief), words);
+  expect(note).toContain(`${link("Tea poem", poem.id)}, resolved (its conversation was deleted`);
+  expect(note).toContain("cannot receive messages or be started");
+  expect(note).not.toMatch(/not started yet|mission_follow_up|mission_start_session/);
+  for (const input of [
+    { title: "Another verse", personsWords: true },
+    { part: poem.id, personsWords: true },
+    { part: poem.id },
+  ]) {
+    const refusedStart = await refused(h, chief, "mission_start_session", input);
+    expect(refusedStart).toContain("conversation was deleted");
+    expect(refusedStart).not.toContain("mission_follow_up");
+  }
+  expect(await threadOf(h, id, poem.id)).toMatchObject({ state: "resolved", session: null });
+});
+
+test("only a live thread and a suggestion get instructions beside a deleted one", () => {
+  const threads = [
+    { id: "poem", title: "Tea poem", state: "resolved", session: null },
+    { id: "cups", title: "Cups", state: "working", session: "s" },
+    { id: "shelf", title: "Shelf", state: "suggested", session: null },
+  ];
+  const names = threads.map(({ id, title }) => ({ id, name: title }));
+  const note = namedNote({ text: "@Tea poem @Cups @Shelf use blue", names }, threads, [])!;
+  expect(note).toContain(`${link("Tea poem", "poem")}, resolved (its conversation was deleted`);
+  expect(note).toContain(`${link("Cups", "cups")}, working`);
+  expect(note).toContain(`${link("Shelf", "shelf")}, suggested, not started yet`);
+  expect(note).toContain("that still has a conversation, use mission_follow_up with personsWords");
+  expect(note).toContain("a named suggestion with mission_start_session and its id as part");
+});
+
+test("an ambiguous name says which conversation was deleted before asking", () => {
+  const threads = [
+    { id: "gone", title: "Cups", state: "resolved", session: null },
+    { id: "here", title: "Cups", state: "resolved", session: "s" },
+  ];
+  const note = namedNote({ text: "@Cups make it blue" }, threads, [])!;
+  expect(note).toContain(`${link("Cups", "gone")}, resolved (its conversation was deleted`);
+  expect(note).toContain("cannot receive messages or be started");
+  expect(note).toContain(`${link("Cups", "here")}, resolved`);
+  expect(note).toContain("ask the person");
+  expect(note).not.toMatch(/not started yet|mission_follow_up|mission_start_session/);
 });
 
 test("a title that several threads have is told as open, and one with the id is not", async () => {

@@ -285,7 +285,7 @@ export class Threads {
         isPutAway:
           mission.archivedAt !== null || !!(session?.isPutAway && session.archivedAt !== null),
         canCoordinatorAct,
-        isPartDone,
+        partState: part.state,
         resolvedAt,
         createdAt,
         dismissedAt: dismissed.get(part.id) ?? null,
@@ -308,13 +308,17 @@ export class Threads {
         since,
         session: session?.session ?? null,
         about:
-          !session && state !== "working"
-            ? beginning(row?.problem ?? readStart(row?.start)?.about ?? part.detail)
-            : "",
+          session || state === "working"
+            ? ""
+            : beginning(
+                state === "resolved"
+                  ? part.note
+                  : (row?.problem ?? readStart(row?.start)?.about ?? part.detail),
+              ),
         ...(suggestion && { suggestion }),
         origin: row?.origin ?? (start ? originOf(start) : "coordinator"),
         resolvedAt: isPartDone ? resolvedAt : null,
-        resolvedBy: isPartDone ? resolver(row) : null,
+        resolvedBy: isPartDone ? (session ? resolver(row) : (row?.resolvedBy ?? null)) : null,
         createdAt,
       };
       const waits = state === "waiting";

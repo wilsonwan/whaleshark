@@ -155,6 +155,30 @@ const connect = (source: Source, features: string[] | null) =>
   );
 
 describe("a press on a row", () => {
+  test("an old suggestion with a deleted conversation opens by part and cannot start again", async () => {
+    const source = sourceWith(["a", "b"], [card("s1", "a", "b")], ({ mission }) => {
+      const part = mission.parts!.find(({ id }) => id === idOf("a"))!;
+      part.state = "checking";
+      part.note = "The order form is ready";
+      mission.named = { ...mission.named, [part.id]: failedStart };
+    });
+    const { user, callsOf } = await open(source);
+    expect(standings()).toEqual(["a resolved", "b open"]);
+    expect(row("a").querySelector('[data-sign="resolved"]')).toBeTruthy();
+    expect(row("a").textContent).toContain("The order form is ready");
+    expect(press("a").getAttribute("aria-label")).toBe(
+      "Open the thread Do a, Resolved, The order form is ready",
+    );
+    expect(
+      inRow("a").queryByRole("button", { name: /Start|Try again|Read the task|Put away/ }),
+    ).toBeNull();
+    expect(all()).toBeNull();
+    await user.click(press("a"));
+    expect(view()).toEqual(threadPlace("a"));
+    expect(await screen.findByText("This thread’s conversation was deleted.")).toBeTruthy();
+    expect(callsOf("missions.startThreads")).toEqual([]);
+  });
+
   test("starts the thread, and opens it once it has its session", async () => {
     const { user, source, callsOf } = await open(three());
     expect(press("a").getAttribute("aria-label")).toBe("Start the thread Do a");
@@ -264,6 +288,16 @@ describe("a press on a row", () => {
     await user.click(press("a"));
     expect(row("a").textContent).not.toContain("The disk is full.");
     expect(standing("a")).toBe("starting");
+  });
+
+  test("an earlier failure disappears when the thread finished on another device", async () => {
+    const { user, calls, source } = await open(three());
+    calls.mockRejectedValueOnce(new MissionError("The disk is full."));
+    await user.click(press("a"));
+    await waitFor(() => expect(row("a").textContent).toContain("The disk is full."));
+    put(source, "a", { state: "resolved", session: null, suggestion: undefined });
+    expect(standing("a")).toBe("resolved");
+    expect(row("a").textContent).not.toContain("The disk is full.");
   });
 
   test("whose start fails later shows the reason and counts for the button again", async () => {

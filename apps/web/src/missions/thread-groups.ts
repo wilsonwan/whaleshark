@@ -1,4 +1,4 @@
-import type { Thread, ThreadState } from "./threads";
+import { canOpenThread, type Thread, type ThreadState } from "./threads";
 import type { ThreadView } from "./thread-view";
 
 /** The groups by their names, in the order they stand in. `every` has no heading. */
@@ -124,8 +124,8 @@ export function listOfThreads(
 }
 
 /**
- * The thread before or after another one in the list, among the rows that are shown and have a
- * session. One that is not shown itself counts at the place where it would stand.
+ * The thread before or after another one in the list, among the visible rows that can open.
+ * One that is not shown itself counts at the place where it would stand.
  */
 export function neighbourOf(
   id: string,
@@ -141,7 +141,7 @@ export function neighbourOf(
   );
   const own = places.get(id);
   if (own === undefined) return undefined;
-  const opens = rows.filter((row) => row.session !== null && row.id !== id);
+  const opens = rows.filter((row) => canOpenThread(row) && row.id !== id);
   const isBeyond = (row: Thread) => (places.get(row.id)! - own) * step > 0;
   return step > 0 ? opens.find(isBeyond) : opens.findLast(isBeyond);
 }

@@ -124,6 +124,7 @@ class ThreadActsTest {
             listOf(
                 thread("cart", "The cart", "suggested"),
                 thread("cart", "The cart", "queued"),
+                thread("cart", "The cart", "resolved"),
                 thread("cart", "The cart", "archived", "one"),
             )) {
             fake.change(listed)

@@ -7,7 +7,9 @@ import {
   missionLimits,
   missionMethods,
   missionNoticeLevels,
+  missionPartSchema,
   missionSchema,
+  partHasRun,
   threadPieces,
   withThreadTitles,
 } from "./missions.ts";
@@ -25,6 +27,21 @@ test("a new project names how many files the app will add, and the answer does n
   for (const files of [0, missionLimits.library + 1, 1.5, "1"]) expect(accepts(files)).toBe(false);
   const answer = { mission: { ...mission, files: 3 } };
   expect(result.parse(answer).mission).not.toHaveProperty("files");
+});
+
+test("a part can report that its conversation went with a folder", () => {
+  const [part] = missionExamples["missions.get"].result[0].parts;
+  const gone = { ...part, session: null, deletedWithFolder: true };
+  expect(missionPartSchema.parse(gone)).toEqual(gone);
+  expect(missionPartSchema.parse(part)).toEqual(part);
+  expect(
+    missionPartSchema.parse({ ...gone, deletedWithFolder: "unknown" }).deletedWithFolder,
+  ).toBeUndefined();
+  expect(["working", "checking", "done", "next", "future"].filter(partHasRun)).toEqual([
+    "working",
+    "checking",
+    "done",
+  ]);
 });
 
 test("a change of a thread says one thing", () => {
