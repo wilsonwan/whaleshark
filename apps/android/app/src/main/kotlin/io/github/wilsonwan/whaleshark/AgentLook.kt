@@ -239,6 +239,8 @@ private fun Swatch(color: Color, size: Dp, chosen: Boolean = false) =
 
 private const val SWATCHES_IN_A_ROW = 6
 
+private val exampleColour = agentColours.first { it.name == "Blue" }.value
+
 /** The colour typed as six hexadecimal digits, with or without the sign before them, or null. */
 private fun typedColour(text: String) =
     ("#" + text.trim().removePrefix("#").lowercase()).takeIf(::validAgentColour)
@@ -291,7 +293,7 @@ private fun ColourSheet(colour: String?, close: () -> Unit, choose: (String?) ->
                     },
                     Modifier.weight(1f).testTag("agent-colour-other"),
                     label = { Text("Other colour") },
-                    placeholder = { Text("#3a6fe0") },
+                    placeholder = { Text(exampleColour) },
                     leadingIcon = {
                         if (read != null) Swatch(drawnColor(read), 24.dp, read == other)
                         else
@@ -310,7 +312,7 @@ private fun ColourSheet(colour: String?, close: () -> Unit, choose: (String?) ->
             }
             if (refused)
                 Box(Modifier.padding(horizontal = 4.dp)) {
-                    MessageLine("Type six digits from 0 to 9 and a to f, such as #3a6fe0.")
+                    MessageLine("Type six digits from 0 to 9 and a to f, such as $exampleColour.")
                 }
             Action(
                 "Usual colour",
