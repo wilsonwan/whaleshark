@@ -17,12 +17,15 @@ import { waitingWord } from "./waiting-word";
 
 export const rowTextLimit = 300;
 export const fullTextLimit = 2000;
+export const stopAndSendHint = "Stops what runs now, then sends this message at once";
 
 export interface RowActions {
   /** Changes the message. Absent where this message cannot be changed. */
   edit?: () => void;
   /** Absent where the agent cannot take a message now. */
   send?: () => void;
+  /** Whether sending ends what the agent does now. */
+  stopsFirst?: boolean;
   sendBlocked?: string;
   remove: () => void;
   /** Absent when there is nothing to move it past. */
@@ -127,7 +130,12 @@ export function WaitingRow({
           <span className="shrink-0 text-muted">Waiting for the agent</span>
         )}
         {actions?.send && !word && (
-          <SendNow blocked={actions.sendBlocked} busy={busy} onClick={actions.send} />
+          <SendNow
+            stopsFirst={actions.stopsFirst}
+            blocked={actions.sendBlocked}
+            busy={busy}
+            onClick={actions.send}
+          />
         )}
         {actions && (
           <IconButton label="Remove" icon={<X />} disabled={busy} onClick={actions.remove} />
@@ -139,10 +147,12 @@ export function WaitingRow({
 }
 
 function SendNow({
+  stopsFirst,
   blocked,
   busy,
   onClick,
 }: {
+  stopsFirst?: boolean;
   blocked?: string;
   busy: boolean;
   onClick: () => void;
@@ -156,10 +166,11 @@ function SendNow({
       disabled={!!blocked || busy}
       onClick={onClick}
     >
-      Send now
+      {stopsFirst ? "Stop and send" : "Send now"}
     </Button>
   );
-  return blocked ? <Tooltip content={blocked}>{button}</Tooltip> : button;
+  const hint = blocked ?? (stopsFirst ? stopAndSendHint : undefined);
+  return hint ? <Tooltip content={hint}>{button}</Tooltip> : button;
 }
 
 export function RemovedRow({

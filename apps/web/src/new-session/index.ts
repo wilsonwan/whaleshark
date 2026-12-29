@@ -3,6 +3,7 @@ export {
   listAgents,
   useAgentList,
   useCapabilities,
+  useKnownAgent,
   useListAgentsWhenShown,
   useOfferedAgents,
 } from "./agents";
