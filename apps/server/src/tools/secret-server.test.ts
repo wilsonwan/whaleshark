@@ -240,6 +240,21 @@ describe("how it ends", () => {
 });
 
 describe("the secret scripts", () => {
+  test("tools-secret twice in one session: the second turn asks too, although the first loaded the tool", async () => {
+    const { client, session, request, from } = await ask("tools-secret");
+    await give(client, session, request, null);
+    await finished(client, session, from);
+    const made = madeValue();
+    const again = client.events.length;
+    await client.client.call("sessions.send", { session, text: "tools-secret" });
+    const [second] = await waitForOpenRequests(client, session);
+    await give(client, session, (second as RequestItem).request, made.value);
+    await finished(client, session, again);
+    expect((await agentTexts(client, session)).at(-1)).toBe(
+      `${secretHashPrefix}${hashOf(made.value)}`,
+    );
+  });
+
   test("tools-secret: the request opens, a given value reaches the agent exactly, the item says only that it was answered, and the value is in no file or output", async () => {
     const earlier = readRawLog();
     const { client, session, request, from } = await ask("tools-secret");

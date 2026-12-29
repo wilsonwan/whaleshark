@@ -123,6 +123,11 @@ export class FakeTools {
     return new Promise((resolve) => this.#changed.push(resolve));
   }
 
+  /** `done` waits for the next change of the list, unless an earlier turn loaded the tool already: then none follows. */
+  async untilListed(name: string): Promise<{ done: Promise<void> | undefined }> {
+    return { done: (await this.names()).includes(name) ? undefined : this.listChanged() };
+  }
+
   async relayed() {
     const listed: string[] = [];
     for (const server of this.#access.servers ?? []) {
@@ -197,10 +202,9 @@ async function say(player: Player, text: string): Promise<void> {
 const done = { type: "turn-ended", outcome: "done" };
 
 async function findSecretTool(tools: FakeTools): Promise<void> {
-  await tools.client();
-  const changed = tools.listChanged();
+  const listed = await tools.untilListed(secretTool);
   await tools.call("find_tools", { query: secretFindQuery });
-  await changed;
+  await listed.done;
 }
 
 const askArguments = { label: secretLabel, reason: secretReason };
@@ -456,10 +460,9 @@ export const toolScripts: Record<string, ToolScript> = {
   },
 
   async "tools-forge"(player, tools) {
-    await tools.client();
-    const changed = tools.listChanged();
+    const listed = await tools.untilListed("issue_list");
     await tools.call("find_tools", { query: "forge" });
-    await changed;
+    await listed.done;
     await say(player, (await tools.names()).join(", "));
     await findSecretTool(tools);
     await tools.call(secretTool, askArguments, { redacted: true });
@@ -609,10 +612,9 @@ export const toolScripts: Record<string, ToolScript> = {
   },
 
   async "tools-find"(player, tools) {
-    await tools.client();
-    const changed = tools.listChanged();
+    const listed = await tools.untilListed("test_lookup");
     const found = await tools.call("find_tools", { query: findQuery });
-    await changed;
+    await listed.done;
     const names = await tools.names();
     const loaded = await tools.call("test_lookup");
     await say(
