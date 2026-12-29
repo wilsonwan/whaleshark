@@ -1154,12 +1154,17 @@ test("the database keeps its number and its tables", async () => {
   expect(migrations).toHaveLength(57);
 });
 
+function withVirtualFolders(...folders: [id: string, name: string, path: string][]) {
+  return withFolders({ virtualFolders: folders.map(([, , path]) => path) }, ...folders);
+}
+
 test("a folder is named by its id, its path or its name", async () => {
-  const h = withFolders({}, ["shop", "Shop", "/srv/shop"]);
+  const h = withVirtualFolders(["shop", "Shop", "/srv/shop"]);
   const { id, chief } = await begin(h, { folders: ["p", "shop"] });
   for (const folder of ["shop", "/srv/shop", "Shop", " sHOP "]) {
     const { session } = await start(h, chief, folder, { folder });
     expect(h.data(session).project).toBe("shop");
+    expect(h.agentOf(session).options.folder).toBe("/srv/shop");
     await h.end(session);
   }
   const { length } = await partsOf(h, id);
@@ -1180,8 +1185,7 @@ test("a folder is named by its id, its path or its name", async () => {
 });
 
 test("a name that two folders have starts nothing, but its exact form counts first", async () => {
-  const h = withFolders(
-    {},
+  const h = withVirtualFolders(
     ["one", "Shop", "/srv/one"],
     ["two", "Shop", "/srv/two"],
     ["api", "api", "/srv/small"],
@@ -1194,8 +1198,12 @@ test("a name that two folders have starts nothing, but its exact form counts fir
     expect(error).toContain("“Shop”, /srv/two, id two");
   }
   expect(await partsOf(h, id)).toEqual([]);
-  expect(h.data((await start(h, chief, "Exact", { folder: "api" })).session).project).toBe("api");
-  expect(h.data((await start(h, chief, "Other", { folder: "API" })).session).project).toBe("p");
+  const exact = await start(h, chief, "Exact", { folder: "api" });
+  expect(h.data(exact.session).project).toBe("api");
+  expect(h.agentOf(exact.session).options.folder).toBe("/srv/small");
+  const other = await start(h, chief, "Other", { folder: "API" });
+  expect(h.data(other.session).project).toBe("p");
+  expect(h.agentOf(other.session).options.folder).toBe("/srv/api");
 });
 
 const which = "It is glued.\n\nWould you like a big box or a small box?";
