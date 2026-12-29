@@ -93,6 +93,23 @@ test("a delayed call already covered by the reply cannot be charged again", () =
   expect(finish()).toMatchObject([{ input: 8, output: 2 }]);
 });
 
+test("a delayed call matches its whole model count even when cache pricing splits it", () => {
+  const { usage, finish } = track();
+  const first = { totalTokens: 15, inputTokens: 15 };
+  usage.cumulative({
+    totalTokens: 20,
+    inputTokens: 20,
+    cachedReadTokens: 2,
+    models: [{ model: "first", usage: first }],
+  });
+  usage.flush();
+  usage.update({ sessionUpdate: "token_usage", model: "first", usage: first }, false);
+  expect(finish()).toMatchObject([
+    { model: "first", input: 13, cacheRead: 0 },
+    { model: null, input: 5, cacheRead: 2 },
+  ]);
+});
+
 test("a total for one model cannot cover a new call on another model between prompts", () => {
   const { usage, finish } = track();
   usage.cumulative({ ...one, models: [{ model: "first", usage: one }] });
@@ -129,6 +146,11 @@ test("a final prompt reply can advance the last running total without repeating 
   const next = track(rows[0]!.totals!);
   next.usage.cumulative(two);
   expect(next.finish({ usage: latest }).at(-1)).toMatchObject({ totalsOnly: true });
+  next.usage.cumulative({
+    totalTokens: 30,
+    models: [{ model: "later", usage: { totalTokens: 30 } }],
+  });
+  expect(next.finish(legacy)).toMatchObject([{ totalsOnly: true }]);
   next.usage.cumulative(latest);
   expect(next.finish().at(-1)).toMatchObject({ totalsOnly: true });
   next.usage.cumulative({ totalTokens: 45, outputTokens: 11 });
@@ -342,22 +364,25 @@ test("a partial model list leaves ambiguous cache reads and input unattributed",
   ]);
 });
 
-test("a total-only model can account for the rest of a session breakdown", () => {
-  const { usage, finish } = track();
-  usage.cumulative({
-    totalTokens: 30,
-    inputTokens: 20,
-    outputTokens: 10,
-    models: [
-      { model: "first", usage: { totalTokens: 20, inputTokens: 20 } },
-      { model: "second", usage: { totalTokens: 10 } },
-    ],
-  });
-  expect(finish()).toMatchObject([
-    { model: "first", input: 20, output: 0 },
-    { model: "second", input: 0, output: 10 },
-  ]);
-});
+test.each(["session", "reply"])(
+  "a total-only model accounts for the remaining tokens when the %s gives the split",
+  (source) => {
+    const { usage, finish } = track();
+    const counts = { totalTokens: 30, inputTokens: 20, outputTokens: 10 };
+    usage.cumulative({
+      ...(source === "session" ? counts : { totalTokens: 30 }),
+      models: [
+        { model: "first", usage: { totalTokens: 20, inputTokens: 20 } },
+        { model: "second", usage: { totalTokens: 10 } },
+      ],
+    });
+    const reply = source === "reply" ? { usage: { ...legacy.usage, ...counts } } : undefined;
+    expect(finish(reply)).toMatchObject([
+      { model: "first", input: 20, output: 0 },
+      { model: "second", input: 0, output: 10 },
+    ]);
+  },
+);
 
 test("an ambiguous total-only model leaves the known model intact", () => {
   const { usage, finish } = track();

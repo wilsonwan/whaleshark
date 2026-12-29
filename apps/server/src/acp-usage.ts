@@ -69,6 +69,7 @@ export class AcpUsage {
     latest?: number;
     result?: unknown;
     cumulative?: Cumulative;
+    partial?: Fields;
     rows: Map<string | null, number>;
   };
 
@@ -189,7 +190,7 @@ export class AcpUsage {
     }
     if (call) this.modelCall(update.model, update.usage);
     else {
-      if (!this.#promptUsage || update.cost !== undefined) this.read(update.cost);
+      this.read(update.cost);
       this.cumulative(update.cumulativeUsage);
     }
     if (this.#late) this.flush();
@@ -226,6 +227,7 @@ export class AcpUsage {
     if (!this.#promptUsage || !this.#turn || value === undefined) return;
     if (value === null) {
       this.#turn.cumulative = undefined;
+      this.#turn.partial = undefined;
       this.#clearCounts();
       this.#tokenBaseline = false;
       return;
@@ -240,8 +242,10 @@ export class AcpUsage {
       this.#tokenBaseline = true;
     }
     this.#runningTotal = amount;
-    if ("counts" in next && amount >= total(this.#snapshot ?? zero))
-      this.#turn.cumulative = withPriorCache(next, this.#byModel);
+    this.#turn.partial = undefined;
+    if (amount < total(this.#snapshot ?? zero)) return;
+    if ("counts" in next) this.#turn.cumulative = withPriorCache(next, this.#byModel);
+    else this.#turn.partial = next.partial;
   }
 
   read(cost: unknown) {
@@ -249,7 +253,7 @@ export class AcpUsage {
     const turn = this.#turn;
     if (!turn) return;
     if (cost == null) {
-      turn.measured = false;
+      if (!this.#promptUsage) turn.measured = false;
       return;
     }
     if (isObject(cost) && cost.currency !== "USD") {
@@ -292,13 +296,19 @@ export class AcpUsage {
     this.#highestCost = turn.latest ?? this.#highestCost;
     this.#costBaseline = turn.measured;
     const model = turn.mixed ? null : turn.model;
-    const { calls, cumulative, rows } = turn;
+    const { calls, partial, rows } = turn;
     if (this.#late && calls[0] && this.#matchReportedCall(calls[0])) return;
     if (this.#runningTotal !== undefined || calls.length || turn.unsplit) {
       this.#byModel ??= new Map();
       if (this.#tokenBaseline) this.#snapshot ??= { ...zero, reasoning: 0 };
     }
     let next = this.#late ? undefined : this.#promptUsage?.(turn.result, model);
+    let { cumulative } = turn;
+    if (next && partial?.totalTokens === total(next)) {
+      const filled = readCumulative({ ...partial, outputTokens: next.output });
+      if (filled && "counts" in filled && filled.models.length)
+        cumulative = withPriorCache(filled, this.#byModel);
+    }
     if (next && !cumulative && this.#byModel && this.#snapshot) {
       const change = cumulativeDifference(next, this.#snapshot);
       if (!change || !total(change)) next = undefined;
@@ -390,7 +400,7 @@ export class AcpUsage {
     this.#tokenBaseline = true;
     const split =
       delta && !caughtUp ? splitDelta(delta, calls, models, previous, detailed) : undefined;
-    this.#byModel = modelTotals(counts, models, previous, split);
+    this.#byModel = modelTotals(counts, models, previous, split?.priced);
     if (!known) return calls;
     if (!delta) {
       this.#drop("invalid ACP token delta");
@@ -402,11 +412,11 @@ export class AcpUsage {
     }
     if (!unsplit) {
       if (split) {
-        for (const row of split) addTokens(this.#awaitingCalls, row.model, row);
+        for (const row of split.reported) addTokens(this.#awaitingCalls, row.model, row);
       } else addTokens(this.#awaitingCalls, null, delta);
       for (const call of calls) this.#matchReportedCall(call);
     }
-    if (split) return split;
+    if (split) return split.priced;
     if (unsplit && !calls.length)
       return [{ model: unsplit.total === total(delta) ? unsplit.model : null, ...delta }];
     const id = models.length || calls.length || model?.toLowerCase() === "auto" ? null : model;

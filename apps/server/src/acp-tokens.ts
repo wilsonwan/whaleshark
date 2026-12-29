@@ -16,6 +16,7 @@ export type TokenCalls = {
   unsplit?: TotalOnly & { model: string | null };
 };
 export type Cumulative = CacheFields & { counts: Counts; models: TokenRow[] };
+type CumulativeReading = Cumulative | (TotalOnly & { partial?: Fields });
 
 const count = z.int().nonnegative();
 const usage = z.object({
@@ -143,7 +144,7 @@ function withoutCacheSplit(row: Counts): Counts {
   return { ...row, input: total(row) - row.output, cacheRead: 0, cacheWrite: 0 };
 }
 
-export function readCumulative(value: unknown): Cumulative | TotalOnly | undefined {
+export function readCumulative(value: unknown): CumulativeReading | undefined {
   if (!isObject(value)) return;
   const session = counts(value);
   const cache = cacheFields(value);
@@ -169,6 +170,8 @@ export function readCumulative(value: unknown): Cumulative | TotalOnly | undefin
     if (!combine(sum, part)) return result;
     models.push({ model, ...part, ...cacheFields(entry.usage) });
   }
+  if (session && "total" in session && total(sum) < session.total)
+    return { ...session, partial: value };
   if (unsplit.size) {
     if (!session || "total" in session) return result;
     const rest = cumulativeDifference(session, sum);
@@ -343,7 +346,8 @@ function splitCache(rows: TokenRow[], delta: Counts, sum: Counts) {
 
   const unassigned = { ...empty, input: delta.input, cacheRead: reads, cacheWrite: writes };
   const assigned = [];
-  for (const row of rows) {
+  for (const reported of rows) {
+    const row = { ...reported };
     const { input, readReported, writeReported } = row;
     const minCached = Math.max(0, reads + writes - (cacheCapacity - input));
     const minReads = readReported
@@ -368,7 +372,7 @@ function matchingRows(
   delta: Counts,
   models: TokenRow[],
   previous?: ReadonlyMap<string, Counts>,
-): TokenRow[] | undefined {
+): { reported: TokenRow[]; priced: TokenRow[] } | undefined {
   if (!models.length) return;
   const rows = [];
   const sum = { ...empty };
@@ -388,13 +392,17 @@ function matchingRows(
   }
   if (total(sum) !== total(delta) || sum.output !== delta.output) return;
   if (rows.length === 1)
-    return [{ model: rows[0]!.model, ...delta, reasoning: delta.reasoning ?? sum.reasoning }];
+    return {
+      reported: rows,
+      priced: [{ model: rows[0]!.model, ...delta, reasoning: delta.reasoning ?? sum.reasoning }],
+    };
   if (
     delta.reasoning !== null &&
     (delta.reasoning < minReasoning || delta.reasoning > maxReasoning)
   )
     return;
-  return splitCache(rows, delta, sum);
+  const priced = splitCache(rows, delta, sum);
+  if (priced) return { reported: rows, priced };
 }
 
 export function splitDelta(
@@ -406,12 +414,15 @@ export function splitDelta(
 ) {
   let direct = matchingRows(delta, detailed);
   if (!direct && detailed !== calls) direct = matchingRows(delta, calls);
-  const unnamedCall = direct?.find((row) => row.model === null);
+  const unnamedCall = direct?.priced.find((row) => row.model === null);
   if (direct && !unnamedCall) return direct;
-  if (models.length === 1)
-    return [{ ...(direct?.length === 1 ? direct[0]! : delta), model: models[0]!.model }];
+  if (models.length === 1) {
+    const counts = direct?.priced.length === 1 ? direct.priced[0]! : delta;
+    const rows = [{ ...counts, model: models[0]!.model }];
+    return { reported: rows, priced: rows };
+  }
   const split = matchingRows(delta, models, previous);
-  const unnamedModel = split?.find((row) => row.model === null);
+  const unnamedModel = split?.priced.find((row) => row.model === null);
   if (unnamedCall && unnamedModel && total(unnamedCall) <= total(unnamedModel)) return direct;
   return split ?? direct;
 }

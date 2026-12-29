@@ -49,7 +49,7 @@ function setup() {
   return { db, clock, history: open(), open };
 }
 
-test.each(["before the reply", "after the reply", "before the total"])(
+test.each(["before the reply", "after the reply", "before the total", "before a null cost"])(
   "a shared ACP charge %s covers both models without an additional estimate",
   async (when) => {
     const { db, history } = setup();
@@ -70,9 +70,11 @@ test.each(["before the reply", "after the reply", "before the total"])(
     );
     usage.start("m");
     usage.modelCall("m", { inputTokens: 20, totalTokens: 20 });
-    usage.modelCall("other", { outputTokens: 10, totalTokens: 10 });
+    usage.modelCall("other", { outputTokens: 10, totalTokens: 10, thoughtTokens: 2 });
     const cost = { amount: 1, currency: "USD" };
     if (when !== "after the reply") usage.read(cost);
+    if (when === "before a null cost")
+      usage.update({ sessionUpdate: "usage_update", size: 100, used: 30, cost: null }, true);
     if (when === "before the total")
       usage.update(
         { sessionUpdate: "usage_update", cumulativeUsage: { totalTokens: 30, outputTokens: 10 } },
@@ -80,6 +82,8 @@ test.each(["before the reply", "after the reply", "before the total"])(
       );
     usage.flush();
     if (when === "after the reply") usage.update({ sessionUpdate: "usage_update", cost }, false);
+    const other = db.prepare("SELECT reasoning FROM usage WHERE model = 'other'").get();
+    expect(other?.reasoning).toBe(2);
     const report = await usageReport(history, params, [rate, { ...rate, model: "other" }]);
     expect(report.totals).toMatchObject({
       turns: 1,
