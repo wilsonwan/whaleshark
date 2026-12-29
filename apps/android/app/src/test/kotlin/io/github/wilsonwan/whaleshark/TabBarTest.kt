@@ -38,8 +38,10 @@ class TabBarRoutesTest {
     fun aSessionFollowsTheSetting() {
         assertTrue(showsPlaces("session/m1/s1", fullScreenSessions = false))
         assertTrue(showsPlaces("starting", fullScreenSessions = false))
+        assertTrue(showsPlaces("mission-starting/m1/a", fullScreenSessions = false))
         assertFalse(showsPlaces("session/m1/s1", fullScreenSessions = true))
         assertFalse(showsPlaces("starting", fullScreenSessions = true))
+        assertFalse(showsPlaces("mission-starting/m1/a", fullScreenSessions = true))
     }
 }
 

@@ -42,7 +42,13 @@ internal val EntityData.Mission.end
 
 /** The title with the picture that the person gave the project. */
 internal val EntityData.Mission.name
-    get() = "$icon ${title.oneLine()}".trim()
+    get() = projectName(icon, title)
+
+internal fun projectName(icon: String, title: String) = "$icon ${title.oneLine()}".trim()
+
+/** How far it is. Null is a project that the list does not have yet. */
+internal val EntityData.Mission?.line
+    get() = this?.end ?: progressWords(this?.done ?: 0, this?.total ?: 0)
 
 internal fun MissionNews.words() =
     joined(

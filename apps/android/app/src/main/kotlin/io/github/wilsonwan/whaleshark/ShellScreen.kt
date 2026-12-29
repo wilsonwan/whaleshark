@@ -90,9 +90,10 @@ internal fun replacementSession(
     stack: List<String>,
     machine: String?,
     session: String?,
+    wide: Boolean = false,
 ) = session?.takeIf {
     machine != null &&
-        route.startsWith("session/") &&
+        (route.startsWith("session/") || wide && route == "${Place.MISSIONS}") &&
         route !in stack &&
         stack.lastOrNull() == "session/$machine/$it"
 }
@@ -113,7 +114,8 @@ internal fun showsPlaces(route: String, fullScreenSessions: Boolean): Boolean =
     when {
         route.startsWith("page/$READY") -> false
         route == SETTINGS || route.startsWith(IN_SETTINGS) -> false
-        route == STARTING || route.startsWith("session/") -> !fullScreenSessions
+        route == STARTING || route.startsWith("session/") || route.startsWith(PROJECT_STARTING) ->
+            !fullScreenSessions
         else -> true
     }
 
@@ -160,6 +162,12 @@ internal fun ShellScreen(shell: Shell) {
     var fromAutomation by rememberSaveable { mutableStateOf(false) }
     var failedRun by rememberSaveable { mutableStateOf(false) }
     val missions = rememberMissionPlace()
+    var threadFrom by
+        rememberSaveable(stateSaver = nameSaver(ThreadFrom.CHAT)) {
+            mutableStateOf(ThreadFrom.CHAT)
+        }
+    var chatPlace by
+        rememberSaveable(stateSaver = sessionPlaceSaver) { mutableStateOf<SessionPlace?>(null) }
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
     val watch = activity?.watch
@@ -228,8 +236,35 @@ internal fun ShellScreen(shell: Shell) {
         machines?.firstNotNullOfOrNull { it.sessions }?.drafts?.automations?.leave(left)
         editing = null
     }
+    fun pageOn(machine: Machine): OpenedOn? {
+        val id = session
+        return when {
+            pages.isNotEmpty() || composing -> null
+            place == Place.MISSIONS ->
+                missions.waiting
+                    ?.takeIf { missions.showsOverview }
+                    ?.takeIf { it.substringBeforeLast('/') == machine.entry.id }
+                    ?.let { OpenedOn.Overview(it.substringAfterLast('/')) }
+            place != Place.SESSIONS || id == null || selected != machine.entry.id -> null
+            over == OVERVIEW || over == CHANGE_PROJECT ->
+                machine.sessions?.shownDirectory()?.missionOf(id)?.let {
+                    OpenedOn.Overview(it.mission)
+                }
+            else -> OpenedOn.Session(id)
+        }
+    }
+    fun keepChatPlace() {
+        val id = session ?: return
+        val on = machines?.find { it.entry.id == selected }?.sessions ?: return
+        val of = on.shownDirectory().missionOf(id) ?: return
+        if (!of.isThread(id)) chatPlace = (on.place ?: on.reading)?.takeIf { it.session == id }
+    }
     fun openSession(machine: Machine, id: String) {
         val alreadyShown = selected == machine.entry.id && session == id && bare()
+        threadFrom =
+            machine.sessions?.shownDirectory()?.threadFrom(id, pageOn(machine), threadFrom)
+                ?: ThreadFrom.CHAT
+        keepChatPlace()
         leaveLinks()
         fromAutomation = false
         pending = null
@@ -268,6 +303,7 @@ internal fun ShellScreen(shell: Shell) {
         val chat = machine.sessions?.shownDirectory()?.chatOf(id)
         if (chat != null) {
             openSession(machine, chat)
+            missions.forget()
             over = page
         } else {
             session = null
@@ -275,7 +311,7 @@ internal fun ShellScreen(shell: Shell) {
             pages = emptyList()
             composing = false
             place = Place.MISSIONS
-            missions.waiting = "${machine.entry.id}/$id"
+            missions.open("${machine.entry.id}/$id")
         }
     }
     fun openPlace(machine: Machine, row: SessionRow, to: SessionView) {
@@ -341,6 +377,7 @@ internal fun ShellScreen(shell: Shell) {
                 return@LaunchedEffect
             }
             machine?.sessions?.visuals?.closeFull()
+            keepChatPlace()
             selected = machine?.entry?.id
             session = null
             pending = target?.takeIf { machine != null && !it.subject.spoken }?.id
@@ -400,8 +437,11 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     fun leaveMissionSession(machine: Machine, of: MissionOf, left: String) {
-        if (of.part != null || of.session != left) openMission(machine, of.mission, OVERVIEW)
-        else {
+        if (of.isThread(left)) {
+            val read = chatPlace
+            openMission(machine, of.mission, OVERVIEW.takeIf { threadFrom == ThreadFrom.OVERVIEW })
+            if (read != null && read.session == session) machine.sessions?.place = read
+        } else {
             session = null
             go(Place.MISSIONS)
         }
@@ -583,6 +623,7 @@ internal fun ShellScreen(shell: Shell) {
                             return@LaunchedEffect
                         val destination = started.destination
                         if (destination != null) {
+                            threadFrom = ThreadFrom.CHAT
                             session = destination
                             over = null
                         } else if (started.pending == null) {
@@ -1089,6 +1130,19 @@ internal fun ShellScreen(shell: Shell) {
                                 }
                             }
                         }
+                    val ownProject =
+                        if (place == Place.MISSIONS) missions.waiting
+                        else ofMission?.let { "$selected/${it.mission}" }
+                    val leftProject = place == Place.MISSIONS && missions.waiting == null
+                    val overviews = rememberSaveableStateHolder()
+                    var lastProject by rememberSaveable { mutableStateOf<String?>(null) }
+                    LaunchedEffect(ownProject, leftProject) {
+                        if (ownProject == lastProject || ownProject == null && !leftProject)
+                            return@LaunchedEffect
+                        lastProject?.let(overviews::removeState)
+                        lastProject = ownProject
+                        chatPlace = null
+                    }
                     val missionActions =
                         MissionActions(
                             retain(missions.makes) {
@@ -1099,22 +1153,44 @@ internal fun ShellScreen(shell: Shell) {
                             refreshAll,
                             back,
                             {
-                                missions.makes = true
+                                missions.make()
                                 if (wide) {
                                     over = null
                                     session = null
                                     go(Place.MISSIONS)
                                 }
                             },
-                            { on, id -> machineOf(on)?.let { openMission(it, id) } },
+                            { on, id ->
+                                machineOf(on)?.let {
+                                    it.sessions?.place = null
+                                    openMission(it, id)
+                                }
+                            },
                             { on, id -> machineOf(on)?.let { openSession(it, id) } },
+                            overviews,
                         )
+                    val latestMissions = rememberUpdatedState(missionActions)
+                    fun projectAt() =
+                        if (place == Place.MISSIONS)
+                            missions.waiting?.let {
+                                ProjectAt(
+                                    it.substringBeforeLast('/'),
+                                    null,
+                                    it.substringAfterLast('/'),
+                                )
+                            }
+                        else
+                            selected?.let { on ->
+                                session?.let { ProjectAt(on, it, null) }
+                            }
                     OpenWhenStarted(
                         missions,
                         sources,
-                        place == Place.MISSIONS && pages.isEmpty(),
-                        missionActions.open,
-                    )
+                        place == Place.MISSIONS,
+                        pages.isEmpty(),
+                    ) { on, id, page ->
+                        machineOf(on)?.let { openMission(it, id, page) }
+                    }
                     creating?.let { start ->
                         CreateWithAgent(start, sources, { creating = null }) { id ->
                             start.form?.let { left ->
@@ -1162,7 +1238,8 @@ internal fun ShellScreen(shell: Shell) {
                             }
                         }
                     }
-                    val listOutside = wide && (place == Place.SESSIONS || inSettings)
+                    val starts = place == Place.MISSIONS && missions.starts
+                    val listOutside = wide && (place == Place.SESSIONS || starts || inSettings)
                     val withDevice =
                         deviceBeside && place == Place.SESSIONS && pages.isEmpty() && opened != null
                     val listCovered = withDevice && maxWidth < listAndDevice
@@ -1201,7 +1278,7 @@ internal fun ShellScreen(shell: Shell) {
                                     ?.takeIf { !wide && place == Place.AUTOMATIONS }
                                     ?.let { "$IN_FORM$it" },
                             ) +
-                            missions.routes.takeIf { !wide && place == Place.MISSIONS }.orEmpty() +
+                            (if (place == Place.MISSIONS) missions.routes(wide) else emptyList()) +
                             if (beside) emptyList()
                             else
                                 pages.mapIndexed { index, it ->
@@ -1235,7 +1312,7 @@ internal fun ShellScreen(shell: Shell) {
                     val density = LocalDensity.current
                     fun pageKey(scene: Scene<String>) = scene.entries.last().contentKey
                     fun move(from: Scene<String>, to: Scene<String>, forward: Boolean) =
-                        motion.start(pageKey(from), pageKey(to), forward)
+                        motion.start(pageKey(from), pageKey(to), forward, wide)
                     val pageOf: @Composable (String) -> Unit = { route ->
                         val subjected = if (route in connectionPages) chosen else about
                         if (route == "settings")
@@ -1393,12 +1470,15 @@ internal fun ShellScreen(shell: Shell) {
                                                 LocalFloatingPlace provides floating
                                             ) {
                                                 ListGround {
-                                                    if (ofMission == null) home(frame)
+                                                    val listed =
+                                                        if (starts || ofMission != null) ownProject
+                                                        else null
+                                                    if (listed == null) home(frame)
                                                     else
                                                         MissionsScreen(
                                                             frameAt(Place.MISSIONS),
                                                             sources,
-                                                            "$selected/${ofMission.mission}",
+                                                            listed,
                                                             missionActions.refresh,
                                                             { row ->
                                                                 missionActions.open(
@@ -1519,7 +1599,17 @@ internal fun ShellScreen(shell: Shell) {
                                                             currentStack,
                                                             current?.entry?.id,
                                                             session,
+                                                            wide,
                                                         )
+                                                    val startingProject =
+                                                        route.takeIf {
+                                                            it.startsWith(PROJECT_STARTING)
+                                                        }
+                                                            ?: currentStack.last().takeIf {
+                                                                wide &&
+                                                                    route == "${Place.MISSIONS}" &&
+                                                                    it.startsWith(PROJECT_STARTING)
+                                                            }
                                                     when {
                                                         replacement != null && current != null ->
                                                             OpeningSession(
@@ -1529,6 +1619,14 @@ internal fun ShellScreen(shell: Shell) {
                                                                 current.name.takeIf {
                                                                     all.size > 1
                                                                 },
+                                                                toggle,
+                                                            )
+                                                        startingProject != null ->
+                                                            StartingProject(
+                                                                startingProject,
+                                                                missions,
+                                                                latestSources.value,
+                                                                back.takeIf { !wide },
                                                                 toggle,
                                                             )
                                                         route == "home" ||
@@ -1609,16 +1707,28 @@ internal fun ShellScreen(shell: Shell) {
                                                                 routeFrame,
                                                                 missions,
                                                                 latestSources.value,
-                                                                missionActions,
+                                                                latestMissions.value,
                                                                 side,
                                                             )
+                                                        route == OVERVIEW ||
+                                                            route == CHANGE_PROJECT ->
+                                                            ShownProject(
+                                                                route,
+                                                                projectAt().takeIf {
+                                                                    route in currentStack
+                                                                },
+                                                                latestSources.value,
+                                                                latestMissions.value,
+                                                            ) {
+                                                                over = it
+                                                            }
                                                         isMissionRoute(route) ->
                                                             MissionRoute(
                                                                 route,
                                                                 wide,
                                                                 missions,
                                                                 latestSources.value,
-                                                                missionActions,
+                                                                latestMissions.value,
                                                             )
                                                         route == "${Place.BOTS}" ->
                                                             BotsPage(
@@ -1766,23 +1876,6 @@ internal fun ShellScreen(shell: Shell) {
                                                                                 beside = false,
                                                                                 back,
                                                                             )
-                                                                    route == OVERVIEW ||
-                                                                        route == CHANGE_PROJECT ->
-                                                                        if (opened != null)
-                                                                            OverChat(
-                                                                                route,
-                                                                                current.source(),
-                                                                                opened,
-                                                                                back,
-                                                                                {
-                                                                                    openSession(
-                                                                                        current,
-                                                                                        it,
-                                                                                    )
-                                                                                },
-                                                                            ) {
-                                                                                over = it
-                                                                            }
                                                                     conversation != null ->
                                                                         ConversationPane(
                                                                             current,

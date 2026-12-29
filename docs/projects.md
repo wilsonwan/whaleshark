@@ -13,7 +13,7 @@ enough.
 3. Write the goal: what is true when the work is done, such as "Three friends use it every day without
    help from me". The coordinator stops when it is reached.
 4. Choose one or more folders with your code.
-5. Press **Start**. The coordinator begins at once.
+5. Press **Start**. The coordinator begins at once. On your phone, the chat with it opens.
 
 **Models, limits and rules** holds the rest, which you can leave as it is:
 
@@ -68,9 +68,10 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
 
-Press a thread to open its session, and the name of a group to fold or open it. The goal and the
-progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins with how that was
-checked and what could come next.
+Press a thread to open its session, and the name of a group to fold or open it. **Go back** from a
+session leads to where you opened it: the overview or the chat. The goal and the progress stand at the
+top of **Rules**. Once the goal is reached, **Threads** begins with how that was checked and what could
+come next.
 
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
 

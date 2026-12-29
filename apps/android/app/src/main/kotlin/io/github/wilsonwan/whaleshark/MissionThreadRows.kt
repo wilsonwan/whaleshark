@@ -121,7 +121,7 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
         return nothing("No threads yet. Work that the coordinator starts shows up here.")
     items(shown, { it.item.key }, { it.item::class }) { shown ->
         when (val item = shown.item) {
-            is ThreadItem.Heading -> ThreadHeading(item) { view.desk.threads.toggle(item) }
+            is ThreadItem.Heading -> ThreadHeading(item) { view.threads.toggle(item) }
             is ThreadItem.Thread -> ThreadLine(view, item.thread)
             is ThreadItem.Request -> SessionAsks(view, item)
             is ThreadItem.Asked -> AskRow(view, item)
@@ -348,7 +348,7 @@ private fun AskedBy(title: String, session: String, open: (() -> Unit)?) =
 @Composable
 private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
     val ask = item.ask
-    val kept = view.desk.threads.words
+    val kept = view.threads.words
     var words by rememberSaveable(ask.id) { mutableStateOf(kept[ask.id].orEmpty()) }
     SideEffect { kept[ask.id] = words }
     val look = view.opens(ask.session ?: item.thread?.own.takeIf { ask.look })
