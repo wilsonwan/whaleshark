@@ -1,8 +1,17 @@
 import { Waypoints } from "lucide-react";
 import { cx } from "../ui/classes";
+import { inkOf } from "./looks";
 
-/** The picture the person gave a project, or the one of all projects. */
-export function MissionIcon({ icon, className }: { icon: string; className?: string }) {
+/** The picture the person gave a project, or the one of all projects in the colour of this one. */
+export function MissionIcon({
+  icon,
+  color,
+  className,
+}: {
+  icon: string;
+  color?: string;
+  className?: string;
+}) {
   return icon ? (
     <span
       aria-hidden
@@ -17,6 +26,7 @@ export function MissionIcon({ icon, className }: { icon: string; className?: str
     <Waypoints
       aria-hidden
       className={cx("size-(--sidebar-icon,1rem) shrink-0 stroke-[1.75]", className)}
+      style={{ color: inkOf(color) }}
     />
   );
 }

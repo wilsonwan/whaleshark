@@ -83,16 +83,20 @@ export function openNextRequest() {
   if (view.kind === "session" && view.id === target.session.id) return view.id;
 }
 
-/** The card of what a session asks. The one in its own conversation comes before the others. */
-export function requestCard(session: string): HTMLElement | null {
-  const cards = [...document.querySelectorAll<HTMLElement>("[data-request-card]")].filter(
+const cardsOf = (session: string) =>
+  [...document.querySelectorAll<HTMLElement>("[data-request-card]")].filter(
     (card) => card.dataset.requestCard === session,
   );
-  const own = cards.find(
+
+/** The card of what a session asks that stands in its own conversation. */
+export const ownRequestCard = (session: string) =>
+  cardsOf(session).find(
     (card) => card.closest<HTMLElement>("[data-conversation]")?.dataset.conversation === session,
-  );
-  return own ?? cards[0] ?? null;
-}
+  ) ?? null;
+
+/** The card of what a session asks. The one in its own conversation comes before the others. */
+export const requestCard = (session: string) =>
+  ownRequestCard(session) ?? cardsOf(session)[0] ?? null;
 
 export function focusRequestAfterPalette() {
   // Base UI redirects a non-tabbable return target to its first tabbable child.

@@ -7,7 +7,9 @@ import {
   type View,
 } from "../history";
 import type { SessionSource, SourceState } from "./data";
-import { showSession } from "./open";
+import { projectPaneOf } from "../layout";
+import { showSessionPage } from "./open";
+import { projectKey } from "./thread-session";
 import { splitId } from "./whole-id";
 
 export const openPlaceKey = "whaleshark.open-place";
@@ -36,10 +38,18 @@ function readPlace(): View | undefined {
     > | null;
     if (typeof view?.kind !== "string" || !Object.hasOwn(fieldsOf, view.kind)) return undefined;
     const fields = fieldsOf[view.kind as keyof typeof fieldsOf];
-    return fields.every((field) => typeof view[field] === "string") ? (view as View) : undefined;
+    if (!fields.every((field) => typeof view[field] === "string")) return undefined;
+    if (typeof view.thread !== "string") delete view.thread;
+    return view as View;
   } catch {
     return undefined;
   }
+}
+
+/** A project whose pane is closed opens with the list of its threads. */
+function withoutHiddenThread(view: View): View {
+  if (view.kind !== "mission" || projectPaneOf(projectKey(view)).open) return view;
+  return { kind: "mission", machine: view.machine, id: view.id };
 }
 
 function savePlace() {
@@ -91,8 +101,8 @@ export function returnToOpenPlace(source: SessionSource): () => void {
       }
       return;
     }
-    if (place.kind === "session") showSession(source, place.id);
-    else showView(place);
+    if (place.kind === "session") showSessionPage(source, place.id);
+    else showView(withoutHiddenThread(place));
   };
   if (place && place.kind !== "new") {
     const timer = setTimeout(stop, returnLimitMs);

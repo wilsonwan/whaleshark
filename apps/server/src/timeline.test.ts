@@ -221,6 +221,17 @@ test("only the server adds move lines and every field survives storage", () => {
   }
 });
 
+test("only the server adds lines about threads", () => {
+  const { timeline, clock } = setup();
+  const thread = { id: "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K", session: null, title: "Pair a phone" };
+  const refused = timeline("a").add(
+    "line",
+    { kind: "threads", act: "started", threads: [thread] },
+    clock.now(),
+  );
+  expect(refused).toContain("only the server adds");
+});
+
 test("a clock change between receiving text and setting its timer delays it by at most one interval", () => {
   const { timeline, clock, published } = setup();
   const history = timeline("a");

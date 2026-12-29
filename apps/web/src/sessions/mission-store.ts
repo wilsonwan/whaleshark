@@ -1,7 +1,9 @@
 import {
   missionIdSchema,
   missionEditsFeature,
+  missionLooksFeature,
   missionsFeature,
+  missionThreadEditsFeature,
   missionThreadsFeature,
   missionUsageFeature,
   type Entity,
@@ -38,6 +40,11 @@ const lost = "The connection was lost. Check before you try again.";
 
 export const tooOld = "The server on this connection is too old for projects.";
 
+type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
+
+const comparable = (values: { [Key in keyof Edits]: unknown }, key: keyof Edits) =>
+  JSON.stringify(key === "color" ? (values.color ?? "") : values[key]);
+
 /** The missions of one computer. The rows come with the directory, and the rest is read when shown. */
 export function createMissions(request: Request) {
   let rows: ReadonlyMap<string, MissionRow> = new Map();
@@ -46,13 +53,16 @@ export function createMissions(request: Request) {
   let checksEdits = false;
   let hasThreads = false;
   let hasUsage = false;
+  let hasLooks = false;
+  let changesThreads = false;
   let generation = 0;
+  const threads = new Map<string, { seq: number; title: string }>();
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
   const reading = new Set<string>();
   const wanted = new Map<string, number>();
   const listeners = new Set<() => void>();
-  const read = () => ({ rows, connection, supported });
+  const read = () => ({ rows, connection, supported, hasLooks });
   let snapshot = read();
 
   function publish() {
@@ -64,6 +74,8 @@ export function createMissions(request: Request) {
     checksEdits = hasFeature(status, missionEditsFeature);
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
+    const looks = hasFeature(status, missionLooksFeature);
+    changesThreads = hasFeature(status, missionThreadEditsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -72,18 +84,27 @@ export function createMissions(request: Request) {
           : undefined;
     const has =
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
-    if (next === connection && has === supported) return;
+    if (next === connection && has === supported && looks === hasLooks) return;
     if (next !== connection) generation++;
     connection = next;
     supported = has;
+    hasLooks = looks;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
+  }
+
+  function applyThread({ id, seq, data }: Extract<Entity, { kind: "mission-thread" }>) {
+    if ((threads.get(id)?.seq ?? 0) >= seq) return;
+    if ("removed" in data) threads.delete(id);
+    else threads.set(id, { seq, title: data.title });
   }
 
   function apply(entities: readonly Entity[], reset = false) {
     let changed: Map<string, MissionRow> | undefined;
     if (reset && rows.size) changed = new Map();
+    if (reset) threads.clear();
     for (const entity of entities) {
+      if (entity.kind === "mission-thread") applyThread(entity);
       if (entity.kind !== "mission" || !missionIdSchema.safeParse(entity.id).success) continue;
       const before = (changed ?? rows).get(entity.id);
       if (before && before.seq >= entity.seq) continue;
@@ -109,7 +130,8 @@ export function createMissions(request: Request) {
     if (
       !supported ||
       (method === "missions.threads" && !hasThreads) ||
-      (method === "missions.usage" && !hasUsage)
+      (method === "missions.usage" && !hasUsage) ||
+      (method === "missions.changeThread" && !changesThreads)
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {
@@ -117,7 +139,7 @@ export function createMissions(request: Request) {
       const current = details.get(id)?.mission;
       if (current && ifUnchanged) {
         for (const key of Object.keys(ifUnchanged) as (keyof typeof ifUnchanged)[]) {
-          if (JSON.stringify(current[key]) !== JSON.stringify(ifUnchanged[key]))
+          if (comparable(current, key) !== comparable(ifUnchanged, key))
             throw new MissionError(
               "This project changed elsewhere. Reopen it to see the latest values.",
               "conflict",
@@ -175,6 +197,10 @@ export function createMissions(request: Request) {
     snapshot: () => snapshot,
     /** The mission as last read, kept while its connection is away. */
     known: (id: string) => details.get(id),
+    /** Whether the mission changed since it was read. */
+    isOutdated,
+    /** The title of a thread that the directory tells of. */
+    threadTitle: (part: string) => threads.get(part)?.title,
     failure: (id: string) => failures.get(id),
     retry: (id: string) => void load(id),
     /** Reads the mission now and after each change, until the returned function is called. */

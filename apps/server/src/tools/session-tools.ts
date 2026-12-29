@@ -49,6 +49,7 @@ import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
 import {
   ActionError,
+  ListingError,
   SessionLimitError,
   activeSender,
   maxForwardedMessageLength,
@@ -362,6 +363,9 @@ export function checkValues(
     throw new ActionError("invalid_input", "Give a different identifier or choice");
 }
 
+/** Room for 20 names and ids, within what one tool answers. */
+const maxListingLength = 2600;
+
 function failure(
   server: Conversation,
   caller: string,
@@ -372,7 +376,7 @@ function failure(
   const code = error.code === errorCode.invalidParams ? "invalid_input" : error.code;
   const message = cutString(
     scrub(server, caller, target, toolMessage(name, error)).replace(/\p{Cc}/gu, " "),
-    800,
+    error instanceof ListingError ? maxListingLength : 800,
   );
   return { code, message };
 }
@@ -675,6 +679,8 @@ export async function startSession(
             });
           activeSender(from);
           sending(id);
+          if (place)
+            from[sender].accepted = () => server.missions.noteThread(caller, id, "started");
           await server.send({
             session: id,
             text,
@@ -759,6 +765,7 @@ async function sendMessage(
         }
         server.checkMessage(caller, { session }, from[sender].ceiling);
       },
+      accepted: () => server.missions.noteThread(caller, session, "sent"),
     },
   };
   return withFiles(

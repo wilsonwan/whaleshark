@@ -17,6 +17,14 @@ internal fun DirectorySnapshot.missionOf(id: String): MissionOf? {
 internal val EntityData.Session.coordinates
     get() = parent == null && mission?.let { it.part == null } == true
 
+/** The chat of the project that the [session] is a thread of. */
+internal fun DirectorySnapshot.coordinatorOf(session: EntityData.Session): String? =
+    session.mission
+        ?.takeIf { session.parent == null && it.part != null }
+        ?.let {
+            mission(it.id)?.session
+        }
+
 /** How much waits for the person in all projects that are not archived. */
 internal fun DirectorySnapshot.missionsWaiting(): Long =
     entities.values.sumOf { entity ->

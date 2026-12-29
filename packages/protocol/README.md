@@ -162,7 +162,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). With `hub-devices`, a person can [approve a device at the hub](#devices-of-the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). With `guests-outside` it can let guests in from outside of its computer, see [Guests from outside](#guests-from-outside). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-pair`, it pairs with a phone by a code, see [Pairing with a phone](#pairing-with-a-phone). With `device-tools`, it installs the tools for devices, see [Installing the tools](#installing-the-tools). With `builds`, its agents offer builds and it opens them on devices, see [Builds to try](#builds-to-try). With `build-files`, it also sends the file of a build. With `proofs`, its agents show finished work, see [Finished work](#finished-work). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). One that announces `going-back` lets a session go back to an earlier message, see [Going back to a message](#going-back-to-a-message). One that announces `keep-runs` answers `sessions.keep`, see [Sessions of automations](#sessions-of-automations). One that announces `missions` keeps streams of work with a coordinator, see [Missions](#missions). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). With `hub-devices`, a person can [approve a device at the hub](#devices-of-the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). With `guests-outside` it can let guests in from outside of its computer, see [Guests from outside](#guests-from-outside). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-pair`, it pairs with a phone by a code, see [Pairing with a phone](#pairing-with-a-phone). With `device-tools`, it installs the tools for devices, see [Installing the tools](#installing-the-tools). With `builds`, its agents offer builds and it opens them on devices, see [Builds to try](#builds-to-try). With `build-files`, it also sends the file of a build. With `proofs`, its agents show finished work, see [Finished work](#finished-work). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). One that announces `going-back` lets a session go back to an earlier message, see [Going back to a message](#going-back-to-a-message). One that announces `keep-runs` answers `sessions.keep`, see [Sessions of automations](#sessions-of-automations). One that announces `missions` keeps streams of work with a coordinator, see [Missions](#missions). With `mission-notices`, a person chooses how much each of them notifies, see [Notifications of a mission](#notifications-of-a-mission). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
 
 ## Methods and events
 
@@ -402,6 +402,8 @@ The server makes a notification when an unread session changes as follows.
 
 A session with a non-null `parent` can make a `needs-you` notification under the usual rules. It never makes a `finished` or `failed` notification, even after a hold ends.
 
+The sessions of a mission have [rules of their own](#notifications-of-a-mission).
+
 The server skips first versions, stops and changes whose new version is already read. It also skips a `needs-you` without an open request. It skips changes if either version is archived or the previous version was snoozed past the server's current time. The previous version matters because a turn's end clears a snooze. A hold keeps the state at `working`. Its release can give another finish or failure even if the hold began after the turn ended.
 
 A notification has five fields.
@@ -598,7 +600,7 @@ A server that has these methods announces `github-repositories`. With an older s
 
 `projects.repositories` takes `{}` and returns `{ projects }`, each with `project`, `owner` and `name`: the projects whose folder is a clone of a repository on GitHub, by the remote `origin` or the only remote. It asks GitHub nothing.
 
-`repositoryAddress` in this package reads what a person types: `owner/name`, an address on github.com of a repository or of anything in it, or any address that Git clones.
+`repositoryAddress` in this package reads what a person types: `owner/name`, an address on github.com of a repository or of anything in it, or any address that Git clones. `withoutCloneCommand` first takes the repository out of a pasted `git clone` or `gh repo clone` command, and `cloneCommandExamples` holds the cases that every app must read alike.
 
 ### Cloning a project
 
@@ -1323,7 +1325,7 @@ The computer remembers the highest list on disk before applying removals, then a
 
 The line of a computer lets its key run one program, `hub-take`, with the id of that line. It has no shell, forwarding or terminal. Unless it was asked for [the MCP servers](#mcp-servers-on-the-hub) or [the way through the hub](#reaching-computers-through-the-hub), the program ignores the command, reads one line `{"notices":[…]}` (optionally with [`devices`](#devices-of-the-hub)) of at most 256 KiB, gives it to the server with `hub.take`, and prints one line: `WHALESHARK-HUB 1` and `taken`, `gone`, `not-running`, `busy` or `invalid`. It is `busy` when four of these programs already run for that line. The hub knows the sender by the id from the line and by nothing in the message.
 
-A notice is a [notification](#session-notifications) with a `title`, a `project` and a `text`, each one line of visible text and each absent when there is none. The hub keeps a notice [about guests](#notifications-about-guests) of another computer only when it is about a [loan](#sessions-of-other-computers) of that computer that a link of the hub uses. It keeps one for each loan, and writes the `title` and the `text` itself, from its own link. A notice [about a change](#notifications-about-changes) it keeps as it came, but not one with the cause `mcp-shared`, because the hub makes that one itself. An ended notice has the `id`, the `session` or `schedule`, and `ended`: that session or automation has nothing left to tell.
+A notice is a [notification](#session-notifications) with a `title`, a `project` and a `text`, each one line of visible text and each absent when there is none. For a session of a [mission](#missions) the `title` is that of the mission, and for one of a part the `text` begins with the title of the thread, a colon and a space. The `project` is always the folder, which a phone may show while it is locked. The hub keeps a notice [about guests](#notifications-about-guests) of another computer only when it is about a [loan](#sessions-of-other-computers) of that computer that a link of the hub uses. It keeps one for each loan, and writes the `title` and the `text` itself, from its own link. A notice [about a change](#notifications-about-changes) it keeps as it came, but not one with the cause `mcp-shared`, because the hub makes that one itself. An ended notice has the `id`, the `session` or `schedule`, and `ended`: that session or automation has nothing left to tell.
 
 - A computer connects when it has something, and once after it joined or started. When that fails it tries again after 5 seconds and then with growing pauses, at most 30 minutes.
 - It drops what it could not hand over within a day. A notice that was over before it left is never sent.
@@ -1555,6 +1557,7 @@ An item is never removed, and its `seq` never changes. A newer version of it has
 | `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `build`      | `build`: the id of a build that the agent offers. `name` and `about`: one line each for people. `platform`: `android` or `ios`. `app`: the name of the app in its system. `size` in bytes. `state`: `ready`, `replaced` or `gone`. See [Builds to try](#builds-to-try).                                                                                                                                                                                                                                         |
 | `proof`      | `proof`: the id of finished work that the agent shows. `title`: what it is, 1 to 80 characters. `advice`: what the agent recommends, 1 to 300 characters. Both are one line. `shows`: an object described in [Finished work](#finished-work). `state`: `ready` or `gone`.                                                                                                                                                                                                                                       |
+| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. See [Missions](#missions).                                                                                                                                                                                                                             |
 | `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                                                                                                                                                                       |
 
@@ -3269,8 +3272,10 @@ of projects; the coordinator works in the first), an agent and model for the
   values of the fields it edits. If any differ, the server returns `conflict`
   and saves none of the changes. Older clients omit this check.
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
-  the names of the `files` of its memory.
+  the names of the `files` of its memory. `parts` leaves out the suggestions
+  that the person turned down.
 - `missions.threads` returns every thread of the mission, see below.
+- `missions.changeThread` changes one thread, see below.
 - `missions.usage` returns what each thread used, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
@@ -3283,9 +3288,18 @@ of projects; the coordinator works in the first), an agent and model for the
   memory. With an `ifUpdatedAt` that is not the current one, a write gives
   `conflict`. `index.md` goes to every session at its start.
 
-The entity `mission` says in short how it stands. `needsYou` counts the open
-asks and the open requests of all its sessions. A new `updatedAt` says that
-`missions.get` returns something else.
+A server that announces `mission-looks` also keeps a `color`: a word of
+lower-case letters and hyphens, at most 32, or empty for none. The apps know
+`grey`, `red`, `orange`, `brown`, `green`, `teal`, `blue`, `purple` and `pink`,
+and show any other as none. The server does not check the word. Absent and empty
+are the same, also in `ifUnchanged`. Send it only to a server that announces
+`mission-looks`: an older one drops it. No client has to announce anything to
+receive it, in the results and in the entity `mission`.
+
+The entity `mission` says in short how it stands. `total` counts the `parts` of
+`missions.get`, so not what was turned down, and `done` those of them that are
+done. `needsYou` counts the open asks and the open requests of all its sessions.
+A new `updatedAt` says that `missions.get` returns something else.
 
 A server that announces `mission-threads` also says where each **thread** of a
 mission stands. A thread is a part of the plan together with the session that
@@ -3302,7 +3316,9 @@ The entity `mission-thread` has:
   what the part says, at most 500 characters. Empty with a session.
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
 - `resolvedAt` and `resolvedBy` (`person`, `coordinator` or `quiet`) while the
-  part is done, whatever the state is. Both are `null` otherwise.
+  part is done, whatever the state is. Both are `null` otherwise. They are of the
+  moment when the part became done, and a later change of its note leaves them as
+  they are.
 - `createdAt`.
 
 The first of these states that fits is the one it has:
@@ -3311,6 +3327,7 @@ The first of these states that fits is the one it has:
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `archived`  | Its session was archived alone, not with the mission.                                                                                                                  | When it was archived.                                      |
 | `resolved`  | The part is done and nothing runs.                                                                                                                                     | `resolvedAt`.                                              |
+| `archived`  | It was turned down before it started. Its `session` is `null`, and this holds in an archived mission too.                                                              | When it was turned down.                                   |
 | `queued`    | A person asked to start it, and there was no room.                                                                                                                     | When they asked.                                           |
 | `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
 | `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
@@ -3327,14 +3344,45 @@ mission is put there, those are all that are neither `resolved` nor `archived`,
 and the 50 others with the latest `since`. It holds at most 2,000 in all, and
 leaves out resolved and archived ones first, then those with the oldest
 `since`. `{ removed: true }` comes when a part is dropped, when the mission is
-archived, or because of that limit. A thread that changes leaves `updatedAt` of
-its mission as it is.
+archived, or because of that limit. A thread that only moves to another state,
+because of what its session does, leaves `updatedAt` of its mission as it is.
 
 `missions.threads` takes `id`, and optionally `before` and `limit` (1 to 100,
 which is also the default). It returns `threads`, each with its `id` and the
 data above, the one made last first, and `next`: pass it as `before` for the
 page after it. It is `null` on the last page. The method also gives threads
 that the directory does not hold, and those of an archived mission.
+
+With `mission-thread-edits`, `missions.changeThread` takes `id`, the `thread` and
+exactly one of these:
+
+- `resolved`: `true` sets the part to `done` with `resolvedBy` `person`. `false`
+  opens it again: the part is `working` with a session, or else `next`.
+- `dismissed`: `true` turns down a thread that has not started. `false` brings it
+  back.
+
+It returns `{}`, also when that is already so. Then nothing is written or sent.
+Otherwise `updatedAt` of the mission rises. A mission that was `reached` is
+`working` again when a thread is opened or brought back. None of this archives or
+deletes a session, and it leaves its branch, its worktree and its pull requests
+as they are. The coordinator hears of it with its next message and is not woken
+for it. A new message to a session of a resolved thread opens the thread too.
+
+Resolving stops a session in one case. When all that keeps the thread at work is
+a turn that waits for the answer to a request of the kind `question`, that turn
+ends as with `sessions.stop`: the request is `cancelled`, the agent gets no
+answer, and `needsYou` no longer counts it. Then the thread is resolved, and the
+reply comes after that. The coordinator is not woken for this stop.
+
+| Refused                                                                                                                | Code               |
+| ---------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| There is no such mission, or no such thread in it                                                                      | `not_found`        |
+| The mission is archived, or is being archived                                                                          | `session_archived` |
+| Resolve a thread while one of its sessions works or waits for a permission, trust or a secret, or while one is started | `session_busy`     |
+| Resolve a thread without a session                                                                                     | `not_allowed`      |
+| Turn down a thread that has a session or is resolved                                                                   | `not_allowed`      |
+| Turn down a thread while a session is started for it                                                                   | `session_busy`     |
+| The disk is full                                                                                                       | `storage_full`     |
 
 A server that announces `mission-usage` also answers `missions.usage`. It takes
 `id`, and optionally `since`, `until` and `thread`. It counts turns that ended
@@ -3386,6 +3434,16 @@ such a session inside its mission. The timeline of the coordinator is the chat
 of the mission. What its sessions report wakes the coordinator with a `user`
 item that has `news`: how many sessions `reported`, pull requests `merged` and
 decisions were `decided` since the last one. A client shows it as one line.
+`threads`, when it is there, names the threads that the news is about, each once
+and at most 20, in the order in which the news names them first. The `session` of
+each is the one of its latest news.
+
+When the coordinator starts a session for a thread, or writes to one, its
+timeline gets an item of the kind `threads`. Like the ones in `news`, its threads
+are called what they were called at that moment, and the item never changes. It
+starts no turn and wakes nobody. A client that does not announce
+`mission-thread-items` gets a `notice` in its place, with the same words as the
+line of the item, such as `Started a thread: Pair a phone`.
 
 The server holds the limit and the rules, whatever the coordinator does: a
 session of a part never has a higher mode than the coordinator (`not_allowed`),
@@ -3394,10 +3452,45 @@ session of the coordinator is archived only with its mission. When the context
 of the coordinator is full, its next turn begins a fresh conversation of the
 agent in the same session, and the timeline goes on.
 
-Notifications about the sessions of a mission are made for permissions, for
-questions that the coordinator leaves to the person, for asks that `blocks`, for
-a coordinator that failed, and when the goal is reached. The `request` of one
-about an ask has the id of the ask.
+#### Notifications of a mission
+
+A server that announces `mission-notices` lets the person choose how much a
+mission notifies. The level is `notify`: `missions.update` takes it, and the
+mission in results and the entity `mission` have it. `missions.create` does not
+take it. A mission without a level, or with one that the server does not know,
+has `coordinator-and-needs-you`, and the server sends that. A client reads
+`notify` as an open word of 1 to 32 lowercase letters and hyphens, and shows no
+choice as chosen for a word that it does not know. Without the field, the
+server is older and the level cannot be chosen.
+
+| What happens                                                           | `all` | `coordinator-and-needs-you` | `coordinator` | `needs-you` | `nothing` |
+| ---------------------------------------------------------------------- | ----- | --------------------------- | ------------- | ----------- | --------- |
+| A thread asks for anything but an answer to a question                 | yes   | yes                         | no            | yes         | no        |
+| A question of a thread is left to the person                           | yes   | yes                         | no            | yes         | no        |
+| A thread failed and is left to the person                              | yes   | yes                         | no            | yes         | no        |
+| A thread ends a turn, well or by failing                               | yes   | no                          | no            | no          | no        |
+| The session of the coordinator asks for anything                       | yes   | yes                         | yes           | yes         | no        |
+| The coordinator makes an ask that `blocks`                             | yes   | yes                         | yes           | yes         | no        |
+| The coordinator fails, and does not wait for a usage limit             | yes   | yes                         | yes           | yes         | no        |
+| The goal is reached                                                    | yes   | yes                         | yes           | yes         | no        |
+| The coordinator ended a turn well in which it wrote text to the person | yes   | yes                         | yes           | no          | no        |
+
+- A subagent counts as the session it belongs to. Its end makes no notification.
+- A question or failure is left to the person when a turn of the coordinator
+  that was told of it ended well, or at once while no coordinator can act.
+- The `request` of a notification about an ask has the id of the ask. A message
+  and a reached goal have the cause `finished`, about the session of the
+  coordinator. A failed thread has `failed`, about its own session.
+- The end of a turn of the coordinator makes at most one notification about the
+  coordinator: for an ask, or else for the goal, or else for the message. The
+  message makes none when the same moment made one about a thread, or while one
+  about an open ask stands.
+- A change of the level counts for what happens afterwards. `nothing` also takes
+  the standing notifications of the mission away. The level changes neither
+  `needsYou` nor what agents are told.
+
+A server without `mission-notices` notifies as at `needs-you`, but not about
+threads that failed.
 
 ### Schedules
 

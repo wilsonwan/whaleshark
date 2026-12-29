@@ -181,6 +181,7 @@ export interface PageItem extends ItemFields {
 
 export type BuildItem = Extract<ProtocolItem, { kind: "build" }>;
 export type ProofItem = Extract<ProtocolItem, { kind: "proof" }>;
+export type ThreadsItem = Extract<ProtocolItem, { kind: "threads" }>;
 export type AgentSwitch = Extract<ProtocolItem, { kind: "agent-switch" }>;
 export type SubagentItem = Extract<ProtocolItem, { kind: "subagent" }>;
 
@@ -192,6 +193,7 @@ export type TimelineItem =
   | PageItem
   | BuildItem
   | ProofItem
+  | ThreadsItem
   | UserMessage
   | AgentMessage
   | Thinking

@@ -50,6 +50,8 @@ internal class MachineSessions(
     val comments: KeptComments = KeptComments(),
     toBring: ProjectsToBring = ProjectsToBring(),
     val seen: KeptSeen = KeptSeen(),
+    places: KeptPlaces = KeptPlaces(),
+    val folds: KeptFolds = KeptFolds(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -149,6 +151,8 @@ internal class MachineSessions(
     val serverSettings = ServerSettings(this)
     val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)
+    val unseen = Unseen(this, places)
+    val openedRows = OpenedRows(this)
     val agents = AgentList(this, clock)
     val acp = AcpChanges(this)
     val setups = AgentSetups(this)
@@ -283,6 +287,8 @@ internal class MachineSessions(
                 missions.observe()
                 archives.observe()
                 moving.observe(snapshot)
+                unseen.observe()
+                openedRows.observe()
                 agents.observe(id, snapshot, state as? Connected)
                 serverSettings.applyPendingUpdates()
                 projects.observe()

@@ -239,6 +239,8 @@ export const savedSettings = {
   ),
 
   "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
+  /** The ids of missions. It orders only those that are pinned, which their sessions say. */
+  "sidebar.projectOrder": everywhere(orderOf([], 1024)),
   "sidebar.order": everywhere(orderOf(["forge", "bots", "automations"])),
   "sidebar.forge": everywhere(yesNo(true)),
   "sidebar.bots": everywhere(yesNo(true)),

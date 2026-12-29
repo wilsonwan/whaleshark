@@ -539,6 +539,7 @@ function serverHandlers(
     (session) => sessions.restsAfterOwnTurn(session),
     (session, request) => hub.answered(session, request),
     (session, request) => sessions.personOnlyQuestion(session, request),
+    (mission) => hub.quieted(mission),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
@@ -818,6 +819,7 @@ function serverHandlers(
     forgetBrief: (id) => missions.forgetBrief(id),
     cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
+    asked: (id, by) => missions.asked(id, by),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -1273,7 +1275,9 @@ function serverHandlers(
     start,
     send,
     notify: (session, notice) => notifications.about(session, notice),
+    standing: (session) => notifications.standing(session)?.request?.id,
     answered: (session, request) => notifications.answered(session, request),
+    quieted: (mission) => notifications.quiet(mission),
   });
   sessions.onStandingChanged = (id) => missions.standingChanged(id);
   const screenshots = new Screenshots({
@@ -2223,6 +2227,7 @@ function serverHandlers(
     "missions.get": (params) => missions.get(params),
     "missions.threads": (params) => missions.threads(params),
     "missions.usage": (params) => missions.usage(params, settings.values.priceOverrides),
+    "missions.changeThread": (params) => missions.changeThread(params),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),
     "missions.keepDecision": (params) => missions.keepDecision(params),

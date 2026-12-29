@@ -15,6 +15,7 @@ import {
   session,
 } from "../test/sessions";
 import { mergedSource } from "./merged-source";
+import { currentConversation } from "./current";
 import type { Session } from "./model";
 
 const title = "First release for friends";
@@ -67,9 +68,22 @@ test("a project on another computer shows with the sessions of that computer", a
   await user.click(await screen.findByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(there, "windows")).not.toBe("needs-you"));
   await user.click(await screen.findByRole("button", { name: /^Laptop between two networks/ }));
-  expect(view()).toEqual({ kind: "session", id: `${forgeId}/laptop` });
+  const thread = "laptop".padEnd(22, "_");
+  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId, thread });
+  await screen.findByRole("textbox", { name: "Reply in the thread" });
+  expect(currentConversation()?.session.id).toBe(`${forgeId}/laptop`);
   await user.click(button("Go back"));
   expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
+});
+
+test("the scheduled work of a project on another computer opens on the page of that computer", async () => {
+  const { user, there } = await onForge([session("mine")]);
+  await user.click(await sidebar().findByRole("button", { name: title }));
+  await user.click(await screen.findByRole("tab", { name: "Scheduled" }));
+  const list = within(screen.getByRole("list", { name: "Scheduled work" }));
+  await user.click(list.getByRole("button", { name: /^Daily project check, Every 30 minutes, / }));
+  const [id] = there.schedules!.snapshot().rows.keys();
+  expect(view()).toEqual({ kind: "schedules", machine: forgeId, id });
 });
 
 test("what a session of a project started on another computer stays inside, and is answered there", async () => {

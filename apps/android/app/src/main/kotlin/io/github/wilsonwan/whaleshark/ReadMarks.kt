@@ -50,6 +50,7 @@ internal class ReadMarks(private val machine: MachineSessions) {
 
     fun open(id: String, alreadyShown: Boolean = false, visible: () -> Boolean) {
         if (alreadyShown && displayed?.eligible() != true) return
+        machine.unseen.open(id)
         opening = null
         attempted = null
         val connection = machine.connection ?: return
@@ -101,6 +102,7 @@ internal class ReadMarks(private val machine: MachineSessions) {
                         break
                     }
                     var openingCursor: Cursor? = null
+                    var newest: Long? = null
                     val result =
                         machine.actions.write(mark.connection) {
                             if (!mark.eligible()) return@write null
@@ -111,8 +113,12 @@ internal class ReadMarks(private val machine: MachineSessions) {
                                         ?.snapshot
                                         ?.value
                                         ?.cursor
+                            newest = machine.unseen.newest(id)
                             markRead(id, mark.seq)
                         }
+                    val seen = newest
+                    if (result is SessionResult.Success && seen != null)
+                        machine.unseen.seen(id, seen)
                     if (result != null && machine.selected.value == id) {
                         val onlyOn =
                             if (result is SessionResult.Failure && result.code == null)

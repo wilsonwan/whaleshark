@@ -40,6 +40,7 @@ import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
+import { threadsWords } from "./news";
 import { NewsLine, NewsText } from "./NewsLine";
 import { CompactionLine } from "./CompactionLine";
 import { FileActivity } from "./EditCards";
@@ -400,6 +401,13 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "proof":
       content = <ProofCard item={item} />;
+      break;
+    case "threads":
+      content = (
+        <p className="text-small text-muted wrap-anywhere">
+          <Revealed text={threadsWords(item)} controls />
+        </p>
+      );
       break;
     case "unknown":
       content = <UnknownLine />;

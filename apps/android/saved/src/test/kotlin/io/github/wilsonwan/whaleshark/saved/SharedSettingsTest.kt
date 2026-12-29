@@ -180,6 +180,7 @@ class SharedSettingsTest {
     fun thePhoneAloneCarriesSettingsBetweenTwoComputersAlsoThoseItDoesNotHave() = runTest {
         assertTrue("theme.light" in SettingNames.everywhere)
         assertTrue("theme.dark" in SettingNames.everywhere)
+        assertTrue("sidebar.projectOrder" in SettingNames.everywhere)
         assertEquals("Original", Settings.all["theme.light"]?.initial)
         assertEquals("Original", Settings.all["theme.dark"]?.initial)
         val phone = phone()
@@ -193,6 +194,7 @@ class SharedSettingsTest {
                 "theme.dark" to text("Black"),
                 "server.branchPrefix" to text("feat/"),
                 "sessions.waitForEnd" to JsonPrimitive(true),
+                "sidebar.projectOrder" to texts("garden", "kiln"),
                 "later.version" to texts("any", "thing"),
             )
         for ((name, value) in carried) forge.savedSettings.keep(name, value, NOW)

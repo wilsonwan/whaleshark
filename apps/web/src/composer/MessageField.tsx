@@ -67,6 +67,7 @@ export function MessageField({
   onChange,
   onSend,
   onAltArrowUp,
+  name = "Message",
   placeholder,
   prediction,
   action,
@@ -85,6 +86,7 @@ export function MessageField({
   onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
   onAltArrowUp?: () => boolean;
+  name?: string | undefined;
   placeholder: string;
   /** A suggested message, shown while the field is empty, that Tab or Right arrow puts in it. */
   prediction?: { text: string; accept: () => void; dismiss: () => void };
@@ -338,7 +340,7 @@ export function MessageField({
         <div className="relative flex min-h-9 min-w-0 flex-col px-2 pt-1">
           <textarea
             ref={ref}
-            aria-label="Message"
+            aria-label={name}
             placeholder={predicted ? "" : placeholder}
             aria-description={
               predicted ? `Suggested: ${predicted.text}. Tab puts it here.` : undefined

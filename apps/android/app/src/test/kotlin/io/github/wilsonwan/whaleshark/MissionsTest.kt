@@ -1,8 +1,14 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
@@ -12,6 +18,7 @@ import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -55,7 +62,11 @@ class MissionsTest : ShellFixture() {
             }
     }
 
-    private fun FakeMachine.shop(archivedAt: Long? = null, blocks: Boolean = false) =
+    private fun FakeMachine.shop(
+        archivedAt: Long? = null,
+        blocks: Boolean = false,
+        notify: String? = "coordinator-and-needs-you",
+    ) =
         missions(
             missions.add(
                 "shop",
@@ -81,6 +92,7 @@ class MissionsTest : ShellFixture() {
                 files = mapOf("index.md" to "The shop sells kites."),
                 newDecisions = 1,
                 archivedAt = archivedAt,
+                notify = notify,
             )
         )
 
@@ -522,6 +534,174 @@ class MissionsTest : ShellFixture() {
         tag("thread-${id("pay")}").assertDoesNotExist()
         go("threads-RESOLVED")
         tag(row).assertDoesNotExist()
+    }
+
+    private suspend fun FakeMachine.restsAndDone(name: String) {
+        val works = mapOf("$name-chat" to null, "$name-rests" to "rest", "$name-ends" to "done")
+        missions(
+            missions.add(
+                name,
+                "Project $name",
+                session = "$name-chat",
+                parts =
+                    listOf(
+                        part("$name-rest", "The photos", "working", session = "$name-rests"),
+                        part("$name-done", "The logo", "done", session = "$name-ends"),
+                    ),
+            )
+        )
+        for ((session, part) in works) change(
+            FakeMachine.session(session).sessionData {
+                put("state", "done")
+                putJsonObject("mission") {
+                    put("id", id(name))
+                    if (part != null) put("part", id("$name-$part"))
+                }
+            }
+        )
+    }
+
+    private fun assertOpen(group: ThreadGroup, open: Boolean) =
+        scrollTo("threads-$group")
+            .assertHeightIsAtLeast(48.dp)
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    if (open) "Expanded" else "Collapsed",
+                )
+            )
+
+    private fun assertFolds(idle: Boolean, resolved: Boolean) {
+        assertOpen(ThreadGroup.IDLE, idle)
+        assertOpen(ThreadGroup.RESOLVED, resolved)
+    }
+
+    private suspend fun TestScope.storedFolds() =
+        KeptFolds(backgroundScope, app, StandardTestDispatcher(testScheduler)).also { it.load() }
+
+    /** The sessions of the machine as a new start of the app makes them. */
+    private suspend fun TestScope.restarted(): MachineSessions {
+        settle()
+        foldStore = storedFolds()
+        val machine = shell.machines.value!!.single()
+        return app.sessions!!(machine.connection!!, machine.project)
+    }
+
+    /** Shows the overview of [project] after a restart, and returns how to show another one. */
+    private suspend fun TestScope.restartAt(project: String): (String) -> Unit {
+        val sessions = restarted()
+        val machine = shell.machines.value!!.single()
+        var shown by mutableStateOf(project)
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                WhalesharkTheme {
+                    key(shown) {
+                        val source = machine.copy(sessions = sessions).source()
+                        MissionOverview(source, id(shown), MissionDoors(null, {}, null, null))
+                    }
+                }
+            }
+        }
+        settle()
+        return {
+            compose.runOnUiThread { shown = it }
+            settle()
+        }
+    }
+
+    @Test
+    fun whatIsFoldedCountsForItsProjectAlsoAfterARestart() = runTest {
+        foldStore = storedFolds()
+        open {
+            restsAndDone("shop")
+            restsAndDone("garden")
+        }
+        overview()
+        assertFolds(idle = true, resolved = false)
+        go("threads-IDLE", "threads-RESOLVED")
+        assertFolds(idle = false, resolved = true)
+        repeat(2) {
+            systemBack()
+            settle()
+        }
+        go("project-${id("garden")}", "project-overview")
+        assertFolds(idle = true, resolved = false)
+        repeat(2) {
+            systemBack()
+            settle()
+        }
+        go("project-${id("shop")}", "project-overview")
+        assertFolds(idle = false, resolved = true)
+
+        val show = restartAt("shop")
+        assertFolds(idle = false, resolved = false)
+        show("garden")
+        assertFolds(idle = true, resolved = false)
+    }
+
+    @Test
+    fun aRequestOpensItsGroupAfterARestartAlthoughItWasFolded() = runTest {
+        foldStore = storedFolds()
+        open {
+            missions(shopOf(listOf(part("pay", "The payment page", "working", session = "gone"))))
+            change(member("late", "pay"))
+            play("late", Turn.APPROVAL)
+        }
+        overview()
+        assertOpen(ThreadGroup.ARCHIVED, true)
+        go("threads-ARCHIVED")
+        assertOpen(ThreadGroup.ARCHIVED, false)
+        restartAt("shop")
+        assertOpen(ThreadGroup.ARCHIVED, true)
+        scrollTo("request").assertExists()
+    }
+
+    @Test
+    fun aRequestInResolvedIsNotHiddenByAnEarlierFold() = runTest {
+        foldStore = storedFolds()
+        open()
+        val sessions = shell.machines.value!!.single().sessions!!
+        val worker = sessions.link.directory.snapshot.value.session("worker")!!
+        val asking = ThreadSession("worker", worker.data as EntityData.Session)
+        val section =
+            ThreadSection(
+                ThreadGroup.RESOLVED,
+                listOf(ThreadRow(1, "worker", listOf(ThreadItem.Request(asking, null)))),
+            )
+        val before = sessions.missions.desk(id("shop")).threads
+        assertTrue(before.open(section, archived = false))
+        before.toggle(ThreadItem.Heading(ThreadGroup.RESOLVED, 1, open = true))
+        assertFalse(before.open(section, archived = false))
+        val after = restarted().missions.desk(id("shop")).threads
+        assertTrue(after.open(section, archived = false))
+    }
+
+    @Test
+    fun archivedIsOpenInAnArchivedProjectAndWhatWasFoldedStays() = runTest {
+        app.getSharedPreferences("project-folds", 0)
+            .edit()
+            .putString("m\n${id("shop")}", """{"at":1,"folded":["idle"]}""")
+            .commit()
+        foldStore = storedFolds()
+        open {
+            missions(
+                shopOf(
+                    listOf(
+                        part("pay", "The payment page", "working", session = "gone"),
+                        part("rest", "The photos", "working", session = "rests"),
+                    ),
+                    archivedAt = now,
+                )
+            )
+            change(member("rests", "rest", "done"))
+        }
+        go("place-MISSIONS", "projects-archived", "project-${id("shop")}", "project-overview")
+        assertOpen(ThreadGroup.ARCHIVED, true)
+        assertOpen(ThreadGroup.IDLE, false)
+        scrollTo("project-bring-back").performClick()
+        settle()
+        assertOpen(ThreadGroup.IDLE, false)
+        assertOpen(ThreadGroup.ARCHIVED, false)
     }
 
     @Test
@@ -987,7 +1167,8 @@ class MissionsTest : ShellFixture() {
         assertEquals(JsonArray(listOf(JsonPrimitive("p"))), plan["folders"])
         assertEquals(JsonPrimitive(4), plan["maxSessions"])
         assertEquals(JsonPrimitive(false), plan["endless"])
-        tag("overview").assertExists()
+        tag("overview").assertDoesNotExist()
+        tag("project-starting").assertExists()
         compose.onNodeWithText("The coordinator has not started yet.").assertExists()
     }
 
@@ -1055,6 +1236,47 @@ class MissionsTest : ShellFixture() {
         tag("timeline").performScrollToNode(hasText("Start with the cart"))
     }
 
+    private fun line(seq: Int, act: String, vararg threads: Pair<String, String>) =
+        buildJsonObject {
+            put("kind", "threads")
+            put("id", "l$seq")
+            put("seq", seq)
+            put("rev", seq)
+            put("time", now)
+            put("act", act)
+            putJsonArray("threads") {
+                for ((name, title) in threads) addJsonObject {
+                    put("id", id(name))
+                    put("session", null as String?)
+                    put("title", title)
+                }
+            }
+        }
+
+    @Test
+    fun theChatSaysWhichThreadsWereStartedAndWrittenTo() = runTest {
+        open(
+            listOf(
+                line(1, "started", "cart" to "The cart"),
+                line(2, "sent", "mail" to "The mails"),
+                line(3, "put-aside", "other" to "One\u202ETwo"),
+            )
+        )
+        go("place-MISSIONS", "project-${id("shop")}")
+        for ((item, words) in
+            listOf(
+                "item-l1" to "Started the thread The cart, resolved",
+                "item-l2" to "Wrote to the thread The mail after an order, suggested",
+            )) {
+            tag("timeline").performScrollToNode(hasTestTag(item))
+            compose.onNodeWithContentDescription(words).assertHasNoClickAction()
+        }
+        tag("timeline").performScrollToNode(hasTestTag("item-l3"))
+        compose
+            .onNodeWithContentDescription("Thread One", substring = true)
+            .assert(hasContentDescription("202E", substring = true))
+    }
+
     @Test
     fun aComputerWithoutProjectsIsNeverAsked() = runTest {
         val fake = open {}
@@ -1063,5 +1285,114 @@ class MissionsTest : ShellFixture() {
         tag("project-new").assertIsNotEnabled()
         compose.onNodeWithText(MISSIONS_UPDATE).assertExists()
         assertTrue(fake.calls.none { it.method.startsWith("missions.") })
+    }
+
+    private fun TestScope.projectMenu() {
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("overview")))
+            .performClick()
+        settle()
+    }
+
+    private fun TestScope.chooseNotices(level: String) {
+        projectMenu()
+        go("project-notices", "notices-$level")
+    }
+
+    private val allNotices =
+        listOf("all", "coordinator-and-needs-you", "coordinator", "needs-you", "nothing")
+
+    private fun chosenNotices() = allNotices.filter { level ->
+        val node = tag("notices-$level").fetchSemanticsNode()
+        node.config[SemanticsProperties.Selected]
+    }
+
+    @Test
+    fun howMuchAProjectNotifiesIsChosenInItsMenu() = runTest {
+        val fake = open()
+        overview()
+        projectMenu()
+        tag("project-notices")
+            .assertTextContains("Notifications")
+            .assertTextContains("Coordinator and what needs you")
+        go("project-notices")
+        assertEquals(listOf("coordinator-and-needs-you"), chosenNotices())
+        for (level in allNotices) tag("notices-$level").assertHeightIsAtLeast(48.dp)
+        tag("notices-coordinator").assertTextContains("Not when a thread waits for you")
+        go("notices-nothing")
+        val sent = fake.params("missions.update").single()
+        assertEquals(setOf("id", "notify"), sent.keys)
+        assertEquals(JsonPrimitive("nothing"), sent["notify"])
+        projectMenu()
+        tag("project-notices").assertTextContains("Nothing")
+        go("project-notices")
+        assertEquals(listOf("nothing"), chosenNotices())
+        go("notices-nothing")
+        assertEquals("the same choice is not sent again", 1, fake.params("missions.update").size)
+    }
+
+    @Test
+    fun aLevelThatCouldNotBeSavedSaysSoAndStaysAsItWas() = runTest {
+        val fake = open()
+        overview()
+        fake.failNext("missions.update", "internal", "The disk is full.")
+        chooseNotices("all")
+        compose.onNodeWithText("The disk is full.").assertExists()
+        projectMenu()
+        tag("project-notices").assertTextContains("Coordinator and what needs you")
+    }
+
+    @Test
+    fun theLevelWaitsForTheComputer() = runTest {
+        val fake = open()
+        overview()
+        projectMenu()
+        go("project-notices")
+        fake.drop()
+        settle()
+        for (level in allNotices) tag("notices-$level").assertIsNotEnabled()
+        dismissSheet()
+        settle()
+        projectMenu()
+        tag("project-notices").assertIsNotEnabled()
+    }
+
+    @Test
+    fun aServerWithoutLevelsHasNoRowForThem() = runTest {
+        open { shop(notify = null) }
+        overview()
+        projectMenu()
+        tag("project-archive").assertExists()
+        tag("project-notices").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLevelOfALaterServerIsNoneOfTheChoices() = runTest {
+        open { shop(notify = "at-night") }
+        overview()
+        projectMenu()
+        go("project-notices")
+        assertEquals(emptyList<String>(), chosenNotices())
+    }
+
+    @Test
+    fun anArchivedProjectCanStillBeMadeQuiet() = runTest {
+        val fake = open { shop(archivedAt = now) }
+        go("place-MISSIONS", "projects-archived", "project-${id("shop")}", "project-overview")
+        chooseNotices("nothing")
+        assertEquals(JsonPrimitive("nothing"), fake.params("missions.update").single()["notify"])
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-mdpi", fontScale = 2f)
+    fun theLevelsCanBeReadWithLargeText() = runTest {
+        open()
+        overview()
+        projectMenu()
+        go("project-notices")
+        for (level in allNotices) {
+            tag("notices-list").performScrollToNode(hasTestTag("notices-$level"))
+            tag("notices-$level").assertIsDisplayed()
+        }
     }
 }

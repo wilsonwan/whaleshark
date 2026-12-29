@@ -10,10 +10,12 @@ import {
   projectPaneShareKey,
   projectPanesKey,
   resetProjectPanes,
+  toggleFolded,
+  toggleOpened,
 } from "./project-panes";
 
 const project = "local/friends";
-const initial = { open: true, tab: "threads", added: [] };
+const initial = { open: true, tab: "threads", added: [], folded: [] };
 const stored = () => JSON.parse(localStorage.getItem(projectPanesKey)!) as Record<string, unknown>;
 const store = (entries: unknown) => localStorage.setItem(projectPanesKey, JSON.stringify(entries));
 
@@ -35,17 +37,43 @@ test.each(["{", "[]", "7", "null", '{"local/friends":3}'])(
 
 test("each field that cannot be read counts as missing for itself", () => {
   store({
-    [project]: { open: "no", tab: "rules", added: ["decisions", 7] },
-    other: { open: false, tab: 4, added: {} },
+    [project]: { open: "no", tab: "rules", added: ["decisions", 7], folded: "idle" },
+    other: { open: false, tab: 4, added: {}, folded: ["idle", null, 7, ["review"]] },
   });
   expect(projectPaneOf(project)).toEqual({ ...initial, tab: "rules", added: ["decisions"] });
-  expect(projectPaneOf("other")).toEqual({ ...initial, open: false });
+  expect(projectPaneOf("other")).toEqual({ ...initial, open: false, folded: ["idle"] });
 });
 
 test("only what was chosen is stored, beside what a later version keeps", () => {
   store({ [project]: { tab: "rules", side: "left" } });
   changeProjectPane(project, { open: false });
   expect(stored()).toEqual({ [project]: { tab: "rules", side: "left", open: false } });
+});
+
+test("a folded group is stored beside the other choices, and is folded again by a new window", () => {
+  store({ [project]: { tab: "rules", added: ["decisions"] } });
+  toggleFolded(project, "idle");
+  toggleFolded(project, "today");
+  expect(stored()).toEqual({
+    [project]: { tab: "rules", added: ["decisions"], folded: ["idle", "today"] },
+  });
+  resetProjectPanes();
+  expect(projectPaneOf(project).folded).toEqual(["idle", "today"]);
+  expect(projectPaneOf("other/friends").folded).toEqual([]);
+});
+
+test("a group that this version does not know stays folded while another is folded and opened", () => {
+  store({ [project]: { folded: ["later", "idle"] } });
+  toggleFolded(project, "review");
+  toggleFolded(project, "idle");
+  expect(stored()[project]).toEqual({ folded: ["later", "review"] });
+  toggleFolded(project, "review");
+  expect(stored()[project]).toEqual({ folded: ["later"] });
+});
+
+test("a group that is opened only until the restart is not stored", () => {
+  toggleOpened(project, "resolved");
+  expect(localStorage.getItem(projectPanesKey)).toBeNull();
 });
 
 test("the projects that were changed last are kept", () => {
@@ -113,3 +141,20 @@ test.each(["{", "null", '"0.5"', "0", "1", "1.5", "[0.5]"])(
     expect(projectPaneShare()).toBe(0.4);
   },
 );
+
+test("a closed pane forgets its thread when the app ends, and an open one keeps it", () => {
+  changeProjectPane(project, { open: false, thread: "laptop" });
+  changeProjectPane("other", { thread: "laptop" });
+  expect(projectPaneOf(project).thread).toBe("laptop");
+  resetProjectPanes();
+  expect(projectPaneOf(project)).toEqual({ ...initial, open: false });
+  expect(projectPaneOf("other")).toEqual({ ...initial, thread: "laptop" });
+  changeProjectPane(project, { open: true });
+  resetProjectPanes();
+  expect(projectPaneOf(project)).toEqual(initial);
+});
+
+test("a thread of a wrong type counts as missing, and only that", () => {
+  store({ [project]: { open: true, tab: "rules", thread: 7 } });
+  expect(projectPaneOf(project)).toEqual({ ...initial, tab: "rules" });
+});

@@ -52,6 +52,7 @@ import {
   matchingSessions,
   type FoundInside,
   openSessionAt,
+  shownAs,
   type SessionMatch,
   joinProjects,
   families,
@@ -522,6 +523,7 @@ export function CommandPalette() {
     const id = session.id;
     if (item.kind === "inside") openSessionAt(source, session, item.place.seq);
     else openSession(source, session);
+    if (shownAs(source, id) === "thread") return closePalette({ focus: () => null });
     focusComposer(id);
     closePalette({ focus: () => composerOf(id) });
   };

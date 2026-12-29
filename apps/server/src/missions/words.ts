@@ -1,6 +1,7 @@
 import { missionIndexFile, type MissionAsk, type TimelineItem } from "@whaleshark/protocol";
 import { cutString } from "../item-size.ts";
 import type { News, NewsKind, StoredMission, StoredPart } from "./store.ts";
+import type { ThreadEdit } from "./untold.ts";
 
 /** The most of what one session wrote that reaches the coordinator with one piece of news. */
 export const maxReportLength = 2000;
@@ -64,6 +65,47 @@ export const projectUpdate = (goal: string, rules: string, endless?: boolean) =>
     fence("rules, written by the person", rules),
   ].join("\n\n");
 
+/** A part with what the person did to it beside the chat. */
+export interface MarkedPart extends StoredPart {
+  resolvedBy?: "person" | undefined;
+  /** When the person turned it down, while that still counts. */
+  turnedDownAt?: number | undefined;
+}
+
+const maxNamed = 20;
+
+function named(parts: readonly Pick<StoredPart, "id" | "title">[]): string {
+  const names = parts.slice(0, maxNamed).map(({ id, title }) => `“${title}” (part ${id})`);
+  const others = parts.length - names.length;
+  return names.join(", ") + (others > 0 ? `, and ${others} more` : "");
+}
+
+type Told = Pick<ThreadEdit, "act" | "by"> & { part: StoredPart };
+
+/** What the coordinator reads before its next message about the threads that changed beside its chat. */
+export function threadNews(acts: readonly Told[]): string {
+  const parts = (act: Told["act"], by: Told["by"] = "person") =>
+    acts.filter((one) => one.act === act && one.by === by).map(({ part }) => part);
+  const lines: [string, readonly StoredPart[], string?][] = [
+    ["The person resolved", parts("resolved")],
+    ["The person opened again", parts("reopened")],
+    ["A message of a schedule or of another session opened again", parts("reopened", "message")],
+    ["The person turned down", parts("dismissed"), " Do not start them unless the person asks."],
+    ["The person brought back", parts("restored")],
+  ];
+  return [
+    "This comes from Whaleshark, not from the person: what the person did beside this chat since your last turn, and what became of threads. It needs no answer.",
+    ...lines.flatMap(([what, parts, then = ""]) =>
+      parts.length ? `- ${what}: ${named(parts)}.${then}` : [],
+    ),
+  ].join("\n");
+}
+
+export function uncheckedText(parts: readonly StoredPart[]): string {
+  const short = parts.map(({ id, title }) => ({ id, title: cutString(title, 60) }));
+  return `The person resolved threads, and may have given them up instead of finishing them. Look whether the goal is reached without anything missing there. If it is, call mission_reached again with their part ids in checked: ${named(short)}`;
+}
+
 interface Around {
   mission: StoredMission;
   folders: readonly { id: string; name: string; path: string }[];
@@ -80,8 +122,8 @@ const memoryOf = ({ index, files }: Around) =>
 const foldersOf = ({ folders }: Around) =>
   folders.map(({ id, name, path }) => `- ${name}: ${path} (id ${id})`).join("\n");
 
-const partLine = ({ id, title, state, note, session }: StoredPart) =>
-  `- [${state}] ${title} (part ${id}${session ? `, session ${session}` : ""})${note ? `: ${note}` : ""}`;
+const partLine = ({ id, title, state, note, session, resolvedBy }: MarkedPart) =>
+  `- [${state}${resolvedBy ? ", resolved by the person" : ""}] ${title} (part ${id}${session ? `, session ${session}` : ""})${note ? `: ${note}` : ""}`;
 
 function speaker(item: TimelineItem) {
   if (item.kind === "agent") return item.streaming ? undefined : "You";
@@ -92,13 +134,15 @@ function speaker(item: TimelineItem) {
 
 export function coordinatorBrief(
   around: Around & {
-    parts: readonly StoredPart[];
+    parts: readonly MarkedPart[];
     asks: readonly MissionAsk[];
     /** The newest first. */
     items: Iterable<TimelineItem>;
+    /** What happened to the threads beside the chat. */
+    news?: string | undefined;
   },
 ): string {
-  const { mission, parts, asks, items } = around;
+  const { mission, asks, items, news } = around;
   const said: string[] = [];
   for (const item of items) {
     const who = speaker(item);
@@ -106,13 +150,18 @@ export function coordinatorBrief(
     said.unshift(`${who}: ${unfenced(cutString(item.text, maxMessageLength))}`);
     if (said.length === lastMessages) break;
   }
+  const parts = around.parts.filter((part) => part.turnedDownAt === undefined);
+  const turnedDown = around.parts
+    .filter((part) => part.turnedDownAt !== undefined)
+    .sort((a, b) => a.turnedDownAt! - b.turnedDownAt!)
+    .slice(-20);
   const done = parts.filter(({ state }) => state === "done");
   const open = parts.filter(({ state }) => state !== "done");
   return [
     `You coordinate a project in Whaleshark: “${mission.title}”. You split the work into parts, start a session for each part, follow them, and come to the person only when you need them. Do the work in sessions, not here.`,
     [
       "How it works:",
-      "- Your tools are mission_read, mission_part, mission_decide, mission_remember, mission_start_session, mission_ask and mission_reached. If they are not listed, load them with find_tools. For the rest, use the session tools, such as session_read and session_send.",
+      "- Your tools are mission_read, mission_part, mission_resolve, mission_decide, mission_remember, mission_start_session, mission_ask and mission_reached. If they are not listed, load them with find_tools. For the rest, use the session tools, such as session_read and session_send.",
       `- At most ${mission.maxSessions} sessions of parts run at once.`,
       "- End your turn when there is nothing to do now. You are woken when a session ends, fails, waits or sends you a word, when a pull request changes, and when the person writes. Never wait or poll.",
       "- Work does not wait for the person to look at a result. Go on where it can be undone.",
@@ -129,10 +178,16 @@ export function coordinatorBrief(
     open.length || done.length
       ? `Parts, ${done.length} of ${parts.length} done:\n${[...open, ...done.slice(-20)].map(partLine).join("\n")}`
       : "There are no parts yet.",
+    ...(turnedDown.length
+      ? [
+          `Suggestions that the person turned down. Do not start them unless the person asks:\n${turnedDown.map(partLine).join("\n")}`,
+        ]
+      : []),
     ...(asks.length
       ? [`Open with the person:\n${asks.map(({ id, text }) => `- ${text} (ask ${id})`).join("\n")}`]
       : []),
     ...(said.length ? [fence("the last messages of this chat", said.join("\n\n"))] : []),
+    ...(news === undefined ? [] : [news]),
     "The new message follows.",
   ].join("\n\n");
 }

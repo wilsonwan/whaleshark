@@ -186,6 +186,7 @@ const bringing = [
   "missions.update",
   "missions.archive",
   "missions.answer",
+  "missions.changeThread",
   "missions.keepDecision",
   "missions.writeFile",
   "pages.restore",

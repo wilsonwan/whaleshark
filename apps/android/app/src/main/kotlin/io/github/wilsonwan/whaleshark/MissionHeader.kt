@@ -28,12 +28,12 @@ internal fun DirectorySnapshot.coordinatedBy(row: SessionRow?): EntityData.Missi
         ?.takeIf { it.part == null && it.session == row.id }
         ?.let { mission(it.mission) }
 
-internal fun overviewAction(mission: EntityData.Mission, open: () -> Unit) =
+internal fun overviewAction(mission: EntityData.Mission?, open: () -> Unit) =
     HeaderAction(OVERVIEW) { shape -> OverviewButton(mission, shape, open) }
 
 @Composable
-private fun OverviewButton(mission: EntityData.Mission, shape: Shape, open: () -> Unit) {
-    val waits = mission.needsYou.takeIf { it > 0 && mission.archivedAt == null }
+private fun OverviewButton(mission: EntityData.Mission?, shape: Shape, open: () -> Unit) {
+    val waits = mission?.needsYou?.takeIf { it > 0 && mission.archivedAt == null }
     HeaderSurface(
         open,
         Modifier.heightIn(min = touchTarget),
@@ -71,5 +71,5 @@ internal fun CountOf(count: Long) =
 internal fun DirectorySnapshot.missionLine(owner: MissionOf, session: String): String {
     val mission = mission(owner.mission) ?: return OF_PROJECT
     if (owner.part != null || owner.session != session) return mission.name
-    return mission.end ?: progressWords(mission.done, mission.total)
+    return mission.line
 }

@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
@@ -53,14 +54,40 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.launch
 
-private class Page(val snapshot: TimelineSnapshot, previousKeys: Set<String> = emptySet()) {
+/** The conversations that show more than their days and messages. */
+private enum class ChatKind {
+    COORDINATOR,
+    THREAD,
+}
+
+private val EntityData.Session.chat
+    get() =
+        when {
+            !ofProject -> null
+            coordinates -> ChatKind.COORDINATOR
+            else -> ChatKind.THREAD
+        }
+
+private class Page(
+    val snapshot: TimelineSnapshot,
+    previousKeys: Set<String> = emptySet(),
+    chat: ChatKind? = null,
+) {
     private val base = conversationRows(snapshot.items, previousKeys)
-    val keys = base.mapTo(HashSet()) { it.key }
+    val keys =
+        (if (chat != ChatKind.COORDINATOR) base
+            else base.withThreadLines(previousKeys, snapshot.pageBoundary))
+            .mapTo(HashSet()) { it.key }
     val rows =
-        ZoneId.systemDefault().let { zone ->
-            base
-                .withChanges()
-                .withDays(snapshot.cursor != null && !snapshot.older, zone, LocalDate.now(zone))
+        base.withChanges().let { rows ->
+            val zone = ZoneId.systemDefault()
+            if (chat != null) rows
+            else
+                rows.withDays(
+                    snapshot.cursor != null && !snapshot.older,
+                    zone,
+                    LocalDate.now(zone),
+                )
         }
     val working = working(snapshot.liveTurn ?: snapshot.items)
     val steps =
@@ -144,6 +171,8 @@ internal fun Conversation(
     subagents: SubagentLinks,
     roomBelow: Dp,
     watch: (() -> Unit)? = null,
+    /** The chat of the project that the session is a thread of. */
+    coordinator: String? = null,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -159,22 +188,40 @@ internal fun Conversation(
     val folder = LocalSessionFolder.current.path
     val book = if (session.links == null) null else rememberLinkBook(machine, store.session)
     val pulls = book?.links?.pulls.orEmpty()
-    val coordinates = session.coordinates
-    var newsOpened by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var showsEarlier by rememberSaveable { mutableStateOf(!coordinates) }
-    fun rowsOf(next: Page): List<ConversationRow> {
-        val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
-        val all =
-            next.rows
-                .shown(connected, showsWork(next), next.working?.stepId)
-                .withLinks(if (until == null) pulls else pulls.filter { it.linkedAt <= until })
-        if (!coordinates) return all
-        val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
-        val near = if (showsEarlier) all else all.withFold(today, zone, next.snapshot.older)
-        return near.withNews(newsOpened.toSet())
+    val chat = session.chat
+    var openedRows by rememberSaveable { mutableStateOf(machine.openedRows.of(store.session)) }
+    LaunchedEffect(machine, store, openedRows) {
+        if (chat != null) machine.openedRows.keep(store.session, openedRows)
     }
-    val arranged by rememberUpdatedState { next: Page -> rowsOf(next) }
+    var showsEarlier by rememberSaveable { mutableStateOf(chat != ChatKind.COORDINATOR) }
+    val seenBefore = machine.unseen.before(store.session)
+    val arrangement = remember(store) { ShownRows() }
+    fun rowsOf(next: Page): List<ConversationRow> {
+        val works = showsWork(next)
+        val zone = ZoneId.systemDefault()
+        val view =
+            ChatView(
+                LocalDate.now(zone),
+                zone,
+                openedRows.toSet(),
+                showsEarlier,
+                seenBefore,
+                next.snapshot.cursor == null || next.snapshot.older,
+                next.snapshot.pageBoundary,
+            )
+        return arrangement.of(next, connected, works, pulls, chat, coordinator, view) {
+            val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
+            val all =
+                next.rows
+                    .shown(connected, works, next.working?.stepId)
+                    .withLinks(if (until == null) pulls else pulls.filter { it.linkedAt <= until })
+            when (chat) {
+                null -> all
+                ChatKind.COORDINATOR -> all.asChat(view, next.keys)
+                ChatKind.THREAD -> all.asThread(view, coordinator)
+            }
+        }
+    }
     val counted by rememberUpdatedState { next: Page ->
         rowsOf(next).size + if (showsWork(next)) 1 else 0
     }
@@ -188,10 +235,10 @@ internal fun Conversation(
     var returning by rememberSaveable { mutableStateOf(false) }
     var toEnd by remember(store) { mutableStateOf(false) }
     val going by rememberUpdatedState(machine.place?.session == store.session)
-    LaunchedEffect(store, list) {
+    LaunchedEffect(store, list, chat) {
         store.snapshot
             .runningFold(Page(TimelineSnapshot())) { previous, snapshot ->
-                Page(snapshot, previous.keys)
+                Page(snapshot, previous.keys, chat)
             }
             .drop(1)
             .flowOn(Dispatchers.Default)
@@ -214,7 +261,17 @@ internal fun Conversation(
     val replies = key(store) { store.quickReplies.collectAsState() }
     val state = displayed.snapshot
     val rows =
-        remember(displayed, connected, works, pulls, newsOpened, showsEarlier) {
+        remember(
+            displayed,
+            connected,
+            works,
+            pulls,
+            chat,
+            coordinator,
+            openedRows,
+            showsEarlier,
+            seenBefore,
+        ) {
             rowsOf(displayed)
         }
     DisposableEffect(toEnd) {
@@ -225,6 +282,7 @@ internal fun Conversation(
         }
         onDispose {}
     }
+    if (chat != null) KeepReadingPlace(list, rows) { near && !page.snapshot.detached }
     val shownSnapshot by rememberUpdatedState(state)
     var marked by rememberMarkedAnswer(store)
     val shownRows by rememberUpdatedState(rows)
@@ -246,6 +304,11 @@ internal fun Conversation(
                 }
         if (loaded && index >= 0 && found) {
             following = false
+            val told = shownRows[index]
+            if (place.above == null && told.opensWords && !told.opened) {
+                openedRows = openedRows + told.key
+                withFrameNanos {}
+            }
             var row = index
             while (row >= 0) {
                 list.scrollToItem(row, place.above ?: 0)
@@ -269,6 +332,7 @@ internal fun Conversation(
         snapshotFlow {
             val row = shownRows.getOrNull(list.firstVisibleItemIndex)
             if (row == null || near && !shownSnapshot.detached) null
+            else if (chat != null) shownRows.readingPlace(list, store.session)
             else {
                 val above =
                     if (row.part == RowPart.ITEM || row.part == RowPart.STEPS)
@@ -323,11 +387,29 @@ internal fun Conversation(
             onDispose(hide)
         }
     }
+    if (chat != null) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { machine.unseen.returned(store.session) }
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+            if (activity?.isChangingConfigurations != true) machine.unseen.away()
+        }
+        val newest = state.items.lastOrNull()?.seq
+        val seesAll =
+            connected &&
+                uncovered() &&
+                phase == Lifecycle.State.RESUMED &&
+                !session.unread &&
+                latest &&
+                state.current &&
+                !state.detached
+        LaunchedEffect(seesAll, newest) {
+            if (seesAll && newest != null) machine.unseen.seen(store.session, newest)
+        }
+    }
     val canFetch =
         connected &&
             state.older &&
             !state.restoringHistory &&
-            rows.firstOrNull()?.part != RowPart.EARLIER &&
+            rows.take(2).none { it.part == RowPart.EARLIER } &&
             (state.current || state.detached) &&
             state.cursor?.epoch == epoch
     LaunchedEffect(canFetch, state.problem, state.loadingOlder, end) {
@@ -411,14 +493,13 @@ internal fun Conversation(
     val open = remember {
         { key: String ->
             val row = shownRows.find { it.key == key }
-            when (row?.part) {
-                RowPart.NEWS ->
-                    newsOpened = if (key in newsOpened) newsOpened - key else newsOpened + key
-                RowPart.EARLIER -> {
-                    val after = shownRows.getOrNull(1)?.key
+            when {
+                row == null -> opened = key
+                row.opensInPlace ->
+                    openedRows = if (key in openedRows) openedRows - key else openedRows + key
+                row.part == RowPart.EARLIER -> {
                     showsEarlier = true
-                    val place = arranged(page).indexOfFirst { it.key == after }
-                    if (place > 0) list.requestScrollToItem(place)
+                    if (near && !page.snapshot.detached) list.requestScrollToItem(counted(page))
                 }
                 else -> opened = key
             }
@@ -491,7 +572,13 @@ internal fun Conversation(
             !list.canScrollForward && !page.snapshot.detached && keyboard.getBottom(density) == 0
         }
     ) {
-        MessageText {
+        val threads =
+            rememberChatThreads(
+                machine,
+                session.mission?.id.takeIf { chat == ChatKind.COORDINATOR },
+                subagents.openSession,
+            )
+        ChatText(threads) {
             LazyColumn(
                 Modifier.fillMaxSize().lifts(side).testTag("timeline").onGloballyPositioned {
                     top.floatValue = it.positionInWindow().y
@@ -502,9 +589,7 @@ internal fun Conversation(
                 items(
                     rows,
                     key = { it.key },
-                    contentType = {
-                        if (it.part == RowPart.ITEM) it.item.content::class else it.part
-                    },
+                    contentType = { it.kind },
                 ) { row ->
                     Box(
                         if (row.key != arriving) Modifier.answerMark(row, marked)
@@ -654,7 +739,9 @@ internal fun Conversation(
         }
     }
     val shown = opened?.let { key ->
-        displayed.steps?.takeIf { it.key == key } ?: displayed.rows.find { it.key == key }
+        val run = displayed.steps?.takeIf { it.key == key } ?: displayed.rows.find { it.key == key }
+        val joined = rows.find { it.key == key && it.part == run?.part }
+        listOfNotNull(run, joined).maxByOrNull { it.steps.size }
     }
     if (shown != null) {
         val close = { opened = null }
@@ -694,7 +781,43 @@ internal fun Conversation(
     }
 }
 
+@Composable
+private fun ChatText(threads: ChatThreads?, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalChatThreads provides threads) { MessageText(content) }
+
 private const val WORKING = "working"
+
+/** The rows as they were made last, as long as nothing changes that they are made of. */
+private class ShownRows {
+    private var parts: List<Any?>? = null
+    private var rows = emptyList<ConversationRow>()
+
+    fun of(vararg of: Any?, make: () -> List<ConversationRow>): List<ConversationRow> {
+        val next = of.asList()
+        if (next != parts) {
+            rows = make()
+            parts = next
+        }
+        return rows
+    }
+}
+
+/** Whether it is what the coordinator told a thread, which one line stands for. */
+private val ConversationRow.opensWords
+    get() = part == RowPart.ITEM && words.isNotEmpty()
+
+/** Whether a press shows more of the row on the page itself, and not in a sheet over it. */
+private val ConversationRow.opensInPlace
+    get() =
+        when (part) {
+            RowPart.NEWS,
+            RowPart.THREADS -> true
+            RowPart.ITEM ->
+                item.content.let {
+                    it is ItemContent.Agent || it is ItemContent.User || it is ItemContent.Threads
+                }
+            else -> false
+        }
 
 /** What the person just sent, until it stands in the conversation. */
 internal class Sent(text: String, private val after: Long) {

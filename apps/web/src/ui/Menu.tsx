@@ -1,6 +1,6 @@
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { Check, ChevronRight } from "lucide-react";
-import { useRef, type ReactElement, type ReactNode } from "react";
+import { useId, useRef, type ReactElement, type ReactNode } from "react";
 import { cx, disabledLook, inlineIcon } from "./classes";
 import { KeyHint } from "./KeyHint";
 import { noted, noteReturnedFocus } from "./returned-focus";
@@ -19,6 +19,28 @@ export interface MenuProps {
 }
 
 const popup = "floating-layer min-w-52 overflow-y-auto rounded-card p-1";
+
+const widest = (wide: boolean) =>
+  wide ? "max-w-[min(var(--available-width),--spacing(144))]" : "max-w-80";
+
+type PopupKey = Parameters<NonNullable<BaseMenu.Popup.Props["onKeyDown"]>>[0];
+
+/**
+ * In a menu with an item that has a `letter`, a letter presses its item. Base UI would move the
+ * highlight to the next label that begins with it.
+ */
+function pressLetter(event: PopupKey) {
+  const menu = event.currentTarget;
+  if (event.key.length !== 1 || event.key === " ") return;
+  if (event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing) return;
+  if (!(event.target instanceof Node && menu.contains(event.target))) return;
+  const items = [...menu.querySelectorAll<HTMLElement>("[data-letter]")];
+  if (!items.length) return;
+  event.preventDefault();
+  event.preventBaseUIHandler();
+  const item = items.find(({ dataset }) => dataset.letter === event.key.toUpperCase());
+  if (item && !item.hasAttribute("data-disabled")) item.click();
+}
 
 export function Menu({
   trigger,
@@ -43,11 +65,8 @@ export function Menu({
         <BaseMenu.Positioner sideOffset={4} align={align} className="z-50 outline-none">
           <BaseMenu.Popup
             finalFocus={finalFocus && noted(finalFocus)}
-            className={cx(
-              popup,
-              "max-h-(--available-height)",
-              wide ? "max-w-[min(var(--available-width),--spacing(144))]" : "max-w-80",
-            )}
+            onKeyDown={pressLetter}
+            className={cx(popup, "max-h-(--available-height)", widest(wide))}
           >
             {children}
           </BaseMenu.Popup>
@@ -63,10 +82,19 @@ export interface AnchoredMenuProps {
   onClose: () => void;
   anchor: Element | { getBoundingClientRect: () => DOMRect } | null;
   finalFocus: () => HTMLElement | boolean;
+  /** Makes room for items with a long `end`. */
+  wide?: boolean;
   children: ReactNode;
 }
 
-export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: AnchoredMenuProps) {
+export function AnchoredMenu({
+  open,
+  onClose,
+  anchor,
+  finalFocus,
+  wide = false,
+  children,
+}: AnchoredMenuProps) {
   return (
     <BaseMenu.Root
       open={open}
@@ -85,7 +113,8 @@ export function AnchoredMenu({ open, onClose, anchor, finalFocus, children }: An
         >
           <BaseMenu.Popup
             finalFocus={noted(finalFocus)}
-            className={cx(popup, "max-h-[calc(100dvh-10px)] max-w-80")}
+            onKeyDown={pressLetter}
+            className={cx(popup, "max-h-[calc(100dvh-10px)]", widest(wide))}
           >
             {children}
           </BaseMenu.Popup>
@@ -136,6 +165,8 @@ export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "
   icon?: ReactNode;
   /** A keyboard shortcut shown at the end of the item. */
   hint?: string;
+  /** A capital letter that presses the item while the menu is open. It is shown at the end. */
+  letter?: string;
   /** A second line under the label, in smaller, muted text. */
   detail?: ReactNode;
   /** A short muted word or figure at the end of the item. */
@@ -143,12 +174,17 @@ export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "
   children: ReactNode;
 }
 
-export function MenuItem({ icon, hint, detail, end, children, ...props }: MenuItemProps) {
+export function MenuItem({ icon, hint, letter, detail, end, children, ...props }: MenuItemProps) {
   return (
-    <BaseMenu.Item {...props} className={item}>
+    <BaseMenu.Item {...props} data-letter={letter} aria-keyshortcuts={letter} className={item}>
       <ItemBody lead={icon} hint={hint} detail={detail} end={end}>
         {children}
       </ItemBody>
+      {letter ? (
+        <span aria-hidden className="flex">
+          <KeyHint className="min-w-5 justify-center">{letter}</KeyHint>
+        </span>
+      ) : null}
     </BaseMenu.Item>
   );
 }
@@ -183,27 +219,40 @@ export function MenuChoice<Value extends string>({
   label,
   options,
   value,
+  disabled,
   onChange,
 }: {
   label: string;
-  options: readonly { value: Value; label: string }[];
-  value: Value;
+  /** `detail` is a second line under the label, in smaller, muted text. */
+  options: readonly { value: Value; label: string; detail?: string }[];
+  /** Undefined when none is chosen. */
+  value: Value | undefined;
+  disabled?: boolean;
   onChange: (value: Value) => void;
 }) {
+  const id = useId();
   return (
     <BaseMenu.RadioGroup
       aria-label={label}
-      value={value}
-      onValueChange={(next: Value) => onChange(next)}
+      disabled={disabled}
+      value={value ?? null}
+      onValueChange={(next: Value | null) => next !== null && onChange(next)}
     >
       {options.map((option) => (
-        <BaseMenu.RadioItem key={option.value} value={option.value} className={item}>
+        <BaseMenu.RadioItem
+          key={option.value}
+          value={option.value}
+          className={item}
+          aria-label={option.detail && option.label}
+          aria-describedby={option.detail && `${id}-${option.value}`}
+        >
           <ItemBody
             lead={
               <BaseMenu.RadioItemIndicator className="flex text-accent">
                 <Check />
               </BaseMenu.RadioItemIndicator>
             }
+            detail={option.detail && <span id={`${id}-${option.value}`}>{option.detail}</span>}
           >
             {option.label}
           </ItemBody>
@@ -245,14 +294,19 @@ export function MenuSubmenu({
   return (
     <BaseMenu.SubmenuRoot>
       <BaseMenu.SubmenuTrigger disabled={disabled} className={cx(item, "data-popup-open:bg-hover")}>
-        <ItemBody lead={icon} end={end}>
-          {label}
-        </ItemBody>
-        <ChevronRight className="text-muted" />
+        <span className="flex size-4 shrink-0 text-muted">{icon}</span>
+        <span className="flex-1 shrink-0 whitespace-nowrap">{label}</span>
+        {end ? <span className="ml-3 min-w-0 truncate text-muted">{end}</span> : null}
+        <ChevronRight className="shrink-0 text-muted" />
       </BaseMenu.SubmenuTrigger>
       <BaseMenu.Portal>
         <BaseMenu.Positioner sideOffset={4} alignOffset={-4} className="z-50 outline-none">
-          <BaseMenu.Popup className="floating-layer max-w-80 min-w-52 rounded-card p-1">
+          <BaseMenu.Popup
+            className={cx(
+              popup,
+              "max-h-(--available-height) max-w-[min(var(--available-width),--spacing(80))]",
+            )}
+          >
             {children}
           </BaseMenu.Popup>
         </BaseMenu.Positioner>

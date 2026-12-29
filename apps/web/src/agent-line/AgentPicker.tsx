@@ -227,7 +227,7 @@ export function AgentPicker({ session }: { session: Session }) {
   const label = (id: string) => items.find((item) => item.value === id)?.label ?? id;
   const next = choice && <Revealed controls text={label(choice.to.id)} />;
   return (
-    <div className="flex min-w-36 flex-1 flex-col">
+    <div className="flex min-w-36 flex-1 @max-[15rem]:min-w-28 flex-col">
       {Array.from(ancestors, (id) => (
         <AncestorReference key={id} id={id} />
       ))}

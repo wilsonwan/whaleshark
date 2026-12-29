@@ -17,11 +17,13 @@ import { Forge, type ForgeNavigation } from "../forge";
 import { AutomationOf, runWords, useOpenRuns } from "../schedules";
 import { SchedulesView } from "../schedules/SchedulesView";
 import {
+  type DrawThread,
   MissionMenu,
   MissionOf,
   MissionsPage,
   MissionView,
   MissionTitle,
+  NewProject,
   ProjectPane,
   SidebarMissions,
   useHasMission,
@@ -96,6 +98,9 @@ import {
   SourceProvider,
   families,
   ownerOf,
+  projectKey,
+  threadOf,
+  wantedThreadFocus,
   type SessionSource,
   useSourceState,
   type Session,
@@ -572,7 +577,7 @@ function ViewMenu({ children }: { children?: ReactNode }) {
 const headerColumns: Partial<Record<View["kind"], string>> = {
   new: "basis-[712px] px-2.5",
   project: "basis-[712px] px-6",
-  missions: "basis-[712px] px-3.5",
+  missions: "basis-240 px-3.5",
   usage: "basis-372 px-6.5",
   session: "conversation-column basis-full px-[calc(16px-1.5*var(--spacing))]",
 };
@@ -602,8 +607,6 @@ function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
       return "New session";
   }
 }
-
-const keyOfMission = ({ machine, id }: Extract<View, { kind: "mission" }>) => `${machine}/${id}`;
 
 function useFocusRescue(
   root: React.RefObject<HTMLDivElement | null>,
@@ -659,6 +662,16 @@ function AskingTerminals({ session }: { session: Session | null }) {
   return <TerminalPane session={session} ask={useAsk(session)} RelocateFolder={RelocateFolder} />;
 }
 
+const drawThread: DrawThread = (session, visible, inPlaceOfComposer) => (
+  <SessionView
+    key={session.id}
+    session={session}
+    visible={visible}
+    as="thread"
+    inPlaceOfComposer={inPlaceOfComposer}
+  />
+);
+
 export function Shell({
   settings,
   forge,
@@ -693,7 +706,7 @@ export function Shell({
   const toolsFit = toolsPaneFits(view);
   const tools = state.tools && toolsFit;
   const mission = workspace.kind === "mission" ? workspace : null;
-  const project = useHasMission(mission?.id ?? null) && mission ? keyOfMission(mission) : null;
+  const project = useHasMission(mission?.id ?? null) && mission ? projectKey(mission) : null;
   const projectPane = useProjectPane(project, view.kind === "mission");
   const inProject = projectPane !== null && view.kind === "mission";
   const narrow = projectOverlay(window);
@@ -712,13 +725,9 @@ export function Shell({
   useFocusRescue(root, { ...state, sidebar, tools, project: projectShown }, sidebarOver);
   const toolsWide = useToolsWide() && tools;
   const toolsOver = tools && !toolsWide && toolsOverlay(window);
-  const conversationVisible =
-    !useFullScreenDialogOpen() &&
-    !toolsWide &&
-    !toolsOver &&
-    !covers &&
-    !sidebarOver &&
-    currentView(history).kind !== "start";
+  const pageVisible =
+    !useFullScreenDialogOpen() && !sidebarOver && currentView(history).kind !== "start";
+  const conversationVisible = pageVisible && !toolsWide && !toolsOver && !covers;
   const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
   useEffect(() => {
     if (!state.tools) setToolsWide(false);
@@ -749,10 +758,12 @@ export function Shell({
   }, [tools, toolsOver]);
   const inPlaceOfChat = covers && narrow;
   useLayoutEffect(() => {
-    if (inPlaceOfChat)
-      root.current
-        ?.querySelector<HTMLElement>('[data-region="project"] [role="tab"][aria-selected="true"]')
-        ?.focus();
+    const pane = root.current?.querySelector('[data-region="project"]');
+    if (!inPlaceOfChat || !pane || wantedThreadFocus() || pane.contains(document.activeElement))
+      return;
+    const arrow = pane.querySelector<HTMLElement>("[data-thread-arrow]");
+    const tab = pane.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    (arrow?.closest('[role="tabpanel"]')?.matches("[hidden]") ? tab : (arrow ?? tab))?.focus();
   }, [inPlaceOfChat]);
   useLeaveOnEscape(covers && !narrow, uncoverChat);
   useLeaveOnEscape(toolsOver, closeOverTools);
@@ -810,14 +821,14 @@ export function Shell({
     </SourceProvider>
   ) : workspace.kind === "mission" ? (
     <MissionView
-      key={keyOfMission(workspace)}
+      key={projectKey(workspace)}
       view={workspace}
       chat={(session, inPlaceOfComposer) => (
         <SessionView
           key={session.id}
           session={session}
           visible={conversationVisible}
-          coordinates
+          as="chat"
           inPlaceOfComposer={inPlaceOfComposer}
         />
       )}
@@ -937,7 +948,11 @@ export function Shell({
                               />
                             )}
                             {shown.owner?.kind === "mission" && (
-                              <MissionOf machine={shown.session.machine} id={shown.owner.id} />
+                              <MissionOf
+                                machine={shown.owner.session.machine}
+                                id={shown.owner.id}
+                                thread={threadOf(scope, shown.session)?.thread}
+                              />
                             )}
                             <button
                               type="button"
@@ -1098,6 +1113,8 @@ export function Shell({
                     covers={covers}
                     hasRoom={!narrow}
                     desktop={desktop}
+                    visible={projectShown && pageVisible}
+                    conversation={drawThread}
                     start={covers && !beside ? <HiddenSidebarToggle view={view} /> : null}
                     controls={projectShown || projectMoves ? cluster : null}
                   />
@@ -1134,6 +1151,9 @@ export function Shell({
   return (
     <PageProvider desktop={pages} session={context?.session ?? null}>
       <HelpDialogs />
+      <SourceProvider source={directory ?? scope}>
+        <NewProject />
+      </SourceProvider>
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
         <MoveDialogs source={directory ?? scope}>{layout}</MoveDialogs>

@@ -23,6 +23,7 @@ const shortestHunkEdge = 8;
 
 const structural: ReadonlySet<string> = new Set([
   "kind",
+  "act",
   "automatic",
   "automaticId",
   "status",

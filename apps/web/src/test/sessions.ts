@@ -1,7 +1,14 @@
 import { vi } from "vite-plus/test";
 import type { Request } from "../requests/model";
-import { createMockSource, type ItemDraft } from "../sessions/mock";
-import type { Project, RequestKind, Session, SessionState } from "../sessions";
+import { createMockSource, type ItemDraft, type MockSource } from "../sessions/mock";
+import type {
+  Project,
+  RequestKind,
+  Session,
+  SessionState,
+  SourceMachine,
+  SourceState,
+} from "../sessions";
 import { requestOf } from "./requests";
 
 export { createMockSource, type ItemDraft };
@@ -74,4 +81,27 @@ export function needing(
 export function openItem(request: Request, at = T0 - minute): ItemDraft {
   const { id, ...details } = request;
   return { id, kind: "request", request: id, details, outcome: "open", time: at } as ItemDraft;
+}
+
+/** A source whose sessions stand on a computer that it names, as those of a server do. */
+export function onComputer(source: MockSource): MockSource {
+  const machine: SourceMachine = {
+    id: "local",
+    name: "whale",
+    kind: "local",
+    active: true,
+    connection: { source: "sample" },
+    settings: null,
+    archivedCount: null,
+  };
+  const named = new WeakMap<SourceState, SourceState>();
+  return {
+    ...source,
+    getState: () => {
+      const state = source.getState()!;
+      const known = named.get(state) ?? { ...state, machines: [machine] };
+      named.set(state, known);
+      return known;
+    },
+  };
 }

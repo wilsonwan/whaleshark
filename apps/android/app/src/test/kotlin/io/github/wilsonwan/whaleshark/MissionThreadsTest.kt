@@ -391,6 +391,83 @@ class MissionThreadsTest {
         assertEquals("Part pay, suggested, After the cart", thread(next).label(now))
     }
 
+    private fun listed(
+        state: MissionThreadState,
+        session: String? = OWN,
+        title: String = "Now",
+        mission: String = SHOP,
+    ) =
+        "pay" to
+            EntityData.MissionThread(
+                mission,
+                title,
+                state,
+                1,
+                session,
+                "",
+                "coordinator",
+                null,
+                null,
+                1,
+            )
+
+    @Test
+    fun whatTheServerSaysOfAThreadIsFirst() {
+        val rests = own(works(SessionState.DONE))
+        val groups =
+            mapOf(
+                MissionThreadState.ARCHIVED to ARCHIVED,
+                MissionThreadState.RESOLVED to RESOLVED,
+                MissionThreadState.QUEUED to WORKING,
+                MissionThreadState.SUGGESTED to SUGGESTED,
+                MissionThreadState.WAITING to WAITING,
+                MissionThreadState.WORKING to WORKING,
+                MissionThreadState.REVIEW to REVIEW,
+                MissionThreadState.IDLE to IDLE,
+            )
+        assertEquals(MissionThreadState.entries.toSet(), groups.keys)
+        for ((state, group) in groups) {
+            val thread = thread(part(state = PartState.NEXT), rests, listed(state))
+            assertEquals(state.wire, group, thread.group)
+            assertEquals("Now", thread.title)
+            assertEquals(OWN, thread.own)
+        }
+        val queued = thread(part(session = null), listed(MissionThreadState.QUEUED, null))
+        assertEquals(ThreadState.QUEUED, queued.state)
+        assertEquals("Starts when there is room", queued.line()?.words)
+        val other = listed(MissionThreadState.WAITING, mission = "another")
+        assertEquals("of another project", IDLE, thread(part(), rests, other).group)
+        assertEquals("Part pay", thread(part(), rests).title)
+    }
+
+    @Test
+    fun aRequestStaysBelowItsRowWhateverTheServerSays() {
+        val asks =
+            works(SessionState.NEEDS_YOU).copy(request = SessionRequest("r", "approval", 4, 1))
+        for (state in MissionThreadState.entries) {
+            val sections =
+                sections(
+                    listOf(part()),
+                    listOf(ask("why", part = "pay")),
+                    own(asks),
+                    listed(state),
+                )
+            assertEquals(
+                state.wire,
+                listOf(listOf("thread-pay", "request-own", "ask-why")),
+                sections.names().values.single(),
+            )
+        }
+    }
+
+    @Test
+    fun aFailedSessionStaysNamedWhileTheCoordinatorTakesCareOfIt() {
+        val failed = own(works(SessionState.ERROR))
+        val thread = thread(part(), failed, listed(MissionThreadState.WORKING))
+        assertEquals(WORKING, thread.group)
+        assertEquals("Stopped with an error", thread.line()?.words)
+    }
+
     @Test
     fun finishedWorkIsFoldedUnlessTheProjectIsArchivedOrItAsks() {
         fun section(group: ThreadGroup, vararg items: ThreadItem) =

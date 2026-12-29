@@ -5,17 +5,8 @@ import type { Session } from "../sessions";
 import { renderApp, showView } from "../test/app";
 import { friendsSource, missionId } from "../test/missions";
 import { useFakeClock } from "../test/sessions";
-import { ProjectWithSecond, showBeside } from "./beside-chat";
 
 vi.hoisted(() => vi.resetModules());
-vi.mock(import("../missions"), async (original) => {
-  const all = await original();
-  return {
-    ...all,
-    MissionView: (props) => <ProjectWithSecond Project={all.MissionView} {...props} />,
-  };
-});
-
 /** Called with the session of a conversation each time that something in it is drawn again. */
 const redrawn = vi.fn<(session: string) => void>();
 vi.mock(import("../sessions"), async (original) => {
@@ -36,12 +27,12 @@ test("each conversation draws again for itself alone", async () => {
   useFakeClock();
   const source = friendsSource();
   const { user } = renderApp({ source });
-  showBeside({ session: "invite" });
-  act(() => showView({ kind: "mission", machine: "local", id: missionId }));
+  const place = { kind: "mission", machine: "local", id: missionId } as const;
+  act(() => showView({ ...place, thread: "invite".padEnd(22, "_") }));
   await screen.findByText(/^Joining works now/);
   const inside = (id: string) =>
     within(document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!);
-  const box = await inside("invite").findByRole("textbox", { name: "Message" });
+  const box = await inside("invite").findByRole("textbox", { name: "Reply in the thread" });
   const put = (id: string, fields: Partial<Session>) => {
     const row = source.getState()!.sessions.find((entry) => entry.id === id)!;
     act(() => source.put({ sessions: [{ ...row, ...fields } as Session] }));
@@ -64,6 +55,7 @@ test("each conversation draws again for itself alone", async () => {
   expect(await drawn(() => put("invite", { state: "working" }))).toEqual(["invite"]);
   expect(await drawn(() => put("chat", { state: "working" }))).toEqual(["chat"]);
   expect(await drawn(() => user.type(box, "a"))).toEqual(["invite"]);
+  expect(await drawn(() => put("laptop", { line: { kind: "step", text: "Reading" } }))).toEqual([]);
   expect(
     await drawn(() => fireEvent.pointerDown(inside("chat").getByText(/^Joining works now/))),
   ).toEqual([]);

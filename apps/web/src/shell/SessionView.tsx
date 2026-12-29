@@ -44,8 +44,8 @@ function useRequestArrivals(session: Session) {
 interface SessionViewProps {
   session: Session;
   visible: boolean;
-  /** Whether it is the chat with the coordinator of a project. */
-  coordinates?: boolean;
+  /** What it is shown as: a page of its own, or on that of a project its chat or an open thread. */
+  as?: "page" | "chat" | "thread";
   inPlaceOfComposer?: ReactNode;
 }
 
@@ -53,14 +53,14 @@ interface SessionViewProps {
 export const SessionView = memo(function SessionView({
   session,
   visible,
-  coordinates = false,
+  as = "page",
   inPlaceOfComposer,
 }: SessionViewProps) {
   const source = useSource();
   const { machine, id } = session;
   const key = source.forMachine ? id : machine + "/" + id;
   useVisibleSession(visible ? key : undefined);
-  useDrawnConversation({ session: id, visible, coordinates });
+  useDrawnConversation({ session: id, visible, coordinates: as === "chat" });
   const use = () => noteConversationUsed(id);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
   return (
@@ -71,7 +71,7 @@ export const SessionView = memo(function SessionView({
         >
           <QuickReplies key={id} session={id}>
             <ConversationSession.Provider value={id}>
-              <ToolsPaneBeside.Provider value={!coordinates}>
+              <ToolsPaneBeside.Provider value={as === "page"}>
                 <div
                   data-conversation={id}
                   className="contents"
@@ -80,7 +80,7 @@ export const SessionView = memo(function SessionView({
                 >
                   <Conversation
                     session={session}
-                    coordinates={coordinates}
+                    as={as}
                     visible={visible}
                     inPlaceOfComposer={inPlaceOfComposer}
                   />
@@ -94,6 +94,12 @@ export const SessionView = memo(function SessionView({
   );
 });
 
+const boxWords = {
+  page: {},
+  chat: { placeholder: "Message the coordinator" },
+  thread: { name: "Reply in the thread", placeholder: "Reply in the thread" },
+};
+
 function ChatPage({ children }: { session: Session; children: ReactNode }) {
   return (
     <div data-view="session" className="flex min-h-0 min-w-0 flex-1 flex-col [container-type:size]">
@@ -104,7 +110,7 @@ function ChatPage({ children }: { session: Session; children: ReactNode }) {
 
 function Conversation({
   session,
-  coordinates,
+  as,
   visible,
   inPlaceOfComposer,
 }: Required<Omit<SessionViewProps, "inPlaceOfComposer">> &
@@ -117,7 +123,8 @@ function Conversation({
   useEffect(() => visitedProject(source, session.project), [source, session.project]);
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
-  const Page = coordinates ? ChatPage : SummaryPage;
+  const isChat = as === "chat";
+  const Page = isChat ? ChatPage : SummaryPage;
   return (
     <Page session={session}>
       <>
@@ -125,9 +132,11 @@ function Conversation({
           key={session.id}
           session={session}
           handle={timeline}
-          foldsEarlier={coordinates}
-          keepsPlace={coordinates}
+          foldsEarlier={isChat}
+          keepsPlace={as !== "page"}
           visible={visible}
+          {...(as === "thread" &&
+            session.state === "working" && { emptyText: "Getting the thread ready…" })}
         />
         <div className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
@@ -143,7 +152,7 @@ function Conversation({
                   {(dismiss) => (
                     <Composer
                       session={session}
-                      to={coordinates ? "the coordinator" : undefined}
+                      {...boxWords[as]}
                       onSent={() => {
                         dismiss();
                         timeline.current?.followEnd();

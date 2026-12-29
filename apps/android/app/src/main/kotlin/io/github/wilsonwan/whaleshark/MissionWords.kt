@@ -1,6 +1,7 @@
 package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.EntityData
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MISSION_INDEX
 import io.github.wilsonwan.whaleshark.protocol.MissionNews
 
@@ -41,15 +42,39 @@ internal val EntityData.Mission.end
 
 /** The title with the picture that the person gave the project. */
 internal val EntityData.Mission.name
-    get() = "$icon ${title.oneLine()}".trim()
+    get() = projectName(icon, title)
 
-internal fun MissionNews.words() =
+internal fun projectName(icon: String, title: String) = "$icon ${title.oneLine()}".trim()
+
+/** How far it is. Null is a project that the list does not have yet. */
+internal val EntityData.Mission?.line
+    get() = this?.end ?: progressWords(this?.done ?: 0, this?.total ?: 0)
+
+/** Such as "20 or more threads". */
+internal fun threadsCounted(count: Int, orMore: Boolean) =
+    if (orMore) "$count or more threads" else counted(count.toLong(), "thread")
+
+/** With [about] it counts what is named there, and the sessions without it. */
+internal fun MissionNews.words(about: String? = null) =
     joined(
-            reported.takeIf { it > 0 }?.let { "${counted(it, "session")} reported" },
+            reported.takeIf { it > 0 }?.let { "${about ?: counted(it, "session")} reported" },
             merged.takeIf { it > 0 }?.let { "${counted(it, "part")} merged" },
             decided.takeIf { it > 0 }?.let { counted(it, "decision") },
         )
         .ifEmpty { "Update for the coordinator" }
+
+/** Such as "Started a thread: Pair a phone". */
+internal fun ItemContent.Threads.words(): String {
+    val one = threads.size == 1
+    val count = if (one) "a thread" else counted(threads.size.toLong(), "thread")
+    val what =
+        when (act) {
+            "started" -> "Started $count"
+            "sent" -> "Wrote to $count"
+            else -> if (one) "Thread" else "Threads"
+        }
+    return "$what: ${threads.joinToString { it.title }}"
+}
 
 /** Such as "Earlier days · 12 messages", without a count while older ones may be missing. */
 internal fun earlierWords(latest: Long, today: Long, messages: Int, older: Boolean): String {

@@ -33,6 +33,7 @@ private const val MAX_CHILDREN = 24
 /** A notice and the list of sessions come over two ways, so one may be behind for this long. */
 private const val HUB_GRACE = 10_000L
 private const val HUB_TEXT = 140
+private const val THREAD_TITLE = 60
 private const val AN_AUTOMATION = "An automation"
 private const val GUEST_LINK = "guest-link"
 
@@ -104,6 +105,17 @@ private fun SessionNotice.changeTitle(hidden: Boolean) =
             else -> "Something changed"
         }
 
+/** What a notice of a project says: its title, and the [thread] of it that the session works on. */
+private class OfMission(val title: String, val thread: String?, val isMessage: Boolean)
+
+private fun DirectorySnapshot.missionOf(row: SessionRow, cause: String): OfMission? {
+    val of = row.session.mission ?: return null
+    val title = mission(of.id)?.title ?: return null
+    val part = of.part ?: return OfMission(title, null, cause == "finished")
+    val thread = entities[EntityKey("mission-thread", part)]?.data as? EntityData.MissionThread
+    return OfMission(title, thread?.title ?: row.title, false)
+}
+
 private fun where(computers: List<String>) =
     if (computers.size > 3) "${computers[0]} and ${computers.size - 1} more"
     else computers.joinToString()
@@ -173,7 +185,13 @@ internal class Notices(
         val hub: FromHub? = null,
         /** Those that told of the same change. */
         val computers: List<String> = emptyList(),
+        /** The title of the thread of a project, which every text begins with. */
+        val thread: String? = null,
+        /** What it says while the rest is not shown. */
+        val words: String = notice.words(),
     ) {
+        fun of(text: String) = if (thread == null) text else "$thread: $text"
+
         var actions: NoticeAnswers? = null
 
         /** Android lists a notification only some time after it was posted. */
@@ -254,6 +272,8 @@ internal class Notices(
                         else extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
                     extras.getString("hub")?.let { FromHub(it, 0, null) },
                     extras.getStringArray("computers").orEmpty().toList(),
+                    extras.getString("thread"),
+                    extras.getString("words") ?: notice.words(),
                 )
             children.getValue(key).listed = true
             if (notice.cause == "needs-you" && !n.actions.isNullOrEmpty())
@@ -429,12 +449,13 @@ internal class Notices(
     private fun Child.working(step: String?) =
         Child(
                 notice.copy(cause = WORKING),
-                "$title · Working",
+                "$title · ${of("Working")}",
                 token,
                 epoch,
                 title,
                 subText,
                 step,
+                thread = thread,
             )
             .also {
                 it.listed = listed
@@ -636,6 +657,8 @@ internal class Notices(
                 child.subText,
                 hub = child.hub,
                 computers = child.computers,
+                thread = child.thread,
+                words = child.words,
             )
         plain.listed = child.listed
         plain.over = child.over
@@ -678,19 +701,23 @@ internal class Notices(
         val needs = n.cause == "needs-you"
         if (blocked(n)) return false
         if (!allowed) return !granted && needs
+        val mission = row?.takeUnless { hidden() }?.let { directory.missionOf(it, n.cause) }
         val title =
             when {
                 n.subject.guest -> noticeText(n.guestTitle(hidden()))
                 row == null -> noticeText(automation.takeUnless { hidden() } ?: AN_AUTOMATION)
                 hidden() -> "Session in " + noticeText(row.project)
-                else -> noticeText(row.title)
+                else -> noticeText(mission?.title ?: row.title)
             }
+        val thread = mission?.thread?.let { noticeText(it, THREAD_TITLE) }
+        val isMessage = mission?.isMessage == true
+        val words = if (isMessage) "New message" else n.words()
         val same = old?.takeIf { it.notice.id == n.id && it.hub != null }
         val token = same?.token ?: UUID.randomUUID().toString()
         val child =
             Child(
                 n,
-                "$title · ${n.words()}",
+                "$title · ${listOfNotNull(thread, words).joinToString(": ")}",
                 token,
                 epoch,
                 title,
@@ -699,10 +726,14 @@ internal class Notices(
                     .ifEmpty { null }
                     ?.let(::noticeText),
                 (n.text?.let { noticeText(it, HUB_TEXT) }
-                        ?: row?.session?.let { if (needs) it.asked() else it.ending(n.words()) }
-                        ?: same?.ending)
+                        ?: row?.session?.let {
+                            if (needs) it.asked() else it.ending(words.takeUnless { isMessage })
+                        }
+                        ?: same?.ending?.takeIf { thread == null })
                     ?.takeIf { !hidden() && asks() },
                 same?.hub,
+                thread = thread,
+                words = words,
             )
         put(key, child, alert = mode == NoticeDelivery.ALERT && same == null)
         return false
@@ -817,7 +848,10 @@ internal class Notices(
                 putString("kind", n.request?.kind)
                 putString("token", token)
                 putString("line", child.line)
-                if (needs) putString("asked", preview?.short ?: child.ending)
+                if (needs || child.thread != null)
+                    putString("asked", preview?.short ?: child.ending)
+                putString("thread", child.thread)
+                putString("words", child.words)
                 putString("hub", child.hub?.computer)
                 putStringArray("computers", child.computers.toTypedArray())
             }
@@ -833,12 +867,12 @@ internal class Notices(
         val notification =
             privateBuilder(channel, publicText)
                 .setContentTitle(child.title)
-                .setContentText(status ?: preview?.short ?: child.ending ?: n.words())
+                .setContentText(child.of(status ?: preview?.short ?: child.ending ?: child.words))
                 .setSubText(child.subText)
                 .apply {
                     if (expanded != null)
                         setStyle(
-                            NotificationCompat.BigTextStyle().bigText(expanded).also {
+                            NotificationCompat.BigTextStyle().bigText(child.of(expanded)).also {
                                 if (status != null) it.setBigContentTitle(status)
                             }
                         )

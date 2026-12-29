@@ -1,4 +1,8 @@
-import type { MissionDecision, MissionPart } from "@whaleshark/protocol";
+import {
+  defaultMissionNotices,
+  type MissionDecision,
+  type MissionPart,
+} from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
 import type { Session } from "../sessions";
 import { approvalRequest } from "./requests";
@@ -77,6 +81,7 @@ export function friends(now = Date.now()) {
     session("invite", { title: "Invite a friend by link", state: "done", ...inMission("invite") }),
     session("mine", { title: "Tidy the settings page", state: "done" }),
   ];
+  const thread = (id: string, title: string) => ({ id: idOf(id), session: id, title });
   const chat: ItemDraft[] = [
     { id: "y1", kind: "user", text: "Start with the hub.", time: now - day },
     {
@@ -102,7 +107,15 @@ export function friends(now = Date.now()) {
       id: "t3",
       kind: "user",
       automatic: "mission",
-      news: { reported: 3, merged: 2, decided: 1 },
+      news: {
+        reported: 3,
+        merged: 2,
+        decided: 1,
+        threads: [
+          { id: idOf("done1"), session: null, title: "Join with many computers" },
+          thread("pairing", "Pairing a phone"),
+        ],
+      },
       text: "“Join with many computers” ended its turn:\nMerged, and 200 computers joined in 4 seconds.",
       time: ago(20),
     },
@@ -114,6 +127,20 @@ export function friends(now = Date.now()) {
       text: "The new pairing on the phone is ready. I went through it on an emulator and recorded it. I recommend to take it: it needs two taps less than before.",
       streaming: false,
       time: ago(19),
+    },
+    {
+      id: "t5",
+      kind: "threads",
+      act: "started",
+      threads: [thread("invite", "Invite a friend by link")],
+      time: ago(18),
+    },
+    {
+      id: "t6",
+      kind: "threads",
+      act: "sent",
+      threads: [thread("laptop", "Laptop between two networks")],
+      time: ago(17),
     },
   ] as ItemDraft[];
   const pairing: ItemDraft[] = [
@@ -155,6 +182,7 @@ export function friends(now = Date.now()) {
       coordinator: { agent: "sample-ready", model: null, thinkingLevel: null },
       worker: { agent: "sample-ready", model: null, thinkingLevel: null },
       maxSessions: 4,
+      notify: defaultMissionNotices,
       rules: "- Decide by yourself and write the decision down.\n- Ask before a release.",
       state: "working",
       reached: null,
@@ -362,4 +390,60 @@ export function largeProject(counts: Partial<typeof largeCounts> = {}, now = Dat
 export function friendsSource(options: MockOptions = {}, now?: number) {
   const { sample, mission } = friends(now);
   return createMockSource(sample, { missions: [mission], ...options });
+}
+
+interface ProjectDraft extends Partial<
+  Pick<MockMission["mission"], "title" | "icon" | "color" | "createdAt" | "updatedAt">
+> {
+  /** Its id begins with it, and it names the session of its coordinator. */
+  name: string;
+  archived?: number;
+  needsYou?: number;
+  /** Fields of the coordinator's session. */
+  chat?: Partial<Session>;
+  /** How many threads work. */
+  working?: number;
+}
+
+/** Many projects with little in them, for the lists. Their ids are padded names. */
+export function projectsSource(drafts: readonly ProjectDraft[], options: MockOptions = {}) {
+  const { mission } = friends();
+  const sessions: Session[] = [];
+  const missions = drafts.map(
+    ({ name, archived, needsYou = 0, chat, working = 0, ...fields }): MockMission => {
+      const id = idOf(name);
+      const updatedAt = fields.updatedAt ?? Date.now() - day;
+      const own = { archivedAt: archived ?? null, lastActivity: updatedAt };
+      sessions.push(
+        { ...session(name, { ...own, mission: { id }, state: "done" }), ...chat } as Session,
+        ...Array.from({ length: working }, (_, index) =>
+          session(`${name}-${index}`, {
+            ...own,
+            state: "working",
+            workingSince: updatedAt,
+            startedBy: name,
+            mission: { id, part: idOf(`part${index}`) },
+          }),
+        ),
+      );
+      return {
+        mission: {
+          ...mission.mission,
+          id,
+          title: name,
+          icon: "",
+          createdAt: updatedAt - day,
+          session: name,
+          ...fields,
+          updatedAt,
+          archivedAt: archived ?? null,
+        },
+        needsYou,
+      };
+    },
+  );
+  return createMockSource(
+    { projects: [project("p1", "whale")], sessions },
+    { missions, ...options },
+  );
 }

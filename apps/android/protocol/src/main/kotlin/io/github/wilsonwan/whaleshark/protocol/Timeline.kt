@@ -32,6 +32,8 @@ sealed interface ItemContent {
         /** Set when the server wrote it to wake the coordinator of a mission. */
         val news: MissionNews? = null,
         val quotes: List<QuoteLink> = emptyList(),
+        /** Whether a turn starts here. Without it the message went into a running turn. */
+        val startsTurn: Boolean = false,
     ) : ItemContent
 
     data class Notice(
@@ -72,6 +74,12 @@ sealed interface ItemContent {
         val shows: ProofShows,
         val state: ProofState,
     ) : ItemContent
+
+    /**
+     * What the coordinator of a mission did with [threads]. [act] is an open word, such as
+     * `started` or `sent`.
+     */
+    data class Threads(val act: String, val threads: List<ThreadMention>) : ItemContent
 
     data class Agent(
         val author: String,
@@ -471,6 +479,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                             it.count("end").toInt(),
                         )
                     },
+                "turn" in f.json,
             )
         "notice" ->
             ItemContent.Notice(
@@ -480,6 +489,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
         "page" -> readPageItem(f, "page")
         "build" -> readBuildItem(f)
         "proof" -> readProofItem(f)
+        "threads" -> ItemContent.Threads(f.match("act", Regex("[a-z-]{1,32}")), f.threadMentions())
         "agent" ->
             ItemContent.Agent(
                 f.string("author"),

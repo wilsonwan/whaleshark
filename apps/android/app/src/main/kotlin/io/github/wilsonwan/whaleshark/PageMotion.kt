@@ -34,12 +34,14 @@ internal val tabRoots = Place.entries.map { "$it" } + "home"
 
 /**
  * The move between two pages, by their routes. A tab fades to a tab, a session cuts to a session.
+ * In a [wide] window the list of projects stays in place as a chat opens beside it.
  */
-internal fun moveBetween(from: Any, to: Any): Move {
-    fun session(route: Any) = route is String && route.startsWith("session/")
+internal fun moveBetween(from: Any, to: Any, wide: Boolean = false): Move {
+    fun session(route: Any) =
+        route is String && (route.startsWith("session/") || route.startsWith(PROJECT_STARTING))
     return when {
         from in tabRoots && to in tabRoots -> Move.FADE
-        session(from) && session(to) -> Move.CUT
+        session(to) && (session(from) || wide && from == "${Place.MISSIONS}") -> Move.CUT
         else -> Move.SLIDE
     }
 }
@@ -57,8 +59,8 @@ internal class PageMotion {
     /**
      * One of the two pages stays opaque under the other, so that what both share does not blink.
      */
-    fun start(from: Any, to: Any, forward: Boolean): ContentTransform {
-        move = moveBetween(from, to)
+    fun start(from: Any, to: Any, forward: Boolean, wide: Boolean = false): ContentTransform {
+        move = moveBetween(from, to, wide)
         this.forward = forward
         held = false
         return when {

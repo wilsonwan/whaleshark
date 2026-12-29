@@ -2000,6 +2000,7 @@ const missionWorker = { agent: "claudecode", model: null, thinkingLevel: null };
 const missionDefinition = {
   title: "The new shop",
   icon: "🛒",
+  color: "blue",
   goal: "People can order in the new shop, and the old one is off.",
   endless: false,
   folders: [apiId, webId],
@@ -2015,10 +2016,12 @@ const mission = {
   reached: null,
   session: sessionId,
   seenAt: 1766048400000,
+  notify: "coordinator-and-needs-you",
   createdAt: 1766048400000,
   updatedAt: 1766048460000,
   archivedAt: null,
 };
+const { notify: _, ...olderMission } = mission;
 const missionDecision = {
   id: "Zx8Cv7Bn6Ma5Sd4Fg3Hj2K",
   what: "Orders are kept for ten years",
@@ -2081,6 +2084,12 @@ const resolvedThread = {
   resolvedAt: 1766048450000,
   resolvedBy: "person",
   createdAt: 1766048405000,
+};
+const turnedDownThread = {
+  ...suggestedThread,
+  title: "Stickers",
+  state: "archived",
+  since: 1766048460000,
 };
 const suggestedThreadId = "Tn5Gb6Hy7Uj8Ik9Ol0Pz1A";
 const resolvedThreadId = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K";
@@ -2167,7 +2176,8 @@ const noUsage = {
   cacheHitRate: null,
   priced: "unpriced",
 };
-const missionExamples = {
+const turnedDownThreadId = "Wd4Rt7Yk1Mn8Bv5Cx2Zq9L";
+export const missionExamples = {
   "missions.create": {
     params: [
       { ...missionDefinition, mode: "auto" },
@@ -2187,9 +2197,19 @@ const missionExamples = {
     params: [
       { ...missionKey, rules: "- Decide by yourself." },
       { ...missionKey, title: "Shop", icon: "", folders: [apiId], maxSessions: 2 },
+      { ...missionKey, color: "light-green", ifUnchanged: { color: "" } },
+      { ...missionKey, icon: "", color: "" },
       { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
+      { ...missionKey, notify: "nothing" },
+      { ...missionKey, notify: "all", ifUnchanged: { notify: "coordinator-and-needs-you" } },
     ],
-    result: [{ mission: { ...mission, title: "Shop", maxSessions: 2 } }],
+    result: [
+      { mission: { ...mission, title: "Shop", maxSessions: 2 } },
+      { mission: { ...mission, notify: "nothing" } },
+      { mission: { ...mission, notify: "at-night" } },
+      { mission: { ...mission, color: undefined } },
+      { mission: olderMission },
+    ],
   },
   "missions.get": {
     params: [missionKey],
@@ -2297,6 +2317,15 @@ const missionExamples = {
       },
     ],
   },
+  "missions.changeThread": {
+    params: [
+      { ...missionKey, thread: resolvedThreadId, resolved: true },
+      { ...missionKey, thread: resolvedThreadId, resolved: false },
+      { ...missionKey, thread: suggestedThreadId, dismissed: true },
+      { ...missionKey, thread: suggestedThreadId, dismissed: false },
+    ],
+    result: [{}],
+  },
   "missions.archive": {
     params: [
       { ...missionKey, archived: true },
@@ -2341,12 +2370,14 @@ const missionDirectory = [
         data: {
           title: mission.title,
           icon: mission.icon,
+          color: mission.color,
           state: "working",
           session: sessionId,
           done: 3,
           total: 7,
           needsYou: 1,
           newDecisions: 2,
+          notify: mission.notify,
           createdAt: mission.createdAt,
           updatedAt: mission.updatedAt,
           archivedAt: null,
@@ -2376,6 +2407,7 @@ const missionDirectory = [
     { id: suggestedThreadId, data: suggestedThread },
     { id: resolvedThreadId, data: resolvedThread },
     { id: suggestedThreadId, data: { removed: true } },
+    { id: turnedDownThreadId, data: turnedDownThread },
   ].map(({ id, data }, index) => ({
     epoch,
     previous: 40 + index,
@@ -4058,6 +4090,19 @@ const buildItem = {
   state: "ready",
 };
 
+const pairingThread = {
+  id: resolvedThreadId,
+  session: "4c1f0e7a-93d2-4b68-a5c7-2e8f6d1b0a94",
+  title: "Pair a phone",
+};
+const windowsThread = { id: suggestedThreadId, session: null, title: "Check it on Windows" };
+const threadItems = [
+  { ...envelope(790), kind: "threads", act: "started", threads: [pairingThread] },
+  { ...envelope(791), kind: "threads", act: "sent", threads: [pairingThread] },
+  { ...envelope(792), kind: "threads", act: "started", threads: [pairingThread, windowsThread] },
+  { ...envelope(793), kind: "threads", act: "put-aside", threads: [windowsThread] },
+];
+
 const proofItems = [
   {
     ...envelope(786),
@@ -4615,6 +4660,7 @@ export const itemExamples: readonly unknown[] = [
   pageItem,
   buildItem,
   ...proofItems,
+  ...threadItems,
   {
     ...envelope(78),
     kind: "turn-end",
@@ -4919,6 +4965,20 @@ const timelineChanged = [
         kind: "user",
         text: "News from Whaleshark about the sessions of your project.",
         news: { reported: 3, merged: 2, decided: 1 },
+      },
+    ],
+  },
+  {
+    session: otherSessionId,
+    epoch,
+    previous: 3,
+    seq: 4,
+    items: [
+      {
+        ...envelope(4),
+        kind: "user",
+        text: "News from Whaleshark about the sessions of your project.",
+        news: { reported: 2, merged: 0, decided: 0, threads: [windowsThread, pairingThread] },
       },
     ],
   },

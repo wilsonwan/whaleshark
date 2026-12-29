@@ -8,10 +8,10 @@ import {
   takeOut,
   type SentWords,
 } from "../composer";
-import { currentView, getHistory } from "../history";
 import {
   mayHaveArrived,
   openSession,
+  shownAs,
   whenListed,
   type FilesGoingBack,
   type Outcome,
@@ -172,8 +172,8 @@ export async function copyFrom(source: SessionSource, session: string, item: str
     source,
     reply.value,
     (copy) => {
-      const view = currentView(getHistory());
-      if (view.kind !== "session" || view.id !== session) return;
+      const shown = shownAs(source, session);
+      if (shown !== "page" && shown !== "thread") return;
       openSession(source, copy);
       focusComposer(copy.id);
     },

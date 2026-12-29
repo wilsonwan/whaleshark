@@ -76,6 +76,32 @@ class ScriptedMissions {
             put("at", at)
         }
 
+        /** A thread as the directory lists it. Its [id] is the one of its part. */
+        fun thread(
+            id: String,
+            title: String,
+            state: String = "working",
+            session: String? = null,
+            mission: String = "shop",
+            createdAt: Long = 1,
+        ) = buildJsonObject {
+            put("id", id(id))
+            put("seq", 1)
+            put("kind", "mission-thread")
+            putJsonObject("data") {
+                put("mission", id(mission))
+                put("title", title)
+                put("state", state)
+                put("since", createdAt)
+                put("session", session)
+                put("about", "")
+                put("origin", "coordinator")
+                put("resolvedAt", createdAt.takeIf { state == "resolved" })
+                put("resolvedBy", "coordinator".takeIf { state == "resolved" })
+                put("createdAt", createdAt)
+            }
+        }
+
         val agent = buildJsonObject {
             put("agent", "fake")
             put("model", null as String?)
@@ -102,6 +128,7 @@ class ScriptedMissions {
         newDecisions: Int = 0,
         archivedAt: Long? = null,
         createdAt: Long = ++clock,
+        notify: String? = "coordinator-and-needs-you",
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -124,6 +151,7 @@ class ScriptedMissions {
                 put("createdAt", createdAt)
                 put("updatedAt", updatedAt)
                 put("archivedAt", archivedAt)
+                if (notify != null) put("notify", notify)
             }
             put("parts", JsonArray(parts))
             put("decisions", JsonArray(decisions))
@@ -163,6 +191,7 @@ class ScriptedMissions {
                     "updatedAt",
                     "archivedAt",
                 )) put(key, mission.getValue(key))
+            mission["notify"]?.let { put("notify", it) }
             put("done", parts.count { it["state"] == JsonPrimitive("done") })
             put("total", parts.size)
             counts.getValue(id).forEach(::put)

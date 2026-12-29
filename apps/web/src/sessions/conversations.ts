@@ -1,5 +1,5 @@
 import { createContext, useLayoutEffect } from "react";
-import { currentView, getHistory, sameView, subscribeHistory, workingView } from "../history";
+import { currentView, getHistory, samePage, subscribeHistory, workingView } from "../history";
 
 interface Conversation {
   session: string;
@@ -17,9 +17,7 @@ const listeners = new Set<() => void>();
 function currentInProject() {
   const visible = [...drawn].filter((conversation) => conversation.visible);
   const latest = used.findLast((id) => visible.some(({ session }) => session === id));
-  return visible.find(({ session, coordinates }) =>
-    latest === undefined ? coordinates : session === latest,
-  )?.session;
+  return latest ?? visible.find(({ coordinates }) => coordinates)?.session;
 }
 
 /** The session of the conversation that a command acts on, also while the source does not list it. */
@@ -38,7 +36,7 @@ function changed() {
 
 subscribeHistory(() => {
   const view = workingView(getHistory());
-  if (!sameView(shown, view)) used = [];
+  if (!samePage(shown, view)) used = [];
   shown = view;
   changed();
 });
@@ -56,6 +54,12 @@ export function noteConversationUsed(session: string) {
   used = [...used.filter((id) => id !== session), session];
   changed();
 }
+
+/** What scrolls the messages of a session, while its conversation is drawn. */
+export const conversationOf = (session: string) =>
+  document.querySelector<HTMLElement>(
+    `[data-conversation="${CSS.escape(session)}"] [aria-label="Conversation"]`,
+  );
 
 export const isConversationDrawn = (session: string) =>
   [...drawn].some((conversation) => conversation.session === session);

@@ -49,16 +49,20 @@ export const taskName = ({ on, name, description }: SubagentItem) =>
   plainText((on ? name : description) || (name ?? "Subagent"));
 
 /** Shows a subagent where all that it did can be read: its session, or its line. */
-export function openTask(source: SessionSource, item: SubagentItem) {
+export function openTask(source: SessionSource, item: SubagentItem, showLine = showTask) {
   const { session } = sessionOn(source.getState(), item.on);
   if (session) openSession(source, session);
-  else showTask(item.id);
+  else showLine(item.id);
 }
 
-/** The subagents of a session: those that wait for the person, those that run, then the rest. */
+/**
+ * The subagents of a session: those that wait for the person, those that run, then the rest.
+ * `showLine` shows one that has no session of its own.
+ */
 export function subagentEntries(
   { children, tasks }: { children: readonly Session[]; tasks: readonly SubagentItem[] },
   source: SessionSource,
+  showLine = showTask,
 ): SubagentEntry[] {
   return [
     ...children.map((session) => ({
@@ -73,7 +77,7 @@ export function subagentEntries(
       name: taskName(item),
       state: item.status,
       says: taskWords[item.status],
-      open: () => openTask(source, item),
+      open: () => openTask(source, item, showLine),
     })),
   ].sort((a, b) => places[a.state] - places[b.state]);
 }

@@ -2,7 +2,9 @@ import { z } from "zod";
 import { agentIdSchema } from "./agent-identity.ts";
 import {
   entityIdSchema,
+  missionColorSchema,
   missionIdSchema,
+  missionNoticesSchema,
   missionThreadSchema,
   modelIdSchema,
   pullRequestSummarySchema,
@@ -19,8 +21,24 @@ import { usageFiguresSchema } from "./usage.ts";
  */
 export const missionsFeature = "missions";
 export const missionEditsFeature = "mission-edits";
+export const missionLooksFeature = "mission-looks";
 export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
+export const missionThreadEditsFeature = "mission-thread-edits";
+export const missionThreadItemsFeature = "mission-thread-items";
+/** A server that announces it takes, sends and applies `notify`. An app shows and changes it. */
+export const missionNoticesFeature = "mission-notices";
+
+/** How much a mission notifies, from the most to the least. */
+export const missionNoticeLevels = [
+  "all",
+  "coordinator-and-needs-you",
+  "coordinator",
+  "needs-you",
+  "nothing",
+] as const;
+export type MissionNoticeLevel = (typeof missionNoticeLevels)[number];
+export const defaultMissionNotices = "coordinator-and-needs-you";
 
 export const missionLimits = {
   title: 100,
@@ -81,10 +99,29 @@ export const missionAgentSchema = z
   .refine(({ model, thinkingLevel }) => model !== null || thinkingLevel === null);
 export type MissionAgent = z.output<typeof missionAgentSchema>;
 
+/**
+ * The colours that the apps show. A server takes any other word too, and an app shows one that it
+ * does not know as none.
+ */
+export const missionColors = [
+  "grey",
+  "red",
+  "orange",
+  "brown",
+  "green",
+  "teal",
+  "blue",
+  "purple",
+  "pink",
+] as const;
+export type MissionColor = (typeof missionColors)[number];
+
 const definition = z.object({
   title: oneLine(missionLimits.title),
   /** An emoji, or empty for none. */
   icon: freeText(missionLimits.icon),
+  /** One of `missionColors`, or a word of a later app. Absent and empty are both none. */
+  color: missionColorSchema.optional(),
   goal: boundedText(missionLimits.goal).refine((text) => /\S/u.test(text)),
   /** A mission without an end is never reached. */
   endless: z.boolean(),
@@ -117,6 +154,8 @@ export const missionSchema = definition.extend({
   session: entityIdSchema.nullable(),
   /** The decisions made after this were not seen yet. */
   seenAt: safeCount(),
+  /** Absent from a server without `mission-notices`. */
+  notify: missionNoticesSchema.optional(),
   createdAt: safeCount(),
   updatedAt: safeCount(),
   archivedAt: safeCount().nullable(),
@@ -186,7 +225,10 @@ const missionUsageFigures = usageFiguresSchema.extend({
     .array(z.object({ agent: agentIdSchema, model: modelIdSchema.nullable() }))
     .max(missionLimits.usageModels),
 });
-const edits = definition.omit({ coordinator: true }).partial();
+const edits = definition
+  .omit({ coordinator: true })
+  .extend({ notify: z.enum(missionNoticeLevels) })
+  .partial();
 
 export const missionMethods = {
   /**
@@ -218,6 +260,7 @@ export const missionMethods = {
     params: one,
     result: z.object({
       mission: missionSchema,
+      /** In the order of the plan, without the suggestions that the person turned down. */
       parts: z.array(missionPartSchema).max(missionLimits.parts),
       /** The newest first. */
       decisions: z.array(missionDecisionSchema).max(missionLimits.decisions),
@@ -278,6 +321,22 @@ export const missionMethods = {
       pricesAsOf: z.iso.date().nullable(),
       overridden: safeCount().max(200),
     }),
+  },
+  /**
+   * Resolves a thread or opens it again, or turns down one that has not started or brings that back.
+   * What is already so succeeds and changes nothing. No session is stopped, archived or deleted.
+   */
+  "missions.changeThread": {
+    params: one
+      .extend({
+        /** The id of the thread, which is that of its part. */
+        thread: missionIdSchema,
+        /** Exactly one of this and `dismissed`. */
+        resolved: z.boolean().optional(),
+        dismissed: z.boolean().optional(),
+      })
+      .refine(({ resolved, dismissed }) => (resolved === undefined) !== (dismissed === undefined)),
+    result: z.object({}),
   },
   /** Stops its sessions and puts it away with them, or brings it back. Nothing is deleted. */
   "missions.archive": { params: one.extend({ archived: z.boolean() }), result },

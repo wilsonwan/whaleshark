@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
+import io.github.wilsonwan.whaleshark.protocol.MissionNotices
 import io.github.wilsonwan.whaleshark.protocol.MissionReached
 import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -52,11 +53,32 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 internal val missionSide = Modifier.padding(horizontal = 20.dp)
 
+internal const val NOT_STARTED = "The coordinator has not started yet."
+
 internal enum class MissionTab(val label: String) {
     THREADS("Threads"),
+    SCHEDULED("Scheduled"),
     DECISIONS("Decisions"),
     RULES("Rules"),
 }
+
+/** How much a project can notify, from the most to nothing. */
+internal val noticeLevels =
+    MissionNotices.entries.map {
+        val (name, detail) =
+            when (it) {
+                MissionNotices.ALL -> "Everything" to "Also when a thread ends a turn"
+                MissionNotices.COORDINATOR_AND_NEEDS_YOU ->
+                    "Coordinator and what needs you" to
+                        "Its messages, and when a thread waits for you"
+                MissionNotices.COORDINATOR ->
+                    "Coordinator only" to "Not when a thread waits for you"
+                MissionNotices.NEEDS_YOU ->
+                    "Only what needs you" to "Questions, permissions, failures and a reached goal"
+                MissionNotices.NOTHING -> "Nothing" to "The marks in the app stay"
+            }
+        PickEntry(it.wire, name, detail)
+    }
 
 /** Where the pages of a project lead. */
 internal class MissionDoors(
@@ -68,6 +90,7 @@ internal class MissionDoors(
      */
     val chat: ((String?) -> Unit)?,
     val change: (() -> Unit)?,
+    val automation: (String) -> Unit = {},
 )
 
 /** What the parts of the overview share. */
@@ -77,6 +100,7 @@ internal class MissionView(
     val desk: MissionDesk,
     val detail: MissionDetail,
     val row: EntityData.Mission,
+    val threads: ThreadsPlace,
     val doors: MissionDoors,
     val now: Long,
 ) {
@@ -100,7 +124,11 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
     val desk = sessions?.missions?.desk(id)
     val detail = desk?.detail
     val now = clock(60_000)
-    var tab by rememberSaveable { mutableStateOf(MissionTab.THREADS) }
+    var tab by
+        rememberSaveable(stateSaver = nameSaver(MissionTab.THREADS)) {
+            mutableStateOf(MissionTab.THREADS)
+        }
+    var choosing by rememberSaveable { mutableStateOf(false) }
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
@@ -109,66 +137,105 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         Modifier.testTag("overview"),
         menu =
             if (row == null || desk == null) emptyList()
-            else missionMenu(row, desk, source.connected != null && !desk.busy, doors),
+            else
+                missionMenu(row, desk, source.connected != null && !desk.busy, doors) {
+                    choosing = true
+                },
     ) {
         if (row == null || desk == null || detail == null) {
             Unread(source, desk)
             return@Page
         }
-        val view = MissionView(source, sessions, desk, detail, row, doors, now)
+        val threads = remember(desk) { desk.threads }
+        val view = MissionView(source, sessions, desk, detail, row, threads, doors, now)
         val archived = row.archivedAt != null
-        val list = if (tab == MissionTab.THREADS) desk.threads.list else rememberLazyListState()
+        val list = if (tab == MissionTab.THREADS) threads.list else rememberLazyListState()
         val sections =
             remember(detail, source.directory) {
                 missionThreads(detail, source.directory).sections()
             }
-        val open = sections.filter { desk.threads.open(it, archived) }.mapTo(HashSet()) { it.group }
+        val open = sections.filter { threads.open(it, archived) }.mapTo(HashSet()) { it.group }
         val shown = remember(sections, open) { sections.shown(open) }
-        if (tab == MissionTab.THREADS) KeepPlace(desk.threads, shown)
+        if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
+        val scheduled = if (tab == MissionTab.SCHEDULED) rememberScheduled(view, list) else null
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth().testTag("overview-list"),
             list,
             contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
+            verticalArrangement = scheduled?.arrangement ?: Arrangement.Top,
         ) {
             if (archived) item("archived") { ArchivedLine(view) }
             if (source.connected == null)
                 item("connection") { Box(missionSide) { ConnectionStatus(source.state) } }
             desk.problem?.let { item("problem") { Problem(it, desk::dismissProblem) } }
             if (row.session == null && !archived)
-                item("not-started") {
-                    Box(missionSide) { QuietWords("The coordinator has not started yet.") }
-                }
+                item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
             item("tabs") { Tabs(row, tab) { tab = it } }
             when (tab) {
                 MissionTab.THREADS -> {
                     detail.mission.reached?.let { item("reached") { Reached(view, it) } }
                     threads(view, shown)
                 }
+                MissionTab.SCHEDULED -> scheduled?.let { scheduled(view, it) }
                 MissionTab.DECISIONS -> decisions(view)
                 MissionTab.RULES -> rules(view)
             }
         }
     }
+    if (choosing && row != null && desk != null)
+        NoticesSheet(row, desk, source.connected != null && !desk.busy) { choosing = false }
 }
+
+internal fun archiveEntry(archived: Boolean, able: Boolean, act: () -> Unit) =
+    MenuEntry(
+        if (archived) "Bring back" else "Archive the project",
+        LineIcons.archive,
+        enabled = able,
+        tag = "project-archive",
+        act = act,
+    )
+
+@Composable
+private fun NoticesSheet(
+    row: EntityData.Mission,
+    desk: MissionDesk,
+    able: Boolean,
+    close: () -> Unit,
+) =
+    PickSheet(
+        "Notifications",
+        "notices",
+        noticeLevels.map { it.copy(enabled = able) },
+        row.notify,
+        close,
+    ) { chosen ->
+        MissionNotices.entries
+            .find { it.wire == chosen && chosen != row.notify }
+            ?.let { desk.act(Missions.notify(desk.id, it)) }
+    }
 
 private fun missionMenu(
     row: EntityData.Mission,
     desk: MissionDesk,
     able: Boolean,
     doors: MissionDoors,
+    notices: () -> Unit,
 ): List<MenuEntry> {
     val archived = row.archivedAt != null
-    val archive =
-        MenuEntry(
-            if (archived) "Bring back" else "Archive the project",
-            LineIcons.archive,
-            enabled = able,
-            tag = "project-archive",
-        ) {
-            desk.act(Missions.archive(desk.id, !archived))
+    val archive = archiveEntry(archived, able) { desk.act(Missions.archive(desk.id, !archived)) }
+    val level =
+        row.notify?.let {
+            MenuEntry(
+                "Notifications",
+                LineIcons.bell,
+                enabled = able,
+                tag = "project-notices",
+                detail = noticeLevels.find { level -> level.id == it }?.name,
+                act = notices,
+            )
         }
-    if (archived) return listOf(archive)
-    return listOf(
+    if (archived) return listOfNotNull(level, archive)
+    return listOfNotNull(
         MenuEntry(
             "Change the project",
             LineIcons.pencil,
@@ -176,6 +243,7 @@ private fun missionMenu(
             tag = "project-change",
             act = doors.change ?: {},
         ),
+        level,
         archive,
     )
 }
@@ -272,9 +340,10 @@ private fun ProgressBar(share: Float) {
 @Composable
 private fun Tabs(row: EntityData.Mission, current: MissionTab, choose: (MissionTab) -> Unit) {
     val colors = LocalWhalesharkColors.current
+    val scroll = rememberScrollState()
     Row(
         Modifier.fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
+            .horizontalScroll(scroll)
             .selectableGroup()
             .padding(horizontal = 12.dp)
     ) {
@@ -285,8 +354,10 @@ private fun Tabs(row: EntityData.Mission, current: MissionTab, choose: (MissionT
                     MissionTab.DECISIONS -> row.newDecisions to colors[ColorTokens.statusWorking]
                     else -> 0L to Color.Unspecified
                 }
-            Tab(tab, count.takeIf { row.archivedAt == null } ?: 0, color, tab == current) {
-                choose(tab)
+            Box(Modifier.staysInView(tab == current, scroll)) {
+                Tab(tab, count.takeIf { row.archivedAt == null } ?: 0, color, tab == current) {
+                    choose(tab)
+                }
             }
         }
     }

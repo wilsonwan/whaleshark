@@ -3,16 +3,19 @@ import {
   useMachineStores,
   families,
   ownerOf,
+  useFromSource,
   useSource,
   useSourceState,
   type Session,
 } from "../sessions";
 import type { ProofItem } from "../timeline";
 import type { MissionDetail, MissionRow, Missions } from "../sessions";
-import { threadsOf, type Thread } from "./threads";
+import { coordinatorOf, projectOf, useProjectActions, type Project } from "./acts";
+import { standingsIn, threadsOf, works, type Thread } from "./threads";
 
 export interface ListedMission extends MissionRow {
   machine: string;
+  store: Missions;
 }
 
 function useStores() {
@@ -68,7 +71,7 @@ export function useMissions() {
     .flatMap(({ machine, store }): ListedMission[] =>
       [...store.snapshot().rows.values()].map((row) => {
         const needsYou = row.data.needsYou + (away.get(keyOf(machine, row.id))?.length ?? 0);
-        return { ...row, data: { ...row.data, needsYou }, machine };
+        return { ...row, data: { ...row.data, needsYou }, machine, store };
       }),
     )
     .sort((a, b) => b.data.createdAt - a.data.createdAt);
@@ -110,6 +113,54 @@ export function useMission(id: string): ShownMission | undefined {
     failure: store.failure(id),
     offline: snapshot!.connection === undefined,
   };
+}
+
+/** A project in a list of them, with how it stands. */
+export interface ListedProject extends Project {
+  /** How many things wait for the person, on every computer. */
+  needsYou: number;
+  /** How many of its threads work. */
+  working: number;
+  /** Whether the coordinator itself works. */
+  isCoordinating: boolean;
+  /** Its last activity, or when it was archived. */
+  active: number;
+}
+
+/** The projects of every computer, the newest first, and the computers that can have them. */
+export function useProjects() {
+  const source = useSource();
+  const sessions = useSourceState()?.sessions;
+  useProjectActions();
+  const { active, archived, machines } = useMissions();
+  const standings = standingsIn(sessions ?? noSessions);
+  const projects = [...active, ...archived].map((row): ListedProject => {
+    const project = projectOf({ source, store: row.store, machine: row.machine, row });
+    const { archivedAt, updatedAt, needsYou } = row.data;
+    const { coordinator, key } = project;
+    const standing = standings.get(key);
+    const isActive = archivedAt === null;
+    return {
+      ...project,
+      needsYou,
+      working: isActive ? (standing?.working ?? 0) : 0,
+      isCoordinating: isActive && !!coordinator && works(coordinator),
+      active:
+        archivedAt ?? Math.max(updatedAt, coordinator?.lastActivity ?? 0, standing?.active ?? 0),
+    };
+  });
+  return { projects, machines };
+}
+
+const noSessions: readonly Session[] = [];
+
+/** A project of the source in use, for its menu and its name. Undefined when it has none with the id. */
+export function useProject(machine: string, id: string): Project | undefined {
+  const source = useSource();
+  useProjectActions();
+  const shown = useMission(id);
+  useFromSource(() => coordinatorOf(source, machine, shown?.row.data.session));
+  return shown && projectOf({ source, store: shown.store, machine, row: shown.row });
 }
 
 /** Gives the id that a session of the computer has among those of every computer. */
@@ -189,10 +240,11 @@ export function useHasMission(id: string | null): boolean {
 }
 
 /**
- * What waits in a mission: how much for the person, and whether something is new. In an archived
- * mission nothing is, because nothing there can be marked as seen.
+ * What waits in a mission: how much for the person, and whether something is new, besides in the
+ * session that is `open`. In an archived mission nothing is new, because nothing there can be
+ * marked as seen.
  */
-export function useWaitsInMission(machine: string, id: string) {
+export function useWaitsInMission(machine: string, id: string, open?: string) {
   const shown = useMission(id);
   const away = useWaitingAwayOf(machine, id);
   const whole = useWhole(machine);
@@ -201,8 +253,10 @@ export function useWaitsInMission(machine: string, id: string) {
   const parts = shown?.detail?.parts;
   const hasUnread = useMemo(() => {
     const threads = new Set(parts?.flatMap(({ session }) => (session ? [whole(session)] : [])));
-    return !!sessions?.some((row) => row.unread && row.archivedAt === null && threads.has(row.id));
-  }, [parts, sessions, whole]);
+    return !!sessions?.some(
+      (row) => row.unread && row.id !== open && row.archivedAt === null && threads.has(row.id),
+    );
+  }, [parts, sessions, whole, open]);
   return {
     forPerson: (data?.needsYou ?? 0) + away.length,
     hasNews: data?.archivedAt === null && (hasUnread || data.newDecisions > 0),

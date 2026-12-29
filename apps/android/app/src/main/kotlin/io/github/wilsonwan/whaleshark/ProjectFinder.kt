@@ -80,7 +80,7 @@ internal class ProjectFinder(private val machine: MachineSessions) {
         private set
 
     val typed
-        get() = text.text.toString().trim()
+        get() = withoutCloneCommand(text.text.toString())
 
     /** Why what was asked for with [typed] did not work. */
     fun problem(typed: String) = problem?.takeIf { it.first == typed }?.second

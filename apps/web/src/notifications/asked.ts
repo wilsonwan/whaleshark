@@ -58,9 +58,10 @@ function said(request: Request): Asked {
 }
 
 /** How a session's last turn ended, in one line, or nothing from a server that does not say. */
-export function endedWith(session: Session, words: string): Asked | undefined {
-  if (session.line?.kind !== "answer") return;
-  return { text: `${words}: ${hideKeys(session.line.text)}` };
+export function endedWith({ line }: Session, words?: string): Asked | undefined {
+  if (line?.kind !== "answer") return;
+  const text = hideKeys(line.text);
+  return { text: words === undefined ? text : `${words}: ${text}` };
 }
 
 /** Gives nothing when the request cannot be read within `limitMs`. */

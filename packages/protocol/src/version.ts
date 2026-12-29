@@ -20,7 +20,11 @@ import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "
 import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
+  missionLooksFeature,
+  missionNoticesFeature,
   missionsFeature,
+  missionThreadEditsFeature,
+  missionThreadItemsFeature,
   missionThreadsFeature,
   missionUsageFeature,
 } from "./missions.ts";
@@ -275,6 +279,9 @@ export const supportedFeatures: readonly string[] = [
   missionEditsFeature,
   missionThreadsFeature,
   missionUsageFeature,
+  missionThreadEditsFeature,
+  missionThreadItemsFeature,
+  missionNoticesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -443,9 +450,14 @@ export const androidAppName = "whaleshark-android";
  * directory entity `mission`. A client that announces it shows their sessions inside them.
  * `mcp-edits`: `mcp.update` checks the original fields in `ifUnchanged` before saving.
  * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
+ * `mission-looks`: a mission keeps a `color`.
  * `mission-threads`: it says where each thread of a mission stands, with the directory entity
  * `mission-thread` and the method `missions.threads`.
  * `mission-usage`: it says what each thread of a mission used, with the method `missions.usage`.
+ * `mission-thread-edits`: a person resolves a thread, opens it again or turns it down, with
+ * `missions.changeThread`.
+ * `mission-thread-items`: the chat of a mission holds items of the kind `threads`. A client that does
+ * not announce it gets a `notice` with the same words in place of each.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -600,8 +612,12 @@ export const serverFeatures: readonly string[] = [
   privateFilesFeature,
   missionsFeature,
   missionEditsFeature,
+  missionLooksFeature,
   missionThreadsFeature,
   missionUsageFeature,
+  missionThreadEditsFeature,
+  missionThreadItemsFeature,
+  missionNoticesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

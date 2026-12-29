@@ -157,7 +157,7 @@ describe("sheets", () => {
     act(() => showView({ kind: "usage" }));
     expect(title().closest(".basis-372")).toBeTruthy();
     act(() => showView({ kind: "missions" }));
-    expect(title().closest(".basis-\\[712px\\]")).toBeTruthy();
+    expect(title().closest(".basis-240")).toBeTruthy();
     act(() => showView({ kind: "project", id: "p1" }));
     expect(button("Actions for lantern").closest(".basis-\\[712px\\]")).toBeTruthy();
     expect(main.querySelector("[data-pinned]")?.closest("ul")?.className).toContain(

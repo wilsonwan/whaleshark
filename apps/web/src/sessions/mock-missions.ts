@@ -1,4 +1,5 @@
 import {
+  defaultMissionNotices,
   maxThreadAboutLength,
   missionIndexFile,
   missionLimits,
@@ -19,26 +20,65 @@ export interface MockMission {
   asks?: MissionAsk[];
   files?: Record<string, string>;
   needsYou?: number;
+  /** When a suggestion was turned down, by its part. */
+  turnedDown?: Readonly<Record<string, number>>;
+  /** The parts that the person resolved, and not the coordinator. */
+  resolvedByPerson?: readonly string[];
+}
+
+const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
+  parts.filter(({ id }) => turnedDown[id] === undefined);
+
+function changeThread(
+  one: MockMission,
+  { thread, resolved, dismissed }: Params<"missions.changeThread">,
+  now: number,
+): "not_found" | "not_allowed" | Partial<MockMission> {
+  const { parts = [], turnedDown = {}, resolvedByPerson = [] } = one;
+  const part = parts.find(({ id }) => id === thread);
+  if (!part) return "not_found";
+  const isDone = part.state === "done";
+  if (resolved !== undefined) {
+    if (resolved === isDone) return {};
+    if (resolved && part.session === null) return "not_allowed";
+    const state = resolved ? "done" : part.session === null ? "next" : "working";
+    const others = resolvedByPerson.filter((id) => id !== thread);
+    return {
+      parts: parts.map((other) => (other === part ? { ...part, state, updatedAt: now } : other)),
+      resolvedByPerson: resolved ? [...others, thread] : others,
+    };
+  }
+  const { [thread]: at, ...others } = turnedDown;
+  if (dismissed === (at !== undefined)) return {};
+  if (dismissed && (isDone || part.session !== null)) return "not_allowed";
+  return { turnedDown: dismissed ? { ...others, [thread]: now } : others };
 }
 
 function threadsOf(
-  { mission, parts = [] }: MockMission,
+  { mission, parts = [], turnedDown = {}, resolvedByPerson = [] }: MockMission,
   { before = parts.length + 1, limit = missionLimits.threads }: Params<"missions.threads">,
 ): Result<"missions.threads"> {
   const first = Math.max(0, before - 1 - limit);
   const shown = parts.slice(first, before - 1).map((part) => {
     const isDone = part.state === "done";
+    const turnedDownAt = turnedDown[part.id];
     return {
       id: part.id,
       mission: mission.id,
       title: part.title,
-      state: isDone ? "resolved" : part.session === null ? "suggested" : "idle",
-      since: part.updatedAt,
+      state: isDone
+        ? "resolved"
+        : turnedDownAt !== undefined
+          ? "archived"
+          : part.session === null
+            ? "suggested"
+            : "idle",
+      since: turnedDownAt ?? part.updatedAt,
       session: part.session,
       about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
       origin: "coordinator",
       resolvedAt: isDone ? part.updatedAt : null,
-      resolvedBy: isDone ? "coordinator" : null,
+      resolvedBy: isDone ? (resolvedByPerson.includes(part.id) ? "person" : "coordinator") : null,
       createdAt: part.updatedAt,
     };
   });
@@ -105,6 +145,26 @@ export function mockMissions(given: readonly MockMission[] = []) {
         if (ifUpdatedAt !== undefined && current !== ifUpdatedAt)
           return { outcome: "error", code: "conflict", message: "The file changed elsewhere." };
       }
+      if (method === "missions.update") {
+        const { id, ifUnchanged = {} } = params as Params<"missions.update">;
+        const current: Record<string, unknown> = { color: "", ...held.get(id)?.mission };
+        const isStale = Object.entries(ifUnchanged).some(
+          ([key, value]) => JSON.stringify(current[key]) !== JSON.stringify(value),
+        );
+        if (isStale)
+          return { outcome: "error", code: "conflict", message: "The project changed elsewhere." };
+      }
+      if (method === "missions.changeThread") {
+        const edit = params as Params<"missions.changeThread">;
+        const one = held.get(edit.id);
+        const more = one ? changeThread(one, edit, now()) : "not_found";
+        if (typeof more === "string")
+          return { outcome: "error", code: more, message: "This thread cannot be changed." };
+        const isOpening = edit.resolved === false || edit.dismissed === false;
+        if (one && Object.keys(more).length)
+          change(one, isOpening ? { state: "working", reached: null } : {}, more);
+        return { outcome: "result", connection: 0, result: {} as Result<M> };
+      }
       const value = answer(method, params);
       return value
         ? { outcome: "result", connection: 0, result: value as Result<M> }
@@ -116,8 +176,9 @@ export function mockMissions(given: readonly MockMission[] = []) {
 
   function publish(one: MockMission) {
     held.set(one.mission.id, one);
-    const { id, title, icon, state, session, createdAt, updatedAt, archivedAt } = one.mission;
-    const parts = one.parts ?? [];
+    const { id, title, icon, color, state, session, notify, createdAt, updatedAt, archivedAt } =
+      one.mission;
+    const parts = plannedParts(one);
     store.apply([
       {
         kind: "mission",
@@ -126,6 +187,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
         data: {
           title,
           icon,
+          ...(color && { color }),
           state,
           session,
           done: parts.filter((part) => part.state === "done").length,
@@ -134,6 +196,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
           newDecisions: (one.decisions ?? []).filter(
             ({ differs, at }) => differs && at > one.mission.seenAt,
           ).length,
+          ...(notify !== undefined && { notify }),
           createdAt,
           updatedAt,
           archivedAt,
@@ -158,6 +221,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
         rules: "",
         ...fields,
         id: String(++sequence).padStart(22, "0"),
+        notify: defaultMissionNotices,
         state: "working",
         reached: null,
         session: null,
@@ -173,19 +237,25 @@ export function mockMissions(given: readonly MockMission[] = []) {
     if (!one) return undefined;
     switch (method) {
       case "missions.get": {
-        const { mission, parts = [], decisions = [], asks = [], files = {} } = one;
+        const { mission, decisions = [], asks = [], files = {} } = one;
         const names = Object.keys(files).map((name) => ({
           name,
           updatedAt: version(mission, name),
         }));
-        return { mission, parts, decisions, asks, files: names } satisfies MissionDetail;
+        return {
+          mission,
+          parts: plannedParts(one),
+          decisions,
+          asks,
+          files: names,
+        } satisfies MissionDetail;
       }
       case "missions.threads":
         return threadsOf(one, params as Params<"missions.threads">);
       case "missions.usage":
         return usedBy(one, params as Params<"missions.usage">);
       case "missions.update": {
-        const { id: _, ifUnchanged: _before, ...fields } = params as Params<"missions.update">;
+        const { id: _, ifUnchanged: __, ...fields } = params as Params<"missions.update">;
         return change(one, fields);
       }
       case "missions.archive": {

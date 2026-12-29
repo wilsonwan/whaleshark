@@ -1,0 +1,214 @@
+import type { MissionNoticeLevel } from "@whaleshark/protocol";
+import { useSyncExternalStore } from "react";
+import { readSavedSetting, writeSavedSetting } from "../saved-settings";
+import {
+  families,
+  MissionError,
+  readMark,
+  type MissionRow,
+  type Missions,
+  type Outcome,
+  type Session,
+  type SessionSource,
+} from "../sessions";
+
+/** A project and what its menu acts on. */
+export interface Project {
+  /** Names it among those of every computer. */
+  key: string;
+  machine: string;
+  id: string;
+  store: Missions;
+  /** The source that lists its coordinator. */
+  source: SessionSource;
+  data: MissionRow["data"];
+  /** The session of the coordinator, whose pin and unread mark are those of the project. */
+  coordinator: Session | undefined;
+  /** When it was pinned. Null for one that is not, or that is archived. */
+  pinnedAt: number | null;
+  unread: boolean;
+  isAway: boolean;
+  /** Whether something that the person asked for still runs. */
+  isBusy: boolean;
+}
+
+/** What shows before the server has said it. */
+type Early = Partial<Pick<Project, "pinnedAt" | "unread">>;
+
+const running = new WeakMap<Missions, Map<string, Early>>();
+const listeners = new Set<() => void>();
+let version = 0;
+
+function announce() {
+  version++;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Draws again when an action on a project begins or ends. */
+export const useProjectActions = () => useSyncExternalStore(subscribe, () => version);
+
+/** The session of the coordinator, among those that the source lists. */
+export function coordinatorOf(
+  source: SessionSource,
+  machine: string,
+  session: string | null | undefined,
+): Session | undefined {
+  if (!session) return undefined;
+  const id = source.forMachine ? `${machine}/${session}` : session;
+  return families(source.getState()?.sessions).directory.get(id);
+}
+
+export function projectOf({
+  source,
+  store,
+  machine,
+  row: { id, data },
+}: {
+  source: SessionSource;
+  store: Missions;
+  machine: string;
+  row: MissionRow;
+}): Project {
+  const coordinator = coordinatorOf(source, machine, data.session);
+  const early = running.get(store)?.get(id);
+  const live = data.archivedAt === null && coordinator?.archivedAt === null ? coordinator : null;
+  return {
+    key: `${machine}/${id}`,
+    machine,
+    id,
+    store,
+    source,
+    data,
+    coordinator,
+    pinnedAt: live?.pinnedAt ?? null,
+    unread: live?.unread ?? false,
+    ...early,
+    isAway: store.snapshot().connection === undefined,
+    isBusy: early !== undefined,
+  };
+}
+
+/** The longest that a source takes to list what its server has answered already. */
+const listedMs = 1000;
+
+function whenListed(source: SessionSource, isListed: () => boolean) {
+  return new Promise<void>((resolve) => {
+    if (isListed()) return resolve();
+    const end = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const stop = source.subscribe(() => {
+      if (isListed()) end();
+    });
+    const timer = setTimeout(end, listedMs);
+  });
+}
+
+const words = (problem: unknown) =>
+  problem instanceof Error ? problem.message : "That did not work.";
+
+/** Does one thing at a time with a project. Gives what went wrong, or nothing. */
+async function act({ store, id }: Project, early: Early, work: () => Promise<string | void>) {
+  const own = running.get(store) ?? new Map<string, Early>();
+  running.set(store, own);
+  if (own.has(id)) return "";
+  own.set(id, early);
+  announce();
+  try {
+    return (await work()) ?? "";
+  } catch (problem) {
+    return words(problem);
+  } finally {
+    own.delete(id);
+    announce();
+  }
+}
+
+/** Changes the coordinator, and waits until its new state is listed. */
+async function changeSession(
+  { source, coordinator }: Project,
+  call: (session: Session) => Promise<Outcome<void>>,
+  isDone: (session: Session) => boolean,
+) {
+  if (!coordinator) return;
+  const outcome = await call(coordinator);
+  if (!outcome.ok) return outcome.failure.message;
+  await whenListed(source, () => {
+    const now = families(source.getState()?.sessions).directory.get(coordinator.id);
+    return !now || isDone(now);
+  });
+}
+
+const orderName = "sidebar.projectOrder";
+/** The most ids that the setting takes. */
+const orderLimit = 1024;
+
+export function keepOrder(ids: readonly string[]) {
+  const before = readSavedSetting(orderName);
+  if (ids.length === before.length && ids.every((id, index) => id === before[index])) return;
+  writeSavedSetting(orderName, ids.slice(0, orderLimit));
+}
+
+const takeOut = (id: string) =>
+  keepOrder(readSavedSetting(orderName).filter((other) => other !== id));
+
+/** Pins a project, on top or at its place in `order`, or takes its pin away. */
+export async function pin(project: Project, isPinned: boolean, order?: readonly string[]) {
+  const { id, source } = project;
+  if (project.isBusy) return "";
+  if (isPinned && order) keepOrder(order);
+  else if (isPinned) takeOut(id);
+  const failure = await act(project, { pinnedAt: isPinned ? Date.now() : null }, () =>
+    changeSession(
+      project,
+      (session) => (isPinned ? source.pin(session.id) : source.unpin(session.id)),
+      (session) => (session.pinnedAt !== null) === isPinned,
+    ),
+  );
+  if (isPinned === (failure !== "")) takeOut(id);
+  return failure;
+}
+
+export const markUnread = (project: Project, unread: boolean) =>
+  act(project, { unread }, () =>
+    changeSession(
+      project,
+      (session) =>
+        unread ? project.source.markUnread(session.id) : readMark(project.source, session),
+      (session) => session.unread === unread,
+    ),
+  );
+
+export const archive = (project: Project, archived: boolean) =>
+  act(project, {}, async () => {
+    await project.store.call("missions.archive", { id: project.id, archived });
+  });
+
+export async function chooseNotices({ store, id }: Project, notify: MissionNoticeLevel) {
+  try {
+    await store.call("missions.update", { id, notify });
+    return "";
+  } catch (problem) {
+    return words(problem);
+  }
+}
+
+/** Gives a project a name. An empty one, or the same, changes nothing. */
+export async function rename({ store, id, data }: Project, text: string, expected: string) {
+  const title = text.trim();
+  if (!title || title === expected || title === data.title) return { failure: "" };
+  try {
+    await store.call("missions.update", { id, title, ifUnchanged: { title: expected } });
+    return { failure: "" };
+  } catch (problem) {
+    const isStale = problem instanceof MissionError && problem.code === "conflict";
+    return { failure: words(problem), isStale };
+  }
+}

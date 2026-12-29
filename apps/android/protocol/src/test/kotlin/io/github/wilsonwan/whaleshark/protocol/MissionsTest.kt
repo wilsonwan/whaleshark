@@ -121,7 +121,8 @@ class MissionsTest {
     @Test
     fun aThreadSaysWhereItStands() {
         val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
-        val (working, suggested, resolved, removed) = sent.map { entity("mission-thread", it) }
+        val threads = sent.map { entity("mission-thread", it) }
+        val (working, suggested, resolved, removed, turnedDown) = threads
         assertEquals(
             EntityData.MissionThread(
                 mission = id,
@@ -146,6 +147,10 @@ class MissionsTest {
         assertEquals("person", resolved.resolvedBy)
         assertEquals(resolved.since, resolved.resolvedAt)
         assertEquals(EntityData.RemovedMissionThread, removed)
+        turnedDown as EntityData.MissionThread
+        assertEquals(MissionThreadState.ARCHIVED, turnedDown.state)
+        assertNull(turnedDown.session)
+        assertNull(turnedDown.resolvedAt)
 
         val later = sent.first().with("state", "merging").with("origin", "guest").with("later", "x")
         assertEquals(
@@ -234,6 +239,23 @@ class MissionsTest {
     }
 
     @Test
+    fun aThreadIsResolvedOrTurnedDown() {
+        val sent = params("missions.changeThread")
+        val (resolved, _, dismissed) = sent.map { it.str("thread") }
+        assertEquals(
+            sent,
+            listOf(
+                Missions.resolveThread(id, resolved, true).params,
+                Missions.resolveThread(id, resolved, false).params,
+                Missions.dismissThread(id, dismissed, true).params,
+                Missions.dismissThread(id, dismissed, false).params,
+            ),
+        )
+        val method = Missions.resolveThread(id, resolved, true).method
+        assertEquals(Unit, method.result(results("missions.changeThread").single()))
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")
@@ -243,15 +265,15 @@ class MissionsTest {
     }
 
     @Test
-    fun theCallsAreThoseOfTheDesktop() {
-        val sent = params("missions.create").first()
+    fun theCallsAreThoseOfTheDesktopWithoutColours() {
+        val sent = JsonObject(params("missions.create").first() - "color")
         val mission = detail().mission
         assertEquals(sent, Missions.create(mission.plan.copy(mode = PermissionMode.AUTO)).params)
 
         val plan = mission.plan
         assertNull(Missions.change(id, plan, plan.copy(coordinator = MissionAgent("other"))))
         assertEquals(
-            params("missions.update"),
+            params("missions.update").filter { "color" !in it && "notify" !in it },
             listOf(
                     plan.copy(rules = "- Decide by yourself."),
                     plan.copy(
@@ -332,5 +354,30 @@ class MissionsTest {
             )
         assertEquals("a_b-_".padEnd(22, 'x'), notice("a_b-_".padEnd(22, 'x')).request?.id)
         assertThrows(JsonReadException::class.java) { notice("a_b") }
+    }
+
+    @Test
+    fun howMuchAMissionNotifiesIsReadAndSent() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun short(json: JsonObject) = entity("mission", json) as EntityData.Mission
+        assertEquals("coordinator-and-needs-you", short(data).notify)
+        assertEquals("at-night", short(data.with("notify", "at-night")).notify)
+        val older = JsonObject(data - "notify")
+        assertNull(short(older).notify)
+        assertNull(entity("mission", data.with("notify", "At night")))
+        assertEquals("coordinator-and-needs-you", detail().mission.notify)
+        val known = params("missions.update").mapNotNull { it["notify"]?.jsonPrimitive?.content }
+        assertTrue(MissionNotices.entries.map { it.wire }.containsAll(known))
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("notify", "nothing")
+            },
+            Missions.notify(id, MissionNotices.NOTHING).params,
+        )
+        assertEquals(
+            listOf("all", "coordinator-and-needs-you", "coordinator", "needs-you", "nothing"),
+            MissionNotices.entries.map { it.wire },
+        )
     }
 }

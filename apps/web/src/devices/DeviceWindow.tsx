@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { PanelRight, PictureInPicture2, X } from "lucide-react";
-import { openSession, SourceProvider, useSource, type Session, useSourceState } from "../sessions";
+import {
+  openSessionPage,
+  SourceProvider,
+  useSource,
+  type Session,
+  useSourceState,
+} from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
 import { OwnWindow } from "../ui/OwnWindow";
@@ -88,7 +94,7 @@ function WindowForSession({
   const close = () => moveDevicesOut(null);
   const moveBack = () => {
     close();
-    openSession(source, session);
+    openSessionPage(source, session);
     showTab();
     window.focus();
   };

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { forwarding } from "./ListedRow";
+import { forwarding } from "./forwarding";
 
 describe("forwarding", () => {
   test("calls what the holder has at the time of the call", () => {

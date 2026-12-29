@@ -2,6 +2,7 @@ export { ConversationProject, OriginLine, useOrigin } from "./Origin";
 export { connectionId } from "./connection-id";
 export {
   ConversationSession,
+  conversationOf,
   currentConversationId,
   isConversationDrawn,
   isCoordinatorChat,
@@ -63,9 +64,11 @@ export {
 } from "./data";
 export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
 export { mockNetwork } from "./mock-network";
-export { moved, putBack, type Removed, removedFrom } from "./queue-order";
+export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
+export { TitleField } from "./TitleField";
+export { forwarding } from "./forwarding";
 export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
 export { linkIssue, rememberIssue, useIssueLink } from "./issue-link";
@@ -93,10 +96,23 @@ export { useMinuteClock } from "./minute-clock";
 export {
   watchVisible,
   openSession,
+  readMark,
   placeOf as placeOfSession,
   showSession,
+  openSessionPage,
+  showSessionPage,
+  shownAs,
   clearOpeningRead,
 } from "./open";
+export { leaveThread, openMission, openThread, showOpenThread } from "./open-thread";
+export { coordinatorOf, projectKey, threadOf, threadSession } from "./thread-session";
+export {
+  isFocusUnmoved,
+  type ThreadFocus,
+  useWantedThreadFocus,
+  wantedThreadFocus,
+  wantThreadFocus,
+} from "./thread-focus";
 export { openPlaceKey, returnToOpenPlace } from "./return";
 export { whenListed } from "./when-listed";
 export {

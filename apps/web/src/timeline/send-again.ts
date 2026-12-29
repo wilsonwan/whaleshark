@@ -39,7 +39,10 @@ export function sendAgain(
 ): SendAgain | null {
   if (session.archivedAt !== null || session.state === "needs-you") return null;
   const end = items.findLast(
-    (item) => item.kind !== "request" && (item.kind !== "notice" || startsTurn(item)),
+    (item) =>
+      item.kind !== "request" &&
+      item.kind !== "threads" &&
+      (item.kind !== "notice" || startsTurn(item)),
   );
   if (end?.kind !== "turn-end" || end.outcome !== "failed") return null;
   if (items.some((item) => item.kind === "request" && item.outcome === "open")) return null;

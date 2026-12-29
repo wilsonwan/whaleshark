@@ -68,20 +68,28 @@ function shorten(text: string, limit: number) {
 
 const askedLength = 140;
 
-function saying({ text, more = "" }: Asked) {
-  const limit = askedLength - more.length;
+function saying({ text, more = "" }: Asked, length: number) {
+  const limit = length - more.length;
   return shorten(visible(text, limit), limit) + more;
+}
+
+/** What a notification is about: a session, or the project that it works for. */
+export interface Named {
+  title: string;
+  /** The title of the thread of the project, which the text begins with. */
+  thread?: string;
 }
 
 /** Leaves the machine out when it is undefined. */
 export function lines(
-  title: string,
+  { title, thread }: Named,
   said: string | Asked,
   machine: string | undefined,
   project: string,
 ) {
   const named = shorten(visible(title || "New session", 100), 100);
-  const parts = [typeof said === "string" ? said : saying(said)];
+  const of = thread ? `${shorten(visible(thread, 60), 60)}: ` : "";
+  const parts = [of + (typeof said === "string" ? said : saying(said, askedLength - of.length))];
   if (machine !== undefined) parts.push(visible(machine, 200));
   parts.push(visible(project, 200));
   return { title: named, body: shorten(parts.join(" · "), 200) };

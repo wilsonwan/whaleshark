@@ -9,11 +9,16 @@ const conflicts = new WeakMap<SessionSource, Map<string, string>>();
 export function TitleField({
   title,
   id,
+  label = "Session title",
+  limit = maxTitleLength,
   onSave,
   onClose,
 }: {
   title: string;
   id: string;
+  label?: string;
+  /** The most characters it takes. */
+  limit?: number;
   /** Resolves to false to keep the typed title after a conflict. */
   onSave: (text: string, expected: string) => Promise<boolean>;
   onClose: (left: boolean) => void;
@@ -61,15 +66,15 @@ export function TitleField({
     <>
       <input
         ref={field}
-        aria-label="Session title"
+        aria-label={label}
         defaultValue={draft ?? original}
         onInput={({ currentTarget: input }) => {
           const { value, selectionStart } = input;
-          if (value.length <= maxTitleLength) return;
+          if (value.length <= limit) return;
           const caret = selectionStart ?? value.length;
           const prefix = value.slice(0, caret).trimStart();
           const suffix = value.slice(caret).trimEnd();
-          let remaining = maxTitleLength - Array.from(suffix).length;
+          let remaining = limit - Array.from(suffix).length;
           let end = caret - prefix.length;
           for (const character of prefix) {
             if (remaining <= 0) break;

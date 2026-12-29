@@ -1405,3 +1405,148 @@ test("a coordinator stops retrying when its own request ends unread", async () =
   expect(reads).toHaveBeenCalledOnce();
   close();
 });
+
+const shop = "A".repeat(22);
+const shopEntity: Entity = {
+  kind: "mission",
+  id: shop,
+  seq: 2,
+  data: {
+    title: "The new shop",
+    icon: "",
+    state: "working",
+    session: id,
+    done: 0,
+    total: 1,
+    needsYou: 1,
+    newDecisions: 0,
+    createdAt: 1,
+    updatedAt: 1,
+    archivedAt: null,
+  },
+};
+const threadEntity = {
+  kind: "mission-thread",
+  id: "p",
+  seq: 2,
+  data: {
+    mission: shop,
+    title: "Fix the login",
+    state: "waiting",
+    since: 1,
+    session: "part",
+    about: "",
+    origin: "coordinator",
+    resolvedAt: null,
+    resolvedBy: null,
+    createdAt: 1,
+  },
+} as Entity;
+const works = { id: shop, part: "p" };
+const answered = (text: string) => ({ line: { kind: "answer", text } });
+
+async function shopAsking(entities: Entity[]) {
+  const all = await asking();
+  const source = all.fake;
+  source.changed(1, "e", 1, 2, entities);
+  const tell = async (session: string, seq: number, data: object, notice: object) => {
+    source.changed(1, "e", seq - 1, seq, [sessionEntity(session, seq, data)]);
+    send(source, { ...finished, id: `n${seq}`, session, ...notice });
+    await settle();
+    const { title, body, answer } = all.part.show.mock.lastCall![0];
+    return { title, body, answer };
+  };
+  return { ...all, tell };
+}
+
+test("a notice of a project names it, and the thread before what is said", async () => {
+  const { tell, close } = await shopAsking([shopEntity, threadEntity]);
+  const failure = { ...done, state: "error", mission: works, ...answered("No tests start") };
+  expect(await tell("part", 3, failure, { cause: "failed" })).toEqual({
+    title: "The new shop",
+    body: "Fix the login: Failed: No tests start · Project",
+  });
+  const ended = { ...done, mission: works, ...answered("It works.") };
+  expect(await tell("part", 4, ended, {})).toMatchObject({
+    body: "Fix the login: Finished: It works. · Project",
+  });
+  const mission = { id: shop };
+  expect(await tell(id, 5, { ...done, mission, ...answered("It works. Look.") }, {})).toEqual({
+    title: "The new shop",
+    body: "It works. Look. · Project",
+  });
+  expect(await tell(id, 6, { ...done, mission }, {})).toMatchObject({
+    body: "New message · Project",
+  });
+  const lost = { ...done, state: "error", mission, ...answered("No connection") };
+  expect(await tell(id, 7, lost, { cause: "failed" })).toMatchObject({
+    body: "Failed: No connection · Project",
+  });
+  close();
+});
+
+test("a thread that asks keeps its buttons, and an answer that did not arrive names it too", async () => {
+  const { fake, part, answer, close } = await shopAsking([shopEntity, threadEntity]);
+  fake.changed(1, "e", 2, 3, [sessionEntity("part", 3, { ...needs, mission: works })]);
+  send(fake, { ...waiting, session: "part" });
+  commandRead(fake);
+  await settle();
+  expect(part.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      title: "The new shop",
+      body: "Fix the login: Run: git push · Project",
+      answer: { token: expect.any(String), buttons: ["Allow once", "Deny"] },
+    }),
+  );
+  answer({ token: part.show.mock.lastCall![0].answer!.token, button: 0 });
+  fake.replyTo("sessions.answer", { outcome: "error", code: "internal", message: "No." } as never);
+  await settle();
+  expect(part.show).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      title: "The new shop",
+      body: "Fix the login: Not sent: No. · Project",
+    }),
+  );
+  close();
+});
+
+test("a project whose words are hidden says who wrote and what is wanted", async () => {
+  const { fake, tell, close } = await shopAsking([shopEntity, threadEntity]);
+  writeSavedSetting("notify.asked", false);
+  const mission = { id: shop };
+  expect(await tell(id, 3, { ...done, mission, ...answered("It works.") }, {})).toMatchObject({
+    title: "The new shop",
+    body: "New message · This computer · Project",
+  });
+  const failure = { ...done, state: "error", mission: works, ...answered("No tests start") };
+  expect(await tell("part", 4, failure, { cause: "failed" })).toMatchObject({
+    title: "The new shop",
+    body: "Fix the login: Failed · This computer · Project",
+  });
+  expect(fake.waiting()).not.toContain("timeline.fetch");
+  close();
+});
+
+test("a long title of a thread is cut, and an unknown one is that of its session", async () => {
+  const long = { ...threadEntity, data: { ...threadEntity.data, title: "a".repeat(100) } };
+  const { fake, tell, close } = await shopAsking([shopEntity, long as Entity]);
+  const ended = { ...done, mission: works };
+  expect(await tell("part", 3, ended, {})).toMatchObject({
+    body: `${"a".repeat(59)}…: Finished · Project`,
+  });
+  fake.changed(1, "e", 3, 4, [{ ...threadEntity, seq: 4, data: { removed: true } } as Entity]);
+  expect(await tell("part", 5, ended, {})).toMatchObject({
+    body: "Title part: Finished · Project",
+  });
+  close();
+});
+
+test("without its project, a notice is that of its session", async () => {
+  const { tell, close } = await shopAsking([threadEntity]);
+  const ended = { ...done, mission: works, ...answered("It works.") };
+  expect(await tell("part", 3, ended, {})).toMatchObject({
+    title: "Title part",
+    body: "Finished: It works. · Project",
+  });
+  close();
+});

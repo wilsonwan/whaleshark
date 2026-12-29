@@ -12,12 +12,18 @@ export interface ProjectPaneChoice {
   tab: string;
   /** The tabs that were opened by hand. */
   added: readonly string[];
+  /** The open thread. Without one the pane shows the list. */
+  thread?: string | undefined;
+  /** The groups of threads that the person folded, by their keys. */
+  folded: readonly string[];
 }
 
+const threadsTab = "threads";
 const initial: ProjectPaneChoice = Object.freeze({
   open: true,
-  tab: "threads",
+  tab: threadsTab,
   added: [],
+  folded: [],
 });
 const initialShare = 0.4;
 
@@ -44,14 +50,17 @@ function storedShare(): number {
   return typeof share === "number" && share > 0 && share < 1 ? share : initialShare;
 }
 
+const namesIn = (value: unknown, initial: readonly string[]) =>
+  Array.isArray(value) ? value.filter((name): name is string => typeof name === "string") : initial;
+
 function choiceIn(entry: unknown): ProjectPaneChoice {
-  const { open, tab, added } = isRecord(entry) ? entry : {};
+  const { open, tab, added, folded, thread } = isRecord(entry) ? entry : {};
   return {
     open: typeof open === "boolean" ? open : initial.open,
     tab: typeof tab === "string" ? tab : initial.tab,
-    added: Array.isArray(added)
-      ? added.filter((name): name is string => typeof name === "string")
-      : initial.added,
+    added: namesIn(added, initial.added),
+    folded: namesIn(folded, initial.folded),
+    ...(typeof thread === "string" && { thread }),
   };
 }
 
@@ -60,6 +69,8 @@ const known = new Map<string, ProjectPaneChoice>();
 let knownShare: number | null = null;
 /** What storage did not take yet. */
 const unsaved = new Map<string, Partial<ProjectPaneChoice>>();
+/** The groups of threads that are open only until this window is loaded again. */
+const opened = new Map<string, readonly string[]>();
 /** The project whose pane stands in the place of its chat, and whether the window has no room for both. */
 let covered: { project: string; narrow: boolean } | null = null;
 const listeners = new Set<() => void>();
@@ -75,10 +86,16 @@ function subscribe(listener: () => void) {
   };
 }
 
+/** The pane of a project. One that was closed when the app ended no longer has its thread. */
 export function projectPaneOf(project: string): ProjectPaneChoice {
-  const choice = known.get(project) ?? choiceIn(storedEntries()[project]);
-  known.set(project, choice);
-  return choice;
+  const kept = known.get(project);
+  if (kept) return kept;
+  const { thread, ...choice } = choiceIn(storedEntries()[project]);
+  const isForgotten = thread !== undefined && !choice.open;
+  if (isForgotten) unsaved.set(project, { ...unsaved.get(project), thread: undefined });
+  const read = isForgotten || thread === undefined ? choice : { ...choice, thread };
+  known.set(project, read);
+  return read;
 }
 
 function save() {
@@ -104,6 +121,32 @@ export function changeProjectPane(project: string, change: Partial<ProjectPaneCh
   unsaved.set(project, { ...waiting, ...change });
   save();
   announce();
+}
+
+const noGroups: readonly string[] = [];
+const openedIn = (project: string) => opened.get(project) ?? noGroups;
+
+const toggled = (names: readonly string[], name: string) =>
+  names.includes(name) ? names.filter((one) => one !== name) : [...names, name];
+
+/** Folds a group of threads that is open at first, or opens it again. It is stored. */
+export const toggleFolded = (project: string, group: string) =>
+  changeProjectPane(project, { folded: toggled(projectPaneOf(project).folded, group) });
+
+/** Opens a group of threads that is folded at first, or folds it again. It is not stored. */
+export function toggleOpened(project: string, group: string) {
+  opened.set(project, toggled(openedIn(project), group));
+  announce();
+}
+
+/** The groups that the person folded in a project, and those that are open until a restart. */
+export function useProjectFolds(project: string) {
+  const readFolded = () => projectPaneOf(project).folded;
+  const readOpened = () => openedIn(project);
+  return {
+    folded: useSyncExternalStore(subscribe, readFolded, readFolded),
+    opened: useSyncExternalStore(subscribe, readOpened, readOpened),
+  };
 }
 
 /** What the pane of every project takes of the room that it has with the chat, between 0 and 1. */
@@ -138,7 +181,21 @@ export function uncoverChat() {
 
 const covers = (project: string) => covered?.project === project && covered.narrow === isNarrow();
 
+/** Whether the pane of a project stands in the place of its chat. */
+export const coversChat = covers;
+
 const isOpen = (project: string) => (isNarrow() ? covers(project) : projectPaneOf(project).open);
+
+/** Whether the threads of the project on the page are on the screen. */
+export const areThreadsShown = (project: string) =>
+  isOpen(project) && projectPaneOf(project).tab === threadsTab;
+
+/** Puts the threads of a project on the screen, in a narrow window in the place of its chat. */
+export function showThreads(project: string) {
+  const { open, tab } = projectPaneOf(project);
+  if (!open || tab !== threadsTab) changeProjectPane(project, { open: true, tab: threadsTab });
+  if (isNarrow()) coverChat(project);
+}
 
 function close(project: string) {
   if (!isNarrow()) changeProjectPane(project, { open: false });
@@ -178,7 +235,12 @@ export function useProjectPane(project: string | null, onPage: boolean) {
       setProjectAtSide(null);
     };
   }, [shown]);
-  useLayoutEffect(() => uncoverChat, [project, narrow]);
+  useLayoutEffect(
+    () => () => {
+      if (covered?.project === project && covered.narrow === narrow) uncoverChat();
+    },
+    [project, narrow],
+  );
   const read = project === null ? none : () => projectPaneOf(project);
   const choice = useSyncExternalStore(subscribe, read, read);
   const share = useSyncExternalStore(subscribe, projectPaneShare, projectPaneShare);
@@ -195,6 +257,7 @@ export function resetProjectPanes() {
   known.clear();
   knownShare = null;
   unsaved.clear();
+  opened.clear();
   covered = null;
   announce();
 }

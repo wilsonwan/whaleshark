@@ -63,6 +63,20 @@ class SessionExamplesTest {
         }
     }
 
+    @Test
+    fun aLineAboutThreadsHoldsOneToTwentyOfThem() {
+        val line = itemExamples.first { it.str("kind") == "threads" }
+        val thread = line.objects("threads").first()
+        fun read(threads: List<JsonObject>) = line.with("threads", JsonArray(threads)).item()
+        assertEquals(20, (read(List(20) { thread }).content as ItemContent.Threads).threads.size)
+        val long = thread.with("title", "🐋".repeat(201))
+        for (bad in listOf(emptyList(), List(21) { thread }, listOf(long))) assertEquals(
+            ItemContent.Unknown,
+            read(bad).content,
+        )
+        assertEquals(ItemContent.Unknown, line.with("act", "Put aside").item().content)
+    }
+
     private fun compareItem(raw: JsonObject, item: TimelineItem) {
         assertEquals(raw.str("id"), item.id)
         assertEquals(raw.num("seq"), item.seq)
@@ -79,6 +93,7 @@ class SessionExamplesTest {
             is ItemContent.Page -> compareFields(raw, c)
             is ItemContent.Build -> compareFields(raw, c)
             is ItemContent.Proof -> compareFields(raw, c)
+            is ItemContent.Threads -> compareFields(raw, c)
             is ItemContent.Notice ->
                 assertEquals(ItemContent.Notice(raw.str("text"), "startsTurn" in raw), c)
             is ItemContent.User -> {
@@ -87,6 +102,7 @@ class SessionExamplesTest {
                 compareFields(raw["automaticId"], c.automaticId)
                 compareFields((raw["from"] as? JsonObject)?.get("session"), c.from)
                 compareFields(raw["news"], c.news)
+                assertEquals("turn" in raw, c.startsTurn)
                 assertEquals(raw.str("text"), c.text)
                 compareFields(raw["attachments"] ?: JsonArray(emptyList()), c.attachments)
             }
@@ -292,6 +308,8 @@ class SessionExamplesTest {
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is PullViewer && it.name == "canRequestReviews" ->
                                     fields[it.name] ?: JsonPrimitive(false)
+                                value is MissionNews && it.name == "threads" ->
+                                    fields[it.name] ?: JsonArray(emptyList())
                                 value is QuestionAnswer && it.name == "attachments" ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail &&

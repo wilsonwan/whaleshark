@@ -136,6 +136,7 @@ export function Timeline({
   visible = false,
   foldsEarlier = false,
   keepsPlace = false,
+  emptyText = "No messages yet",
 }: {
   session: Session;
   handle?: Ref<TimelineHandle>;
@@ -144,6 +145,8 @@ export function Timeline({
   foldsEarlier?: boolean;
   /** Shows the place where it was left, for as long as the window is open. */
   keepsPlace?: boolean;
+  /** Stands in place of the messages while there are none. */
+  emptyText?: string;
 }) {
   const [messagesOpen, setMessagesOpen] = useState(false);
   const folder = useSessionFolder(session);
@@ -874,7 +877,7 @@ export function Timeline({
               key="empty"
               className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center"
             >
-              <p className="text-muted">No messages yet</p>
+              <p className="text-muted">{emptyText}</p>
               <WentBack session={session} />
             </div>
           ) : (

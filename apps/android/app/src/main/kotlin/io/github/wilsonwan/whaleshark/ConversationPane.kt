@@ -734,6 +734,7 @@ private fun ColumnScope.ConversationHistory(
                             subagents,
                             if (pill == null) 0.dp else backgroundPillRoom,
                             watch,
+                            directory.coordinatorOf(row.session),
                         ) {
                             sessions.reopen(store)
                         }

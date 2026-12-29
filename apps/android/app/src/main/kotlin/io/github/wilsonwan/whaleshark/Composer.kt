@@ -357,8 +357,8 @@ private val smallestRoom = 320.dp
 /** Leaves some of the conversation in sight where there is enough height for both. */
 private fun panelRoom(pane: Dp) = maxOf(pane * PANEL_SHARE, minOf(pane, smallestRoom))
 
-/** Keeps the box and all it is doing, but shows nothing of it. */
-private fun Modifier.unplaced() =
+/** Keeps the content and all it is doing, but shows nothing of it. */
+internal fun Modifier.unplaced() =
     clearAndSetSemantics {}
     .layout { measurable, constraints ->
         measurable.measure(constraints)

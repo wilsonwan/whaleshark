@@ -67,6 +67,13 @@ test("only what is named reaches the copy", () => {
     ],
     thinking: [{ kind: "thinking", text: "I wonder", streaming: false }],
     notice: [{ kind: "notice", text: "Switched to a dearer model" }],
+    threads: [
+      {
+        kind: "threads",
+        act: "started",
+        threads: [{ id: "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K", session: "s", title: "Negotiate the price" }],
+      },
+    ],
   };
   for (const content of Object.values(secrets).flat())
     expect(shown(content as unknown as ItemContent)).toBeUndefined();

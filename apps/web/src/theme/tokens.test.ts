@@ -1,4 +1,4 @@
-import type { ColourTheme } from "@whaleshark/protocol";
+import { missionColors, type ColourTheme } from "@whaleshark/protocol";
 import { providers } from "../usage";
 import { derive, presets, terminalColours } from "./colours";
 import { importTheme } from "./theme-file";
@@ -93,13 +93,17 @@ const surfaces = [
   "--bg-float",
 ];
 const restingSurfaces = ["--bg-window", "--bg-sheet", "--bg-fill", "--bg-float"];
+const looks = missionColors.map((colour) => `--look-${colour}`);
 const syntax = ["--syn-kw", "--syn-fn", "--syn-str", "--syn-type", "--syn-num"];
 const ultracode = Array.from({ length: 6 }, (_, i) => `--ultracode-${i + 1}`);
 const pairs: Array<readonly [foreground: string, background: string]> = [
   ...["--text-primary", "--text-muted", "--text-subtle"].flatMap((text) =>
-    [...surfaces, "--user-msg-bg", "--status-appr-badge-bg"].map(
-      (surface) => [text, surface] as const,
-    ),
+    [
+      ...surfaces,
+      "--user-msg-bg",
+      "--status-appr-badge-bg",
+      ...looks.map((look) => `${look}-soft`),
+    ].map((surface) => [text, surface] as const),
   ),
   ...[...restingSurfaces, "--accent-soft"].map((surface) => ["--accent", surface] as const),
   ...[...restingSurfaces, "--status-appr-badge-bg"].map(
@@ -125,9 +129,14 @@ const pairs: Array<readonly [foreground: string, background: string]> = [
 ];
 
 /** Icons, such as a row's state icon and unread dot, need 3:1 on the surfaces rows sit on. */
-const iconPairs = ["--accent", "--status-working", "--status-done", "--status-error"].flatMap(
-  (icon) => ["--bg-window-hover", "--bg-fill-strong"].map((surface) => [icon, surface] as const),
-);
+const iconPairs = [
+  ...["--accent", "--status-working", "--status-done", "--status-error"].flatMap((icon) =>
+    ["--bg-window-hover", "--bg-fill-strong"].map((surface) => [icon, surface] as const),
+  ),
+  ...looks.flatMap((look) =>
+    [...surfaces, `${look}-soft`].map((ground) => [look, ground] as const),
+  ),
+];
 
 /** The switch's thumb against its track, off and on, needs 3:1 like an icon. */
 const thumbPairs = [["--text-muted", "--border-strong"]] as const;

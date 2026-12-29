@@ -164,7 +164,7 @@ private fun SelectionBar(
     val aside = if (source == null) LocalSideChat.current?.ask else cite(quotes?.aside)
     val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
     fun take(use: (String) -> Unit) {
-        val text = selection.selectedTexts.joinToString("\n") { it.text }.trim('\n')
+        val text = selection.selectedTexts.joinToString("\n") { it.written() }.trim('\n')
         selection.clear()
         if (text.isNotBlank()) use(text)
     }

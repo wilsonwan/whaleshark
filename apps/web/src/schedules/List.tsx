@@ -1,4 +1,4 @@
-import { CalendarClock, CirclePlay, CircleX, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -6,40 +6,22 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
-import {
-  listFamilies,
-  projectName,
-  runState,
-  states,
-  type RunState,
-  type Session,
-  useMinuteClock,
-  useSource,
-  useSourceState,
-} from "../sessions";
+import { projectName, useSource, useSourceState } from "../sessions";
 import { Button } from "../ui/Button";
-import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
 import { moveAmongRows, useListBeside } from "../ui/ListDetail";
 import { AnchoredMenu } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { Select } from "../ui/Select";
 import { filters, shown, type Filter } from "./filter";
+import { MissingRuns, useLastRuns } from "./last-runs";
 import { useDetail, whole } from "./Links";
 import { MoreItems } from "./MoreItems";
-import { lastResult, type LastResult } from "./results";
-import { when } from "./Runs";
+import { AutomationRow } from "./Row";
 import type { Detail, Row, Schedules } from "./source";
-import { nextFull, nextShort, whenText } from "./timing";
-
-const icons = {
-  asks: states["needs-you"],
-  working: [CirclePlay, "text-working"],
-  failed: [CircleX, "text-error"],
-  quiet: [CalendarClock, "text-muted"],
-} as const;
 
 export interface RowActions {
   open: (id: string) => void;
@@ -58,116 +40,8 @@ function useProjectOf(target: Detail["target"]) {
   return id === undefined ? undefined : projectName(state, id);
 }
 
-function AutomationRow({
-  row,
-  value,
-  latest,
-  currentRun,
-  earlier,
-  chosen,
-  tabbable,
-  current,
-  onUse,
-  onOpen,
-  onKey,
-  onMenu,
-}: {
-  row: Row;
-  value: Detail;
-  latest: Session | undefined;
-  currentRun: RunState | undefined;
-  earlier: RunState | undefined;
-  /** The one shown beside the list. */
-  chosen: boolean;
-  /** The one row in the tab order. */
-  tabbable: boolean;
-  /** The row last used, which takes the focus on the way back to the list. */
-  current: boolean;
-  onUse: () => void;
-  onOpen: () => void;
-  onKey: (key: string) => void;
-  onMenu: (point: { x: number; y: number }) => void;
-}) {
-  const now = useMinuteClock();
-  const project = useProjectOf(value.target);
-  const { enabled, nextDueAt, lastRun } = row.data;
-  const result: LastResult | undefined = lastRun
-    ? lastResult(lastRun, now, earlier, latest, currentRun)
-    : undefined;
-  const tone = result?.tone ?? "quiet";
-  const [Icon, color] = icons[lastRun?.outcome === "missed" ? "quiet" : tone];
-  const place = [project, whenText(value.trigger.time, now)].filter(Boolean).join(" · ");
-  const next = enabled ? (nextDueAt === null ? "" : nextShort(nextDueAt, now)) : "Off";
-  const name = [
-    value.name,
-    place.replace(" · ", ", "),
-    enabled ? nextDueAt !== null && "next " + nextFull(nextDueAt, now) : "off",
-    result?.activity,
-    result && (result.text.startsWith("Last run") ? result.text : "last run: " + result.text),
-  ]
-    .filter(Boolean)
-    .join(", ");
-  return (
-    <button
-      type="button"
-      data-row={row.id}
-      data-current={current ? "" : undefined}
-      data-tone={tone}
-      tabIndex={tabbable ? 0 : -1}
-      aria-current={chosen || undefined}
-      aria-label={name}
-      className={cx(
-        "flex w-full min-w-0 cursor-default items-start gap-2.5 rounded-row px-2.5 py-2 text-left outline-offset-[-2px] transition-colors select-none",
-        chosen ? "bg-chosen" : "hover:bg-hover",
-      )}
-      onFocus={onUse}
-      onClick={onOpen}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onMenu({ x: event.clientX, y: event.clientY });
-      }}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.repeat) return;
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (event.key !== "Delete" && event.key !== "r") return;
-        event.preventDefault();
-        onKey(event.key);
-      }}
-    >
-      <Icon aria-hidden className={cx("mt-0.5 size-4 shrink-0", color)} strokeWidth={1.75} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex h-5 items-center gap-2">
-          <span className={cx("min-w-0 flex-1 truncate text-ui", !enabled && "text-muted")}>
-            <Revealed text={value.name} controls />
-          </span>
-          <span
-            className="shrink-0 text-meta text-muted"
-            title={enabled && nextDueAt !== null ? when(nextDueAt) : undefined}
-          >
-            {next}
-          </span>
-        </span>
-        <span className="flex h-4.5 items-center gap-2 text-small text-muted">
-          <span className="min-w-0 flex-1 truncate">
-            <Revealed text={place} controls />
-          </span>
-          {lastRun && result && (
-            <span
-              title={when(lastRun.at)}
-              className={cx(
-                "shrink-0",
-                tone === "asks" && "text-appr-badge-fg",
-                tone === "failed" && "text-error",
-                tone === "working" && "text-working",
-              )}
-            >
-              {result.text}
-            </span>
-          )}
-        </span>
-      </span>
-    </button>
-  );
+function ListedAutomation(props: Omit<ComponentProps<typeof AutomationRow>, "project">) {
+  return <AutomationRow {...props} project={useProjectOf(props.value.target)} />;
 }
 
 function ReadRow({
@@ -206,25 +80,6 @@ function ReadRow({
       Loading automation…
     </p>
   );
-}
-
-function MissingRun({ store, row }: { store: Schedules; row: Row }) {
-  const source = useSource();
-  useEffect(() => {
-    const controller = new AbortController();
-    let release: (() => void) | undefined;
-    void store.lastSession(row, controller.signal).then(
-      (id) => {
-        if (id && !controller.signal.aborted) release = source.showReference(whole(source, id));
-      },
-      () => {},
-    );
-    return () => {
-      controller.abort();
-      release?.();
-    };
-  }, [source, store, row]);
-  return null;
 }
 
 export function AutomationList({
@@ -267,25 +122,7 @@ export function AutomationList({
   }
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number }; open: boolean }>();
   const list = useRef<HTMLUListElement>(null);
-  const sessions = useSourceState()?.sessions;
-  const runs = useMemo(() => {
-    const tree = listFamilies(sessions);
-    const lastRuns = new Map(rows.map((row) => [row.id, row.data.lastRun]));
-    const earlier = new Map<string, RunState>();
-    const current = new Map<string, RunState>();
-    const latest = new Map<string, Session>();
-    for (const session of sessions ?? []) {
-      const { automation } = session;
-      if (!automation) continue;
-      const previous = latest.get(automation);
-      if (!previous || previous.created < session.created) latest.set(automation, session);
-      const last = lastRuns.get(automation);
-      const found = last?.outcome === "started" && session.created >= last.at ? current : earlier;
-      const state = found.get(automation) !== "needs-you" && runState(session, tree);
-      if (state) found.set(automation, state);
-    }
-    return { earlier, current, latest };
-  }, [sessions, rows]);
+  const runs = useLastRuns(rows);
   const visible = rows.filter((row) =>
     shown(row, store.known(row.id), filter, query, runs.latest.get(row.id)),
   );
@@ -304,18 +141,13 @@ export function AutomationList({
   );
   return (
     <>
-      {!offline &&
-        rows.map((row) => {
-          const last = row.data.lastRun;
-          const session = runs.latest.get(row.id);
-          return (
-            row.id !== opened &&
-            last?.outcome === "started" &&
-            (!session || session.created < last.at) && (
-              <MissingRun key={row.id} row={row} store={store} />
-            )
-          );
-        })}
+      {!offline && (
+        <MissingRuns
+          store={store}
+          rows={rows.filter((row) => row.id !== opened)}
+          latest={runs.latest}
+        />
+      )}
       <div className="flex shrink-0 items-center gap-1 px-3 pt-1 pb-2">
         <div className="relative min-w-0 flex-1">
           <Search
@@ -361,7 +193,7 @@ export function AutomationList({
             >
               {(value) =>
                 ids.has(row.id) && (
-                  <AutomationRow
+                  <ListedAutomation
                     row={row}
                     value={value}
                     latest={runs.latest.get(row.id)}

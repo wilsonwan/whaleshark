@@ -1,4 +1,4 @@
-import { openedSession, showSession, type Session, type SessionSource } from "../sessions";
+import { openedSession, showSessionPage, type Session, type SessionSource } from "../sessions";
 import { openSideChat } from "../side-chat";
 import { sessionDraft, sideChatPrefix } from "./drafts";
 import { joinExcerpts, type Excerpt } from "./excerpts";
@@ -20,7 +20,7 @@ export function askInSideChat(source: SessionSource, session: Session, excerpt: 
   });
   if (openedSession()?.session.id === session.id) openSideChat();
   else {
-    showSession(source, session.id);
+    showSessionPage(source, session.id);
     requestAnimationFrame(openSideChat);
   }
 }

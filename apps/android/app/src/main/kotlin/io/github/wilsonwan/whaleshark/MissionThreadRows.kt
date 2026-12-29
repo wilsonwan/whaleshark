@@ -26,7 +26,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,25 +57,22 @@ import io.github.wilsonwan.whaleshark.theme.rowCorner
 
 private const val ROOM_FOR_REQUEST = 0.7f
 
-/** How the person left the list of threads of one project. */
+/** How the person left the list of threads of one [project] of a [machine]. */
 @Stable
-internal class ThreadsPlace {
+internal class ThreadsPlace(private val machine: MachineSessions, private val project: String) {
     val list = LazyListState()
 
     /** What [list] showed last. */
     var shown = emptyList<ShownThread>()
 
-    /** The groups that the person folded or opened. */
-    private val opened = mutableStateMapOf<ThreadGroup, Boolean>()
-
     /** What was written for each ask of the coordinator and not sent. */
     val words = mutableMapOf<String, String>()
 
     fun open(section: ThreadSection, archived: Boolean) =
-        opened[section.group] ?: section.opens(archived)
+        machine.folds.opened(machine.machineId, project, section.group) ?: section.opens(archived)
 
     fun toggle(heading: ThreadItem.Heading) {
-        opened[heading.group] = !heading.open
+        machine.folds.keep(machine.machineId, project, heading.group, !heading.open)
     }
 }
 
@@ -121,7 +117,7 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
         return nothing("No threads yet. Work that the coordinator starts shows up here.")
     items(shown, { it.item.key }, { it.item::class }) { shown ->
         when (val item = shown.item) {
-            is ThreadItem.Heading -> ThreadHeading(item) { view.desk.threads.toggle(item) }
+            is ThreadItem.Heading -> ThreadHeading(item) { view.threads.toggle(item) }
             is ThreadItem.Thread -> ThreadLine(view, item.thread)
             is ThreadItem.Request -> SessionAsks(view, item)
             is ThreadItem.Asked -> AskRow(view, item)
@@ -201,7 +197,7 @@ private fun ThreadLine(view: MissionView, thread: MissionThread) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OneLine(
-                    thread.part.title,
+                    thread.title,
                     MaterialTheme.typography.bodyLarge,
                     Modifier.weight(1f),
                     weight = if (thread.unread) FontWeight.Medium else FontWeight.Normal,
@@ -348,7 +344,7 @@ private fun AskedBy(title: String, session: String, open: (() -> Unit)?) =
 @Composable
 private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
     val ask = item.ask
-    val kept = view.desk.threads.words
+    val kept = view.threads.words
     var words by rememberSaveable(ask.id) { mutableStateOf(kept[ask.id].orEmpty()) }
     SideEffect { kept[ask.id] = words }
     val look = view.opens(ask.session ?: item.thread?.own.takeIf { ask.look })
@@ -359,7 +355,7 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
         "ask-${ask.id}",
         if (item.below) null else if (ask.look) ThreadState.REVIEW else ThreadState.WAITING,
         listOfNotNull(
-                item.thread?.part?.title?.takeUnless { item.below },
+                item.thread?.title?.takeUnless { item.below },
                 waiting(ask.at, view.now),
             )
             .joinToString(" · "),

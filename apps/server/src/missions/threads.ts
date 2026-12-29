@@ -10,7 +10,13 @@ import {
 import type { Directory } from "../directory.ts";
 import type { Sessions } from "../sessions.ts";
 import type { MissionStore, PartSession, StoredMission, StoredPart, ThreadRow } from "./store.ts";
-import { threadState, type ThreadSession } from "./thread-state.ts";
+import {
+  isFailureLeft,
+  runs,
+  threadState,
+  type ThreadFacts,
+  type ThreadSession,
+} from "./thread-state.ts";
 
 /** The most threads that the directory holds, so that all of it fits in one frame. */
 export const maxDirectoryThreads = 2000;
@@ -19,12 +25,14 @@ export const maxRestingAtFirst = 50;
 interface Thread {
   id: string;
   data: MissionThread;
+  /** Whether it waits because its session failed and nobody but the person deals with that. */
+  isFailureLeft?: boolean;
 }
 
 interface Options {
   store: MissionStore;
   directory: Directory;
-  sessions: Pick<Sessions, "hasRunningChildren" | "oldestRequest" | "sendsQueue">;
+  sessions: Pick<Sessions, "hasRunningChildren" | "oldestRequest" | "onlyAsks" | "sendsQueue">;
   /** The parts of a project in the order of the plan, each with the session that works on it. */
   parts: (mission: string) => StoredPart[];
   coordinator: (mission: string) => string | undefined;
@@ -54,6 +62,10 @@ const byWorth = (a: Thread, b: Thread) =>
   b.data.since - a.data.since ||
   (a.id < b.id ? -1 : 1);
 
+/** The sessions whose failure is left to the person. */
+const leftFailures = (threads: readonly Thread[]) =>
+  threads.flatMap(({ isFailureLeft, data }) => (isFailureLeft && data.session) || []);
+
 export class Threads {
   readonly #options: Options;
   readonly #sent = new Map<string, MissionThread>();
@@ -62,7 +74,8 @@ export class Threads {
     this.#options = options;
   }
 
-  follow(missions: readonly string[]): void {
+  /** Gives the sessions whose failure is left to the person. */
+  follow(missions: readonly string[]): string[] {
     const sent = missions.flatMap((id) => {
       const mission = this.#options.store.find(id);
       const threads = mission && mission.archivedAt === null ? this.#read(mission) : [];
@@ -76,16 +89,18 @@ export class Threads {
       );
     });
     this.#send(sent);
+    return leftFailures(sent);
   }
 
+  /** Gives the sessions of these parts whose failure is left to the person. */
   refresh(
     id: string,
     parts: ReadonlySet<string>,
     added: ReadonlySet<string> = new Set<string>(),
-  ): void {
-    if (!parts.size) return;
+  ): string[] {
+    if (!parts.size) return [];
     const mission = this.#options.store.find(id);
-    if (!mission || mission.archivedAt !== null) return;
+    if (!mission || mission.archivedAt !== null) return [];
     const threads = this.#read(mission, parts);
     const there = new Set(threads.map((thread) => thread.id));
     for (const part of parts) if (!there.has(part) && this.#sent.has(part)) this.#remove(part);
@@ -94,6 +109,7 @@ export class Threads {
         (thread) => !isResting(thread) || this.#sent.has(thread.id) || added.has(thread.id),
       ),
     );
+    return leftFailures(threads);
   }
 
   page({
@@ -110,6 +126,26 @@ export class Threads {
       threads: threads.reverse().map((thread) => ({ id: thread.id, ...thread.data })),
       next: parts.length > limit ? shown.at(-1)!.position : null,
     };
+  }
+
+  standing(id: string, parts: ReadonlySet<string>) {
+    const threads = this.#read(this.#options.store.get(id), parts);
+    return threads.map(({ id, data: { title, state } }) => ({ id, title, state }));
+  }
+
+  /**
+   * Which of its sessions have something to go on with, also those that it does not show, and
+   * whether each only waits for the answer to a question.
+   */
+  working(id: string, part: string): { session: string; onlyAsks: boolean }[] {
+    return this.#options.store.partSessions(id).flatMap((stored) => {
+      if (stored.part !== part || stored.archivedAt !== null) return [];
+      const { session } = stored;
+      const facts = this.#session(stored, new Set());
+      if (!runs(facts)) return [];
+      const goesOn = facts.sendsQueue || facts.waitsForLimit;
+      return { session, onlyAsks: !goesOn && this.#options.sessions.onlyAsks(session) };
+    });
   }
 
   #send(threads: readonly Thread[]): void {
@@ -151,6 +187,7 @@ export class Threads {
     const chief = coordinator(id);
     const canCoordinatorAct = chief !== undefined && canAct(this.#data(chief));
     const rows = store.threads(id);
+    const dismissed = store.dismissed(id);
     const sessions = new Map<string, PartSession[]>();
     for (const session of store.partSessions(id)) {
       const others = sessions.get(session.part);
@@ -161,7 +198,7 @@ export class Threads {
     const failures = new Set(
       store.news(id).flatMap(({ kind, session }) => (kind === "failed" && session) || []),
     );
-    const read = (part: StoredPart): MissionThread => {
+    const read = (part: StoredPart): Omit<Thread, "id"> => {
       const row = rows.get(part.id);
       const own = sessions.get(part.id) ?? [];
       const session = own.find((one) => one.session === part.session);
@@ -170,21 +207,23 @@ export class Threads {
       const createdAt =
         row?.createdAt ??
         (own.length ? Math.min(...own.map(({ created }) => created)) : part.updatedAt);
-      const { state, since } = threadState({
+      const facts: ThreadFacts = {
         isPutAway:
           mission.archivedAt !== null || !!(session?.isPutAway && session.archivedAt !== null),
         canCoordinatorAct,
         isPartDone,
         resolvedAt,
         createdAt,
+        dismissedAt: dismissed.get(part.id) ?? null,
         waitsSince: row?.waitsSince ?? null,
         session: session ? this.#session(session, failures) : null,
         asks: asks.filter(
           (ask) => ask.part === part.id || own.some((one) => one.session === ask.session),
         ),
         hasOpenPullRequest: own.some(({ hasOpenPullRequest }) => hasOpenPullRequest),
-      });
-      return {
+      };
+      const { state, since } = threadState(facts);
+      const data = {
         mission: id,
         title: part.title,
         state,
@@ -196,10 +235,11 @@ export class Threads {
         resolvedBy: isPartDone ? resolver(row) : null,
         createdAt,
       };
+      return { data, isFailureLeft: state === "waiting" && isFailureLeft(facts) };
     };
     return parts(id)
       .filter((part) => !only || only.has(part.id))
-      .map((part) => ({ id: part.id, data: read(part) }));
+      .map((part) => ({ id: part.id, ...read(part) }));
   }
 
   #session(stored: PartSession, failures: ReadonlySet<string>): ThreadSession {
@@ -224,7 +264,7 @@ export class Threads {
   }
 }
 
-const resolver = (row: ThreadRow | undefined) =>
+export const resolver = (row: ThreadRow | undefined) =>
   row?.resolvedAt == null ? "coordinator" : (row.resolvedBy ?? "coordinator");
 
 const beginning = (text: string) =>

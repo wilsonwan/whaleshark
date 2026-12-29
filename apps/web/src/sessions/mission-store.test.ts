@@ -122,6 +122,87 @@ test.each([true, false])(
   },
 );
 
+test.each([
+  { kept: undefined, before: "", sent: true },
+  { kept: "", before: "", sent: true },
+  { kept: "red", before: "red", sent: true },
+  { kept: "red", before: "", sent: false },
+  { kept: undefined, before: "red", sent: false },
+])("the colour $kept against $before is sent: $sent", async ({ kept, before, sent }) => {
+  const { store, request, replies } = setup();
+  store.sync(live(1, [missionsFeature, "mission-edits", "mission-looks"]));
+  store.apply([row(1, 10)]);
+  store.follow(missionId);
+  const { mission } = friends(1000).mission;
+  const read = { ...mission, updatedAt: 10, ...(kept !== undefined && { color: kept }) };
+  replies.shift()!({ outcome: "result", connection: 1, result: { mission: read } } as never);
+  await flush();
+  request.mockClear();
+  const saving = store.call("missions.update", {
+    id: missionId,
+    color: "blue",
+    ifUnchanged: { color: before },
+  });
+  if (!sent) await expect(saving).rejects.toMatchObject({ code: "conflict" });
+  expect(request).toHaveBeenCalledTimes(sent ? 1 : 0);
+});
+
+test("colours are offered while the server announces them", () => {
+  const { store } = setup();
+  const heard = vi.fn();
+  store.subscribe(heard);
+  store.sync(live(1));
+  expect(store.snapshot().hasLooks).toBe(false);
+  heard.mockClear();
+  store.sync(live(1, [missionsFeature, "mission-looks"]));
+  expect(store.snapshot().hasLooks).toBe(true);
+  expect(heard).toHaveBeenCalledOnce();
+});
+
+test("only a server that lets a person change threads is asked to", async () => {
+  const { store, request, replies } = setup();
+  const params = { id: missionId, thread: "t".repeat(22), resolved: true };
+  store.sync(live(1, [missionsFeature, "mission-threads"]));
+  await expect(store.call("missions.changeThread", params)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, "mission-threads", "mission-thread-edits"]));
+  const changing = store.call("missions.changeThread", params);
+  replies.shift()!({ outcome: "result", connection: 2, result: {} } as never);
+  expect(await changing).toEqual({});
+  expect(request).toHaveBeenCalledWith("missions.changeThread", params);
+});
+
+test("the projects without a server resolve threads and turn suggestions down", async () => {
+  const id = missionId;
+  const part = (key: string, session: string | null) => ({
+    id: key.repeat(22),
+    title: key,
+    detail: "",
+    state: "next",
+    note: "",
+    session,
+    pullRequests: [],
+    updatedAt: 1,
+  });
+  const { mission } = friends(1000).mission;
+  const store = mockMissions([{ mission, parts: [part("a", "s"), part("b", null)] }]);
+  const change = (key: string, edit: { resolved: boolean } | { dismissed: boolean }) =>
+    store.call("missions.changeThread", { id, thread: key.repeat(22), ...edit });
+  const states = async () =>
+    (await store.call("missions.threads", { id })).threads.map(({ state }) => state);
+  await change("a", { resolved: true });
+  await change("b", { dismissed: true });
+  expect(await states()).toEqual(["archived", "resolved"]);
+  expect((await store.call("missions.get", { id })).parts).toHaveLength(1);
+  expect(store.snapshot().rows.get(id)?.data).toMatchObject({ done: 1, total: 1 });
+  await expect(change("a", { dismissed: true })).rejects.toThrow("cannot be changed");
+  await expect(change("c", { resolved: true })).rejects.toThrow("cannot be changed");
+  await change("a", { resolved: false });
+  await change("b", { dismissed: false });
+  await expect(change("b", { resolved: true })).rejects.toThrow("cannot be changed");
+  expect(await states()).toEqual(["suggested", "idle"]);
+});
+
 test("only a server that announces threads is asked for them", async () => {
   const { store, request, replies } = setup();
   store.sync(live(1));
@@ -174,4 +255,19 @@ test("a sample project says what its threads used, and the sums agree", async ()
   const planned = mission.parts!.find(({ session }) => session === null)!;
   expect((await read(planned.id)).threads).toMatchObject([{ id: planned.id, turns: 0 }]);
   await expect(read("x".repeat(22))).rejects.toThrow("No such project");
+});
+
+test("the titles of threads follow the directory", () => {
+  const { store } = setup();
+  store.sync(live(1));
+  const thread = (seq: number, data: object) =>
+    ({ kind: "mission-thread", id: "p", seq, data }) as Entity;
+  store.apply([thread(2, { title: "Login" })]);
+  store.apply([thread(1, { title: "Older" })]);
+  expect(store.threadTitle("p")).toBe("Login");
+  store.apply([thread(3, { removed: true })]);
+  expect(store.threadTitle("p")).toBeUndefined();
+  store.apply([thread(4, { title: "Back" })]);
+  store.apply([], true);
+  expect(store.threadTitle("p")).toBeUndefined();
 });

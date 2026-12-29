@@ -16,6 +16,22 @@ const val MISSIONS = "missions"
 const val MISSION_EDITS = "mission-edits"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
+const val MISSION_THREAD_EDITS = "mission-thread-edits"
+const val MISSION_THREAD_ITEMS = "mission-thread-items"
+const val MISSION_NOTICES = "mission-notices"
+
+/** How much a mission notifies. */
+enum class MissionNotices(val wire: String) {
+    ALL("all"),
+    COORDINATOR_AND_NEEDS_YOU("coordinator-and-needs-you"),
+    COORDINATOR("coordinator"),
+    NEEDS_YOU("needs-you"),
+    NOTHING("nothing"),
+}
+
+private val noticesWord = Regex("[a-z-]{1,32}")
+
+private fun Fields.notices() = optional("notify") { _, _ -> match("notify", noticesWord) }
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -44,6 +60,7 @@ object MissionLimits {
     const val THREADS = 100
     const val USAGE_THREADS = 200
     const val USAGE_MODELS = 8
+    const val THREAD_MENTIONS = 20
     const val ABOUT = 500
 }
 
@@ -61,10 +78,27 @@ const val DEFAULT_MISSION_RULES =
 /** The mission of a session and the part it works on, which is null for the coordinator. */
 data class SessionMission(val id: String, val part: String? = null)
 
-/** What happened since the coordinator was woken up last. */
-data class MissionNews(val reported: Long, val merged: Long, val decided: Long) {
+/**
+ * A thread as it was called when the item was written. Its [id] is that of its part, and [session]
+ * is the one that worked on it then.
+ */
+data class ThreadMention(val id: String, val session: String?, val title: String)
+
+/** What happened since the coordinator was woken up last, and the [threads] that it is about. */
+data class MissionNews(
+    val reported: Long,
+    val merged: Long,
+    val decided: Long,
+    val threads: List<ThreadMention> = emptyList(),
+) {
+    /** Each thread has its first place and is called what it was called last. */
     operator fun plus(other: MissionNews) =
-        MissionNews(reported + other.reported, merged + other.merged, decided + other.decided)
+        MissionNews(
+            reported + other.reported,
+            merged + other.merged,
+            decided + other.decided,
+            (threads + other.threads).associateBy { it.id }.values.toList(),
+        )
 }
 
 /** A null [model] or [thinkingLevel] is the default. */
@@ -104,6 +138,8 @@ data class Mission(
     val createdAt: Long,
     val updatedAt: Long,
     val archivedAt: Long?,
+    /** See [EntityData.Mission.notify]. */
+    val notify: String? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -223,8 +259,22 @@ internal fun readSessionMission(value: JsonElement, path: String): SessionMissio
 
 internal fun readMissionNews(value: JsonElement, path: String): MissionNews {
     val f = Fields(readObject(value, path), path)
-    return MissionNews(f.count("reported"), f.count("merged"), f.count("decided"))
+    return MissionNews(
+        f.count("reported"),
+        f.count("merged"),
+        f.count("decided"),
+        f.optional("threads") { _, _ -> f.threadMentions() }.orEmpty(),
+    )
 }
+
+internal fun Fields.threadMentions() =
+    list("threads", min = 1, max = MissionLimits.THREAD_MENTIONS) {
+        ThreadMention(
+            it.id(),
+            it.nullable("session", ::entity),
+            it.text("title", MissionLimits.PART_TITLE),
+        )
+    }
 
 internal fun readMissionData(f: Fields) =
     EntityData.Mission(
@@ -239,6 +289,7 @@ internal fun readMissionData(f: Fields) =
         f.count("createdAt"),
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
+        f.notices(),
     )
 
 internal fun readMissionThread(f: Fields): EntityData.MissionThread {
@@ -293,6 +344,7 @@ private fun readMission(f: Fields) =
         f.count("createdAt"),
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
+        f.notices(),
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -397,6 +449,7 @@ object Missions {
             )
         }
     private val using = SessionMethod("missions.usage", ::readUsage)
+    private val changingThread = SessionMethod("missions.changeThread") { Unit }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
     private val answering = SessionMethod("missions.answer") { Unit }
     private val keeping = SessionMethod("missions.keepDecision") { Unit }
@@ -418,6 +471,7 @@ object Missions {
             getting,
             listing,
             using,
+            changingThread,
             archiving,
             answering,
             keeping,
@@ -443,6 +497,10 @@ object Missions {
                 plan.mode?.let { put("mode", it.wire) }
             },
         )
+
+    /** Only for a server with [MISSION_NOTICES]. */
+    fun notify(id: String, notices: MissionNotices) =
+        SessionCall(updating, call(id) { put("notify", notices.wire) })
 
     /** Sends what differs from [before], but not the coordinator, or null without a difference. */
     fun change(
@@ -500,6 +558,29 @@ object Missions {
                 since?.let { put("since", it) }
                 until?.let { put("until", it) }
                 thread?.let { put("thread", it.also { require(isMissionId(it)) }) }
+            },
+        )
+
+    /**
+     * Resolves a thread, or opens it again. Its session goes on to exist as it is. Only for a
+     * server with [MISSION_THREAD_EDITS].
+     */
+    fun resolveThread(id: String, thread: String, resolved: Boolean) =
+        changeThread(id, thread, "resolved", resolved)
+
+    /**
+     * Turns down a thread that has not started, or brings it back. Only for a server with
+     * [MISSION_THREAD_EDITS].
+     */
+    fun dismissThread(id: String, thread: String, dismissed: Boolean) =
+        changeThread(id, thread, "dismissed", dismissed)
+
+    private fun changeThread(id: String, thread: String, key: String, value: Boolean) =
+        SessionCall(
+            changingThread,
+            call(id) {
+                put("thread", thread)
+                put(key, value)
             },
         )
 

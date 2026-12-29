@@ -170,6 +170,8 @@ field takes a folder or a repository, and a new session in it opens when it is a
   elsewhere** and go there.
 - Type `owner/name`, or paste an address, for any repository on GitHub. You see what it is, and
   whether it is private or public. Press it to clone it.
+  A whole `git clone` or `gh repo clone` command can be pasted too. Only the repository is taken from
+  it: options such as a branch, and the name of a folder, are left out.
 - If the computer is not signed in to GitHub, press **Sign in** there. A public repository needs no
   sign-in.
 

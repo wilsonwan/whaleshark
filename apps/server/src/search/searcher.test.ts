@@ -223,6 +223,8 @@ test("reads what people and agents wrote, and nothing else", () => {
   });
   for (const line of sessionMoveItems)
     write("a", { ...sessionMoveItemSchema.parse(line), name: "hidden" });
+  const thread = { id: "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K", session: null, title: "hidden" };
+  write("a", { kind: "threads", act: "started", threads: [thread] });
   expect(places("hidden")).toEqual([]);
   expect(places("colour")).toEqual(["a:5"]);
   expect(places("turquoise")).toEqual(["a:5"]);

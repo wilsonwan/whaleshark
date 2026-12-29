@@ -418,6 +418,13 @@ class ConversationRulesTest {
     private fun line(vararg parts: ItemContent) = stepsLine(rowsOf(*parts).single().steps).name
 
     @Test
+    fun aLineAboutAThreadStandsBetweenTheStepsAroundIt() {
+        val line = ItemContent.Threads("sent", listOf(ThreadMention("a", null, "Basket")))
+        val parts = rowsOf(command, thought, line, command, thought).map { it.part }
+        assertEquals(listOf(RowPart.STEPS, RowPart.ITEM, RowPart.STEPS), parts)
+    }
+
+    @Test
     fun appStepsStandAloneOnlyAfterTheyFinish() {
         val tool = Tool.Other("places", null, null, none, "app")
         assertEquals(listOf(1, 1, 1), rowsOf(command, run(tool), thought).map { it.steps.size })

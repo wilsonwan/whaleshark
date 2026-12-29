@@ -82,7 +82,10 @@ import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_ITEMS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
@@ -224,6 +227,9 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_EDITS,
         MISSION_THREADS,
         MISSION_USAGE,
+        MISSION_THREAD_EDITS,
+        MISSION_THREAD_ITEMS,
+        MISSION_NOTICES,
         MCP_EDITS,
         START_ANEW,
         COMPUTER_USE,
