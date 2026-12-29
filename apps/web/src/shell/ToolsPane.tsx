@@ -439,7 +439,9 @@ export function ToolsPane({
     }
     reopenToolTab(key, last.tab);
     openTab(last.tab);
-    return last.tab === "side-chat" ? sideChatField : chosenTab;
+    const target = last.tab === "side-chat" ? sideChatField : chosenTab;
+    settleFocus({ focusAfter: target });
+    return target;
   });
   const items: TabItem<ToolsTab>[] = openTabs.map((value) => {
     const entry = toolsTabs.find((candidate) => candidate.value === value)!;

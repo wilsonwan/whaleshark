@@ -10,6 +10,7 @@ import { goBack } from "../history/history";
 import { getLayout, setToolsWidth } from "../layout/layout";
 import { createMockSource } from "../sessions/mock";
 import type { Session } from "../sessions";
+import { sideChatField } from "../side-chat";
 import { fakeDesktopWindow, renderApp, setWindowSize, showView } from "../test/app";
 import { openSession, showGitTab, startGit } from "../test/git";
 import { flush, liveSource, result, sessionEntity, type FakeServer } from "../test/server";
@@ -1091,6 +1092,42 @@ describe("tool tabs", () => {
     await openSession("s2");
     expect(nothingLeft()).toBeNull();
   });
+
+  /** As in a browser, where nothing in the pane can have the focus while the pane moves in. */
+  function movePaneIn() {
+    const { value: focus } = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "focus") as {
+      value: HTMLElement["focus"];
+    };
+    const movedIn = Date.now() + 100;
+    const spy = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      options,
+    ) {
+      if (Date.now() >= movedIn || !this.closest('[data-region="tools"]'))
+        focus.call(this, options);
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+
+  test.each([
+    ["the tab", "Files", () => screen.queryByRole("tab", { name: "Files" })],
+    ["the message box of the side chat", "Side chat", sideChatField],
+  ])(
+    "with the pane hidden, the key puts the focus into %s once the pane has moved in",
+    async (_, name, target) => {
+      const { user, bringBack } = await startWith("git", "files", "side-chat");
+      await user.click(screen.getByRole("button", { name: "Close " + name }));
+      await act(async () => hideToolsPane());
+      const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+      await user.click(box);
+      movePaneIn();
+      await bringBack();
+      expect(document.activeElement).toBe(box);
+      await waitFor(() => expect(document.activeElement).toBe(target()));
+      await user.keyboard("hello");
+      expect(box.value).toBe("");
+    },
+  );
 
   test("each session has its own closed tabs, and one that was opened again from + does not come back twice", async () => {
     const { user, bringBack } = await startWith("git", "files");
