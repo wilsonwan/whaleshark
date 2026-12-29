@@ -8,7 +8,7 @@ import { Checkbox } from "./Checkbox";
 import { Dialog, DialogClose } from "./Dialog";
 import { IconButton } from "./IconButton";
 import { Input } from "./Input";
-import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from "./Menu";
+import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator, MenuSubmenu } from "./Menu";
 import { NeedsYouCard } from "./NeedsYouCard";
 import { RadioGroup } from "./RadioGroup";
 import { Row } from "./Row";
@@ -64,6 +64,71 @@ describe("Menu", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe("Letters of a menu", () => {
+  function letters() {
+    const run = vi.fn<(name: string) => void>();
+    const item = (name: string, props: object = {}) => (
+      <MenuItem {...props} onClick={() => run(name)}>
+        {name}
+      </MenuItem>
+    );
+    const user = setup(
+      <Menu trigger={<Button>Garden</Button>}>
+        {item("Water", { letter: "W" })}
+        {item("Plant", { letter: "P", disabled: true })}
+        {item("Paint the fence")}
+        <MenuSubmenu label="More">
+          {item("Weed")}
+          {item("Rake")}
+        </MenuSubmenu>
+      </Menu>,
+    );
+    const open = async () => {
+      await user.click(screen.getByRole("button", { name: "Garden" }));
+      const menu = await screen.findByRole("menu");
+      await waitFor(() => expect(document.activeElement).toBe(menu));
+    };
+    return { user, run, open };
+  }
+
+  test("a letter presses its item and closes the menu", async () => {
+    const { user, run, open } = letters();
+    await open();
+    const water = screen.getByRole("menuitem", { name: "Water" });
+    expect(water.getAttribute("aria-keyshortcuts")).toBe("W");
+    await user.keyboard("w");
+    expect(run).toHaveBeenCalledExactlyOnceWith("Water");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+
+  test("a letter of an item that is off, or of none, does nothing, and neither does one with Ctrl", async () => {
+    const { user, run, open } = letters();
+    await open();
+    await user.keyboard("{ArrowDown}");
+    const water = screen.getByRole("menuitem", { name: "Water" });
+    await waitFor(() => expect(document.activeElement).toBe(water));
+    await user.keyboard("p");
+    await user.keyboard("x");
+    await user.keyboard("{Control>}w{/Control}{Alt>}w{/Alt}");
+    expect(run).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(water);
+  });
+
+  test("in an open submenu a letter moves to a label, as in every other menu", async () => {
+    const { user, run, open } = letters();
+    await open();
+    await user.keyboard("{End}{ArrowRight}");
+    const weed = await screen.findByRole("menuitem", { name: "Weed" });
+    await waitFor(() => expect(document.activeElement).toBe(weed));
+    await user.keyboard("r");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Rake" })),
+    );
+    await user.keyboard("w");
+    expect(run).not.toHaveBeenCalled();
   });
 });
 

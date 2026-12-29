@@ -386,3 +386,59 @@ export function friendsSource(options: MockOptions = {}, now?: number) {
   const { sample, mission } = friends(now);
   return createMockSource(sample, { missions: [mission], ...options });
 }
+
+interface ProjectDraft extends Partial<
+  Pick<MockMission["mission"], "title" | "icon" | "color" | "createdAt" | "updatedAt">
+> {
+  /** Its id begins with it, and it names the session of its coordinator. */
+  name: string;
+  archived?: number;
+  needsYou?: number;
+  /** Fields of the coordinator's session. */
+  chat?: Partial<Session>;
+  /** How many threads work. */
+  working?: number;
+}
+
+/** Many projects with little in them, for the lists. Their ids are padded names. */
+export function projectsSource(drafts: readonly ProjectDraft[], options: MockOptions = {}) {
+  const { mission } = friends();
+  const sessions: Session[] = [];
+  const missions = drafts.map(
+    ({ name, archived, needsYou = 0, chat, working = 0, ...fields }): MockMission => {
+      const id = idOf(name);
+      const updatedAt = fields.updatedAt ?? Date.now() - day;
+      const own = { archivedAt: archived ?? null, lastActivity: updatedAt };
+      sessions.push(
+        { ...session(name, { ...own, mission: { id }, state: "done" }), ...chat } as Session,
+        ...Array.from({ length: working }, (_, index) =>
+          session(`${name}-${index}`, {
+            ...own,
+            state: "working",
+            workingSince: updatedAt,
+            startedBy: name,
+            mission: { id, part: idOf(`part${index}`) },
+          }),
+        ),
+      );
+      return {
+        mission: {
+          ...mission.mission,
+          id,
+          title: name,
+          icon: "",
+          createdAt: updatedAt - day,
+          session: name,
+          ...fields,
+          updatedAt,
+          archivedAt: archived ?? null,
+        },
+        needsYou,
+      };
+    },
+  );
+  return createMockSource(
+    { projects: [project("p1", "whale")], sessions },
+    { missions, ...options },
+  );
+}

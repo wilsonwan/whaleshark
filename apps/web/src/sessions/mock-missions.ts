@@ -105,6 +105,15 @@ export function mockMissions(given: readonly MockMission[] = []) {
         if (ifUpdatedAt !== undefined && current !== ifUpdatedAt)
           return { outcome: "error", code: "conflict", message: "The file changed elsewhere." };
       }
+      if (method === "missions.update") {
+        const { id, ifUnchanged = {} } = params as Params<"missions.update">;
+        const current: Record<string, unknown> = { color: "", ...held.get(id)?.mission };
+        const isStale = Object.entries(ifUnchanged).some(
+          ([key, value]) => JSON.stringify(current[key]) !== JSON.stringify(value),
+        );
+        if (isStale)
+          return { outcome: "error", code: "conflict", message: "The project changed elsewhere." };
+      }
       const value = answer(method, params);
       return value
         ? { outcome: "result", connection: 0, result: value as Result<M> }
@@ -116,7 +125,8 @@ export function mockMissions(given: readonly MockMission[] = []) {
 
   function publish(one: MockMission) {
     held.set(one.mission.id, one);
-    const { id, title, icon, state, session, createdAt, updatedAt, archivedAt } = one.mission;
+    const { id, title, icon, color, state, session, createdAt, updatedAt, archivedAt } =
+      one.mission;
     const parts = one.parts ?? [];
     store.apply([
       {
@@ -126,6 +136,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
         data: {
           title,
           icon,
+          ...(color && { color }),
           state,
           session,
           done: parts.filter((part) => part.state === "done").length,
@@ -185,7 +196,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
       case "missions.usage":
         return usedBy(one, params as Params<"missions.usage">);
       case "missions.update": {
-        const { id: _, ifUnchanged: _before, ...fields } = params as Params<"missions.update">;
+        const { id: _, ifUnchanged: __, ...fields } = params as Params<"missions.update">;
         return change(one, fields);
       }
       case "missions.archive": {

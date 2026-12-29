@@ -14,10 +14,12 @@ import { WorkFields, type Work } from "./WorkFields";
 export function EditMission({
   store,
   mission,
+  finalFocus,
   onClose,
 }: {
   store: Missions;
   mission: Mission;
+  finalFocus?: () => HTMLElement | true;
   onClose: () => void;
 }) {
   const source = useSource();
@@ -78,6 +80,7 @@ export function EditMission({
       open
       size="large"
       title="Change the project"
+      finalFocus={finalFocus}
       onOpenChange={(next) => !next && onClose()}
       footer={
         <>

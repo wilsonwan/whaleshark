@@ -1464,7 +1464,7 @@ describe("row actions", () => {
 
     test("the rows are one tab stop, entered at the first row or the open session's row, and Up, Down, Home and End move across the lists and the open drawer, with no wrap", async () => {
       const { user } = start(sessions());
-      screen.getByRole("button", { name: "Projects" }).focus();
+      screen.getByRole("button", { name: "New project…" }).focus();
       await user.tab();
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Next request" }));
       await user.tab();
@@ -1472,7 +1472,7 @@ describe("row actions", () => {
       await user.tab();
       expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Snoozed/ }));
       await user.click(row("Second"));
-      screen.getByRole("button", { name: "Projects" }).focus();
+      screen.getByRole("button", { name: "New project…" }).focus();
       await user.tab();
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Next request" }));
       await user.tab();

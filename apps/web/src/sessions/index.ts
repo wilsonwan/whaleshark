@@ -64,9 +64,11 @@ export {
 } from "./data";
 export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
 export { mockNetwork } from "./mock-network";
-export { moved, putBack, type Removed, removedFrom } from "./queue-order";
+export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
+export { TitleField } from "./TitleField";
+export { forwarding } from "./forwarding";
 export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
 export { linkIssue, rememberIssue, useIssueLink } from "./issue-link";
@@ -94,6 +96,7 @@ export { useMinuteClock } from "./minute-clock";
 export {
   watchVisible,
   openSession,
+  readMark,
   placeOf as placeOfSession,
   showSession,
   openSessionPage,

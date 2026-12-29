@@ -20,6 +20,7 @@ import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "
 import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
+  missionLooksFeature,
   missionsFeature,
   missionThreadItemsFeature,
   missionThreadsFeature,
@@ -445,6 +446,7 @@ export const androidAppName = "whaleshark-android";
  * directory entity `mission`. A client that announces it shows their sessions inside them.
  * `mcp-edits`: `mcp.update` checks the original fields in `ifUnchanged` before saving.
  * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
+ * `mission-looks`: a mission keeps a `color`.
  * `mission-threads`: it says where each thread of a mission stands, with the directory entity
  * `mission-thread` and the method `missions.threads`.
  * `mission-usage`: it says what each thread of a mission used, with the method `missions.usage`.
@@ -604,6 +606,7 @@ export const serverFeatures: readonly string[] = [
   privateFilesFeature,
   missionsFeature,
   missionEditsFeature,
+  missionLooksFeature,
   missionThreadsFeature,
   missionUsageFeature,
   missionThreadItemsFeature,

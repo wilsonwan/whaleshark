@@ -1,3 +1,5 @@
+import { missionColors } from "@whaleshark/protocol";
+
 export const colourTokenGroups: ReadonlyArray<{
   group: string;
   tokens: ReadonlyArray<readonly [name: string, usage: string]>;
@@ -83,6 +85,13 @@ export const colourTokenGroups: ReadonlyArray<{
       ["--chart-5", "Fifth series"],
       ["--chart-6", "Sixth series"],
     ],
+  },
+  {
+    group: "Looks of projects",
+    tokens: missionColors.flatMap((colour) => [
+      [`--look-${colour}`, `Icon of a ${colour} project`] as const,
+      [`--look-${colour}-soft`, `Fill of a ${colour} project`] as const,
+    ]),
   },
   {
     group: "Layers",

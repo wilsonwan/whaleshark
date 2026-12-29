@@ -88,7 +88,7 @@ test("unfinished rules survive a visit to Settings", async () => {
 test("the sessions of a project are only inside it, and it says when it needs the person", async () => {
   const { user } = renderApp({ source: friendsSource() });
   const entry = sidebar().getByRole("button", { name: title });
-  expect(entry.getAttribute("aria-description")).toBe("Needs you");
+  expect(entry.getAttribute("aria-description")).toBe("2 for you");
   expect(screen.getByText("Tidy the settings page")).toBeTruthy();
   for (const hidden of ["Pairing a phone", "Windows installer", "Laptop between two networks"])
     expect(screen.queryByText(hidden)).toBeNull();
@@ -387,8 +387,7 @@ test("an archived project opens with read-only rules and memory", async () => {
   await source.missions!.call("missions.archive", { id: missionId, archived: true });
   const { user } = renderApp({ source });
   await user.click(sidebar().getByRole("button", { name: "Projects" }));
-  await user.click(button("1 archived project"));
-  await user.click(button(/First release for friends/));
+  await user.click(button(title));
   await user.click(await screen.findByRole("tab", { name: "Rules" }));
   expect(await screen.findByText("The hub is the first thing to finish.")).toBeTruthy();
   expect(button("Change Rules").hasAttribute("disabled")).toBe(true);
@@ -398,10 +397,11 @@ test("an archived project opens with read-only rules and memory", async () => {
   expect(button("Change signing").hasAttribute("disabled")).toBe(true);
 });
 
-test("a project is archived without a question, and comes back", async () => {
+test("a project is archived after a question, stays open and comes back without one", async () => {
   const { user } = await open();
   await user.click(await screen.findByRole("button", { name: "Project menu" }));
   await user.click(await screen.findByRole("menuitem", { name: "Archive the project" }));
+  await user.click(await screen.findByRole("button", { name: "Archive" }));
   await waitFor(() => expect(sidebar().queryByRole("button", { name: title })).toBeNull());
   expect(await screen.findByText("This project is archived.")).toBeTruthy();
   await user.click(button("Bring back"));

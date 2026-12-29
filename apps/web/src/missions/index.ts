@@ -4,6 +4,7 @@ export { MissionOf } from "./MissionOf";
 export { MissionTitle } from "./MissionTitle";
 export { SidebarMissions, useMissionsNeedPerson } from "./SidebarMissions";
 export { MissionsPage } from "./MissionsPage";
+export { NewProject } from "./NewProject";
 export { MissionView } from "./MissionView";
 export { ProjectPane } from "./ProjectPane";
 export type { DrawThread } from "./ThreadPane";

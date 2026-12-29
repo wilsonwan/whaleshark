@@ -1,6 +1,7 @@
 import { Popover as BasePopover } from "@base-ui/react/popover";
 import { cx } from "./classes";
 import type { ReactElement, ReactNode } from "react";
+import { noted } from "./returned-focus";
 
 export interface PopoverProps {
   /** The control that opens the popover. It must spread the props it receives onto its element. */
@@ -14,6 +15,9 @@ export interface PopoverProps {
   size?: "small" | "large";
   children: ReactNode;
 }
+
+const popup = "floating-layer flex flex-col gap-2 rounded-card p-3.5 outline-none";
+const small = "max-w-72 min-w-56";
 
 export function Popover({
   trigger,
@@ -40,11 +44,49 @@ export function Popover({
           <BasePopover.Popup
             aria-label={label}
             className={cx(
-              "floating-layer flex flex-col gap-2 rounded-card p-3.5 outline-none",
+              popup,
               size === "small"
-                ? "max-w-72 min-w-56"
+                ? small
                 : "max-h-(--available-height) w-88 max-w-(--available-width) overflow-y-auto overscroll-contain",
             )}
+          >
+            {children}
+          </BasePopover.Popup>
+        </BasePopover.Positioner>
+      </BasePopover.Portal>
+    </BasePopover.Root>
+  );
+}
+
+/** An open popover without a control of its own, such as one that a menu opened. */
+export function AnchoredPopover({
+  label,
+  anchor,
+  finalFocus,
+  onClose,
+  children,
+}: {
+  label: string;
+  anchor: () => Element | null;
+  /** Where the focus goes when it closes. True for where it was. */
+  finalFocus: () => HTMLElement | true;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <BasePopover.Root open onOpenChange={(next) => !next && onClose()}>
+      <BasePopover.Portal>
+        <BasePopover.Positioner
+          anchor={anchor}
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          className="z-50"
+        >
+          <BasePopover.Popup
+            aria-label={label}
+            finalFocus={noted(finalFocus)}
+            className={cx(popup, small)}
           >
             {children}
           </BasePopover.Popup>
