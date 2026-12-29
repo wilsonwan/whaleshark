@@ -566,9 +566,12 @@ export class OpenCodeScripts {
         );
         break;
       case "ask":
+      case "ask-shell":
       case "mode":
       case "ask-edit": {
         if (script === "ask-edit") await this.#ask("per_test", arg ?? "notes.txt", "edit");
+        else if (script === "ask-shell")
+          await this.#ask("per_test", item.payload.text.slice("ask-shell ".length));
         else await this.#ask("per_test", command.command);
         if (this.#permissions.size) return;
         break;

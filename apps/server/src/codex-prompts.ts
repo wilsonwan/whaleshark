@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   maxQuestions,
   maxOptions,
@@ -9,6 +10,7 @@ import {
 import type { TextCleaner } from "./clean-text.ts";
 import { fitsContent } from "./item-size.ts";
 import type { RequestContext } from "./request-words.ts";
+import { sessionChoice, unchanged } from "./session-approval.ts";
 import {
   commandApproval,
   editApproval,
@@ -22,7 +24,7 @@ import {
 export type Edit = Extract<ApprovalSubject, { kind: "edit" }>;
 type Reply =
   | { questions: { id: string; labels: [string, string][] }[] }
-  | { choices: string[]; deny?: "cancel"; grant?: Fields; elicited?: true };
+  | { choices: string[]; deny?: "cancel"; grant?: Fields; elicited?: true; sessionKey?: string };
 
 export const elicitationAccepted = { action: "accept", content: null, _meta: null };
 export const elicitationCancelled = { action: "cancel", content: null, _meta: null };
@@ -46,6 +48,36 @@ function asksForNothingElse({ mode, requestedSchema }: Fields) {
     isFields(requestedSchema.properties) &&
     Object.keys(requestedSchema.properties).length === 0
   );
+}
+
+function toolRule(
+  { server, tool, input }: NonNullable<ReturnType<typeof mcpToolCall>>,
+  { _meta, cwd, environmentId }: Fields,
+  clean: TextCleaner,
+) {
+  if (server === "whaleshark" || !isFields(_meta)) return;
+  const { persist } = _meta;
+  if (persist !== undefined && (!Array.isArray(persist) || !persist.includes("session"))) return;
+  if (![server, tool].every((name) => /^[\p{L}\p{N}_.:/+-]+$/u.test(name))) return;
+  const words = `${tool} from ${server} with these exact inputs`;
+  const choice = sessionChoice(`Allow ${words} for this session`, words, clean);
+  if (!choice || !unchanged(JSON.stringify(input), clean)) return;
+  let visible = true;
+  const identity = JSON.stringify(
+    [server, tool, input, cwd, environmentId],
+    (key, value: unknown) => {
+      if (!unchanged(key, clean) || (typeof value === "string" && !unchanged(value, clean)))
+        visible = false;
+      return isFields(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((name) => [name, value[name]]),
+          )
+        : value;
+    },
+  );
+  if (visible) return { key: createHash("sha256").update(identity).digest("hex"), choice };
 }
 
 export function validId(id: unknown): id is string {
@@ -229,6 +261,7 @@ export function codexPrompt(
   child: boolean,
   clean: TextCleaner,
   edit?: Edit | null,
+  mayRemember = true,
 ) {
   try {
     const prefix = child ? "From a subagent. " : "";
@@ -247,6 +280,7 @@ export function codexPrompt(
     let deny: "cancel" | undefined;
     let grant: Fields | undefined;
     let elicited: true | undefined;
+    let rule: ReturnType<typeof toolRule>;
     const more: string[] = [];
     if (params.environmentId != null) more.push("runs in another environment");
     if (method === commandApproval) {
@@ -318,13 +352,14 @@ export function codexPrompt(
       const call = mcpToolCall(params);
       if (!call?.server.trim() || !call.tool.trim()) return;
       if (!isFields(call.input) || !asksForNothingElse(params)) return;
+      if (mayRemember && !child) rule = toolRule(call, params, clean);
       const server = scopeText(call.server, clean);
       const tool = scopeText(call.tool, clean);
       title = `Use ${tool} from ${server}?`;
       subject = { kind: "tool", name: `${server}.${tool}`, input: visibleJson(call.input, clean) };
       elicited = true;
     } else return;
-    const offered = choices
+    const offered: Extract<RequestDetails, { kind: "approval" }>["choices"] = choices
       .filter((c) => decisions.includes(c.id === "deny" && deny ? deny : c.decision))
       .map(({ id, label, allows, reach }) => {
         const turn = grant !== undefined && id === "allow-once";
@@ -333,8 +368,10 @@ export function codexPrompt(
           label: turn ? "Allow for this turn" : id === "deny" && deny ? denyAndStop : label,
           allows,
           ...(reach && { reach: turn ? ("turn" as const) : reach }),
+          ...(grant && reach === "session" && { words: "Only the permissions shown" }),
         };
       });
+    if (rule) offered.splice(1, 0, rule.choice);
     const prompt = checked(
       {
         kind: "approval",
@@ -348,6 +385,7 @@ export function codexPrompt(
         ...(deny && { deny }),
         ...(grant && { grant }),
         ...(elicited && { elicited }),
+        ...(rule && { sessionKey: rule.key }),
       },
     );
     if (!prompt) return;

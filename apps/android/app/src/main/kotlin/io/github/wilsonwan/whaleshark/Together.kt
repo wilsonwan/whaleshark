@@ -36,8 +36,14 @@ internal data class SharedReach(val reach: Reach, val choices: List<String>)
 internal fun sharedReaches(all: List<RequestDetails.Approval>): List<SharedReach> {
     val offered = all.map { it.choices.reaches().orEmpty() }
     return offered.firstOrNull().orEmpty().mapNotNull { reach ->
-        val choices = offered.map { reaches ->
-            reaches.find { it.words == reach.words }?.choice?.id
+        val choices = offered.mapIndexed { index, reaches ->
+            reaches.find {
+                it.words == reach.words && it.how == reach.how &&
+                    (reach.how != ChoiceReach.SESSION ||
+                        (it.choice.words == reach.choice.words &&
+                            it.choice.label == reach.choice.label &&
+                            all[index].reason == all.first().reason))
+            }?.choice?.id
         }
         if (null in choices) null else SharedReach(reach, choices.filterNotNull())
     }
@@ -144,10 +150,12 @@ internal fun List<ItemContent.Request>.endedTogether(): String {
         return "The requests about $doing ${words(files(null))} ended without an answer"
     val allowed = files(true)
     val denied = files(false)
+    val duration =
+        if (all { it.choice?.allows != true || it.allowedForSession() }) " for this session" else ""
     val end = mapNotNull { it.instead }.lastOrNull()?.let { ": “${it.oneLine()}”" }.orEmpty()
     return when {
         allowed == 0 -> "You denied $doing ${words(denied)}$end"
-        denied == 0 -> "You allowed $doing ${words(allowed)}$end"
-        else -> "You allowed $doing ${words(allowed)} and denied $denied$end"
+        denied == 0 -> "You allowed $doing ${words(allowed)}$duration$end"
+        else -> "You allowed $doing ${words(allowed)}$duration and denied $denied$end"
     }
 }

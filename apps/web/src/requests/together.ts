@@ -26,9 +26,21 @@ export interface SharedScope extends Omit<Scope, "choice"> {
 export function sharedScopes(approvals: readonly ApprovalDetails[]): readonly SharedScope[] {
   const [first = [], ...rest] = approvals.map(({ choices }) => scopesOf(choices) ?? []);
   return first.flatMap(({ choice, words, button }) => {
-    const others = rest.map((scopes) => scopes.find((scope) => scope.words === words)?.choice.id);
+    const reach = reachOf(choice);
+    const others = rest.map(
+      (scopes, index) =>
+        scopes.find((scope) => {
+          if (scope.words !== words || reachOf(scope.choice) !== reach) return false;
+          if (reach !== "session") return true;
+          return (
+            scope.choice.words === choice.words &&
+            scope.choice.label === choice.label &&
+            approvals[index + 1]!.reason === approvals[0]!.reason
+          );
+        })?.choice.id,
+    );
     return others.every((id) => id !== undefined)
-      ? [{ words, button, choices: [choice.id, ...others], lasts: reachOf(choice) !== "once" }]
+      ? [{ words, button, choices: [choice.id, ...others], lasts: reach !== "once" }]
       : [];
   });
 }
@@ -128,6 +140,14 @@ export function closedTogether<T extends PlacedRequest>(
 export const allowedOf = (item: PlacedRequest): boolean | null =>
   "choice" in item ? item.choice.allows : null;
 
+export function allowedForSession(record: RequestRecord) {
+  if (!("choice" in record) || !record.choice.allows) return false;
+  const selected = record.details.choices.filter(
+    (c) => c.allows && c.label === record.choice.label,
+  );
+  return selected.length === 1 && selected[0]!.reach === "session";
+}
+
 /** How requests that were asked as one ended, as one sentence. */
 export function endedTogetherWords(group: readonly PlacedApproval[]): string {
   const doing = filesKind(group[0]!.details) === "reads" ? "reading" : "editing";
@@ -140,6 +160,9 @@ export function endedTogetherWords(group: readonly PlacedApproval[]): string {
   const instead = group.flatMap((item) => ("instead" in item && item.instead) || []).at(-1);
   const end = instead ? `: “${instead}”` : "";
   if (!allowed) return `You denied ${doing} ${files(denied)}${end}`;
+  const duration = group.every((item) => !allowedOf(item) || allowedForSession(item))
+    ? " for this session"
+    : "";
   const rest = denied ? ` and denied ${count(denied)}` : "";
-  return `You allowed ${doing} ${files(allowed)}${rest}${end}`;
+  return `You allowed ${doing} ${files(allowed)}${duration}${rest}${end}`;
 }

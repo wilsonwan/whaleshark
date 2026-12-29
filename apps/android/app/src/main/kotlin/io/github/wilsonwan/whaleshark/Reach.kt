@@ -2,6 +2,8 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.ApprovalChoice
 import io.github.wilsonwan.whaleshark.protocol.ChoiceReach
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 
 /** A choice that allows, as how far the yes reaches and what its button says. */
 internal data class Reach(
@@ -20,6 +22,13 @@ private val olderLabels =
 
 private fun ApprovalChoice.how() =
     reach ?: olderLabels.find { (label, _) -> label.matches(this.label) }?.second
+
+private val durationOnly =
+    Regex(
+        "(?:(?:always )?(?:allow|approve) )?(?:(?:for|in|during) )?" +
+            "(?:this |the current |the rest of (?:this|the) )?session[.!]?",
+        RegexOption.IGNORE_CASE,
+    )
 
 private val ChoiceReach.words
     get() =
@@ -49,14 +58,29 @@ internal fun List<ApprovalChoice>.reaches(): List<Reach>? {
     }
         .map { choice ->
             val how = choice.how() ?: return null
-            val own = choice.words.takeIf { how != ChoiceReach.SESSION }
+            val own = choice.words?.takeUnless {
+                it.isEmpty() || (how == ChoiceReach.SESSION && durationOnly.matches(it.trim()))
+            }
             Reach(choice, how, how.words + own?.let { ": $it" }.orEmpty(), how.button)
         }
+        .sortedBy { it.how }
     return reaches.map { reach ->
         val same = reaches.any { it !== reach && it.words == reach.words }
-        if (same) reach.copy(words = reach.choice.label) else reach
+        when {
+            !same -> reach
+            reach.how == ChoiceReach.SESSION ->
+                reach.copy(words = "${reach.words} — ${reach.choice.label}")
+            else -> reach.copy(words = reach.choice.label)
+        }
     }
 }
 
 /** Whether the reach has to be shown: there is one to pick, or the only one lasts. */
 internal fun List<Reach>.show() = size > 1 || single().how != ChoiceReach.ONCE
+
+internal fun ItemContent.Request.allowedForSession(): Boolean {
+    val selected = choice?.takeIf { it.allows } ?: return false
+    val offered = (details as? RequestDetails.Approval)?.choices ?: return false
+    return offered.singleOrNull { it.allows && it.label == selected.label }?.reach ==
+        ChoiceReach.SESSION
+}

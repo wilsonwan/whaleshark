@@ -127,6 +127,10 @@ test("edits show every change, and the reach goes to each", async () => {
     { kind: "approval", choice: "session" },
     { kind: "approval", choice: "session" },
   ]);
+  await user.click(
+    await screen.findByRole("button", { name: "You allowed editing 2 files for this session" }),
+  );
+  expect(screen.getAllByText("Allowed for this session")).toHaveLength(2);
 });
 
 test("commands keep a card each", async () => {

@@ -12,6 +12,7 @@ import {
 } from "@whaleshark/protocol";
 import type { AdapterOpenOptions } from "./adapter.ts";
 import { fitsText, maxCleanedLength, type TextCleaner } from "./clean-text.ts";
+import { wordsOf } from "./command-words.ts";
 import { jsonBytes } from "./item-size.ts";
 import { fields, OpenCodeError, type OpenCodeHttp } from "./opencode-http.ts";
 import type { OpenCodeTurn } from "./opencode-mapping.ts";
@@ -22,6 +23,7 @@ import {
   selectionLimits,
   selectionPrompt,
 } from "./requests.ts";
+import { sessionChoice, unchanged, type SessionApprovals } from "./session-approval.ts";
 
 export const maxTurnRequests = 1000;
 
@@ -31,7 +33,7 @@ type Field = AnswerLimits & {
   options: { label: string; value: string }[];
 };
 type Pending = { key: string; path: string } & (
-  | { kind: "permission"; source?: Fields }
+  | { kind: "permission"; source?: Fields; remember?: () => void }
   | { kind: "form"; fields: Field[] }
 );
 
@@ -143,7 +145,36 @@ export function formAnswer(mapping: Field[], answers: QuestionAnswer[]) {
   return Object.fromEntries(pairs);
 }
 
+function shellRule(data: Fields, command: string, clean: TextCleaner) {
+  const action = data.action ?? data.tool;
+  if ((action !== "shell" && action !== "bash") || !unchanged(command, clean)) return;
+  const { metadata } = data;
+  if (
+    metadata != null &&
+    (!fields(metadata) ||
+      (metadata.command !== undefined && metadata.command !== command) ||
+      Object.keys(metadata).some((key) => key !== "command" && key !== "description"))
+  )
+    return;
+  const name = wordsOf(command)?.[0];
+  if (!name || name.quoted || !/^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/u.test(name.text)) return;
+  const list = name.text === "ls";
+  const choice = list
+    ? sessionChoice("Allow ls * for this session", "ls *", clean)
+    : sessionChoice(`Allow exactly ${command} for this session`, `Exactly ${command}`, clean);
+  if (choice) return { key: list ? "ls *" : command, choice };
+}
+
 export function approval(data: Fields, clean: TextCleaner, log: (line: string) => void) {
+  return permission(data, clean, log, true)?.details;
+}
+
+function permission(
+  data: Fields,
+  clean: TextCleaner,
+  log: (line: string) => void,
+  mayRemember: boolean,
+) {
   const action = display(data.action, clean) || display(data.tool, clean) || "Run a tool";
   const { resources, metadata } = data;
   if (
@@ -170,14 +201,24 @@ export function approval(data: Fields, clean: TextCleaner, log: (line: string) =
     if (!exact(input)) return;
     subject = { kind: "tool", name: action, input };
   }
+  const rule =
+    mayRemember && subject.kind === "command" && resources.length === 1
+      ? shellRule(data, subject.command, clean)
+      : undefined;
+  const message = display(data.message, clean);
+  const reason =
+    rule?.key === "ls *"
+      ? ["ls * covers ls with any ordinary arguments.", message].filter(Boolean).join("\n")
+      : message;
   const details = fit(
     {
       kind: "approval",
       title: action,
-      reason: display(data.message, clean) || null,
+      reason: reason || null,
       subject,
       choices: [
         { id: "once", label: "Allow once", allows: true, reach: "once" },
+        ...(rule ? [rule.choice] : []),
         { id: "reject", label: "Deny", allows: false },
       ],
     },
@@ -188,29 +229,33 @@ export function approval(data: Fields, clean: TextCleaner, log: (line: string) =
     (details.subject.kind === "edit" && details.subject.changesOmitted)
   )
     return;
-  return details;
+  return { details, rule };
 }
 
 export class OpenCodeRequests {
   #seen = new Set<string>();
   #deliveries = new Set<Promise<void>>();
+  #confirming = new Map<string, () => void>();
   #recovery = 0;
   #open = new Map<string, Pending>();
   #sink: Pick<AdapterOpenOptions, "log" | "report" | "drop" | "clean">;
   #http: OpenCodeHttp;
   #mapping: OpenCodeTurn;
   #failed: (error: unknown) => void;
+  #approvals: () => SessionApprovals | undefined;
 
   constructor(
     sink: AdapterOpenOptions,
     http: OpenCodeHttp,
     mapping: OpenCodeTurn,
     failed: (error: unknown) => void,
+    approvals: () => SessionApprovals | undefined,
   ) {
     this.#sink = sink;
     this.#http = http;
     this.#mapping = mapping;
     this.#failed = failed;
+    this.#approvals = approvals;
   }
 
   async recover(session: string, active: () => boolean) {
@@ -263,6 +308,7 @@ export class OpenCodeRequests {
     }
     const token = kind + "/" + id;
     if (type !== "permission.asked" && type !== "form.created") {
+      if (data.reply !== "once") this.#confirming.delete(token);
       if (!this.#seen.has(token) && this.#seen.size < maxTurnRequests) this.#seen.add(token);
       return this.#withdraw(token, data.reply === "reject");
     }
@@ -285,8 +331,12 @@ export class OpenCodeRequests {
       );
       this.#open.set(token, { kind, key, path, fields: form?.fields ?? [] });
     } else {
+      const approvals = this.#approvals();
+      let rule;
       try {
-        details = approval(data, this.#sink.clean, this.#sink.log);
+        const asked = permission(data, this.#sink.clean, this.#sink.log, !!approvals);
+        details = asked?.details;
+        rule = asked?.rule;
       } catch {
         this.#sink.drop("a malformed OpenCode approval");
       }
@@ -298,7 +348,10 @@ export class OpenCodeRequests {
           (typeof data.source.messageID === "string" && data.source.messageID.length <= 1024))
           ? { id: data.source.id, messageID: data.source.messageID }
           : undefined;
-      this.#open.set(token, { kind, key, path, source });
+      const remember = rule && approvals?.onSuccess(rule.key);
+      this.#open.set(token, { kind, key, path, source, remember });
+      if (!stopping && rule && approvals?.allows(rule.key))
+        return this.#reply(token, { kind: "approval", choice: "once" });
     }
     if (!details || stopping) return this.#reply(token);
     this.#sink.report({ type: "request", key, details, ...(answerLimits && { answerLimits }) });
@@ -329,7 +382,10 @@ export class OpenCodeRequests {
     this.#open.delete(token);
     let body;
     if (pending.kind === "permission") {
-      const decision = answer?.kind === "approval" && answer.choice === "once" ? "once" : "reject";
+      const choice = answer?.kind === "approval" ? answer.choice : undefined;
+      if (choice === "allow-session" && pending.remember)
+        this.#confirming.set(token, pending.remember);
+      const decision = choice === "once" || this.#confirming.has(token) ? "once" : "reject";
       if (decision === "reject") this.#mapping.declined(pending.source);
       body = { decision };
     } else if (answer?.kind === "question" && answer.answers) {
@@ -339,8 +395,12 @@ export class OpenCodeRequests {
     }
     const delivery = this.#http
       .empty(pending.path + (body ? "/reply" : ""), body)
+      .then(() => this.#confirming.get(token)?.())
       .catch(this.#failed)
-      .finally(() => this.#deliveries.delete(delivery));
+      .finally(() => {
+        this.#confirming.delete(token);
+        this.#deliveries.delete(delivery);
+      });
     this.#deliveries.add(delivery);
   }
 }

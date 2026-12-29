@@ -212,8 +212,10 @@ function FileDiff({ change: given, before }: { change: FileChange; before?: Reac
 function ApprovalAsked({
   subject,
   before,
+  exactInput,
 }: {
   subject: ApprovalDetails["subject"];
+  exactInput?: boolean;
   /** Shown before the name of the first file of an edit. */
   before?: ReactNode;
 }) {
@@ -249,7 +251,11 @@ function ApprovalAsked({
             <Revealed text={subject.name} />
           </p>
           <RunsOnHub tool={subject.name} />
-          {subject.input === null ? null : <ToolInput input={subject.input} />}
+          {subject.input === null ? null : exactInput ? (
+            inputSays(subject.input)
+          ) : (
+            <ToolInput input={subject.input} />
+          )}
         </>
       );
   }
@@ -310,7 +316,7 @@ function ReachLine({
 }) {
   if (scopes.length === 1)
     return (
-      <p className="text-muted wrap-anywhere">
+      <p className="text-muted whitespace-pre-wrap wrap-anywhere">
         <Revealed text={words} />
       </p>
     );
@@ -318,6 +324,7 @@ function ReachLine({
     <div className="-ml-3.5 w-fit max-w-full [--control:transparent]">
       <Select
         aria-label="How far this reaches"
+        wrap
         items={scopes.map(({ words }) => ({ value: words, label: words }))}
         value={words}
         onValueChange={onChange}
@@ -379,7 +386,14 @@ function ApprovalAsk({
         </p>
       ) : null}
       {reasonLast ? null : reason}
-      {message ? <MessageAsked details={details} /> : <ApprovalAsked subject={details.subject} />}
+      {message ? (
+        <MessageAsked details={details} />
+      ) : (
+        <ApprovalAsked
+          subject={details.subject}
+          exactInput={details.choices.some((choice) => choice.reach === "session" && choice.words)}
+        />
+      )}
       {reasonLast ? reason : null}
     </>,
     writing ? (

@@ -636,13 +636,17 @@ private fun Output(output: ToolOutput, onParsed: () -> Unit, short: Boolean = fa
 }
 
 @Composable
-internal fun RequestSubject(subject: ApprovalSubject) {
-    when (subject) {
+internal fun RequestSubject(details: RequestDetails.Approval) {
+    when (val subject = details.subject) {
         is ApprovalSubject.Command -> Wrapped(subject.command)
         is Tool.Edit -> ConversationDiff(subject)
         is ApprovalSubject.ToolCall -> {
             Revealed(subject.name)
-            subject.input?.let { ToolInput(it) }
+            subject.input?.let { input ->
+                if (details.choices.any { it.reach == ChoiceReach.SESSION && it.words != null })
+                    Wrapped(input)
+                else ToolInput(input)
+            }
         }
     }
 }
@@ -721,7 +725,11 @@ internal fun ItemContent.Request.result() =
         RequestOutcome.ANSWERED ->
             when (details) {
                 is RequestDetails.Approval ->
-                    if (checkNotNull(choice).allows) "Allowed" else "Denied"
+                    when {
+                        allowedForSession() -> "Allowed for this session"
+                        checkNotNull(choice).allows -> "Allowed"
+                        else -> "Denied"
+                    }
                 is RequestDetails.Trust -> if (trusted == true) "Trusted" else "Not trusted"
                 is RequestDetails.Secret -> "Provided"
                 is RequestDetails.Questions -> "Answered"
@@ -793,7 +801,7 @@ internal fun RecordSheet(
                 )
             if (details is RequestDetails.Approval) {
                 if (details.message != null) MessageWords(details)
-                else if (!details.installsTools) RequestSubject(details.subject)
+                else if (!details.installsTools) RequestSubject(details)
                 details.reason?.let { Revealed(it) }
             }
             actions()

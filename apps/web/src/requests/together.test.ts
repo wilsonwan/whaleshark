@@ -110,6 +110,34 @@ test("one yes reaches only as far as every request offers, with the choice of ea
   ]);
 });
 
+test("only identical session rules can share an answer", () => {
+  const read = (path: string, words: string, reason: string | null = null) =>
+    reads(path, {
+      reason,
+      choices: approvalChoices([
+        { id: "once", label: "Allow once", allows: true, reach: "once" },
+        { id: path, label: "Allow for this session", allows: true, reach: "session", words },
+        { id: "no", label: "Deny", allows: false },
+      ]),
+    });
+  const first = read("src/a", "Read(src/**)");
+  expect(sharedScopes([first, read("tests/b", "Read(tests/**)")]).map((s) => s.words)).toEqual([
+    "Only this time",
+  ]);
+  expect(sharedScopes([first, read("src/b", "Read(src/**)")])[1]).toMatchObject({
+    words: "For the rest of this session: Read(src/**)",
+    choices: ["src/a", "src/b"],
+  });
+  const full = "The rules shown on this card";
+  expect(sharedScopes([read("a", full, "Read(one)"), read("b", full, "Read(two)")])).toHaveLength(
+    1,
+  );
+  expect(
+    sharedScopes([read("a", "Allow for this session"), read("b", "Allow for this session")])[1]
+      ?.words,
+  ).toBe("For the rest of this session");
+});
+
 test("the question counts the files, and says outside only when all of them are", () => {
   const outside = { outside: true } as const;
   expect(togetherTitle([reads("/a", outside), reads("/b", outside)])).toBe(

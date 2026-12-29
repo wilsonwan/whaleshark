@@ -135,6 +135,21 @@ class TogetherTest {
     }
 
     @Test
+    fun twoSessionChoicesMustCoverTheSameRule() {
+        fun read(path: String, words: String, reason: String? = null) =
+            reads(path, once, session.copy(id = path, words = words), no).copy(reason = reason)
+        val first = read("src/a", "Read(src/**)")
+        val other = read("test/b", "Read(test/**)")
+        assertEquals(listOf("once", "once"), sharedReaches(listOf(first, other)).single().choices)
+        val same = sharedReaches(listOf(first, read("src/b", "Read(src/**)")))
+        assertEquals(listOf("src/a", "src/b"), same.last().choices)
+        assertEquals("For the rest of this session: Read(src/**)", same.last().reach.words)
+        val card = "The rules shown on this card"
+        val separate = listOf(read("a", card, "Read(one)"), read("b", card, "Read(two)"))
+        assertEquals(ChoiceReach.ONCE, sharedReaches(separate).single().reach.how)
+    }
+
+    @Test
     fun theTitleCountsFilesAndSaysWhenAllAreOutside() {
         fun title(vararg all: RequestDetails.Approval) =
             all.mapIndexed { i, it -> asked(i + 1L, it) }.waitingTogether("r1").title()
@@ -173,6 +188,23 @@ class TogetherTest {
             rows.map { it.part to it.item.seq },
         )
         assertEquals(listOf("i1", "i2"), rows.first().steps.map { it.id })
+    }
+
+    @Test
+    fun answeredCardsIdentifyTheSessionChoice() {
+        fun allowed(path: String) =
+            asked(
+                1,
+                reads(path, once, session, no),
+                3,
+                RequestOutcome.ANSWERED,
+                ChosenApproval(session.label, true),
+            ).content as ItemContent.Request
+        assertEquals("Allowed for this session", allowed("a").result())
+        assertEquals(
+            "You allowed reading 2 files for this session",
+            listOf(allowed("a"), allowed("b")).endedTogether(),
+        )
     }
 
     @Test

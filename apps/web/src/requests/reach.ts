@@ -1,4 +1,4 @@
-import type { ChoiceReach } from "@whaleshark/protocol";
+import { choiceReaches, type ChoiceReach } from "@whaleshark/protocol";
 import { count } from "../ui/count";
 import { reachOf, type ApprovalChoice } from "./model";
 
@@ -23,6 +23,11 @@ const buttons: Record<ChoiceReach, string> = {
   always: "Always allow",
 };
 
+const durationOnly =
+  /^(?:(?:always )?(?:allow|approve) )?(?:(?:for|in|during) )?(?:this |the current |the rest of (?:this|the) )?session[.!]?$/iu;
+
+const rank = ({ choice }: Scope) => choiceReaches.indexOf(reachOf(choice)!);
+
 /**
   The choices that allow, the usual one first, when each says how far it reaches. Null when one does
   not: it may do something else than allow, so each needs a button of its own.
@@ -33,13 +38,23 @@ export function scopesOf(choices: readonly ApprovalChoice[]): readonly Scope[] |
     if (!choice.allows) continue;
     const reach = reachOf(choice);
     if (!reach) return null;
-    const own = choice.words && reach !== "session" ? `: ${choice.words}` : "";
+    const rule = choice.words;
+    const own = rule && !(reach === "session" && durationOnly.test(rule.trim())) ? `: ${rule}` : "";
     scopes.push({ choice, words: reachWords[reach] + own, button: buttons[reach] });
   }
-  return scopes.map((scope) => {
-    const same = scopes.some((other) => other !== scope && other.words === scope.words);
-    return same ? { ...scope, words: scope.choice.label } : scope;
-  });
+  return scopes
+    .sort((a, b) => rank(a) - rank(b))
+    .map((scope) => {
+      const same = scopes.some((other) => other !== scope && other.words === scope.words);
+      if (!same) return scope;
+      return {
+        ...scope,
+        words:
+          reachOf(scope.choice) === "session"
+            ? `${scope.words} — ${scope.choice.label}`
+            : scope.choice.label,
+      };
+    });
 }
 
 /** What a button says for several requests: "Allow 2", "Allow 2 for now", "Always allow 2". */

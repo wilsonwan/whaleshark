@@ -28,6 +28,7 @@ const question = {
   options: [{ label: "Red", description: "" }],
 };
 const allow: Answer = { kind: "approval", choice: "allow-once" };
+const remember: Answer = { kind: "approval", choice: "allow-session" };
 const deny: Answer = { kind: "approval", choice: "deny" };
 
 function setup(early = false, asksPerson?: (tool: string) => boolean, clean = plainText) {
@@ -38,7 +39,7 @@ function setup(early = false, asksPerson?: (tool: string) => boolean, clean = pl
   const logs: string[] = [];
   const raw: string[] = [];
   const fail = (s: string) => errors.push(s);
-  const state = { unread: 0 };
+  const state = { unread: 0, mayRemember: true };
   const requests = new CodexRequests({
     clean,
     report,
@@ -46,6 +47,7 @@ function setup(early = false, asksPerson?: (tool: string) => boolean, clean = pl
     log: (s) => logs.push(s),
     send: (id, result): boolean => rpc.reply(id, result),
     asksPerson,
+    mayRemember: () => state.mayRemember,
   });
   const mapping = new CodexMapping({
     clean,
@@ -230,7 +232,11 @@ describe("Codex approvals", () => {
       expect(h.prompt()).toMatchObject({
         title: "Grant more permissions",
         subject: { kind: "tool", name: "permissions", input: JSON.stringify(permissions) },
-        choices: [{ label: "Allow for this turn" }, { id: "allow-session" }, { id: "deny" }],
+        choices: [
+          { label: "Allow for this turn", reach: "turn" },
+          { id: "allow-session", reach: "session", words: "Only the permissions shown" },
+          { id: "deny" },
+        ],
       });
       h.answer({ kind: "approval", choice });
       expect(h.sent).toEqual([
@@ -243,6 +249,8 @@ describe("Codex approvals", () => {
         },
       ]);
       expect(h.requests.retainedBytes).toBe(0);
+      h.ask(permissionsApproval, { cwd: "/here", permissions }, 2);
+      expect(h.open()).toHaveLength(2);
     },
   );
 });
@@ -384,7 +392,7 @@ const toolCall = {
 test.each([
   { answer: allow, action: "accept" },
   { answer: deny, action: "cancel" },
-])("a tool of an MCP server asks once and waits, then $action", ({ answer, action }) => {
+])("a tool of an MCP server shows its inputs and waits, then $action", ({ answer, action }) => {
   const h = setup();
   h.ask(elicitation, toolCall);
   expect(h.sent).toEqual([]);
@@ -396,6 +404,13 @@ test.each([
     subject: { kind: "tool", name: "tickets.create", input: '{"title":"Fix","n":2}' },
     choices: [
       { id: "allow-once", label: "Allow once", allows: true, reach: "once" },
+      {
+        id: "allow-session",
+        label: "Allow create from tickets with these exact inputs for this session",
+        allows: true,
+        reach: "session",
+        words: "create from tickets with these exact inputs",
+      },
       { id: "deny", label: "Deny", allows: false },
     ],
   });
@@ -404,6 +419,140 @@ test.each([
   expect(h.sent).toEqual([{ id: 1, result: { action, content: null, _meta: null } }]);
   expect(h.open()).toHaveLength(1);
   expect(h.requests.retainedBytes).toBe(0);
+  h.ask(elicitation, toolCall, 2);
+  expect(h.open()).toHaveLength(2);
+});
+
+function external(input: Fields) {
+  return { ...toolCall, _meta: { ...toolCall._meta, tool_params: input } };
+}
+
+test("a session answer accepts only subsequent identical external calls and sends no permission change", () => {
+  const h = setup();
+  const args = { title: "Fix", fields: { done: false, numbers: [1, 2], owner: null } };
+  const same = external({ fields: { owner: null, numbers: [1, 2], done: false }, title: "Fix" });
+  h.ask(elicitation, external(args));
+  h.ask(elicitation, external(args), 2);
+  h.answer(remember);
+  h.ask(elicitation, same, 3);
+  const result = { action: "accept", content: null, _meta: null };
+  expect(h.sent).toEqual([
+    { id: 1, result },
+    { id: 3, result },
+  ]);
+  expect(h.open()).toHaveLength(2);
+  h.requests.answer(h.open()[1]!.key, deny);
+  expect(h.sent.at(-1)).toMatchObject({ id: 2, result: { action: "cancel" } });
+  h.notify("turn/completed", { turn: { id: "turn", status: "completed" } });
+  h.mapping.turnStarting();
+  h.mapping.turnStarted("next");
+  h.ask(elicitation, { ...same, turnId: "next" }, 4);
+  expect(h.sent.at(-1)).toEqual({ id: 4, result });
+  expect(h.requests.retainedBytes).toBe(0);
+  const changes = [
+    { ...same, serverName: "other" },
+    { ...same, _meta: { ...same._meta, tool_name: "update" } },
+    external({ ...args, title: "Fix " }),
+    external({ ...args, fields: { ...args.fields, numbers: [2, 1] } }),
+    external({ ...args, fields: { ...args.fields, numbers: [1, "2"] } }),
+    external({ ...args, fields: { done: false, numbers: [1, 2] } }),
+    external({ ...args, extra: true }),
+    { ...same, _meta: { ...same._meta, persist: [] } },
+  ];
+  changes.forEach((params, i) => h.ask(elicitation, { ...params, turnId: "next" }, i + 5));
+  expect(h.open()).toHaveLength(2 + changes.length);
+  expect(h.sent).toHaveLength(4);
+  expect(h.errors).toEqual([]);
+});
+
+test.each(["withdrawal", "failed delivery", "interruption", "changed mode", "new thread"])(
+  "an external call needs a fresh answer after %s",
+  (end) => {
+    const h = setup();
+    h.ask(elicitation, toolCall);
+    if (end === "withdrawal") h.resolve(1);
+    if (end === "failed delivery") h.state.unread = maxUnreadBytes + 1;
+    h.answer(remember);
+    h.state.unread = 0;
+    const status = end === "interruption" ? "interrupted" : "completed";
+    h.notify("turn/completed", { turn: { id: "turn", status } });
+    if (end === "changed mode") h.requests.clearApprovals();
+    if (end === "new thread") h.mapping.threadOpened("fresh", "model");
+    h.mapping.turnStarting();
+    h.mapping.turnStarted("next");
+    const threadId = end === "new thread" ? "fresh" : "parent";
+    h.ask(elicitation, { ...toolCall, threadId, turnId: "next" }, 2);
+    expect(h.open()).toHaveLength(2);
+    expect(h.sent.some(({ id }) => id === 2)).toBe(false);
+    if (end === "failed delivery") expect(h.errors).toContain("Codex did not read its answers.");
+  },
+);
+
+test("a hidden input, a long rule and a request for a person can only be allowed once", () => {
+  const secrets = new GivenSecrets();
+  secrets.add(1, "private-value");
+  for (const params of [
+    external({ nested: ["private-value"] }),
+    external({ title: "[secret]" }),
+    external({ title: "[hidden]" }),
+    { ...toolCall, serverName: "x".repeat(80) },
+    { ...toolCall, serverName: "whaleshark" },
+    { ...toolCall, _meta: { ...toolCall._meta, persist: ["always"] } },
+  ]) {
+    const h = setup(false, undefined, new TextCleaner(secrets));
+    h.ask(elicitation, params);
+    expect(h.prompt()).toMatchObject({ choices: [{ id: "allow-once" }, { id: "deny" }] });
+    h.answer(remember);
+    expect(h.sent).toEqual([]);
+    h.answer(allow);
+    h.ask(elicitation, params, 2);
+    expect(h.open()).toHaveLength(2);
+  }
+});
+
+test("a remembered call still checks its thread, mode, form and newly hidden values", () => {
+  const secrets = new GivenSecrets();
+  const h = setup(false, undefined, new TextCleaner(secrets));
+  const call = external({ title: "private-value" });
+  h.ask(elicitation, call);
+  h.answer(remember);
+  h.requests.paired("child", "child-turn");
+  h.ask(elicitation, { ...call, threadId: "child", turnId: "child-turn" }, 2);
+  h.state.mayRemember = false;
+  h.ask(elicitation, call, 3);
+  h.state.mayRemember = true;
+  h.ask(
+    elicitation,
+    { ...call, requestedSchema: { properties: { value: { type: "string" } } } },
+    4,
+  );
+  secrets.add(1, "private-value");
+  h.ask(elicitation, call, 5);
+  expect(h.sent).toEqual([
+    { id: 1, result: { action: "accept", content: null, _meta: null } },
+    { id: 4, result: { action: "cancel", content: null, _meta: null } },
+  ]);
+  expect(h.open()).toHaveLength(4);
+  for (const { details } of h.open().slice(1))
+    expect(details).toMatchObject({ choices: [{ id: "allow-once" }, { id: "deny" }] });
+  expect(h.open().at(-1)?.details).toMatchObject({ subject: { input: '{"title":"[secret]"}' } });
+});
+
+test("identical display names never merge two external server and tool identities", () => {
+  const h = setup();
+  h.ask(elicitation, { ...toolCall, serverName: "work.tickets" });
+  h.answer(remember);
+  h.ask(
+    elicitation,
+    {
+      ...toolCall,
+      serverName: "work",
+      _meta: { ...toolCall._meta, tool_name: "tickets.create" },
+    },
+    2,
+  );
+  expect(h.open()).toHaveLength(2);
+  expect(h.sent).toHaveLength(1);
 });
 test("a tool of Whaleshark that does not ask itself asks through Codex", () => {
   const h = setup(false, (tool) => tool === "schedule_create");

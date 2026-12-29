@@ -450,16 +450,16 @@ internal fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = draw
 
 /** What an approval is about, in full. Edits, which can be long, scroll in a box of their own. */
 @Composable
-private fun Subject(subject: ApprovalSubject) {
+private fun Subject(details: RequestDetails.Approval) {
     val box =
-        if (subject is Tool.Edit)
+        if (details.subject is Tool.Edit)
             Modifier.heightIn(max = tallestSubject).verticalScroll(rememberScrollState())
         else Modifier
     Column(
         Modifier.fillMaxWidth().testTag("request-subject").then(box),
         Arrangement.spacedBy(6.dp),
     ) {
-        RequestSubject(subject)
+        RequestSubject(details)
     }
 }
 
@@ -490,7 +490,7 @@ internal fun RequestBody(
         is RequestDetails.Approval if details.message != null -> MessageAsked(details)
         is RequestDetails.Approval -> {
             details.agentWords()?.let { Explained(it) }
-            Subject(details.subject)
+            Subject(details)
             (details.subject as? ApprovalSubject.ToolCall)?.let {
                 RunsOnHub(it.name, request.connection)
             }

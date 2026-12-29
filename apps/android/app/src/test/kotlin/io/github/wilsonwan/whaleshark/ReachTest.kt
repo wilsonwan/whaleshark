@@ -34,6 +34,44 @@ class ReachTest {
     }
 
     @Test
+    fun aSessionRuleStaysWithItsChoiceAndTheShortestReachComesFirst() {
+        val session =
+            ApprovalChoice(
+                "allow-session",
+                "Allow ls * for this session",
+                true,
+                ChoiceReach.SESSION,
+                "ls *",
+            )
+        val once = allow("Allow once", ChoiceReach.ONCE)
+        val reaches = listOf(session, deny, once).reaches()!!
+        assertEquals(once, reaches.first().choice)
+        val picked = reaches.last()
+        assertEquals("For the rest of this session: ls *", picked.words)
+        assertEquals("Allow for now", picked.button)
+        assertEquals("allow-session", picked.choice.id)
+        assertEquals(
+            "Only for this turn",
+            listOf(session, allow("Allow for this turn"), deny).reaches()!!.first().words,
+        )
+    }
+
+    @Test
+    fun aDurationByItselfIsNotRepeatedButTheEntireRuleIsKept() {
+        for (words in
+            listOf("For this session", "Allow for the rest of this session", "In this session"))
+            assertEquals(
+                "For the rest of this session",
+                said(allow("Yes", ChoiceReach.SESSION, words))!!.single().first,
+            )
+        val rule = "Read(" + "src/".repeat(20) + "**)"
+        assertEquals(
+            "For the rest of this session: $rule",
+            said(allow("Yes", ChoiceReach.SESSION, rule))!!.single().first,
+        )
+    }
+
+    @Test
     fun anOlderServerIsUnderstoodOnlyByTheExactWords() {
         assertEquals(
             listOf("Only this time" to "Allow", "For the rest of this session" to "Allow for now"),
@@ -49,7 +87,7 @@ class ReachTest {
     @Test
     fun choicesThatWouldReadTheSameKeepTheirOwnLabels() =
         assertEquals(
-            listOf("one", "two", "Only this time"),
+            listOf("Only this time", "one", "two"),
             said(
                     allow("one", ChoiceReach.ALWAYS),
                     allow("two", ChoiceReach.ALWAYS),

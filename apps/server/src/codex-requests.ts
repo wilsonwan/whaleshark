@@ -28,6 +28,7 @@ import {
 } from "./codex-rpc.ts";
 import { jsonBytes } from "./item-size.ts";
 import { maxOpenRequests, tooManyRequestsText, unshownRequestText } from "./requests.ts";
+import { SessionApprovals } from "./session-approval.ts";
 import { maxSubagents } from "./subagent-progress.ts";
 
 export const threadIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -43,6 +44,7 @@ interface Sink {
   send(id: RpcId, result?: Fields): boolean;
   /** Whether the tool asks the person itself, so that Codex may call it. */
   asksPerson?(tool: string): boolean;
+  mayRemember?(): boolean;
 }
 
 type Call = {
@@ -51,7 +53,13 @@ type Call = {
   bytes: number;
 } & (
   | { state: "early"; json: string; method: string; secret: boolean }
-  | { state: "open"; key: string; editKey?: string; reply: Parameters<typeof codexResult>[0] }
+  | {
+      state: "open";
+      key: string;
+      editKey?: string;
+      reply: Parameters<typeof codexResult>[0];
+      remember?: () => void;
+    }
 );
 
 export function validThread(value: unknown): value is string {
@@ -60,6 +68,7 @@ export function validThread(value: unknown): value is string {
 
 export class CodexRequests {
   #sink: Sink;
+  readonly #approvals = new SessionApprovals();
   #pending = new Map<RpcId, Call>();
   #settled = new Map<RpcId, string | null>();
   #children = new Map<string, string | undefined>();
@@ -81,7 +90,12 @@ export class CodexRequests {
     if (this.#thread) this.#turn = turn;
   }
 
-  end() {
+  clearApprovals() {
+    this.#approvals.clear();
+  }
+
+  end(completed = false) {
+    this.#approvals.finish(completed);
     this.#thread = undefined;
     this.#turn = undefined;
     this.#pending.clear();
@@ -91,19 +105,19 @@ export class CodexRequests {
     this.#bytes = 0;
   }
 
-  withdrawAll() {
+  withdrawAll(completed = false) {
     for (const [id, call] of this.#pending) if (call.state === "open") this.#withdraw(id, call);
-    this.end();
+    this.end(completed);
   }
 
-  complete() {
+  complete(completed: boolean) {
     for (const [id, call] of this.#pending) {
       if (call.state === "early") {
         this.#remove(id, call);
         this.#send(id, call.method === elicitation ? elicitationCancelled : undefined);
       }
     }
-    this.withdrawAll();
+    this.withdrawAll(completed);
   }
 
   active(thread: string, turn: string): boolean {
@@ -123,7 +137,9 @@ export class CodexRequests {
     this.#settled.set(id, null);
     if (!result)
       this.#sink.log("Whaleshark refused an unsupported, invalid or inactive Codex request.");
-    if (!this.#sink.send(id, result)) this.#sink.fail("Codex did not read its answers.");
+    if (this.#sink.send(id, result)) return true;
+    this.#sink.fail("Codex did not read its answers.");
+    return false;
   }
 
   #notice(text: string) {
@@ -342,7 +358,9 @@ export class CodexRequests {
     } else if (!child) this.#steps.add(params.itemId);
     const editKey = method === editApproval ? thread + ":" + params.itemId : undefined;
     const edit = editKey ? this.#edits.get(editKey)?.edit : undefined;
-    const prompt = secret ? undefined : codexPrompt(method, params, child, this.#sink.clean, edit);
+    const prompt = secret
+      ? undefined
+      : codexPrompt(method, params, child, this.#sink.clean, edit, this.#sink.mayRemember?.());
     if (!prompt || "unsupported" in prompt) {
       this.#remove(id, call);
       if (method === elicitation) {
@@ -360,6 +378,11 @@ export class CodexRequests {
           : (prompt?.unsupported ?? unshownRequestText),
       );
     }
+    const sessionKey = "sessionKey" in prompt.reply ? prompt.reply.sessionKey : undefined;
+    if (sessionKey && this.#approvals.allows(sessionKey)) {
+      this.#remove(id, call);
+      return this.#send(id, codexResult(prompt.reply, { kind: "approval", choice: "allow-once" }));
+    }
     const key = randomUUID();
     const bytes = jsonBytes(prompt.reply);
     this.#bytes += bytes - call.bytes;
@@ -372,6 +395,7 @@ export class CodexRequests {
       editKey,
       bytes,
       reply: structuredClone(prompt.reply),
+      ...(sessionKey && { remember: this.#approvals.onSuccess(sessionKey) }),
     });
     this.#sink.report({
       type: "request",
@@ -392,7 +416,8 @@ export class CodexRequests {
       const result = codexResult(call.reply, answer);
       if (result === undefined) return;
       this.#remove(id, call);
-      this.#send(id, result);
+      if (this.#send(id, result) && answer.kind === "approval" && answer.choice === "allow-session")
+        call.remember?.();
       return;
     }
   }

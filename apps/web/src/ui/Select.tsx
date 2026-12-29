@@ -54,6 +54,7 @@ export interface SelectProps<Value extends string> {
   icon?: ReactNode;
   notice?: ReactNode;
   disabled?: boolean;
+  wrap?: boolean;
   id?: string;
   "aria-label"?: string;
   "aria-labelledby"?: string;
@@ -73,9 +74,11 @@ export function Select<Value extends string>({
   icon,
   notice,
   disabled,
+  wrap,
   className,
   ...triggerProps
 }: SelectProps<Value>) {
+  const labelStyle = wrap ? "whitespace-pre-wrap wrap-anywhere" : "truncate";
   const option = (item: SelectItem<Value>) => (
     <BaseSelect.Item
       key={item.value}
@@ -97,7 +100,7 @@ export function Select<Value extends string>({
         <span className={cx("flex shrink-0 text-muted", inlineIcon)}>{item.icon}</span>
       ) : null}
       <span className="flex min-w-0 flex-1 flex-col">
-        <BaseSelect.ItemText className="min-w-0 truncate">
+        <BaseSelect.ItemText className={cx("min-w-0", labelStyle)}>
           <Label label={item.label} note={item.note} />
         </BaseSelect.ItemText>
         {item.detail ? (
@@ -146,7 +149,8 @@ export function Select<Value extends string>({
           ...(name && { "aria-label": `${name}, ${current.note}` }),
         })}
         className={cx(
-          "inline-flex h-8.5 w-full max-w-full min-w-0 items-center gap-2 rounded-full bg-control px-3.5",
+          "inline-flex w-full max-w-full min-w-0 items-center gap-2 bg-control px-3.5",
+          wrap ? "min-h-8.5 rounded-row py-1.5" : "h-8.5 rounded-full",
           "text-left text-ui text-primary transition-colors select-none",
           "not-data-disabled:hover:bg-control-hover data-popup-open:bg-control-hover",
           disabledLook,
@@ -160,7 +164,7 @@ export function Select<Value extends string>({
         ) : null}
         <BaseSelect.Value
           placeholder={placeholder}
-          className="min-w-0 flex-1 truncate data-placeholder:text-subtle"
+          className={cx("min-w-0 flex-1 data-placeholder:text-subtle", labelStyle)}
         />
         <BaseSelect.Icon className="flex shrink-0 text-muted">
           <ChevronDown className="size-3.5" strokeWidth={1.75} />
