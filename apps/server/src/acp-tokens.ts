@@ -6,17 +6,16 @@ import { isObject, type Fields } from "./acp-updates.ts";
 
 export type Counts = Omit<Usage<number>, "cost">;
 type TotalOnly = { total: number };
-export type TokenRow = Counts & { model: string | null };
-export type TokenCalls = {
-  calls: TokenRow[];
-  unsplit?: TotalOnly & { model: string | null };
-};
 type CacheFields = {
   readReported: boolean;
   writeReported: boolean;
 };
+export type TokenRow = Counts & Partial<CacheFields> & { model: string | null };
+export type TokenCalls = {
+  calls: TokenRow[];
+  unsplit?: TotalOnly & { model: string | null };
+};
 export type Cumulative = CacheFields & { counts: Counts; models: TokenRow[] };
-export type PromptUsage = TokenRow & Partial<CacheFields>;
 
 const count = z.int().nonnegative();
 const usage = z.object({
@@ -131,7 +130,7 @@ function cacheFields(value: Fields): CacheFields {
   };
 }
 
-export function customAcpUsage(result: unknown, model: string | null): PromptUsage | undefined {
+export function customAcpUsage(result: unknown, model: string | null): TokenRow | undefined {
   if (!isObject(result) || !isObject(result.usage)) return;
   const value = result.usage;
   if (value.inputTokens == null || value.outputTokens == null) return;
@@ -142,33 +141,32 @@ export function customAcpUsage(result: unknown, model: string | null): PromptUsa
 
 export function readCumulative(value: unknown): Cumulative | TotalOnly | undefined {
   if (!isObject(value)) return;
-  let current = counts(value);
+  const session = counts(value);
   const cache = cacheFields(value);
   const result =
-    current && ("total" in current ? current : { counts: current, models: [], ...cache });
+    session && ("total" in session ? session : { counts: session, models: [], ...cache });
   if (!Array.isArray(value.models) || !value.models.length || value.models.length > 32)
     return result;
   const models: TokenRow[] = [];
   const sum = { ...empty };
   for (const entry of value.models as unknown[]) {
-    if (!isObject(entry)) return result;
+    if (!isObject(entry) || !isObject(entry.usage)) return result;
     const model = modelId(entry.model);
     const part = counts(entry.usage);
     if (!model || !part || "total" in part || models.some((row) => row.model === model))
       return result;
     if (!combine(sum, part)) return result;
-    models.push({ model, ...part });
+    models.push({ model, ...part, ...cacheFields(entry.usage) });
   }
-  if (total(sum) === value.totalTokens) {
-    current = counts({
-      totalTokens: value.totalTokens,
-      inputTokens: value.inputTokens ?? sum.input + sum.cacheRead + sum.cacheWrite,
-      outputTokens: value.outputTokens ?? sum.output,
-      cachedReadTokens: value.cachedReadTokens ?? sum.cacheRead,
-      cachedWriteTokens: value.cachedWriteTokens ?? sum.cacheWrite,
-      thoughtTokens: value.thoughtTokens ?? sum.reasoning,
-    });
-  }
+  const complete = total(sum) === value.totalTokens;
+  const current = counts({
+    totalTokens: value.totalTokens,
+    inputTokens: value.inputTokens ?? (complete ? total(sum) - sum.output : null),
+    outputTokens: value.outputTokens ?? (complete ? sum.output : null),
+    cachedReadTokens: value.cachedReadTokens ?? sum.cacheRead,
+    cachedWriteTokens: value.cachedWriteTokens ?? sum.cacheWrite,
+    thoughtTokens: value.thoughtTokens ?? (complete ? sum.reasoning : null),
+  });
   if (!current || "total" in current) return result;
   const remaining = cumulativeDifference(current, sum);
   if (!remaining) return result;
@@ -176,10 +174,68 @@ export function readCumulative(value: unknown): Cumulative | TotalOnly | undefin
     if (models.length === 32) return result;
     models.push({ model: null, ...remaining });
   }
-  return { counts: current, models, ...cache };
+  return {
+    counts: current,
+    models,
+    readReported: cache.readReported || models.every((row) => !row.input || row.readReported),
+    writeReported: cache.writeReported || models.every((row) => !row.input || row.writeReported),
+  };
 }
 
-export const modelKey = (model: string | null) => "model/" + hash("sha256", JSON.stringify(model));
+const modelKey = (model: string | null) => "model/" + hash("sha256", JSON.stringify(model));
+
+function cachedInput(
+  counts: Counts & Partial<CacheFields>,
+  known: Counts,
+  { readReported, writeReported }: Partial<CacheFields> = counts,
+) {
+  const cacheRead = readReported ? counts.cacheRead : Math.max(counts.cacheRead, known.cacheRead);
+  const cacheWrite = writeReported
+    ? counts.cacheWrite
+    : Math.max(counts.cacheWrite, known.cacheWrite);
+  const input = total(counts) - counts.output - cacheRead - cacheWrite;
+  if (input >= 0) return { input, cacheRead, cacheWrite };
+}
+
+export function withPriorCache(current: Cumulative, previous?: ReadonlyMap<string, Counts>) {
+  if (!previous?.size || !current.models.length) return current;
+  const models = current.models.map((row) => {
+    const prior = previous.get(modelKey(row.model));
+    if (!prior || !cumulativeDifference(row, prior)) return row;
+    return { ...row, ...cachedInput(row, prior) };
+  });
+  return { ...current, models, counts: withCallDetails(current, models) };
+}
+
+export function modelTotals(
+  counts: Counts,
+  models: TokenRow[],
+  previous?: ReadonlyMap<string, Counts>,
+  split: TokenRow[] = [],
+) {
+  const updated = new Map(previous);
+  let matches = !!accountCalls(split, updated);
+  const reported = new Map<string, Counts>();
+  for (const { model, readReported, writeReported, ...row } of models) {
+    const key = modelKey(model);
+    reported.set(key, row);
+    const next = updated.get(key);
+    if (
+      !next ||
+      total(next) !== total(row) ||
+      next.output !== row.output ||
+      (readReported && next.cacheRead !== row.cacheRead) ||
+      (writeReported && next.cacheWrite !== row.cacheWrite)
+    )
+      matches = false;
+    else if (row.reasoning !== null) updated.set(key, { ...next, reasoning: row.reasoning });
+  }
+  if (!matches) return reported;
+  const sum = { ...empty };
+  for (const row of updated.values()) if (!combine(sum, row)) return reported;
+  if (total(sum) !== total(counts) || !difference(counts, sum)) return reported;
+  return updated;
+}
 
 export function withModelDetails(
   calls: TokenRow[],
@@ -190,22 +246,28 @@ export function withModelDetails(
   return calls.map((call) => {
     if (call.model === null) return call;
     const row = models.find((entry) => entry.model === call.model);
-    const part = row && cumulativeDifference(row, previous?.get(modelKey(row.model)));
+    if (!row) return call;
+    const part = cumulativeDifference(row, previous?.get(modelKey(row.model)));
     if (!part || total(part) !== total(call) || part.output !== call.output) return call;
-    const cacheRead = call.cacheRead || part.cacheRead;
-    const cacheWrite = call.cacheWrite || part.cacheWrite;
-    const input = total(call) - call.output - cacheRead - cacheWrite;
-    if (input < 0) return call;
-    return { ...call, input, cacheRead, cacheWrite, reasoning: call.reasoning ?? part.reasoning };
+    const cache = cachedInput(call, part);
+    if (!cache) return call;
+    return {
+      ...call,
+      ...cache,
+      readReported: call.readReported || row.readReported,
+      writeReported: call.writeReported || row.writeReported,
+      reasoning: call.reasoning ?? part.reasoning,
+    };
   });
 }
 
 export function withCallDetails(
-  { counts, readReported, writeReported }: Cumulative,
+  current: Cumulative,
   calls: TokenRow[],
   prior?: Counts,
   counted?: Counts,
 ): Counts {
+  const { counts } = current;
   if (!prior && !calls.length && !counted) return counts;
   const sum = { ...empty, ...prior };
   if (counted && !combine(sum, counted)) return counts;
@@ -214,15 +276,11 @@ export function withCallDetails(
   const remaining = cumulativeDifference(counts, sum);
   const cache = remaining ? sum : prior;
   if (!cache) return counts;
-  const cacheRead = readReported || counts.cacheRead ? counts.cacheRead : cache.cacheRead;
-  const cacheWrite = writeReported || counts.cacheWrite ? counts.cacheWrite : cache.cacheWrite;
-  const input = total(counts) - counts.output - cacheRead - cacheWrite;
-  if (input < 0) return counts;
+  const input = cachedInput(counts, cache, current);
+  if (!input) return counts;
   return {
-    input,
+    ...input,
     output: counts.output,
-    cacheRead,
-    cacheWrite,
     reasoning: counts.reasoning ?? (remaining && !total(remaining) ? sum.reasoning : null),
   };
 }
@@ -243,6 +301,45 @@ export function withPromptDetails(current: Cumulative, reply: Cumulative): Cumul
   return { ...reply, counts, models };
 }
 
+function splitCache(rows: TokenRow[], delta: Counts, sum: Counts) {
+  const reads = delta.cacheRead - sum.cacheRead;
+  const writes = delta.cacheWrite - sum.cacheWrite;
+  if (!reads && !writes) return rows;
+  if (reads < 0 || writes < 0) return;
+  // ACP includes reads and writes in input. Each model can omit either count independently.
+  let readCapacity = 0;
+  let writeCapacity = 0;
+  let cacheCapacity = 0;
+  for (const row of rows) {
+    if (!row.readReported) readCapacity += row.input;
+    if (!row.writeReported) writeCapacity += row.input;
+    if (!row.readReported || !row.writeReported) cacheCapacity += row.input;
+  }
+  if (reads > readCapacity || writes > writeCapacity || reads + writes > cacheCapacity) return;
+
+  const unassigned = { ...empty, input: delta.input, cacheRead: reads, cacheWrite: writes };
+  const assigned = [];
+  for (const row of rows) {
+    const { input, readReported, writeReported } = row;
+    const minCached = Math.max(0, reads + writes - (cacheCapacity - input));
+    const minReads = readReported
+      ? 0
+      : Math.max(writeReported ? minCached : 0, reads - (readCapacity - input));
+    const minWrites = writeReported
+      ? 0
+      : Math.max(readReported ? minCached : 0, writes - (writeCapacity - input));
+    row.input = Math.max(0, input - (readReported ? 0 : reads) - (writeReported ? 0 : writes));
+    row.cacheRead += minReads;
+    row.cacheWrite += minWrites;
+    unassigned.input -= row.input;
+    unassigned.cacheRead -= minReads;
+    unassigned.cacheWrite -= minWrites;
+    if (total(row)) assigned.push(row);
+  }
+  if (total(unassigned)) addTokens(assigned, null, unassigned);
+  return assigned;
+}
+
 function matchingRows(
   delta: Counts,
   models: TokenRow[],
@@ -255,21 +352,25 @@ function matchingRows(
   let maxReasoning = 0;
   for (const row of models) {
     const change = cumulativeDifference(row, previous?.get(modelKey(row.model)));
-    if (!change || !combine(sum, change)) return;
+    if (!change) return;
+    const cacheRead = delta.cacheRead ? change.cacheRead : 0;
+    const cacheWrite = delta.cacheWrite ? change.cacheWrite : 0;
+    const input = total(change) - change.output - cacheRead - cacheWrite;
+    const part = { ...row, ...change, input, cacheRead, cacheWrite };
+    if (!combine(sum, part)) return;
     minReasoning += change.reasoning ?? 0;
     maxReasoning += change.reasoning ?? change.output;
-    if (total(change)) rows.push({ model: row.model, ...change });
+    if (total(change)) rows.push(part);
   }
   if (total(sum) !== total(delta) || sum.output !== delta.output) return;
   if (rows.length === 1)
     return [{ model: rows[0]!.model, ...delta, reasoning: delta.reasoning ?? sum.reasoning }];
   if (
-    sum.cacheRead === delta.cacheRead &&
-    sum.cacheWrite === delta.cacheWrite &&
-    (delta.reasoning === null ||
-      (minReasoning <= delta.reasoning && delta.reasoning <= maxReasoning))
+    delta.reasoning !== null &&
+    (delta.reasoning < minReasoning || delta.reasoning > maxReasoning)
   )
-    return rows;
+    return;
+  return splitCache(rows, delta, sum);
 }
 
 export function splitDelta(
@@ -293,6 +394,7 @@ export function splitDelta(
 
 export function recordCall(turn: TokenCalls, model: unknown, value: unknown): boolean {
   const { calls, unsplit } = turn;
+  if (!isObject(value)) return false;
   const call = counts(value);
   if (!call) return false;
   const id = modelId(model);
@@ -302,19 +404,24 @@ export function recordCall(turn: TokenCalls, model: unknown, value: unknown): bo
     turn.unsplit = { model: unsplit && unsplit.model !== id ? null : id, total };
     return true;
   }
-  return addTokens(calls, id, call);
+  return addTokens(calls, id, call, cacheFields(value));
 }
 
-function addTokens(rows: TokenRow[], id: string | null, call: Counts) {
+function addTokens(rows: TokenRow[], id: string | null, call: Counts, cache?: CacheFields) {
   let row = rows.find((entry) => entry.model === id);
   if (!row && rows.length === 32) {
     id = null;
     row = rows.find((entry) => entry.model === null) ?? rows.at(-1);
   }
-  if (!row) rows.push({ model: id, ...call });
+  if (!row) rows.push({ model: id, ...call, ...cache });
   else {
+    const readReported = (!row.input || row.readReported) && (!call.input || cache?.readReported);
+    const writeReported =
+      (!row.input || row.writeReported) && (!call.input || cache?.writeReported);
     if (!combine(row, call)) return false;
     row.model = id;
+    row.readReported = readReported;
+    row.writeReported = writeReported;
   }
   return true;
 }

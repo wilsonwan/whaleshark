@@ -5,7 +5,7 @@ import type { AgentEnvironment } from "./agent-environment.ts";
 import type { LimitsExchange } from "./limits-exchange.ts";
 import type { TextCleaner } from "./clean-text.ts";
 import type { OpeningHooks } from "./acp-opening.ts";
-import type { PromptUsage } from "./acp-tokens.ts";
+import type { TokenRow } from "./acp-tokens.ts";
 import type { ProgramRunOptions, Version } from "./agent-versions.ts";
 
 /**
@@ -121,7 +121,7 @@ export interface AcpHooks {
     sessionId: string,
   ) => (Omit<Usage<number>, "cost"> & { model: string | null }) | undefined;
   readonly reportsCost?: boolean;
-  readonly promptUsage?: (result: unknown, model: string | null) => PromptUsage | undefined;
+  readonly promptUsage?: (result: unknown, model: string | null) => TokenRow | undefined;
   readonly limitsEnv?: Readonly<Record<string, string>>;
   readonly readLimits?: (run: AcpCommand, signal: AbortSignal) => Promise<Limits>;
   readonly limitStop?: (error: {

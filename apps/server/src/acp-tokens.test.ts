@@ -176,6 +176,207 @@ test("a matching reply leaves an explicit zero and a reported model intact", () 
   ]);
 });
 
+test("a matching reply assigns cache reads to the only model that processed input", () => {
+  const { usage, finish } = track();
+  const counts = { totalTokens: 30, inputTokens: 20, outputTokens: 10 };
+  const models = [
+    { model: "first", usage: { totalTokens: 20, inputTokens: 20 } },
+    { model: "second", usage: { totalTokens: 10, outputTokens: 10 } },
+  ];
+  usage.cumulative({ ...counts, models });
+  const rows = finish({ usage: { ...legacy.usage, ...counts, cachedReadTokens: 3 } });
+  expect(rows).toMatchObject([
+    { model: "first", input: 17, cacheRead: 3, cacheWrite: 0, output: 0, more: true },
+    { model: "second", input: 0, cacheRead: 0, cacheWrite: 0, output: 10 },
+  ]);
+  const next = track(rows.at(-1)!.totals!);
+  next.usage.cumulative({
+    totalTokens: 40,
+    models: [
+      { model: "first", usage: { totalTokens: 25, inputTokens: 25, cachedReadTokens: 3 } },
+      { model: "second", usage: { totalTokens: 15, inputTokens: 5, cachedWriteTokens: 1 } },
+    ],
+  });
+  expect(next.finish().slice(-2)).toMatchObject([
+    { model: "first", input: 5, output: 0, cacheRead: 0, cacheWrite: 0 },
+    { model: "second", input: 4, output: 0, cacheRead: 0, cacheWrite: 1 },
+  ]);
+});
+
+test("cache details in a matching reply stay with the call that used the input", () => {
+  const { usage, finish } = track();
+  usage.modelCall("second", { totalTokens: 8, outputTokens: 8 });
+  usage.modelCall("first", { totalTokens: 22, inputTokens: 22 });
+  usage.cumulative(two);
+  expect(finish({ usage: { ...full, ...two } })).toMatchObject([
+    { model: "second", input: 0, output: 8, cacheRead: 0, cacheWrite: 0 },
+    { model: "first", input: 18, output: 0, cacheRead: 3, cacheWrite: 1 },
+  ]);
+});
+
+test.each([undefined, "conversation"])(
+  "a new model's reads count once when the earlier one omits its cache on resume from %s",
+  (reference) => {
+    const { usage, finish } = track(undefined, false, reference);
+    const first = { model: "first", usage: { totalTokens: 20, inputTokens: 20 } };
+    const second = { model: "second", usage: { totalTokens: 10, outputTokens: 10 } };
+    usage.cumulative({ totalTokens: 30, models: [first, second] });
+    const reply = { ...legacy.usage, inputTokens: 20, outputTokens: 10, cachedReadTokens: 3 };
+    const rows = finish({ usage: reply });
+    if (reference) expect(rows).toMatchObject([{ totalsOnly: true }]);
+    const next = track(rows.at(-1)!.totals!);
+    const more = {
+      model: "second",
+      usage: { totalTokens: 15, outputTokens: 10, cachedReadTokens: 1 },
+    };
+    next.usage.cumulative({ totalTokens: 35, models: [first, more] });
+    expect(next.finish().at(-1)).toMatchObject({ model: "second", input: 4, cacheRead: 1 });
+    next.usage.cumulative({
+      totalTokens: 40,
+      models: [
+        { model: "first", usage: { totalTokens: 25, inputTokens: 25, cachedReadTokens: 3 } },
+        more,
+      ],
+    });
+    expect(next.finish()).toMatchObject([{ model: "first", input: 5, cacheRead: 0 }]);
+  },
+);
+
+test.each(["models", "calls"])(
+  "a matching reply fills only the cache fields missing from the %s",
+  (source) => {
+    const { usage, finish } = track();
+    const models = [
+      { model: "first", usage: { ...one, cachedReadTokens: 0 } },
+      { model: "second", usage: { totalTokens: 10, outputTokens: 2, cachedWriteTokens: 0 } },
+    ];
+    if (source === "calls") {
+      for (const call of models) usage.modelCall(call.model, call.usage);
+      usage.cumulative(two);
+    } else usage.cumulative({ ...two, models });
+    const rows = finish({ usage: { ...full, ...two } });
+    expect(rows).toMatchObject([
+      { model: "first", input: 13, output: 6, cacheRead: 0, cacheWrite: 1 },
+      { model: "second", input: 5, output: 2, cacheRead: 3, cacheWrite: 0 },
+    ]);
+    expect(JSON.stringify(rows)).not.toMatch(/readReported|writeReported/);
+  },
+);
+
+test("a matching reply accounts for reads already assigned to one model", () => {
+  const { usage, finish } = track();
+  usage.cumulative({
+    ...two,
+    models: [
+      { model: "first", usage: { ...one, cachedReadTokens: 2 } },
+      { model: "second", usage: { totalTokens: 10, outputTokens: 2 } },
+    ],
+  });
+  expect(finish({ usage: { ...legacy.usage, cachedReadTokens: 3 } })).toMatchObject([
+    { model: "first", input: 12, output: 6, cacheRead: 2 },
+    { model: "second", input: 7, output: 2, cacheRead: 1 },
+  ]);
+});
+
+test("a corrected model breakdown at the same total replaces the saved cache split", () => {
+  const { usage, finish } = track();
+  function reading(first: number, second: number) {
+    usage.cumulative({
+      ...two,
+      models: [
+        { model: "first", usage: { ...one, cachedReadTokens: first } },
+        { model: "second", usage: { totalTokens: 10, inputTokens: 8, cachedReadTokens: second } },
+      ],
+    });
+    return finish();
+  }
+  reading(3, 0);
+  const corrected = reading(1, 2);
+  expect(corrected).toMatchObject([{ totalsOnly: true }]);
+  const next = track(corrected[0]!.totals!);
+  next.usage.cumulative({
+    totalTokens: 35,
+    models: [
+      { model: "first", usage: { totalTokens: 25, outputTokens: 6, cachedReadTokens: 2 } },
+      { model: "second", usage: { totalTokens: 10, inputTokens: 8 } },
+    ],
+  });
+  expect(next.finish().at(-1)).toMatchObject({ model: "first", input: 4, cacheRead: 1 });
+});
+
+test("a partial model list keeps its cache counts when the other tokens are output", () => {
+  const { usage, finish } = track();
+  usage.cumulative({
+    totalTokens: 30,
+    outputTokens: 16,
+    models: [{ model: "first", usage: full }],
+  });
+  expect(finish()).toMatchObject([
+    { model: "first", input: 10, output: 6, cacheRead: 3, cacheWrite: 1 },
+    { model: null, input: 0, output: 10, cacheRead: 0, cacheWrite: 0 },
+  ]);
+});
+
+test("an ambiguous cache split leaves only uncertain input unpriced", () => {
+  const { usage, finish } = track();
+  const models = [
+    { model: "first", usage: one },
+    { model: "second", usage: { totalTokens: 10, outputTokens: 2 } },
+  ];
+  usage.cumulative({ ...two, models });
+  const rows = finish({ usage: { ...legacy.usage, cachedReadTokens: 3 } });
+  expect(rows).toMatchObject([
+    { model: "first", input: 11, output: 6, cacheRead: 0 },
+    { model: "second", input: 5, output: 2, cacheRead: 0 },
+    { model: null, input: 3, output: 0, cacheRead: 3 },
+  ]);
+  const next = track(rows.at(-1)!.totals!);
+  next.usage.cumulative({
+    totalTokens: 40,
+    models: [
+      { model: "first", usage: { totalTokens: 25, outputTokens: 6, cachedReadTokens: 3 } },
+      { model: "second", usage: { totalTokens: 15, outputTokens: 2, cachedReadTokens: 0 } },
+    ],
+  });
+  expect(next.finish().slice(-2)).toMatchObject([
+    { model: "first", input: 5, cacheRead: 0 },
+    { model: "second", input: 5, cacheRead: 0 },
+  ]);
+});
+
+test("a model that wrote all of its input leaves the reads to the other model", () => {
+  const { usage, finish } = track();
+  usage.cumulative({
+    ...two,
+    models: [
+      { model: "first", usage: { ...one, cachedWriteTokens: 0 } },
+      { model: "second", usage: { totalTokens: 10, outputTokens: 2 } },
+    ],
+  });
+  expect(finish({ usage: { ...full, ...two, cachedWriteTokens: 8 } })).toMatchObject([
+    { model: "first", input: 11, output: 6, cacheRead: 3, cacheWrite: 0 },
+    { model: "second", input: 0, output: 2, cacheRead: 0, cacheWrite: 8 },
+  ]);
+});
+
+test("only the new input counts when locating cache writes after a previous turn", () => {
+  const { usage, finish } = track();
+  const first = { model: "first", usage: { totalTokens: 10, inputTokens: 10 } };
+  usage.cumulative({ totalTokens: 10, models: [first] });
+  finish();
+  usage.cumulative({
+    ...two,
+    models: [
+      { model: "first", usage: { totalTokens: 18, inputTokens: 10 } },
+      { model: "second", usage: { totalTokens: 12, inputTokens: 12 } },
+    ],
+  });
+  expect(finish({ usage: { ...legacy.usage, cachedWriteTokens: 4 } })).toMatchObject([
+    { model: "first", input: 0, output: 8, cacheWrite: 0 },
+    { model: "second", input: 8, output: 0, cacheWrite: 4 },
+  ]);
+});
+
 test("the next total excludes calls already counted between readings, even after resume", () => {
   const run = track();
   run.usage.cumulative({ ...one, models: [{ model: "actual", usage: one }] });

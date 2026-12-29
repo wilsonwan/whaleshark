@@ -6,7 +6,7 @@ import {
   accountCalls,
   cumulativeDifference,
   difference,
-  modelKey,
+  modelTotals,
   readCumulative,
   recordCall,
   splitDelta,
@@ -14,6 +14,7 @@ import {
   validCounts,
   withCallDetails,
   withModelDetails,
+  withPriorCache,
   withPromptDetails,
   type Counts,
   type Cumulative,
@@ -31,6 +32,13 @@ type AcpTotals = UsageSoFar & {
   countedCalls?: Counts;
   runningTotal?: number;
 };
+
+function usageEvent(
+  { readReported: _read, writeReported: _write, ...row }: TokenRow,
+  cost: number | null,
+): UsageEvent {
+  return { type: "usage", ...row, cost };
+}
 
 export class AcpUsage {
   readonly #key: string;
@@ -185,7 +193,8 @@ export class AcpUsage {
       this.#tokenBaseline = true;
     }
     this.#runningTotal = amount;
-    if ("counts" in next && amount >= total(this.#snapshot ?? zero)) this.#turn.cumulative = next;
+    if ("counts" in next && amount >= total(this.#snapshot ?? zero))
+      this.#turn.cumulative = withPriorCache(next, this.#byModel);
   }
 
   read(cost: unknown) {
@@ -314,7 +323,9 @@ export class AcpUsage {
     this.#countedCalls = undefined;
     this.#snapshot = counts;
     this.#tokenBaseline = true;
-    this.#byModel = new Map(models.map(({ model, ...row }) => [modelKey(model), row]));
+    const split =
+      delta && !caughtUp ? splitDelta(delta, calls, models, previous, detailed) : undefined;
+    this.#byModel = modelTotals(counts, models, previous, split);
     if (!known) return calls;
     if (!delta) {
       this.#drop("invalid ACP token delta");
@@ -324,7 +335,6 @@ export class AcpUsage {
       if (calls.length) this.#countCalls(calls);
       return calls;
     }
-    const split = splitDelta(delta, calls, models, previous, detailed);
     if (split) return split;
     if (unsplit && !calls.length)
       return [{ model: unsplit.total === total(delta) ? unsplit.model : null, ...delta }];
@@ -339,15 +349,14 @@ export class AcpUsage {
     );
     if (this.#costBaseline && tokens.length === 1 && tokens[0]?.model && rows.size === 1) {
       const [cost] = rows.values();
-      this.#report({ type: "usage", ...tokens[0], cost: cost!, totals });
+      this.#report({ ...usageEvent(tokens[0], cost!), totals });
       return;
     }
     const events: UsageEvent[] = [];
     for (const [model, amount] of rows)
       if (!tokens.some((row) => row.model === model))
         events.push({ type: "usage", model, ...zero, cost: amount });
-    for (const row of tokens)
-      events.push({ type: "usage", ...row, cost: rows.get(row.model) ?? null });
+    for (const row of tokens) events.push(usageEvent(row, rows.get(row.model) ?? null));
     const last = events.pop();
     for (const event of events) this.#report({ ...event, more: true });
     if (last) this.#report({ ...last, totals });

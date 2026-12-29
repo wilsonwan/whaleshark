@@ -1873,6 +1873,42 @@ test("only the active session can contribute token updates to a prompt", async (
   await run.session.close();
 });
 
+test("the prompt reply can complete cache counts from a running model breakdown", async () => {
+  const counts = { totalTokens: 30, inputTokens: 20, outputTokens: 10 };
+  const models = [
+    { model: "one", usage: { totalTokens: 20, inputTokens: 20 } },
+    { model: "two", usage: { totalTokens: 10, outputTokens: 10 } },
+  ];
+  const update = updateOf({
+    sessionUpdate: "usage_update",
+    size: 100,
+    used: 30,
+    cumulativeUsage: { ...counts, models },
+  });
+  const run = await peer(
+    optionState("three"),
+    ({ method, id }) => {
+      if (method !== "session/prompt") return "";
+      return (
+        update +
+        response(id, {
+          stopReason: "end_turn",
+          usage: { ...counts, cachedReadTokens: 3, cachedWriteTokens: 0, thoughtTokens: 0 },
+        })
+      );
+    },
+    "session/new",
+    { ...conversationHooks, promptUsage: copilot.promptUsage },
+  );
+  await run.session.startTurn("work", []);
+  await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+  expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
+    { model: "one", input: 17, cacheRead: 3, output: 0, more: true },
+    { model: "two", input: 0, cacheRead: 0, output: 10 },
+  ]);
+  await run.session.close();
+});
+
 test.each([true, false])(
   "a request cancellation follows a stop only when sent (%s)",
   async (stop) => {
