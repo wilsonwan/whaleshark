@@ -50,13 +50,19 @@ export function twoComputers({
     isAnswerLost: false,
     /** Whether the desk is of a version that does not tell of the turns of a starter. */
     hidesTurns: false,
+    /** Whether the desk is of a version that does not tell of pull requests. */
+    hidesPulls: false,
     deliverEarly: false,
     shares: true,
     lampIs: {} as Partial<Described>,
     deskIs: {} as Partial<Described>,
   };
-  const told = ({ starterTurn, ...news }: News) =>
-    onWire<News>({ ...news, ...(!link.hidesTurns && { starterTurn }) });
+  const told = ({ starterTurn, pull, ...news }: News) =>
+    onWire<News>({
+      ...news,
+      ...(!link.hidesTurns && { starterTurn }),
+      ...(!link.hidesPulls && { pull }),
+    });
   const described = async (work: LinkedWork, is: Partial<Described>): Promise<Described> => ({
     ...(await work.describe()),
     projects: [{ key: "example.com/api", name: "API" }],

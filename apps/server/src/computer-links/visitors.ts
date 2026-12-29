@@ -17,7 +17,14 @@ import { branchName, sessionTools, type Conversation } from "../tools/session-to
 import type { AwayStore } from "./away-store.ts";
 import type { Described } from "./describe.ts";
 import type { ToolCall, ToolEntry, ToolOutcome, ToolSessions } from "../tools/catalogue.ts";
-import { maxAskedAtOnce, claimSchema, maxReportLength, type Claim, type News } from "./wire.ts";
+import {
+  claimSchema,
+  isSamePull,
+  maxAskedAtOnce,
+  maxReportLength,
+  type Claim,
+  type News,
+} from "./wire.ts";
 
 /** The session tools that another computer may use here. */
 export const visitorTools = [
@@ -338,7 +345,14 @@ export class Visitors {
   changed(previous: SessionEntity | undefined, current: SessionEntity): void {
     const starter = starterOf(current);
     if (!starter || !this.#options.isLinked(starter.computer)) return;
-    if (previous && markOf(previous) === markOf(current)) return;
+    const isArchived = !("removed" in current.data) && current.data.archivedAt != null;
+    if (!previous && isArchived) return;
+    if (
+      previous &&
+      markOf(previous) === markOf(current) &&
+      (isArchived || isSamePull(pullOf(previous), pullOf(current)))
+    )
+      return;
     const news = this.#news(current.id);
     if (news) this.#options.send(starter.computer, news);
   }
@@ -360,6 +374,7 @@ export class Visitors {
     const clean = (text: string) => conversation.scrub(id, text);
     const isResting = data.state !== "working" && data.state !== "needs-you";
     const last = isResting ? lastTurn(conversation, id) : {};
+    const pull = pullOf({ data });
     return {
       session: id,
       starter: starter.session,
@@ -376,6 +391,7 @@ export class Visitors {
       }),
       ...(last.error !== undefined && { error: cutString(clean(last.error), 1000) }),
       starterTurn: conversation.starterTurn(id),
+      ...(pull && { pull }),
     };
   }
 }
@@ -385,6 +401,12 @@ const starterOf = ({ data }: SessionEntity) =>
 
 const markOf = ({ data }: SessionEntity) =>
   "removed" in data ? "" : JSON.stringify([data.state, data.request?.id, data.lastActivity]);
+
+function pullOf({ data }: Pick<SessionEntity, "data">): News["pull"] {
+  if ("removed" in data || !data.pullRequest) return undefined;
+  const { number, state } = data.pullRequest;
+  return { number, state };
+}
 
 const hasFiles = (input: unknown) =>
   typeof input === "object" && input !== null && "attachments" in input && !!input.attachments;

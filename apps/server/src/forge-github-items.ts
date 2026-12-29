@@ -39,6 +39,7 @@ const checksAtOnce = 100;
 const maxLayers = 50;
 
 export const detailFields = `isCrossRepository reviewDecision mergeStateStatus
+  autoMergeRequest { enabledAt } isInMergeQueue
   reviewRequests(first:100) { nodes { requestedReviewer { ... on User { login } } } }`;
 const stackFields = `stack { number size baseRefName
   entries(first:${maxLayers}) { nodes { position pullRequest { number state } } } }`;
@@ -94,7 +95,7 @@ function stackOf(value: unknown): PullStack | null {
 
 export function pullDetails(data: Node, viewer: unknown): PullDetails {
   const login = nullable(viewer, record)?.login;
-  const requests = data.reviewRequests;
+  const { reviewRequests: requests, autoMergeRequest, isInMergeQueue } = data;
   return {
     mergeable: mergeState(data.mergeStateStatus),
     review: reviewDecision(data.reviewDecision),
@@ -105,6 +106,9 @@ export function pullDetails(data: Node, viewer: unknown): PullDetails {
           ({ requestedReviewer }) => nullable(requestedReviewer, record)?.login === login,
         ),
       }),
+    ...((autoMergeRequest !== undefined || isInMergeQueue !== undefined) && {
+      landing: autoMergeRequest != null || isInMergeQueue === true,
+    }),
     ...(data.stack !== undefined && { stack: nullable(data.stack, stackOf) }),
   };
 }

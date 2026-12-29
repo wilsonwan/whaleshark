@@ -235,6 +235,16 @@ test("the link accepts new link kinds and nullable addresses but keeps the forge
     expect(pullRequestSummarySchema.safeParse({ ...summary, ...invalid }).success).toBe(false);
 });
 
+test("a summary says that a pull request is landing or leaves it out, and an older app reads both", () => {
+  const summary = { number: 42, state: "open", checks: "pending", failed: 0, pending: 1 };
+  const landing = { ...summary, landing: true };
+  expect(pullRequestSummarySchema.parse(landing)).toEqual(landing);
+  expect(pullRequestSummarySchema.parse(summary)).toEqual(summary);
+  expect(pullRequestSummarySchema.safeParse({ ...summary, landing: false }).success).toBe(false);
+  const older = pullRequestSummarySchema.omit({ landing: true });
+  expect(older.parse(landing)).toEqual(summary);
+});
+
 test("generation bounds the input, output and largest escaped reply", () => {
   const { params, result } = methods["pullRequests.generate"];
   const session = "🌊".repeat(200);

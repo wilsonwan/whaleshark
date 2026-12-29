@@ -2195,11 +2195,11 @@ Include `target`, `repository`, `login` and `number` on every request. The same 
 - `forge.merge` takes `expectedHead` and `method` (`merge`, `squash` or `rebase`). With `forge-confirmation`, send the confirmed base branch name as `expectedBase`. A changed base gives `forge_conflict` before the merge request. For merge and squash only, optional `title` and `message` follow the edit limits. Edits and merge text get no footer. A confirmed merge returns `merged: true` and `commit` (null if absent). Display `merge_refused` as plain text, revealing directional characters. Unknown mergeability still permits a merge attempt.
 - `forge.setAutoMerge` takes `enabled`. Include both `method` and `expectedHead` when enabling and neither when disabling. The returned `autoMerge` has `enabled` and `method` (null when off).
 
-After a confirmed merge, close, reopen or draft change the server refreshes all linked sessions separately. If a write may have happened or a follow-up read failed, reload before deciding what to do next.
+After a confirmed merge, close, reopen, draft change or change of automatic merging the server refreshes all linked sessions separately. If a write may have happened or a follow-up read failed, reload before deciding what to do next.
 
 ## Pull requests
 
-A session can link to several pull requests, see [Session links](#session-links). Everything in this section except `pullRequests.watch` means its main one: the open one of the branch the session is on, else the open one linked last, else the one linked last. In the directory, `session.data.pullRequest` is either `null` or a summary with `number`, `state` (open, draft, merged or closed), `checks` (none, pending, passed or failed), and the counts `failed` and `pending` capped at 99,999 each. Treat an absent field as `null`. Only a change to this summary produces a directory change.
+A session can link to several pull requests, see [Session links](#session-links). Everything in this section except `pullRequests.watch` means its main one: the open one of the branch the session is on, else the open one linked last, else the one linked last. In the directory, `session.data.pullRequest` is either `null` or a summary with `number`, `state` (open, draft, merged or closed), `checks` (none, pending, passed or failed), and the counts `failed` and `pending` capped at 99,999 each. `landing: true` marks an open one that merges without anyone, because automatic merging is on or it is in a merge queue. Failed checks, a conflict or a missing review do not change it. It is absent when neither is so, for a draft, merged or closed one, and when the server does not know. Treat an absent `pullRequest` as `null`. Only a change to this summary produces a directory change.
 
 - `pullRequests.get` takes `session`. It reads the database and Git locally. It returns the stored `pullRequest` or `null`, the current `branch` or `null` for detached HEAD, whether it has an `upstream`, the push `repository` as `{ forge, owner, name }` or `null` without a supported remote, and `suggestedBase`. The suggestion is the head of the linked, open pull request the branch was started from, else the worktree's remote base if its remote matches, then the remote's locally recorded default branch, otherwise `null`.
 - `pullRequests.refresh` takes `session` and optionally `force`. It returns the same fields after reading the forge. It reads every open linked pull request and issue, each in its original repository, even if the push remote changed. With `force` it also reads the merged and closed ones. When no linked pull request is of the current branch, it searches for one. It fails when the main one could not be read.
@@ -3367,7 +3367,16 @@ An agent creator also appears as `startedBy` and limits the new session
 to the lower of its saved and current permission modes. A target with
 `kind: "self"` takes a top-level `session`. A running turn gets a queued
 follow-up. Archived sessions are skipped. A missing session disables the
-schedule. Archiving an agent creator disables its schedules.
+schedule.
+
+Archiving an agent creator disables those of its schedules that are
+enabled and have a `nextDueAt`, with a `disabledReason` that says they
+turn on again with the session. Every way to unarchive that session
+enables exactly those again, counted from that moment. A schedule that
+was disabled for another reason, or that a person switched on or off in
+the meantime, keeps its state. Missed times leave no runs. A
+`once` whose time has passed, or a schedule whose next time cannot be
+worked out, stays disabled with a reason that says so.
 
 An agent switch fails with `session_busy` while a scheduled delivery to
 that session waits for a slot or starts. If delivery reaches the session

@@ -102,6 +102,8 @@ export interface PullDetails {
   reviewRequested?: boolean;
   fromFork?: boolean;
   stack?: PullStack | null;
+  /** Automatic merging is on, or it is in a merge queue. It means nothing unless the state is open. */
+  landing?: boolean;
 }
 
 export interface ForgeItem {

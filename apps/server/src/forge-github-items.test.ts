@@ -1,4 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
+import { pullDetails } from "./forge-github-items.ts";
+import { date } from "./forge-read-test-support.ts";
 import { repository, standIn, token } from "./forge-test-support.ts";
 import { none, pull, pulls, sha } from "./pull-request-test-support.ts";
 import { root, useSessionServers } from "./test-session-server.ts";
@@ -121,6 +123,26 @@ test("a stack comes in order with its base, size and which layers are open", asy
       },
     },
   ]);
+});
+
+test.each([
+  ["automatic merging only", { autoMergeRequest: { enabledAt: date } }, true],
+  ["a merge queue only", { isInMergeQueue: true }, true],
+  ["both", { autoMergeRequest: { enabledAt: date }, isInMergeQueue: true }, true],
+  ["neither", {}, false],
+])("a reading of %s says whether the pull request is landing", async (_, graph, landing) => {
+  const gh = standIn(root);
+  gh.answer(none, other(42, { graph }));
+  expect(await gh.forge.readItems([item(42)], gh.request())).toMatchObject([
+    { details: { landing } },
+  ]);
+  expect(gh.api()).toHaveLength(1);
+});
+
+test("an answer without the two fields does not say whether a pull request is landing", () => {
+  expect(pullDetails({}, null)).not.toHaveProperty("landing");
+  expect(pullDetails({ autoMergeRequest: null }, null)).toHaveProperty("landing", false);
+  expect(pullDetails({ isInMergeQueue: false }, null)).toHaveProperty("landing", false);
 });
 
 test("an address names a pull request or an issue on GitHub, and nothing else does", () => {

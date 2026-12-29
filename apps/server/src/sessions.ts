@@ -1816,7 +1816,7 @@ export class Sessions implements ToolSessions {
       job: job?.id,
       watch: watch?.number,
     };
-    inDurableTransaction(this.#options.db, () => {
+    const publishSchedules = inDurableTransaction(this.#options.db, () => {
       if (!source && !schedule && !job && !watch && !told)
         wroteAgain(this.#options.db, params.session, archived);
       this.#store.appendEntry(live.record.id, { ...entry, text });
@@ -1830,11 +1830,14 @@ export class Sessions implements ToolSessions {
       if (!source && !schedule && !job && !watch) this.#resetWatch(live);
       this.#options.attachments.queue(ids(attachments), live.record.id, entry.id, now);
       this.#store.updateSession({ ...live.record, ...written });
+      return archived ? this.#schedules?.unarchive([live.record.id]) : undefined;
     });
+    publishSchedules?.();
     const cancelled = live.record.continueAt !== null;
     this.#changeQueue(live, written);
     if (cancelled) this.#continues.schedule();
     this.#put(live);
+    if (archived) this.#unarchived(live);
     this.#options.log(
       `Queued the message ${entry.id} in session ${live.record.id} ${kind === "steer" ? "to steer the running turn" : "as a follow-up"}`,
     );
@@ -2311,7 +2314,8 @@ export class Sessions implements ToolSessions {
           clearWatches(this.#options.db, live.record.id);
         }
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
-      if (archived) return this.#schedules?.archive(affected.map((live) => live.record.id));
+      const sessions = affected.map((live) => live.record.id);
+      return archived ? this.#schedules?.archive(sessions) : this.#schedules?.unarchive(sessions);
     };
     let publish: ReturnType<typeof save>;
     if (moved) {
@@ -6691,6 +6695,8 @@ export class Sessions implements ToolSessions {
     let cutOff: Turn["cutOff"];
     let queuedMessage: Turn["queuedMessage"];
     let messageSeq: number | undefined;
+    const broughtBack = live.record.archivedAt !== null && next.archivedAt === null;
+    let publishSchedules: (() => void) | undefined;
     const timelines = parent ? [live.timeline, parent.timeline] : [live.timeline];
     const save = () => {
       this.#cancelIdle(live);
@@ -6828,9 +6834,11 @@ export class Sessions implements ToolSessions {
         this.#cutOff.saveRecovery(next.id, { seq: next.seq, prefix: recoveryPrefix });
       this.#store.updateSession(next);
       if (this.#keepsPoints(live)) this.#points.begin(next.id, firstSeq, now);
+      if (broughtBack) publishSchedules = this.#schedules?.unarchive([next.id]);
     };
     Timeline.commitAll(timelines, save, entry !== undefined);
     live.record = next;
+    publishSchedules?.();
     if (cut) {
       this.#options.attachments.removeFiles(removed);
       this.#forgetShown(live);

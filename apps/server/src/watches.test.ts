@@ -264,6 +264,23 @@ test("one state read covers both check kinds and submitted lines on older review
   expect(data.comments[2]).toMatchObject({ line: 3, path: "src/file", at: Date.parse(date) });
   expect(data.comments[3]?.path).toBeUndefined();
 });
+test("a watch learns in its one request that a pull request is landing, and that it no longer is", async () => {
+  const gh = standIn(root);
+  const off = { autoMergeRequest: null, isInMergeQueue: false };
+  for (const [index, [fields, landing]] of (
+    [
+      [off, false],
+      [{ ...off, autoMergeRequest: { enabledAt: date } }, true],
+      [{ ...off, isInMergeQueue: true }, true],
+      [off, false],
+    ] as const
+  ).entries()) {
+    gh.answer(state([], fields));
+    const reading = await gh.forge.watchState(repository, 42, null, gh.request());
+    expect(reading.details).toHaveProperty("landing", landing);
+    expect(gh.api()).toHaveLength(index + 1);
+  }
+});
 test("a watched check keeps its approval link and wakes only if it later fails", async () => {
   const gh = standIn(root);
   const held = {

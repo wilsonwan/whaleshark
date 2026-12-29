@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
-import { missionLimits, type ParsedParams, type Result } from "@whaleshark/protocol";
+import { missionLimits, weekdays, type ParsedParams, type Result } from "@whaleshark/protocol";
 import type { AdapterEvent } from "../adapter.ts";
 import { AwayStore } from "../computer-links/away-store.ts";
 import { GitHub } from "../forge-github.ts";
@@ -1120,6 +1120,58 @@ test("archiving puts the sessions away with the project, and bringing it back br
   expect(h.data(chief).archivedAt).not.toBeNull();
   await h.ask("missions.archive", { id, archived: false });
   for (const key of [chief, session]) expect(h.data(key).archivedAt).toBeNull();
+});
+
+test("bringing a project back turns on the automations of the sessions that come back with it", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [one, two] = await addParts(h, chief, "One", "Two");
+  const worker = await launchPart(h, chief, one!);
+  const earlier = await launchPart(h, chief, two!);
+  const schedules = h.sessions.schedules!;
+  const create = async (session: string) => {
+    const time = {
+      kind: "daily" as const,
+      days: [...weekdays],
+      times: ["09:00"],
+      zone: "Europe/London",
+    };
+    const { schedule } = await schedules.create(
+      {
+        name: "Check",
+        prompt: "Look at the shop",
+        enabled: true,
+        trigger: { kind: "time", time },
+        target: { kind: "self", session },
+      },
+      { kind: "agent", session },
+    );
+    return schedule.id;
+  };
+  const [ofChief, ofWorker, ofEarlier] = [
+    await create(chief),
+    await create(worker),
+    await create(earlier),
+  ];
+  const read = (key: string) => schedules.get(key).schedule;
+  for (const session of [chief, worker, earlier]) await h.end(session);
+  await h.ask("sessions.archive", { session: earlier, archived: true });
+  await h.ask("missions.archive", { id, archived: true });
+  for (const key of [ofChief, ofWorker, ofEarlier])
+    expect(read(key)).toMatchObject({ enabled: false, nextDueAt: null });
+  const week = 7 * 24 * 60 * 60_000;
+  await h.wake(week);
+  await h.ask("missions.archive", { id, archived: false });
+  const now = h.clock.now();
+  for (const key of [ofChief, ofWorker]) {
+    const { enabled, nextDueAt, disabledReason } = read(key);
+    expect({ enabled, disabledReason }).toEqual({ enabled: true, disabledReason: null });
+    expect(nextDueAt).toBeGreaterThan(now);
+    expect(nextDueAt).toBeLessThanOrEqual(now + week / 7);
+    expect(schedules.runs({ id: key }).runs).toEqual([]);
+  }
+  expect(h.sessions.isArchived(earlier)).toBe(true);
+  expect(read(ofEarlier)).toMatchObject({ enabled: false, nextDueAt: null });
 });
 
 test("an answer cannot reopen the coordinator during a project archive", async () => {

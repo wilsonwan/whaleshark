@@ -60,6 +60,10 @@ const historyLimit = 200;
 const eligible = `enabled=1 AND next_due_at IS NOT NULL AND
   (SELECT count(*) FROM schedule_runs WHERE schedule=schedules.id AND ended_at IS NULL) < ${historyLimit}`;
 
+/** The stored mark of an automation that turns on again when the session that made it is brought back. */
+export const archivedReason =
+  "its session is archived. It turns on again when the session is brought back";
+
 export class ScheduleStore {
   #db: DatabaseSync;
   constructor(db: DatabaseSync) {
@@ -143,9 +147,16 @@ export class ScheduleStore {
   archive(session: string, now: number) {
     return this.#db
       .prepare(`UPDATE schedules SET enabled=0,next_due_at=NULL,updated_at=max(?,updated_at+1),
-      disabled_reason='the session that made it was archived' WHERE creator=? RETURNING id`)
-      .all(now, session)
+      disabled_reason=? WHERE creator=? AND enabled=1 AND next_due_at IS NOT NULL RETURNING id`)
+      .all(now, archivedReason, session)
       .map((row) => String(row.id));
+  }
+
+  offByArchiving(session: string) {
+    return this.#db
+      .prepare("SELECT * FROM schedules WHERE creator=? AND enabled=0 AND disabled_reason=?")
+      .all(session, archivedReason)
+      .map(readSchedule);
   }
 
   earliest() {
