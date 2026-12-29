@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 const val SHARED_PROJECTS = "shared-projects"
 
 const val FOLDER_PINS = "folder-pins"
+const val FOLDER_ORDER = "folder-order"
 
 private const val FOLDER = "folder:"
 

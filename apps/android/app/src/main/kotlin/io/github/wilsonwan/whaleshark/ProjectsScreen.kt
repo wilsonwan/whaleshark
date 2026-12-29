@@ -64,7 +64,10 @@ internal fun ProjectsScreen(
     leave: () -> Unit,
 ) {
     val directories = machines.map { key(it.entry.id) { it.entry.id to it.directory() } }
-    val joined = orderedProjects(machines, directories)
+    val automatic = orderedProjects(machines, directories)
+    val connections = machines.mapNotNull { key(it.entry.id) { it.state() as? Connected } }
+    val order = rememberFolderOrder(automatic, connections)
+    val joined = order?.folders ?: automatic
     val list = rememberLazyListState()
     val chosen = rememberSaveable { mutableStateOf<String?>(null) }
     val directory = directories.find { it.first == machine.entry.id }?.second ?: return
@@ -75,7 +78,7 @@ internal fun ProjectsScreen(
     val open = sheet?.let { joined.find { one -> one.on(machine.entry.id)?.id == it.id } }
     if (sheet != null && open != null)
         key(machine.entry.id, sheet) {
-            ProjectPage(machine, sheet, open, joined, machines, leave)
+            ProjectPage(machine, sheet, open, joined, machines, order, chosen.value, leave)
         }
     else if (adder != null) {
         val trusting = adder.trusting?.let { id -> directory.project(id)?.let { id to it } }
@@ -133,7 +136,7 @@ internal fun ProjectsScreen(
                     )
             }
         }
-    } else ProjectRows(machine, machines, joined, list, chosen, pick, back)
+    } else ProjectRows(machine, machines, joined, order, list, chosen, pick, back)
 }
 
 private val statusRoom = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 4.dp)
@@ -144,6 +147,7 @@ private fun ProjectRows(
     machine: Machine,
     machines: List<Machine>,
     joined: List<JoinedProject>,
+    order: FolderOrder?,
     list: LazyListState,
     chosen: MutableState<String?>,
     pick: (String) -> Unit,
@@ -212,6 +216,7 @@ private fun ProjectRows(
             else joined.filter { it.on(only.entry.id) == null && it.way != null }
         LazyColumn(Modifier.testTag("project-list"), list, PaddingValues(vertical = 8.dp)) {
             val (active, archived) = rows.partition { !it.archived }
+            if (order != null) item("folder-order") { FolderOrderChoice(order, active + archived) }
             items(active + archived, key = { it.id }) { project ->
                 if (project === archived.firstOrNull()) Group("Archived")
                 val lead =
@@ -256,6 +261,29 @@ private fun ProjectRows(
                 item("offers") { Offers(only, offered, machines, waiting) }
         }
     }
+}
+
+@Composable
+private fun FolderOrderChoice(order: FolderOrder, visible: List<JoinedProject>) {
+    val reading = LocalReading.current
+    var failed by remember(order) { mutableStateOf(false) }
+    Group(
+        "Folder order",
+        "Automatic puts pinned folders first. Manual keeps folders where you put them.",
+    )
+    Segments(
+        listOf(Segment("Automatic", "folder-automatic"), Segment("Manual", "folder-manual")),
+        if (order.manual) 1 else 0,
+        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        stacks = true,
+    ) { selected ->
+        if (selected == 0) {
+            failed = false
+            reading.automaticFolders()
+        } else if (!order.manual) failed = !reading.arrangeFolders(order.capture(visible))
+    }
+    if (failed || order.full)
+        Box(Modifier.padding(horizontal = 20.dp)) { MessageLine(ORDER_TOO_LARGE) }
 }
 
 private val nothingToBring = MutableStateFlow(emptyList<Bringing>())

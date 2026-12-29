@@ -29,6 +29,62 @@ class JoinedProjectsTest {
     }
 
     @Test
+    fun visibleMovesKeepThePlacesOfArchivedAndDisconnectedFoldersAcrossRenames() {
+        val original =
+            snapshot(
+                "a" to project("Notes"),
+                "b" to project("Notes"),
+                "old" to project("Old").copy(archived = true),
+            )
+        val initial = joinProjects(listOf("here" to original))
+        val saved = listOf("project:b", "project:old", "project:away", "project:a")
+        val order = FolderOrder(initial, saved, manual = true)
+        val visible = order.folders.filterNot { it.archived }
+        assertEquals(listOf("here/b", "here/a"), visible.map { it.id })
+        val moved = order.move(visible, 0, 1)
+        assertEquals(listOf("project:a", "project:old", "project:away", "project:b"), moved)
+        val restored =
+            snapshot(
+                "old" to project("Old"),
+                "b" to project("Apple"),
+                "a" to project("Zebra"),
+                "c" to project("Notes"),
+                "d" to project("Atlas"),
+            )
+        val next =
+            joinProjects(
+                listOf(
+                    "here" to restored,
+                    "there" to snapshot("away" to project("Library"), "e" to project("notes")),
+                )
+            )
+        assertEquals(
+            listOf("here/a", "here/old", "there/away", "here/b", "here/d", "here/c", "there/e"),
+            FolderOrder(next, moved, manual = true).folders.map { it.id },
+        )
+    }
+
+    @Test
+    fun aSharedIdentityStillMatchesOnTheOnlyComputerLeft() {
+        val folder =
+            joinProjects(listOf("office" to snapshot("b" to project("Atlas", "folder:atlas"))))
+        val saved = listOf("project:a\nshared:folder:atlas", "project:away")
+        val both =
+            joinProjects(
+                listOf(
+                    "here" to snapshot("a" to project("Atlas", "folder:atlas")),
+                    "office" to snapshot("b" to project("Atlas", "folder:atlas")),
+                )
+            )
+        val newlyJoined = FolderOrder(both, listOf("project:a", "project:away"), manual = true)
+        assertEquals(true, newlyJoined.hasNew)
+        assertEquals(saved, newlyJoined.sequence)
+        val order = FolderOrder(folder, newlyJoined.sequence, manual = true)
+        assertEquals(saved, order.sequence)
+        assertEquals(false, order.hasNew)
+    }
+
+    @Test
     fun theOriginalFolderKeepsItsPinWhenTheServerWithdrawsItsKey() {
         val before = snapshot("z" to project("Notes", "folder:notes"))
         val pin = joinProjects(listOf("office" to before)).single().pinKey

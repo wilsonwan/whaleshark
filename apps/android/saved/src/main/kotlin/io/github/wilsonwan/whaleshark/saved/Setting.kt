@@ -153,12 +153,18 @@ object Settings {
 
     /** Reads as every name that is stored, also one unknown here, and then the names missing. */
     val sidebarOrder = order("sidebar.order", listOf("forge", "bots", "automations"))
+    val folderOrderMode = word("sidebar.folderOrderMode", "automatic", "automatic", "manual")
+    val folderOrder = order("sidebar.folderOrder", emptyList(), 1024, 512)
     val pinnedFolders = order("sidebar.pinnedFolders", emptyList(), 1024, 512)
 
-    fun canPin(pins: List<String>): Boolean {
-        val value = pinnedFolders.write(pins)
-        return pinnedFolders.read(value) != null && value.toString().toByteArray().size <= 32 * 1024
+    private fun fits(setting: Setting<List<String>>, keys: List<String>): Boolean {
+        val value = setting.write(keys)
+        return setting.read(value) != null && value.toString().toByteArray().size <= 32 * 1024
     }
+
+    fun canPin(pins: List<String>) = fits(pinnedFolders, pins)
+
+    fun canOrder(keys: List<String>) = fits(folderOrder, keys)
 
     val sidebarForge = yesNo("sidebar.forge", true)
     val sidebarBots = yesNo("sidebar.bots", true)
@@ -275,6 +281,8 @@ object Settings {
                 fetchFirst,
                 sidebarOrder,
                 pinnedFolders,
+                folderOrderMode,
+                folderOrder,
                 sidebarForge,
                 sidebarBots,
                 sidebarAutomations,

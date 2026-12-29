@@ -132,6 +132,91 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun choosingManualKeepsTheShownOrderEvenForFoldersWithoutSessions() = runTest {
+        computers("laptop" to listOf(atlas), "office" to listOf(notes)) {
+            features = features + FOLDER_ORDER + FOLDER_PINS
+        }
+        compose.runOnIdle { app.reading.setPins(listOf("project:n")) }
+        openSettings("projects")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        tag("folder-automatic").assertIsSelected()
+        assertTrue(top("n") < top("a"))
+        press("folder-manual")
+        val captured = listOf("project:n\nshared:folder:notes", "project:a\nshared:$KEY")
+        assertEquals(captured, app.reading.folderOrder)
+        compose.runOnIdle { app.reading.setPins(emptyList()) }
+        settle()
+        assertTrue(top("n") < top("a"))
+        press("folder-automatic")
+        assertTrue(top("a") < top("n"))
+        press("folder-manual")
+        assertTrue(top("n") < top("a"))
+        assertEquals(captured, app.reading.folderOrder)
+    }
+
+    @Test
+    fun aJoinedFolderMovesOnceAtItsFirstPositionAndKeepsMissingFolders() = runTest {
+        computers("laptop" to listOf(atlas, notes), "office" to listOf(atlasAt("b"))) {
+            features = features + FOLDER_ORDER + FOLDER_PINS
+        }
+        val hidden = "project:away"
+        val pins = listOf("project:n")
+        compose.runOnIdle {
+            app.reading.setPins(pins)
+            app.reading.arrangeFolders(listOf("project:b", hidden, "project:n", "project:a"))
+        }
+        openSettings("projects")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        assertTrue(top("a") < top("n"))
+        tag("project-row-b").assertDoesNotExist()
+        press("project-row-a")
+        fromMenu("Atlas", "menu-Move down")
+        assertEquals(
+            listOf("project:n\nshared:folder:notes", hidden, "project:a\nshared:$KEY"),
+            app.reading.folderOrder,
+        )
+        assertEquals(pins, app.reading.pinnedFolders)
+        press("back")
+        assertTrue(top("n") < top("a"))
+    }
+
+    @Test
+    fun sessionsFollowTheSharedFolderOrderAcrossComputersAndNewActivity() = runTest {
+        fun active(id: String, folder: String) =
+            FakeMachine.session(id, folder).sessionData {
+                put("unread", true)
+                put("title", "Work $id")
+            }
+        val all =
+            computers(
+                "laptop" to listOf(atlas, notes, active("s", "a"), active("t", "n")),
+                "office" to listOf(atlasAt("b"), active("u", "b")),
+            ) {
+                features = features + FOLDER_ORDER
+            }
+        val work = "project:b\nshared:$KEY"
+        val book = "project:n\nshared:folder:notes"
+        compose.runOnIdle { app.reading.arrangeFolders(listOf(book, work)) }
+        settle()
+        fun top(id: String) = tag("session-$id").fetchSemanticsNode().positionInRoot.y
+        tag("session-folder-shared:$KEY").assertExists()
+        assertTrue(top("t") < top("s") && top("t") < top("u"))
+        all.getValue("office").change(active("last", "b"))
+        settle()
+        assertTrue(top("t") < top("last"))
+        compose.runOnIdle { app.reading.arrangeFolders(listOf(work, book)) }
+        settle()
+        assertTrue(top("s") < top("t") && top("u") < top("t"))
+        press("search")
+        tag("session-folder-shared:$KEY").assertDoesNotExist()
+        press("session-search-close")
+        compose.runOnIdle { app.reading.automaticFolders() }
+        settle()
+        tag("session-folder-shared:$KEY").assertDoesNotExist()
+        compose.onNodeWithText("Recent").assertExists()
+    }
+
+    @Test
     fun joiningTwoPinsKeepsTheEarlierPositionAndUnpinsBothTogether() = runTest {
         val other = FakeMachine.project("m", "notes", "/other/notes", sharedKey = "folder:notes")
         computers("laptop" to listOf(notes, atlas), "office" to listOf(other)) {

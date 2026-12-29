@@ -1,4 +1,4 @@
-import { FolderPin, useFolderOrder } from "../folder-pins";
+import { FolderPin, useFolderArrangement } from "../folder-pins";
 import { useRepository } from "../mcp/Repository";
 import { directorySummary, machinePlace } from "../connection";
 import { ConnectionIcon } from "../machines";
@@ -29,6 +29,7 @@ import { Ellipsis, FolderPlus } from "lucide-react";
 import {
   Activity,
   type ReactElement,
+  type ReactNode,
   useEffect,
   useId,
   useLayoutEffect,
@@ -53,7 +54,8 @@ import { Menu, MenuCheckboxItem, MenuItem } from "../ui/Menu";
 import { DefaultProjectTrust } from "./MachineSetting";
 import { ProjectsFolder } from "./ProjectsFolder";
 import { chooseScope, ownScope, useScope } from "./scope";
-import { SettingsGroup, SettingsPageBody } from "./SettingsGroup";
+import { SegmentedControl } from "../ui/SegmentedControl";
+import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
 import { TitleInstructionsRow, titleTargets } from "./TitleInstructionsRow";
 
 function sessionCount(count: number) {
@@ -120,7 +122,11 @@ export function ProjectsPage() {
   const obsolete =
     !!revealSource?.machineId && (!added || source.forMachine?.(added.id) !== revealSource);
   const { chosen } = useScope();
-  const { compare, keys } = useFolderOrder();
+  const arrangement = useFolderArrangement();
+  const {
+    compare,
+    pinned: { keys },
+  } = arrangement;
   const projects = (state?.projects ?? [])
     .filter((project) => !project.withoutFolder && (chosen === null || project.machine === chosen))
     .sort(
@@ -163,15 +169,46 @@ export function ProjectsPage() {
   const counts = new Map<string, number>();
   for (const row of ownSessions(state?.sessions))
     if (row.archivedAt === null) counts.set(row.project, (counts.get(row.project) ?? 0) + 1);
+  const ids = (archived: boolean) =>
+    (entries ?? projects)
+      .filter((row) => !!(entries ? row.archived : byProject.get(row.id)?.archived) === archived)
+      .map((row) => row.id);
+  const shownFolders = ids(false);
+  const archivedFolders = ids(true);
+  const moves = (index: number, archived: boolean) => {
+    if (!arrangement.order) return null;
+    const visible = archived ? archivedFolders : shownFolders;
+    return (
+      <>
+        <MenuItem
+          disabled={index <= 0}
+          onClick={() => {
+            arrangement.move(visible, index, index - 1);
+          }}
+        >
+          Move up
+        </MenuItem>
+        <MenuItem
+          disabled={index >= visible.length - 1}
+          onClick={() => {
+            arrangement.move(visible, index, index + 1);
+          }}
+        >
+          Move down
+        </MenuItem>
+      </>
+    );
+  };
   const rows = (archived: boolean) =>
     entries
       ? entries
           .filter((entry) => !!entry.archived === archived)
-          .map((entry) => (
+          .map((entry, index) => (
             <JoinedRow
               key={entry.id}
               entry={entry}
               pinKeys={keys.get(entry.id)}
+              moves={moves(index, archived)}
               sessions={entry.projects.reduce((sum, { id }) => sum + (counts.get(id) ?? 0), 0)}
               isAlone={!all.some((other) => other !== entry && isOfOneName(entry, other))}
               isRevealed={entry.projects.some(({ id }) => id === reveal)}
@@ -179,7 +216,7 @@ export function ProjectsPage() {
           ))
       : projects
           .filter((project) => !!byProject.get(project.id)?.archived === archived)
-          .map((project) => (
+          .map((project, index) => (
             <SourceProvider
               key={project.id}
               source={source.forMachine?.(project.machine) ?? source}
@@ -188,6 +225,7 @@ export function ProjectsPage() {
                 entry={byProject.get(project.id)!}
                 project={project}
                 pinKeys={keys.get(project.id)}
+                moves={moves(index, archived)}
                 sessions={counts.get(project.id) ?? 0}
                 several={several}
                 isRevealed={project.id === reveal}
@@ -218,6 +256,26 @@ export function ProjectsPage() {
       </SettingsGroup>
       <div ref={group} className="flex flex-col gap-5">
         <SettingsGroup title="Folders" actions={<AddProjectButton />}>
+          {arrangement.order && (
+            <SettingsRow
+              name="Folder order"
+              description="Automatic puts pinned folders first. Manual keeps folders where you put them."
+              control={(id) => (
+                <SegmentedControl
+                  aria-labelledby={id}
+                  options={[
+                    { value: "automatic", label: "Automatic" },
+                    { value: "manual", label: "Manual" },
+                  ]}
+                  value={arrangement.mode}
+                  onValueChange={(mode) =>
+                    arrangement.choose(mode, [...shownFolders, ...archivedFolders])
+                  }
+                />
+              )}
+              failure={arrangement.failure}
+            />
+          )}
           {projects.length === 0 && (
             <p className="px-3.5 py-1.5 text-small text-muted">No folders</p>
           )}
@@ -252,6 +310,7 @@ function useFolderDetails(reveal: boolean) {
 /** A project with the computers it is on. What belongs to one computer opens below. */
 function JoinedRow({
   pinKeys,
+  moves,
   entry,
   sessions,
   isAlone,
@@ -259,6 +318,7 @@ function JoinedRow({
 }: {
   entry: JoinedProject;
   pinKeys: string[] | undefined;
+  moves: ReactNode;
   sessions: number;
   isAlone: boolean;
   isRevealed: boolean;
@@ -336,6 +396,7 @@ function JoinedRow({
         >
           <MenuItem onClick={() => showProject(entry.id)}>Open folder</MenuItem>
           <FolderPin pinKeys={pinKeys} />
+          {moves}
           <MenuItem disabled={renaming} onClick={startRename}>
             Rename
           </MenuItem>
@@ -434,6 +495,7 @@ function ProjectRow({
   entry,
   project,
   pinKeys,
+  moves,
   sessions = 0,
   several = false,
   ofEntry = false,
@@ -442,6 +504,7 @@ function ProjectRow({
   entry: JoinedProject;
   project: Project;
   pinKeys?: string[] | undefined;
+  moves?: ReactNode;
   sessions?: number;
   several?: boolean;
   isRevealed?: boolean;
@@ -546,6 +609,7 @@ function ProjectRow({
               <>
                 <MenuItem onClick={() => showProject(project.id)}>Open folder</MenuItem>
                 <FolderPin pinKeys={pinKeys} />
+                {moves}
                 <MenuItem disabled={renaming} onClick={startRename}>
                   Rename
                 </MenuItem>

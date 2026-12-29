@@ -50,6 +50,7 @@ import io.github.wilsonwan.whaleshark.protocol.FILE_VIEWS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_CUSTOM_ICONS
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REPOSITORIES
 import io.github.wilsonwan.whaleshark.protocol.GITHUB_REVERT
@@ -346,6 +347,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         COMMAND_PAGES,
         WORKTREE_SETUP,
         FOLDER_PINS,
+        FOLDER_ORDER,
         FOLDER_ARCHIVE,
         SavedSettings.FEATURE,
         SavedSettings.KEPT_FILTERS,

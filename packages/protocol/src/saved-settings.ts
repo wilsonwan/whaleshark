@@ -276,6 +276,8 @@ export const savedSettings = {
   /** How long panels take to open and close, in milliseconds. */
   "panels.duration": onDevice(numberFrom({ min: 0, max: 400, whole: true }, 190)),
 
+  "sidebar.folderOrderMode": everywhere(oneOf(["automatic", "manual"], "automatic")),
+  "sidebar.folderOrder": everywhere(orderOf([], 1024, 512)),
   "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
   /** The ids of missions. It orders only those that are pinned, which their sessions say. */
   "sidebar.projectOrder": everywhere(orderOf([], 1024)),

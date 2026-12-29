@@ -71,6 +71,40 @@ class SessionListTest {
     }
 
     @Test
+    fun aFolderGroupKeepsQuietRowsAndThoseStartedElsewhereTogetherWithoutMovingSpecialRows() {
+        val first = EntityData.Project("Atlas", "/a", null)
+        val second = EntityData.Project("Book", "/b", null)
+        val local = snapshot("a" to first, "b" to second)
+        val folders = joinProjects(listOf("here" to local)).reversed()
+        fun row(id: String, folder: String) =
+            HomeRow("here", SessionRow(id, session(DONE).copy(project = folder), "Demo"))
+        val a = row("one", "a")
+        val below = row("sub", "b").copy(connection = "there", starter = "one")
+        val b = row("two", "b")
+        val old = row("old", "b")
+        val missing = row("missing", "gone")
+        val list =
+            HomeList(
+                waiting = listOf(row("question", "b")),
+                recent = listOf(a, below, b, missing),
+                earlier = listOf(old),
+                snoozed = listOf(row("later", "b")),
+                withoutFolder = listOf(row("private", "private")),
+            )
+        val sections = list.byFolder(folders)
+        assertEquals(listOf(listOf(b), listOf(a, below)), sections.groups.map { it.recent })
+        assertEquals(listOf(old), sections.groups.first().earlier)
+        assertEquals(list.copy(recent = listOf(missing), earlier = emptyList()), sections.other)
+        val closed = sections.displayed(false, false, false) { false }
+        assertEquals(list.waiting + listOf(b, a, below, missing) + list.withoutFolder, closed)
+        val open = sections.displayed(false, false, true) { it.folder.name == "Book" }
+        assertEquals(
+            list.waiting + listOf(b, old, a, below, missing) + list.withoutFolder + list.snoozed,
+            open,
+        )
+    }
+
+    @Test
     fun extendedSearchFindsTheDisplayedTitleOfAnUntitledSession() {
         val active = HomeRow("m", SessionRow("a", session(IDLE), "Harbor"))
         assertEquals(active, active.match("New session", true))

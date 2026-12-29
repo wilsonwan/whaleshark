@@ -25,7 +25,7 @@ internal class JoinedProject(
     private val shared = id.takeIf { it.startsWith("shared:") }
     val pinKey = listOfNotNull(projectKeys.first(), shared).joinToString("\n")
 
-    private val identities = projectKeys + listOfNotNull(shared)
+    val identities = projectKeys + listOfNotNull(shared)
 
     fun rank(positions: Map<String, Int>) =
         identities.mapNotNull(positions::get).minOrNull() ?: Int.MAX_VALUE

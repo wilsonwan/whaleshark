@@ -221,6 +221,7 @@ describe("client connection", () => {
           "command-pages",
           "worktree-setup",
           "folder-pins",
+          "folder-order",
           "folder-archive",
           "going-back",
           "guarded-edits",

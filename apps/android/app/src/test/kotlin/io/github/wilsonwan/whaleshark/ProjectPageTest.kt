@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_ARCHIVE
+import io.github.wilsonwan.whaleshark.protocol.FOLDER_ORDER
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
 import io.github.wilsonwan.whaleshark.protocol.FolderMark
 import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
@@ -69,6 +70,67 @@ class ProjectPageTest : ComputersFixture() {
     }
 
     @Test
+    fun anUnpinnedFolderMovesAcrossAPinAndTheModeChoiceRemembersBothOrders() = runTest {
+        shown(
+            "laptop" to
+                listOf(
+                    atlas("a"),
+                    FakeMachine.project("b", "Beta"),
+                    FakeMachine.project("c", "Cafe"),
+                    FakeMachine.project("d", "Desk"),
+                    FakeMachine.settings(),
+                )
+        ) {
+            features = features + FOLDER_PINS + FOLDER_ORDER
+        }
+        val pins = listOf("project:d")
+        val key = "project:a\nshared:$SAME"
+        compose.runOnIdle { app.reading.setPins(pins) }
+        fromMenu("Atlas", "menu-Move up")
+        assertEquals("manual", app.reading.folderOrderMode)
+        assertEquals(listOf(key, "project:d", "project:b", "project:c"), app.reading.folderOrder)
+        press("menu-Atlas")
+        tag("menu-Move up").assertIsNotEnabled()
+        press("menu-Move down")
+        repeat(2) { fromMenu("Atlas", "menu-Move down") }
+        val moved = listOf("project:d", "project:b", "project:c", key)
+        assertEquals(moved, app.reading.folderOrder)
+        assertEquals(pins, app.reading.pinnedFolders)
+        press("menu-Atlas")
+        tag("menu-Move down").assertIsNotEnabled()
+        press("menu-Move up")
+        fromMenu("Atlas", "menu-Move down")
+        press("back")
+        fun top(id: String) = tag("project-row-$id").fetchSemanticsNode().positionInRoot.y
+        tag("folder-manual").assertIsSelected()
+        assertTrue(top("c") < top("a"))
+        press("folder-automatic")
+        assertTrue(top("d") < top("a") && top("a") < top("b"))
+        assertEquals(moved, app.reading.folderOrder)
+        press("folder-manual")
+        assertTrue(top("c") < top("a"))
+        assertEquals(pins, app.reading.pinnedFolders)
+    }
+
+    @Test
+    fun aMoveThatCannotFitKeepsThePreviousModeAndAllHiddenFolders() = runTest {
+        shown(
+            "laptop" to listOf(atlas("a"), FakeMachine.project("b", "Beta"), FakeMachine.settings())
+        ) {
+            features = features + FOLDER_ORDER
+        }
+        val full = List(1024) { "project:hidden$it" }
+        compose.runOnIdle {
+            assertTrue(app.reading.arrangeFolders(full))
+            app.reading.automaticFolders()
+        }
+        fromMenu("Atlas", "menu-Move down")
+        compose.onNodeWithText("The folder order is too large to save.").assertExists()
+        assertEquals("automatic", app.reading.folderOrderMode)
+        assertEquals(full, app.reading.folderOrder)
+    }
+
+    @Test
     fun theFolderMenuMovesPinsPastMissingFoldersAndKeepsThem() = runTest {
         shown(
             "laptop" to
@@ -83,7 +145,10 @@ class ProjectPageTest : ComputersFixture() {
         val other = "project:b"
         val missing = "project:missing"
         val atlas = "project:a\nshared:$SAME"
-        compose.runOnIdle { app.reading.setPins(listOf(other, missing)) }
+        compose.runOnIdle {
+            app.reading.arrangeFolders(listOf(missing, atlas, other))
+            app.reading.setPins(listOf(other, missing))
+        }
         fromMenu("Atlas", "pin-folder")
         assertEquals(listOf(other, missing, atlas), app.reading.pinnedFolders)
         press("menu-Atlas")
@@ -96,6 +161,9 @@ class ProjectPageTest : ComputersFixture() {
         assertEquals(listOf(other, atlas, missing), app.reading.pinnedFolders)
         fromMenu("Atlas", "pin-folder")
         assertEquals(listOf(other, missing), app.reading.pinnedFolders)
+        assertEquals(listOf(missing, atlas, other), app.reading.folderOrder)
+        press("back")
+        tag("folder-automatic").assertDoesNotExist()
     }
 
     private fun bases(commit: String? = "4f2a9c1", nested: Boolean = false) = buildJsonObject {

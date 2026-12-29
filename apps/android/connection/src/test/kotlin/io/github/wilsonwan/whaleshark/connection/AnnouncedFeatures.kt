@@ -133,6 +133,7 @@ internal val announcedFeatures =
         "command-pages",
         "worktree-setup",
         "folder-pins",
+        "folder-order",
         "folder-archive",
         "saved-settings",
         "kept-filters",

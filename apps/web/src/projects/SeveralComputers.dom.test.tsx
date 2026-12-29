@@ -2,6 +2,7 @@ import type { Entity } from "@whaleshark/protocol";
 import {
   folderArchiveFeature,
   folderPinsFeature,
+  folderOrderFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
   sharedProjectsFeature,
@@ -32,6 +33,7 @@ import { resetAlsoOn } from "./also-on";
 const features = [
   folderArchiveFeature,
   folderPinsFeature,
+  folderOrderFeature,
   sharedProjectsFeature,
   newFolderFeature,
   gitHubRepositoriesFeature,
@@ -272,6 +274,47 @@ test("a new name goes to every connected computer that has the project", async (
   await user.type(field, "Maps{Enter}");
   expect(asked(office, "projects.rename")).toEqual([{ id: "p1", name: "Maps" }]);
   expect(asked(laptop, "projects.rename")).toEqual([{ id: "p2", name: "Maps" }]);
+});
+
+test("the joined row and sidebar share one position when moving on a single computer", async () => {
+  const at = (id: string) => sessionEntity("work-" + id, 1, { project: id });
+  const { menu, page } = await start({
+    office: [project("a", "atlas", atlas), at("a"), project("c", "cafe"), at("c")],
+    laptop: [project("b", "atlas", atlas), at("b"), project("d", "desk"), at("d")],
+  });
+  act(() => {
+    writeSavedSetting("sidebar.grouping", "project");
+    writeSavedSetting("sidebar.folderOrder", [
+      "project:b",
+      "project:gone",
+      "project:c",
+      "project:a",
+      "project:d",
+    ]);
+    writeSavedSetting("sidebar.folderOrderMode", "manual");
+  });
+  const headingNames = () =>
+    within(screen.getByRole("complementary", { name: "Sidebar", hidden: true }))
+      .getAllByRole("heading", { hidden: true })
+      .map((heading) => heading.textContent);
+  expect(headingNames()).toEqual(["Sessions", "atlas", "cafe", "desk"]);
+  act(() => chooseScope(forgeId));
+  await menu("atlas", "Move down");
+  expect(headingNames()).toEqual(["Sessions", "desk", "cafe", "atlas"]);
+  expect(readSavedSetting("sidebar.folderOrder")).toEqual([
+    "project:d",
+    "project:gone",
+    "project:c",
+    "project:a\nshared:" + atlas.sharedKey,
+  ]);
+  act(() => chooseScope(null));
+  expect(
+    page
+      .getAllByRole("button", { name: /^Actions for / })
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["Actions for desk", "Actions for cafe", "Actions for atlas"]);
+  await menu("atlas", "Move up");
+  expect(headingNames()).toEqual(["Sessions", "desk", "atlas", "cafe"]);
 });
 
 test("joining two pinned folders keeps the earlier position and Unpin clears both", async () => {

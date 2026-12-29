@@ -10,6 +10,7 @@ import { machinesConnected } from "../test/connections";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { mergedSource } from "./merged-source";
 import { newSessionView, renderApp } from "../test/app";
+import { createAgentSource } from "../test/agents";
 import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
 import { noticeTime } from "./ActionNotice";
@@ -821,16 +822,31 @@ describe("session cards", () => {
       }),
     );
     expect(headings()).toEqual(["Original", "Second"]);
-    expect(screen.getByRole("button", { name: "Original" }).closest("li")?.draggable).toBe(true);
-    expect(screen.getByRole("button", { name: "Second" }).closest("li")?.draggable).toBe(false);
+    const mark = (name: string) =>
+      screen.getByRole("button", { name }).closest("li")?.querySelector("[data-pinned]");
+    expect(mark("Original")).toBeTruthy();
+    expect(mark("Second")).toBeNull();
   });
 
-  test("folder pins lead the groups, move by keyboard and drag, and unpin back to the rule", async () => {
+  test("a pins-only server still moves pins by keyboard and drag, and preserves the manual sequence", async () => {
     writeSavedSetting("sidebar.grouping", "project");
-    const { user } = start([
-      session("a", { lastActivity: T0 }),
-      session("b", { project: "p2", lastActivity: T0 - minute }),
-    ]);
+    writeSavedSetting("sidebar.folderOrder", ["project:p2", "project:p1"]);
+    writeSavedSetting("sidebar.folderOrderMode", "manual");
+    const source = createMockSource({
+      projects,
+      sessions: [
+        session("a", { lastActivity: T0 }),
+        session("b", { project: "p2", lastActivity: T0 - minute }),
+      ],
+    });
+    vi.spyOn(source, "getConnection").mockReturnValue({
+      source: "server",
+      machine: "studio",
+      live: true,
+      tooOld: false,
+      state: connectedState(1, "1", ["folder-pins"]),
+    });
+    const { user } = renderApp({ source });
     const action = async (folder: string, name: string) => {
       await user.click(screen.getByRole("button", { name: "Actions for " + folder }));
       await user.click(await screen.findByRole("menuitem", { name }));
@@ -866,7 +882,193 @@ describe("session cards", () => {
     await action("api-gateway", "Unpin");
     expect(headings()).toEqual(first);
     expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:offline"]);
+    expect(readSavedSetting("sidebar.folderOrder")).toEqual(["project:p2", "project:p1"]);
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
   });
+
+  test("a reconnect during a drag cannot change the pins or lose manual positions", () => {
+    const source = createAgentSource({
+      sessions: [session("a"), session("b", { project: "p2" })],
+      features: ["folder-pins", "folder-order"],
+    });
+    source.put({ projects });
+    writeSavedSetting("sidebar.grouping", "project");
+    const pins = ["project:p1", "project:p2"];
+    writeSavedSetting("sidebar.pinnedFolders", pins);
+    writeSavedSetting("sidebar.folderOrder", pins.toReversed());
+    writeSavedSetting("sidebar.folderOrderMode", "manual");
+    renderApp({ source });
+    const button = (name: string) => within(list("Sessions")).getByRole("button", { name });
+    expect(headings()).toEqual(["api-gateway", "whaleshark"]);
+    fireEvent.dragStart(button("whaleshark"));
+    fireEvent.dragOver(button("api-gateway"));
+    act(() => source.reconnect(["folder-pins"]));
+    expect(headings()).toEqual(["whaleshark", "api-gateway"]);
+    fireEvent.drop(button("api-gateway"));
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(pins);
+    act(() => source.reconnect());
+    expect(headings()).toEqual(["api-gateway", "whaleshark"]);
+    expect(readSavedSetting("sidebar.folderOrder")).toEqual(pins.toReversed());
+  });
+
+  function fourFolders() {
+    const now = Date.now();
+    writeSavedSetting("sidebar.grouping", "project");
+    writeSavedSetting("sidebar.pinnedFolders", ["project:d"]);
+    const names = ["a", "b", "c", "d"];
+    const source = createMockSource({
+      projects: names.map((id) => project(id, "Folder " + id)),
+      sessions: [
+        ...names.map((id, i) =>
+          session("in-" + id, { project: id, title: "In " + id, lastActivity: now - i * minute }),
+        ),
+        session("second", { project: "c", title: "Also in c", lastActivity: now - hour }),
+      ],
+    });
+    const rendered = renderApp({ source });
+    const button = (id: string) =>
+      within(list("Sessions")).getByRole("button", { name: "Folder " + id });
+    const over = (id: string, y: number) => {
+      const target = button(id).closest("li")!;
+      vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 200, 32));
+      fireEvent(
+        target,
+        new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: y }),
+      );
+    };
+    const line = () => list("Sessions").querySelector("[data-folder-insertion]");
+    return { ...rendered, source, button, over, line };
+  }
+
+  test("a filtered move leaves the hidden slots intact when all the folders return", async () => {
+    writeSavedSetting("sidebar.folderOrderMode", "manual");
+    writeSavedSetting("sidebar.folderOrder", ["project:d", "project:c", "project:b", "project:a"]);
+    const { user, button } = fourFolders();
+    await user.click(screen.getByRole("button", { name: "Sort and filter" }));
+    const folders = within(await screen.findByRole("group", { name: "Folders" }));
+    for (const name of ["Folder a", "Folder d"])
+      await user.click(folders.getByRole("button", { name }));
+    await user.keyboard("{Escape}");
+    expect(headings()).toEqual(["Folder d", "Folder a"]);
+    fireEvent.keyDown(button("a"), { key: "ArrowUp", altKey: true });
+    expect(headings()).toEqual(["Folder a", "Folder d"]);
+    await user.click(screen.getByRole("button", { name: "Sort and filter" }));
+    const options = within(await screen.findByRole("group", { name: "Folders" }));
+    for (const name of ["Folder a", "Folder d"])
+      await user.click(options.getByRole("button", { name }));
+    await user.keyboard("{Escape}");
+    expect(headings()).toEqual(["Folder a", "Folder c", "Folder b", "Folder d"]);
+  });
+
+  test("the line straddles whole groups and a drop moves folders to either end without changing pins", () => {
+    const { button, over, line, source } = fourFolders();
+    const names = () => headings().map((name) => name?.at(-1));
+    expect(names()).toEqual(["d", "a", "b", "c"]);
+    for (const id of ["a", "b", "c", "d"]) expect(button(id).closest("li")?.draggable).toBe(true);
+    fireEvent.dragStart(button("b"));
+    over("d", 104);
+    expect(line()?.nextElementSibling).toBe(button("d").closest("li"));
+    expect(line()?.firstElementChild?.className).toContain("h-[2px] bg-accent");
+    expect(names()).toEqual(["d", "a", "b", "c"]);
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+    fireEvent.drop(button("d"));
+    expect(line()).toBeNull();
+    expect(names()).toEqual(["b", "d", "a", "c"]);
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+    fireEvent.dragStart(button("d"));
+    over("c", 129);
+    expect(line()?.previousElementSibling).toBe(row("Also in c").closest("li"));
+    fireEvent.drop(button("c"));
+    expect(names()).toEqual(["b", "a", "c", "d"]);
+    expect(titles("Sessions")).toEqual(["In b", "In a", "In c", "Also in c", "In d"]);
+    expect(readSavedSetting("sidebar.folderOrder")).toEqual([
+      "project:b",
+      "project:a",
+      "project:c",
+      "project:d",
+    ]);
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:d"]);
+    expect(button("d").closest("li")?.querySelector("[data-pinned]")).toBeTruthy();
+    act(() =>
+      source.put({
+        sessions: [
+          session("sent", { project: "d", lastActivity: Date.now() + 1, title: "Just sent" }),
+        ],
+      }),
+    );
+    expect(names()).toEqual(["b", "a", "c", "d"]);
+    expect(titles("Sessions").slice(-2)).toEqual(["Just sent", "In d"]);
+  });
+
+  test("Escape, an outside drop, dragging back and an adjacent drop save nothing", () => {
+    const { button, over, line } = fourFolders();
+    for (const cancel of [
+      () => fireEvent.keyDown(window, { key: "Escape" }),
+      () => fireEvent.drop(document.body),
+      () => fireEvent.dragEnd(button("a")),
+      () => {
+        over("a", 104);
+        fireEvent.drop(button("a"));
+      },
+      () => {
+        over("d", 122);
+        fireEvent.drop(button("d"));
+      },
+      () => {
+        over("b", 101);
+        fireEvent.drop(button("b"));
+      },
+    ]) {
+      fireEvent.dragStart(button("a"));
+      over("c", 120);
+      expect(line()).toBeTruthy();
+      cancel();
+      expect(line()).toBeNull();
+      fireEvent.drop(button("c"));
+      expect(readSavedSetting("sidebar.folderOrder")).toEqual([]);
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+    }
+  });
+
+  test("Alt and an arrow keep the name focused and scroll one visible position at a time", async () => {
+    const { user, button } = fourFolders();
+    const first = button("d");
+    first.focus();
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+    const a = button("a");
+    const scroll = vi.fn();
+    a.scrollIntoView = scroll;
+    a.focus();
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("manual");
+    expect(headings()[0]).toBe("Folder a");
+    expect(document.activeElement).toBe(a);
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    await user.keyboard("{Alt>}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{/Alt}");
+    expect(scroll).toHaveBeenCalledTimes(4);
+    expect(document.activeElement).toBe(a);
+    expect(headings().at(-1)).toBe("Folder a");
+    expect(readSavedSetting("sidebar.pinnedFolders")).toEqual(["project:d"]);
+  });
+
+  test.each([
+    { limit: "count", saved: Array.from({ length: 1024 }, (_, i) => "project:missing" + i) },
+    {
+      limit: "bytes",
+      saved: Array.from({ length: 64 }, (_, i) => "project:" + i + "é".repeat(249) + "x"),
+    },
+  ])(
+    "an order over the $limit limit leaves automatic and the earlier sequence intact",
+    ({ saved }) => {
+      writeSavedSetting("sidebar.folderOrder", saved);
+      const { button } = fourFolders();
+      fireEvent.keyDown(button("a"), { altKey: true, key: "ArrowUp" });
+      expect(screen.getByRole("alert").textContent).toContain("folder order is too large to save");
+      expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
+      expect(readSavedSetting("sidebar.folderOrder")).toEqual(saved);
+    },
+  );
 
   test("a full order can still be unpinned", async () => {
     writeSavedSetting("sidebar.grouping", "project");
@@ -952,6 +1154,12 @@ describe("session cards", () => {
     renderApp({ source });
     act(() => writeSavedSetting("sidebar.grouping", "project"));
     expect(headings()).toEqual(["Home", "Without a folder"]);
+    const special = screen.getByRole("heading", { name: "Without a folder" });
+    expect(special.closest("li")?.draggable).toBe(false);
+    fireEvent.dragStart(screen.getByRole("button", { name: "Home" }));
+    expect(fireEvent.dragOver(special)).toBe(true);
+    fireEvent.drop(special);
+    expect(readSavedSetting("sidebar.folderOrderMode")).toBe("automatic");
     expect(titles("Sessions")).toEqual(["Three", "One", "Two"]);
     expect(card("One").querySelector("[data-project-icon]")).toBeNull();
   });

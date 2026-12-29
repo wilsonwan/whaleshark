@@ -7,6 +7,7 @@ import {
   useConnection,
   useSourceState,
   type ConnectionStatus,
+  type JoinedProject,
   type SourceState,
 } from "../sessions";
 
@@ -16,6 +17,16 @@ function supported(connection: ConnectionStatus) {
     (connection.state.state === "connected" &&
       connection.state.features.includes(folderPinsFeature))
   );
+}
+
+export function folderIdentity(entry: JoinedProject) {
+  const projects = entry.projects.map(({ id }) => "project:" + (splitId(id)?.id ?? id));
+  const shared = entry.id.startsWith("shared:") ? entry.id : undefined;
+  return {
+    key: [projects[0], shared].filter(Boolean).join("\n"),
+    aliases: shared ? [...projects, shared] : projects,
+    shared,
+  };
 }
 
 export function folderOrder(
@@ -39,17 +50,12 @@ export function folderOrder(
       supported(machines.get(row.machine) ?? connection),
     );
     if (!enabled.length) continue;
-    const ids = entry.projects.map(({ id }) => "project:" + (splitId(id)?.id ?? id));
-    const shared = entry.id.startsWith("shared:") ? entry.id : undefined;
-    const aliases = shared ? [...ids, shared] : ids;
+    const { key: identity, aliases } = folderIdentity(entry);
     const matches = [...new Set(aliases.flatMap((id) => positions.get(id) ?? []))].sort(
       (a, b) => a - b,
     );
     const rank = matches[0];
-    const key =
-      rank === undefined
-        ? [[ids[0], shared].filter(Boolean).join("\n")]
-        : matches.map((index) => pins[index]!);
+    const key = rank === undefined ? [identity] : matches.map((index) => pins[index]!);
     for (const id of [entry.id, ...enabled.map((row) => row.id)]) {
       keys.set(id, key);
       if (rank !== undefined) ranks.set(id, rank);

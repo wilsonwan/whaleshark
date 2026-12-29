@@ -46,6 +46,23 @@ test("a server offering folder pins returns their order through saved settings",
   expect(sent.at(-1)).toMatchObject({ type: "reply", id: 2, result: { settings: [order] } });
 });
 
+test("manual folder positions survive a restart and a change of pins from an older client", () => {
+  const { sent } = setupConnection();
+  expect(sent[0]).toMatchObject({
+    type: "hello",
+    features: expect.arrayContaining(["folder-order", "saved-settings"]) as unknown,
+  });
+  const { keeper, db } = setup();
+  const manual = [
+    setting("sidebar.folderOrder", ["project:b\nshared:folder:notes", "project:a"]),
+    setting("sidebar.folderOrderMode", "manual"),
+  ];
+  expect(keeper.put(manual).refused).toEqual([]);
+  const pins = setting("sidebar.pinnedFolders", ["project:a"], start + 1);
+  expect(keeper.put([pins]).refused).toEqual([]);
+  expect(setup(start, db).keeper.list()).toEqual(expect.arrayContaining([...manual, pins]));
+});
+
 test("names and values it does not know come back unchanged, also after a restart", () => {
   const { db, keeper } = setup();
   const settings = [

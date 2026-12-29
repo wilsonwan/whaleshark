@@ -1,5 +1,5 @@
 import { readSavedSetting } from "../saved-settings";
-import { folderOrder } from "../folder-pins";
+import { arrangedFolders } from "../folder-pins";
 import { currentView, getHistory, type View } from "../history/history";
 import { closeSidebarOver, uncoverChat } from "../layout";
 import { commandSource } from "../sessions/current";
@@ -279,7 +279,13 @@ export function openAfterSend({ id, mission, machine }: Session) {
   const { entries } = arrangeList(treeLines(rows, tree, new Set(tree.directory.keys()), id), tree, {
     grouping: readSavedSetting("sidebar.grouping"),
     needsYouFirst: readSavedSetting("sidebar.needsYouFirst"),
-    folderRanks: folderOrder(state, connection, readSavedSetting("sidebar.pinnedFolders")).ranks,
+    folderRanks: arrangedFolders(
+      state,
+      connection,
+      readSavedSetting("sidebar.pinnedFolders"),
+      readSavedSetting("sidebar.folderOrderMode"),
+      readSavedSetting("sidebar.folderOrder"),
+    ).ranks,
     foldAfter: Infinity,
     now,
     openId: id,
