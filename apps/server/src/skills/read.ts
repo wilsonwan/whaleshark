@@ -1,4 +1,4 @@
-import { constants, type Dirent } from "node:fs";
+import { constants } from "node:fs";
 import { open, readdir, stat, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
   maxMessageLength,
   messageTextSchema,
   type AgentCommand,
+  type SkillsListResult,
 } from "@whaleshark/protocol";
 import { plainText } from "../clean-text.ts";
 import { isSystemError } from "../exit.ts";
@@ -34,7 +35,6 @@ function commandOf(folder: string, text: string, { namedByFolder, prefix = "" }:
     description: description ? plainText.line(description, maxCommandDescriptionLength) : null,
     hint: null,
     skill: true,
-    canInsertText: true,
   }).data;
 }
 
@@ -81,25 +81,23 @@ async function instructions(handle: FileHandle, folder: string, how: Naming, nam
   return body;
 }
 
-function ignoreMissing(error: unknown) {
-  if (!isSystemError(error) || error.code !== "ENOENT") throw error;
-  return undefined;
-}
-
-async function isFolder(entry: Dirent, path: string) {
-  if (!entry.isSymbolicLink()) return entry.isDirectory();
-  return (await stat(path).catch(ignoreMissing))?.isDirectory() ?? false;
-}
-
 async function discover(folders: readonly string[], how: Naming, requested?: string) {
   const skills = new Map<string, AgentCommand>();
   let left = maxFolders;
   let text: string | undefined;
+  let failure: MethodError | undefined;
+
+  function failed(error: unknown) {
+    if (error instanceof MethodError) throw error;
+    if (isSystemError(error) && error.code === "ENOENT") return undefined;
+    failure ??= new MethodError(errorCode.failed, "Could not read the local skills. Try again.");
+    if (requested !== undefined) throw failure;
+    return undefined;
+  }
 
   const visit = async (folder: string) => {
     const flags = constants.O_RDONLY | constants.O_NONBLOCK;
-    const handle = await open(join(folder, file), flags).catch(ignoreMissing);
-    if (!handle) return false;
+    const handle = await open(join(folder, file), flags);
     try {
       const info = await handle.stat();
       if (!info.isFile()) return false;
@@ -117,33 +115,42 @@ async function discover(folders: readonly string[], how: Naming, requested?: str
 
   const search = async (folder: string, depth: number): Promise<void> => {
     if (skills.size >= maxCommands || left-- <= 0) return;
-    if (depth > 0 && ((await visit(folder)) || depth === maxDepth)) return;
-    const entries = await readdir(folder, { withFileTypes: true }).catch(ignoreMissing);
+    if (depth > 0 && ((await visit(folder).catch(failed)) || depth === maxDepth)) return;
+    const entries = await readdir(folder, { withFileTypes: true }).catch(failed);
     if (!entries) return;
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (text !== undefined || skills.size >= maxCommands || left <= 0) break;
       if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
       const path = join(folder, entry.name);
-      if (await isFolder(entry, path)) await search(path, depth + 1);
+      const item = entry.isSymbolicLink() ? await stat(path).catch(failed) : entry;
+      if (item?.isDirectory()) await search(path, depth + 1);
     }
   };
 
-  try {
-    for (const folder of new Set(folders)) {
-      if (text !== undefined) break;
-      await search(folder, 0);
-    }
-  } catch (error) {
-    if (error instanceof MethodError) throw error;
-    throw new MethodError(errorCode.failed, "Could not read the local skills. Try again.");
+  for (const folder of new Set(folders)) {
+    if (text !== undefined) break;
+    await search(folder, 0);
   }
-  return { skills, text };
+  return { skills, text, failure };
+}
+
+/** An incomplete search can supply names for invocation but cannot confirm which file wins. */
+export async function listSkills(
+  folders: readonly string[],
+  how: Naming,
+): Promise<SkillsListResult> {
+  const { skills, failure } = await discover(folders, how);
+  const listed = [...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
+  if (failure) {
+    if (!listed.length) throw failure;
+    return { skills: listed, localFailure: failure.message };
+  }
+  return { skills: listed.map((skill) => ({ ...skill, canInsertText: true })) };
 }
 
 /** The skills in the folders, by name. Of two with one name, the one in the earlier folder. */
 export async function readSkills(folders: readonly string[], how: Naming): Promise<AgentCommand[]> {
-  const { skills } = await discover(folders, how);
-  return [...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return (await listSkills(folders, how)).skills;
 }
 
 export async function readSkillText(folders: readonly string[], how: Naming, name: string) {

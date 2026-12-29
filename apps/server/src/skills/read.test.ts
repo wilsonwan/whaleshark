@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { errorCode, maxMessageLength, skillTextFeature } from "@whaleshark/protocol";
 import { beforeEach, expect, onTestFinished, test } from "vite-plus/test";
+import { MissingSecretError } from "../variables.ts";
 import {
   claudeCodeSkills,
   codexSkills,
@@ -69,6 +70,57 @@ test("a missing skills folder is empty but a folder that cannot be listed is a l
   await expect(readSkills([directory], {})).rejects.toMatchObject(failure);
   await expect(readSkillText([directory], {}, "plan")).rejects.toMatchObject(failure);
 });
+
+test.each(["first/bad/SKILL.md", "first/loop", "broken"])(
+  "an error at %s keeps readable skills available by name and allows a retry",
+  async (problem) => {
+    skill("first/alpha", described("alpha", "First") + "Earlier");
+    skill("first/omega", "Another");
+    skill("last/alpha", described("alpha", "Duplicate") + "Later");
+    skill("last/plan", "The plan");
+    const folders = ["first", "broken", "last"].map((folder) => join(root, folder));
+    const broken = join(root, problem);
+    mkdirSync(join(root, "first/bad"));
+    if (problem === "broken") writeFileSync(broken, "Not a folder");
+    else symlinkSync(broken, broken);
+    const reported = { name: "plan", description: "Reported", hint: null, skill: true as const };
+    const handlers = skillsHandlers({
+      adapters: [{ id: "codex", skills: { folders: () => folders } }],
+      home: root,
+      commands: () => ({ known: true, commands: [reported] }),
+      environment: async () => ({}),
+      variables: () => ({ env: {}, secrets: [] }),
+      folder: async () => ({ path: root, trusted: false }),
+    });
+    const params = { agent: "codex", target: { project: "p" } };
+    const session = { agent: "codex", target: { session: "s" } };
+    const call = { features: [skillTextFeature] };
+    const skills = ["alpha", "omega", "plan"].map((name) => ({
+      name,
+      description: name === "alpha" ? "First" : null,
+      hint: null,
+      skill: true,
+    }));
+    const localFailure = "Could not read the local skills. Try again.";
+    expect(await handlers["skills.list"](params, call)).toEqual({ skills, localFailure });
+    expect(await handlers["skills.list"](params, {})).toEqual({ skills });
+    expect(await handlers["skills.list"](session, call)).toEqual({
+      skills: [reported],
+      localFailure,
+    });
+    await expect(handlers["skills.read"]({ ...params, name: "plan" }, call)).rejects.toMatchObject({
+      code: errorCode.failed,
+      message: localFailure,
+    });
+    renameSync(broken, join(root, "aside"));
+    expect(await handlers["skills.list"](params, call)).toEqual({
+      skills: skills.map((skill) => ({ ...skill, canInsertText: true })),
+    });
+    expect(await handlers["skills.read"]({ ...params, name: "plan" }, call)).toEqual({
+      text: "The plan",
+    });
+  },
+);
 
 test("the folders of a project go up to the top of its repository", async () => {
   mkdirSync(join(root, "repo/apps/web"), { recursive: true });
@@ -235,6 +287,44 @@ test("a read rechecks trust and the first visible file for project and session t
     expect(await read("skill:mine")).toEqual({ text: "Home instructions" });
     expect((await handlers["skills.list"](params, call)).skills).toEqual([skills[0]]);
   }
+});
+
+test("unreadable agent variables never substitute a skill from the inherited home", async () => {
+  skill("configured/skills/plan", "Configured instructions");
+  skill("inherited/skills/plan", "Other instructions");
+  const plan = { name: "plan", description: "Reported", hint: null, skill: true as const };
+  let available = true;
+  const handlers = skillsHandlers({
+    adapters: [{ id: "codex", skills: codexSkills }],
+    home: join(root, "home"),
+    commands: () => ({ known: true, commands: [plan] }),
+    environment: async () => ({ CODEX_HOME: join(root, "inherited") }),
+    variables: () => {
+      if (!available) throw new MissingSecretError("PRIVATE_SETTING");
+      return { env: { CODEX_HOME: join(root, "configured") }, secrets: [] };
+    },
+    folder: async () => ({ path: root, trusted: false }),
+  });
+  const call = { features: [skillTextFeature] };
+  const params = { agent: "codex", target: { session: "s" } };
+  const read = () => handlers["skills.read"]({ ...params, name: "plan" }, call);
+  expect(await handlers["skills.list"](params, call)).toEqual({
+    skills: [{ ...plan, canInsertText: true }],
+  });
+  available = false;
+  const message = "Could not find the agent's skill folders. Try again.";
+  const failure = { code: errorCode.failed, message };
+  await expect(read()).rejects.toMatchObject(failure);
+  expect(await handlers["skills.list"](params, call)).toEqual({
+    skills: [plan],
+    localFailure: message,
+  });
+  expect(await handlers["skills.list"](params, {})).toEqual({ skills: [plan] });
+  await expect(
+    handlers["skills.list"]({ agent: "codex", target: { project: "p" } }, call),
+  ).rejects.toMatchObject(failure);
+  available = true;
+  expect(await read()).toEqual({ text: "Configured instructions" });
 });
 
 test("an enabled list keeps its descriptions and excludes disabled or remote-only files from reads", async () => {

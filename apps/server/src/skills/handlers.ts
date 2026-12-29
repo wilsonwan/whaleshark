@@ -11,7 +11,7 @@ import { MethodError } from "../method-error.ts";
 import type { Call } from "../methods.ts";
 import type { AgentVariableValues } from "../variables.ts";
 import { foldersOfProject } from "./folders.ts";
-import { readSkills, readSkillText } from "./read.ts";
+import { listSkills, readSkillText } from "./read.ts";
 
 export interface SkillsOptions {
   adapters: readonly Pick<AgentAdapter, "id" | "skills">[];
@@ -24,15 +24,6 @@ export interface SkillsOptions {
 }
 
 export function skillsHandlers(options: SkillsOptions) {
-  /** A secret that cannot be read says nothing about where the skills are. */
-  const variables = (agent: string) => {
-    try {
-      return options.variables(agent).env;
-    } catch {
-      return {};
-    }
-  };
-
   async function resolve({ agent, target }: ParsedParams<"skills.list">) {
     const { path, trusted } = await options.folder(target);
     const how = options.adapters.find(({ id }) => id === agent)?.skills;
@@ -46,7 +37,7 @@ export function skillsHandlers(options: SkillsOptions) {
       : undefined;
     const folders = async () => {
       try {
-        const env = { ...(await options.environment()), ...variables(agent) };
+        const env = { ...(await options.environment()), ...options.variables(agent).env };
         const within = trusted ? await foldersOfProject(path) : [];
         return how.folders(options.home, env, within);
       } catch {
@@ -73,8 +64,9 @@ export function skillsHandlers(options: SkillsOptions) {
         if (!offersText || !enabled.length) return { skills: enabled };
         let local: Set<string>;
         try {
-          const listed = await readSkills(await folders(), how);
-          local = new Set(listed.map((skill) => skill.name));
+          const { skills, localFailure } = await listSkills(await folders(), how);
+          if (localFailure) return { skills: enabled, localFailure };
+          local = new Set(skills.map((skill) => skill.name));
         } catch (error) {
           if (!(error instanceof MethodError)) throw error;
           return { skills: enabled, localFailure: error.message };
@@ -85,10 +77,9 @@ export function skillsHandlers(options: SkillsOptions) {
           ),
         };
       }
-      const skills = await readSkills(await folders(), how);
-      return {
-        skills: offersText ? skills : skills.map(({ canInsertText: _, ...skill }) => skill),
-      };
+      const listed = await listSkills(await folders(), how);
+      if (offersText) return listed;
+      return { skills: listed.skills.map(({ canInsertText: _, ...skill }) => skill) };
     },
     async "skills.read"(
       params: ParsedParams<"skills.read">,
