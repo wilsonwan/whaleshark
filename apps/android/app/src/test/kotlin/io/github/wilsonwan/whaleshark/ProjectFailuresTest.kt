@@ -364,6 +364,21 @@ class ProjectFailuresTest {
     }
 
     @Test
+    fun unreadNewsKeepsItsFailureInTheFoldedDays() {
+        val yesterday =
+            items(news("A"), starts(ToolStatus.FAILED), says("One.")).map {
+                it.copy(time = it.time - 24 * HOUR)
+            }
+        val all = yesterday + items(asks, says("Two."), from = 4)
+        val folded = rows(all, earlier = false, seen = 0)
+        assertEquals(
+            listOf("new", "earlier", "Ask", "Two."),
+            folded.filterNot { it.part == RowPart.TIME }.shown(),
+        )
+        assertEquals(listOf(threadLost), rows(all, seen = 0).shown().filter { it == threadLost })
+    }
+
+    @Test
     fun foldedDaysAndItemsThatStandAloneHaveNoLine() {
         val before = start - 24 * HOUR
         val yesterday =

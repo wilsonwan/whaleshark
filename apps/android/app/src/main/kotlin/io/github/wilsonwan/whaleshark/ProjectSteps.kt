@@ -118,7 +118,7 @@ internal fun List<ConversationRow>.withFailures(
     newer: Boolean,
 ): List<ConversationRow> {
     val turns = items.dropWhile { boundary != null && it.seq < boundary }.inTurns(!active && !newer)
-    val folded = firstOrNull()?.takeIf { it.part == RowPart.EARLIER }?.item?.seq ?: -1
+    val folded = firstOrNull { it.part == RowPart.EARLIER }?.item?.seq ?: -1
     val turnOf = HashMap<String, Turn>()
     for (turn in turns) for (item in turn.items) turnOf[item.id] = turn
     val lastOf = HashMap<Turn, Turn>()

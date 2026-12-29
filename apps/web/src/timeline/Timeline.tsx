@@ -433,7 +433,12 @@ export function Timeline({
     hasNewer: !!gap,
     rested,
   });
-  const rows = useFailures(withCards, items, areStepsHidden, { active, hasNewer: !!gap });
+  const foldedBefore = fold ? items[0]?.seq : undefined;
+  const rows = useFailures(withCards, all, areStepsHidden, {
+    active,
+    hasNewer: !!gap,
+    foldedBefore,
+  });
   const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
   const greeting = useGreeting(chatThreads);
   const isBeforeHidden = areStepsHidden && items.length > 0 && (hasOlder || !!fold);
@@ -573,7 +578,6 @@ export function Timeline({
     [topOf, cardPlaces],
   );
 
-  const foldedBefore = fold ? items[0]?.seq : undefined;
   /** Goes back to where the conversation was left. Returns whether it still waits for messages. */
   const goBack = useCallback(
     (element: HTMLElement) => {

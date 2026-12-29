@@ -129,6 +129,8 @@ export interface FailureFacts {
   active: boolean;
   /** Whether there are messages after the items. */
   hasNewer: boolean;
+  /** The first sequence number outside the folded days. */
+  foldedBefore?: number | undefined;
 }
 
 /**
@@ -138,7 +140,7 @@ export interface FailureFacts {
 export function withFailures(
   rows: readonly PlacedRow[],
   items: readonly TimelineItem[],
-  { active, hasNewer }: FailureFacts,
+  { active, hasNewer, foldedBefore = -Infinity }: FailureFacts,
   before: readonly PlacedRow[] = [],
 ): readonly PlacedRow[] {
   const turns = turnsOf(items, !active && !hasNewer);
@@ -157,6 +159,7 @@ export function withFailures(
   );
   const lines = new Map<number, FailureRow[]>();
   for (const turn of turns) {
+    if (turn.before <= foldedBefore) continue;
     const failures = turn.isOver ? failuresIn(turn.items) : [];
     const last = lastOf.get(turn) ?? turn;
     if (!failures.length || (hasNewer && last === turns.at(-1) && last.before === Infinity))

@@ -60,6 +60,8 @@ function animationFrame(callback: () => void) {
   return cancel;
 }
 
+export const commandFailed = "Command failed";
+
 function announcement(item: TimelineItem, previous?: TimelineItem) {
   if (
     item.kind === "agent" &&
@@ -75,7 +77,7 @@ function announcement(item: TimelineItem, previous?: TimelineItem) {
     item.status === "failed" &&
     (!previous || previous.kind !== "tool" || previous.status !== "failed")
   ) {
-    return "Command failed";
+    return commandFailed;
   }
   return null;
 }

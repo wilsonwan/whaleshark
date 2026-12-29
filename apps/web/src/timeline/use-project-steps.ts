@@ -17,12 +17,15 @@ export function useFailures(
   rows: readonly PlacedRow[],
   items: readonly TimelineItem[],
   isHidden: boolean,
-  { active, hasNewer }: FailureFacts,
+  { active, hasNewer, foldedBefore }: FailureFacts,
 ) {
   const before = useRef<readonly PlacedRow[]>([]);
   const all = useMemo(
-    () => (isHidden ? withFailures(rows, items, { active, hasNewer }, before.current) : rows),
-    [rows, items, isHidden, active, hasNewer],
+    () =>
+      isHidden
+        ? withFailures(rows, items, { active, hasNewer, foldedBefore }, before.current)
+        : rows,
+    [rows, items, isHidden, active, hasNewer, foldedBefore],
   );
   useLayoutEffect(() => {
     before.current = all;
@@ -37,11 +40,15 @@ interface Pin {
   /** How far it is to stand below the top of the view. */
   offset: number;
   /** An entry that is still found when the element was drawn anew. */
-  entry: { seq: string; offset: number } | null;
+  entry: { seq: number; offset: number } | null;
 }
 
-const rowWithSeq = (column: Element | null, { seq }: { seq: string }) =>
-  [...rowsOf(column)].find((row) => row.getAttribute("data-seq") === seq);
+function rowAtOrAfter(column: Element | null, seq: number) {
+  for (const row of rowsOf(column)) {
+    const at = row.getAttribute("data-seq");
+    if (at !== null && Number(at) >= seq) return row;
+  }
+}
 
 /**
  * Hides and shows steps one drawing after it was asked for, so that it can note before what stands
@@ -69,7 +76,9 @@ export function useStepsInPlace(
     if (!held || !view.current || held.isHidden !== isHidden) return false;
     pin.current = null;
     const isThere = held.element.isConnected;
-    const element = isThere ? held.element : held.entry && rowWithSeq(column.current, held.entry);
+    const element = isThere
+      ? held.element
+      : held.entry && rowAtOrAfter(column.current, held.entry.seq);
     if (!element) return true;
     const offset = isThere ? held.offset : held.entry!.offset;
     const { top, height } = element.getBoundingClientRect();
@@ -105,7 +114,7 @@ function pinTop(
     offset,
     entry: entry
       ? {
-          seq: entry.getAttribute("data-seq")!,
+          seq: Number(entry.getAttribute("data-seq")),
           offset: offset + entry.getBoundingClientRect().top - top - own,
         }
       : null,

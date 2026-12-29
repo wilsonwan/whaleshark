@@ -185,6 +185,28 @@ test("a failure is told once the turn is over", async () => {
   expect(await chat().findByText(lost)).toBeTruthy();
 });
 
+test("a turn that crosses midnight keeps its failure while earlier turns are folded", async () => {
+  const midnight = new Date().setHours(0, 0, 0, 0);
+  const yesterday = [
+    asks("First task"),
+    starts("failed", "First problem"),
+    says("First reply."),
+    asks("Second task"),
+    starts("failed", "Second problem"),
+  ].map((item, index) => ({ ...item, time: midnight - minute + index }));
+  const { user } = await open(
+    sourceWith([...yesterday, { ...says("Second reply."), time: midnight }]),
+  );
+  await chat().findByText("Second reply.");
+  expect(chat().queryByText("First reply.")).toBeNull();
+  expect(shown()).toEqual(["Second reply.", lost]);
+  await user.click(chat().getByRole("button", { name: lost }));
+  expect(chat().getByText("Second problem")).toBeTruthy();
+  expect(chat().queryByText("First problem")).toBeNull();
+  await user.click(chat().getByRole("button", { name: /Yesterday and before/ }));
+  expect(chat().getAllByRole("button", { name: lost })).toHaveLength(2);
+});
+
 describe("the line of what the agent does now", () => {
   const activity = () => root().querySelector<HTMLElement>("[data-activity]")!;
 
@@ -245,6 +267,11 @@ test("a screen reader hears of a failed command only while the steps show", asyn
   await choose();
   await fail();
   expect(said()).toContain("Command failed");
+  await choose();
+  expect(said()).not.toContain("Command failed");
+  expect(said()).toContain("Sample agent replied");
+  await choose();
+  expect(said()).not.toContain("Command failed");
 });
 
 test("the choice holds for every project, and another window follows", async () => {
@@ -385,6 +412,23 @@ describe("a long chat", () => {
     expect(topOf(answer)).toBe(rowHeight);
     await choose();
     expect(topOf(answer)).toBe(0);
+  });
+
+  test("in Minimal the next visible reply takes the place of a command and an intermediate reply", async () => {
+    writeSavedSetting("reader.mode", "Minimal");
+    const items = long();
+    items.splice(5, 0, says("Still looking."), runs("check"));
+    const { choose } = await open(sourceWith(items));
+    await chat().findByText("Answer 7");
+    await choose();
+    const scrollTo = layOut();
+    const step = chat().getAllByRole("button", { name: /Ran a command/ })[1]!;
+    scrollTo(region().scrollTop + topOf(step));
+    expect(topOf(step)).toBe(0);
+    expect(topOf(chat().getByText("Still looking."))).toBe(rowHeight);
+    await choose();
+    expect(chat().queryByText("Still looking.")).toBeNull();
+    expect(topOf(chat().getByText("Answer 1"))).toBe(0);
   });
 
   test("stays at the end", async () => {

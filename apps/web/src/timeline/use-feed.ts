@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { capabilitiesOf, useCapabilities } from "../new-session/agents";
 import { useConnection, useSource, type SessionSource, type Session } from "../sessions";
-import { openFeed, type Feed, type FeedView } from "./feed";
+import { commandFailed, openFeed, type Feed, type FeedView } from "./feed";
 import { emptyTimeline, type HeldTimeline } from "./merge";
 import type { SubagentItem } from "./model";
 
@@ -19,6 +19,8 @@ export function useFeed(session: string, hidesSteps = false) {
 
   const isSilent = useRef(hidesSteps);
   useLayoutEffect(() => {
+    if (hidesSteps && !isSilent.current)
+      setSaid((list) => list.filter(({ text }) => text !== commandFailed));
     isSilent.current = hidesSteps;
   }, [hidesSteps]);
 
