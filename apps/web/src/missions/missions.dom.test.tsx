@@ -103,9 +103,9 @@ test("a large project shows its open parts, and a line of one session leaves the
   const { user } = renderApp({ source });
   await user.click(sidebar().getByRole("button", { name: /A garden for the whole street/ }));
   expect(await screen.findByText("170 of 200 done")).toBeTruthy();
-  const overview = within(screen.getByRole("complementary", { name: "Overview" }));
+  const pane = within(screen.getByRole("complementary", { name: "Project pane" }));
   const rowsOf = async (state: string, name: string) =>
-    within(await overview.findByRole("region", { name })).getAllByText(
+    within(await pane.findByRole("region", { name })).getAllByText(
       new RegExp(`^Bed \\d+, ${state}$`),
     );
   expect(await rowsOf("working", "Working")).toHaveLength(16);

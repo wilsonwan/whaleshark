@@ -36,8 +36,8 @@ export async function placeOf({ selector, words }: { selector: string; words: st
 
 /**
  * Waits for the next press, and then until the message with the number `last` is on the screen with
- * at least `rows` rows of the overview. `timed` then gives the milliseconds from the press until the
- * frame with all of it was drawn.
+ * at least `rows` rows of the project pane. `timed` then gives the milliseconds from the press
+ * until the frame with all of it was drawn.
  */
 export function timePress({ last, rows }: { last: number; rows: number }) {
   const isOnScreen = (element: Element | null | undefined) => {
@@ -47,7 +47,7 @@ export function timePress({ last, rows }: { last: number; rows: number }) {
   };
   const isThere = () =>
     isOnScreen(document.querySelector(`[aria-label="Conversation"] [data-seq="${last}"]`)) &&
-    (rows === 0 || document.querySelectorAll(`aside[aria-label="Overview"] li`).length >= rows);
+    (rows === 0 || document.querySelectorAll(`aside[aria-label="Project pane"] li`).length >= rows);
   (window as Watched).timed = new Promise((resolve, reject) => {
     addEventListener(
       "pointerdown",
@@ -90,14 +90,14 @@ export function timeKey({ field }: { field: string }) {
 
 export const timed = () => (window as Watched).timed!;
 
-/** Notes from now on which messages of the chat and which rows of the overview change in the page. */
+/** Notes from now on which messages of the chat and which rows of the pane change in the page. */
 export function watchChanges() {
   const messages = new Set<string>();
   const rows = new Set<string>();
   const note = (element: Element | null) => {
     const message = element?.closest('[aria-label="Conversation"] [data-seq]');
     if (message) messages.add(message.getAttribute("data-seq")!);
-    const row = element?.closest('aside[aria-label="Overview"] li');
+    const row = element?.closest('aside[aria-label="Project pane"] li');
     const thread = row?.querySelector("[data-thread]")?.getAttribute("data-thread");
     if (row) rows.add(thread ?? row.querySelector("span span")?.textContent ?? row.textContent);
   };
