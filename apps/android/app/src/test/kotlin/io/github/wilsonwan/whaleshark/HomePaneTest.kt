@@ -199,7 +199,10 @@ class HomePaneTest : ShellFixture() {
     @Test
     fun headerSelectionStartsEmptyAndBackLeavesHomeInPlace() = runTest {
         openList(18)
+        tag("search").assertIsDisplayed()
         tap("select-sessions")
+        tag("select-sessions").assertDoesNotExist()
+        tag("search").assertDoesNotExist()
         compose.onNodeWithText("0 selected").assertIsDisplayed()
         for (name in listOf("selection-archive", "selection-snooze", "selection-more")) tag(name)
             .assertIsNotEnabled()
@@ -219,6 +222,7 @@ class HomePaneTest : ShellFixture() {
         systemBack()
         tag("session-selection").assertDoesNotExist()
         tag("new-session").assertIsDisplayed()
+        tag("search").assertIsDisplayed()
         tag("home").assertIsDisplayed()
         tap("select-sessions")
         compose.onNodeWithText("0 selected").assertIsDisplayed()

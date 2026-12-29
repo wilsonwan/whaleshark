@@ -1062,9 +1062,10 @@ describe("dragging a quick action", () => {
     const item = rowOf(id);
     fireEvent.pointerOver(item);
     const button = within(item.parentElement!).getByRole("button", { name: label });
-    button.setPointerCapture = vi.fn();
+    const capture = vi.fn();
+    button.setPointerCapture = capture;
     fireEvent.pointerDown(button, pointer);
-    expect(button.setPointerCapture).toHaveBeenCalledWith(pointer.pointerId);
+    expect(capture).toHaveBeenCalledWith(pointer.pointerId);
     return button;
   }
   const move = (id: string) => fireEvent.pointerMove(rowOf(id), pointer);

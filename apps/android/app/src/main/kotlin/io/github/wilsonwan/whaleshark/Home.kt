@@ -279,6 +279,12 @@ internal fun HomePane(
     }
     val showsEarlier = view.earlier ?: onlyEarlier
     val inProject = filter.project != null
+    val displayed =
+        when {
+            words.isNotEmpty() -> sessions + inside.map { it.home }
+            search != null -> list.all
+            else -> list.displayed(inProject, showsEarlier, view.snoozed)
+        }
     val places =
         remember(list, showsEarlier, inProject) {
             val rows =
@@ -298,20 +304,10 @@ internal fun HomePane(
         view.listState,
         unsent.firstOrNull()?.draftRowKey ?: found.first?.key ?: list.all.firstOrNull()?.key,
     )
+    fun headerActions(vararg buttons: HeaderAction?) =
+        if (selecting) emptyList() else buttons.filterNotNull()
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
-    val displayed =
-        when {
-            words.isNotEmpty() -> sessions + inside.map { it.home }
-            search != null -> list.all
-            else -> list.displayed(inProject, showsEarlier, view.snoozed)
-        }
-    LaunchedEffect(selecting) {
-        if (selecting) {
-            swipes.open = null
-            focus.clearFocus()
-        }
-    }
     var filtering by rememberSaveable { mutableStateOf(false) }
     if (filtering)
         ShownOnlySheet(sources, filter, { filtering = false }) {
@@ -320,20 +316,18 @@ internal fun HomePane(
         }
     TabPage(
         frame,
-        listOfNotNull(
-            if (!selecting && !composing) selection.headerAction() else null,
-            actions.newSession
-                ?.takeUnless { selecting }
-                ?.let {
-                    HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
-                },
-            if (search == null && !selecting)
+        headerActions(
+            if (!composing) selection.headerAction() else null,
+            actions.newSession?.let {
+                HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
+            },
+            if (search == null)
                 filtersAction(sources, filter) {
                     start?.toggle(false)
                     filtering = true
                 }
             else null,
-            if (search == null && !selecting)
+            if (search == null)
                 HeaderAction(LineIcons.search, "Search", "search") {
                     start?.toggle(false)
                     view.search("")
@@ -371,6 +365,12 @@ internal fun HomePane(
                 })
             else start?.let { it.open },
     ) {
+        LaunchedEffect(selecting) {
+            if (selecting) {
+                swipes.open = null
+                focus.clearFocus()
+            }
+        }
         Box(Modifier.weight(1f)) {
             Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
                 for (source in sources) key(source.id) {
