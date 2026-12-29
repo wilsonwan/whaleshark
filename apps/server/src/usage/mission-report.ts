@@ -9,7 +9,7 @@ import {
 import { MethodError } from "../method-error.ts";
 import type { UsageHistory } from "./history.ts";
 import { prices, pricesAsOf } from "./prices.ts";
-import { Figures, modelKeyOf, recordRow, Tokens, usageFields, type UsageRow } from "./report.ts";
+import { Figures, modelKeyOf, recordRow, Tokens, usageFields, type UsageRow } from "./figures.ts";
 
 type Report = Result<"missions.usage">;
 type Thread = Pick<Report["threads"][number], "id" | "title" | "session">;

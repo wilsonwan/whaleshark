@@ -9,6 +9,7 @@ import { foldersOf, UsageFiles } from "./native-files.ts";
 import type { NativeUsage } from "./native-log.ts";
 import { markers, readFileUsage, type Stamp } from "./native-reader.ts";
 import { AgentRows } from "./native-rows.ts";
+import { forgetRows, mergedRows } from "./native-blocks.ts";
 
 export function conversationRoot(
   agent: string,
@@ -65,6 +66,7 @@ class Reading {
 }
 
 export class NativeHistory {
+  permissionRevision = 0;
   #readings: Map<string, Reading>;
   #configured?: (agent: string) => Promise<Iterable<string>>;
   #answer: UsageAnswer;
@@ -97,16 +99,22 @@ export class NativeHistory {
 
   /** Drops what was read of the agent, and ends a reading on its way. */
   forget(agent: string) {
+    this.permissionRevision++;
     this.#merged = undefined;
     const reading = this.#readings.get(agent);
     if (!reading) return;
     reading.refused.abort();
+    forgetRows(reading.data.rows);
     this.#cache?.forget(agent);
     this.#readings.set(agent, new Reading(agent, reading.root));
   }
 
   close() {
-    for (const reading of this.#readings.values()) reading.refused.abort();
+    this.permissionRevision++;
+    for (const reading of this.#readings.values()) {
+      reading.refused.abort();
+      forgetRows(reading.data.rows);
+    }
     this.#readings.clear();
     this.#merged = undefined;
     this.#cache?.close();
@@ -186,6 +194,7 @@ export class NativeHistory {
     )
       return last.rows;
     const rows = groups.flat().sort((a, b) => a.at - b.at);
+    mergedRows(rows, groups);
     this.#merged = { groups, rows };
     return rows;
   }
