@@ -26,6 +26,7 @@ import { bringAgain, bringingBy, isBroughtBy, stopBringing, useBringing } from "
 import {
   beginClone,
   finishClone,
+  isForForm,
   noteRunning,
   sameClone,
   useFollowedClones,
@@ -107,7 +108,7 @@ export function CloneItem({
     }
     setStarting(true);
     setRefusal(null);
-    const begun = await beginClone(source, sameClone(job, serverChooses));
+    const begun = await beginClone(source, sameClone(job, serverChooses), isForForm(job.id));
     setStarting(false);
     if (!begun.ok) return setRefusal(begun.failure);
     source.dismissClone(job.id);

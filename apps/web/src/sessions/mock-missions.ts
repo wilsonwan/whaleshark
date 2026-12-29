@@ -160,7 +160,12 @@ function withStandIns(
 }
 
 /** Missions that are kept in the page, for the app without a server. */
-export function mockMissions(given: readonly MockMission[] = [], libraries = mockLibraries()) {
+export function mockMissions(
+  given: readonly MockMission[] = [],
+  /** Makes the session of a coordinator, and gives its id and the folder it works in. */
+  startCoordinator?: (mission: Mission) => { session: string; folder: string },
+  libraries = mockLibraries(),
+) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
   for (const { mission, library } of given) libraries.add(mission.id, library);
   const versions = new Map<string, number>();
@@ -291,14 +296,15 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
       const { mode: _, goal, folders, ...fields } = params as Params<"missions.create">;
       const standIn = [...(goal ? [] : ["goal"]), ...(folders ? [] : ["folder"])];
       const begins = held.size === 0 && standIn.length < 2;
-      const mission: Mission = {
+      const made: Mission = {
         endless: !goal,
         maxSessions: 4,
         rules: "",
         ...fields,
         goal: goal ?? fields.title,
         folders: folders ?? ["without-folder"],
-        ...(standIn.length && { standIn, opening: begins ? "begins" : "waits" }),
+        ...(standIn.length && { standIn }),
+        opening: begins ? "begins" : "waits",
         id: String(++sequence).padStart(22, "0"),
         notify: defaultMissionNotices,
         state: "working",
@@ -309,6 +315,10 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
         updatedAt: now(),
         archivedAt: null,
       };
+      const started = startCoordinator?.(made);
+      const mission = started
+        ? { ...made, session: started.session, folders: folders ?? [started.folder] }
+        : made;
       libraries.add(mission.id);
       publish({ mission });
       return { mission };

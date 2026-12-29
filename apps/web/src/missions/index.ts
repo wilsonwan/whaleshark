@@ -27,6 +27,7 @@ export { ChatCardsView, NewCards } from "./ChatCard";
 export { type CardPlace, chatCards } from "./chat-cards";
 export { type ChatThreads, ChatThreadsContext, useChatThreads } from "./chat-threads";
 export { FirstThreads } from "./FirstThreads";
+export { ProjectGreeting, useGreeting } from "./ProjectGreeting";
 export { ThreadBar } from "./ThreadBar";
 export { ThreadCard } from "./ThreadCard";
 export { ThreadPageItem } from "./ThreadPageItem";

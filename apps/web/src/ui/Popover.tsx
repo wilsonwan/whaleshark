@@ -17,7 +17,8 @@ export interface PopoverProps {
 }
 
 const popup = "floating-layer flex flex-col gap-2 rounded-card p-3.5 outline-none";
-const small = "max-w-72 min-w-56";
+const small = "max-w-72 min-w-56 max-h-(--available-height) overflow-y-auto";
+const list = "w-80 max-w-(--available-width) max-h-(--available-height) p-2!";
 
 export function Popover({
   trigger,
@@ -63,13 +64,18 @@ export function AnchoredPopover({
   label,
   anchor,
   finalFocus,
+  size = "small",
+  align = "start",
   onClose,
   children,
 }: {
   label: string;
   anchor: () => Element | null;
   /** Where the focus goes when it closes. True for where it was. */
-  finalFocus: () => HTMLElement | true;
+  finalFocus: () => HTMLElement | boolean;
+  /** `list` is for a search field over rows, which scroll by themselves. */
+  size?: "small" | "list";
+  align?: "start" | "end";
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -79,14 +85,14 @@ export function AnchoredPopover({
         <BasePopover.Positioner
           anchor={anchor}
           side="bottom"
-          align="start"
+          align={align}
           sideOffset={6}
           className="z-50"
         >
           <BasePopover.Popup
             aria-label={label}
             finalFocus={noted(finalFocus)}
-            className={cx(popup, small)}
+            className={cx(popup, size === "list" ? list : small)}
           >
             {children}
           </BasePopover.Popup>

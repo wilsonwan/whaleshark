@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vite-plus/test";
 import {
   missionLibraryFeature,
+  missionLooksFeature,
   missionMethods,
   missionNamesFeature,
   missionSchema,
@@ -435,6 +436,29 @@ test("only a server that takes a name alone is asked for a project without the r
   expect(request).toHaveBeenLastCalledWith("missions.create", named);
 });
 
+test("a project that was made is known at once, and is coming until it is listed", async () => {
+  const { store, reply } = setup();
+  store.sync(live(1, [missionsFeature, missionNamesFeature]));
+  const making = store.call("missions.create", named);
+  await reply(10);
+  await making;
+  expect(store.mission(missionId)?.updatedAt).toBe(10);
+  expect(store.isComing(missionId)).toBe(true);
+  store.apply([row(1, 10)]);
+  expect(store.isComing(missionId)).toBe(false);
+  store.apply([row(2, 10, true)]);
+  expect(store.isComing(missionId)).toBe(false);
+});
+
+test("the last word on looks and names stays while the computer is away", () => {
+  const { store } = setup();
+  store.sync(live(1, [missionsFeature, missionNamesFeature, missionLooksFeature]));
+  store.sync({ ...live(1), live: false });
+  expect(store.snapshot()).toMatchObject({ hasLooks: true, takesOnlyNames: true });
+  store.sync(live(2));
+  expect(store.snapshot()).toMatchObject({ hasLooks: false, takesOnlyNames: false });
+});
+
 test("the sample answers a name as a server does", async () => {
   const store = mockMissions();
   const { mission } = await store.call("missions.create", named);
@@ -452,7 +476,7 @@ test("the sample answers a name as a server does", async () => {
   const whole = { ...named, goal: "Sell kites.", folders: ["api"] };
   const older = await store.call("missions.create", whole);
   expect(older.mission).not.toHaveProperty("standIn");
-  expect(older.mission).not.toHaveProperty("opening");
+  expect(older.mission.opening).toBe("waits");
   const first = await mockMissions().call("missions.create", { ...named, goal: "Sell kites." });
   expect(first.mission).toMatchObject({ standIn: ["folder"], opening: "begins", endless: false });
 });

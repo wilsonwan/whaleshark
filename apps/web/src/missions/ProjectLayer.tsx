@@ -16,11 +16,14 @@ export function ProjectLayer({
   project,
   anchor,
   opener,
+  addsContext,
   onArchive,
   onClose,
 }: {
   kind: LayerKind;
   project: Project;
+  /** Opens the menu of what can be added to the context with the change of the project. */
+  addsContext?: boolean;
   /** Where the popover for the look stands. */
   anchor: () => Element | null;
   /** What gets the focus back. */
@@ -42,7 +45,14 @@ export function ProjectLayer({
         </AnchoredPopover>
       );
     case "change":
-      return <ChangeProject project={project} finalFocus={finalFocus} onClose={onClose} />;
+      return (
+        <ChangeProject
+          project={project}
+          addsContext={addsContext}
+          finalFocus={finalFocus}
+          onClose={onClose}
+        />
+      );
     case "archive":
       return (
         <ArchiveQuestion
@@ -59,10 +69,12 @@ type FinalFocus = () => HTMLElement | true;
 
 function ChangeProject({
   project: { id, store, source, machine, data },
+  addsContext,
   finalFocus,
   onClose,
 }: {
   project: Project;
+  addsContext: boolean | undefined;
   finalFocus: FinalFocus;
   onClose: () => void;
 }) {
@@ -75,7 +87,13 @@ function ChangeProject({
   if (mission)
     return (
       <SourceProvider source={source.forMachine?.(machine) ?? source}>
-        <EditMission store={store} mission={mission} finalFocus={finalFocus} onClose={onClose} />
+        <EditMission
+          store={store}
+          mission={mission}
+          addsContext={addsContext}
+          finalFocus={finalFocus}
+          onClose={onClose}
+        />
       </SourceProvider>
     );
   return (

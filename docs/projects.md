@@ -9,20 +9,44 @@ enough.
 
 ## Start a project
 
-1. Open **Projects** in the sidebar, or at the bottom on your phone, and press **New project**. On a
-   computer, the plus beside **Projects** in the sidebar does it from anywhere.
-2. Give it a title, and an emoji as its icon if you like.
-3. Write the goal: what is true when the work is done, such as "Three friends use it every day without
-   help from me". The coordinator stops when it is reached.
-4. Choose one or more folders with your code.
-5. Press **Start**. The coordinator begins at once. On your phone, the chat with it opens.
+On a computer a name is enough:
+
+1. Press the plus beside **Projects** in the sidebar, or **New project** on the page **Projects**.
+2. Type a name and press Enter.
+
+The project opens with a short greeting and the message box ready. Nothing runs and nothing is used
+until you write. Say what you want to do, one thing or a whole list. The greeting stays at the top of
+the chat and offers three ways to begin:
+
+- **Make a plan** and **Collect ideas** put a message into the box. Change it if you like, and send it.
+- **Add a folder** opens **Change the project**, where you choose what the project may use.
+
+Two things in the form help the coordinator, and both can come later:
+
+- **Goal**: what is true when the work is done, such as "Three friends use it every day without help
+  from me". The coordinator reads it with your first message and stops when it is reached. A project
+  without a goal has no end.
+- **Context**: folders on the computer, and repositories of yours on GitHub, which are cloned first.
+  Before the first one, the form says what threads may do in a folder.
+
+The first project of a computer is different when it has a goal or a folder: its coordinator looks at
+them by itself and suggests where to begin. It starts nothing else before you say so.
+
+**Create project** or Ctrl+Enter (Command+Enter on a Mac) creates the project from every field. When you
+close the form with something in it, it asks before that is lost.
+
+A computer with an older version of the server needs a goal and a folder, and its coordinator begins at
+once.
+
+On your phone the form still asks for a title, a goal and a folder, and the coordinator begins at once
+when you press **Start**. Open **Projects** at the bottom and press **New project**.
 
 **Models, limits and rules** holds the rest, which you can leave as it is:
 
 - **Model of the coordinator** and **Model of its sessions**.
 - **Sessions at once**: how many sessions of parts may work at the same time, 4 at first. More of them
   finish sooner and use up the limits of your account faster.
-- **Has no end**: for work that goes on until you archive the project.
+- **Has no end**: for work that goes on until you archive the project. Without a goal it is always on.
 - **Permissions**: what the coordinator may do without asking. No session of the project may do more.
 - **Rules**: what the coordinator keeps to, in your words. At first they say that it decides by itself
   and writes the decision down, asks before a release and before anything about money or your accounts,
@@ -80,17 +104,23 @@ at the end of an entry does the same as pressing it.
   changed on another device meanwhile, yours stays in the field with the new one beside it, and Enter
   saves it.
 - **Icon and colour** is described below.
-- **Change the project** (S) opens the title, the goal, the folders and the limits.
+- **Change the project** (S) opens the name, the goal, the context and the limits.
 - **Notifications** is described in [Choose how much it notifies](#choose-how-much-it-notifies).
 - **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
 
 ### Icon and colour
 
-Press the icon beside the name of an open project to choose an emoji and one of nine colours. Each
-choice is saved at once, and **Reset** takes away both. The colour shows behind the icon in the
-list, on the icon in the sidebar and above the chat, and behind your own messages in the chat of the
-project. An emoji keeps its own colours. A colour never means anything: it only helps you to tell
-projects apart.
+A new project gets its icon and colour from its name: "Tea timer" gets a pink cup, "Bug fixes" a red bug.
+They follow the name while you type it, until you choose something yourself.
+
+To choose, press the icon in the form, or later the one beside the name of the open project. Search for
+what the project is about, such as "money" or "garden", or look through the icons, and take one of nine
+colours. An emoji works too: type or paste it into the search. For an open project each choice is saved
+at once, and **Reset** takes away both.
+
+The icons are drawn in the colour of the project. An emoji of your own keeps its colours. The colour also
+shows behind your own messages in the chat of the project. A colour never means anything: it only helps
+you to tell projects apart.
 
 A computer with an older version of the server offers no colours.
 
@@ -153,6 +183,8 @@ The colour stands behind the emoji in the list, or on the usual picture when the
 own messages in the chat with the coordinator and in the sessions of its threads have it too.
 
 If the server on the computer is older, the entry is called **Icon** and offers no colours.
+
+An icon that was chosen on a computer from the line icons shows as an emoji on the phone.
 
 ## Follow it
 

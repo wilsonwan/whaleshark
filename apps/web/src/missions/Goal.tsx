@@ -6,8 +6,19 @@ import { ItemRow } from "./rows";
 import type { MissionRow } from "../sessions";
 import { progressWords } from "./words";
 
+/** The goal of a project, or a word that it has none. */
+export function GoalOf({ mission }: { mission: Mission }) {
+  if (!mission.standIn?.includes("goal")) return <Goal goal={mission.goal} />;
+  return (
+    <section aria-label="Goal" className="flex min-w-0 flex-col items-start gap-1">
+      <h2 className="text-small text-muted">Goal</h2>
+      <p className="text-muted">There is no goal yet.</p>
+    </section>
+  );
+}
+
 /** The goal of a project in at most three lines, and all of it after a press when it was cut. */
-export function Goal({ goal }: { goal: string }) {
+function Goal({ goal }: { goal: string }) {
   const words = useRef<HTMLParagraphElement>(null);
   const [isCut, setCut] = useState(false);
   const [isWhole, setWhole] = useState(false);
@@ -46,7 +57,7 @@ export function Goal({ goal }: { goal: string }) {
 
 /** The goal of a project that has an end, and how far it is. */
 export function GoalCard({
-  mission: { goal, reached },
+  mission,
   data: { done, total },
   write,
 }: {
@@ -54,9 +65,10 @@ export function GoalCard({
   data: MissionRow["data"];
   write: ((text: string) => void) | undefined;
 }) {
+  const { reached } = mission;
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-card border border-line px-4 py-3">
-      <Goal goal={goal} />
+      <GoalOf mission={mission} />
       {reached ? (
         <>
           <p className="flex items-center gap-2.5 font-medium">
