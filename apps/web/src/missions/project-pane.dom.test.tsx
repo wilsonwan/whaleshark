@@ -6,10 +6,10 @@ import { currentView, getHistory, renderApp, setWindowSize, showView } from "../
 import { friends, missionId } from "../test/missions";
 import { markWords } from "../test/selection";
 import { createMockSource, session, useFakeClock } from "../test/sessions";
-import { MoveStatus } from "../session-move";
+import { useVisibleSession } from "../notifications";
 import { restoreRealTimers } from "../test/timers";
 
-vi.mock("../session-move", { spy: true });
+vi.mock("../notifications", { spy: true });
 
 beforeEach(() => useFakeClock());
 afterEach(restoreRealTimers);
@@ -335,12 +335,25 @@ describe("a wide pane", () => {
     await user.click(toggle("Make wide"));
     await user.click(await inPane().findByRole("button", { name: "Ask five more friends" }));
     expect(main()).toBeTruthy();
-    await waitFor(() => expect(focused()).toBe(message()));
+    await vi.waitFor(() => expect(focused()).toBe(message()));
     expect(message()).toHaveProperty("value", "Go on with this: Ask five more friends");
   });
 });
 
 describe("a window of 600 px", () => {
+  test("the row for what the coordinator asks shows the chat, where that is answered", async () => {
+    const source = twoProjects();
+    const { user } = await open({ source, width: 600 });
+    const asks = source.getState()!.sessions.find(({ id }) => id === "windows")!;
+    const chat = source.getState()!.sessions.find(({ id }) => id === "chat")!;
+    act(() =>
+      source.put({ sessions: [{ ...chat, state: asks.state, request: asks.request }] } as never),
+    );
+    await user.click(toggle());
+    await user.click(inPane().getByRole("button", { name: /^The coordinator asks for something/ }));
+    expect([!!main(), !!pane()]).toEqual([true, false]);
+  });
+
   test("opens with the chat, and changes between chat and pane", async () => {
     const { user, source } = await open({ width: 600 });
     expect([!!main(), !!pane()]).toEqual([true, false]);
@@ -372,10 +385,10 @@ describe("a window of 600 px", () => {
     await screen.findByText(/^Joining works now/);
     expect(call).not.toHaveBeenCalledWith("missions.seen", expect.anything());
     await user.click(toggle());
-    await waitFor(() => expect(call).toHaveBeenCalledWith("missions.seen", expect.anything()));
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("missions.seen", expect.anything()));
     await user.click(inPane().getByRole("button", { name: "Change" }));
     expect([!!main(), !!pane()]).toEqual([true, false]);
-    await waitFor(() => expect(focused()).toBe(message()));
+    await vi.waitFor(() => expect(focused()).toBe(message()));
     expect(message()).toHaveProperty("value", expect.stringMatching(/^About your decision/));
   });
 
@@ -440,16 +453,29 @@ describe("the tabs", () => {
     await user.click(toggle("Open a tab"));
     await user.click(await screen.findByRole("menuitem", { name: "Decisions" }));
     expect(tab("Decisions").getAttribute("aria-selected")).toBe("true");
-    await waitFor(() => expect(focused()).toBe(tab("Decisions")));
+    await vi.waitFor(() => expect(focused()).toBe(tab("Decisions")));
     expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     await user.click(toggle("Close Decisions"));
     expect(names()).toEqual(["Threads, 2 for you", "Rules"]);
-    await waitFor(() => expect(focused()).toBe(tab("Threads, 2 for you")));
+    await vi.waitFor(() => expect(focused()).toBe(tab("Threads, 2 for you")));
   });
 
   test("Decisions is there without opening it once there is one", async () => {
-    await open();
-    expect(tab("Decisions, 1 new")).toBeTruthy();
+    let decided: Mission["decisions"] = [];
+    let add = () => {};
+    const source = twoProjects((mission) => {
+      const all = mission.decisions;
+      decided = mission.decisions = [];
+      add = () => decided.push(...all);
+    });
+    await open({ source });
+    await screen.findByText("14 of 19 done");
+    expect(inPane().queryByRole("tab", { name: /^Decisions/ })).toBeNull();
+    add();
+    await act(async () => {
+      await source.missions!.call("missions.update", { id: missionId, title });
+    });
+    expect(await inPane().findByRole("tab", { name: "Decisions, 1 new" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close Decisions" })).toBeNull();
   });
@@ -570,7 +596,7 @@ describe("an archived project", () => {
 test("a new line of a thread does not draw the chat again", async () => {
   const { source } = await open();
   await screen.findByText(/^Joining works now/);
-  const drawn = vi.mocked(MoveStatus);
+  const drawn = vi.mocked(useVisibleSession);
   expect(drawn).toHaveBeenCalled();
   drawn.mockClear();
   const laptop = source.getState()!.sessions.find(({ id }) => id === "laptop")!;
@@ -635,10 +661,12 @@ describe("the place in the chat", () => {
       },
     });
   }
-  const firstShown = () =>
-    [...conversation().querySelectorAll("[data-seq]")]
-      .find((row) => row.getBoundingClientRect().bottom > 0)!
-      .textContent!.match(/Question \d+/)![0];
+  function firstShown() {
+    const row = [...conversation().querySelectorAll<HTMLElement>("[data-seq]")].find(
+      (one) => one.getBoundingClientRect().bottom > 0,
+    )!;
+    return within(row).getByText(/^Question \d+$/).textContent;
+  }
 
   async function openTalk() {
     drawRows();
@@ -675,7 +703,7 @@ describe("the place in the chat", () => {
     const before = firstShown();
     toSession();
     go();
-    await waitFor(() => expect(firstShown()).toBe(before));
+    await vi.waitFor(() => expect(firstShown()).toBe(before));
     expect(conversation().scrollTop % rowHeight).toBe(30);
   });
 
@@ -690,6 +718,6 @@ describe("the place in the chat", () => {
     expect(Number(before.split(" ")[1])).toBeLessThan(90);
     toSession();
     go();
-    await waitFor(() => expect(firstShown()).toBe(before));
+    await vi.waitFor(() => expect(firstShown()).toBe(before));
   });
 });
