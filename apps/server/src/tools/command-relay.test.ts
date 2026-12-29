@@ -26,6 +26,7 @@ const command = {
   args: [script, "$KEY; echo literal"],
   env: { MODE: "configured-mode" },
   secretEnv: ["KEY"],
+  startWithSession: true,
 };
 const init = {
   jsonrpc: "2.0",
@@ -207,7 +208,7 @@ afterEach(async () => {
     expect(output.includes(privateText)).toBe(false);
 });
 
-test("one lazy process in the resolved folder, a private environment and unchanged requests in both directions", async () => {
+test("one process per connection in the resolved folder, a private environment and unchanged requests in both directions", async () => {
   expect(started).toEqual([]);
   const link = await open();
   const info = await events(await send(call(1, "inspect"), link));
@@ -445,6 +446,143 @@ function holdFolder() {
     wait: (count = 1) => vi.waitFor(() => expect(starts).toBe(count), { timeout: 5000 }),
   };
 }
+
+function watch() {
+  const history = join(root, "events");
+  const mode = (value: string) => writeFileSync(history + ".mode", value);
+  const recorded = () =>
+    readFileSync(history, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split(" ")[0]);
+  writeFileSync(history, "");
+  mode("normal");
+  const transport = {
+    ...command,
+    args: [fileURLToPath(new URL("../mcp/stdio-watch.ts", import.meta.url))],
+    env: { HISTORY: history },
+    startWithSession: false,
+  };
+  list.update({ id, transport });
+  return { mode, recorded, transport };
+}
+
+async function connectWatcher(name: string) {
+  const access = grant(name);
+  const response = await send({ ...init, id: name }, undefined, access);
+  const link = response.headers.get("mcp-session-id")!;
+  expect(link).toBeTruthy();
+  expect(await events(response)).toMatchObject([
+    {
+      id: name,
+      result: { instructions: "Choose a file.", capabilities: { tools: { listChanged: true } } },
+    },
+  ]);
+  expect((await send(ready, link, access)).status).toBe(202);
+  const request = async (body: object) => events(await send(body, link, access));
+  const use = (id: number) => request({ ...call(id, "tools/call"), params: { name: "read" } });
+  const discover = async () => {
+    const [first] = await request(call("list", "tools/list"));
+    const result = first!.result as { nextCursor: string; tools: unknown[] };
+    const [last] = await request({
+      ...call("more", "tools/list"),
+      params: { cursor: result.nextCursor },
+    });
+    expect(last!.result).not.toHaveProperty("nextCursor");
+    return [...result.tools, ...(last!.result as { tools: unknown[] }).tools];
+  };
+  return { link, access, use, discover };
+}
+
+test("a second session can list every page without a process, then make concurrent first calls and restart after idle", async () => {
+  const { recorded } = watch();
+  const first = await connectWatcher("first");
+  const listing = await first.discover();
+  expect(listing).toMatchObject([
+    { name: "read", inputSchema: { required: ["file"] } },
+    { name: "search" },
+  ]);
+  await vi.waitFor(() => expect(removed).toHaveLength(1));
+  const next = await connectWatcher("next");
+  expect(next.link).not.toBe(first.link);
+  expect(await next.discover()).toEqual(listing);
+  expect(recorded()).toEqual(["start", "initialize", "ready", "first", "second", "exit"]);
+  const replies = await Promise.all([next.use(1), next.use(2)]);
+  expect(replies).toMatchObject([
+    [{ id: 1, result: { pid: started[1], content: [{ text: "Found" }] } }],
+    [{ id: 2, result: { pid: started[1], content: [{ text: "Found" }] } }],
+  ]);
+  expect(recorded().slice(6)).toEqual(["start", "initialize", "ready", "call", "call"]);
+  clock.advance(599_999);
+  expect(removed).toHaveLength(1);
+  clock.advance(1);
+  await vi.waitFor(() => expect(removed).toHaveLength(2));
+  expect(await next.use(3)).toMatchObject([{ id: 3, result: { pid: started[2] } }]);
+  expect(recorded().filter((event) => event === "call")).toHaveLength(3);
+});
+
+test("a failed first startup can be retried and a tool change refreshes the next connection", async () => {
+  const { mode, recorded } = watch();
+  const first = await connectWatcher("first");
+  await first.discover();
+  mode("fail");
+  expect((await first.use(1))[0]).toHaveProperty("error");
+  expect(recorded()).not.toContain("call");
+  mode("changed");
+  expect(await first.use(2)).toMatchObject([
+    { method: "notifications/tools/list_changed" },
+    { id: 2, result: { content: [{ text: "Found" }] } },
+  ]);
+  const refreshed = await connectWatcher("new");
+  expect(await refreshed.discover()).toMatchObject([{ name: "recent" }, { name: "search" }]);
+  expect(recorded().filter((event) => event === "call")).toHaveLength(1);
+});
+
+test("every-session startup ignores a warm catalogue and removal stops the watcher and a live call", async () => {
+  const { mode, recorded, transport } = watch();
+  const first = await connectWatcher("first");
+  await first.discover();
+  mode("hold");
+  const pending = first.use(1);
+  await vi.waitFor(() => expect(recorded()).toContain("call"));
+  list.update({ id, transport: { ...transport, startWithSession: true } });
+  const watcher = await connectWatcher("watcher");
+  expect(started).toHaveLength(3);
+  expect(removed).toEqual([started[0]]);
+  list.remove(id);
+  expect((await pending).at(-1)).toHaveProperty("error");
+  for (const { access, link } of [first, watcher]) {
+    expect((await send(call(2, "ping"), link, access)).status).toBe(404);
+    expect((await send(init, undefined, access)).status).toBe(404);
+  }
+  await vi.waitFor(() => expect(removed).toHaveLength(3));
+  for (const pid of started)
+    expect(() => process.kill(-pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+});
+
+test("removal while a command is initializing or resolving a folder cannot bring back a process", async () => {
+  const { mode, recorded } = watch();
+  const first = await connectWatcher("first");
+  await first.discover();
+  const second = await connectWatcher("second");
+  mode("stall");
+  const starting = first.use(1);
+  await vi.waitFor(() =>
+    expect(recorded().filter((event) => event === "initialize")).toHaveLength(2),
+  );
+  const { wait, resume } = holdFolder();
+  const waiting = second.use(1);
+  await wait();
+  list.remove(id);
+  resume();
+  for (const result of await Promise.all([starting, waiting]))
+    expect(result[0]).toHaveProperty("error");
+  await vi.waitFor(() => expect(removed).toHaveLength(2));
+  expect(started).toHaveLength(2);
+  expect(recorded()).not.toContain("call");
+  for (const pid of started)
+    expect(() => process.kill(-pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+});
 
 test.each(["timeout", "trust", "revoke"])("no late start after %s", async (reason) => {
   const { resume, wait } = holdFolder();

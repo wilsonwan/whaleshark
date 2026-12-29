@@ -181,6 +181,7 @@ describe("compatibility", () => {
       "mission-restart",
       "mcp-apps",
       "mcp-edits",
+      "mcp-command-startup",
       "start-anew",
       "computer-use",
       "agent-updates",

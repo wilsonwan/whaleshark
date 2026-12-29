@@ -121,6 +121,10 @@ export class LinkBuffers {
     }
   }
 
+  resetLine() {
+    this.#line.take();
+  }
+
   close() {
     if (this.#closed) return;
     this.#closed = true;
@@ -228,6 +232,7 @@ export class StdioTransport {
 
   close() {
     this.#input?.clear();
+    this.#input = undefined;
     this.#first = undefined;
   }
 }

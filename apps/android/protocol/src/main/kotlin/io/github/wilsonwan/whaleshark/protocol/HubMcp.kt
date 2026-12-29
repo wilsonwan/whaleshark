@@ -132,7 +132,9 @@ object HubMcp {
         SessionCall(
             add,
             buildJsonObject {
-                definition(definition)
+                val program = definition.transport as? McpTransport.Program
+                if (program == null) definition(definition)
+                else definition(definition.copy(transport = program.copy(startWithSession = null)))
                 computers(computers)
                 put("by", by)
                 if (moved) put("moved", true)

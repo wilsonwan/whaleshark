@@ -239,6 +239,7 @@ describe("client connection", () => {
           "mission-names",
           "mcp-apps",
           "mcp-edits",
+          "mcp-command-startup",
           "start-anew",
           "computer-use",
           "agent-updates",

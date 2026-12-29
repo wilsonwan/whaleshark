@@ -18,6 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -77,6 +78,39 @@ class McpServersTest {
         fake.holdDirectory = false
         fake.connect()
         return result.await()
+    }
+
+    @Test
+    fun olderServersGetNeitherTheStartupChoiceNorItsGuard() = runTest {
+        prepared(listOf("mcp-edits"))
+        val command = McpTransport.Program("watch", startWithSession = true)
+        val saved = servers.add(source, docs.copy(transport = command)).success()
+        assertEquals(command.copy(startWithSession = null), saved.transport)
+        val edited = command.copy(command = "follow")
+        servers.replace(source, saved, docs.copy(transport = edited)).success()
+        val params = fake.calls("mcp.update").single()
+        assertFalse("startWithSession" in params.getValue("transport").jsonObject)
+        assertFalse("startWithSession" in params.getValue("ifUnchanged").toString())
+    }
+
+    @Test
+    fun aStartupEditCannotOverwriteOtherCommandChanges() = runTest {
+        prepared(listOf("mcp-edits", "mcp-command-startup"))
+        val command = McpTransport.Program("watch")
+        val before = docs.copy(transport = command)
+        val saved = servers.add(source, before).success()
+        val changed = before.copy(transport = command.copy(args = listOf("files")))
+        servers.replace(source, saved, changed).success()
+        val guard = fake.calls("mcp.update").single().getValue("ifUnchanged").jsonObject
+        assertEquals(
+            JsonPrimitive(false),
+            guard.getValue("transport").jsonObject["startWithSession"],
+        )
+        val on = before.copy(transport = command.copy(startWithSession = true))
+        val reply = servers.replace(source, saved, on)
+        assertEquals("This server changed elsewhere. Open it again.", reply.failure())
+        assertEquals(changed.transport, one("docs").transport)
+        assertEquals(1, fake.calls("mcp.update").size)
     }
 
     @Test

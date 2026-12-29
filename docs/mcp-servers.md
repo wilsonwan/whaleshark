@@ -68,6 +68,24 @@ secret** for one that holds a key.
 Agents can run this program as you, so add only one that you trust. It runs only in folders that you
 trust.
 
+### Choose when the program starts
+
+By default, a local program starts when an agent uses a tool. The first time an agent connects,
+Whaleshark may run the program briefly to find out which tools it offers. It stops the program
+after it has the list unless the agent has already sent work.
+
+Other sessions on the same computer can reuse the list when the folder, program settings and
+connection match. After 15 minutes, the next connection checks again. Changing the command or
+a saved key, or the program reporting a change to its tools, also clears the list.
+
+Once an agent uses the program, it stays available for more work. After ten minutes of inactivity
+with no requests waiting, it stops. The next request starts it again.
+
+Turn on **Start with every session** below the program settings if the program needs to watch
+files or listen on a port before an agent uses a tool. It starts when an eligible session connects
+and runs until that connection closes. Changing this switch takes effect on the next connection.
+It leaves work in progress alone. The switch appears on computers that support this choice.
+
 ## Choose who gets it
 
 On the phone, a new server is on for every session by default. On desktop, a new local server is
@@ -165,5 +183,11 @@ If the page says that the server is too old, press **Update**.
 
 ## Sign out or remove
 
-Open the server. **Sign out** ends the sign-in for all agents on that computer. **Remove** also
-deletes its keys and what you chose for agents and folders.
+Open the server. **Sign out** ends the sign-in for all agents on that computer. **Remove** takes
+away access immediately and stops any running copies of the program. Its keys and choices for
+agents and folders no longer apply.
+
+For a local program, the computer keeps a private recovery copy under `mcp/removed` in its
+Whaleshark data folder. Each copy has a `server.json` with the program settings and choices,
+and a separate `secrets` folder if it had saved keys. To set it up again, use **Add** with those
+settings, enter any keys and reapply the choices. Keep the recovery folder private.

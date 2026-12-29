@@ -63,6 +63,7 @@ data class McpDraft(
     val clientId: String = "",
     val fields: List<McpField> = emptyList(),
     val enabled: Boolean = true,
+    val startWithSession: Boolean? = null,
 ) {
     private val asked
         get() = fields.filter { it.name.isNotBlank() || it.value.isNotEmpty() }
@@ -70,7 +71,14 @@ data class McpDraft(
     private fun transport(): McpTransport {
         val plain = asked.filter { !it.secret }.associate { it.name.trim() to it.value }
         val secret = asked.filter { it.secret }.map { McpSecret(it.name.trim(), false) }
-        if (program) return McpTransport.Program(command.trim(), argumentLines(), plain, secret)
+        if (program)
+            return McpTransport.Program(
+                command.trim(),
+                argumentLines(),
+                plain,
+                secret,
+                startWithSession,
+            )
         val key =
             McpSecret(AUTHORIZATION, false).takeIf { access == McpAccess.KEY && secret.isEmpty() }
         return McpTransport.Remote(
@@ -189,6 +197,9 @@ private fun Regex.escapePart(part: String) = replace(part) { URLEncoder.encode(i
 
 internal fun McpTransport.sameSettings(other: McpTransport): Boolean {
     if (this == other) return true
+    if (this is McpTransport.Program && other is McpTransport.Program)
+        return copy(startWithSession = startWithSession ?: false) ==
+            other.copy(startWithSession = other.startWithSession ?: false)
     if (this !is McpTransport.Remote || other !is McpTransport.Remote) return false
     if (copy(url = other.url) != other) return false
     fun target(address: String): String {
@@ -225,6 +236,7 @@ private fun draft(name: String, transport: McpTransport, enabled: Boolean) =
                 arguments = transport.args.joinToString("\n"),
                 fields = fields(transport.env, transport.secretEnv),
                 enabled = enabled,
+                startWithSession = transport.startWithSession,
             )
         is McpTransport.Remote ->
             McpDraft(

@@ -1,6 +1,7 @@
 import { methods, type McpServer, type McpSwitch, type Params } from "@whaleshark/protocol";
 import { validMachine, type RequestOutcome } from "../desktop/server";
 import { type ConnectionStatus, failed, ok, type Outcome } from "../sessions";
+import { withoutStartup } from "./definition";
 
 export { definition } from "./definition";
 
@@ -17,6 +18,27 @@ type Write =
   | "mcp.setSwitch"
   | "mcp.signOut";
 export type Change = { [M in Write]: { method: M; params: Params<M> } }[Write];
+
+export function forOlderServer(change: Change): Change {
+  if (change.method === "mcp.add")
+    return {
+      method: change.method,
+      params: { ...change.params, transport: withoutStartup(change.params.transport) },
+    };
+  if (change.method !== "mcp.update") return change;
+  const { transport, ifUnchanged } = change.params;
+  return {
+    method: change.method,
+    params: {
+      ...change.params,
+      ...(transport && { transport: withoutStartup(transport) }),
+      ...(ifUnchanged?.transport && {
+        ifUnchanged: { ...ifUnchanged, transport: withoutStartup(ifUnchanged.transport) },
+      }),
+    },
+  };
+}
+
 export type Progress = "starting" | "confirming" | "waiting" | "exchanging";
 export interface SignIn {
   method: "signIn";

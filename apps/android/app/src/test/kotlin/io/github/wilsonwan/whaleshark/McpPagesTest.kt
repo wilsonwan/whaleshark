@@ -405,6 +405,70 @@ class McpPagesTest : ShellFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h700dp")
+    fun startingAProgramEarlyIsSeparateFromWhichSessionsGetIt() = runTest {
+        val fake = open { features = features + "mcp-command-startup" }
+        tap("mcp-first")
+        tag("mcp-start-with-session").assertDoesNotExist()
+        press("mcp-kind-program")
+        type("mcp-name", "files")
+        type("mcp-program", "watch")
+        val startup = tag("mcp-start-with-session")
+        startup.performScrollTo().assertIsDisplayed().assertIsOff()
+        startup.assertTextContains("Start with every session")
+        startup.assertTextContains("when an agent uses a tool", substring = true)
+        startup.assertTextContains("file watcher", substring = true)
+        press("mcp-more")
+        tag("mcp-new-on").assertIsOn()
+        press("mcp-new-on")
+        startup.assertIsOff()
+        press("mcp-start-with-session")
+        tag("mcp-new-on").assertIsOff()
+        tap("mcp-save")
+        flush()
+        val sent = fake.only("mcp.add")
+        assertFalse(sent.getValue("enabled").jsonPrimitive.boolean)
+        val transport = sent.getValue("transport").jsonObject
+        assertTrue(transport.getValue("startWithSession").jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun savingOnlyStartupKeepsTheKeyAndChecksTheOldChoice() = runTest {
+        val program =
+            ScriptedMcp.program(keys = listOf("TOKEN")).changed { put("startWithSession", true) }
+        servers.has("files", program, enabled = false, keysSet = true)
+        val fake = open { features = features + "mcp-command-startup" + "mcp-edits" }
+        tap("mcp-m0")
+        tap("mcp-edit")
+        tag("mcp-start-with-session").assertIsOn()
+        press("mcp-start-with-session")
+        tap("mcp-save")
+        flush()
+        val sent = fake.only("mcp.update")
+        assertEquals(setOf("id", "transport", "ifUnchanged"), sent.keys)
+        val guard = sent.getValue("ifUnchanged").jsonObject
+        assertEquals(program, guard.getValue("transport"))
+        assertEquals(program.changed { put("startWithSession", false) }, sent.getValue("transport"))
+        assertTrue(fake.params("mcp.setSecret").isEmpty())
+        tag("mcp-key").assertDoesNotExist()
+        tap("mcp-edit")
+        tag("mcp-start-with-session").assertIsOff()
+    }
+
+    @Test
+    fun anOlderComputerStillEditsAProgramWithoutAStartupField() = runTest {
+        servers.has("files", ScriptedMcp.program())
+        val fake = open { features = features + "mcp-edits" }
+        tap("mcp-m0")
+        tap("mcp-edit")
+        tag("mcp-start-with-session").assertDoesNotExist()
+        type("mcp-program", "watch")
+        tap("mcp-save")
+        flush()
+        assertFalse("startWithSession" in fake.only("mcp.update").toString())
+    }
+
+    @Test
     fun aProgramHasArgumentsAndIsAskedForEachSecretVariable() = runTest {
         val fake = open()
         tap("mcp-first")
@@ -493,6 +557,8 @@ class McpPagesTest : ShellFixture() {
         text("Signed out").assertExists()
         press("mcp-remove")
         text("Its saved keys").assertExists()
+        text("Agents lose access").assertExists()
+        text("processes stop").assertExists()
         assertTrue(fake.params("mcp.remove").isEmpty())
         tap("mcp-confirm-remove")
         flush()

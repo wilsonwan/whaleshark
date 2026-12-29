@@ -128,6 +128,7 @@ export function Actions({
               initial={selection.initial}
               old={row}
               place={row || selection.initial ? undefined : place}
+              shared={!!place?.isHub && place.hub.shared?.some((one) => one.server === row?.id)}
               busy={busy}
               send={send}
             />
@@ -147,8 +148,8 @@ export function Actions({
               {kind === "remove" && (
                 <>
                   <p>
-                    Its saved keys and your choices by folder and agent are deleted too. Sessions
-                    lose it at once.
+                    Agents lose access immediately. Any running server processes stop. Its saved
+                    keys and your choices by folder and agent will no longer be used.
                   </p>
                   <Button
                     disabled={busy}

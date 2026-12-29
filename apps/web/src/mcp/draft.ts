@@ -12,6 +12,7 @@ export interface Draft {
   address: string;
   args: string[];
   fields: Field[];
+  startWithSession?: boolean;
   oauth: boolean;
   clientId: string;
 }
@@ -29,6 +30,7 @@ export function definitionDraft(server?: McpDefinition): Draft {
     kind: t?.kind ?? "command",
     address: (http ? t.url : t?.command) ?? "",
     args: !http && t ? t.args : [],
+    startWithSession: t?.kind === "command" ? t.startWithSession : undefined,
     fields: t
       ? [
           ...Object.entries(http ? t.headers : t.env).map(([name, value]) => ({ name, value })),
@@ -88,7 +90,14 @@ export function check(d: Draft, old?: McpServer) {
           auth: d.oauth ? "oauth" : "none",
           ...(d.oauth && d.clientId && { clientId: d.clientId }),
         }
-      : { kind: "command", command: d.address, args: d.args, env: pairs, secretEnv: secrets },
+      : {
+          kind: "command",
+          command: d.address,
+          args: d.args,
+          env: pairs,
+          secretEnv: secrets,
+          ...(d.startWithSession !== undefined && { startWithSession: d.startWithSession }),
+        },
   });
   if (!result.success) {
     for (const { path } of result.error.issues) {

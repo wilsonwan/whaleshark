@@ -1,10 +1,10 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { minSecretLength, type McpDefinition } from "@whaleshark/protocol";
 import type { GivenSecrets } from "../given-secrets.ts";
 import type { AgentEnvironment } from "../agent-environment.ts";
 import type { AgentProcessRecorder } from "../agent-records.ts";
-import { commandEnvironment, startCommand } from "../mcp/command.ts";
+import { commandEnvironment, startCommand, type Command } from "../mcp/command.ts";
 import { shortCredential } from "../mcp/secrets.ts";
 import type { McpList } from "../mcp/list.ts";
 import type { SessionClock } from "../timeline.ts";
@@ -13,10 +13,12 @@ import { genAi } from "../record/genai.ts";
 import { known, type Attributes } from "../record/index.ts";
 import type { HttpOptions } from "./http-transport.ts";
 import { RelayBudget, maxMcpSessionsPerToken } from "./relay-buffers.ts";
-import { RelayLink, refuse, startMs } from "./relay-link.ts";
+import { RelayLink, refuse, startMs, type RelayAnswer } from "./relay-link.ts";
 import type { Writable } from "node:stream";
 import type { decodeMessage } from "./relay-message.ts";
 import { relayedHttp } from "./relayed-http.ts";
+import { CommandCatalogues } from "./command-catalogue.ts";
+import type { CommandLaunch } from "./command-connection.ts";
 
 export interface RelaySession {
   project: string;
@@ -90,8 +92,15 @@ const about = ({ session, context, transport }: Route): Attributes => ({
 export const perSession = 16;
 export const perMachine = 64;
 
+function sameExecution(a: McpDefinition["transport"], b: McpDefinition["transport"]) {
+  if (a.kind === "command" && b.kind === "command")
+    return isDeepStrictEqual({ ...a, startWithSession: false }, { ...b, startWithSession: false });
+  return isDeepStrictEqual(a, b);
+}
+
 export class CommandRelay {
   readonly budget = new RelayBudget();
+  readonly #catalogues = new CommandCatalogues();
   #options: RelayOptions;
   #grants = new Map<Grant, Map<string, Route>>();
   #groups = new Map<string, Map<string, Promise<void>>>();
@@ -209,6 +218,7 @@ export class CommandRelay {
   }
 
   #refresh(credential?: string) {
+    this.#catalogues.refresh(this.#options.list, credential);
     for (const routes of this.#grants.values()) {
       const first = routes.values().next().value;
       if (!first) continue;
@@ -217,8 +227,12 @@ export class CommandRelay {
       for (const route of routes.values()) {
         if (route.transport.kind === "hub") continue;
         const next = enabled.find((server) => server.id === route.id);
-        if (!next || !isDeepStrictEqual(next.transport, route.transport)) this.#withdraw(route);
-        else if (credential === route.id) {
+        if (!next || !sameExecution(next.transport, route.transport)) {
+          this.#withdraw(route);
+          continue;
+        }
+        route.transport = next.transport;
+        if (credential === route.id) {
           if (this.#options.list.hasShortCredential(route.id)) {
             this.#withdraw(route);
             this.#shortNotice(route.session, route.name);
@@ -264,6 +278,7 @@ export class CommandRelay {
 
   stop() {
     for (const grant of this.#grants.keys()) this.revoke(grant);
+    this.#catalogues.clear();
     return Promise.all([...this.#groups.values()].flatMap((groups) => [...groups.values()]));
   }
 
@@ -274,8 +289,8 @@ export class CommandRelay {
 
   handle(
     route: Route,
-    req: IncomingMessage,
-    res: ServerResponse,
+    req: Pick<IncomingMessage, "method" | "headers">,
+    res: RelayAnswer,
     body: ReturnType<typeof decodeMessage>,
     since: number,
     existing?: RelayLink,
@@ -367,21 +382,13 @@ export class CommandRelay {
       refused("one start per address");
       return refuse(res, id, "The MCP server is already starting.");
     }
-    const groups = this.#groups.get(session) ?? new Map<string, Promise<void>>();
-    const previous = groups.get(route.id);
-    if (!previous && (this.#count >= perMachine || groups.size >= perSession)) {
-      refused("16 groups per session or 64 per machine");
-      return refuse(res, id, "Too many MCP servers are running");
+    const credentials: AgentEnvironment = this.#options.list.values(route.id) ?? {};
+    if (Object.values(credentials).some(shortCredential)) {
+      this.#shortNotice(session, name);
+      this.#withdraw(route);
+      return refuse(res, id, "The MCP server connection ended.");
     }
     active?.close();
-    let resolve!: () => void;
-    const done = new Promise<void>((finish) => {
-      resolve = finish;
-    });
-    groups.set(route.id, done);
-    this.#groups.set(session, groups);
-    if (!previous) this.#count++;
-    let child: ReturnType<typeof startCommand>;
     const link = new RelayLink({
       clock,
       budget: this.budget,
@@ -391,55 +398,127 @@ export class CommandRelay {
       name,
       refused,
       about: about(route),
+      command: {
+        server: route.id,
+        every: transport.startWithSession === true,
+        credentials: Object.values(credentials),
+        catalogues: this.#catalogues,
+        launch: (start) => this.#launch(route, transport, credentials, start, refused),
+      },
       ended: () => {
         route.links.delete(link);
         route.reading.abort();
         route.reading = new AbortController();
-        void Promise.all([previous, child?.stop()]).then(() => {
-          if (groups.get(route.id) === done) {
-            groups.delete(route.id);
+      },
+    });
+    route.links.add(link);
+    link.handle(res, method, version, body, elapsed);
+  }
+
+  #reserve({ session, id }: Route, signal: AbortSignal) {
+    const groups = this.#groups.get(session) ?? new Map<string, Promise<void>>();
+    const previous = groups.get(id);
+    if (!previous && (this.#count >= perMachine || groups.size >= perSession)) return;
+    let resolve!: () => void;
+    const done = new Promise<void>((finish) => {
+      resolve = finish;
+    });
+    groups.set(id, done);
+    this.#groups.set(session, groups);
+    if (!previous) this.#count++;
+    const slot: { previous?: Promise<void>; child?: ReturnType<typeof startCommand> } = {
+      previous,
+    };
+    signal.addEventListener(
+      "abort",
+      () => {
+        void Promise.all([previous, slot.child?.stop()]).then(() => {
+          if (groups.get(id) === done) {
+            groups.delete(id);
             this.#count--;
             if (!groups.size) this.#groups.delete(session);
           }
           resolve();
         });
       },
-    });
-    route.links.add(link);
-    link.handle(res, method, version, body, elapsed);
-    const missing = "The MCP server " + name + " could not be started: its command was not found.";
-    const start = async () => {
-      await previous;
-      if (link.closed) return;
-      const { path } = await this.#options.folder(session);
-      if (link.closed) return;
-      const secrets = this.#options.list.values(route.id);
-      if (!secrets) return link.close("The MCP server " + name + " needs a secret.");
-      if (Object.values(secrets).some(shortCredential)) {
-        this.#shortNotice(session, name);
-        this.#withdraw(route);
-        return;
-      }
-      const env = commandEnvironment(context.env, transport, secrets);
-      if (link.closed) return;
-      if (!trusted(context.project, route.session)) return link.close(this.#untrusted(route));
-      if (clock.now() - since >= startMs)
-        return link.close("The MCP server " + name + " did not start within 30 seconds.");
-      child = startCommand({
-        command: transport,
-        env,
-        folder: path,
-        server: route.id,
-        session,
-        log,
-        processes: this.#options.processesFor(session),
-        output: (chunk) => link.read(chunk),
-        ended: (notFound) => link.close(notFound ? missing : undefined),
-      });
-      if (!child) return link.close(missing);
-      link.attach(child.input, Object.values(secrets));
+      { once: true },
+    );
+    return slot;
+  }
+
+  async #launch(
+    route: Route,
+    transport: Command,
+    credentials: AgentEnvironment,
+    start: CommandLaunch,
+    refused: (limit: string) => void,
+  ) {
+    const { id, session, context, name } = route;
+    const { clock, folder, trusted, list, log, processesFor } = this.#options;
+    const { signal, since, initialize, cached, ended } = start;
+    const full = () => {
+      refused("16 groups per session or 64 per machine");
+      ended("Too many MCP servers are running");
     };
-    void start().catch(() => link.close("The MCP server " + name + " could not be started."));
+    let slot;
+    if (!cached || !this.#catalogues.has(id)) {
+      slot = this.#reserve(route, signal);
+      if (!slot) return full();
+      await slot.previous;
+      if (signal.aborted) return;
+    }
+    const { path } = await folder(session);
+    if (signal.aborted) return;
+    const eligible = () => {
+      if (!route.confirmed || route.routes.get(id) !== route) return false;
+      if (!trusted(context.project, session)) {
+        ended(this.#untrusted(route));
+        return false;
+      }
+      const current = list.enabled(context.project, context.agent).find((one) => one.id === id);
+      if (!current || !sameExecution(current.transport, transport)) {
+        this.#withdraw(route);
+        return false;
+      }
+      const secrets = list.values(id);
+      if (!secrets) {
+        ended("The MCP server " + name + " needs a secret.");
+        return false;
+      }
+      if (!isDeepStrictEqual(secrets, credentials)) {
+        this.#catalogues.invalidate(id);
+        if (Object.values(secrets).some(shortCredential)) this.#shortNotice(session, name);
+        this.#withdraw(route);
+        return false;
+      }
+      if (clock.now() - since < startMs) return true;
+      ended("The MCP server " + name + " did not start within 30 seconds.");
+      return false;
+    };
+    if (!eligible()) return;
+    const env = commandEnvironment(context.env, transport, credentials);
+    const key = this.#catalogues.key(id, transport, path, env, context.agent, initialize);
+    if (cached?.(key)) return;
+    if (!slot) {
+      slot = this.#reserve(route, signal);
+      if (!slot) return full();
+      await slot.previous;
+      if (signal.aborted || !eligible()) return;
+    }
+    const missing = "The MCP server " + name + " could not be started: its command was not found.";
+    slot.child = startCommand({
+      command: transport,
+      env,
+      folder: path,
+      server: id,
+      session,
+      log,
+      processes: processesFor(session),
+      output: start.output,
+      ended: (notFound) => ended(notFound ? missing : undefined),
+    });
+    if (!slot.child) return ended(missing);
+    start.attach(key, slot.child.input);
   }
 
   /** Ends the oldest session of an address that has as many as it may have. */
