@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
@@ -79,6 +80,9 @@ internal class HomeView(
 
     var allMissions by allMissions
     var allThreads by allThreads
+
+    /** The sessions of the list as it showed last without a search, from top to bottom. */
+    var places = emptyList<SessionAt>()
 
     fun search(words: String?) {
         search = words
@@ -184,6 +188,8 @@ internal fun HomePane(
     selected: String?,
     actions: HomeActions,
     opening: Boolean = false,
+    /** Whether the first rows show the numbers of their keys. */
+    numbered: Boolean = false,
     notice: @Composable () -> Unit = {},
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
@@ -251,6 +257,23 @@ internal fun HomePane(
     SideEffect(onlyEarlier, whole) {
         if (onlyEarlier && whole && view.earlier == null) view.earlier = true
     }
+    val showsEarlier = view.earlier ?: onlyEarlier
+    val inProject = filter.project != null
+    val places =
+        remember(list, showsEarlier, inProject) {
+            val rows =
+                if (inProject) list.waiting + list.recent + list.earlier
+                else
+                    list.waiting +
+                        list.recent +
+                        list.withoutFolder +
+                        if (showsEarlier) list.earlier else emptyList()
+            rows.filter { it.starter == null }.map { it.at }
+        }
+    SideEffect { if (search == null) view.places = places }
+    val numbers =
+        if (!numbered || search != null) emptyMap()
+        else places.take(PLACES).withIndex().associate { (index, at) -> at to index + 1 }
     StayAtTop(view.listState, found.first?.key ?: list.all.firstOrNull()?.key)
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
@@ -322,6 +345,7 @@ internal fun HomePane(
                                         swipes = swipes,
                                         starter = row.starter,
                                         reason = row.reason,
+                                        number = numbers[row.at].takeIf { row.starter == null },
                                     ) {
                                         actions.open(source.id, it, null)
                                     }
@@ -383,9 +407,8 @@ internal fun HomePane(
                                 } else {
                                     group("Recent", list.recent)
                                     group("Without a folder", list.withoutFolder)
-                                    val open = view.earlier ?: onlyEarlier
-                                    folded("Earlier", "earlier", list.earlier, open) {
-                                        view.earlier = !open
+                                    folded("Earlier", "earlier", list.earlier, showsEarlier) {
+                                        view.earlier = !showsEarlier
                                     }
                                     folded("Snoozed", "snoozed", list.snoozed, view.snoozed) {
                                         view.snoozed = !view.snoozed

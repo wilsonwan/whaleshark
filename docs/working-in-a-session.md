@@ -888,6 +888,13 @@ You can also find a session by its folder,
 part of its branch name or the title or number of a linked pull request or issue. An exact branch
 name or number, like `142` or `#142`, comes first.
 
+Hold Ctrl to see a number on the first nine sessions of the list, and press Ctrl and a number to
+open one. In the desktop app, Ctrl+Tab goes to the next session and Ctrl+Shift+Tab to the previous
+one. A browser keeps these two keys for its own tabs, so there you can choose others in **Settings**,
+then **Keyboard shortcuts**. Press Ctrl+E for the session you visited last, or keep Ctrl down to
+choose from a list with E and open one by letting go. Ctrl and a number also work on your phone when
+a keyboard is connected to it.
+
 On your phone, tap a computer below the search box to search only that computer. Tap **All**
 to search every computer again.
 

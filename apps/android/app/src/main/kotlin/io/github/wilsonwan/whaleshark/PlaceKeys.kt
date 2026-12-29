@@ -1,0 +1,79 @@
+package io.github.wilsonwan.whaleshark
+
+import android.view.KeyEvent
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+
+internal const val PLACES = 9
+
+/** In milliseconds. */
+internal const val NUMBERS_AFTER = 300L
+
+private val ctrlKeys = setOf(KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT)
+
+/** Ctrl and a number on a hardware keyboard, which go to a row of the list of sessions. */
+internal class PlaceKeys {
+    /** Whether Ctrl is down, and nothing but numbers was pressed with it. */
+    var held by mutableStateOf(false)
+        private set
+
+    /** Gets the number of a row, counted from 1. */
+    var go: (Int) -> Unit = {}
+
+    private val taken = mutableSetOf<Int>()
+
+    /** Returns whether the page does not get the key. */
+    fun take(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (event.action == KeyEvent.ACTION_UP) {
+            if (code in ctrlKeys) held = false
+            return taken.remove(code)
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val isCtrlAlone =
+            KeyEvent.metaStateHasNoModifiers(event.metaState and KeyEvent.META_CTRL_MASK.inv())
+        if (code in ctrlKeys) {
+            if (event.repeatCount == 0) held = isCtrlAlone
+            return false
+        }
+        val place = placeOf(code)
+        if (place == null || !isCtrlAlone || !event.isCtrlPressed) {
+            held = false
+            return false
+        }
+        taken += code
+        if (event.repeatCount == 0) go(place)
+        return true
+    }
+
+    /** Forgets the keys that are down, whose release goes to another window. */
+    fun leave() {
+        held = false
+        taken.clear()
+    }
+}
+
+private fun placeOf(code: Int) =
+    when (code) {
+        in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> code - KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_NUMPAD_1..KeyEvent.KEYCODE_NUMPAD_9 -> code - KeyEvent.KEYCODE_NUMPAD_0
+        else -> null
+    }
+
+@Composable
+internal fun numbersShown(held: Boolean): Boolean {
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(held) {
+        waited = false
+        if (held) {
+            delay(NUMBERS_AFTER)
+            waited = true
+        }
+    }
+    return held && waited
+}

@@ -3,6 +3,7 @@ package io.github.wilsonwan.whaleshark
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -24,6 +25,15 @@ internal fun CoverConversation() {
 
 class MainActivity : ComponentActivity() {
     internal var covers by mutableIntStateOf(0)
+    internal val placeKeys = PlaceKeys()
+
+    override fun dispatchKeyEvent(event: KeyEvent) =
+        placeKeys.take(event) || super.dispatchKeyEvent(event)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) placeKeys.leave()
+    }
 
     internal val watch
         get() = (application as WhalesharkApp).watch

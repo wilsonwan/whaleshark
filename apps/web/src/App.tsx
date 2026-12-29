@@ -18,6 +18,7 @@ import {
 import { TerminalProvider, type TerminalSource } from "./terminals";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useState } from "react";
+import { setInDesktopApp } from "./commands";
 import { useGlobalShortcuts } from "./commands/keyboard";
 import { forgetBoxes, OfferedPrompt, sendUnsent, useFinishBeforeClosing } from "./composer";
 import { dropSessionDrafts, dropMissingDrafts, followDrafts, machineOf } from "./composer/drafts";
@@ -61,7 +62,8 @@ import {
   useFolderDrop,
 } from "./projects";
 import { AddProjectDialog } from "./projects/AddProjectDialog";
-import { threadSession } from "./sessions";
+import { LastVisited } from "./last-visited";
+import { noteVisits, threadSession } from "./sessions";
 import { setCommandSource } from "./sessions/current";
 import { ownScope, useScopeChoice } from "./settings/scope";
 import { SettingsWindow } from "./settings/SettingsWindow";
@@ -225,6 +227,8 @@ function AppContent({
   terminals?: TerminalSource;
 }) {
   useGlobalShortcuts();
+  useLayoutEffect(() => setInDesktopApp(desktop), [desktop]);
+  useEffect(noteVisits, []);
   useMouseHistoryButtons();
   const forge = useMemo(() => provided ?? createForgeNavigation(source), [provided, source]);
   const state = useSyncExternalStore(source.subscribe, source.getState, source.getState);
@@ -353,6 +357,7 @@ function AppContent({
                                 showTab={() => showToolsTab("device")}
                               />
                               <CommandPalette />
+                              <LastVisited />
                               <SourceProvider source={source.forMachine?.(target) ?? source}>
                                 <CleanupOverlay />
                               </SourceProvider>

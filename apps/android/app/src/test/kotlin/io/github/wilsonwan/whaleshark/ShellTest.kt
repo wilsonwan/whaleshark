@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Looper
+import android.view.KeyEvent
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
@@ -1262,6 +1263,149 @@ class ShellTest : ShellFixture() {
     @Test fun sessionAt400() = narrowSession()
 
     @Test @Config(qualifiers = "w599dp-h900dp") fun sessionAt599() = narrowSession()
+
+    private fun key(code: Int, down: Boolean, repeat: Int = 0) {
+        val action = if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+        val isCtrlUp = code == KeyEvent.KEYCODE_CTRL_LEFT && !down
+        val meta = if (isCtrlUp) 0 else KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        compose.runOnIdle {
+            compose.activity.dispatchKeyEvent(KeyEvent(0, 0, action, code, repeat, meta))
+        }
+        compose.waitForIdle()
+    }
+
+    private fun ctrl(down: Boolean) = key(KeyEvent.KEYCODE_CTRL_LEFT, down)
+
+    private fun press(code: Int) {
+        key(code, down = true)
+        key(code, down = false)
+    }
+
+    private fun ctrlWith(number: Int) {
+        ctrl(down = true)
+        press(KeyEvent.KEYCODE_0 + number)
+        ctrl(down = false)
+    }
+
+    private fun numbersInSight() =
+        compose.onAllNodesWithTag("row-place", useUnmergedTree = true).fetchSemanticsNodes().size
+
+    private fun FakeMachine.opened() =
+        timelineCalls()
+            .filter { it.startsWith("timeline.subscribe") }
+            .map { it.substringAfterLast(' ') }
+
+    @Test
+    fun ctrlAndANumberOpenARowOnceAndHoldingCtrlShowsTheNumbers() = runTest {
+        val fake = openList(3)
+        ctrl(down = true)
+        compose.mainClock.advanceTimeBy(200)
+        assertEquals(0, numbersInSight())
+        compose.mainClock.advanceTimeBy(150)
+        assertEquals(3, numbersInSight())
+        press(KeyEvent.KEYCODE_C)
+        assertEquals(0, numbersInSight())
+        compose.mainClock.advanceTimeBy(1000)
+        assertEquals(0, numbersInSight())
+        ctrl(down = false)
+        ctrl(down = true)
+        compose.mainClock.advanceTimeBy(350)
+        assertEquals(3, numbersInSight())
+        compose.runOnIdle { compose.activity.onWindowFocusChanged(false) }
+        assertEquals(0, numbersInSight())
+        compose.runOnIdle { compose.activity.onWindowFocusChanged(true) }
+        ctrl(down = false)
+        ctrlWith(7)
+        tag("sessions").assertIsDisplayed()
+        ctrl(down = true)
+        key(KeyEvent.KEYCODE_2, down = true)
+        for (repeat in 1..3) key(KeyEvent.KEYCODE_2, down = true, repeat)
+        key(KeyEvent.KEYCODE_2, down = false)
+        ctrl(down = false)
+        tag("conversation").assertIsDisplayed()
+        testScheduler.runCurrent()
+        assertEquals(listOf("s2"), fake.opened())
+    }
+
+    @Test
+    fun ctrlAndANumberGoOnFromAConversationByTheOrderTheListHadAndKeepTheDraft() = runTest {
+        val fake = openList(3)
+        tap("session-s1")
+        loaded("message")
+        tag("message").performClick().performTextReplacement("keep this draft")
+        ctrlWith(3)
+        testScheduler.runCurrent()
+        assertEquals(listOf("s1", "s3"), fake.opened())
+        loaded("message")
+        tag("message").assert(hasText("keep this draft").not())
+        ctrlWith(1)
+        testScheduler.runCurrent()
+        assertEquals(listOf("s1", "s3", "s1"), fake.opened())
+        loaded("message")
+        tag("message").assertTextContains("keep this draft")
+        ctrlWith(1)
+        testScheduler.runCurrent()
+        assertEquals(3, fake.opened().size)
+        systemBack()
+        tag("sessions").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w840dp-h900dp")
+    fun besideAConversationTheNumbersStayFromOneToTheNext() = runTest {
+        openList(3)
+        tap("session-s1")
+        loaded("message")
+        tag("message").performClick().performTextReplacement("keep this draft")
+        ctrl(down = true)
+        compose.mainClock.advanceTimeBy(350)
+        assertEquals(3, numbersInSight())
+        for (number in 2..3) {
+            press(KeyEvent.KEYCODE_0 + number)
+            tag("session-s$number").assertIsSelected()
+            assertEquals(3, numbersInSight())
+        }
+        ctrl(down = false)
+        assertEquals(0, numbersInSight())
+        ctrlWith(1)
+        loaded("message")
+        tag("message").assertTextContains("keep this draft")
+    }
+
+    @Test
+    fun ctrlAndANumberDoNothingUnderASheetDuringASearchAndWhileLocked() = runTest {
+        val fake = openList(3)
+        fun nothing() {
+            ctrl(down = true)
+            compose.mainClock.advanceTimeBy(350)
+            assertEquals(0, numbersInSight())
+            press(KeyEvent.KEYCODE_2)
+            ctrl(down = false)
+            testScheduler.runCurrent()
+            assertEquals(emptyList<String>(), fake.opened())
+        }
+        more("s1")
+        compose.waitUntil { compose.activity.covers > 0 }
+        nothing()
+        dismissSheet()
+        compose.waitUntil { compose.activity.covers == 0 }
+        tap("search")
+        nothing()
+        tap("session-search-close")
+        app.lock.confirm = { _, _, _ -> }
+        compose.runOnIdle {
+            app.lock.turn(true)
+            app.lock.leaving()
+            app.lock.shown()
+        }
+        tag("app-lock").assertExists()
+        nothing()
+        compose.runOnIdle { app.lock.unlocked() }
+        ctrlWith(2)
+        testScheduler.runCurrent()
+        assertEquals(listOf("s2"), fake.opened())
+        compose.runOnIdle { app.lock.turn(false) }
+    }
 
     private fun wideSession() = runTest {
         val fake = openList()

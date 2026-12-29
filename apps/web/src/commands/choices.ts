@@ -1,5 +1,12 @@
 import { eventKey, parseShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
+export const placeIds = Array.from({ length: 9 }, (_, index) => `session.place${index + 1}`);
+
+export const isPlace = (id: string) => placeIds.includes(id);
+
+export const goesToSession = (id: string) =>
+  isPlace(id) || ["session.next", "session.previous", "session.recent"].includes(id);
+
 const terminalOnly = ["terminal.next", "terminal.previous"];
 const inTerminal = [
   ...terminalOnly,
@@ -12,6 +19,9 @@ const inTerminal = [
   "git.show",
   "terminal.new",
   "terminal.close",
+  ...placeIds,
+  "session.next",
+  "session.previous",
 ];
 const opensForge = ["forge.open", "forge.pullRequests", "forge.issues", "forge.runs"];
 
@@ -84,8 +94,8 @@ function writtenKeys(event: KeyEventLike) {
     .join("+");
 }
 
-/** The keys with Enter that a command has at first, which no message box takes from it. */
-const withEnter = ["Ctrl+Shift+Enter", "Ctrl+Alt+Enter"];
+/** The keys with Enter and Tab that a command can have, which no message box takes from it. */
+const notForWriting = ["Ctrl+Shift+Enter", "Ctrl+Alt+Enter", "Ctrl+Tab", "Ctrl+Shift+Tab"];
 
 const reserved = new Set([
   "Alt+F4",
@@ -98,8 +108,6 @@ const reserved = new Set([
   "Ctrl+Q",
   "Ctrl+Shift+W",
   "Ctrl+F4",
-  "Ctrl+Tab",
-  "Ctrl+Shift+Tab",
   "Ctrl+0",
   "Ctrl++",
   "Ctrl+Shift++",
@@ -144,7 +152,7 @@ export function refusal(keys: string, event?: KeyEventLike) {
         "home",
         "end",
       ].includes(key)) ||
-    (["enter", "tab", " ", "backspace"].includes(key) && !withEnter.includes(keys)) ||
+    (["enter", "tab", " ", "backspace"].includes(key) && !notForWriting.includes(keys)) ||
     keys === "Alt+Up"
   )
     return "Keep this key for writing. Try another shortcut.";
