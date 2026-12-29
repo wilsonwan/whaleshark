@@ -5,7 +5,8 @@ import { writeSavedSetting } from "../saved-settings";
 import { ok, type Outcome } from "../sessions";
 import { deferred } from "../test/agents";
 import { createMockSource, sampleSettings } from "../test/app";
-import { computer, openUsage, summary, together } from "./test-usage";
+import { minute } from "../test/sessions";
+import { computer, openUsage, pass, summary, together } from "./test-usage";
 import type { Report } from "./report";
 
 function account(agent: string, plan: string, banked = 1): AgentLimits {
@@ -26,6 +27,27 @@ function account(agent: string, plan: string, banked = 1): AgentLimits {
 }
 const pending = () => deferred<Outcome<{ agents: AgentLimits[] }>>();
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+test("an empty plan list stays visible during an automatic refresh and on reopening", async () => {
+  vi.useFakeTimers();
+  writeSavedSetting("usage.figures", "Limits");
+  const source = computer();
+  const late = pending();
+  vi.spyOn(source, "usageLimits")
+    .mockResolvedValueOnce(ok({ agents: [] }))
+    .mockReturnValue(late.promise);
+  const first = openUsage(source);
+  await pass(0);
+  const message = screen.getByText("No plan limits reported");
+  await pass(5 * minute);
+  expect(screen.getByText("Reading plan limits…")).toBeTruthy();
+  expect(screen.queryByText("No plan limits reported")).toBe(message);
+  first.unmount();
+  openUsage(source);
+  expect(screen.queryByText("No plan limits reported")).toBeTruthy();
+  await act(async () => late.resolve(ok({ agents: [account("codex", "Reef")] })));
+  expect(screen.queryByText("No plan limits reported")).toBeNull();
+});
 
 test("a remembered plan appears immediately but cannot spend a reset before a new reading", async () => {
   writeSavedSetting("usage.figures", "Limits");

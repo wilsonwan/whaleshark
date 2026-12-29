@@ -6,7 +6,7 @@ import { createMockSource, sampleSettings } from "../test/app";
 import { deferred } from "../test/agents";
 import { setupUser } from "../test/fast-clock";
 import { day, hour, minute, T0 } from "../test/sessions";
-import { computer, openUsage, pass, summary, together } from "./test-usage";
+import { computer, emptyReport, openUsage, pass, summary, together } from "./test-usage";
 import type { Report } from "./report";
 import { UsageWorkspace } from "./UsageWorkspace";
 
@@ -269,9 +269,7 @@ test("a scanning computer contributes now, polls alone and leaves the other comp
 test("an empty scan waits for the result before saying there is no usage", async () => {
   vi.useFakeTimers();
   const source = computer();
-  const empty = summary("Empty");
-  empty.rows = [];
-  empty.totals.turns = 0;
+  const empty = emptyReport();
   vi.spyOn(source, "usageReport")
     .mockResolvedValueOnce(ok({ ...empty, scanning: true }))
     .mockResolvedValueOnce(ok(empty));
@@ -299,15 +297,32 @@ test("one progress line distinguishes a scan from an unanswered computer", async
   expect(screen.getByText("Shore")).toBeTruthy();
 });
 
+test("an empty period stays visible during an automatic refresh and on reopening", async () => {
+  vi.useFakeTimers();
+  const source = computer();
+  const late = answer();
+  vi.spyOn(source, "usageReport")
+    .mockResolvedValueOnce(ok(emptyReport()))
+    .mockReturnValue(late.promise);
+  const first = openUsage(source);
+  await pass(0);
+  const message = screen.getByText("No usage in this period");
+  await pass(5 * minute);
+  expect(screen.getByText("Reading usage…")).toBeTruthy();
+  expect(screen.queryByText("No usage in this period")).toBe(message);
+  first.unmount();
+  openUsage(source);
+  expect(screen.queryByText("No usage in this period")).toBeTruthy();
+  await act(async () => late.resolve(ok(summary("New use"))));
+  expect(screen.getByText("New use")).toBeTruthy();
+});
+
 test("an empty remembered period shows its first new page without waiting for the second", async () => {
   vi.useFakeTimers();
   const source = computer();
-  const empty = summary("Empty", 0);
-  empty.rows = [];
-  empty.totals.turns = 0;
   const later = answer();
   vi.spyOn(source, "usageReport")
-    .mockResolvedValueOnce(ok(empty))
+    .mockResolvedValueOnce(ok(emptyReport()))
     .mockResolvedValueOnce(ok({ ...summary("First"), next: 200 }))
     .mockReturnValueOnce(later.promise);
   const first = openUsage(source);
@@ -315,6 +330,7 @@ test("an empty remembered period shows its first new page without waiting for th
   expect(screen.getByText("No usage in this period")).toBeTruthy();
   first.unmount();
   openUsage(source);
+  expect(screen.queryByText("No usage in this period")).toBeTruthy();
   await pass(0);
   expect(screen.queryByText("First")).toBeTruthy();
   expect(screen.getByText("1 session")).toBeTruthy();
@@ -337,6 +353,45 @@ test("the first page shows the figures while the rest of the breakdown is in fli
   expect(screen.getByText("Second")).toBeTruthy();
   expect(screen.getByText("1 session")).toBeTruthy();
   expect(screen.queryByText(/Figures so far/)).toBeNull();
+});
+
+test("a scan starting on page two keeps the chart and both pages visible and remembered", async () => {
+  vi.useFakeTimers();
+  const source = computer();
+  const second = answer();
+  const read = vi
+    .spyOn(source, "usageReport")
+    .mockResolvedValueOnce(ok({ ...reportAt("First page", 4), next: 200 }))
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce(ok({ ...reportAt("New scan", 5), scanning: true, next: 200 }))
+    .mockResolvedValueOnce(ok(reportAt("Finished", 6)));
+  const first = openUsage(source);
+  await pass(0);
+  const chart = screen.getByRole("slider");
+  const row = screen.getByText("First page");
+  await act(async () =>
+    second.resolve(ok({ ...summary("Second page", 4), scanning: true, next: 400 })),
+  );
+  expect(screen.queryByRole("slider")).toBe(chart);
+  expect(screen.getByText("First page")).toBe(row);
+  expect(screen.getByText("Second page")).toBeTruthy();
+  expect(screen.getByText(/Reading history/)).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(2);
+  first.unmount();
+  openUsage(source);
+  expect(screen.getByRole("slider")).toBeTruthy();
+  expect(screen.getByText("First page")).toBeTruthy();
+  expect(screen.getByText("Second page")).toBeTruthy();
+  await pass(0);
+  await pass(1500);
+  expect(read.mock.calls.map(([query]) => query.offset)).toEqual([
+    undefined,
+    200,
+    undefined,
+    undefined,
+  ]);
+  expect(screen.getByText("Finished")).toBeTruthy();
+  expect(screen.queryByText(/Reading history/)).toBeNull();
 });
 
 test("every page already shown is in the first commit after leaving midway through a report", async () => {

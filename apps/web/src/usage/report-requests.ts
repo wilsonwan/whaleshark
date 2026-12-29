@@ -48,10 +48,14 @@ export function append(page: Page, query: Query, result: Outcome<Report>): Page 
   if (!readable(reply, query.by) || (reply.next !== null && reply.next <= (query.offset ?? 0)))
     return { ...page, error: "The server returned an unreadable usage report." };
   return {
-    report:
-      page.report && !reply.scanning
-        ? { ...page.report, rows: [...page.report.rows, ...reply.rows], next: reply.next }
-        : reply,
+    report: page.report
+      ? {
+          ...page.report,
+          rows: [...page.report.rows, ...reply.rows],
+          next: reply.next,
+          scanning: reply.scanning,
+        }
+      : reply,
     truncated: query.offset === 100000 && reply.rows.length === 200,
   };
 }

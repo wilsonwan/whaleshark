@@ -63,6 +63,7 @@ export const UsagePanel = memo(function UsagePanel({
     .filter((r) => !agent || r.entry.agent === agent);
   const plans = accounts(readings, nameOf);
   const failures = readings.filter((r) => r.entry.state === "failed");
+  const waitingPlans = readings.filter((r) => r.entry.state === "waiting");
   const errors = parts.filter((part) => part.error || part.truncated);
   const waitingFor = parts.filter(
     (part) =>
@@ -70,12 +71,20 @@ export const UsagePanel = memo(function UsagePanel({
       part.pending ||
       part.report?.scanning ||
       expired.has(part) ||
-      readings.some((r) => r.machine === part.machine.id && r.entry.state === "waiting"),
+      waitingPlans.some((r) => r.machine === part.machine.id),
   );
   const waiting = held || waitingFor.length > 0;
-  const filled = !held && (limits ? plans.length > 0 : reports.some((r) => r.totals.turns));
+  const filled = !held && (limits ? plans.length > 0 : parts.some((p) => p.report?.totals.turns));
   const missing = !machines.length || selected > machines.length;
   const unread = missing || failures.length > 0 || errors.length > 0;
+  const empty =
+    !filled &&
+    !held &&
+    !unread &&
+    !asking &&
+    (limits
+      ? !waitingPlans.length && parts.every((p) => p.readings !== undefined)
+      : parts.every(({ report }) => report?.next === null && !report.scanning));
   const scanning = waitingFor.filter((part) => !stale && part.report?.scanning);
   const loading = waitingFor.filter((part) => !scanning.includes(part));
   const where = (list: typeof parts) =>
@@ -115,12 +124,12 @@ export const UsagePanel = memo(function UsagePanel({
             {name} · {nameOf(entry.agent)} · {entry.message || "Could not read plan limits."}
           </p>
         ))}
-      {!filled && !waiting && !unread && !asking && (
-        <p role="status" className="py-16 text-center text-muted">
+      {empty && (
+        <p role={waiting ? undefined : "status"} className="py-16 text-center text-muted">
           {limits ? "No plan limits reported" : "No usage in this period"}
         </p>
       )}
-      {!filled && waiting && (limits ? <AccountPlansPending /> : <UsageChartsPending />)}
+      {!filled && !empty && waiting && (limits ? <AccountPlansPending /> : <UsageChartsPending />)}
       {filled && (
         <div aria-busy={waiting || undefined}>
           {limits ? (

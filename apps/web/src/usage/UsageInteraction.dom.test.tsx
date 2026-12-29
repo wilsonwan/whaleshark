@@ -9,7 +9,7 @@ import * as breakdown from "./breakdown";
 import * as dashboard from "./dashboard";
 import * as figures from "./report";
 import type { Report } from "./report";
-import { computer, openUsage, pass, summary } from "./test-usage";
+import { computer, emptyReport, openUsage, pass, summary, together } from "./test-usage";
 import { UsageWorkspace } from "./UsageWorkspace";
 
 function many(): Report {
@@ -190,6 +190,52 @@ test("a scan with only one page keeps the row being read until the new breakdown
   expect(screen.queryByText(/Reading history/)).toBeNull();
   expect(active(grid).contains(row)).toBe(true);
   expect(grid.scrollTop).toBe(top);
+  expect(document.activeElement).toBe(grid);
+});
+
+test("an empty reply keeps the focused grid and search while the only busy computer refreshes", async () => {
+  vi.useFakeTimers({ now: T0 });
+  const bay = computer(),
+    coast = computer();
+  const { source } = together({ Bay: bay, Coast: coast });
+  const data = many();
+  const values = Array<[number, number]>(7).fill([0, 0]);
+  values[0] = [50, 1_000_000];
+  data.trend = [{ agent: "codex", values }];
+  vi.spyOn(bay, "usageReport").mockResolvedValue(ok(emptyReport()));
+  const read = vi
+    .spyOn(coast, "usageReport")
+    .mockImplementation(async ({ offset }) => ok(page(data, offset)));
+  const first = openUsage(source);
+  await pass(0);
+  first.unmount();
+  vi.setSystemTime(T0 + day);
+  const late = deferred<Outcome<Report>>();
+  read.mockReturnValueOnce(late.promise);
+  openUsage(source);
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Reef" } });
+  const grid = screen.getByRole("grid");
+  grid.focus();
+  grid.scrollTop = 1499 * 48 + 11;
+  fireEvent.scroll(grid);
+  fireEvent.keyDown(grid, { key: "ArrowDown" });
+  expect(active(grid).textContent).toContain("Reef 1500");
+  await pass(0);
+  expect(grid.isConnected).toBe(true);
+  expect(document.activeElement).toBe(grid);
+  expect(grid.scrollTop).toBe(1499 * 48 + 11);
+  expect(grid.getAttribute("aria-rowcount")).toBe("-1");
+  expect(screen.getByRole("searchbox")).toBe(search);
+  expect(screen.queryByText("Reef 1500")).toBeNull();
+  expect(screen.queryByText("No matches")).toBeNull();
+  expect(screen.queryByText("No usage in this period")).toBeNull();
+  expect(screen.getByText(/Reading usage on Coast/)).toBeTruthy();
+  data.rows = data.rows.slice(1);
+  await act(async () => late.resolve(ok(page(data))));
+  expect(search).toHaveProperty("value", "Reef");
+  expect(grid.scrollTop).toBe(1498 * 48 + 11);
+  expect(active(grid).textContent).toContain("Reef 1500");
   expect(document.activeElement).toBe(grid);
 });
 

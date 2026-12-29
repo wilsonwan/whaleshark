@@ -179,7 +179,8 @@ export function BreakdownRows({ rows, showTokens, waiting, value, agent, nameOf 
             }}
           />
           <span aria-live="polite" className="shrink-0 text-small text-muted">
-            {term && (found.length ? `${found.length} of ${rows.length}` : "No matches")}
+            {term &&
+              (found.length ? `${found.length} of ${rows.length}` : !waiting && "No matches")}
           </span>
         </div>
       )}

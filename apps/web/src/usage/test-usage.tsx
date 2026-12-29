@@ -28,6 +28,16 @@ export function summary(model: string, dollars = 1): Report {
   };
 }
 
+export function emptyReport(): Report {
+  const report = summary("", 0);
+  return {
+    ...report,
+    totals: { ...report.totals, turns: 0, input: 0, output: 0 },
+    sessions: 0,
+    rows: [],
+  };
+}
+
 export const computer = () => createMockSource({ projects: [], sessions: [], settings: null });
 
 export function together(sources: Record<string, SessionSource>) {
