@@ -11,7 +11,9 @@ internal val ConversationRow.failures
 private fun turnKey(id: String) = "turn-steps-$id"
 
 private class MinimalTurn(private val rows: List<ConversationRow>, previousKeys: Set<String>) {
-    private val last = rows.lastOrNull { it.isSentence || it.part == RowPart.STEPS }
+    private val last = rows.lastOrNull {
+        it.isSentence || it.part == RowPart.STEPS || it.item.content is ItemContent.User
+    }
     val work = workOf(previousKeys)
 
     private fun workOf(previousKeys: Set<String>): ConversationRow? {
@@ -75,7 +77,7 @@ private fun List<ConversationRow>.minimalTurns(
         val row = rows[index]
         val gap =
             boundary != null && rows[index - 1].item.seq < boundary && row.item.seq >= boundary
-        if (gap || row.item.content.beginsTurn || row.endsTurn) {
+        if (gap || row.item.content.opensTurn || row.endsTurn) {
             add(MinimalTurn(rows.subList(start, index), previousKeys))
             start = index
         }
@@ -89,13 +91,7 @@ private fun List<TimelineItem>.latestUpdate(boundary: Long?): String? {
     for (item in asReversed()) {
         if (boundary != null && item.seq < boundary) break
         val content = item.content
-        if (
-            content.beginsTurn ||
-                content is ItemContent.TurnEnd ||
-                content is ItemContent.AgentSwitch ||
-                content is ItemContent.SessionMove
-        )
-            break
+        if (content.opensTurn || content.endsTurn) break
         if (content !is ItemContent.Agent || content.text.isBlank()) continue
         val text = content.text.trimStart()
         val preview =
@@ -131,7 +127,7 @@ internal class ConversationPage(
         }
 
     private val recent = snapshot.liveTurn ?: snapshot.items
-    val working = working(recent)
+    val working = working(recent, mode = mode)
     val update = if (turns != null) recent.latestUpdate(boundary) else null
     val steps =
         when {

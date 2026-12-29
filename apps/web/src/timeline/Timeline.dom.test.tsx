@@ -3082,6 +3082,7 @@ describe("the timeline in the app", () => {
           toolDraft("c2", command("count columns", "3")),
           toolDraft("c3", command("compare", "Totals differ", 2)),
           agentDraft("a2", "Trying again"),
+          userDraft("steer", "Include the last column"),
           toolDraft("c4", command("compare", "Equal")),
           toolDraft("c5", command("report", "Ready")),
           agentDraft("a3", "The totals match now"),
@@ -3089,6 +3090,7 @@ describe("the timeline in the app", () => {
             kind: "user",
             id: "u2",
             text: "> Checking\n\nWhich ones?",
+            turn: { model: null, effort: null },
             time: T0,
             quotes: [{ item: "a1", seq: 3, start: 0, end: 8 }],
           },
@@ -3100,6 +3102,7 @@ describe("the timeline in the app", () => {
       const chat = within(region);
       const show = chat.getByRole("button", { name: "Show steps" });
       expect(chat.getByText("The totals match now")).toBeTruthy();
+      expect(chat.getByText("Include the last column")).toBeTruthy();
       expect(chat.queryByText("Checking the columns")).toBeNull();
       expect(chat.queryByText("Trying again")).toBeNull();
       expect(chat.queryByText("Compare both totals")).toBeNull();
@@ -3163,6 +3166,41 @@ describe("the timeline in the app", () => {
       expect(buttons[1]!.getAttribute("aria-expanded")).toBe("false");
     });
 
+    test.each([0, 2])(
+      "Minimal keeps the steps control at the top with exit code %i",
+      async (exit) => {
+        setUp({
+          items: [
+            userDraft("u1"),
+            ...Array.from({ length: 10 }, (_, i) => toolDraft(`c${i}`, command(`collect ${i}`))),
+            toolDraft("last", command("report", "Output", exit)),
+            agentDraft("a1", "Report ready"),
+          ],
+        });
+        act(() => writeSavedSetting("reader.mode", "Minimal"));
+        const region = await open();
+        const chat = within(region);
+        fakeLayout(region, 100);
+        const show = chat.getByRole("button", { name: "Show steps" });
+        const row = [...rowsOf(region.firstElementChild!)].find((entry) => entry.contains(show))!;
+        region.scrollTop = region.scrollHeight;
+        fireEvent.scroll(region);
+        fireEvent.wheel(region, { deltaY: -100 });
+        region.scrollTop += row.getBoundingClientRect().top;
+        fireEvent.scroll(region);
+        expect(row.getBoundingClientRect().top).toBe(0);
+        const before = region.scrollTop;
+        fireEvent.click(show);
+        const hide = chat.getByRole("button", { name: "Hide steps" });
+        expect(row.contains(hide)).toBe(true);
+        expect(row.getBoundingClientRect().top).toBe(0);
+        expect(chat.getByText("collect 0")).toBeTruthy();
+        fireEvent.click(hide);
+        expect(region.scrollTop).toBe(before);
+        expect(row.getBoundingClientRect().top).toBe(0);
+      },
+    );
+
     test("Minimal updates an inspected turn as steps finish and new work arrives", async () => {
       const { source } = setUp({
         sessions: [session("a", { state: "working" })],
@@ -3175,12 +3213,20 @@ describe("the timeline in the app", () => {
       act(() => {
         source.write("a", toolDraft("c1", command("collect", "Collected")));
         source.write("a", agentDraft("a1", "Preparing the report"));
+        source.write("a", userDraft("steer", "Include all the rows"));
+      });
+      await nextFrame();
+      expect(chat.getByText("Include all the rows")).toBeTruthy();
+      expect(chat.queryByText("Preparing the report")).toBeNull();
+      act(() => {
         source.write("a", toolDraft("c2", command("report", "Ready")));
         source.write("a", agentDraft("a2", "Finished"));
         source.put({ sessions: [session("a", { state: "done" })] });
       });
       await nextFrame();
       expect(chat.getByText("Finished")).toBeTruthy();
+      expect(chat.queryByText("Preparing the report")).toBeNull();
+      expect(chat.queryByRole("button", { name: "Show steps" })).toBeNull();
       expect(chat.getByText("Collected")).toBeTruthy();
       expect(chat.getByRole("button", { name: "Ran report, done" })).toBeTruthy();
       expect(chat.getByRole("button", { name: "Hide steps" })).toBeTruthy();
@@ -3197,7 +3243,13 @@ describe("the timeline in the app", () => {
           toolDraft("missing", read, "failed"),
           toolDraft("found", read),
           agentDraft("a1", "Report ready"),
-          userDraft("u2"),
+          {
+            id: "u2",
+            kind: "user",
+            text: "Any changes?",
+            turn: { model: null, effort: null },
+            time: T0,
+          },
           { id: "empty", kind: "thinking", text: "", streaming: false, time: T0 },
           agentDraft("a2", "No changes"),
         ],

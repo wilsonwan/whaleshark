@@ -588,6 +588,7 @@ export function Timeline({
       anchor.current = first
         ? { seq: Number(first.dataset.seq), offset: topOf(first) - top }
         : null;
+      return row;
     },
     [topOf, cardPlaces],
   );
@@ -728,9 +729,12 @@ export function Timeline({
       }
       const view = element.getBoundingClientRect();
       const before = motion.before(content.current, view);
-      recordAnchor(element.scrollTop - lastTop.current);
+      const row = recordAnchor(element.scrollTop - lastTop.current);
+      const workTop = row?.hasAttribute("data-turn-work") ? row.getBoundingClientRect().top : null;
       flushSync(change);
-      restoreAnchor(element, 0, true);
+      if (workTop !== null && row?.isConnected)
+        element.scrollTop += row.getBoundingClientRect().top - workTop;
+      else restoreAnchor(element, 0, true);
       if (following.current) {
         if (distanceFromEnd(element) > 0) follow({ kind: "user-away" });
         else element.scrollTop = element.scrollHeight;

@@ -2,7 +2,7 @@ import { mcpMethods } from "@whaleshark/protocol";
 import { joinRequests } from "./joined-requests";
 import { type MadePlaces, withMade } from "./made-files";
 import { lastTime, markRows } from "./marks";
-import { startsTurn, type TimelineItem } from "./model";
+import type { TimelineItem } from "./model";
 import { groupNews } from "./news";
 import { type OpenedPullsRow, withPulls } from "./opened-pulls";
 import { withoutSteps } from "./project-steps";
@@ -15,7 +15,7 @@ import {
   withRequest,
 } from "./reader";
 import { placeOf } from "./row-groups";
-import { endsTurn, hangNotes, leadNews, placeNotes } from "./thread-notes";
+import { beginsTurn, endsTurn, hangNotes, leadNews, placeNotes } from "./thread-notes";
 import { groupWork, hasMore, type StepRow, type TimelineRow } from "./work";
 
 export interface ConversationParts {
@@ -110,11 +110,12 @@ export function withTurnWork(
     answer = undefined;
   }
   let start = from;
-  while (start > 0 && !startsTurn(items[start]!) && !endsTurn(items[start - 1])) start--;
+  while (start > 0 && !beginsTurn(items[start]) && !endsTurn(items[start - 1])) start--;
   for (let index = start; index < items.length; index++) {
     const item = items[index]!;
-    if (startsTurn(item) || endsTurn(item)) finish(item.seq);
+    if (beginsTurn(item) || endsTurn(item)) finish(item.seq);
     if (item.kind === "agent") answer = item.seq;
+    if (item.kind === "user") answer = undefined;
     if (item.kind !== "thinking" && item.kind !== "tool") continue;
     answer = undefined;
     if (item.kind === "tool" && (item.tool.kind === "edit" || item.tool.kind === "read"))

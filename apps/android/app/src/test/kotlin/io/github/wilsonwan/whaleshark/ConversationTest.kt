@@ -87,6 +87,14 @@ abstract class ReaderFixture : ConversationFixture() {
 }
 
 class MinimalConversationTest : ReaderFixture() {
+    private fun newTurn(index: Int) =
+        row(index).changed {
+            putJsonObject("turn") {
+                put("model", JsonNull)
+                put("effort", JsonNull)
+            }
+        }
+
     private fun closeSteps() {
         compose.dismissSheet()
         compose.awaitNodes(hasTestTag("steps-list"), count = 0)
@@ -96,7 +104,7 @@ class MinimalConversationTest : ReaderFixture() {
     fun followingAQuoteRevealsTheUpdateAndLeavesItsTurnClosed() = runTest {
         reading.mode(ReaderMode.MINIMAL)
         val question =
-            row(5).changed {
+            newTurn(5).changed {
                 put("text", "> Totals\n\nWhat changed?")
                 putJsonArray("quotes") {
                     addJsonObject {
@@ -173,7 +181,7 @@ class MinimalConversationTest : ReaderFixture() {
                     "s",
                     command(2),
                     update(3, "Earlier answer"),
-                    row(4),
+                    newTurn(4),
                     command(5),
                     update(6, "Counting rows"),
                 )

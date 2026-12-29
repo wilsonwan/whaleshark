@@ -422,7 +422,7 @@ class ConversationRulesTest {
     private val command = run(Tool.Command("a", none, 0))
     private val read = run(Tool.Read("f", null))
     private val thought = ItemContent.Thinking("x", false)
-    private val user = ItemContent.User("hello")
+    private val user = ItemContent.User("hello", startsTurn = true)
     private val reply = ItemContent.Agent("Agent", null, "text", false)
 
     private fun line(vararg parts: ItemContent) = stepsLine(rowsOf(*parts).single().steps).name
@@ -504,6 +504,37 @@ class ConversationRulesTest {
         assertEquals(4, revealed.indexOf("i4", 4))
         assertEquals(listOf("i4" to 14L), revealed[4].markdown?.revisions)
         assertEquals(2, revealed.count { it.part == RowPart.STEPS })
+    }
+
+    @Test
+    fun steeringKeepsTheLatestUpdateAndAllWorkUntilTheTurnEnds() {
+        val steer = ItemContent.User("Include the last page")
+        val source = snapshot(user, command, reply, steer, read)
+        val page = ConversationPage(source, mode = ReaderMode.MINIMAL)
+        assertEquals("text", page.update)
+        assertEquals(source.items.first().time, page.working?.since)
+        assertEquals(listOf("i0", "i3"), page.shown(true, true).map { it.key })
+        val steps = listOf(source.items[1], source.items[4])
+        assertEquals(steps, page.steps?.steps)
+        val done =
+            ConversationPage(
+                snapshot(user, command, reply, steer, read, reply.copy(text = "Done")),
+                page.keys,
+                ReaderMode.MINIMAL,
+            )
+        val rows = done.shown(true, false)
+        assertEquals(listOf("i0", "i3", "i1", "i5"), rows.map { it.item.id })
+        assertEquals(steps, done.opened(checkNotNull(page.steps).key, rows)?.steps)
+        assertEquals("Done", rows.last().markdown?.text)
+    }
+
+    @Test
+    fun stoppingJustAfterSteeringLeavesTheWorkAfterTheMessageWithoutAnAnswer() {
+        val steer = ItemContent.User("Include the last page")
+        val end = ItemContent.TurnEnd(TurnOutcome.INTERRUPTED, "Lost connection")
+        val page =
+            ConversationPage(snapshot(user, command, reply, steer, end), mode = ReaderMode.MINIMAL)
+        assertEquals(listOf("i0", "i3", "i1", "i4"), page.shown(true, false).map { it.item.id })
     }
 
     @Test

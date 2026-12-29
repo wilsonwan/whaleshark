@@ -216,10 +216,12 @@ internal fun Working?.line(
 internal fun working(
     items: List<TimelineItem>,
     waiting: Set<String> = waitingSteps(items),
+    mode: ReaderMode = ReaderMode.BALANCED,
 ): Working? {
     val last = items.lastOrNull() ?: return null
     val turn = items.takeLastWhile {
-        !it.content.beginsTurn && it.content !is ItemContent.TurnEnd
+        if (mode == ReaderMode.MINIMAL) !it.content.opensTurn && !it.content.endsTurn
+        else !it.content.beginsTurn && it.content !is ItemContent.TurnEnd
     }
     val asked = items.getOrNull(items.size - turn.size - 1) ?: turn.firstOrNull() ?: last
     val running = turn.lastOrNull { it.content.runs && it.id !in waiting }

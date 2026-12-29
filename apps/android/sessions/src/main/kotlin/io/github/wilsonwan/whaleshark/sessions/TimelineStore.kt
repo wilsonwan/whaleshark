@@ -72,7 +72,7 @@ private fun TimelineItem.isOpenRequest() =
 private fun List<TimelineItem>.lastTurn(): List<TimelineItem> {
     val start = indexOfLast {
         val content = it.content
-        content is ItemContent.User ||
+        content is ItemContent.User && (content.startsTurn || content.news != null) ||
             content is ItemContent.Notice && content.startsTurn ||
             content is ItemContent.TurnEnd
     }

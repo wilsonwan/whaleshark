@@ -130,11 +130,13 @@ const cases: Case[] = [
     name: "a start after a message sent into the turn hangs where it was announced",
     items: [asks, says("One."), about("started", "A"), steers, about("started", "B"), says("Two.")],
     rows: ["Ask", "One. [started A, started B]", "Also", "Two."],
+    minimal: ["Ask", "Also", "Two. [started A, started B]"],
   },
   {
     name: "a start after a sentence that followed the sent message hangs below that one",
     items: [asks, says("One."), steers, says("Two."), about("started", "A")],
     rows: ["Ask", "One.", "Also", "Two. [started A]"],
+    minimal: ["Ask", "Also", "Two. [started A]"],
   },
   {
     name: "a start in the next turn does not hang on a sentence of the last one",
@@ -167,6 +169,7 @@ const cases: Case[] = [
     name: "a message to a thread does not go back over a message of the person",
     items: [asks, says("One."), steers, about("sent", "A"), says("Two.")],
     rows: ["Ask", "One.", "Also", "[sent A] Two."],
+    minimal: ["Ask", "Also", "[sent A] Two."],
   },
   {
     name: "several messages to threads are above one sentence, each thread once",
@@ -254,6 +257,28 @@ test("runs of news are one row only where the reader joins them", () => {
   ]);
 });
 
+test("Minimal keeps a message sent during work in the turn it steers", () => {
+  const items = itemsOf([asks, works, says("Checking."), steers, works, says("Done.")]);
+  const read = (active: boolean) =>
+    withTurnWork(conversationRows({ items, mode: "Minimal", active }), items);
+  expect(read(true).map(words)).toEqual(["Ask", "Also", "work"]);
+  const finished = read(false);
+  expect(finished.map(words)).toEqual(["Ask", "Also", "work", "Done."]);
+  expect(finished[2]).toMatchObject({ steps: [{ item: items[1] }, { item: items[4] }] });
+  expect(show(items, "Minimal", { revealed: items[2]!.id })).toEqual([
+    "Ask",
+    "Checking.",
+    "Also",
+    "Done.",
+  ]);
+});
+
+test("stopping just after steering leaves the work after the message without a closing answer", () => {
+  const items = itemsOf([asks, works, says("Checking."), steers, ends()]);
+  const rows = conversationRows({ items, mode: "Minimal", active: false });
+  expect(withTurnWork(rows, items).map(words)).toEqual(["Ask", "Also", "work", "turn-end"]);
+});
+
 test("an answer after midnight opens the same turn's steps from the folded day", () => {
   const items = itemsOf([
     asks,
@@ -262,6 +287,7 @@ test("an answer after midnight opens the same turn's steps from the folded day",
     asks,
     works,
     says("Update."),
+    steers,
     works,
     says("Done."),
   ]);
@@ -269,7 +295,7 @@ test("an answer after midnight opens the same turn's steps from the folded day",
   const shown = conversationRows({ items: items.slice(from), mode: "Minimal", active: false });
   const rows = withTurnWork(shown, items, from);
   expect(rows.map(words)).toEqual(["work", "Done."]);
-  expect(rows[0]).toMatchObject({ steps: [{ item: items[4] }, { item: items[6] }] });
+  expect(rows[0]).toMatchObject({ steps: [{ item: items[4] }, { item: items[7] }] });
 });
 
 test("a time between news and a sentence keeps them apart", () => {

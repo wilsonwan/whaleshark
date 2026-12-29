@@ -2,7 +2,7 @@ import type { TimelineItem, ToolCall } from "./model";
 import type { MadeFilesRow } from "./made-files";
 import type { NewsRow } from "./news";
 import type { OpenedPullsRow } from "./opened-pulls";
-import { isWorkItem, type ReaderRow, type RequestRow } from "./reader";
+import type { ReaderRow, RequestRow } from "./reader";
 import { endedWords, toolSubject, toolVerb } from "./tools";
 import { count } from "../ui/count";
 
@@ -21,6 +21,10 @@ export type TimelineRow =
   | NewsRow
   | OpenedPullsRow
   | MadeFilesRow;
+
+export const isWorkItem = (item: TimelineItem) =>
+  item.kind === "thinking" ||
+  (item.kind === "tool" && !(item.tool.kind === "other" && item.tool.app));
 
 export const isStep = (row: ReaderRow | RequestRow): row is StepRow =>
   row.kind === "files" || (row.kind === "entry" && isWorkItem(row.item));
