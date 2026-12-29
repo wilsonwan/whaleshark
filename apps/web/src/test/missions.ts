@@ -15,15 +15,10 @@ const inMission = (part?: string) => ({
   mission: { id: missionId, ...(part !== undefined && { part: idOf(part) }) },
 });
 
-/** A project at noon of a day, with one permission and one result that wait for the person. */
-export function friends(now = Date.now()) {
-  const ago = (minutes: number) => now - minutes * minute;
-  const part = (
-    id: string,
-    title: string,
-    state: string,
-    fields: Partial<MissionPart> = {},
-  ): MissionPart => ({
+/** Makes parts that changed last at this time. */
+const partsOf =
+  (updatedAt: number) =>
+  (id: string, title: string, state: string, fields: Partial<MissionPart> = {}): MissionPart => ({
     id: idOf(id),
     title,
     detail: "",
@@ -31,19 +26,28 @@ export function friends(now = Date.now()) {
     note: "",
     session: null,
     pullRequests: [],
-    updatedAt: ago(60),
+    updatedAt,
     ...fields,
   });
-  const decision = (id: string, what: string, fields: Partial<MissionDecision> = {}) => ({
+
+const decisionsOf =
+  (at: number) =>
+  (id: string, what: string, fields: Partial<MissionDecision> = {}): MissionDecision => ({
     id: idOf(id),
     what,
     instead: "",
     undo: "",
     differs: false,
     part: null,
-    at: ago(90),
+    at,
     ...fields,
   });
+
+/** A project at noon of a day, with one permission and one result that wait for the person. */
+export function friends(now = Date.now()) {
+  const ago = (minutes: number) => now - minutes * minute;
+  const part = partsOf(ago(60));
+  const decision = decisionsOf(ago(90));
   const asked = approvalRequest("certificate", {
     reason:
       "The installer is tested as a signed app, which needs the certificate on this computer.",
@@ -212,6 +216,146 @@ export function friends(now = Date.now()) {
       timelines: { chat, pairing, windows: [openItem(asked, ago(6))] },
     },
     mission,
+  };
+}
+
+const largeCounts = {
+  working: 16,
+  checking: 4,
+  next: 10,
+  done: 170,
+  decisions: 500,
+  /** The messages and steps in the chat of the coordinator. */
+  chat: 1000,
+  /** The sessions that do not belong to the project. */
+  otherSessions: 1000,
+};
+
+/** Five items of the chat make a turn, which each fourth time the person begins. */
+function chatItem(index: number, time: number): ItemDraft {
+  const turn = Math.floor(index / 5) + 1;
+  const place = { id: `chat${index}`, time };
+  switch (index % 5) {
+    case 0:
+      return turn % 4 === 0
+        ? { ...place, kind: "user", text: `What is left of bed ${turn}?` }
+        : {
+            ...place,
+            kind: "user",
+            automatic: "mission",
+            news: { reported: 1, merged: turn % 2, decided: 0 },
+            text: `Bed ${turn} ended its turn.`,
+          };
+    case 1:
+      return { ...place, kind: "thinking", text: `Bed ${turn} comes first.`, streaming: false };
+    case 2:
+    case 3:
+      return {
+        ...place,
+        kind: "tool",
+        tool: {
+          kind: "command",
+          command: `pnpm test bed-${turn}`,
+          output: "All passed",
+          outputTruncated: false,
+          exitCode: 0,
+        },
+        status: "done",
+        duration: 400,
+      };
+    default:
+      return {
+        ...place,
+        kind: "agent",
+        author: "Sample agent",
+        model: null,
+        text: `Bed ${turn} is ready.\n\n${"It has water and light. ".repeat(turn % 7)}`,
+        streaming: false,
+      };
+  }
+}
+
+/** A project with many parts, whose sessions work from the beginning, beside many other sessions. */
+export function largeProject(counts: Partial<typeof largeCounts> = {}, now = Date.now()) {
+  const size = { ...largeCounts, ...counts };
+  const ago = (minutes: number) => now - minutes * minute;
+  const { sample, mission } = friends(now);
+  const sessions: Session[] = [
+    session("chat", {
+      title: "A garden for the whole street",
+      state: "done",
+      ...inMission(),
+      created: now - 60 * day,
+    }),
+  ];
+  const parts: MissionPart[] = [];
+  for (const state of ["done", "checking", "working", "next"] as const)
+    for (let count = 1; count <= size[state]; count++) {
+      const id = `${state}${count}`;
+      const title = `Bed ${count}, ${state}`;
+      const at = ago((size[state] - count) * 60 + 1);
+      parts.push(partsOf(at)(id, title, state, { session: state === "next" ? null : id }));
+      if (state === "next") continue;
+      const works = { state: "working", workingSince: ago(count) } as const;
+      sessions.push(
+        session(id, {
+          title,
+          ...(state === "working" ? works : { state: "done" }),
+          ...inMission(id),
+          lastActivity: at,
+        }),
+      );
+    }
+  for (let count = 1; count <= size.otherSessions; count++)
+    sessions.push(
+      session(`other${count}`, {
+        title: `Another garden, plan ${count}`,
+        project: count % 2 === 0 ? "p1" : "p2",
+        state: "done",
+        lastActivity: ago(count * 90),
+      }),
+    );
+  const recent = 100;
+  const chat = Array.from({ length: size.chat }, (_, index) => {
+    const age = size.chat - index;
+    return chatItem(index, age <= recent ? ago(age / 4) : ago(age / 4) - day);
+  });
+  return {
+    sample: { ...sample, sessions, timelines: { chat } },
+    mission: {
+      ...mission,
+      mission: { ...mission.mission, title: "A garden for the whole street", maxSessions: 16 },
+      parts,
+      decisions: Array.from({ length: size.decisions }, (_, index) =>
+        decisionsOf(ago(index * 60 + 30))(`decision${index}`, `Bed ${index + 1} gets a path`, {
+          differs: index % 40 === 0,
+        }),
+      ),
+      asks: [
+        {
+          id: idOf("month"),
+          kind: "question" as const,
+          text: "Which month should the calendar open with?",
+          choices: ["The one of today", "March"],
+          blocks: true,
+          part: null,
+          session: null,
+          item: null,
+          at: ago(20),
+        },
+        {
+          id: idOf("look"),
+          kind: "look" as const,
+          text: "Look at the new map of the beds",
+          choices: [],
+          blocks: false,
+          part: idOf("done1"),
+          session: "done1",
+          item: null,
+          at: ago(19),
+        },
+      ],
+    },
   };
 }
 

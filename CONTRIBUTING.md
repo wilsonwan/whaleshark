@@ -82,6 +82,15 @@ node scripts/speed.ts --against origin/main
 It plays a fixed scenario with the test agent on both versions in turns, about two minutes in all,
 and says which differences are larger than chance.
 
+To see what a large project costs, use a made-up one with 200 parts and 1,000 messages. The first
+command times its server, also while 16 sessions work, and takes `--against` too. The second times the
+desktop app on Linux and shows a window for a while:
+
+```sh
+node scripts/speed.ts --project
+pnpm build && node scripts/speed.ts --project --app
+```
+
 ## Build the apps
 
 Run these on the system the app is for, in a checkout that is set up.

@@ -16,7 +16,7 @@ import { openSessionAt, type Session, showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, createAgentSource, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
-import { friends, friendsSource, missionId } from "../test/missions";
+import { friends, friendsSource, largeProject, missionId } from "../test/missions";
 import { ThreadSign } from "./ThreadSign";
 
 vi.mock("./ThreadSign", { spy: true });
@@ -95,6 +95,48 @@ test("the sessions of a project are only inside it, and it says when it needs th
   expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
   expect(await screen.findByText("14 of 19 done")).toBeTruthy();
   expect(await screen.findByText("Laptop between two networks")).toBeTruthy();
+});
+
+test("a large project shows its open parts, and a line of one session leaves the chat alone", async () => {
+  const { sample, mission } = largeProject({ chat: 150, otherSessions: 40 });
+  const source = createMockSource(sample, { missions: [mission] });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: /A garden for the whole street/ }));
+  expect(await screen.findByText("170 of 200 done")).toBeTruthy();
+  const overview = within(screen.getByRole("complementary", { name: "Overview" }));
+  const rowsOf = async (state: string, name: string) =>
+    within(await overview.findByRole("region", { name })).getAllByText(
+      new RegExp(`^Bed \\d+, ${state}$`),
+    );
+  expect(await rowsOf("working", "Working")).toHaveLength(16);
+  expect(await rowsOf("next", "Suggested")).toHaveLength(10);
+  const last = await screen.findByText("Bed 30 is ready.");
+
+  const touched = new Set<string | null>();
+  const observer = new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      const element = target instanceof Element ? target : target.parentElement;
+      const message = element?.closest("[data-seq]");
+      if (message) touched.add(message.getAttribute("data-seq"));
+    }
+  });
+  onTestFinished(() => observer.disconnect());
+  observer.observe(screen.getByRole("region", { name: "Conversation" }), {
+    attributes: true,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  const working = sample.sessions.find(({ id }) => id === "working1")!;
+  await act(async () =>
+    source.put({ sessions: [{ ...working, line: { kind: "step", text: "Runs the tests" } }] }),
+  );
+  await act(async () => {});
+  expect([...touched]).toEqual([]);
+
+  last.closest("[data-seq]")!.setAttribute("data-checked", "");
+  await act(async () => {});
+  expect([...touched]).toEqual(["150"]);
 });
 
 test("a folded coordinator chat can read forward from an old search result", async () => {

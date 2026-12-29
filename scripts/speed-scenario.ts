@@ -8,18 +8,25 @@ import {
   TestSshd,
 } from "../apps/server/src/phones/test-sshd.ts";
 import {
-  connectProtocolClient,
   killStartedServers,
-  startProcess,
   temporaryFolder,
-  withTimeout,
   type ProtocolClient,
-  type ServerProcess,
 } from "../apps/server/src/test-support.ts";
-import { hubReachFeature, type KnownEvent } from "../packages/protocol/src/index.ts";
+import { hubReachFeature } from "../packages/protocol/src/index.ts";
 import { median, type Times } from "./speed-comparison.ts";
+import {
+  connectTo,
+  endOfTurn,
+  eventAfter,
+  isAnswer,
+  makeComputer,
+  readWholeSession,
+  startServer,
+  stopServer,
+  timed,
+  type EndWork,
+} from "./speed-support.ts";
 
-const waitMs = 60_000;
 const timesOpened = 7;
 const timesStarted = 3;
 
@@ -38,82 +45,6 @@ export function whyOneComputer(checkout: string): string | undefined {
   if (!existsSync(hub) || !readFileSync(hub, "utf8").includes(`"${hubReachFeature}"`))
     return "A version is too old to reach a computer through a hub";
   return undefined;
-}
-
-type EndWork = () => unknown;
-
-async function timed<T>(work: () => Promise<T>): Promise<{ ms: number; value: T }> {
-  const start = performance.now();
-  const value = await work();
-  return { ms: performance.now() - start, value };
-}
-
-interface Computer {
-  home: string;
-  dataDir: string;
-}
-
-function makeComputer(root: string, name: string): Computer {
-  const home = join(root, `${name}-home`);
-  mkdirSync(join(home, ".ssh"), { recursive: true, mode: 0o700 });
-  return { home, dataDir: join(root, name) };
-}
-
-async function startServer(
-  checkout: string,
-  setup: string,
-  { home, dataDir }: Computer,
-  env: NodeJS.ProcessEnv = {},
-): Promise<ServerProcess> {
-  const entry = join(checkout, "apps/server/src/test-entry.ts");
-  const server = startProcess(["--disable-sigusr1", entry, setup, "run", "--data-dir", dataDir], {
-    env: { HOME: home, WHALESHARK_FAKE_PACED: "0", WHALESHARK_TERMINAL_HOST: "detached", ...env },
-  });
-  await server.waitForLog(/^Listening on /m, waitMs);
-  return server;
-}
-
-async function stopServer(server: ServerProcess): Promise<void> {
-  server.child.kill("SIGTERM");
-  await withTimeout(server.exited, waitMs, "the server to stop");
-}
-
-const connectTo = ({ dataDir }: Computer) => connectProtocolClient(join(dataDir, "server.sock"));
-
-/** Waits for the first event after `from` that `match` accepts, and reads each event only once. */
-function eventAfter(
-  client: ProtocolClient,
-  from: number,
-  match: (event: KnownEvent) => boolean,
-  what: string,
-): Promise<true> {
-  let read = from;
-  return client.waitForChange(
-    () => {
-      while (read < client.events.length) if (match(client.events[read++]!)) return true;
-      return undefined;
-    },
-    waitMs,
-    () => `Timed out waiting for ${what}`,
-  );
-}
-
-const isAnswer = (session: string) => (event: KnownEvent) =>
-  event.name === "timeline.changed" &&
-  event.data.session === session &&
-  event.data.items.some(({ kind }) => kind !== "user");
-
-function endOfTurn(session: string) {
-  let hasBegun = false;
-  return (event: KnownEvent) => {
-    if (event.name !== "directory.changed") return false;
-    for (const entity of event.data.entities) {
-      if (entity.kind !== "session" || entity.id !== session) continue;
-      if (entity.data.state === "working") hasBegun = true;
-      else if (hasBegun) return true;
-    }
-    return false;
-  };
 }
 
 interface TurnTimes {
@@ -137,18 +68,6 @@ async function timeTurn(client: ProtocolClient, session: string, text: string): 
 async function openSession(client: ProtocolClient, session: string) {
   await client.client.call("directory.subscribe", {});
   return client.client.call("timeline.subscribe", { session });
-}
-
-async function readWholeSession({ client }: ProtocolClient, session: string): Promise<void> {
-  let before: number | undefined;
-  for (;;) {
-    const page = await client.call("timeline.fetch", {
-      session,
-      ...(before !== undefined && { before }),
-    });
-    if (!page.older) return;
-    before = page.items[0]!.seq;
-  }
 }
 
 async function oneComputer(root: string, checkout: string, turns: number, ends: EndWork[]) {
