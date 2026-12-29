@@ -237,6 +237,7 @@ export class Threads {
           (ask) => ask.part === part.id || own.some((one) => one.session === ask.session),
         ),
         hasOpenPullRequest: own.some(({ hasOpenPullRequest }) => hasOpenPullRequest),
+        hasPullToMerge: own.some(({ hasPullToMerge }) => hasPullToMerge),
       };
       const { state, since } = threadState(facts);
       const data = {

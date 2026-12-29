@@ -3408,7 +3408,8 @@ The first of these states that fits is the one it has:
 | `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
 | `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
 | `working`   | A turn or a subagent runs, a queued message will go out by itself, it waits for a usage limit, or the coordinator still deals with a failure.                          | `workingSince` of its session, or else its `lastActivity`. |
-| `review`    | It has an open pull request that is not a draft, or a `look` names it.                                                                                                 | `lastActivity` of its session.                             |
+| `landing`   | It has an open pull request, and each open one that is not a draft merges without anyone, as `landing` of a session says.                                              | `lastActivity` of its session.                             |
+| `review`    | It has an open pull request that is neither a draft nor landing, or a `look` names it.                                                                                 | `lastActivity` of its session.                             |
 | `idle`      | Anything else.                                                                                                                                                         | `lastActivity` of its session.                             |
 
 The coordinator deals with a failure from the moment it happens until a turn

@@ -185,6 +185,8 @@ class MissionsTest {
         assertNull(turnedDown.session)
         assertNull(turnedDown.resolvedAt)
 
+        val landing = entity("mission-thread", sent.first().with("state", "landing"))
+        assertEquals(MissionThreadState.LANDING, (landing as EntityData.MissionThread).state)
         val later = sent.first().with("state", "merging").with("origin", "guest").with("later", "x")
         assertEquals(
             (working as EntityData.MissionThread).copy(

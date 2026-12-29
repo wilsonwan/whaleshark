@@ -24,12 +24,15 @@ const plan: ThreadFacts = {
   session: null,
   asks: [],
   hasOpenPullRequest: false,
+  hasPullToMerge: false,
 };
 const works = { state: "working", workingSince: 40 };
 const fails = { state: "error" };
 const told = { state: "error", hasFailureNews: true };
 const question = { kind: "question", at: 60 };
 const look = { kind: "look", at: 30 };
+const lands = { hasOpenPullRequest: true };
+const waits = { hasOpenPullRequest: true, hasPullToMerge: true };
 
 type Case = [
   when: string,
@@ -96,7 +99,23 @@ const cases: Case[] = [
     { asks: [question], hasOpenPullRequest: true },
   ],
 
-  ["it has an open pull request", "review", 50, {}, { hasOpenPullRequest: true }],
+  ["all its open pull requests are landing", "landing", 50, {}, lands],
+  ["the person should look at what is landing", "landing", 50, {}, { ...lands, asks: [look] }],
+  ["it was stopped while its pull request is landing", "landing", 50, { state: "stopped" }, lands],
+  ["it runs while its pull request is landing", "working", 40, works, lands],
+  ["it asks while its pull request is landing", "waiting", 60, {}, { ...lands, asks: [question] }],
+  ["it failed while its pull request is landing", "waiting", 50, fails, lands],
+  [
+    "it is done while its pull request is landing",
+    "resolved",
+    20,
+    {},
+    { ...lands, isPartDone: true },
+  ],
+  ["its project is archived while landing", "idle", 50, {}, { ...lands, isPutAway: true }],
+  ["one pull request is landing and one waits", "review", 50, {}, { ...lands, ...waits }],
+
+  ["it has an open pull request", "review", 50, {}, waits],
   ["the person should look", "review", 50, {}, { asks: [look] }],
   ["the person should look while it runs", "working", 40, works, { asks: [look] }],
 

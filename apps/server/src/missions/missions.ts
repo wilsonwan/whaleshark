@@ -25,6 +25,7 @@ import {
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import { osReason } from "../exit.ts";
+import type { PullDetails } from "../forge.ts";
 import { requireDurableWrite } from "../full-disk.ts";
 import { cutString } from "../item-size.ts";
 import { isOpen } from "../link-state.ts";
@@ -1750,10 +1751,10 @@ export class Missions {
     const before = sessions.links.pulls(session);
     return () => {
       const after = sessions.links.pulls(session);
-      if (!isDeepStrictEqual(before.map(partPull), after.map(partPull))) {
-        this.#touch(member.mission);
+      const isSame = isDeepStrictEqual(before.map(partPull), after.map(partPull));
+      if (!isSame) this.#touch(member.mission);
+      if (!isSame || !isDeepStrictEqual(before.map(isLanding), after.map(isLanding)))
         this.#refreshThreads(member.mission, new Set([part]));
-      }
       if (
         sessions.isArchived(session) ||
         this.#archiving.has(member.mission) ||
@@ -2428,6 +2429,8 @@ function inSavepoint<T>(db: DatabaseSync, change: () => T): T {
     throw error;
   }
 }
+
+const isLanding = ({ details }: { details: PullDetails }) => details.landing === true;
 
 function partPull({ pullRequest: { number, state } }: { pullRequest: LinkedPullRequest }) {
   return { number, state };

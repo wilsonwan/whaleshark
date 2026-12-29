@@ -514,6 +514,7 @@ export const missionThreadStates = [
   "suggested",
   "waiting",
   "working",
+  "landing",
   "review",
   "idle",
 ] as const;
