@@ -60,7 +60,7 @@ function ChangeSample() {
     <div
       aria-hidden
       data-change-sample
-      className="flex flex-col overflow-hidden rounded-card border border-line font-mono text-code"
+      className="flex flex-col overflow-hidden rounded-card border border-line font-code text-code"
     >
       <div className="flex gap-2 px-3 py-1 font-sans text-small">
         <span className="min-w-0 flex-1 truncate text-muted">greeting.ts</span>

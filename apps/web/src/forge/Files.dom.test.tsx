@@ -119,8 +119,8 @@ async function openFiles(count: number, start?: SavedSettingValue<"changes.start
   };
   const header = (index: number) => actionButton(forgeColumn(), pathOf(index));
   const opened = () =>
-    Array.from({ length: count }, (_, index) => index).filter(
-      (index) => header(index).ariaExpanded === "true",
+    [...forgeColumn().querySelectorAll("li > div > button")].flatMap((button, index) =>
+      button.ariaExpanded === "true" ? [index] : [],
     );
   const tick = (index: number) =>
     press(within(forgeColumn()).getByRole("checkbox", { name: "Reviewed " + pathOf(index) }));

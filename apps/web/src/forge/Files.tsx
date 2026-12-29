@@ -35,6 +35,10 @@ type Page = Reply<"changedFiles">;
 /** How many files that start open are read at the same time. */
 export const filesReadAtOnce = 4;
 
+/** About as high as the diff of the file, but not much more than a screen. */
+const roomFor = (file: Page["items"][number]) =>
+  `${Math.min(60, 4 + (file.additions + file.deletions) * 1.25)}rem`;
+
 /** The element that scrolls `element`, or null when that is the window. */
 function scrollerOf(element: HTMLElement) {
   for (let box = element.parentElement; box; box = box.parentElement)
@@ -205,7 +209,14 @@ function File({
   const onlyNew = since && from === since;
   const name = plainText(path);
   return (
-    <li className="min-w-0">
+    <li
+      className={cx("min-w-0", queue && "-m-1 p-1 [content-visibility:auto]")}
+      style={
+        queue && {
+          containIntrinsicBlockSize: `auto ${open ? `calc(${roomFor(f)} + 2.75rem)` : "2.25rem"}`,
+        }
+      }
+    >
       <div
         className={cx("flex min-w-0 items-center gap-1 bg-sheet pr-2", open && "sticky top-0 z-10")}
       >
@@ -273,7 +284,7 @@ function File({
           since={onlyNew ? since : undefined}
           showWhole={() => setFrom(undefined)}
           path={path}
-          lines={f.additions + f.deletions}
+          room={roomFor(f)}
           queue={queue}
           unasked={!chosen}
           number={number}
@@ -301,7 +312,7 @@ function FileDiff({
   showWhole,
   since,
   path,
-  lines,
+  room,
   queue,
   unasked,
   number,
@@ -314,8 +325,8 @@ function FileDiff({
   showWhole: () => void;
   since?: string;
   path: string;
-  /** How many lines changed. */
-  lines: number;
+  /** The height kept for the diff while it is not read. */
+  room: string;
   /** Where the reads of files that start open wait for each other. */
   queue: Queue | undefined;
   /** Whether nobody opened the file, which is then read only while it is near the view. */
@@ -374,7 +385,6 @@ function FileDiff({
   const clearTools = useEffectEvent(() => tools?.clear(path));
   useLayoutEffect(() => () => clearTools(), []);
   const waiting = tools?.waiting.filter((comment) => comment.path === path) ?? [];
-  const room = `${Math.min(24, 4 + lines * 1.25)}rem`;
   const body = (
     <>
       {since && (
@@ -388,21 +398,13 @@ function FileDiff({
       )}
       <section
         aria-label={"Changes in " + plainText(path)}
-        className={cx(
-          "@container mb-2 rounded-card border border-line",
-          queue && "[content-visibility:auto]",
-        )}
-        style={
-          queue && {
-            containIntrinsicBlockSize: `auto ${room}`,
-            minBlockSize: file || (diff.stale && !diff.busy) ? undefined : room,
-          }
-        }
+        className="@container mb-2 rounded-card border border-line"
+        style={{ minBlockSize: queue && !file && (diff.busy || !diff.stale) ? room : undefined }}
       >
         {file && lineCountsText(file.added, file.removed) && (
           <p className="sr-only">{lineCountsText(file.added, file.removed)}</p>
         )}
-        {diff.status}
+        {file ? diff.status : <div className="px-3 py-1 empty:hidden">{diff.status}</div>}
         {file?.fallback && (
           <p className="px-3 py-2 text-small text-muted">
             {file.fallback === "history"

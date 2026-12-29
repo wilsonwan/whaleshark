@@ -179,7 +179,7 @@ function WhitespaceLine({
   const them = hidden === 1 ? "it" : "them";
   return (
     <SteadyPlace change={listed} find={filesInView}>
-      <div className={cx(text && "flex flex-wrap items-center gap-x-2 px-3 py-1 text-small")}>
+      <div className={cx(text && "flex flex-wrap items-center gap-x-4 px-3 py-1 text-small")}>
         <p role="status" className="min-w-0 text-muted">
           {text}
         </p>
@@ -187,6 +187,7 @@ function WhitespaceLine({
           <Button
             size="small"
             variant="quiet"
+            className="-ml-3"
             disabled={failed && !retry}
             onClick={failed ? retry : () => show(!shown)}
           >
