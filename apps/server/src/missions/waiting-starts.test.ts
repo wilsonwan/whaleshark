@@ -123,6 +123,7 @@ function withFiles() {
 }
 
 const long = "Paint the shop. ".repeat(600);
+const note = "It is in shop.css.";
 
 for (const restarts of [false, true]) {
   const after = (h: Harness, dataDir?: string) =>
@@ -165,12 +166,15 @@ for (const restarts of [false, true]) {
     });
   });
 
-  test(`the person's words wait with their note and files (restart: ${restarts})`, async () => {
+  test.each([
+    { what: "words with a picture and a note", words: "  Make it blue\n\nlike **this** ", note },
+    { what: "picture without words, with a note", words: "", note },
+    { what: "picture without words or a note", words: "", note: undefined },
+  ])(`the person's $what waits (restart: ${restarts})`, async ({ words, note }) => {
     const { h: before, dataDir, image } = withFiles();
     const { id, chief, first } = await busy(before);
     await before.end(chief);
     const picture = image();
-    const words = "  Make it blue\n\nlike **this** ";
     await before.ask("sessions.send", {
       session: chief,
       text: words,
@@ -179,7 +183,7 @@ for (const restarts of [false, true]) {
     const { thread, ...answer } = await start(before, chief, {
       title: "Blue",
       personsWords: true,
-      text: "It is in shop.css.",
+      text: note,
     });
     expect(answer).toEqual({ ...waits, passedOn: words });
     await before.end(chief);
@@ -189,14 +193,9 @@ for (const restarts of [false, true]) {
     else await h.end(first);
     await settle();
     const { session } = await threadOf(h, id, thread);
-    expect(h.chat(session!)).toMatchObject([
-      {
-        text: words,
-        forwarded: { note: "It is in shop.css." },
-        from: { session: chief },
-        attachments: [picture],
-      },
-    ]);
+    const chat = h.chat(session!);
+    expect(chat).toMatchObject([{ text: words, from: { session: chief }, attachments: [picture] }]);
+    expect(chat[0]!.forwarded).toEqual(note === undefined ? {} : { note });
     expect(h.agentOf(session!).turnAttachments[0]).toMatchObject([{ name: picture.name }]);
   });
 

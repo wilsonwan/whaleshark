@@ -5,7 +5,7 @@ import { threadLink } from "./thread-link.ts";
 
 /** The first message of a thread that waits in line, in full, with its files and its mark. */
 export const startMessageSchema = z.object({
-  text: z.string().min(1),
+  text: z.string(),
   forwarded: forwardedSchema.optional(),
   files: messageAttachmentsSchema.readonly().optional(),
 });
