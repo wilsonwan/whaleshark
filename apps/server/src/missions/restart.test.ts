@@ -585,7 +585,7 @@ test("the next message tries again after a restart that failed", async () => {
 
 test.each(["starts", "fails", "hangs"])("restart waits while a turn %s", async (how) => {
   const { h, id, chief } = await atWork();
-  const open = h.agent.adapter.open;
+  const open = h.agent.adapter.open.bind(h.agent.adapter);
   let started = () => {};
   vi.spyOn(h.agent.adapter, "open").mockImplementationOnce(async (options) => ({
     ...(await open(options)),
