@@ -1,4 +1,5 @@
-import { colourThemeSchema } from "@whaleshark/protocol";
+import { readFileSync } from "node:fs";
+import { colourThemeSchema, savedSettings } from "@whaleshark/protocol";
 import { ownKept } from "../saved-settings";
 import { importTheme } from "./theme-file";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
@@ -205,4 +206,43 @@ test("terminal colours travel separately so earlier apps can still read the them
   expect(terminalTheme()).toMatchObject({ green: "#004400", brightGreen: "#00ff00" });
   saveCustomTheme("forest", null);
   expect(ownKept.get("colourTheme/forest/terminal")?.value).toBeNull();
+});
+
+describe("how fast panels move", () => {
+  const movement = () => root.style.getPropertyValue("--motion-panel");
+
+  test("the saved value is on the root from the start, and a change is there at once without a new appearance", () => {
+    writeSavedSetting("panels.duration", 320);
+    initAppearance();
+    expect(movement()).toBe("320ms");
+    const listener = vi.fn();
+    const unsubscribe = subscribeAppearance(listener);
+    const before = getAppearance();
+    writeSavedSetting("panels.duration", 400);
+    expect(movement()).toBe("400ms");
+    writeSavedSetting("panels.duration", 0);
+    expect(movement()).toBe("0ms");
+    unsubscribe();
+    expect(listener).not.toHaveBeenCalled();
+    expect(getAppearance()).toBe(before);
+  });
+
+  test("a choice from another window is followed", () => {
+    initAppearance();
+    writeSavedSetting("panels.duration", 250);
+    const key = Object.keys(localStorage).find((name) => name.endsWith("panels.duration"))!;
+    const chosen = localStorage.getItem(key)!;
+    writeSavedSetting("panels.duration", 190);
+    localStorage.setItem(key, chosen);
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+    expect(movement()).toBe("250ms");
+  });
+
+  test("without a choice it is what the stylesheet says", () => {
+    initAppearance();
+    const stylesheet = readFileSync("apps/web/src/theme/tokens.css", "utf8");
+    const { initial } = savedSettings["panels.duration"];
+    expect(stylesheet).toContain(`--motion-panel: ${initial}ms;`);
+    expect(movement()).toBe(`${initial}ms`);
+  });
 });

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-
-const panelMs = 190;
+import { readSavedSetting } from "../saved-settings";
 
 /**
   True for the moment a region is being shown or hidden, so only that change uses the
@@ -9,15 +8,15 @@ const panelMs = 190;
 */
 export function usePanelTransition(shown: boolean, place = "") {
   const [previous, setPrevious] = useState({ shown, place });
-  const [animating, setAnimating] = useState(false);
+  const [movementMs, setMovementMs] = useState(0);
   if (previous.shown !== shown || previous.place !== place) {
     setPrevious({ shown, place });
-    setAnimating(previous.place === place);
+    setMovementMs(previous.place === place ? readSavedSetting("panels.duration") : 0);
   }
   useEffect(() => {
-    if (!animating) return;
-    const timer = setTimeout(() => setAnimating(false), panelMs + 60);
+    if (movementMs === 0) return;
+    const timer = setTimeout(() => setMovementMs(0), movementMs + 60);
     return () => clearTimeout(timer);
-  }, [animating, shown]);
-  return animating;
+  }, [movementMs, shown]);
+  return movementMs > 0;
 }

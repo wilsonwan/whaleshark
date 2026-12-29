@@ -31,6 +31,12 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Code size", terms: "text px" },
   {
     page: "general",
+    name: "Panel movement",
+    terms:
+      "animation animate motion speed duration slow fast transition slide sidebar pane folded none",
+  },
+  {
+    page: "general",
     name: "Added and removed lines",
     terms:
       "changes diff colours colors red green blue orange colour blind color blindness contrast",

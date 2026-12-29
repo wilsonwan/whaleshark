@@ -65,6 +65,8 @@ change colours a program sets by RGB value or by number from 16 to 255.
 ## What stays on each device
 
 - Sizes: the zoom, the text sizes and the width of each part of the window.
+- How fast panels move. Set it on the web or desktop in **Settings → General → Look → Panel movement**,
+  from none to 400 ms. If your system asks for less movement, panels never move, whatever you choose.
 - The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
 - The microphone, the dictation shortcut and the voices that belong to the device.
 - [Keyboard shortcuts](working-in-a-session.md#keep-order) on the desktop.

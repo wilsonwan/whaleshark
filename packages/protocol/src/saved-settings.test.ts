@@ -21,6 +21,7 @@ describe("a value that is not allowed", () => {
     ["changes.start", ["closed", null, true]],
     ["changes.ignoreWhitespace", ["true", 1, null]],
     ["interfaceSize", [49, 201, 92.5, "huge", "toString", null]],
+    ["panels.duration", [-1, 401, 12.5, "190", null]],
     ["tools.width", [319, 500.5, Number.NaN, "500"]],
     ["dictation.computer", ["", 7, "a".repeat(513)]],
     ["computers.hidden", ["1", ["not an id"], [7]]],
@@ -50,6 +51,12 @@ test("how Ctrl+Q quits belongs to the device, and is to hold it at first", () =>
   expect(values).toEqual(["hold", "twice", "once"]);
   for (const value of values) expect(read(value)).toBe(value);
   for (const value of ["Hold", "never", null, true]) expect(read(value)).toBeUndefined();
+});
+
+test("how fast panels move belongs to a device, from not at all to 400 ms", () => {
+  const { belongs, initial, read } = savedSettings["panels.duration"];
+  expect([belongs, initial]).toEqual(["device", 190]);
+  for (const value of [0, 190, 400]) expect(read(value)).toBe(value);
 });
 
 test("an order keeps a name this version does not know and gains the ones it misses", () => {

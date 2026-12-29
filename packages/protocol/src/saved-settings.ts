@@ -238,6 +238,9 @@ export const savedSettings = {
     sizeFrom({ min: 10, max: 20 }, { small: 11, default: 13, large: 14, larger: 16 }, 13),
   ),
 
+  /** How long panels take to open and close, in milliseconds. */
+  "panels.duration": onDevice(numberFrom({ min: 0, max: 400, whole: true }, 190)),
+
   "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
   /** The ids of missions. It orders only those that are pinned, which their sessions say. */
   "sidebar.projectOrder": everywhere(orderOf([], 1024)),
