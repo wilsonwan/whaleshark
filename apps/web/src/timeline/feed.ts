@@ -142,7 +142,9 @@ export function openFeed(
     queue.clear();
     const heard = [...notices.values()].filter((item) => item.kind !== "tool" || !hidesSteps());
     const timeline = mergeTimeline(view.timeline, received);
-    const history = timeline.loaded ? timeline : { switches: timeline.switches, from: streamFrom };
+    const history = timeline.loaded
+      ? timeline
+      : { switches: timeline.switches, ranges: [{ from: streamFrom, before: Infinity }] };
     const names = notices.size ? agentNames?.() : undefined;
     const texts = announcements(
       view.timeline.versions,
@@ -235,8 +237,8 @@ export function openFeed(
           set({ ...view, timeline: next, loadingOlder: false });
           return;
         }
-        const { versions, switches } = view.timeline;
-        const base = { ...emptyTimeline, versions, switches };
+        const { versions, switches, ranges } = view.timeline;
+        const base = { ...emptyTimeline, versions, switches, ranges };
         const gap = seq + 1 < tail ? { before: seq + 1, tail } : null;
         set({ ...view, loadingOlder: false, timeline: mergeTimeline(base, page.items, page, gap) });
       },

@@ -22,12 +22,14 @@ const look = { mode: "Balanced", reasoning: false } as const;
 /** The conversation of a side chat, small enough to stand beside its session. */
 export function SideConversation({
   chat,
+  empty,
   working,
   session,
   ask,
   children,
 }: {
   chat: string;
+  empty: boolean;
   /** Whether the agent is answering. */
   working: boolean;
   session: Session;
@@ -35,7 +37,13 @@ export function SideConversation({
   /** What shows in place of the messages while there are none. */
   children?: ReactNode;
 }) {
-  const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(session, chat);
+  const [writer, setWriter] = useState(empty ? session.agent : undefined);
+  const current = empty || writer === session.agent ? session.agent : undefined;
+  if (writer !== current) setWriter(current);
+  const { view, feed, said, loadOlder, loadTo, agent } = useConversationFeed(session, {
+    id: chat,
+    agent: current,
+  });
   const { items, hasOlder } = view.timeline;
   const folder = useSessionFolder(session);
   const [today] = useState(() => new Date().setHours(0, 0, 0, 0));

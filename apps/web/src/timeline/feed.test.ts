@@ -473,6 +473,33 @@ describe("announcements", () => {
     feed.close();
   });
 
+  test.each([
+    [90, "Gardener replied"],
+    [93, "Original replied"],
+  ] as const)(
+    "use a remembered switch only if the page starting at %i reaches the reply",
+    async (from, expected) => {
+      const { feed, listener, pages, frames, announce } = speakingFeed();
+      const reply = agentItem(90, "Earlier", { author: "Original", streaming: true });
+      listener.reload({ items: [userItem(200)], hasOlder: true });
+      feed.loadTo(95);
+      pages[1]!.resolve({
+        items: [from === reply.seq ? reply : userItem(from), switched(95, "first", "second")],
+        hasOlder: true,
+      });
+      await settle();
+      feed.returnToLatest();
+      feed.loadTo(90);
+      pages[2]!.resolve({ items: [reply], hasOlder: true });
+      await settle();
+      expect(announce).not.toHaveBeenCalled();
+      listener.item(version(reply, 201, { streaming: false }));
+      frames.run();
+      expect(announce.mock.calls).toEqual([[expected]]);
+      feed.close();
+    },
+  );
+
   test("say once that an agent replied when its message stops streaming", () => {
     expect(announcements(before, [version(streaming, 3, { text: "Hello" })])).toEqual([]);
     expect(

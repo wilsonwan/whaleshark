@@ -3,24 +3,21 @@ import { lowerBound, type HeldTimeline } from "./merge";
 import type { AgentMessage } from "./model";
 
 export interface AgentNames {
-  current: string;
+  current: string | undefined;
   look: (id: string) => AgentLook;
 }
 
-type History = Pick<HeldTimeline, "switches" | "from" | "gap">;
+type History = Pick<HeldTimeline, "switches" | "ranges">;
 
-function writerAt(seq: number, { switches, from, gap }: History, current: string) {
-  const afterReply = seq + 1;
-  const earlier = gap && afterReply < gap.tail;
-  if (afterReply < from || (earlier && seq > gap.before)) return;
-  const start = gap && !earlier ? gap.tail : from;
-  const end = earlier ? gap.before : Infinity;
+function writerAt(seq: number, { switches, ranges }: History, current: string | undefined) {
+  const range = ranges.findLast(({ from }) => from <= seq + 1);
+  if (!range || seq > range.before) return;
   const index = lowerBound(switches, seq);
   const previous = switches[index - 1];
-  if (previous && previous.seq >= start) return previous.to.id;
+  if (previous && previous.seq >= range.from) return previous.to.id;
   const next = switches[index];
-  if (next && next.seq < end) return next.from.id;
-  if (!earlier) return current;
+  if (next && next.seq < range.before) return next.from.id;
+  if (range.before === Infinity) return current;
 }
 
 export function replyNameFor(history: History, { current, look }: AgentNames) {

@@ -2147,6 +2147,36 @@ describe("the timeline in the app", () => {
   });
 
   describe("older items", () => {
+    test("a second jump to a reply still uses the switch from the first page", async () => {
+      const items: ItemDraft[] = Array.from({ length: 200 }, (_, i) => userDraft("u" + i));
+      items[89] = agentDraft("answer", "Earlier reply", { author: "Original" });
+      items[94] = {
+        id: "switch",
+        kind: "agent-switch",
+        from: { id: "first", name: "First" },
+        to: { id: "sample-ready", name: "Second" },
+        time: T0,
+        handover: "Continue",
+        leftOut: 0,
+      };
+      const { source } = setUp({ items });
+      const region = await open();
+      await act(
+        async () => void source.updateSettings({ agentDetails: { first: { name: "Gardener" } } }),
+      );
+      const jump = async (seq: number) => {
+        act(() => openSessionAt(source, session("a"), seq));
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+        const reply = within(region).getByText("Earlier reply").closest("article");
+        expect(reply?.getAttribute("aria-label")).toBe("Gardener");
+      };
+      await jump(95);
+      fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+      expect(within(region).queryByText("Earlier reply")).toBeNull();
+      await jump(90);
+      expect(region.parentElement!.querySelector('[aria-live="polite"]')!.textContent).toBe("");
+    });
+
     test("an earlier reply keeps its author until its switch loads, then follows that agent's name", async () => {
       const { source } = setUp({
         items: [

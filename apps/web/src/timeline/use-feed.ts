@@ -60,18 +60,23 @@ export function useFeed(session: string, hidesSteps = false, names?: AgentNames)
   return { view, feed, said, loadOlder, loadAll, loadTo };
 }
 
-export function useConversationFeed(session: Session, chat = session.id, hidesSteps = false) {
+export function useConversationFeed(
+  session: Session,
+  side?: { id: string; agent: string | undefined },
+  hidesSteps = false,
+) {
   const { agent: id, agentName: name } = session;
+  const { id: chat, agent: current } = side ?? session;
   const look = useAgentLooks();
-  const feed = useFeed(chat, hidesSteps, { current: id, look });
-  const { switches, from, gap } = feed.view.timeline;
+  const feed = useFeed(chat, hidesSteps, { current, look });
+  const { switches, ranges } = feed.view.timeline;
   const agent = useMemo(
     () => ({
       id,
       name,
-      replyName: replyNameFor({ switches, from, gap }, { current: id, look }),
+      replyName: replyNameFor({ switches, ranges }, { current, look }),
     }),
-    [id, name, switches, from, gap, look],
+    [id, name, switches, ranges, current, look],
   );
   return { ...feed, agent };
 }
