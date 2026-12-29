@@ -1,13 +1,18 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
+import type { MissionPart } from "@whaleshark/protocol";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { View } from "../history";
 import {
+  families,
   type Missions,
+  ownerOf,
   type Session,
   type SourceState,
   titlesOnly,
   useMachineStores,
   useSource,
 } from "../sessions";
-import { indexMissions, type MissionIndex } from "./search";
+import { byAge, indexMissions, type KnownMission, type MissionIndex, readWithin } from "./search";
+import { threadsOf } from "./threads";
 import { keyOf } from "./use";
 
 /** The value while the condition holds, and the last one of that time afterwards. */
@@ -92,4 +97,91 @@ export function useMissionSearch(
     [needed, shelves, known, folders],
   );
   return useMemo(() => ({ ...known, shelves: shelves ?? [], index }), [known, shelves, index]);
+}
+
+/** The project that a view shows, or that the session in it belongs to, by its key. */
+export function missionIn(view: View, sessions: readonly Session[] | undefined) {
+  if (view.kind === "mission") return keyOf(view.machine, view.id);
+  if (view.kind !== "session") return undefined;
+  const tree = families(sessions);
+  const session = tree.directory.get(view.id);
+  const owner = session && ownerOf(session, tree);
+  return owner?.kind === "mission" ? keyOf(owner.session.machine, owner.id) : undefined;
+}
+
+/** The projects to choose from: the one on the screen, then the last active, then archived ones. */
+export function missionChoices(
+  { missions }: MissionIndex,
+  onScreen: string | undefined,
+  machine?: string | null,
+): KnownMission[] {
+  return [...missions.values()]
+    .filter((mission) => !machine || mission.machine === machine)
+    .sort((a, b) => Number(b.key === onScreen) - Number(a.key === onScreen) || byAge(a, b));
+}
+
+/** The parts as far as they are known by their sessions, until the project was read. */
+function partsOf(index: MissionIndex, mission: KnownMission, prefix: string): MissionPart[] {
+  return index.threads
+    .filter((thread) => thread.mission.key === mission.key && !thread.look)
+    .map(({ id, name, opens, active }) => ({
+      id,
+      title: name,
+      detail: "",
+      state: "working",
+      note: "",
+      session: opens && opens.slice(prefix.length),
+      pullRequests: [],
+      updatedAt: active,
+    }));
+}
+
+export interface MissionWithin {
+  /** Undefined when the computer that is shown has no project with the id. */
+  mission: KnownMission | undefined;
+  threads: ReturnType<typeof readWithin>;
+  isRead: boolean;
+  isAway: boolean;
+  failure: string | undefined;
+}
+
+/** One project to search in. It is read from its computer for as long as the search is open. */
+export function useMissionWithin(
+  { shelves, index, sessions, titlesOnly: titles, whole }: MissionSearch,
+  place: { machine: string; id: string } | null,
+  isOpen: boolean,
+): MissionWithin {
+  const machine = place?.machine ?? "";
+  const id = place?.id ?? "";
+  const shelf = shelves.find((one) => one.machine === machine);
+  const store = shelf?.store;
+  useEffect(() => (isOpen && id ? store?.follow(id) : undefined), [store, id, isOpen]);
+  const mission = index?.missions.get(keyOf(machine, id));
+  const detail = store?.known(id);
+  const named = shelf?.threads;
+  const threads = useMemo(() => {
+    if (!index || !mission) return [];
+    const prefix = whole(machine, "");
+    const { chat, archivedAt } = mission;
+    const known = {
+      mission: { id, session: chat && chat.slice(prefix.length), archivedAt },
+      parts: partsOf(index, mission, prefix),
+      asks: [],
+    };
+    const all = threadsOf({
+      ...(detail ?? known),
+      machine,
+      whole: (session) => whole(machine, session),
+      sessions: sessions.some((row) => row.machine === machine) ? sessions : undefined,
+      ...(named && { named }),
+    });
+    return readWithin(all, mission, { sessions, titlesOnly: titles, whole });
+  }, [index, mission, detail, named, machine, id, sessions, titles, whole]);
+  return {
+    mission,
+    threads,
+    isRead: !!detail,
+    isAway: !shelf || shelf.connection === undefined,
+    failure: store?.failure(id),
+  };
 }

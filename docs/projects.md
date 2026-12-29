@@ -164,7 +164,21 @@ the app starts. **Go back** from a session leads to where you opened it: the ove
 The goal and the progress stand at the top of **Rules**. Once the goal is reached, **Threads** begins
 with how that was checked and what could come next.
 
-The sessions of a project stand only inside it, not among your own sessions. Search finds them.
+The sessions of a project stand only inside it, not among your own sessions.
+
+### Find a project or a thread
+
+Type a word of its name in the search: Ctrl+K on the computer, or the search above your sessions on
+the phone. **Projects** shows the projects with that name, also archived ones, and **Threads** the
+threads with it, each with the name of its project. A thread is also found by its branch and by the
+title or number of a linked pull request or issue. Add a word of the project to find a thread there:
+`shop window` finds “Fix the window” of “The new shop”.
+
+On the computer you can search in one project only. Choose **Search in “The new shop”** below the
+projects found, or run **Search in a project…** in the command palette. You see all of its threads
+with their states, and what you type looks for threads and for messages in that project only. Press
+Escape to go back to the search. What a thread started on another computer is found by the search
+without a project.
 
 ### The project pane
 

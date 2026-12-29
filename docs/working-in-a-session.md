@@ -841,7 +841,9 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 
 ## Keep order
 
-On the desktop, Ctrl+K opens search by default. You can find a session, a folder or a command.
+On the desktop, Ctrl+K opens search by default. You can find a session, a project and its threads,
+a folder or a command. Archived projects are found too. To search in one project only, choose
+**Search in a project…** there.
 You can also find a session by its folder,
 part of its branch name or the title or number of a linked pull request or issue. An exact branch
 name or number, like `142` or `#142`, comes first.

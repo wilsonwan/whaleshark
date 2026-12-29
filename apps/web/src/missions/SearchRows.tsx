@@ -68,18 +68,20 @@ function Sign({ thread: { look, session, archivedAt } }: { thread: KnownThread }
   );
 }
 
-/** What a search shows of a thread. */
+/** What a search shows of a thread. In a search of one project its state stands for the project. */
 export function ThreadFound({
   thread,
   words,
   reason,
   now,
+  isWithin,
 }: {
   thread: KnownThread;
   words: readonly string[];
   /** What has the words when neither its name nor that of its project does. */
   reason: string | undefined;
   now: number;
+  isWithin: boolean;
 }) {
   const { name, mission, look, opens, unread, archivedAt, active } = thread;
   const state = look && threadWords(look);
@@ -92,17 +94,21 @@ export function ThreadFound({
           <span className={cx("min-w-0 truncate", (quiet || !name) && "text-muted")}>
             <FoundName text={name || newSessionTitle} words={words} />
           </span>
-          <span className="shrink-0 whitespace-pre text-muted"> · </span>
-          <span className="max-w-[40%] shrink-0 truncate text-muted">
-            <FoundName text={mission.name} />
-          </span>
+          {!isWithin && (
+            <>
+              <span className="shrink-0 whitespace-pre text-muted"> · </span>
+              <span className="max-w-[40%] shrink-0 truncate text-muted">
+                <FoundName text={mission.name} />
+              </span>
+            </>
+          )}
         </span>
         <Reason text={reason} />
       </span>
       {unread && <Dot look="unread" title="New" />}
       {unread && <span className="sr-only">unread</span>}
       {state && (
-        <span className={opens === null ? "shrink-0 text-meta text-muted" : "sr-only"}>
+        <span className={isWithin || opens === null ? "shrink-0 text-meta text-muted" : "sr-only"}>
           {state}
         </span>
       )}

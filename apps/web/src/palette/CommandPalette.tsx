@@ -16,13 +16,18 @@ import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useFileMatches, openFile, viewerTarget } from "../files";
 import { plainText, splitPath } from "../git/paths";
 import { PathText } from "../git/PathText";
-import { useKeptHighlight } from "./kept-highlight";
+import { type Highlight, useKeptHighlight } from "./kept-highlight";
 import {
+  missionGroups,
   type MissionItem,
   missionItemKey,
   missionItemText,
   openFoundMission,
   openFoundThread,
+  openText,
+  WayIn,
+  waysInto,
+  type Within,
 } from "./missions";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, FileText, Search } from "lucide-react";
 import {
@@ -84,11 +89,16 @@ import { canActOnOpenSession } from "../sessions/open-actions";
 import { findSettings } from "../settings/search";
 import {
   findMissions,
+  findWithin,
   type KnownMission,
+  missionChoices,
   MissionFound,
   MissionIcon,
+  missionIn,
   ThreadFound,
   useMissionSearch,
+  useMissionWithin,
+  type MissionWithin,
 } from "../missions";
 import { FoundName } from "../ui/FoundName";
 import { commandIcon } from "./icons";
@@ -254,7 +264,15 @@ function ItemContent({
       </>
     );
   }
-  if (item.kind === "mission")
+  if (item.kind === "within") return <WayIn mission={item.mission} />;
+  if (item.kind === "mission") {
+    if (item.opens)
+      return (
+        <>
+          <MissionIcon icon={item.mission.icon} color={item.mission.color} />
+          <span className="min-w-0 flex-1 truncate">{openText}</span>
+        </>
+      );
     return (
       <MissionFound
         mission={item.mission}
@@ -264,8 +282,17 @@ function ItemContent({
         computer={<Computer id={item.mission.machine} several={several} />}
       />
     );
+  }
   if (item.kind === "thread")
-    return <ThreadFound thread={item.thread} words={words} reason={item.reason} now={Date.now()} />;
+    return (
+      <ThreadFound
+        thread={item.thread}
+        words={words}
+        reason={item.reason}
+        now={Date.now()}
+        isWithin={!!item.isWithin}
+      />
+    );
   const { session } = item.kind === "inside" ? item.place : item;
   const title = item.kind === "inside" ? item.title : session.title;
   const time = item.kind === "inside" ? item.place.time : session.lastActivity;
@@ -337,12 +364,29 @@ function choiceMatches(choice: Choice, query: string) {
   return holdsWords(choice.title, query);
 }
 
+/** Tells the lists apart that the palette shows, for what was highlighted and opened in each. */
+const placeOf = (list: string, query: string) => `${list}\n${query}`;
+
 const limited = (found: readonly PaletteGroup[], shown: ReadonlySet<string>): PaletteGroup[] =>
   limitGroups<PaletteItem, PaletteItem>(found, shown, (group, count) => ({
     kind: "more",
     group,
     count,
   }));
+
+/** What is missing from the threads of the project that is searched in. */
+function withinNotes(
+  { isRead, isAway, failure }: MissionWithin,
+  state: SourceState | undefined,
+  machine: string,
+): string[] {
+  if (isAway) {
+    const name = state?.machines.find(({ id }) => id === machine)?.name ?? "The computer";
+    return [`Not searched: ${name} (not connected)`];
+  }
+  if (failure) return [`Could not read the project: ${failure}`];
+  return isRead ? [] : ["Reading the project…"];
+}
 
 function unreachable(state: SourceState | undefined) {
   if (!state || state.machines.length < 2) return [];
@@ -363,22 +407,35 @@ export function CommandPalette() {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [step, setStep] = useState<Step | null>(null);
+  const [within, setWithin] = useState<Within | null>(null);
+  const [start, setStart] = useState<Highlight>();
   const [expanded, setExpanded] = useState<{ key: string; groups: ReadonlySet<string> }>({
     key: "",
     groups: new Set(),
   });
   const list = useRef<HTMLDivElement>(null);
-  const commandsOnly = !fileMode && !step && query.startsWith(">");
+  const isWithin = !fileMode && within !== null;
+  const commandsOnly = !fileMode && !step && !isWithin && query.startsWith(">");
   const text = commandsOnly ? query.slice(1).trim() : query.trim();
-  const searching = palette && !fileMode && !step && !commandsOnly;
-  const settled = useSettled(searching ? text : "");
+  const searching = palette && !fileMode && !step && !isWithin && !commandsOnly;
+  const settled = useSettled(searching || (palette && isWithin) ? text : "");
   const searchingArchive = useArchivedSearch(
     source,
     searching ? settled : "",
     state?.archived.searchRevision,
   );
-  const inside = useInside(source, settled, state?.archived.searchRevision);
-  const { index } = useMissionSearch(state, palette, searching && text !== "");
+  const inside = useInside(
+    source,
+    settled,
+    state?.archived.searchRevision,
+    within ? { machine: within.machine, mission: within.id } : undefined,
+  );
+  const missionSearch = useMissionSearch(
+    state,
+    palette,
+    isWithin || step === "mission" || (searching && text !== ""),
+  );
+  const project = useMissionWithin(missionSearch, within, palette);
   const automations = useAutomationNames(
     palette && !fileMode && (step === "automation" || (searching && text !== "")),
   );
@@ -390,7 +447,8 @@ export function CommandPalette() {
     input.current = element;
     element?.focus();
   }, []);
-  const highlighted = useKeptHighlight(list, `${step ?? ""}\n${query}`);
+  const place = placeOf(within ? within.key : (step ?? ""), query);
+  const highlighted = useKeptHighlight(list, place, start);
   const [openedFor, setOpenedFor] = useState("");
   const mode = palette ? (fileMode ? "files" : "commands") : "";
   const [sameStopTarget, setStopTarget] = useState<() => boolean>();
@@ -405,11 +463,13 @@ export function CommandPalette() {
       setCurrent(openedSession()?.session.id);
       setQuery("");
       setStep(null);
+      setWithin(null);
     }
   }
   const openStep = (next: Step | null) => {
     setStep(next);
     setQuery("");
+    setStart({ query: placeOf(next ?? "", ""), key: null });
   };
   useAgentPickerAvailable();
   const filters = filterCommands(state, machines);
@@ -419,6 +479,13 @@ export function CommandPalette() {
     stepCommand("appearance", true),
     stepCommand("automation", automations.any),
     stepCommand("connection", filters.length > 0),
+    stepCommand(
+      "mission",
+      palette &&
+        missionSearch.shelves.some(
+          ({ machine, rows }) => rows.size > 0 && (!state?.filter || machine === state.filter),
+        ),
+    ),
     stepCommand("snooze", palette && canActOnOpenSession("snooze")),
   ].filter((command) => command.available());
   const known = commands.filter((command) => palette && command.available());
@@ -433,10 +500,27 @@ export function CommandPalette() {
   }));
   const every = [...saved, ...known, ...steps, ...filters];
   const several = useSeveralMachines();
-  const view = currentView(useHistory()).kind;
-  const expandedGroups =
-    expanded.key === `${step ?? ""}\n${query}` ? expanded.groups : new Set<string>();
-  const insideItems = (): PaletteItem[] => {
+  const view = currentView(useHistory());
+  const onScreen = palette ? missionIn(view, state?.sessions) : undefined;
+  const expandedGroups = expanded.key === place ? expanded.groups : new Set<string>();
+  const enter = ({ machine, id, key, name, icon, color }: KnownMission, row: string) => {
+    const from = { query, step, key: row, expanded: expandedGroups };
+    setWithin({ machine, id, key, name, icon, color, from });
+    setStep(null);
+    setQuery("");
+    setStart({ query: placeOf(key, ""), key: null });
+    input.current?.focus();
+  };
+  const leave = ({ from }: Within) => {
+    const back = placeOf(from.step ?? "", from.query);
+    setWithin(null);
+    setStep(from.step);
+    setQuery(from.query);
+    setExpanded({ key: back, groups: from.expanded });
+    setStart({ query: back, key: from.key });
+  };
+  const { index } = missionSearch;
+  const insideItems = (shown?: KnownMission): PaletteItem[] => {
     const tree = families(state?.sessions);
     return inside.places.map((found): PaletteItem => {
       const { session } = found;
@@ -449,7 +533,7 @@ export function CommandPalette() {
         place: found,
         project: projectName(state, session.project),
         title: chat?.name ?? index?.threadOf(session)?.name ?? session.title,
-        badge: owner,
+        badge: shown ? undefined : owner,
         chat,
       };
     });
@@ -462,24 +546,40 @@ export function CommandPalette() {
         value: "Files in this session's folder",
         items: files.paths.map((path) => ({ kind: "file", path })),
       });
+  } else if (within) {
+    const { mission, threads } = project;
+    if (mission && !text)
+      groups.push({ value: "", items: [{ kind: "mission", mission, opens: true }] });
+    const shown = findWithin(threads, text);
+    const found: PaletteGroup[] = [];
+    if (shown.length)
+      found.push({
+        value: "Threads",
+        items: shown.map((one) => ({ kind: "thread", isWithin: true, ...one })),
+      });
+    if (text && inside.places.length)
+      found.push({ value: insideGroup, items: insideItems(mission) });
+    groups.push(...limited(found, text ? expandedGroups : new Set(["Threads"])));
   } else if (step) {
     const chosen =
-      step === "new-session"
-        ? projectGroups(state)
-        : step === "project"
-          ? projectPageGroups(state)
-          : step === "appearance"
-            ? [{ value: "Colour mode", choices: appearanceChoices() }]
-            : step === "automation"
-              ? [
-                  {
-                    value: "Automations",
-                    choices: automations.names.map((name) => automationChoice(state, name)),
-                  },
-                ]
-              : step === "snooze"
-                ? [{ value: "Snooze", choices: snoozeChoiceList(openedSession()?.source) }]
-                : [{ value: "Connections", choices: connectionChoices(state, machines) }];
+      step === "mission"
+        ? missionGroups(index ? missionChoices(index, onScreen, state?.filter) : [], enter)
+        : step === "new-session"
+          ? projectGroups(state)
+          : step === "project"
+            ? projectPageGroups(state)
+            : step === "appearance"
+              ? [{ value: "Colour mode", choices: appearanceChoices() }]
+              : step === "automation"
+                ? [
+                    {
+                      value: "Automations",
+                      choices: automations.names.map((name) => automationChoice(state, name)),
+                    },
+                  ]
+                : step === "snooze"
+                  ? [{ value: "Snooze", choices: snoozeChoiceList(openedSession()?.source) }]
+                  : [{ value: "Connections", choices: connectionChoices(state, machines) }];
     for (const { value, choices } of chosen) {
       const shown = choices.filter((choice) => choiceMatches(choice, text));
       if (shown.length) groups.push({ value, items: choiceItems(shown) });
@@ -504,7 +604,7 @@ export function CommandPalette() {
     groups.push({
       value: "Commands",
       items: [
-        ...[...saved, ...commandsFor(view, every)].map((command) => ({
+        ...[...saved, ...commandsFor(view.kind, every, onScreen !== undefined)].map((command) => ({
           kind: "command" as const,
           command,
         })),
@@ -556,10 +656,20 @@ export function CommandPalette() {
       if (settings.length) found.push({ value: "Settings", items: choiceItems(settings) });
     }
     const allShown = commandsOnly && !text ? new Set(["Commands"]) : expandedGroups;
-    groups.push(...limited(found, allShown));
+    for (const group of limited(found, allShown)) {
+      if (group.value === projectsGroup)
+        group.items.push(...waysInto(missions.map(({ mission }) => mission)));
+      groups.push(group);
+    }
   }
-  const notes = insideNotes(inside);
-  const stillSearching = searching && (settled !== text || searchingArchive || inside.waiting);
+  const notes = [
+    ...(within ? withinNotes(project, state, within.machine) : []),
+    ...insideNotes(inside),
+  ];
+  const isReading = within !== null && !project.isRead && !project.isAway && !project.failure;
+  const stillSearching = within
+    ? settled !== text || inside.waiting || isReading
+    : searching && (settled !== text || searchingArchive || inside.waiting);
   const readingAutomations =
     automations.searching && (step === "automation" || (searching && text !== ""));
   const notSearched = searching && text ? unreachable(state) : [];
@@ -576,7 +686,7 @@ export function CommandPalette() {
     }
     if (item.kind === "more") {
       setExpanded({
-        key: `${step ?? ""}\n${query}`,
+        key: place,
         groups: new Set([...expandedGroups, item.group]),
       });
       return;
@@ -610,6 +720,10 @@ export function CommandPalette() {
       );
       return;
     }
+    if (item.kind === "within") {
+      enter(item.mission, itemKey(item));
+      return;
+    }
     if (item.kind === "mission") {
       openFoundMission(item.mission);
       return;
@@ -627,20 +741,34 @@ export function CommandPalette() {
     closePalette({ focus: () => composerOf(id) });
   };
   const back = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!step) return;
+    if (!step && !isWithin) return;
     if (event.key === "Escape" || (event.key === "Backspace" && query === "")) {
       event.preventDefault();
       event.stopPropagation();
-      openStep(null);
+      if (within) leave(within);
+      else openStep(null);
     }
   };
-  const empty = step
-    ? text
-      ? `No matches for “${text}”`
-      : "Nothing to choose"
-    : commandsOnly
-      ? "No command matches"
-      : `No matches for “${text}”`;
+  const empty = within ? (
+    text ? (
+      <>
+        No matches for “{text}” in{" "}
+        <em>
+          <FoundName text={within.name} />
+        </em>
+      </>
+    ) : null
+  ) : step ? (
+    text ? (
+      `No matches for “${text}”`
+    ) : (
+      "Nothing to choose"
+    )
+  ) : commandsOnly ? (
+    "No command matches"
+  ) : (
+    `No matches for “${text}”`
+  );
   return (
     <DialogFrame
       open={palette}
@@ -667,22 +795,32 @@ export function CommandPalette() {
         }
       >
         <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-3.5">
-          {step ? (
+          {step || (isWithin && within) ? (
             <>
               <button
                 type="button"
                 aria-label="Back"
                 onClick={() => {
-                  openStep(null);
+                  if (within) leave(within);
+                  else openStep(null);
                   input.current?.focus();
                 }}
                 className="-ml-1 flex size-6 shrink-0 items-center justify-center rounded-row text-muted outline-none hover:bg-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-focus"
               >
                 <ArrowLeft aria-hidden className="size-4" strokeWidth={1.75} />
               </button>
-              <span className="shrink-0 rounded-mark bg-control px-1.5 py-0.5 text-small text-primary">
-                {stepTitles[step]}
-              </span>
+              {step ? (
+                <span className="shrink-0 rounded-mark bg-control px-1.5 py-0.5 text-small text-primary">
+                  {stepTitles[step]}
+                </span>
+              ) : (
+                <span className="flex max-w-[40%] shrink-0 items-center gap-1.5 rounded-mark bg-control px-1.5 py-0.5 text-small text-primary">
+                  <MissionIcon icon={within!.icon} color={within!.color} />
+                  <span className="truncate">
+                    <FoundName text={within!.name} />
+                  </span>
+                </span>
+              )}
             </>
           ) : (
             <Search aria-hidden className="size-4 shrink-0 text-muted" strokeWidth={1.75} />
@@ -690,9 +828,23 @@ export function CommandPalette() {
           <Autocomplete.Input
             ref={takeInput}
             aria-label={
-              fileMode ? "Go to file" : step ? stepTitles[step] : "Search sessions and commands"
+              fileMode
+                ? "Go to file"
+                : within
+                  ? `Search in ${plainText(within.name)}`
+                  : step
+                    ? stepTitles[step]
+                    : "Search sessions and commands"
             }
-            placeholder={fileMode ? "Go to file" : step ? "Search" : "Search sessions and commands"}
+            placeholder={
+              fileMode
+                ? "Go to file"
+                : within
+                  ? "Search in this project"
+                  : step
+                    ? "Search"
+                    : "Search sessions and commands"
+            }
             onKeyDown={back}
             className="h-full min-w-0 flex-1 bg-transparent text-ui text-primary outline-none placeholder:text-subtle"
           />
@@ -720,9 +872,11 @@ export function CommandPalette() {
           <Autocomplete.List aria-label={fileMode ? "Files" : undefined}>
             {(group: PaletteGroup) => (
               <Autocomplete.Group key={group.value} items={group.items}>
-                <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-small text-muted">
-                  {group.value}
-                </Autocomplete.GroupLabel>
+                {group.value && (
+                  <Autocomplete.GroupLabel className="px-2.5 pt-1.5 pb-1 text-small text-muted">
+                    {group.value}
+                  </Autocomplete.GroupLabel>
+                )}
                 <Autocomplete.Collection>
                   {(item: PaletteItem) => (
                     <Autocomplete.Item

@@ -7,7 +7,15 @@ import {
   type Session,
 } from "../sessions";
 import { project, session, sourceOf } from "../test/sessions";
-import { findMissions, type GivenToSearch, indexMissions, type MissionShelf } from "./search";
+import {
+  findMissions,
+  findWithin,
+  type GivenToSearch,
+  indexMissions,
+  type MissionShelf,
+  readWithin,
+} from "./search";
+import type { Thread } from "./threads";
 
 const mission = (id: string, title: string, fields: Partial<MissionRow["data"]> = {}) =>
   ({
@@ -281,4 +289,25 @@ test("with one computer chosen only what is there is found", () => {
     threads: ["Shop door"],
   });
   expect(names(index, "shop").threads).toHaveLength(2);
+});
+
+test("inside one project the resolved threads come after the others, then the archived ones", () => {
+  const index = indexOf([shelf([mission("a", "Shop")])]);
+  const row = (id: string, state: Thread["state"], active: number) =>
+    ({ id, title: `Row ${id}`, state, session: null, active }) as Thread;
+  const known = {
+    sessions: [],
+    titlesOnly: new Set<string>(),
+    whole: (_: string, id: string) => id,
+  };
+  const threads = readWithin(
+    [row("a", "archived", 9), row("b", "resolved", 8), row("c", "idle", 1), row("d", "waiting", 2)],
+    index.missions.get("local/a")!,
+    known,
+  );
+  const ids = (query: string) => findWithin(threads, query).map((found) => found.thread.id);
+  expect(ids("")).toEqual(["d", "c", "b", "a"]);
+  expect(ids("row")).toEqual(["d", "c", "b", "a"]);
+  expect(ids("row b")).toEqual(["b"]);
+  expect(ids("shop")).toEqual([]);
 });

@@ -304,3 +304,50 @@ export function findMissions(
       .slice(0, foundThreadLimit),
   };
 }
+
+/** The threads of one project to search in, with everything the app has read of it. */
+export function readWithin(
+  threads: readonly Thread[],
+  mission: KnownMission,
+  { sessions, titlesOnly, whole }: Pick<GivenToSearch, "sessions" | "titlesOnly" | "whole">,
+): ReadThread[] {
+  const { directory } = families(sessions);
+  const titles = titlesOnly.has(mission.machine);
+  const read = threads.map((thread): ReadThread => {
+    const { id, title, state, failed, looks, unread, active } = thread;
+    const opens = thread.session === null ? null : whole(mission.machine, thread.session);
+    const session = opens === null ? undefined : directory.get(opens);
+    return {
+      key: keyOf(mission.machine, id),
+      mission,
+      id,
+      name: title,
+      opens,
+      session,
+      look: { state, failed, looks },
+      unread,
+      archivedAt: state === "archived" ? (session?.archivedAt ?? active) : null,
+      active,
+      own: wordsOf(title, session, titles),
+      around: [],
+      linked: titles ? undefined : session,
+    };
+  });
+  const isResolved = ({ look }: ReadThread) => look?.state === "resolved";
+  return read.sort((a, b) =>
+    a.archivedAt === null && b.archivedAt === null
+      ? Number(isResolved(a)) - Number(isResolved(b)) || byAge(a, b)
+      : byAge(a, b),
+  );
+}
+
+/** Those with the words, in the order given. Without words all of them. */
+export function findWithin(threads: readonly ReadThread[], query: string): FoundThread[] {
+  const raw = queryWords(query);
+  if (!raw.length) return threads.map((thread) => ({ thread }));
+  const folded = raw.map(fold);
+  return threads.flatMap((thread) => {
+    const hit = hitOf(thread, raw, folded);
+    return hit ? [{ thread, reason: hit.reason }] : [];
+  });
+}
