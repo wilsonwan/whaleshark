@@ -71,6 +71,7 @@ import {
   sessionsStopSubagentParamsSchema,
   archiveAfterMergeFeature,
   quickRepliesFeature,
+  usageChoiceFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -684,6 +685,7 @@ export function createServerSource(
           agentPreferences,
           onlyModels,
           quickReplies,
+          usageSources,
           promptSuggestions,
           archiveAfterMerge,
           keepAwake,
@@ -720,6 +722,7 @@ export function createServerSource(
           ...(onlyModels !== undefined && { onlyModels }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(quickReplies && announces(quickRepliesFeature) && { quickReplies }),
+          ...(usageSources && announces(usageChoiceFeature) && { usageSources }),
           ...(promptSuggestions !== undefined && { promptSuggestions }),
           ...(archiveAfterMerge !== undefined &&
             announces(archiveAfterMergeFeature) && { archiveAfterMerge }),
@@ -2415,6 +2418,8 @@ export function createServerSource(
         return failed("The port forwarding setting is unavailable.");
       const error = machineSettingsError(change);
       const { changed, ...values } = change;
+      if ("usageSources" in change && !announces(usageChoiceFeature))
+        return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
       return error
         ? failed(error, "invalid_params")
@@ -2533,6 +2538,12 @@ export function createServerSource(
     removeRecordReceiver: () => call("record.removeReceiver", {}, done),
     testRecordReceiver: (params) => call("record.testReceiver", params, done, 15_000),
     usageReport: (params) => call("usage.report", params, (result) => result),
+    usageSources: () =>
+      announces(usageChoiceFeature)
+        ? call("usage.sources", {}, (result) => result.agents)
+        : Promise.resolve(
+            failed("Update the server to choose what Usage reads.", errorCode.unsupported),
+          ),
     usageLimits: (params) => call("usage.limits", params, (result) => result),
     spendReset: (params) => call("usage.spendReset", params, (result) => result, 120_000),
     changeAcp: (change) =>

@@ -28,7 +28,8 @@ requires its desktop system libraries. On Linux without a display, install Xvfb
 On Linux the desktop app connects to the server on this computer, at `~/.whaleshark/server.sock`, or
 in the folder given by `--data-dir=<path>`. To work on the desktop app, run `pnpm dev:server`
 first, and then `pnpm dev:desktop` in another terminal. In a plain browser, `pnpm dev` shows
-sample data and is not connected to a server.
+sample data and is not connected to a server. With `VITE_SAMPLE_USAGE_OPEN=1 pnpm dev`, nobody has
+answered yet which agents Usage may read.
 
 To replace the app icon, see [assets/README.md](assets/README.md).
 

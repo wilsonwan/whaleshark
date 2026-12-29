@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,8 +20,8 @@ const markers: Record<string, RegExp> = {
   copilot: /"session\.(?:start|shutdown)"/,
   grok: /"usage"/,
 };
-async function readLog(file: string, log: UsageLog) {
-  const source = createReadStream(file, { highWaterMark: 256 * 1024 });
+async function readLog(file: string, log: UsageLog, signal: AbortSignal) {
+  const source = createReadStream(file, { highWaterMark: 256 * 1024, signal });
   const input = file.endsWith(".zst") ? source.pipe(createZstdDecompress()) : source;
   if (input !== source) source.on("error", (error) => input.destroy(error));
   const marker = markers[log.agent]!;
@@ -52,9 +52,11 @@ async function* sources(agent: string, root: string) {
     yield root;
     return;
   }
-  yield* files(root, agent);
-  if (agent === "codex") yield* files(join(dirname(root), "archived_sessions"), agent);
+  for (const folder of foldersOf(agent, root)) yield* files(folder, agent);
 }
+
+const foldersOf = (agent: string, root: string) =>
+  agent === "codex" ? [root, join(dirname(root), "archived_sessions")] : [root];
 
 async function* files(root: string, agent: string, depth = 0): AsyncGenerator<string> {
   const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
@@ -101,74 +103,170 @@ export function conversationRoot(
   }
 }
 
-export class NativeHistory {
-  #cache = new Map<string, Cached>();
-  #active?: Promise<void>;
-  #updated = 0;
-  #roots: [string, string][];
-  #configured?: (agent: string) => Promise<Iterable<string>>;
+/** Whether a person allowed reading an agent. Undefined while nobody has answered. */
+export type UsageAnswer = (agent: string) => boolean | undefined;
+
+const mayRead = {
+  usage: (answer: boolean | undefined) => answer === true,
+  folders: (answer: boolean | undefined) => answer !== false,
+};
+
+class Reading {
+  readonly agent: string;
+  readonly root: string;
+  readonly refused = new AbortController();
+  cache = new Map<string, Cached>();
   rows: NativeUsage[] = [];
+  updated = 0;
+  active?: Promise<void>;
+
+  constructor(agent: string, root: string) {
+    this.agent = agent;
+    this.root = root;
+  }
+}
+
+export class NativeHistory {
+  #readings: Map<string, Reading>;
+  #configured?: (agent: string) => Promise<Iterable<string>>;
+  #answer: UsageAnswer;
+
   constructor(
     home = homedir(),
     env: NodeJS.ProcessEnv = process.env,
     configured?: (agent: string) => Promise<Iterable<string>>,
+    answer: UsageAnswer = () => undefined,
   ) {
     this.#configured = configured;
-    this.#roots = [...Object.keys(markers), "antigravity", "opencode"].map((agent) => [
-      agent,
-      conversationRoot(agent, env, home),
-    ]);
+    this.#answer = answer;
+    this.#readings = new Map(
+      [...Object.keys(markers), "antigravity", "opencode"].map((agent) => [
+        agent,
+        new Reading(agent, conversationRoot(agent, env, home)),
+      ]),
+    );
   }
+
+  /** What was read of the agents that may be counted, oldest first. */
+  get rows() {
+    return this.#rows("usage");
+  }
+
+  /** Drops what was read of the agent, and ends a reading on its way. */
+  forget(agent: string) {
+    const reading = this.#readings.get(agent);
+    if (!reading) return;
+    reading.refused.abort();
+    this.#readings.set(agent, new Reading(agent, reading.root));
+  }
+
   async refresh() {
-    if (!this.#active)
-      this.#active = this.#scan().finally(() => {
-        this.#active = undefined;
-        this.#updated = Date.now();
-      });
-    await this.#active;
+    await Promise.all(this.#allowed("usage").map((reading) => this.#refresh(reading)));
   }
-  async snapshot() {
-    if (!isWithin(systemSessionClock, this.#updated, 3000))
-      await Promise.race([this.refresh(), delay(750, undefined, { ref: false })]);
-    return { rows: this.rows, scanning: !!this.#active };
+
+  /** `folders` also reads agents that were not answered, so it never goes into a usage report. */
+  async snapshot(use: keyof typeof mayRead = "usage") {
+    const old = this.#allowed(use).filter(
+      ({ updated }) => !isWithin(systemSessionClock, updated, 3000),
+    );
+    if (old.length)
+      await Promise.race([
+        Promise.all(old.map((reading) => this.#refresh(reading))),
+        delay(750, undefined, { ref: false }),
+      ]);
+    return {
+      rows: this.#rows(use),
+      scanning: this.#allowed(use).some(({ active }) => active !== undefined),
+    };
   }
-  async #scan() {
+
+  /** Whether a place where the agent saves conversations exists. It opens none. */
+  async exists(agent: string) {
+    const reading = this.#readings.get(agent);
+    if (!reading) return false;
+    for (const root of await this.#roots(reading)) {
+      const found = await Promise.all(
+        agent === "opencode"
+          ? [
+              lstat(root).then(
+                (file) => file.isFile(),
+                () => false,
+              ),
+            ]
+          : foldersOf(agent, root).map((folder) =>
+              stat(folder).then(
+                (place) => place.isDirectory(),
+                () => false,
+              ),
+            ),
+      );
+      if (found.includes(true)) return true;
+    }
+    return false;
+  }
+
+  #allowed(use: keyof typeof mayRead) {
+    return [...this.#readings.values()].filter(({ agent }) => mayRead[use](this.#answer(agent)));
+  }
+
+  #rows(use: keyof typeof mayRead) {
+    return this.#allowed(use)
+      .flatMap(({ rows }) => rows)
+      .sort((a, b) => a.at - b.at);
+  }
+
+  async #roots({ agent, root }: Reading) {
+    const extra = await this.#configured?.(agent).catch(() => []);
+    return new Set([root, ...(extra ?? [])]);
+  }
+
+  #refresh(reading: Reading) {
+    reading.active ??= this.#scan(reading).finally(() => {
+      reading.active = undefined;
+      reading.updated = Date.now();
+    });
+    return reading.active;
+  }
+
+  async #scan(reading: Reading) {
+    const { agent } = reading;
+    const { signal } = reading.refused;
     const since = Date.now() - 91 * 86400000;
     const cache = new Map<string, Cached>();
     const records = new Map<string, NativeUsage>();
-    for (const [agent, base] of this.#roots) {
-      const extra = await this.#configured?.(agent).catch(() => []);
-      for (const root of new Set([base, ...(extra ?? [])])) {
-        const database = agent === "opencode" || agent === "antigravity";
-        for await (const path of sources(agent, root)) {
-          try {
-            const stat = await lstat(path);
-            if (!stat.isFile()) continue;
-            const wal = database ? await lstat(path + "-wal").catch(() => undefined) : undefined;
-            if (Math.max(stat.mtimeMs, wal?.mtimeMs ?? 0) < since) continue;
-            const stamp = [stat.ino, stat.size, stat.mtimeMs, wal?.size, wal?.mtimeMs].join(":");
-            let item = this.#cache.get(path);
-            if (item?.stamp !== stamp) {
-              const log = new UsageLog(
-                agent,
-                agent === "copilot"
-                  ? basename(dirname(path))
-                  : basename(path).replace(/\.(?:db|jsonl(?:\.zst)?)$/, ""),
-              );
-              if (database) readDatabase(path, log, since);
-              else await readLog(path, log);
-              item = { stamp, log };
-            }
-            cache.set(path, item);
-            for (const [key, value] of item.log.rows)
-              if (value.at >= since) records.set(key, value);
-          } catch {
-            continue;
+    const database = agent === "opencode" || agent === "antigravity";
+    for (const root of await this.#roots(reading)) {
+      if (signal.aborted) return;
+      for await (const path of sources(agent, root)) {
+        if (signal.aborted) return;
+        try {
+          const info = await lstat(path);
+          if (!info.isFile()) continue;
+          const wal = database ? await lstat(path + "-wal").catch(() => undefined) : undefined;
+          if (Math.max(info.mtimeMs, wal?.mtimeMs ?? 0) < since) continue;
+          const stamp = [info.ino, info.size, info.mtimeMs, wal?.size, wal?.mtimeMs].join(":");
+          let item = reading.cache.get(path);
+          if (item?.stamp !== stamp) {
+            const log = new UsageLog(
+              agent,
+              agent === "copilot"
+                ? basename(dirname(path))
+                : basename(path).replace(/\.(?:db|jsonl(?:\.zst)?)$/, ""),
+            );
+            if (signal.aborted) return;
+            if (database) readDatabase(path, log, since);
+            else await readLog(path, log, signal);
+            item = { stamp, log };
           }
+          cache.set(path, item);
+          for (const [key, value] of item.log.rows) if (value.at >= since) records.set(key, value);
+        } catch {
+          continue;
         }
       }
     }
-    this.#cache = cache;
-    this.rows = Array.from(records.values()).sort((a, b) => a.at - b.at);
+    if (signal.aborted) return;
+    reading.cache = cache;
+    reading.rows = Array.from(records.values()).sort((a, b) => a.at - b.at);
   }
 }

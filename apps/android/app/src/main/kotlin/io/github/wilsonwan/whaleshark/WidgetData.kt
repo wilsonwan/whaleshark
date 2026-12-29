@@ -56,6 +56,8 @@ internal data class Known<T>(
     val at: Long = 0,
     val live: Boolean = false,
     val computers: Map<String, ComputerRead> = emptyMap(),
+    /** The agents nobody answered for, whose limits are therefore not read. */
+    val open: Set<String> = emptySet(),
 )
 
 internal fun List<WidgetLimit>.knownLimits() =
@@ -63,9 +65,10 @@ internal fun List<WidgetLimit>.knownLimits() =
     else Known(this, minOf { it.readAt ?: 0L }, all { it.current && it.readAt != null })
 
 internal fun Known<WidgetLimit>.filterLimits(keep: (WidgetLimit) -> Boolean) =
-    items.filter(keep).take(MOST_WIDGET_ROWS).knownLimits()
+    items.filter(keep).take(MOST_WIDGET_ROWS).knownLimits().copy(open = open)
 
-internal fun Known<WidgetLimit>.stale() = items.map { it.copy(current = false) }.knownLimits()
+internal fun Known<WidgetLimit>.stale() =
+    items.map { it.copy(current = false) }.knownLimits().copy(open = open)
 
 internal data class WidgetState(
     val sessions: Known<WidgetSession> = Known(),
@@ -211,6 +214,7 @@ private fun <T> Known<T>.json(item: (T) -> JSONObject) =
                     )
                 },
         )
+        .put("open", if (open.isEmpty()) null else JSONArray(open))
         .put("items", JSONArray().also { array -> items.forEach { array.put(item(it)) } })
 
 private fun <T> JSONObject?.known(most: Int = Int.MAX_VALUE, read: (JSONObject) -> T): Known<T> {
@@ -229,7 +233,9 @@ private fun <T> JSONObject?.known(most: Int = Int.MAX_VALUE, read: (JSONObject) 
                 ComputerRead(read.optLong("at"), read.optBoolean("live"))
             }
             .orEmpty()
-    return Known(items, optLong("at"), optBoolean("live"), computers)
+    val unanswered = optJSONArray("open") ?: JSONArray()
+    val open = List(unanswered.length()) { unanswered.getString(it) }.toSet()
+    return Known(items, optLong("at"), optBoolean("live"), computers, open)
 }
 
 private fun JSONObject.session(mask: (String) -> String) =
@@ -293,7 +299,7 @@ internal class WidgetStore(private val file: File) {
                 choice.shown(sessions.items, sessions.at, includeAway = true)
             }
         val ordered = priority.flatMap { it.asking } + priority.flatMap { it.rows } + sessions.items
-        val empty = encode(emptyList(), Known(at = Long.MAX_VALUE))
+        val empty = encode(emptyList(), Known(at = Long.MAX_VALUE, open = state.limits.open))
         var left = MOST_WIDGET_BYTES - empty.encodeToByteArray().size
         fun fits(row: JSONObject): Boolean {
             val bytes = row.toString().encodeToByteArray().size + 1
@@ -301,7 +307,11 @@ internal class WidgetStore(private val file: File) {
             left -= bytes
             return true
         }
-        val limits = state.limits.items.takeWhile { fits(it.json()) }.knownLimits()
+        val limits =
+            state.limits.items
+                .takeWhile { fits(it.json()) }
+                .knownLimits()
+                .copy(open = state.limits.open)
         val kept = ordered.distinct().filter { fits(it.json()) }.toSet()
         return file.replaceWith(encode(sessions.items.filter { it in kept }, limits))
     }

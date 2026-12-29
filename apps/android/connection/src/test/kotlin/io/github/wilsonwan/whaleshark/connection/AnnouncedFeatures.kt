@@ -87,6 +87,7 @@ internal val announcedFeatures =
         "agent-fields",
         "changed-settings",
         "changed-quick-replies",
+        "usage-choice",
         "github-sign-in",
         "github-tool",
         "forge-confirmation",

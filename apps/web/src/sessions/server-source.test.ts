@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vite-plus/test";
 import {
   agentsListResultSchema,
   changedSettingsFeature,
+  usageChoiceFeature,
   queueActionRevisionsFeature,
   changedVariablesFeature,
   entityListSchema,
@@ -1367,6 +1368,29 @@ describe("answering and the other actions", () => {
     await flush();
     const request = fake.requests.find(({ method }) => method === "settings.update");
     expect(request?.params).toEqual({ quickReplies });
+  });
+
+  test("what Usage may read is known and sent only with usage-choice", async () => {
+    const usageSources = { pi: true };
+    const change = { usageSources, changed: { usageSources: ["pi"] } };
+    for (const features of [
+      [changedSettingsFeature, usageChoiceFeature],
+      [changedSettingsFeature],
+    ]) {
+      const fake = fakeServer(connectedState(1, "0.0.0", features));
+      const source = createServerSource(fake.server);
+      await flush();
+      const known = features.includes(usageChoiceFeature);
+      const outcomes = [source.updateSettings(change), source.usageSources()];
+      await flush();
+      const sent = ["settings.update", "usage.sources"].map(
+        (method) => fake.requests.find((request) => request.method === method)?.params,
+      );
+      expect(sent).toEqual(known ? [change, {}] : [undefined, undefined]);
+      if (!known)
+        for (const outcome of await Promise.all(outcomes))
+          expect(outcome).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+    }
   });
 
   test("starting passes the mode when there is one, and leaves it out when null", async () => {

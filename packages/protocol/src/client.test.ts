@@ -230,6 +230,7 @@ describe("client connection", () => {
           "archive-after-merge",
           "reset-id",
           "cli-conversations",
+          "usage-choice",
           ...(preview
             ? [
                 "portForwardStreams",

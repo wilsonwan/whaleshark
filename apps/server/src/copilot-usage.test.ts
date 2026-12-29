@@ -11,6 +11,7 @@ import { copilot } from "./copilot.ts";
 import { copilotUsage, copilotLimits, copilotSignedIn } from "./copilot-usage.ts";
 import { acpStandIn, copilotStandInVersion } from "./test-setups.ts";
 import {
+  allowUsage,
   connect,
   home,
   dataDir,
@@ -360,7 +361,9 @@ test("only verified quota kinds and units give windows", async () => {
 test("one isolated account read, no stop or reset capability, no private data", async () => {
   reply();
   const server = await begin("copilot-usage", { TMPDIR: home });
-  const { client } = await connect();
+  const peer = await connect();
+  const { client } = peer;
+  await allowUsage(peer, agent);
   expect((await client.call("agents.list", {})).agents[0]?.capabilities).toMatchObject({
     limits: true,
     limitStop: false,

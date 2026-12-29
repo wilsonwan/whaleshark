@@ -171,3 +171,21 @@ test("a change is refused when the lists of both apps together are too long", as
   expect(await refusal(change(two, more))).toMatchObject({ code: "invalid_params" });
   expect((await settings(one)).priceOverrides).toEqual(full);
 });
+
+test("two devices that answer for different agents at once both count, also after a restart", async () => {
+  expect((await settings(one)).usageSources).toEqual({});
+  await Promise.all([
+    change(one, { usageSources: { fake: true }, changed: { usageSources: ["fake"] } }),
+    change(two, { usageSources: { claudecode: false }, changed: { usageSources: ["claudecode"] } }),
+  ]);
+  const both = { fake: true, claudecode: false };
+  expect((await settings(one)).usageSources).toEqual(both);
+  await stop(server);
+  await start();
+  const next = await connect();
+  expect((await settings(next)).usageSources).toEqual(both);
+  expect((await next.client.call("usage.limits", {})).agents.slice(0, 2)).toMatchObject([
+    { agent: "fake", state: "ok" },
+    { agent: "claudecode", state: "missing", choice: "no" },
+  ]);
+});

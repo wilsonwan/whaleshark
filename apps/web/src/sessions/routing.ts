@@ -389,6 +389,7 @@ export function routed(
         const reply = await source.usageReport(params);
         return currentPrices(shown, source) ? reply : stale();
       }),
+    usageSources: (machine) => call(machine, (s) => s.usageSources()),
     usageLimits: (machine, params) => call(machine, (s) => s.usageLimits(params)),
     spendReset: (machine, params) => {
       const target = part(machine);
@@ -523,6 +524,7 @@ export function bind(source: Explicit, machine: string): SessionSource {
     removeRecordReceiver: () => source.removeRecordReceiver(machine),
     testRecordReceiver: (params) => source.testRecordReceiver(machine, params),
     usageReport: (params) => source.usageReport(machine, params),
+    usageSources: () => source.usageSources(machine),
     usageLimits: (params) => source.usageLimits(machine, params),
     spendReset: (params) => source.spendReset(machine, params),
     changeAcp: (change) => source.changeAcp(machine, change),

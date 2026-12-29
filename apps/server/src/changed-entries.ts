@@ -99,6 +99,12 @@ export function withChangedSettings(
       sent.quickReplies,
       changed.quickReplies,
     );
+  if (changed.usageSources && sent.usageSources)
+    lists.usageSources = withChangedMap(
+      now.usageSources ?? {},
+      sent.usageSources,
+      changed.usageSources,
+    );
   if (changed.agentPreferences && sent.agentPreferences)
     lists.agentPreferences = withChangedPreferences(
       now.agentPreferences ?? {},

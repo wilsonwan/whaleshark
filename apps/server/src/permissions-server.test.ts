@@ -109,6 +109,7 @@ const defaultSettings = {
   onlyModels: {},
   onlyHere: [],
   quickReplies: {},
+  usageSources: {},
   promptSuggestions: true,
   keepAwake: true,
   keepRecord: true,

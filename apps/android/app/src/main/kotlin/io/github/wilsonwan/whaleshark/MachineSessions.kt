@@ -153,6 +153,7 @@ internal class MachineSessions(
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
+    val outside = OutsideSources(this)
     val agentPreferences = AgentPreferenceStore(this)
     val reads = ReadMarks(this)
     val unseen = Unseen(this, places)

@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.Assert.*
 import org.junit.Test
@@ -577,6 +578,38 @@ class WidgetViewsTest {
     }
 
     @Test
+    fun anOpenChoiceIsNamedAndLeadsToUsage() {
+        val open = Known<WidgetLimit>(open = setOf("codex"))
+        val drawing = WidgetDrawing(app, 5)
+        val full = drawing.all(open).apply(app, null)
+        assertEquals("Choose in Usage which agents to read", text(full, R.id.widget_empty))
+        assertEquals("", text(full, R.id.widget_when))
+        for (part in listOf(R.id.widget_header, R.id.widget_empty)) assertTrue(
+            checkNotNull(full.findViewById<View>(part).tapped().opening()).limits
+        )
+        val small = drawing.tightest(open).apply(app, null)
+        assertEquals("Choose in Usage", text(small, R.id.widget_percent))
+        val background = small.findViewById<View>(android.R.id.background)
+        assertTrue(checkNotNull(background.tapped().opening()).limits)
+
+        val left = WidgetChoice(withoutAgents = setOf("codex"))
+        val without = drawing.limits(open, left).apply(app, null)
+        assertEquals("Unavailable", text(without, R.id.widget_percent))
+        val limits = open.copy(items = listOf(WidgetLimit("pi", "Pi", 40.0, null)))
+        val shown = drawing.tightest(limits).apply(app, null)
+        assertEquals("40% left", text(shown, R.id.widget_percent))
+    }
+
+    @Test
+    fun theFileKeepsWhichChoicesAreOpen() {
+        val store = WidgetStore(File(app.noBackupFilesDir, "widgets-open"))
+        val state = WidgetState(limits = Known(open = setOf("codex", "pi")))
+        assertTrue(store.write(state))
+        assertEquals(state, store.read())
+        assertEquals(setOf("codex", "pi"), store.read().limits.stale().open)
+    }
+
+    @Test
     fun aSmallUsageWidgetShowsTheLimitWithTheLeastLeft() {
         fun small(vararg limits: WidgetLimit) =
             WidgetDrawing(app, 5).tightest(Known(limits.toList(), 1, true)).apply(app, null)
@@ -732,6 +765,50 @@ class WidgetFeedTest : ShellFixture() {
             before.items.map { it.copy(current = it.agent == "codex") }.toSet(),
             after.items.toSet(),
         )
+    }
+
+    private fun FakeMachine.unread(choice: String) {
+        usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                add(
+                    usage.agentLimits("claudecode", null).changed {
+                        put("state", "missing")
+                        put("limits", JsonNull)
+                        put("readAt", JsonNull)
+                        put("choice", choice)
+                    }
+                )
+            }
+        }
+    }
+
+    @Test
+    fun aRefusedAgentLeavesTheWidgetAndAnOpenOneIsAskedFor() = runTest {
+        shadowOf(AppWidgetManager.getInstance(app))
+            .createWidget(LimitsWidget::class.java, R.layout.widget_limits)
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    FakeMachine.session("s1"),
+                    FakeMachine.settings("usageSources" to buildJsonObject {}),
+                ),
+            )
+        fake.features += USAGE_CHOICE
+        openList(fake)
+        awaitLimits { it.items.isNotEmpty() }
+        fake.unread("open")
+        app.widgets.wanted()
+        awaitLimits { it.items.isEmpty() }
+        assertEquals(Known<WidgetLimit>(open = setOf("claudecode")), store.read().limits)
+
+        fake.unread("no")
+        fake.change(
+            FakeMachine.settings("usageSources" to buildJsonObject { put("claudecode", false) })
+        )
+        awaitLimits { it.open.isEmpty() }
+        assertEquals(Known<WidgetLimit>(), store.read().limits)
     }
 
     @Test

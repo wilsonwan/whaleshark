@@ -879,6 +879,7 @@ export function checkedLimits(
 async function checkLimits(folder: string, result: CheckResult) {
   const adapter = openCodeAdapter({ locate: installedOpenCode });
   const cache = new PlanLimits({
+    answer: () => true,
     adapters: [adapter],
     clock: systemSessionClock,
     environment: loginShellReader,

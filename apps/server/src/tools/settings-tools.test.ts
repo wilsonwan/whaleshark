@@ -54,6 +54,7 @@ const privateNames = [
   "updateByItself",
   "updateAgents",
   "quickReplies",
+  "usageSources",
   "onlyModels",
   "titleWriter",
   "titleApi",
@@ -326,6 +327,7 @@ test.each(["default", "widened"])(
             "keepRecord",
             "updateByItself",
             "quickReplies",
+            "usageSources",
             "archiveAfterMerge",
             "updateAgents",
           ].includes(name)

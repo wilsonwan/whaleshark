@@ -468,7 +468,9 @@ export function sampleSet(start: number, machine?: string): SampleSet {
     sessions: drafts.map((draft, index) => build(draft, start, index, timelines[draft.id] ?? [])),
     timelines,
     queues: Object.fromEntries(Object.keys(queues).map((id) => [id, queueOf(id, start)])),
-    settings: sampleSettings,
+    settings: import.meta.env.VITE_SAMPLE_USAGE_OPEN
+      ? { ...sampleSettings, usageSources: {} }
+      : sampleSettings,
     scripts: sampleScripts(),
     links: { s01: sampleLinks(start) },
     folders: sampleFolderTree(machine),

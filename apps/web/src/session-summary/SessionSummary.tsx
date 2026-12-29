@@ -51,7 +51,7 @@ import { IconButton } from "../ui/IconButton";
 import { Popover } from "../ui/Popover";
 import { Revealed } from "../ui/Revealed";
 import { SectionHeading } from "../ui/SectionHeading";
-import { isLow, LimitMeter, usable, useTightestLimit } from "../usage";
+import { ChooseLimits, isLow, LimitMeter, usable, useSessionLimits } from "../usage";
 import { Branch } from "./Branch";
 import { Line, LineButton } from "./Line";
 import { latestPlan, type Plan } from "./plan";
@@ -276,7 +276,7 @@ function useFacts(session: Session) {
     whole: !subagents.hasOlder,
     subagents: subagentEntries(subagents, source, (id) => showBeside(() => showTask(id))),
     links: useLinkedItems(session),
-    limit: useTightestLimit(session),
+    ...useSessionLimits(session),
     contextLow:
       capabilities.contextUsage &&
       !!session.context &&
@@ -294,7 +294,7 @@ function Content({
   facts: ReturnType<typeof useFacts>;
   close: () => void;
 }) {
-  const { plan, totals, whole, subagents, links, limit } = facts;
+  const { plan, totals, whole, subagents, links, limit, isUnanswered } = facts;
   const withoutFolder = useFromSource((state) => isWithoutFolder(state, session.project));
   const working = openSteps(plan);
   const desktop = useSessionDesktop(session);
@@ -347,6 +347,7 @@ function Content({
         )}
         <ContextMeter key={session.agent} session={session} />
         {limit && <LimitMeter key={session.id} limit={limit} />}
+        {isUnanswered && <ChooseLimits />}
       </Group>
     </>
   );

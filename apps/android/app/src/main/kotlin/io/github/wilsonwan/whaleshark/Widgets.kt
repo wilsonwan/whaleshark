@@ -13,6 +13,7 @@ import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.LimitChoice
 import io.github.wilsonwan.whaleshark.protocol.LimitState
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorToken
@@ -343,11 +344,13 @@ internal class WidgetFeed(
                 .filterNotNull()
                 .flatMapLatest { all ->
                     val ids = all.map { it.entry.id }.toSet()
-                    all.connected().map { ids to it }
+                    combine(all.connected(), all.outsideAnswers()) { connected, answers ->
+                        Triple(ids, connected, answers)
+                    }
                 }
                 .distinctUntilChanged()
                 .combine(asked) { connected, _ -> connected }
-                .collectLatest { (ids, connected) ->
+                .collectLatest { (ids, connected, _) ->
                     val online = connected.map { it.entry.id }.toSet()
                     change { state ->
                         val limits =
@@ -356,7 +359,8 @@ internal class WidgetFeed(
                                     if (it.machine == null) ids.isNotEmpty() else it.machine in ids
                                 }
                                 .map { if (it.machine in online) it else it.copy(current = false) }
-                        state.copy(limits = limits.knownLimits())
+                        val open = if (ids.isEmpty()) emptySet() else state.limits.open
+                        state.copy(limits = limits.knownLimits().copy(open = open))
                     }
                     if (connected.isEmpty()) return@collectLatest
                     while (true) {
@@ -385,6 +389,8 @@ internal class WidgetFeed(
                 .toMap()
         val readings = answers.values.flatten()
         val waiting = readings.any { it.entry.state == LimitState.WAITING }
+        val open =
+            readings.filter { it.entry.choice == LimitChoice.OPEN }.map { it.entry.agent }.toSet()
         val limits =
             accounts(readings).flatMap { plan ->
                 plan.limits.windows.map {
@@ -425,7 +431,7 @@ internal class WidgetFeed(
                         val best = rows.maxWith(compareBy({ it.current }, { it.readAt }))
                         rows.filter { it.machine == best.machine }
                     }
-            state.copy(limits = merged.knownLimits())
+            state.copy(limits = merged.knownLimits().copy(open = open))
         }
         return waiting
     }
@@ -452,6 +458,15 @@ internal class WidgetFeed(
             combine(states) { pairs ->
                 pairs.filter { it.second is MachineState.Connected }.map { it.first }
             }
+    }
+
+    /** What may be read outside Whaleshark, as limits are read again when that changes. */
+    private fun List<Machine>.outsideAnswers(): Flow<List<Map<String, Boolean>?>> {
+        val answers = mapNotNull { machine ->
+            machine.sessions?.link?.directory?.snapshot?.map { it.settings()?.usageSources }
+        }
+        return if (answers.isEmpty()) flowOf(emptyList())
+        else combine(answers) { it.toList() }.distinctUntilChanged()
     }
 
     private companion object {

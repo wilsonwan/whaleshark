@@ -171,6 +171,7 @@ describe("compatibility", () => {
       "archive-after-merge",
       "reset-id",
       "cli-conversations",
+      "usage-choice",
     ]);
   });
 

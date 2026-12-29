@@ -1210,6 +1210,7 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     keepRecord: true,
     updateByItself: true,
     priceOverrides,
+    usageSources: { fake: true, codex: false },
   },
 });
 
@@ -3607,6 +3608,11 @@ const settingsUpdate = {
     { updateByItself: false },
     { onlyModels: { fake: ["fake-small", "fake-large"], other: [] } },
     { onlyModels: {} },
+    {
+      usageSources: { claudecode: true, pi: false },
+      changed: { usageSources: ["claudecode", "pi"] },
+    },
+    { usageSources: {} },
     { priceOverrides },
     { priceOverrides: [] },
   ],
@@ -5187,7 +5193,39 @@ const reading = {
   message: null,
   spendReset: true,
 };
-const usageLimits = { params: [{}, { refresh: true }], result: [{ agents: [reading] }] };
+const usageLimits = {
+  params: [{}, { refresh: true }],
+  result: [
+    { agents: [reading] },
+    {
+      agents: [
+        { ...reading, spendReset: false, choice: "no" },
+        {
+          agent: "codex",
+          state: "missing",
+          limits: null,
+          readAt: null,
+          message: null,
+          spendReset: false,
+          choice: "open",
+        },
+      ],
+    },
+  ],
+};
+const usageSources = {
+  params: [{}],
+  result: [
+    {
+      agents: [
+        { agent: "claudecode", name: "Claude Code", history: true, limits: true },
+        { agent: "pi", name: "Pi", history: true, limits: false },
+        { agent: "copilot", name: "GitHub Copilot", history: false, limits: true },
+      ],
+    },
+    { agents: [] },
+  ],
+};
 const usageSpendReset = {
   params: [{ agent: "fake", accountKey: "a".repeat(64), resetId: "r".repeat(32) }],
   result: [{ ...reading, limits: { ...reading.limits, banked: 1 } }],
@@ -7823,6 +7861,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("usage.limits", 1780, usageLimits.params),
     ...requests("usage.spendReset", 1782, usageSpendReset.params),
     ...requests("usage.report", 1370, usageReport.params),
+    ...requests("usage.sources", 1380, usageSources.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
@@ -8058,6 +8097,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1782, usageSpendReset.result),
     refusal(1783, "failed", "The agent has no banked resets"),
     ...replies(1370, usageReport.result),
+    ...replies(1380, usageSources.result),
     refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
@@ -9284,6 +9324,7 @@ export const methodExamples: Record<
   "usage.limits": usageLimits,
   "usage.spendReset": usageSpendReset,
   "usage.report": usageReport,
+  "usage.sources": usageSources,
   ...forgeWriteExamples,
   ...oauthExamples,
   "sessions.moveToWorktree": moveToWorktree,

@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
 import { expect, test, vi } from "vite-plus/test";
 import { usageReportResultSchema } from "@whaleshark/protocol";
@@ -20,6 +19,7 @@ import { TestClock } from "../test-sessions.ts";
 import { UsageHistory } from "./history.ts";
 import { NativeHistory } from "./native.ts";
 import { usageReport } from "./report.ts";
+import { saveWork } from "./test-saved-work.ts";
 
 function fixture() {
   const home = mkdtempSync(join(tmpdir(), "usage-"));
@@ -29,7 +29,8 @@ function fixture() {
     return path;
   }
   return {
-    native: new NativeHistory(home, {}),
+    home,
+    native: new NativeHistory(home, {}, undefined, () => true),
     file,
     clear: () => rmSync(home, { recursive: true, force: true }),
   };
@@ -167,57 +168,9 @@ test("machine history deduplicates requests and managed sessions, refreshes chan
 });
 
 test("reads local database and session summaries without counting cache hits twice", async () => {
-  const { native, file, clear } = fixture();
+  const { native, home, clear } = fixture();
   try {
-    const db = new DatabaseSync(file(".local/share/opencode/opencode.db"));
-    db.exec(
-      "CREATE TABLE session_v2(id,directory); CREATE TABLE session_message(id,session_id,type,time_created,data); INSERT INTO session_v2 VALUES('s','/p')",
-    );
-    db.prepare("INSERT INTO session_message VALUES('msg','s','assistant',?,?)").run(
-      at,
-      JSON.stringify({
-        model: { id: "x", providerID: "p" },
-        tokens: { input: 5, output: 4, reasoning: 1, cache: { read: 3 } },
-        cost: 0.25,
-      }),
-    );
-    db.close();
-    writeFileSync(
-      file(".pi/agent/sessions/p.jsonl"),
-      line({
-        type: "message",
-        id: "i",
-        message: { role: "assistant", model: "foo", usage: { input: 4, output: 3, cacheWrite: 2 } },
-      }),
-    );
-    const summary = line({
-      type: "session.shutdown",
-      data: {
-        modelMetrics: { m: { usage: { inputTokens: 11, cacheReadTokens: 5, outputTokens: 3 } } },
-      },
-    });
-    writeFileSync(file(".copilot/session-state/s/events.jsonl"), summary + summary);
-    writeFileSync(
-      file(".grok/sessions/g.jsonl"),
-      line({
-        session_id: "g",
-        modelId: "grok",
-        usage: { inputTokens: 10, cachedReadTokens: 2, outputTokens: 4 },
-      }),
-    );
-    const ag = new DatabaseSync(file(".gemini/antigravity-cli/conversations/a.db"));
-    ag.exec("CREATE TABLE steps(idx,metadata); CREATE TABLE gen_metadata(data)");
-    const seconds = Math.floor(at / 1000);
-    const stamp = [0, 7, 14, 21, 28].map(
-      (shift, i) => ((seconds >>> shift) & 127) + (i === 4 ? 0 : 128),
-    );
-    ag.prepare("INSERT INTO steps VALUES(1,?)").run(
-      Buffer.from([10, 6, 8, ...stamp, 74, 9, 16, 7, 24, 3, 40, 4, 58, 1, 65]),
-    );
-    ag.prepare("INSERT INTO gen_metadata VALUES(?)").run(
-      Buffer.from([10, 9, 34, 3, 58, 1, 65, 154, 1, 1, 109]),
-    );
-    ag.close();
+    saveWork(home, at, ["opencode", "pi", "copilot", "grok", "antigravity"]);
     await native.refresh();
     expect(native.rows).toHaveLength(5);
     expect(native.rows).toEqual(

@@ -7,6 +7,7 @@ import {
   agentAnswerScopeSchema,
   agentPreferencesSchema,
   quickRepliesSchema,
+  usageSourcesSchema,
   type AgentPreferences,
   onlyModelsSchema,
   type OnlyModels,
@@ -91,6 +92,7 @@ export type SettingsValues = {
   agentPreferences?: AgentPreferences;
   onlyModels?: OnlyModels;
   quickReplies?: Record<string, boolean>;
+  usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
   keepAwake?: boolean;
   keepRecord?: boolean;
@@ -113,7 +115,8 @@ const entryNames = z.array(z.string().max(512)).max(500).optional();
  * taken from the list, one that the list leaves out is removed, and every other entry stays as the
  * server has it. A list that is not named here is replaced whole. A server that takes it announces
  * `changed-settings`. Entries of `priceOverrides` are named as `priceEntryName` does, and those of
- * `onlyModels` and `quickReplies` by the agent. `quickReplies` requires `changed-quick-replies`.
+ * `onlyModels`, `quickReplies` and `usageSources` by the agent. `quickReplies` requires
+ * `changed-quick-replies`, and `usageSources` requires `usage-choice`.
  * An entry of `agentPreferences` is one field of an agent,
  * `<agent>/<field>`, or one of its variables, `<agent>/env/<name>`.
  */
@@ -121,6 +124,7 @@ export const changedEntriesSchema = z.strictObject({
   priceOverrides: entryNames,
   onlyModels: entryNames,
   quickReplies: entryNames,
+  usageSources: entryNames,
   agentPreferences: entryNames,
 });
 export type ChangedEntries = z.output<typeof changedEntriesSchema>;
@@ -162,6 +166,8 @@ export const settingsUpdateParamsSchema = z
     /** Replaces the lists of every agent. */
     onlyModels: onlyModelsSchema.optional(),
     quickReplies: quickRepliesSchema.optional(),
+    /** Replaces the answers of every agent. Requires `usage-choice`. */
+    usageSources: usageSourcesSchema.optional(),
     promptSuggestions: z.boolean().optional(),
     keepAwake: z.boolean().optional(),
     keepRecord: z.boolean().optional(),
@@ -199,6 +205,7 @@ export const settingsUpdateParamsSchema = z
       params.agentPreferences !== undefined ||
       params.onlyModels !== undefined ||
       params.quickReplies !== undefined ||
+      params.usageSources !== undefined ||
       params.promptSuggestions !== undefined ||
       params.keepAwake !== undefined ||
       params.keepRecord !== undefined ||
