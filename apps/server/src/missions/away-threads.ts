@@ -5,7 +5,6 @@ import {
   maxEntityIdLength,
   maxWrittenLength,
   missionIndexFile,
-  missionLimits,
   readAwaySession,
   type MissionPart,
   type MissionThread,
@@ -337,10 +336,7 @@ export class AwayThreads implements AwayThreadsHook {
           ...(givenGoal(mission) === undefined && { standIn: { goal: clean(mission.goal) } }),
         },
         index: clean(store.file(id, missionIndexFile)?.text ?? ""),
-        part: {
-          title: clean(part.title),
-          detail: part.detail === cutString(task, missionLimits.detail) ? "" : clean(part.detail),
-        },
+        part: { title: clean(part.title), detail: clean(part.detail) },
         task: clean(task),
         max: maxForwardedMessageLength,
       });
@@ -602,18 +598,21 @@ export class AwayThreads implements AwayThreadsHook {
       let message = update ? `${update}\n\n${text}` : text;
       const question = before?.request?.kind === "question" ? before.request.id : undefined;
       if (question !== undefined && characters(message) > maxWrittenLength) {
-        const size = characters(text);
-        if (!update || size > maxWrittenLength)
+        if (!update || characters(text) > maxWrittenLength)
           throw new ActionError(
             "invalid_input",
             `A written answer can have at most ${maxWrittenLength} characters`,
           );
-        const sent = await this.#send(caller, thread.id, update, "steer", signal);
-        if ("error" in sent) throw refusal(sent.error);
+        const sent = await this.#ask(caller, thread.id, "session_send", signal, {
+          text: update,
+          delivery: "steer",
+        });
+        const reason = `The question stays open. The updated goal, rules and answer exceed ${maxWrittenLength} characters together. Shorten the answer if possible, or ask the person to review the changes and answer on ${name}`;
+        if ("error" in sent)
+          throw refusal(sent.error, sent.error.startsWith("unsupported:") ? reason : "");
         const { delivery } = JSON.parse(sent.text) as { delivery?: string };
-        const wait = "Before acting on this answer, read the queued project update.\n\n";
-        const needsWait = delivery === "queued" && size + wait.length <= maxWrittenLength;
-        message = needsWait ? wait + text : text;
+        if (delivery !== "steered") throw new ActionError(errorCode.notAllowed, reason);
+        message = text;
       }
       const outcome =
         question === undefined
@@ -631,11 +630,15 @@ export class AwayThreads implements AwayThreadsHook {
         );
       isSent = true;
       if (wakeMe) host.wake(id, part);
-      this.#set(thread, { told: known, cut_at: null, cut_told_at: null });
+      const { delivery = "answered" } = JSON.parse(outcome.text) as { delivery?: string };
+      this.#set(thread, {
+        ...(delivery !== "queued" && { told: known }),
+        cut_at: null,
+        cut_told_at: null,
+      });
       host.reopen(id, part, "coordinator");
       host.noteThread(caller, id, part, "sent");
       if (wakeMe && !place && !this.#works(thread)) host.changed(id, [part], false);
-      const { delivery = "answered" } = JSON.parse(outcome.text) as { delivery?: string };
       return { thread: part, session: thread.id, computer: name, delivery };
     } finally {
       place?.release(isSent);

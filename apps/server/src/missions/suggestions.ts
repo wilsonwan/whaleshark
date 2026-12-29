@@ -214,7 +214,9 @@ export class Suggestions {
     const detail = part.detail || cutString(task, missionLimits.detail);
     store.savePart(id, { ...part, detail, updatedAt: now });
     store.keepThread(id, part, now);
-    this.#store.setStart(id, part.id, { ...choices, message: { text: task } }, now);
+    const start = readStart(store.thread(id, part.id)?.start) ?? { planned: true as const };
+    const awayRetry = { task, start: choices, ...(!part.detail && { preview: true as const }) };
+    this.#store.setStart(id, part.id, { ...start, awayRetry }, now);
   }
 
   /** A suggestion, or the task for a retry on another computer. */
@@ -226,8 +228,7 @@ export class Suggestions {
     const start = readStart(this.#host.store.thread(mission, key)?.start);
     const [part] = this.#host.parts(mission, [key]);
     if (!part || hasStarted(part) || partHasRun(part.state) || !start) return undefined;
-    if (isAway && !start.fromCoordinator && start.message)
-      return { task: start.message.text, start };
+    if (isAway && start.awayRetry) return start.awayRetry;
     if (!start.planned) return { task: part.detail || part.title, start };
     return undefined;
   }
@@ -415,7 +416,7 @@ export class Suggestions {
   /** Forgets the message that a thread was to begin with, as its task in the plan is new. */
   forgetMessage(id: string, part: string): void {
     const start = readStart(this.#host.store.thread(id, part)?.start);
-    if (start?.message)
+    if (start?.message || start?.awayRetry)
       this.#store.setStart(id, part, withoutMessage(start), this.#host.clock.now());
   }
 

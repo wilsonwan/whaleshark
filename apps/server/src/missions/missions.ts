@@ -1579,10 +1579,7 @@ export class Missions {
       );
     this.#checkPart(mission.id, part.id);
     this.#room.check(mission.id, { back: [part.id] });
-    const kept = isAway ? readStart(row?.start) : undefined;
-    const preview = kept?.planned && !kept.fromCoordinator && kept.message?.text;
-    if (preview && part.detail === cutString(preview, missionLimits.detail))
-      return { ...part, detail: "" };
+    if (isAway && readStart(row?.start)?.awayRetry?.preview) return { ...part, detail: "" };
     return part;
   }
 

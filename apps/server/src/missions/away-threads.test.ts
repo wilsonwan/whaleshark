@@ -263,9 +263,9 @@ test("a question there waits for the person, and is told and answered once", asy
   expect(await h.needsYou()).toBe(0);
 });
 
-test.each([true, false])("Desk gets a long update before an answer, steer: %s", async (steer) => {
+test("Desk gets a long update before an answer when it can take both in this turn", async () => {
   const h = await world();
-  Object.assign(h.desk.agent.adapter.capabilities, { steer });
+  Object.assign(h.desk.agent.adapter.capabilities, { steer: true });
   const { part, session } = await h.start();
   asksOnDesk(h.desk, session, question);
   await settle();
@@ -282,16 +282,65 @@ test.each([true, false])("Desk gets a long update before an answer, steer: %s", 
   expect(await send("Blue")).toMatchObject({ delivery: "answered" });
   await settle();
   const agent = h.desk.agentOf(session);
-  const [update] = steer ? agent.steers : h.desk.sessions.queue({ session }).entries;
+  const [update] = agent.steers;
   expect(update?.text).toContain(goal);
   expect(update?.text).toContain(rules);
   const tools = h.link.asked.slice(-2).map(({ tool }) => tool);
   expect(tools).toEqual(["session_send", "session_answer"]);
-  const written = steer ? "Blue" : expect.stringMatching(/read.*update.*Blue$/su);
-  expect(agent.answers[0]?.answer).toMatchObject({ answers: [{ written }] });
+  expect(agent.answers[0]?.answer).toMatchObject({ answers: [{ written: "Blue" }] });
   expect(await h.thread(part)).toMatchObject({ state: "working" });
   await send("More");
   expect(h.link.asked.at(-1)?.input).toMatchObject({ text: "More" });
+});
+
+test("a long update that cannot reach this turn leaves the question open and nothing queued", async () => {
+  const h = await world();
+  const capabilities = h.desk.agent.adapter.capabilities;
+  Object.assign(capabilities, { steer: false });
+  const { part, session } = await h.start();
+  asksOnDesk(h.desk, session, question);
+  await settle();
+  const goal = "g".repeat(missionLimits.goal);
+  const rules = "r".repeat(missionLimits.rules);
+  await h.lamp.ask("missions.update", { id: h.id, goal, rules });
+  const answer = { thread: part, text: "Blue" };
+  const result = await h.lamp.call("mission_follow_up", answer, h.chief);
+  expect(result).toEqual(refusal("question stays open"));
+  await settle();
+  const agent = h.desk.agentOf(session);
+  expect(agent.answers).toHaveLength(0);
+  expect(h.desk.sessions.queue({ session }).entries).toEqual([]);
+  expect((await h.thread(part)).state).toBe("waiting");
+  vi.spyOn(h.visitors, "run").mockResolvedValueOnce({ text: '{"delivery":"queued"}' });
+  expect(await h.lamp.call("mission_follow_up", answer, h.chief)).toEqual(
+    refusal("question stays open"),
+  );
+  expect(agent.answers).toHaveLength(0);
+  Object.assign(capabilities, { steer: true });
+  expect(await h.lamp.result("mission_follow_up", answer, h.chief)).toMatchObject({
+    delivery: "answered",
+  });
+  expect(agent.steers[0]?.text).toContain(goal);
+  expect(agent.steers[0]?.text).toContain(rules);
+  expect(agent.answers[0]?.answer).toMatchObject({ answers: [{ written: "Blue" }] });
+});
+
+test("an answer includes changed rules even when a later turn is queued with them", async () => {
+  const h = await world();
+  Object.assign(h.desk.agent.adapter.capabilities, { steer: false });
+  const { part, session } = await h.start();
+  const rules = "Check with the shop before changing a price";
+  await h.lamp.ask("missions.update", { id: h.id, rules });
+  const send = (text: string) =>
+    h.lamp.result("mission_follow_up", { thread: part, text, now: true }, h.chief);
+  expect(await send("Check the receipts")).toMatchObject({ delivery: "queued" });
+  expect(h.desk.sessions.queue({ session }).entries[0]?.text).toContain(rules);
+  asksOnDesk(h.desk, session, question);
+  await settle();
+  expect(await send("Blue")).toMatchObject({ delivery: "answered" });
+  expect(h.desk.agentOf(session).answers[0]?.answer).toMatchObject({
+    answers: [{ written: expect.stringMatching(/Check with the shop.*Blue$/su) }],
+  });
 });
 
 test("one that failed there waits for the person until it is resolved", async () => {
@@ -492,30 +541,81 @@ test.each(["full", "lost"])("a %s start keeps its task and choices on retry", as
   expect(h.desk.chat(session.id)[0]?.text.endsWith(text)).toBe(true);
 });
 
-test("a full project keeps the task alongside the part's own detail", async () => {
-  const h = await world({ maxSessions: 1 });
-  const { session } = await h.start("Docs");
-  const detail = "Show tax on each receipt";
-  const { parts } = await h.lamp.result<{ parts: { id: string }[] }>(
-    "mission_part",
-    { parts: [{ title: "Prices", detail }] },
-    h.chief,
-  );
-  const part = parts[0]!.id;
-  const text = "Check the totals";
-  expect(await h.refused({ part, text })).toEqual(refusal("kept in the plan"));
-  expect((await h.thread(part)).about).toBe(detail);
-  await h.desk.end(session);
-  const retry = await h.lamp.result<Started>(
-    "mission_start_session",
-    { part, computer: "Desk" },
-    h.chief,
-  );
-  await settle();
-  const message = h.desk.chat(retry.session.id)[0]!.text;
-  expect(message).toContain(detail);
-  expect(message.endsWith(text)).toBe(true);
-});
+test.each(["Start", "retry on Desk", "edit and retry on Desk"])(
+  "after Desk refuses a revised suggestion, %s uses the right task and model",
+  async (action) => {
+    const h = await world();
+    const original = {
+      title: "Prices",
+      about: "Check prices",
+      text: "List prices",
+      model: "large",
+    };
+    const { threads } = await h.lamp.result<{ threads: { id: string }[] }>(
+      "mission_suggest",
+      { threads: [original] },
+      h.chief,
+    );
+    const part = threads[0]!.id;
+    const task = "List prices for the shop";
+    await h.lamp.ask("missions.changeTask", { id: h.id, thread: part, task });
+    vi.spyOn(h.visitors, "run").mockResolvedValueOnce({ error: "busy: Too many calls" });
+    const revised = { text: "Change prices", model: "small" };
+    expect(await h.refused({ part, ...revised })).toEqual(refusal("Too many calls"));
+    const { parts } = await h.lamp.ask("missions.get", { id: h.id });
+    expect(parts).toMatchObject([{ id: part, detail: task }]);
+    expect((await h.thread(part)).about).toBe(original.about);
+    if (action !== "Start") {
+      const edited = "Compare the prices instead";
+      const edit = action === "edit and retry on Desk";
+      if (edit) await h.lamp.ask("missions.changeTask", { id: h.id, thread: part, task: edited });
+      const { session } = await h.lamp.result<Started>(
+        "mission_start_session",
+        { part, computer: "Desk" },
+        h.chief,
+      );
+      await settle();
+      expect(h.desk.chat(session.id)[0]!.text.endsWith(edit ? edited : revised.text)).toBe(true);
+      expect(h.desk.data(session.id).model).toBe(edit ? original.model : revised.model);
+      return;
+    }
+    await h.lamp.ask("missions.startThreads", { id: h.id, threads: [part] });
+    await settle();
+    const { session } = await h.thread(part);
+    expect(h.lamp.chat(session!)).toMatchObject([{ text: task, suggestion: { changed: true } }]);
+    expect(h.lamp.data(session!).model).toBe(original.model);
+  },
+);
+
+test.each([false, true])(
+  "a full project keeps the part's detail, even if it matched the first task: %s",
+  async (matched) => {
+    const h = await world({ maxSessions: 1 });
+    const { session } = await h.start("Docs");
+    const detail = "Show tax on each receipt";
+    const { parts } = await h.lamp.result<{ parts: { id: string }[] }>(
+      "mission_part",
+      { parts: [{ title: "Prices", detail }] },
+      h.chief,
+    );
+    const part = parts[0]!.id;
+    if (matched)
+      expect(await h.refused({ part, text: detail })).toEqual(refusal("kept in the plan"));
+    const text = "Check the totals";
+    expect(await h.refused({ part, text })).toEqual(refusal("kept in the plan"));
+    expect((await h.thread(part)).about).toBe(detail);
+    await h.desk.end(session);
+    const retry = await h.lamp.result<Started>(
+      "mission_start_session",
+      { part, computer: "Desk" },
+      h.chief,
+    );
+    await settle();
+    const message = h.desk.chat(retry.session.id)[0]!.text;
+    expect(message).toContain(detail);
+    expect(message.endsWith(text)).toBe(true);
+  },
+);
 
 test("a lost retry keeps the revised task and branches after restart", async () => {
   let h = await world({ maxSessions: 1 });
