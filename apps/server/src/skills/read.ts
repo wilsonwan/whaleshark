@@ -11,6 +11,7 @@ import {
   type AgentCommand,
 } from "@whaleshark/protocol";
 import { plainText } from "../clean-text.ts";
+import { isSystemError } from "../exit.ts";
 import { MethodError } from "../method-error.ts";
 import { readSkillFile, skillBody } from "./skill-file.ts";
 import type { AgentSkills } from "./folders.ts";
@@ -80,9 +81,14 @@ async function instructions(handle: FileHandle, folder: string, how: Naming, nam
   return body;
 }
 
+function ignoreMissing(error: unknown) {
+  if (!isSystemError(error) || error.code !== "ENOENT") throw error;
+  return undefined;
+}
+
 async function isFolder(entry: Dirent, path: string) {
   if (!entry.isSymbolicLink()) return entry.isDirectory();
-  return (await stat(path).catch(() => undefined))?.isDirectory() ?? false;
+  return (await stat(path).catch(ignoreMissing))?.isDirectory() ?? false;
 }
 
 async function discover(folders: readonly string[], how: Naming, requested?: string) {
@@ -92,7 +98,7 @@ async function discover(folders: readonly string[], how: Naming, requested?: str
 
   const visit = async (folder: string) => {
     const flags = constants.O_RDONLY | constants.O_NONBLOCK;
-    const handle = await open(join(folder, file), flags).catch(() => undefined);
+    const handle = await open(join(folder, file), flags).catch(ignoreMissing);
     if (!handle) return false;
     try {
       const info = await handle.stat();
@@ -112,7 +118,8 @@ async function discover(folders: readonly string[], how: Naming, requested?: str
   const search = async (folder: string, depth: number): Promise<void> => {
     if (skills.size >= maxCommands || left-- <= 0) return;
     if (depth > 0 && ((await visit(folder)) || depth === maxDepth)) return;
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(folder, { withFileTypes: true }).catch(ignoreMissing);
+    if (!entries) return;
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (text !== undefined || skills.size >= maxCommands || left <= 0) break;
       if (entry.name.startsWith(".") || entry.name === "node_modules") continue;

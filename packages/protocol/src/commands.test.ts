@@ -54,6 +54,13 @@ describe("a command", () => {
 });
 
 describe("skill instructions", () => {
+  test("a failed local lookup can accompany the skills available by name", () => {
+    const skills = [command({ skill: true })];
+    const reply = { skills, localFailure: "Could not read the local skills. Try again." };
+    expect(skillsListResultSchema.parse(reply)).toEqual(reply);
+    expect(skillsListResultSchema.parse({ skills })).toEqual({ skills });
+  });
+
   test("a list can offer a local skill without exposing its file or changing older entries", () => {
     const local = command({ skill: true, canInsertText: true });
     const other = command({ name: "other", skill: true });

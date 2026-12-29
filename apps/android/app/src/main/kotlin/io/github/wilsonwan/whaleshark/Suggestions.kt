@@ -111,6 +111,7 @@ internal data class KnownNames(
     val skills: List<AgentCommand>,
     val commands: List<AgentCommand>,
     val failure: String?,
+    val localFailure: String?,
 ) {
     /**
      * Skills first, then the saved [prompts], then the agent's own commands. A slash with no
@@ -148,9 +149,10 @@ internal data class KnownNames(
                     own.matching(needle) { it.name }.mapTo(this, row(SuggestionKind.COMMAND))
                 }
             }
+        val problem = failure ?: localFailure.takeIf { insertOnly }
         return when {
             rows.isNotEmpty() -> Suggestions(SKILLS_TITLE, rows, insertOnly = insertOnly)
-            failure != null -> Suggestions(SKILLS_TITLE, message = failure, failure = failure)
+            problem != null -> Suggestions(SKILLS_TITLE, message = problem, failure = problem)
             insertOnly -> Suggestions(SKILLS_TITLE, message = "No skills to insert.")
             word.query.isEmpty() && !showSkills ->
                 Suggestions(SKILLS_TITLE, message = "No prompts or commands found.")

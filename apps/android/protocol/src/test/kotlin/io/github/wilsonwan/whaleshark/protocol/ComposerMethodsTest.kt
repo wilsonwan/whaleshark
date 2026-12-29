@@ -52,9 +52,15 @@ class ComposerMethodsTest {
                 add(row.with("name", "remote"))
             }
         }
-        val skills = SessionMethods.skills.result(listed)
+        val result = SessionMethods.skills.result(listed)
+        assertNull(result.localFailure)
+        val skills = result.skills
         assertTrue(skills.all { it.skill })
         assertEquals(listOf(true, false), skills.map { it.canInsertText })
+        val problem = "Could not read the local skills. Try again."
+        val failed = SessionMethods.skills.result(listed.with("localFailure", problem))
+        assertEquals(problem, failed.localFailure)
+        assertEquals(skills, failed.skills)
         val target = FileTarget.Session("s")
         val call = readSkill("pi", target, "skill:notes")
         assertEquals("skills.read", call.method.name)

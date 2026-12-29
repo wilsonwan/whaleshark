@@ -58,6 +58,18 @@ test("a folder that links to itself ends", async () => {
   expect(await names([join(root, "own")])).toEqual(["tidy"]);
 });
 
+test("a missing skills folder is empty but a folder that cannot be listed is a lookup failure", async () => {
+  const directory = join(root, "private");
+  expect(await readSkills([directory], {})).toEqual([]);
+  writeFileSync(directory, "Not a folder");
+  const failure = {
+    code: errorCode.failed,
+    message: "Could not read the local skills. Try again.",
+  };
+  await expect(readSkills([directory], {})).rejects.toMatchObject(failure);
+  await expect(readSkillText([directory], {}, "plan")).rejects.toMatchObject(failure);
+});
+
 test("the folders of a project go up to the top of its repository", async () => {
   mkdirSync(join(root, "repo/apps/web"), { recursive: true });
   const web = join(root, "repo/apps/web");
@@ -263,8 +275,12 @@ test("an enabled list keeps its descriptions and excludes disabled or remote-onl
   await expect(read("local")).rejects.toMatchObject({ code: errorCode.notFound });
   expect(await read("remote")).toEqual({ text: "Different environment" });
   available = false;
+  expect(await handlers["skills.list"](params, {})).toEqual({
+    skills: [entry("local"), entry("remote")],
+  });
   expect(await handlers["skills.list"](params, call)).toEqual({
     skills: [entry("local"), entry("remote")],
+    localFailure: "Could not find the agent's skill folders. Try again.",
   });
   await expect(read("remote")).rejects.toMatchObject({
     code: errorCode.failed,

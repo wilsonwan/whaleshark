@@ -71,10 +71,14 @@ export function skillsHandlers(options: SkillsOptions) {
       if (enabled) {
         enabled.sort((a, b) => a.name.localeCompare(b.name));
         if (!offersText || !enabled.length) return { skills: enabled };
-        const listed = await folders()
-          .then((dirs) => readSkills(dirs, how))
-          .catch(() => []);
-        const local = new Set(listed.map((skill) => skill.name));
+        let local: Set<string>;
+        try {
+          const listed = await readSkills(await folders(), how);
+          local = new Set(listed.map((skill) => skill.name));
+        } catch (error) {
+          if (!(error instanceof MethodError)) throw error;
+          return { skills: enabled, localFailure: error.message };
+        }
         return {
           skills: enabled.map((skill) =>
             local.has(skill.name) ? { ...skill, canInsertText: true } : skill,

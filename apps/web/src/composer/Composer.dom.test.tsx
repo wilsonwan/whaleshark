@@ -1594,6 +1594,61 @@ describe("suggestions", () => {
   });
   const instructions = "Check the names.\nRead the summary.\nList the changes.";
 
+  test("long descriptions give way to the names of skills, prompts, commands and files", async () => {
+    const { source } = withText();
+    const description = "Many details about this choice. ".repeat(30).trim();
+    vi.spyOn(source, "listSkills").mockResolvedValue(
+      ok({ skills: [{ ...local("plan"), description }] }),
+    );
+    vi.spyOn(source, "listCommands").mockResolvedValue(
+      ok({ known: true, commands: [{ name: "run", description, hint: null }] }),
+    );
+    act(() => void savePrompt({ name: "Reply", text: description }));
+    vi.spyOn(source, "findFiles").mockResolvedValue(files("deep/".repeat(60) + "note.md"));
+    await openSession();
+    const check = async (word: string, expected: string[]) => {
+      typeInto(word);
+      const rows = await screen.findAllByRole("option");
+      expect(names()).toEqual(expected);
+      for (const row of rows) {
+        const name = within(row).getByTestId("offer-name");
+        expect(name.classList).toContain("shrink-0");
+        expect(name.classList).toContain("truncate");
+        expect(within(row).getByTitle(/.+/).classList).toContain("min-w-0");
+      }
+    };
+    await check("/", ["/plan", "Reply", "/run"]);
+    await check(":", ["plan"]);
+    await check("@note", ["note.md"]);
+  });
+
+  test("reported skills still invoke when local lookup fails and a colon offers to retry", async () => {
+    const { source, user } = startApp({
+      sessions: [session("a", { agent: "codex" })],
+      agents: [agentWith("codex", { commands: true })],
+      features: [skillsFeature, skillTextFeature],
+    });
+    const reported = { name: "plan", skill: true as const, description: "Plan a task", hint: null };
+    const localFailure = "Could not find the agent's skill folders. Try again.";
+    vi.spyOn(source, "listCommands").mockResolvedValue(ok({ known: true, commands: [reported] }));
+    const list = vi
+      .spyOn(source, "listSkills")
+      .mockResolvedValue(ok({ skills: [reported], localFailure }));
+    await openSession();
+    typeInto("/");
+    await user.click(await screen.findByRole("option"));
+    expect(messageField().value).toBe("/plan ");
+    typeInto("Use :pl");
+    await screen.findByText(localFailure);
+    expect(screen.queryByText("No skills to insert.")).toBeNull();
+    expect(messageField().value).toBe("Use :pl");
+    list.mockResolvedValue(ok({ skills: [local("plan")] }));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByRole("option");
+    expect(names()).toEqual(["plan"]);
+    expect(source.send).not.toHaveBeenCalled();
+  });
+
   test("a colon lists only readable skills, then Enter inserts all lines at the caret for a one-time edit", async () => {
     const { source, user } = withText();
     const list = vi.spyOn(source, "listSkills").mockResolvedValue(

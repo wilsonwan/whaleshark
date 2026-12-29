@@ -56,6 +56,8 @@ export const skillsListParamsSchema = z.object({
 export const skillsListResultSchema = z.object({
   /** By name. Each has `skill`. */
   skills: z.array(agentCommandSchema).max(maxCommands),
+  /** The agent supplied names, but their local files could not be checked. */
+  localFailure: boundedText(maxCommandDescriptionLength).optional(),
 });
 
 export type SkillsListResult = z.output<typeof skillsListResultSchema>;

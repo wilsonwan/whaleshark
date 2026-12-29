@@ -60,21 +60,28 @@ function Row({ offer, text }: { offer: Offer; text: boolean }) {
         {icons[offer.kind]}
       </span>
       {offer.kind === "thread" && <span className="sr-only">Thread </span>}
-      <span data-testid="offer-name" className="max-w-[60%] truncate">
-        <Revealed text={text && offer.kind === "skill" ? offer.name : name} />
-      </span>
-      {about && (
-        <span title={about} className="min-w-0 truncate text-small text-muted">
-          <Revealed text={about} />
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span data-testid="offer-name" className="max-w-[60%] shrink-0 truncate">
+          <Revealed text={text && offer.kind === "skill" ? offer.name : name} />
         </span>
-      )}
+        {about && (
+          <span title={about} className="min-w-0 truncate text-small text-muted">
+            <Revealed text={about} />
+          </span>
+        )}
+      </span>
     </>
   );
 }
 
 type Field = RefObject<HTMLTextAreaElement | null>;
 
-type Known = { skills: AgentCommand[]; commands: AgentCommand[]; failure?: string };
+type Known = {
+  skills: AgentCommand[];
+  commands: AgentCommand[];
+  failure?: string;
+  localFailure?: string;
+};
 
 /** What the server knows for `/` and `:`, asked once for each opening. */
 function useCommands(
@@ -117,6 +124,7 @@ function useCommands(
                 }))
             : listed,
           commands: ordered.map(({ canInsertText: _, ...command }) => command),
+          localFailure: skills?.ok ? skills.value.localFailure : undefined,
           ...(failed && !failed.ok && { failure: failed.failure.message }),
         });
       },
@@ -250,17 +258,18 @@ export function useSuggestions(
         ? "all"
         : "withoutSkills";
     if (known) rows.push(...offersOf(known.skills, prompts, known.commands, word.query, mode));
+    const failure = known?.failure ?? (text ? known?.localFailure : undefined);
     // Most words with a slash in them are paths, so only a bare / says that there is nothing.
     if (loading) message = "Loading…";
-    else if (!rows.length && (text || !word.query || known?.failure)) {
+    else if (!rows.length && (text || !word.query || failure)) {
       message =
-        known?.failure ??
+        failure ??
         (text
           ? "No skills to insert."
           : mode === "withoutSkills"
             ? "No prompts or commands found."
             : "No skills found.");
-      if (known?.failure) retry = () => setAttempt((number) => number + 1);
+      if (failure) retry = () => setAttempt((number) => number + 1);
     }
   } else if (word) {
     if (toName) rows.push(...threadOffers(threads, word.query, ages));

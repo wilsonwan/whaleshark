@@ -1861,6 +1861,7 @@ class SessionExamplesTest {
                     is ArchivedPage,
                     is FetchedSessions,
                     is SessionCommands,
+                    is ListedSkills,
                     is FileListing,
                     is FilePage,
                     is FileSearch,
@@ -1999,10 +2000,6 @@ class SessionExamplesTest {
                         }
                         if (method == SessionMethods.readAloudCloudVoices) {
                             compareFields(raw["voices"], result)
-                            continue
-                        }
-                        if (method == SessionMethods.skills) {
-                            compareFields(raw["skills"], result)
                             continue
                         }
                         if (method == SessionMethods.locateFiles) {

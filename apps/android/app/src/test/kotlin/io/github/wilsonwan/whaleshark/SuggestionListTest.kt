@@ -133,6 +133,30 @@ class SuggestionListTest : ConversationFixture() {
     }
 
     @Test
+    fun aFailedLocalLookupKeepsInvocationAndOffersRetryForInsertion() = runTest {
+        val problem = "Could not read the local skills. Try again."
+        val fake =
+            open(0) {
+                withSkills("plan")
+                skills = JsonObject(skillReply("plan") + ("localFailure" to JsonPrimitive(problem)))
+            }
+        message.performClick().performTextInput("/")
+        settle()
+        tag("insert-skill-0").assertDoesNotExist()
+        first.assertTextContains("/plan").performClick()
+        message.assertTextContains("/plan ").performTextReplacement("Use :pl")
+        settle()
+        text(problem).assertExists()
+        text("No skills to insert.").assertDoesNotExist()
+        fake.skills = skillReply("plan", readable = setOf("plan"))
+        text("Retry").performClick()
+        settle()
+        first.assertTextContains("plan")
+        message.assertIsFocused().assertTextContains("Use :pl")
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
     fun readingCanBeCancelledAndAFailureCanBeRetriedWithTheKeyboardStillUp() = runTest {
         val fake = open(0) { withSkills("plan") }
         val gate = fake.hold("skills.read")
@@ -307,7 +331,7 @@ class SuggestionListTest : ConversationFixture() {
         settle()
         tag("suggestions-loading").assertExists()
         message.performTextInput("re")
-        tag("suggestions").assertDoesNotExist()
+        tag("suggestions-loading").assertExists()
         gate.complete(Unit)
         settle()
         checkList("Skills")

@@ -629,7 +629,8 @@ internal class MessageInput(
                     known.matches(prompts, read.word, showSkillsInSlash || read.fromMenu)
                 read.word.query.isEmpty() ||
                     read.word.sign == ':' ||
-                    SKILLS in read.connection.features -> Suggestions(SKILLS_TITLE, loading = true)
+                    hasSkills(read.connection, read.target) ->
+                    Suggestions(SKILLS_TITLE, loading = true)
                 else -> null
             }
     }
@@ -648,7 +649,8 @@ internal class MessageInput(
         val codex = target.agent == "codex" && inventory?.known == true
         val names = inventory?.commands.orEmpty().map { it.copy(canInsertText = false) }
         val ordered = if (codex) names.sortedBy { it.name } else names
-        val local = (listed as? SessionResult.Success)?.value.orEmpty()
+        val lookup = (listed as? SessionResult.Success)?.value
+        val local = lookup?.skills.orEmpty()
         val readable =
             local
                 .filter { it.canInsertText && SKILL_TEXT in connection.features }
@@ -660,6 +662,7 @@ internal class MessageInput(
             listOf(listed, reported).firstNotNullOfOrNull {
                 (it as? SessionResult.Failure)?.message
             },
+            lookup?.localFailure,
         )
     }
 

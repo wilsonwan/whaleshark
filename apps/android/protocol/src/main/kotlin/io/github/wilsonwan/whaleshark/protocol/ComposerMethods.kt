@@ -23,6 +23,8 @@ const val SKILL_TEXT = "skill-text"
 
 data class SessionCommands(val commands: List<AgentCommand>, val known: Boolean)
 
+data class ListedSkills(val skills: List<AgentCommand>, val localFailure: String?)
+
 /** Servers with this say which files the names in a text mean. */
 const val FILE_NAMES = "file-names"
 
@@ -46,7 +48,13 @@ private fun validCommandName(name: String) =
 internal fun readCommands(f: Fields) =
     SessionCommands(readCommandList(f, "commands"), f.boolean("known"))
 
-internal fun readSkills(f: Fields) = readCommandList(f, "skills").map { it.copy(skill = true) }
+internal fun readSkills(f: Fields) =
+    ListedSkills(
+        readCommandList(f, "skills").map { it.copy(skill = true) },
+        f.optional("localFailure") { value, path ->
+            readText(value, path, Limits.MAX_COMMAND_DESCRIPTION_LENGTH)
+        },
+    )
 
 internal fun readSkillText(f: Fields): String {
     val text = f.text("text", Limits.MAX_MESSAGE_LENGTH)
