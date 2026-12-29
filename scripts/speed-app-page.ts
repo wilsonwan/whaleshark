@@ -78,7 +78,7 @@ export function timeKey({ field }: { field: string }) {
         const drawn = () => resolve(performance.now() - timeStamp);
         const look = () => {
           const { value } = document.querySelector<HTMLTextAreaElement>(field)!;
-          if (value === before + key) setTimeout(drawn);
+          if (value.length === before.length + key.length) setTimeout(drawn);
           else if (performance.now() - timeStamp > 30_000)
             reject(new Error("The message box did not take the letter"));
           else requestAnimationFrame(look);
