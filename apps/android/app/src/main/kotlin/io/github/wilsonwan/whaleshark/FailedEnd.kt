@@ -63,8 +63,10 @@ internal fun TimelineSnapshot.resumableEnd(): String? {
     if (!current || openRequests.isNotEmpty()) return null
     val last = lastTurnItem() ?: return null
     val end = last.content as ItemContent.TurnEnd
-    return last.id.takeIf {
-        end.outcome == TurnOutcome.INTERRUPTED || end.outcome == TurnOutcome.STOPPED && !end.byPause
+    return when (end.outcome) {
+        TurnOutcome.INTERRUPTED -> last.id
+        TurnOutcome.STOPPED -> last.id.takeUnless { end.stoppedBy == ItemContent.StoppedBy.PAUSE }
+        else -> null
     }
 }
 

@@ -38,14 +38,14 @@ class ComposerTest : ConversationFixture() {
     private val resume
         get() = tag("resume")
 
-    private fun end(seq: Int, outcome: String, pause: Boolean = false) = buildJsonObject {
+    private fun end(seq: Int, outcome: String, stoppedBy: String? = null) = buildJsonObject {
         put("kind", "turn-end")
         put("id", "end-$seq")
         put("seq", seq)
         put("rev", seq)
         put("time", seq)
         put("outcome", outcome)
-        if (pause) put("stoppedBy", "pause")
+        if (stoppedBy != null) put("stoppedBy", stoppedBy)
     }
 
     private fun restart(seq: Int, recovering: Boolean) = buildJsonObject {
@@ -151,11 +151,15 @@ class ComposerTest : ConversationFixture() {
         settle()
         resume.assertDoesNotExist()
         text("Interrupted").assertExists()
-        fake.publish("s", end(3, "stopped", pause = true))
+        fake.publish("s", end(3, "stopped", stoppedBy = "pause"))
         settle()
         text("Stopped by the pause").assertExists()
         resume.assertDoesNotExist()
-        fake.publish("s", end(4, "stopped"))
+        fake.publish("s", end(4, "stopped", stoppedBy = "restart"))
+        settle()
+        text("Cut off by the restart").assertExists()
+        resume.assertIsEnabled()
+        fake.publish("s", end(5, "stopped"))
         settle()
         resume.assertIsEnabled()
         fake.drop()
