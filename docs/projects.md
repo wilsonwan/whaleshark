@@ -39,9 +39,10 @@ coordinator gets the news automatically.
 On a computer, the [project pane](#the-project-pane) beside the chat shows how the work stands. On
 your phone, press **Overview** above the chat. That button also shows how many things need you.
 
-- **Threads**: the goal and how many parts are done, then the work of the project. Each thread is one
-  subject with its own session. You can answer the permissions and questions of all its sessions
-  above the [threads by their state](#threads).
+- **Threads**: the work of the project. Each thread is one subject with its own session. On a
+  computer, the goal and how many parts are done stand at the top. Below them you can answer the
+  permissions and questions of all its sessions, and then come the
+  [threads by their state](#threads).
 - **Rules**: your rules, and what the coordinator remembers. You can change both. On a computer, the
   goal of a project without an end stands here.
 - **Decisions**: what the coordinator decided without you. Those that you may see differently come
