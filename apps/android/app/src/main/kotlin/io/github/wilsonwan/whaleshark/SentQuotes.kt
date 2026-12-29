@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
+import io.github.wilsonwan.whaleshark.protocol.NamedThread
 import io.github.wilsonwan.whaleshark.protocol.QUOTE_PLACES
 import io.github.wilsonwan.whaleshark.protocol.QuoteLink
 import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
@@ -187,7 +188,11 @@ internal fun QuoteActions(
         }
     val choosing =
         remember(asking) {
-            asking?.let { { blocks: List<MarkdownBlock> -> nowBox?.choosing = PartChoice(blocks.answerParts(), it) } }
+            asking?.let {
+                { blocks: List<MarkdownBlock> ->
+                    nowBox?.choosing = PartChoice(blocks.answerParts(), it)
+                }
+            }
         }
     val offered = source != null && QUOTE_PLACES in source.features
     val going =
@@ -238,25 +243,26 @@ internal fun SentQuotes(
     expanded: Boolean,
     maxLines: Int,
     overflows: () -> Unit,
-) = sent.quotes.forEachIndexed { index, quote ->
-    val before = sent.before[index]
-    if (before != null)
-        SentWords(
-            before,
-            names,
-            if (index == 0) Modifier else Modifier.padding(top = besideQuote),
-            maxLines = maxLines,
-            onTextLayout = { if (it.hasVisualOverflow) overflows() },
-        )
-    val above =
-        when {
-            before == null -> if (index == 0) 0.dp else betweenQuotes
-            sourceLine.containsMatchIn(before) -> besideQuote
-            else -> betweenQuotes
-        }
-    val go = sent.links[index]?.let(LocalQuoteAction.current)
-    SentQuote(quote, index, expanded, go, Modifier.padding(top = above), overflows)
-}
+) =
+    sent.quotes.forEachIndexed { index, quote ->
+        val before = sent.before[index]
+        if (before != null)
+            SentWords(
+                before,
+                names,
+                if (index == 0) Modifier else Modifier.padding(top = besideQuote),
+                maxLines = maxLines,
+                onTextLayout = { if (it.hasVisualOverflow) overflows() },
+            )
+        val above =
+            when {
+                before == null -> if (index == 0) 0.dp else betweenQuotes
+                sourceLine.containsMatchIn(before) -> besideQuote
+                else -> betweenQuotes
+            }
+        val go = sent.links[index]?.let(LocalQuoteAction.current)
+        SentQuote(quote, index, expanded, go, Modifier.padding(top = above), overflows)
+    }
 
 /** The room above the words after the last of the [quotes]. */
 internal fun Modifier.belowQuotes(quotes: List<String>) =

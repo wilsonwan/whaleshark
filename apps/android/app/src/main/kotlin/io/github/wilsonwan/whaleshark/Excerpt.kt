@@ -78,9 +78,7 @@ internal fun List<Excerpt>.distinctExcerpts(): List<Excerpt> {
         if (same.any { excerpt.comment == null || it.comment == excerpt.comment }) continue
         val bare = joined.indexOfFirst { it.sameWords(excerpt) && it.comment == null }
         if (bare < 0) joined += excerpt
-        else
-            joined[bare] =
-                excerpt.copy(place = joined[bare].place ?: excerpt.place)
+        else joined[bare] = excerpt.copy(place = joined[bare].place ?: excerpt.place)
     }
     return joined
 }
@@ -113,7 +111,9 @@ internal fun List<Excerpt>.quoteLinks(command: String? = null) =
 internal fun List<Excerpt>.with(text: String, command: String? = null): String {
     if (isEmpty()) return text
     val rest = if (command == null) text else text.drop(command.length).removePrefix(" ")
-    return (listOfNotNull(command) + flatMap { listOfNotNull(it.kind.write(it), it.comment) } + rest)
+    return (listOfNotNull(command) +
+            flatMap { listOfNotNull(it.kind.write(it), it.comment) } +
+            rest)
         .filter { it.isNotEmpty() }
         .joinToString("\n\n")
 }
@@ -129,7 +129,8 @@ internal fun ExcerptChip(
     val colors = MaterialTheme.colorScheme
     val words =
         remember(excerpt) {
-            val before = excerpt.comment ?: excerpt.source.takeIf { excerpt.kind == ExcerptKind.CITED }
+            val before =
+                excerpt.comment ?: excerpt.source.takeIf { excerpt.kind == ExcerptKind.CITED }
             revealHidden(listOfNotNull(before, excerpt.text).joinToString(" · ").oneLine())
         }
     val spoken =

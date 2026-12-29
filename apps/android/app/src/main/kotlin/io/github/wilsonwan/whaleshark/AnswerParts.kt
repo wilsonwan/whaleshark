@@ -35,33 +35,32 @@ internal fun List<MarkdownBlock>.hasParts(): Boolean = any { block ->
 /** The parts in their order. An entry of a list ends where the first one below it begins. */
 internal fun List<MarkdownBlock>.answerParts(
     markers: List<String> = emptyList()
-): List<AnswerPart> =
-    flatMap { block ->
-            if (block !is MarkdownBlock.Indented)
-                listOf(AnswerPart(markers, block, block.words()))
-            else if (block.marker == QUOTED) block.body.answerParts(markers + QUOTED)
-            else {
-                val own = block.body.takeWhile { it !is MarkdownBlock.Indented }
-                val words = own.words()
-                listOf(AnswerPart(markers + block.marker, MarkdownBlock.Prose(words), words)) +
-                    block.body.drop(own.size).answerParts(markers + "")
-            }
-        }
-        .filter { it.text.isNotBlank() }
+): List<AnswerPart> = flatMap { block ->
+    if (block !is MarkdownBlock.Indented) listOf(AnswerPart(markers, block, block.words()))
+    else if (block.marker == QUOTED) block.body.answerParts(markers + QUOTED)
+    else {
+        val own = block.body.takeWhile { it !is MarkdownBlock.Indented }
+        val words = own.words()
+        listOf(AnswerPart(markers + block.marker, MarkdownBlock.Prose(words), words)) +
+            block.body.drop(own.size).answerParts(markers + "")
+    }
+}
+    .filter { it.text.isNotBlank() }
 
 private fun MarkdownBlock.words(): AnnotatedString =
     when (this) {
         is MarkdownBlock.Prose -> text
         is MarkdownBlock.Code -> words
-        is MarkdownBlock.Table -> buildAnnotatedString {
-            rows.forEachIndexed { index, cells ->
-                if (index > 0) append('\n')
-                cells.forEachIndexed { column, cell ->
-                    if (column > 0) append(" | ")
-                    append(cell)
+        is MarkdownBlock.Table ->
+            buildAnnotatedString {
+                rows.forEachIndexed { index, cells ->
+                    if (index > 0) append('\n')
+                    cells.forEachIndexed { column, cell ->
+                        if (column > 0) append(" | ")
+                        append(cell)
+                    }
                 }
             }
-        }
         is MarkdownBlock.Indented -> body.words()
         is MarkdownBlock.Picture,
         MarkdownBlock.Rule -> AnnotatedString("")

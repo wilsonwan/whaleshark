@@ -158,6 +158,15 @@ paragraphs. Above the words you find **Copy** and **Ask about this**. The second
 message box as a small label. Add more if you want, write your question and send. The agent gets the
 words as a quote above your question. Press the cross on a label to leave it out.
 
+You can say something about each quote, for example "Why?" on one passage and "Make this shorter" on
+another. On the desktop, a field opens at the words you selected. Write there and press Enter, or
+leave it empty. The pencil on a label opens the field again. On the phone, tap a label and write
+under **Comment**. Send whenever you like, also with an empty message box: one message goes out, with each
+comment under its own quote.
+
+On the phone you can also quote without selecting words. Under an answer, tap **Quote a part**, choose
+a paragraph, an entry of a list, a block of code or a table, and tap **Add to message**.
+
 Press a quote in your sent message to go back to the answer. Whaleshark loads earlier messages if
 it needs to and marks the answer for a moment. This works in a side chat too.
 

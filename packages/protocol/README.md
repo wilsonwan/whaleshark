@@ -843,7 +843,7 @@ pending record.
 
 ### Quoted answers
 
-With `quote-places`, `sessions.send`, `sessions.editQueued` and `sideChats.send` can carry `quotes`, up to 64 places in the same session or side chat. Each names the answer by `item` and `seq` and covers the quote in `text` from `start` to just before `end`, counting UTF-16 units from zero, including the quote marks. The `user` item keeps the places that still exist. The agent gets the same text as before.
+With `quote-places`, `sessions.send`, `sessions.editQueued` and `sideChats.send` can carry `quotes`, up to 64 places in the same session or side chat. Each names the answer by `item` and `seq` and covers the quote in `text` from `start` to just before `end`, counting UTF-16 units from zero, including the quote marks. The `user` item keeps the places that still exist. The agent gets the same text as before. What the person says about one quote is ordinary text right below it, a paragraph of its own, outside `start` and `end`.
 
 ### Sending a message once
 

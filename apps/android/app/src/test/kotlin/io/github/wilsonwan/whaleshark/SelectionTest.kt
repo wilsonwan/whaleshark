@@ -14,6 +14,7 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 class SelectionTest : ConversationFixture() {
@@ -334,10 +335,10 @@ class SelectionTest : ConversationFixture() {
         tag("send").assertIsNotEnabled()
         tag("excerpt-0")
             .assertHeightIsAtLeast(touchTarget)
-            .assertContentDescriptionEquals("From Agent: Shipping")
+            .assertContentDescriptionEquals("From Fake agent: Shipping")
             .performClick()
         settle()
-        text("From Agent").assertExists()
+        text("From Fake agent").assertExists()
         tag("excerpt-words").assert(hasAnyDescendant(hasText("Shipping")))
         tag("comment").performTextInput("From\nwhen? ")
         owner.value = Any()
@@ -348,7 +349,7 @@ class SelectionTest : ConversationFixture() {
         tag("comment").assertDoesNotExist()
         tag("excerpt-0")
             .assertTextEquals("From when? · Shipping")
-            .assertContentDescriptionEquals("Comment: From when?. From Agent: Shipping")
+            .assertContentDescriptionEquals("Comment: From when?. From Fake agent: Shipping")
         tag("send").performClick()
         settle()
         assertEquals("> Shipping\n\nFrom\nwhen?", machine.sentText())
@@ -380,7 +381,6 @@ class SelectionTest : ConversationFixture() {
         askAboutShipping()
         tag("excerpt-0").performClick()
         settle()
-        tag("go-to-excerpt").assertDoesNotExist()
         tag("copy-excerpt").performScrollTo().performClick()
         settle()
         assertEquals("Shipping", copied())
@@ -434,6 +434,7 @@ class SelectionTest : ConversationFixture() {
         settle()
         tag("excerpt-words").assert(hasAnyDescendant(hasText("$ ls\nsrc")))
         tag("comment").assertDoesNotExist()
+        tag("go-to-excerpt").assertDoesNotExist()
         tag("copy-excerpt").assertExists()
     }
 
@@ -528,6 +529,27 @@ class SelectionTest : ConversationFixture() {
         assertEquals("a3", quote.getValue("item").jsonPrimitive.content)
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 1.5f)
+    fun theWayToYourMessageLeavesTheButtonsOfAnAnswerFree() = runTest {
+        open(
+            2,
+            {
+                if (it == 1) row(it)
+                else said(it, (1..30).joinToString("\n\n") { line -> "Line $line" })
+            },
+        )
+        settle()
+        tag("own-message").assertContentDescriptionEquals("Your message")
+        val way = tag("own-message").getUnclippedBoundsInRoot()
+        val quote = tag("quote-part").getUnclippedBoundsInRoot()
+        assertTrue(quote.right <= way.left)
+        tag("quote-part").performClick()
+        settle()
+        tag("parts").assertExists()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
     @Test
     fun theOnlyPartIsChosenAndClosingAddsNothing() = runTest {
         open(2, { if (it == 1) row(it) else said(it, "Shipping is free.") })
