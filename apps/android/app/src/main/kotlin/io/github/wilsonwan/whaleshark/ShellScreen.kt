@@ -183,6 +183,7 @@ internal fun ShellScreen(shell: Shell) {
         rememberSaveable(stateSaver = ProjectAutomation.saver) {
             mutableStateOf<ProjectAutomation?>(null)
         }
+    val missionList = rememberMissionListState()
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
     val watch = activity?.watch
@@ -1281,6 +1282,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val missionActions =
                         MissionActions(
+                            missionList,
                             retain(missions.makes) {
                                 MissionDraft(
                                     originalComputer = sources.find { it.takesMissions }?.id
@@ -1635,10 +1637,11 @@ internal fun ShellScreen(shell: Shell) {
                                                             frameAt(Place.MISSIONS),
                                                             sources,
                                                             listed,
+                                                            missionList,
                                                             missionActions.refresh,
                                                             { row ->
                                                                 missionActions.open(
-                                                                    row.source.id,
+                                                                    row.connection,
                                                                     row.id,
                                                                 )
                                                             },

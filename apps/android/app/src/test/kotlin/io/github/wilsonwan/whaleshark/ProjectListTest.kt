@@ -1,0 +1,227 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.robolectric.annotation.Config
+
+private const val HOUR = 60 * 60_000L
+
+/** The list of projects with the shop, the garden and the letters, the last active one first. */
+@Config(qualifiers = "w400dp-h900dp")
+class ProjectListTest : ShellFixture() {
+    private val now = System.currentTimeMillis()
+
+    private fun row(name: String) = "project-${ScriptedMissions.id(name)}"
+
+    private fun TestScope.settle() = repeat(4) { flush() }
+
+    private fun chat(
+        name: String,
+        at: Long,
+        part: String? = null,
+        data: JsonObjectBuilder.() -> Unit = {},
+    ) =
+        FakeMachine.session(if (part == null) "chat-$name" else "$name-$part").sessionData {
+            put("lastActivity", at)
+            putJsonObject("mission") {
+                put("id", ScriptedMissions.id(name))
+                put("part", part?.let(ScriptedMissions::id))
+            }
+            data()
+        }
+
+    private fun FakeMachine.project(
+        name: String,
+        title: String,
+        needsYou: Int = 0,
+        archivedAt: Long? = null,
+        chat: String? = "chat-$name",
+    ) =
+        missions(
+            missions.add(
+                name,
+                title,
+                session = chat,
+                needsYou = needsYou,
+                archivedAt = archivedAt,
+            )
+        )
+
+    private fun FakeMachine.three() {
+        project("shop", "The new shop", needsYou = 2)
+        project("garden", "Garden for the street")
+        project("letters", "Letters to the city")
+    }
+
+    private suspend fun TestScope.open(
+        go: Boolean = true,
+        prepare: suspend FakeMachine.() -> Unit = { three() },
+    ): FakeMachine {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(
+                    FakeMachine.project(),
+                    chat("shop", now - HOUR),
+                    chat("garden", now - 2 * HOUR),
+                    chat("letters", now - 3 * HOUR),
+                ),
+            )
+        fake.prepare()
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        settle()
+        if (go) press("place-MISSIONS")
+        return fake
+    }
+
+    private fun TestScope.press(name: String) {
+        loaded(name)
+        tap(name)
+        settle()
+    }
+
+    private suspend fun TestScope.change(fake: FakeMachine, entity: JsonObject) {
+        fake.change(entity)
+        settle()
+    }
+
+    private fun top(name: String) = tag(name).fetchSemanticsNode().boundsInRoot.top
+
+    private fun order(vararg names: String) {
+        val shown = names.sortedBy { top(row(it)) }
+        assertEquals(names.toList(), shown)
+    }
+
+    private fun heard(name: String) =
+        tag(row(name)).fetchSemanticsNode().config[ContentDescription].single()
+
+    @Test
+    fun aRowSaysWhatIsNewAndThenHowOldItIs() = runTest {
+        val fake = open()
+        order("shop", "garden", "letters")
+        assertEquals("The new shop, 2 for you, 1 h ago", heard("shop"))
+        change(fake, chat("garden", now - 2 * HOUR) { put("unread", true) })
+        compose.onNodeWithTag("project-unread", useUnmergedTree = true).assertExists()
+        assertEquals("Garden for the street, unread, 2 h ago", heard("garden"))
+        press(row("garden"))
+        settle()
+        systemBack()
+        settle()
+        assertEquals("Garden for the street, 2 h ago", heard("garden"))
+        compose.onNodeWithTag("project-unread", useUnmergedTree = true).assertDoesNotExist()
+        change(fake, chat("garden", now - 2 * HOUR, "beds") { put("state", "working") })
+        assertEquals("Garden for the street, 1 working, 2 h ago", heard("garden"))
+    }
+
+    @Test
+    fun aProjectWithNewsMovesToTheTopButNotUnderTheFinger() = runTest {
+        val fake = open()
+        change(fake, chat("letters", now))
+        order("letters", "shop", "garden")
+        tag("projects").performTouchInput { down(Offset(width / 2f, height * 0.7f)) }
+        settle()
+        change(fake, chat("garden", now + 1))
+        order("letters", "shop", "garden")
+        tag("projects").performTouchInput { up() }
+        settle()
+        order("garden", "letters", "shop")
+    }
+
+    @Test
+    fun aPressOnARowThatJustMovedThereOpensNothing() = runTest {
+        val fake = open()
+        compose.mainClock.autoAdvance = false
+        change(fake, chat("letters", now))
+        compose.mainClock.advanceTimeBy(100)
+        tag("projects").performTouchInput { click(Offset(width / 2f, height * 0.25f)) }
+        compose.mainClock.autoAdvance = true
+        settle()
+        tag("projects").assertExists()
+        press(row("letters"))
+        tag("projects").assertDoesNotExist()
+    }
+
+    @Test
+    fun pinnedProjectsStandAboveAndTheBoxGoesWithTheFirst() = runTest {
+        val fake = open()
+        tag("projects-none-pinned").assertIsDisplayed()
+        change(fake, chat("letters", now - 3 * HOUR) { put("pinnedAt", 1) })
+        tag("projects-none-pinned").assertDoesNotExist()
+        order("letters", "shop", "garden")
+        compose.onNodeWithText("Pinned").assertIsDisplayed()
+        compose.onNodeWithText("More projects").assertIsDisplayed()
+    }
+
+    @Test
+    fun theFloatingButtonLeavesTheLastRowFree() = runTest {
+        open {
+            three()
+            repeat(20) { project("p$it", "Project $it") }
+        }
+        tag("project-new").assertIsEnabled()
+        tag("projects").performScrollToNode(hasTestTag(row("p0")))
+        tag("projects").performTouchInput { swipeUp() }
+        settle()
+        val last = tag(row("p0")).fetchSemanticsNode().boundsInRoot
+        assertTrue(last.bottom <= top("project-new"))
+        press("project-new")
+        tag("project-form").assertExists()
+    }
+
+    @Test
+    fun aNewProjectNeedsAComputerThatTakesOne() = runTest {
+        val fake = open()
+        fake.drop()
+        settle()
+        tag("project-new").assertIsNotEnabled()
+        fake.connect()
+        settle()
+        tag("project-new").assertIsEnabled()
+    }
+
+    @Test
+    fun withoutAProjectThePageSaysWhatOneIs() = runTest {
+        val fake = open { missions() }
+        compose.onNodeWithText("Give away a stream of work").assertIsDisplayed()
+        tag("project-new").assertIsDisplayed().assertIsEnabled()
+        fake.change(fake.missions.add("shop", "The new shop", session = "chat-shop"))
+        settle()
+        tag(row("shop")).assertIsDisplayed()
+        compose.onNodeWithText("Give away a stream of work").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp", fontScale = 2f)
+    fun everyRowCanBePressedWithLargeTextOnASmallPhone() = everyRowCanBePressed(320f)
+
+    @Test
+    @Config(qualifiers = "w844dp-h390dp-land")
+    fun everyRowCanBePressedOnATurnedPhone() = everyRowCanBePressed(844f)
+
+    @Test
+    @Config(qualifiers = "w1000dp-h800dp")
+    fun everyRowCanBePressedInAWideWindow() = everyRowCanBePressed(1000f)
+
+    private fun everyRowCanBePressed(width: Float) = runTest {
+        open()
+        for (name in listOf("shop", "garden", "letters")) {
+            tag("projects").performScrollToNode(hasTestTag(row(name)))
+            tag("projects").performTouchInput { swipeUp(durationMillis = 400) }
+            settle()
+            tag("projects").performScrollToNode(hasTestTag(row(name)))
+            val bounds = tag(row(name)).assertHeightIsAtLeast(56.dp).getUnclippedBoundsInRoot()
+            assertTrue(bounds.left >= 0.dp && bounds.right <= width.dp)
+        }
+    }
+}

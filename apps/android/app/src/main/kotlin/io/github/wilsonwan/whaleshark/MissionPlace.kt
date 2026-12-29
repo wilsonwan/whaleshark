@@ -184,6 +184,7 @@ internal fun rememberMissionPlace() =
     rememberSaveable(saver = MissionPlace.saver) { MissionPlace() }
 
 internal class MissionActions(
+    val list: MissionListState,
     val draft: MissionDraft,
     val refresh: Refresh?,
     val back: () -> Unit,
@@ -223,10 +224,11 @@ internal fun MissionsPlace(
                 frame,
                 sources,
                 place.waiting.takeIf { frame.wide },
+                actions.list,
                 actions.refresh,
                 { row ->
                     place.close()
-                    actions.open(row.source.id, row.id)
+                    actions.open(row.connection, row.id)
                 },
                 actions.create,
             )

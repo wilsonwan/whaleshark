@@ -177,6 +177,19 @@ internal class MissionThreads(
     val asks: List<MissionAsk>,
 )
 
+private fun List<ThreadSession>.own() = filter {
+    it.session.parent == null
+}
+    .maxWithOrNull(compareBy({ it.session.created }, { it.id }))
+
+/** Whether the part with these sessions works, as far as they can tell without its plan. */
+internal fun List<ThreadSession>.works(): Boolean {
+    val own = own()
+    val part = MissionPart("", "", PartState.WORKING, "", own?.id, emptyList(), 0)
+    return MissionThread(part, own?.id, own?.session, this, emptyList(), null).state ==
+        ThreadState.WORKING
+}
+
 /** The threads of a project, with one pass over the sessions of the [directory]. */
 internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot): MissionThreads {
     val mission = detail.mission.id
@@ -197,12 +210,9 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
     val threads =
         detail.parts.map { part ->
             val sessions = byPart[part.id].orEmpty()
-            val newest =
-                sessions
-                    .filter { it.session.parent == null }
-                    .maxWithOrNull(compareBy({ it.session.created }, { it.id }))
             val listed = directory.threadOf(mission, part.id)
-            val own = if (listed != null) listed.session else part.session ?: newest?.id
+            val own =
+                if (listed != null) listed.session else part.session ?: sessions.own()?.id
             val session = own?.let(directory::session)?.data as? EntityData.Session
             MissionThread(part, own, session, sessions, asks[part.id].orEmpty(), listed)
         }

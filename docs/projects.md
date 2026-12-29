@@ -92,10 +92,21 @@ projects apart.
 
 A computer with an older version of the server offers no colours.
 
-### On your phone
+## The list on your phone
 
-The list on the phone has no search, sorting, pins, colours or order of your own yet. There, a
-project is renamed in **Change the project**, and archiving does not ask first.
+**Projects** at the bottom shows all of them, with the last active one first. The projects that you
+pinned stand above the others.
+
+A row has the icon and the name. At its right end is a blue dot when the coordinator wrote something
+that you have not read, or else how long ago something last happened. Below the name stands only
+what there is to say:
+
+- **2 for you**: so many things wait for you. It stays until you answer them.
+- **3 working**: so many threads work or wait for room to start. **working** alone means that only
+  the coordinator does.
+- **Goal reached**, and the name of the computer when you have several.
+
+**New project** is the button at the lower right.
 
 ## Follow it
 
