@@ -539,6 +539,7 @@ function serverHandlers(
     (session) => sessions.restsAfterOwnTurn(session),
     (session, request) => hub.answered(session, request),
     (session, request) => sessions.personOnlyQuestion(session, request),
+    (mission) => hub.quieted(mission),
   );
   const { sleepBlock } = options;
   const awake = sleepBlock && keepAwake(parts, sessionClock, settings, sleepBlock);
@@ -1274,7 +1275,9 @@ function serverHandlers(
     start,
     send,
     notify: (session, notice) => notifications.about(session, notice),
+    standing: (session) => notifications.standing(session)?.request?.id,
     answered: (session, request) => notifications.answered(session, request),
+    quieted: (mission) => notifications.quiet(mission),
   });
   sessions.onStandingChanged = (id) => missions.standingChanged(id);
   const screenshots = new Screenshots({

@@ -14,7 +14,11 @@ const rows = [
     description: "Also for trust and secrets",
   },
   { kind: "question", name: "An agent has a question" },
-  { kind: "finished", name: "An agent finishes" },
+  {
+    kind: "finished",
+    name: "An agent finishes",
+    description: "Also when the coordinator of a project writes",
+  },
   { kind: "failed", name: "An agent fails" },
   { kind: "automation", name: "An automation fails" },
 ] as const;

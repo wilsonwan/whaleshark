@@ -134,6 +134,8 @@ function computer(
     },
     undefined,
     (session, request) => hub.answered(session, request),
+    undefined,
+    (mission) => hub.quieted(mission),
   );
   const keysPath = join(home, ".ssh/authorized_keys");
   return {
@@ -1077,6 +1079,75 @@ test("answering a coordinator ends only that question for phones catching up", a
   kiln.notifications.answered("s1", "q2");
   await pass(kiln);
   expect(catchUp()).toMatchObject({ notices: [{ notice: { session: "s1", ended: true } }] });
+});
+
+test("a notice of a project names it and its thread, and keeps the folder apart", async () => {
+  const lamp = await joined();
+  const line = { kind: "request", text: "Which colour?" };
+  const put = (kind: "mission" | "mission-thread", id: string, title: string) =>
+    lamp.directory.put({ kind, id, data: { title } } as unknown as EntityChange);
+  const tell = async (session: string, data: object, before: object = {}) => {
+    lamp.session({ mission: { id: "m", part: "t" }, ...before }, session);
+    lamp.session({ mission: { id: "m", part: "t" }, ...data }, session);
+    await pass(lamp);
+    return lamp.sent.splice(0).flat()[0];
+  };
+  const asking = (id: string) => ({ ...asks(id), title: "Session", line });
+  expect(await tell("s1", asking("r1"))).toMatchObject({ title: "Session", text: line.text });
+
+  put("mission", "m", "The new shop");
+  expect(await tell("s2", asking("r2"))).toMatchObject({
+    title: "The new shop",
+    text: "Session: Which colour?",
+    project: "shop",
+  });
+  put("mission-thread", "t", `Fix the login ${"a".repeat(80)}`);
+  const thread = `Fix the login ${"a".repeat(45)}…`;
+  for (const parent of [null, "s2"])
+    expect(await tell(`s3${parent}`, { ...asking("r3"), parent })).toMatchObject({
+      title: "The new shop",
+      text: `${thread}: Which colour?`,
+      project: "shop",
+    });
+  put("mission-thread", "t", "Fix the login");
+  expect(await tell("s4", { ...asking("r4"), line: undefined })).toMatchObject({
+    text: "Fix the login: Needs you",
+  });
+  const about = (session: string, cause: string) =>
+    lamp.notifications.about(session, { cause, request: null });
+  lamp.session({ ...failed(), mission: { id: "m", part: "t" } }, "s5");
+  about("s5", "failed");
+  await pass(lamp);
+  expect(lamp.sent.splice(0).flat()).toMatchObject([
+    { title: "The new shop", text: "Fix the login", project: "shop" },
+  ]);
+  const answer = { kind: "answer", text: "The login works." };
+  lamp.session({ state: "done", mission: { id: "m" }, line: answer }, "s6");
+  about("s6", "finished");
+  await pass(lamp);
+  expect(lamp.sent.splice(0).flat()).toMatchObject([
+    { cause: "finished", title: "The new shop", text: "The login works.", project: "shop" },
+  ]);
+});
+
+test("a project that is made quiet ends its notices, and so does a thread that works well again", async () => {
+  const lamp = await joined();
+  const ends = async () => {
+    await pass(lamp);
+    return lamp.sent.splice(0).flat();
+  };
+  const part = { mission: { id: "m", part: "t" } };
+  for (const id of ["s1", "s2", "s3"]) {
+    lamp.session({ ...failed(), ...(id !== "s3" && part) }, id);
+    lamp.notifications.about(id, { cause: "failed", request: null });
+  }
+  await ends();
+  lamp.session({ state: "working", ...part }, "s1");
+  expect(await ends()).toEqual([]);
+  lamp.session({ state: "done", ...part }, "s1");
+  expect(await ends()).toMatchObject([{ session: "s1", ended: true }]);
+  lamp.notifications.quiet("m");
+  expect(await ends()).toMatchObject([{ session: "s2", ended: true }]);
 });
 
 test("turning the hub off cancels admissions still waiting for SSH discovery", async () => {

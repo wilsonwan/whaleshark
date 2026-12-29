@@ -4,6 +4,7 @@ import {
   maxRequestKindLength,
   maxStandingNotifications,
   type Notification,
+  type SessionEntity,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
 import type { GuestNotice } from "../guests/own-copy.ts";
@@ -37,6 +38,8 @@ export function observeNotifications(
   const standing = new Map<string, Notification>();
   /** The questions of a coordinator that notifications are about, as no session has them open. */
   const asked = new Set<string>();
+  const levelOf = ({ data: { mission } }: SessionEntity) =>
+    mission && directory.get("mission", mission.id)?.data.notify;
   function make(key: string, about: string, notification: Notification, request: string) {
     standing.set(key, notification);
     if (standing.size > maxStandingNotifications) {
@@ -67,6 +70,7 @@ export function observeNotifications(
         standing.get(key),
         ownTurnEnded(session),
         personOnlyQuestion,
+        levelOf(current),
       );
       if (decision === undefined) return;
       const about = standing.get(key)?.request?.id;
@@ -114,6 +118,13 @@ export function observeNotifications(
         { id: randomUUID(), session, ...notice, at: clock.now() },
         notice.request ? quote(notice.request.kind, maxRequestKindLength) : "none",
       );
+    },
+    standing: (session: string) => standing.get(sessionKey(session)),
+    /** Takes away what stands about the sessions of a mission. */
+    quiet(mission: string) {
+      for (const [key, { session }] of standing)
+        if (session && directory.get("session", session)?.data.mission?.id === mission)
+          standing.delete(key);
     },
     answered(session: string, request: string) {
       asked.delete(request);

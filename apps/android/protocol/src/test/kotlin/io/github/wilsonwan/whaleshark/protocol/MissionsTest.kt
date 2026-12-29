@@ -273,7 +273,7 @@ class MissionsTest {
         val plan = mission.plan
         assertNull(Missions.change(id, plan, plan.copy(coordinator = MissionAgent("other"))))
         assertEquals(
-            params("missions.update").filterNot { "color" in it },
+            params("missions.update").filter { "color" !in it && "notify" !in it },
             listOf(
                     plan.copy(rules = "- Decide by yourself."),
                     plan.copy(
@@ -354,5 +354,30 @@ class MissionsTest {
             )
         assertEquals("a_b-_".padEnd(22, 'x'), notice("a_b-_".padEnd(22, 'x')).request?.id)
         assertThrows(JsonReadException::class.java) { notice("a_b") }
+    }
+
+    @Test
+    fun howMuchAMissionNotifiesIsReadAndSent() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun short(json: JsonObject) = entity("mission", json) as EntityData.Mission
+        assertEquals("coordinator-and-needs-you", short(data).notify)
+        assertEquals("at-night", short(data.with("notify", "at-night")).notify)
+        val older = JsonObject(data - "notify")
+        assertNull(short(older).notify)
+        assertNull(entity("mission", data.with("notify", "At night")))
+        assertEquals("coordinator-and-needs-you", detail().mission.notify)
+        val known = params("missions.update").mapNotNull { it["notify"]?.jsonPrimitive?.content }
+        assertTrue(MissionNotices.entries.map { it.wire }.containsAll(known))
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("notify", "nothing")
+            },
+            Missions.notify(id, MissionNotices.NOTHING).params,
+        )
+        assertEquals(
+            listOf("all", "coordinator-and-needs-you", "coordinator", "needs-you", "nothing"),
+            MissionNotices.entries.map { it.wire },
+        )
     }
 }

@@ -26,7 +26,7 @@ const question = (text: string) => ({
   options: [] as const,
   written: true as const,
 });
-const body = (request: Request) => lines("S", askedBy(request), undefined, "P").body;
+const body = (request: Request) => lines({ title: "S" }, askedBy(request), undefined, "P").body;
 
 test.each([
   [approval({ kind: "command", command: " git push\n" }), "Run this command? git push · P"],

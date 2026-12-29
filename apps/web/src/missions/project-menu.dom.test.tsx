@@ -40,7 +40,7 @@ async function open(source = friendsSource()) {
   return { ...app, source, menu, key, coordinator, mission };
 }
 
-test("the menu has the items of the chat first, and an archived project only one of its own", async () => {
+test("the menu has the items of the chat first, and an archived project only two of its own", async () => {
   const { user, menu, key } = await open();
   await menu();
   expect(names()).toEqual([
@@ -50,6 +50,7 @@ test("the menu has the items of the chat first, and an archived project only one
     "Rename",
     "Icon and colour",
     "Change the project",
+    "Notifications",
     "Archive the project",
   ]);
   await user.keyboard("{Escape}");
@@ -58,7 +59,7 @@ test("the menu has the items of the chat first, and an archived project only one
   await user.click(await screen.findByRole("button", { name: "Archive" }));
   await screen.findByText("This project is archived.");
   await menu();
-  expect(names()).toEqual(["Your messages", "Bring back"]);
+  expect(names()).toEqual(["Your messages", "Notifications", "Bring back"]);
   await user.keyboard("p");
   expect(screen.getByRole("menu")).toBeTruthy();
   await user.keyboard("a");

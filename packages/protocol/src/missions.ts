@@ -4,6 +4,7 @@ import {
   entityIdSchema,
   missionColorSchema,
   missionIdSchema,
+  missionNoticesSchema,
   missionThreadSchema,
   modelIdSchema,
   pullRequestSummarySchema,
@@ -25,6 +26,19 @@ export const missionThreadsFeature = "mission-threads";
 export const missionUsageFeature = "mission-usage";
 export const missionThreadEditsFeature = "mission-thread-edits";
 export const missionThreadItemsFeature = "mission-thread-items";
+/** A server that announces it takes, sends and applies `notify`. An app shows and changes it. */
+export const missionNoticesFeature = "mission-notices";
+
+/** How much a mission notifies, from the most to the least. */
+export const missionNoticeLevels = [
+  "all",
+  "coordinator-and-needs-you",
+  "coordinator",
+  "needs-you",
+  "nothing",
+] as const;
+export type MissionNoticeLevel = (typeof missionNoticeLevels)[number];
+export const defaultMissionNotices = "coordinator-and-needs-you";
 
 export const missionLimits = {
   title: 100,
@@ -140,6 +154,8 @@ export const missionSchema = definition.extend({
   session: entityIdSchema.nullable(),
   /** The decisions made after this were not seen yet. */
   seenAt: safeCount(),
+  /** Absent from a server without `mission-notices`. */
+  notify: missionNoticesSchema.optional(),
   createdAt: safeCount(),
   updatedAt: safeCount(),
   archivedAt: safeCount().nullable(),
@@ -209,7 +225,10 @@ const missionUsageFigures = usageFiguresSchema.extend({
     .array(z.object({ agent: agentIdSchema, model: modelIdSchema.nullable() }))
     .max(missionLimits.usageModels),
 });
-const edits = definition.omit({ coordinator: true }).partial();
+const edits = definition
+  .omit({ coordinator: true })
+  .extend({ notify: z.enum(missionNoticeLevels) })
+  .partial();
 
 export const missionMethods = {
   /**

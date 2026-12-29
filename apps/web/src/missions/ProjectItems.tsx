@@ -1,3 +1,4 @@
+import type { MissionNoticeLevel } from "@whaleshark/protocol";
 import {
   Archive,
   ArchiveRestore,
@@ -13,6 +14,7 @@ import {
 import { Fragment, type ReactNode } from "react";
 import { MenuItem, MenuSeparator } from "../ui/Menu";
 import type { Project } from "./acts";
+import { NoticeMenu } from "./NoticeMenu";
 
 /** What the entries do where the menu was opened. */
 export interface ProjectDoing {
@@ -23,6 +25,8 @@ export interface ProjectDoing {
   /** Absent where the project has no place of its own. */
   move?: (() => void) | undefined;
   change: () => void;
+  /** The menu stays open after it, until that fails. */
+  notices: (level: MissionNoticeLevel) => void;
   /** Asks first. */
   archive: () => void;
   bringBack: () => void;
@@ -80,8 +84,10 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
 
 /** What a person can do with a project, wherever it is shown. */
 export function ProjectItems({ project, doing }: { project: Project; doing: ProjectDoing }) {
-  return entriesOf(project, doing).map(({ name, icon, letter, off, run, apart }) => (
+  const entries = entriesOf(project, doing);
+  return entries.map(({ name, icon, letter, off, run, apart }, index) => (
     <Fragment key={name}>
+      {index === entries.length - 1 && <NoticeMenu project={project} onChange={doing.notices} />}
       {apart && <MenuSeparator />}
       <MenuItem icon={icon} letter={letter} disabled={off} onClick={run}>
         {name}

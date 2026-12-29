@@ -2016,10 +2016,12 @@ const mission = {
   reached: null,
   session: sessionId,
   seenAt: 1766048400000,
+  notify: "coordinator-and-needs-you",
   createdAt: 1766048400000,
   updatedAt: 1766048460000,
   archivedAt: null,
 };
+const { notify: _, ...olderMission } = mission;
 const missionDecision = {
   id: "Zx8Cv7Bn6Ma5Sd4Fg3Hj2K",
   what: "Orders are kept for ten years",
@@ -2175,7 +2177,7 @@ const noUsage = {
   priced: "unpriced",
 };
 const turnedDownThreadId = "Wd4Rt7Yk1Mn8Bv5Cx2Zq9L";
-const missionExamples = {
+export const missionExamples = {
   "missions.create": {
     params: [
       { ...missionDefinition, mode: "auto" },
@@ -2198,10 +2200,15 @@ const missionExamples = {
       { ...missionKey, color: "light-green", ifUnchanged: { color: "" } },
       { ...missionKey, icon: "", color: "" },
       { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
+      { ...missionKey, notify: "nothing" },
+      { ...missionKey, notify: "all", ifUnchanged: { notify: "coordinator-and-needs-you" } },
     ],
     result: [
       { mission: { ...mission, title: "Shop", maxSessions: 2 } },
+      { mission: { ...mission, notify: "nothing" } },
+      { mission: { ...mission, notify: "at-night" } },
       { mission: { ...mission, color: undefined } },
+      { mission: olderMission },
     ],
   },
   "missions.get": {
@@ -2370,6 +2377,7 @@ const missionDirectory = [
           total: 7,
           needsYou: 1,
           newDecisions: 2,
+          notify: mission.notify,
           createdAt: mission.createdAt,
           updatedAt: mission.updatedAt,
           archivedAt: null,

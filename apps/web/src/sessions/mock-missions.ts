@@ -1,4 +1,5 @@
 import {
+  defaultMissionNotices,
   maxThreadAboutLength,
   missionIndexFile,
   missionLimits,
@@ -175,7 +176,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
 
   function publish(one: MockMission) {
     held.set(one.mission.id, one);
-    const { id, title, icon, color, state, session, createdAt, updatedAt, archivedAt } =
+    const { id, title, icon, color, state, session, notify, createdAt, updatedAt, archivedAt } =
       one.mission;
     const parts = plannedParts(one);
     store.apply([
@@ -195,6 +196,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
           newDecisions: (one.decisions ?? []).filter(
             ({ differs, at }) => differs && at > one.mission.seenAt,
           ).length,
+          ...(notify !== undefined && { notify }),
           createdAt,
           updatedAt,
           archivedAt,
@@ -219,6 +221,7 @@ export function mockMissions(given: readonly MockMission[] = []) {
         rules: "",
         ...fields,
         id: String(++sequence).padStart(22, "0"),
+        notify: defaultMissionNotices,
         state: "working",
         reached: null,
         session: null,
