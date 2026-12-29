@@ -15,6 +15,7 @@ import {
 } from "./rule-changes.ts";
 import { MissionStore, newId } from "./store.ts";
 import { addParts, begin, type Harness, launchPart, settle, setup } from "./test-missions.ts";
+import { question } from "./test-pauses.ts";
 
 describe("the edits", () => {
   const change = (rules: string, ...edits: RuleEdit[]) => editedRules(rules, edits);
@@ -523,6 +524,31 @@ test("an undo brings the old rules back, marks the line and can be repeated", as
   expect((await undo(h, id, chief)).mission.rules).toBe("- Mine.");
   expect(rows(h)).toEqual([row]);
   expect(linesOf(h, chief)).toEqual([after]);
+});
+
+test("a change is undone during a pause too, and everybody hears of it after the pause", async () => {
+  const { h, id, chief } = await project();
+  const [part] = await addParts(h, chief, "Waits");
+  const waits = await launchPart(h, chief, part!);
+  h.report(waits, question);
+  await write(h, chief);
+  await change(h, chief);
+  await h.end(chief);
+  const { steers } = h.agentOf(waits);
+  h.report(waits, { type: "message-taken", key: steers[0]!.key });
+  await h.ask("missions.pause", { id, paused: true });
+  expect((await undo(h, id, chief)).mission.rules).toBe(rules);
+  const { mission } = await undo(h, id, chief);
+  expect(mission).toMatchObject({ rules, pausedAt: expect.any(Number) });
+  expect(linesOf(h, chief)).toMatchObject([{ text: rulesUndoneText, rules: { undone: true } }]);
+  expect(steers).toHaveLength(1);
+  await h.ask("missions.pause", { id, paused: false });
+  expect(steers).toHaveLength(2);
+  expect(steers[1]!.text).toContain(rules);
+  expect(steers[1]!.text).not.toContain(added);
+  await write(h, chief, "Hello");
+  expect(lastTurn(h, chief)).toMatch(/Nothing on Fridays.*Hello$/s);
+  expect(lastTurn(h, chief)).not.toContain(added);
 });
 
 test("after another change only this one is undone, or nothing", async () => {

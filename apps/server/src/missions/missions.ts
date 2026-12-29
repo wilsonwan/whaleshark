@@ -2594,7 +2594,7 @@ export class Missions {
   undoRules({ id, change }: ParsedParams<"missions.undoRules">): Result<"missions.undoRules"> {
     this.#store.get(id);
     this.#rules.check(id, change);
-    if (this.#rules.undo(this.#activeMission(id), change)) this.#announce(id);
+    if (this.#rules.undo(this.#openMission(id), change)) this.#announce(id);
     return { mission: this.#read(id) };
   }
 

@@ -3450,7 +3450,8 @@ and `sessions.goOn` with `on`, whoever sends them, and nothing is queued. The
 report of a subagent, and the end of a command that a session started, wait in
 the queue of their session. A timed run of a schedule that belongs to the
 mission is `skipped`, and `schedules.runNow` is refused. Stopping, renaming,
-settings, editing the queue, resolving a thread and archiving work as always.
+settings, editing the queue, resolving a thread, undoing a change of the rules
+and archiving work as always.
 `missions.startThreads` and `missions.changeTask` are refused too. Threads that
 wait in line stay there, and go on once the mission is resumed.
 A thread whose turn waits for the person hears of a changed goal or rules once
