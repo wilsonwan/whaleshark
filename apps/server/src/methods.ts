@@ -901,6 +901,7 @@ function serverHandlers(
     quickReplies: () => sideChats?.quick,
     quickEnabled: (agent) => settings.values.quickReplies?.[agent] ?? quickReplyDefault(agent),
     sideChatWorking: (id) => sideChats?.working(id) ?? false,
+    checkSideChatRecovery: (id) => sideChats?.checkRecovery(id),
     closeSideChats: (id) => sideChats?.closeSession(id),
     closeTerminals: async (id, removal) => {
       await Promise.all([
@@ -1857,9 +1858,10 @@ function serverHandlers(
           db: parts.db,
           runGit,
           clock: sessionClock,
-          checkSessions: (id) => sessions.checkRelocation(id),
-          refresh: async (id, trustChanged) => {
-            reopenProjectSessions(id, "the folder of its project changed", !trustChanged);
+          checkSessions: (id, trustChanged) => sessions.checkRelocation(id, trustChanged),
+          reopen: (id, trustChanged) =>
+            reopenProjectSessions(id, "the folder of its project changed", !trustChanged),
+          refresh: async (id) => {
             await sessions.checkWorktrees(id);
             await shared.relocated(id);
           },

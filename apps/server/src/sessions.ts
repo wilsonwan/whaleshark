@@ -514,6 +514,7 @@ export interface SessionsOptions {
   quickReplies?: () => QuickReplies | undefined;
   quickEnabled?: (agent: string) => boolean;
   sideChatWorking?: (session: string) => boolean;
+  checkSideChatRecovery?: (session: string) => void;
   closeSideChats?: (session: string) => Promise<void> | undefined;
   /** Closes the terminals of a session. It never rejects. */
   closeTerminals?: (sessionId: string, removal?: boolean) => Promise<void>;
@@ -4812,12 +4813,14 @@ export class Sessions implements ToolSessions {
     }
   }
 
-  #requireRecoveryReference(live: Live | undefined) {
-    if (live?.adapter && !live.record.reference) {
+  #requireRecoverableAgents(id: string) {
+    this.#options.checkSideChatRecovery?.(id);
+    const live = this.#find(id);
+    if (live?.adapter && (!live.record.reference || live.adapter.canResume === false)) {
       const agent = this.#findAdapter(live.record.agent)?.name ?? "This program";
       throw new MethodError(
         errorCode.notAllowed,
-        `${agent} cannot resume this conversation in another folder. Restore the original folder and check again.`,
+        `${agent} cannot resume this conversation after it closes. Restore the original folder and check again.`,
       );
     }
   }
@@ -4830,11 +4833,13 @@ export class Sessions implements ToolSessions {
     return projectSessionIds(this.#options.db, project).filter((id) => this.usesProjectFolder(id));
   }
 
-  async checkRelocation(project: string) {
-    const ids = this.#projectUsers(project);
+  async checkRelocation(project: string, trustChanged: boolean) {
     const checkIdle = () => {
       this.#refuseProjectRemoval(project);
-      for (const id of this.#projectUsers(project)) {
+      const affected = trustChanged
+        ? projectSessionIds(this.#options.db, project)
+        : this.#projectUsers(project);
+      for (const id of affected) {
         const live = this.#find(id);
         this.#refusePendingChange(id);
         if (
@@ -4847,11 +4852,11 @@ export class Sessions implements ToolSessions {
           live?.switching.size
         )
           throw changeInProgress();
-        this.#requireRecoveryReference(live);
+        this.#requireRecoverableAgents(id);
       }
     };
     checkIdle();
-    await this.#requireResume(ids);
+    await this.#requireResume(this.#projectUsers(project));
     return checkIdle;
   }
 
@@ -4880,7 +4885,7 @@ export class Sessions implements ToolSessions {
           throw changeInProgress();
         this.adapter(live.record.agent);
         checkFolder();
-        this.#requireRecoveryReference(live);
+        this.#requireRecoverableAgents(session);
         return live;
       };
       check();

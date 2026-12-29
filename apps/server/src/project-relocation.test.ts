@@ -14,6 +14,7 @@ import { missionNamesFeature } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { testAdapter } from "./test-sessions.ts";
 import { git, initRepository } from "./git-test-support.ts";
+import * as presence from "./worktree-presence.ts";
 import {
   dataDir,
   head,
@@ -410,9 +411,48 @@ test("a renamed repository keeps its sessions and repairs its marked worktrees",
   expect(scene.agent.last().options.folder).toBe((await scene.details(first)).folder);
 });
 
-test.each([false, true])(
-  "relocation reopens a worktree and its side chat only if trust changes (trust reset: %s)",
-  async (reset) => {
+test.each([
+  { saved: false, canResume: true },
+  { saved: true, canResume: false },
+])(
+  "a worktree agent that cannot reopen blocks a trust reset but allows a rename (saved: $saved)",
+  async ({ saved, canResume }) => {
+    const scene = await open();
+    const { project, call } = scene;
+    const session = await scene.start();
+    scene.agent.manual.canResume = canResume;
+    if (saved) await savedTurn(scene, session);
+    else await scene.turnDone(session);
+    const path = join(root, "different");
+    initRepository(env, path);
+    const renamed = join(root, "renamed");
+    renameSync(repo, renamed);
+
+    const { warning, confirm } = await call("projects.relocate", { project, path });
+    expect(warning).toContain("no first commit");
+    await expect(call("projects.relocate", { project, path, confirm })).rejects.toThrow(
+      /cannot resume/,
+    );
+    expect(scene.directory.get("project", project)?.data).toMatchObject({
+      path: repo,
+      trust: "trusted",
+    });
+    expect(scene.agent.last().closes).toBe(0);
+
+    expect((await call("projects.relocate", { project, path: renamed })).warning).toBe("");
+    await scene.turnDone(session, "continue");
+    expect(scene.agent.opened).toHaveLength(1);
+    expect(scene.agent.last().turns).toEqual(["go", "continue"]);
+  },
+);
+
+test.each([
+  { reset: false, asked: false },
+  { reset: true, asked: false },
+  { reset: true, asked: true },
+])(
+  "relocation protects an open worktree and its side chat (trust reset: $reset, question asked: $asked)",
+  async ({ reset, asked }) => {
     const program = testAdapter("other");
     const { call, project, db } = await open({
       grant: true,
@@ -429,16 +469,48 @@ test.each([false, true])(
     await vi.waitFor(() => expect(program.last().turns).toHaveLength(1));
     program.report({ type: "reference", reference: "main" });
     program.report({ type: "turn-ended", outcome: "done" });
-    await call("sideChats.open", { session });
+    const { chat } = await call("sideChats.open", { session });
     await vi.waitFor(() => expect(program.opened).toHaveLength(2));
+    if (asked) {
+      await call("sideChats.send", { chat: chat.id, text: "What changed?" });
+      await vi.waitFor(() => expect(program.last().turns).toHaveLength(1));
+      program.report({ type: "turn-ended", outcome: "done" });
+    }
     const path = join(root, "new");
     renameSync(repo, path);
     if (reset) db.prepare("DELETE FROM settings WHERE name=?").run("projectIdentity/" + project);
     const review = await call("projects.relocate", { project, path });
+    if (asked) {
+      await expect(
+        call("projects.relocate", { project, path, confirm: review.confirm }),
+      ).rejects.toThrow(/side chat cannot resume/);
+      expect(program.opened.map((entry) => entry.closes)).toEqual([0, 0]);
+      return;
+    }
     if (reset) await call("projects.relocate", { project, path, confirm: review.confirm });
     expect(program.opened.map((entry) => entry.closes)).toEqual(reset ? [1, 1] : [0, 0]);
   },
 );
+
+test("an agent opened in the new location during worktree repair stays open", async () => {
+  const scene = await open();
+  const { call, project, db } = scene;
+  const session = await inProject(scene);
+  await scene.start();
+  const path = join(root, "renamed");
+  renameSync(repo, path);
+  db.prepare("DELETE FROM settings WHERE name=?").run("projectIdentity/" + project);
+  const { confirm } = await call("projects.relocate", { project, path });
+  const repair = presence.repairRecord;
+  vi.spyOn(presence, "repairRecord").mockImplementationOnce(async (...args) => {
+    await call("projects.setTrust", { project, trust: "trusted" });
+    await scene.turnDone(session);
+    return repair(...args);
+  });
+  await call("projects.relocate", { project, path, confirm });
+  expect(scene.agent.last().options.folder).toBe(path);
+  expect(scene.agent.last().closes).toBe(0);
+});
 
 test("a different Git repository needs a yes for that place and refuses another added folder", async () => {
   const scene = await open();
