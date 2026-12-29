@@ -19,7 +19,7 @@ import { Mark } from "../../ui/Mark";
 import { archive, type Project } from "../acts";
 import { StateBar } from "../StateBar";
 import { useMission, useProject } from "../use";
-import { SettingsContext, type Settings } from "./context";
+import { SettingsContext, type RemovedFile, type Settings } from "./context";
 import { createDrafts, problemOf, type Draft } from "./drafts";
 import { useMissingFolders, usePlaces } from "./missing-folders";
 import {
@@ -140,6 +140,13 @@ function Shown({ opened }: { opened: OpenedSettings }) {
       </div>
       {detail ? (
         <Loaded {...{ opened, project, detail, drafts, isWide, popup, ask: askAbout }} />
+      ) : project.isAway ? (
+        <div className="px-6 py-3">
+          <AwayBar
+            machine={place.machine}
+            words="The settings of this project can be read once it is back."
+          />
+        </div>
       ) : failure ? (
         <div role="alert" className="flex flex-col items-start gap-2 px-6 py-3">
           {failure}
@@ -195,12 +202,16 @@ function Loaded({
   const [at, setAt] = useState(opened.at);
   const [file, setFile] = useState<string>();
   const lastFile = useRef<string>(undefined);
+  const [removed, setRemoved] = useState<readonly RemovedFile[]>([]);
+  const [seen, setSeen] = useState<ReadonlySet<Settings["section"]>>(new Set());
   if (from !== opened.at) {
     setFrom(opened.at);
     setAt(opened.at);
   }
   const shown = sections.filter(({ isThere }) => isThere?.(mission) ?? true);
   const { value: section } = sectionOf(at, shown);
+  if (!seen.has(section)) setSeen(new Set([...seen, section]));
+  if (section !== "memory" && removed.length) setRemoved([]);
   const locked = project.isAway
     ? "away"
     : mission.archivedAt !== null || project.data.archivedAt !== null
@@ -245,6 +256,8 @@ function Loaded({
     file,
     openFile,
     lastFile,
+    removed,
+    setRemoved,
     missing,
     lookAgain,
   };
@@ -291,10 +304,11 @@ function Loaded({
             );
           })}
         </Tabs.List>
-        {shown.map(({ value, label, Panel }) => (
+        {shown.map(({ value, label, Panel, isKept = false }) => (
           <Tabs.Panel
             key={value}
             value={value}
+            keepMounted={isKept && seen.has(value)}
             className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
           >
             <div
@@ -333,6 +347,11 @@ function Entry({
   );
 }
 
+function AwayBar({ machine, words }: { machine: string; words: string }) {
+  const name = useMachineName(machine);
+  return <StateBar label="Not connected" words={`${name} is not connected. ${words}`} />;
+}
+
 /** Says why nothing can be changed now. */
 function LockedBar({
   project,
@@ -341,7 +360,6 @@ function LockedBar({
   project: Project;
   locked: NonNullable<Settings["locked"]>;
 }) {
-  const name = useMachineName(project.machine);
   const [failure, setFailure] = useState("");
   const button = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -349,9 +367,9 @@ function LockedBar({
     if (!active || active === document.body) button.current?.focus();
   }, [locked]);
   return locked === "away" ? (
-    <StateBar
-      label="Not connected"
-      words={`${name} is not connected. You can read everything here, and change it once it is back.`}
+    <AwayBar
+      machine={project.machine}
+      words="You can read everything here, and change it once it is back."
     />
   ) : (
     <StateBar

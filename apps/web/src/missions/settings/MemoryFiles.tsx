@@ -1,24 +1,21 @@
 import { missionIndexFile } from "@whaleshark/protocol";
 import { ChevronRight } from "lucide-react";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { agoText, useMinuteClock, type MissionDetail } from "../../sessions";
+import { agoText, useMinuteClock } from "../../sessions";
 import { Button } from "../../ui/Button";
 import { Failure } from "../rows";
-import { useSettings } from "./context";
+import { useSettings, type RemovedFile } from "./context";
 import { isConflict, wordsOf } from "./saving";
-
-type File = MissionDetail["files"][number];
 
 export const fileTitle = (name: string) =>
   name === missionIndexFile ? "Overview" : name.replace(/\.md$/, "").replaceAll("-", " ");
 
-/** The files of the memory, the overview first. One that was removed can come back until this is left. */
+/** The files of the memory, the overview first. One that was removed can come back until the section is left. */
 export function MemoryFiles() {
-  const { project, detail, locked, openFile, lastFile } = useSettings();
+  const { project, detail, locked, openFile, lastFile, removed, setRemoved } = useSettings();
   const { store, id } = project;
   const { keepsFiles } = useSyncExternalStore(store.subscribe, store.missions);
   const now = useMinuteClock();
-  const [removed, setRemoved] = useState<readonly { file: File; text: string }[]>([]);
   const [failure, setFailure] = useState<{ name: string; text: string }>();
   const [busy, setBusy] = useState<string>();
   const list = useRef<HTMLUListElement>(null);
@@ -52,7 +49,7 @@ export function MemoryFiles() {
       setBusy(undefined);
     }
   }
-  const remove = (file: File) =>
+  const remove = (file: RemovedFile["file"]) =>
     run(file.name, async () => {
       const { name } = file;
       const { text, updatedAt } = await store.call("missions.readFile", { id, name });

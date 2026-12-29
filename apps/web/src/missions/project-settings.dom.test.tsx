@@ -439,6 +439,20 @@ describe("the memory", () => {
     expect(await read()).toBe("It lasts until May.");
   });
 
+  test("a removed file can come back after another one was read, until the section is left", async () => {
+    const { user } = await open(sourceWith(), { section: "memory" });
+    const removed = () => dialog().queryByRole("button", { name: "Undo, signing" });
+    await user.click(button("Remove signing"));
+    await dialog().findByText("Removed");
+    await user.click(button(/^Overview/));
+    await user.click(await dialog().findByRole("button", { name: "Back to the files" }));
+    expect(removed()).toBeTruthy();
+    await user.click(dialog().getByRole("tab", { name: "General" }));
+    await user.click(dialog().getByRole("tab", { name: "Memory" }));
+    expect(button(/^Overview/)).toBeTruthy();
+    expect(removed()).toBeNull();
+  });
+
   test("Undo is refused when a file of that name came meanwhile", async () => {
     const { user, source } = await open(sourceWith(), { section: "memory" });
     await user.click(button("Remove signing"));
@@ -507,29 +521,61 @@ describe("places to work", () => {
     await waitFor(async () => expect((await missionOf(source)).folders).toEqual(["p1"]));
   });
 
-  test("a repository is cloned, and its folder joins the project when it is there", async () => {
-    useFastClock();
-    const { user, source } = await open(
-      sourceWith(
-        {},
-        {
-          repositories: {
-            others: [{ owner: "ada", name: "engine", private: false, description: "" }],
-          },
-        },
-      ),
-      at,
-    );
+  async function openAndClone() {
+    const others = [{ owner: "ada", name: "engine", private: false, description: "" }];
+    const app = await open(sourceWith({}, { repositories: { others } }), at);
+    const { user } = app;
     await user.click(await dialog().findByRole("button", { name: "Find, make or clone one…" }));
     const add = within(await screen.findByRole("dialog", { name: "Add folder" }));
     await user.click(add.getByRole("textbox"));
     await user.paste("https://github.com/ada/engine.git");
     await user.click(await add.findByRole("button", { name: /^Clone/ }));
-    await waitFor(async () => expect((await missionOf(source)).folders).toHaveLength(2), {
-      timeout: 6000,
-    });
+    await dialog().findByRole("list", { name: "Repositories on their way" });
+    return app;
+  }
+  const slow = { timeout: 6000 };
+  const isOnItsWay = () =>
+    dialog().queryByRole("list", { name: "Repositories on their way" }) !== null;
+
+  test("a repository is cloned, and its folder joins the project when it is there", async () => {
+    useFastClock();
+    const { source } = await openAndClone();
+    await waitFor(async () => expect((await missionOf(source)).folders).toHaveLength(2), slow);
     expect(await dialog().findByRole("button", { name: "Remove engine" })).toBeTruthy();
-    expect(dialog().queryByRole("list", { name: "Repositories on their way" })).toBeNull();
+    expect(isOnItsWay()).toBe(false);
+  });
+
+  test("a cloned repository also joins while another section is open", async () => {
+    useFastClock();
+    const { user, source } = await openAndClone();
+    await user.click(dialog().getByRole("tab", { name: "General" }));
+    expect((await missionOf(source)).folders).toHaveLength(1);
+    await waitFor(async () => expect((await missionOf(source)).folders).toHaveLength(2), slow);
+    await user.click(dialog().getByRole("tab", { name: "Places to work" }));
+    expect(await dialog().findByRole("button", { name: "Remove engine" })).toBeTruthy();
+    expect(isOnItsWay()).toBe(false);
+  });
+
+  test("a cloned repository that could not join meanwhile says so later", async () => {
+    useFastClock();
+    const { user, call } = await openAndClone();
+    await user.click(dialog().getByRole("tab", { name: "General" }));
+    call.mockRejectedValue(new Error("The disk is full."));
+    await waitFor(() => expect(updates(call)).toHaveLength(1), slow);
+    await user.click(dialog().getByRole("tab", { name: "Places to work" }));
+    expect(await dialog().findByText("The disk is full.")).toBeTruthy();
+  });
+
+  test("an agent that is turned off is named as such", async () => {
+    const source = sourceWith();
+    await open(source, at);
+    expect(await dialog().findByText("It is connected, and its agents are ready.")).toBeTruthy();
+    await act(async () => {
+      await source.updateSettings({ agentPreferences: { "sample-ready": { off: true } } });
+    });
+    expect(await dialog().findByText("Sample agent is turned off.")).toBeTruthy();
+    expect(button("Open the settings of Sample agent")).toBeTruthy();
+    expect(dialog().queryByText(/is not on this computer/)).toBeNull();
   });
 
   test("a folder that was removed is named, marked, and gives way to another one", async () => {
@@ -589,4 +635,17 @@ test("the project is read first, and again after a failure", async () => {
   act(() => source.missions!.apply([]));
   act(() => openProjectSettings(place));
   await app.user.click(await dialog().findByRole("button", { name: "Try again" }));
+});
+
+test("a project that was never read says that its computer is away, and is read once that is back", async () => {
+  const source = sourceWith();
+  renderApp({ source });
+  goAway(source);
+  act(() => openProjectSettings(place));
+  const away = within(await dialog().findByRole("group", { name: "Not connected" }));
+  expect(away.getByText(/ is not connected\. /)).toBeTruthy();
+  expect(dialog().queryByText("Reading the project…")).toBeNull();
+  act(() => source.missions!.sync({ source: "sample" }));
+  expect(await dialog().findByRole("heading", { name: "General" })).toBeTruthy();
+  expect(dialog().queryByRole("group", { name: "Not connected" })).toBeNull();
 });

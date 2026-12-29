@@ -13,6 +13,8 @@ export interface Section {
   label: string;
   Icon: LucideIcon;
   Panel: ComponentType;
+  /** Whether it goes on behind the other sections once it was shown, until the dialog is closed. */
+  isKept?: boolean;
   /** Whether a line stands above it in the list. */
   isApart?: boolean;
   /** Whether it is there for a project. Always when missing. */
@@ -23,7 +25,14 @@ export const sections: readonly Section[] = [
   { value: "general", label: "General", Icon: Settings2, Panel: General },
   { value: "notifications", label: "Notifications", Icon: Bell, Panel: Notifications },
   { value: "memory", label: "Memory", Icon: BookOpen, Panel: Memory },
-  { value: "places", label: "Places to work", Icon: Folders, Panel: Places, isApart: true },
+  {
+    value: "places",
+    label: "Places to work",
+    Icon: Folders,
+    Panel: Places,
+    isKept: true,
+    isApart: true,
+  },
   {
     value: "advanced",
     label: "Advanced",

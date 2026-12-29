@@ -670,7 +670,8 @@ starts there. Under **Places to work** you choose another folder or take it out.
 of a project never changes the folder itself.
 
 While the project is archived, or its computer is away, you can read everything here but not change
-it. Only how much an archived project notifies can still be chosen.
+it. Only how much an archived project notifies can still be chosen. A project that you did not open
+since the app started can be read once its computer is back.
 
 On your phone, **Change the project** in the menu holds the most important of these.
 

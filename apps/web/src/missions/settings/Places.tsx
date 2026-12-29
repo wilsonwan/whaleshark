@@ -4,6 +4,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { isOff, openAgentSettings, states } from "../../agents";
 import { firstCommit, insideRepository } from "../../git";
 import { inSentence, useMachineName } from "../../machines";
+import { useAgentList, useListAgentsWhenShown } from "../../new-session";
 import { AddFolderDialog, ProjectIcon, RelocateFolder } from "../../projects";
 import { type Project as Folder, splitId, useFromSource, useSource } from "../../sessions";
 import { openSettings } from "../../shell";
@@ -11,7 +12,6 @@ import { Button } from "../../ui/Button";
 import { Select } from "../../ui/SearchSelect";
 import { Switch } from "../../ui/Switch";
 import { defaultsChanged, needsFirstCommit, useBases } from "../../worktrees";
-import { useStartingAgent } from "../AgentLine";
 import { ContextClone, type PendingClone } from "../ContextClone";
 import { FolderUse } from "../FolderUse";
 import { Failure } from "../rows";
@@ -33,7 +33,9 @@ export function Places() {
 function Computer() {
   const { project, detail, locked } = useSettings();
   const name = useMachineName(project.machine);
-  const { list } = useStartingAgent("project-settings");
+  const source = useSource();
+  const { list } = useAgentList(source);
+  useListAgentsWhenShown(source, "project-settings");
   const preferences = useFromSource((state) => state?.settings?.agentPreferences);
   const wanted = [detail.mission.coordinator.agent, detail.mission.worker.agent];
   const used = [...new Set(project.coordinator ? [project.coordinator.agent, wanted[1]!] : wanted)];
