@@ -61,26 +61,33 @@ describe("the next and the previous thread", () => {
   /** The rows that open something, in the order of the list. */
   const opening = () => everyRow().filter((name) => !/^(guide|clean|done\d+)$/.test(name));
 
-  test.each(["State", "Date", "None"])(
-    "follow the list over its groups to both ends: %s",
-    async (grouping) => {
+  describe.each(["State", "Date", "None"])("follow the list over its groups: %s", (grouping) => {
+    const openAt = async (end: 0 | -1) => {
       const app = await openProject();
       await chooseView(app.user, grouping);
-      const [first, ...others] = opening() as [string, ...string[]];
-      expect(others.length).toBeGreaterThan(5);
-      await app.user.click(row(first));
+      const names = opening();
+      expect(names.length).toBeGreaterThan(6);
+      await app.user.click(row(names.at(end)!));
       await reply();
+      return { app, names };
+    };
+
+    test("down to the last one", async () => {
+      const { app, names } = await openAt(0);
       await app.user.keyboard(previous);
-      expect(shown()).toBe(first);
-      await walk(app, others, next);
+      expect(shown()).toBe(names[0]);
+      await walk(app, names.slice(1), next);
       await app.user.keyboard(next);
-      expect(shown()).toBe(others.at(-1));
-      await walk(app, [first, ...others].slice(0, -1).reverse(), previous);
+      expect(shown()).toBe(names.at(-1));
+    });
+
+    test("up to the first one, and back to the list at once", async () => {
+      const { app, names } = await openAt(-1);
+      await walk(app, names.slice(0, -1).reverse(), previous);
       act(goBack);
       expect(view()).toEqual(listPlace);
-    },
-    20_000,
-  );
+    });
+  });
 
   test("leave out a folded group, and start from the place of a thread that is not shown", async () => {
     const app = await openProject();
