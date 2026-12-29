@@ -45,6 +45,16 @@ internal class ListRest(val list: LazyListState) {
         if (!early) act()
     }
 
+    /** Says that something else moved the rows. */
+    fun moved() {
+        moving = true
+        moves++
+    }
+
+    /** Counts the times at which the rows moved by themselves. */
+    var moves by mutableIntStateOf(0)
+        private set
+
     fun touch(pressed: Boolean) {
         if (pressed && !touched) early = moving
         touched = pressed
@@ -58,18 +68,17 @@ internal class ListRest(val list: LazyListState) {
         moving = false
     }
 
-    /** Takes in what the list shows now, and whether rows moved by themselves. */
-    fun show(choice: Any?, sections: List<MissionSection>, keys: List<Any>): Boolean {
+    /** Takes in what the list shows now, and keeps the page in place when rows moved. */
+    fun show(choice: Any?, sections: List<MissionSection>, keys: List<Any>) {
         val same = choice == this.choice
         if (!same && this.choice != null) list.requestScrollToItem(0)
         val before = places
         shown = sections
         this.choice = choice
         places = keys.withIndex().associate { it.value to it.index }
-        if (!same || before.isEmpty() || before == places) return false
-        moving = true
+        if (!same || before.isEmpty() || before == places) return
+        moved()
         keepPlace(before)
-        return true
     }
 
     private fun keepPlace(before: Map<Any, Int>) {
@@ -94,17 +103,30 @@ internal fun Follow(
     sections: List<MissionSection>,
     keys: List<Any>,
 ) {
-    var moves by remember(rest) { mutableIntStateOf(0) }
     SideEffect(rest, choice, keys, sections) {
-        Snapshot.withoutReadObservation { if (rest.show(choice, sections, keys)) moves++ }
+        Snapshot.withoutReadObservation { rest.show(choice, sections, keys) }
     }
-    LaunchedEffect(rest, moves) {
+    LaunchedEffect(rest, rest.moves) {
         val from = withFrameMillis { it }
         do {
             val passed = withFrameMillis { it } - from
         } while (passed < REST_MS)
         rest.settled()
     }
+}
+
+/** The last [value] from before a finger came down on the list of [rest], for what is above it. */
+@Composable
+internal fun <T> steady(rest: ListRest, value: T): T {
+    val kept = remember(rest) { mutableStateOf(value) }
+    val now = if (rest.touched) kept.value else value
+    SideEffect(rest, now) {
+        if (kept.value != now) {
+            kept.value = now
+            rest.moved()
+        }
+    }
+    return now
 }
 
 /** Follows the finger on the list of [rest] without taking anything from it. */

@@ -368,4 +368,48 @@ class MissionRowsTest {
             assertEquals(case.search, case.archived, found.count { it.archived })
         }
     }
+
+    @Test
+    fun aSelectionOffersWhatFitsAllOfIt() {
+        val plain = row("a")
+        val marked = row("b", pinned = true).copy(unread = true)
+        val archived = plain.copy(archived = true)
+        val pin = MissionChoice.PIN
+        val unpin = MissionChoice.UNPIN
+        val read = MissionChoice.READ
+        val unread = MissionChoice.UNREAD
+        val archive = MissionChoice.ARCHIVE
+        class Case(val rows: List<MissionRow>, vararg val choices: MissionChoice)
+        val cases =
+            listOf(
+                Case(listOf(plain), pin, unread, archive),
+                Case(listOf(marked), unpin, read, archive),
+                Case(listOf(plain, marked), pin, read, archive),
+                Case(listOf(marked, marked.copy(unread = false)), unpin, read, archive),
+                Case(listOf(plain, plain), pin, unread, archive),
+                Case(listOf(archived), MissionChoice.BRING_BACK),
+                Case(listOf(archived, archived), MissionChoice.BRING_BACK),
+            )
+        for (case in cases) assertEquals(case.choices.toList(), case.rows.choices())
+    }
+
+    @Test
+    fun aChoiceNeedsTheComputerAndThePinItsChat() {
+        val reached = row("a").copy(reachable = true, chat = CHAT)
+        val away = reached.copy(reachable = false)
+        val silent = reached.copy(chat = null)
+        class Case(val rows: List<MissionRow>, val pins: Boolean, val archives: Boolean)
+        val cases =
+            listOf(
+                Case(emptyList(), pins = false, archives = false),
+                Case(listOf(reached, reached), pins = true, archives = true),
+                Case(listOf(reached, away), pins = false, archives = false),
+                Case(listOf(reached, silent), pins = false, archives = true),
+            )
+        for (case in cases) {
+            assertEquals(case.pins, MissionChoice.PIN.able(case.rows))
+            assertEquals(case.pins, MissionChoice.UNREAD.able(case.rows))
+            assertEquals(case.archives, MissionChoice.ARCHIVE.able(case.rows))
+        }
+    }
 }

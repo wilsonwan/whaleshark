@@ -22,7 +22,7 @@ internal const val MISSIONS_UPDATE = "The server on this connection is too old f
 private const val MISSION_LOST = "The connection was lost. Check before you try again."
 private const val TEXT_CONFLICT = "It was changed in the meantime. Close it to see the new text."
 
-private fun SessionResult.Failure.missionMessage() =
+internal fun SessionResult.Failure.missionMessage() =
     when {
         replyLost -> MISSION_LOST
         code == "conflict" -> TEXT_CONFLICT
@@ -166,6 +166,8 @@ internal class MissionBook(private val machine: MachineSessions) {
 
     var startProblem by mutableStateOf<String?>(null)
         private set
+
+    val changes = MissionChanges(machine)
 
     fun desk(id: String) = desks.getOrPut(id) { MissionDesk(machine, id) }
 

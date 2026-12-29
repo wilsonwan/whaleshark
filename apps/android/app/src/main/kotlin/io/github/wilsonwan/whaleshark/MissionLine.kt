@@ -1,7 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -12,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -19,11 +21,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +46,24 @@ private const val PROJECTS_ARE_FOR =
     "A project is one conversation. Its coordinator gives the work to sessions that run side by side, and comes to you when it needs you."
 
 /** What the rows of the list do, which is the same object for as long as the list is there. */
-@Stable internal class MissionRowActs(val press: (key: String) -> Unit)
+@Stable
+internal class MissionRowActs(
+    val swipes: Swipes,
+    val open: (MissionRow) -> Unit,
+    val select: (MissionRow) -> Unit,
+    val choose: (MissionRow, MissionChoice) -> Unit,
+)
+
+private val noSides = SwipeSides<MissionChoice>(null, emptyList(), null)
+
+internal fun MissionRow.swipeSides(): SwipeSides<MissionChoice> {
+    val choices = listOf(this).choices().filter { it.able(listOf(this)) }
+    return SwipeSides(
+        listOf(MissionChoice.PIN, MissionChoice.UNPIN).find { it in choices },
+        listOf(MissionChoice.ARCHIVE, MissionChoice.BRING_BACK).filter { it in choices },
+        far = null,
+    )
+}
 
 /** The picture that the person gave the project, or the one of all projects. */
 @Composable
@@ -62,27 +84,78 @@ internal fun MissionIcon(icon: String) =
             style = MaterialTheme.typography.titleLarge,
         )
 
+/** [chosen] is null while no project is selected. */
 @Composable
 internal fun MissionLine(
     row: MissionRow,
     age: String,
     label: String,
     open: Boolean,
+    chosen: Boolean?,
     acts: MissionRowActs,
     modifier: Modifier = Modifier,
 ) {
+    val sides = remember(row, chosen == null) { if (chosen == null) row.swipeSides() else noSides }
+    Box(modifier) {
+        SwipeRow(
+            acts.swipes,
+            row.key,
+            sides,
+            { choice, done ->
+                acts.choose(row, choice)
+                done(false)
+            },
+        ) { openedOr ->
+            LineContent(row, age, label, open, chosen, sides, acts, openedOr)
+        }
+    }
+}
+
+@Composable
+private fun LineContent(
+    row: MissionRow,
+    age: String,
+    label: String,
+    open: Boolean,
+    chosen: Boolean?,
+    sides: SwipeSides<MissionChoice>,
+    acts: MissionRowActs,
+    openedOr: (() -> Unit) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
+    val press = { if (chosen == null) acts.open(row) else acts.select(row) }
     Surface(
-        modifier
-            .fillMaxWidth()
+        Modifier.fillMaxWidth()
             .padding(horizontal = 8.dp)
             .alpha(if (row.stale) STALE_ALPHA else 1f)
             .clip(RoundedCornerShape(rowCorner))
-            .clickable { acts.press(row.key) }
+            .combinedClickable(
+                enabled = chosen == null || row.reachable,
+                onLongClickLabel = "Select".takeIf { chosen == null && row.reachable },
+                // Without an action, a hold would open the project like a press.
+                onLongClick = { if (row.reachable) acts.select(row) },
+                hapticFeedbackEnabled = row.reachable,
+                onClick = { openedOr(press) },
+            )
             .testTag("project-${row.id}")
-            .semantics { selected = open }
-            .clearAndSetSemantics { contentDescription = label },
-        color = if (open) colors.surfaceBright else Color.Transparent,
+            .semantics { selected = chosen ?: open }
+            .clearAndSetSemantics {
+                contentDescription = label
+                if (chosen != null) stateDescription = if (chosen) "Selected" else "Not selected"
+                else if (row.reachable)
+                    customActions =
+                        (listOfNotNull(sides.start) + sides.end).map { choice ->
+                            CustomAccessibilityAction(choice.label) {
+                                acts.choose(row, choice)
+                                true
+                            }
+                        } +
+                            CustomAccessibilityAction("Select") {
+                                acts.select(row)
+                                true
+                            }
+            },
+        color = if (chosen ?: open) colors.surfaceBright else Color.Transparent,
         contentColor = colors.onSurface,
     ) {
         Row(
@@ -94,6 +167,7 @@ internal fun MissionLine(
                 with(LocalDensity.current) {
                     MaterialTheme.typography.titleLarge.fontSize.toDp() * 1.4f
                 }
+            if (chosen != null) SelectionBox(chosen, row.reachable)
             Box(Modifier.width(iconWidth), Alignment.Center) { MissionIcon(row.icon) }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -123,6 +197,30 @@ internal fun MissionLine(
                 SecondLine(row)
             }
         }
+    }
+}
+
+@Composable
+private fun SelectionBox(chosen: Boolean, enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(7.dp)
+    val edge = if (enabled) colors.onSurfaceVariant else colors.outlineVariant
+    Box(
+        Modifier.size(iconSize)
+            .then(
+                if (chosen) Modifier.background(colors.primary, shape)
+                else Modifier.border(1.5.dp, edge, shape)
+            )
+            .testTag("project-box"),
+        Alignment.Center,
+    ) {
+        if (chosen)
+            Icon(
+                LineIcons.check,
+                contentDescription = null,
+                Modifier.size(16.dp),
+                tint = colors.onPrimary,
+            )
     }
 }
 

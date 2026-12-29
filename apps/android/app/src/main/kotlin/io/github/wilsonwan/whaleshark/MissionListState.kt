@@ -20,6 +20,7 @@ import androidx.compose.runtime.snapshotFlow
 internal class MissionListState(
     filter: MissionFilter = MissionFilter.ALL,
     search: String? = null,
+    selected: List<String> = emptyList(),
     var index: Int = 0,
     var offset: Int = 0,
 ) {
@@ -28,6 +29,13 @@ internal class MissionListState(
     /** The text of the search, or null while there is none. */
     var search by mutableStateOf(search)
         private set
+
+    /** The keys of the selected projects, in the order in which they were chosen. */
+    var selected by mutableStateOf(selected)
+
+    fun toggle(key: String) {
+        selected = if (key in selected) selected - key else selected + key
+    }
 
     /** Whether the search was just opened, so that it takes the focus. */
     var startsSearch = false
@@ -53,11 +61,14 @@ internal class MissionListState(
     companion object {
         val saver =
             listSaver<MissionListState, Any?>(
-                save = { listOf(it.filter.name, it.search, it.index, it.offset) },
-                restore = { (filter, search, index, offset) ->
+                save = {
+                    listOf(it.filter.name, it.search, ArrayList(it.selected), it.index, it.offset)
+                },
+                restore = { (filter, search, selected, index, offset) ->
                     MissionListState(
                         MissionFilter.valueOf(filter as String),
                         search as String?,
+                        (selected as List<*>).map { it as String },
                         index as Int,
                         offset as Int,
                     )

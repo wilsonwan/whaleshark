@@ -263,6 +263,9 @@ internal fun TabPage(
     actions: List<HeaderAction> = emptyList(),
     title: String = frame.place.label,
     search: HeaderSearch? = null,
+    menu: List<MenuEntry> = emptyList(),
+    /** Stands before the title, instead of the button for the places. */
+    leading: (@Composable () -> Unit)? = null,
     refresh: Refresh? = null,
     switch: (@Composable () -> Unit)? = null,
     bottom: (@Composable (room: Dp) -> Unit)? = null,
@@ -275,9 +278,10 @@ internal fun TabPage(
         {
             Header(
                 title,
+                menu = menu,
                 actions = actions,
                 search = search,
-                leading = if (narrow) ({ MenuButton(frame) }) else null,
+                leading = leading ?: if (narrow) ({ MenuButton(frame) }) else null,
                 large = !narrow,
             )
         },

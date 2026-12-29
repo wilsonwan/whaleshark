@@ -116,6 +116,17 @@ difference. When archived projects match too, the last line says how many. Press
 The button beside the magnifying glass chooses what the list shows: **All projects**, **Pinned** or
 **Archived**. It is coloured while you do not see all of them.
 
+### Pin, mark and select
+
+Hold a row to select it, and press others to add them. **Archive** and a menu with the rest stand at
+the top: **Pin** and **Mark as unread**. The cross ends it. While rows are selected, no row moves.
+
+For one project you can also swipe. To the right pins it or takes the pin away. To the left opens
+**Archive**. An archived project has only **Bring back**.
+
+A pin and the blue dot belong to the chat with the coordinator, so they are the same on all your
+devices. If something does not work, a line above the list names the project and says why.
+
 ## Follow it
 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its

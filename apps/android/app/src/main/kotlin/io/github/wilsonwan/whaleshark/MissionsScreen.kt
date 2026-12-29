@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -110,10 +112,19 @@ internal fun MissionsScreen(
     val able = sources.any { it.takesMissions }
     val rest = view.rememberRest(rows.isNotEmpty())
     val choice = filter to search
+    val swipes = rememberSwipes(rest.list)
+    val listed = remember(next) { next.flatMapTo(HashSet()) { it.keys } }
+    val chosen = view.selected.filter { it in listed }.mapNotNull(rows::get)
+    val selecting = chosen.isNotEmpty()
+    LeaveSelection(view, listed, sources)
     val sections =
         next.after(
             rest.shownFor(choice),
-            if (rest.busy) Hold.ALL else Hold.NONE,
+            when {
+                rest.busy -> Hold.ALL
+                selecting || swipes.open != null -> Hold.PLACES
+                else -> Hold.NONE
+            },
             rows::containsKey,
         )
     val archived =
@@ -121,26 +132,71 @@ internal fun MissionsScreen(
     val items = remember(sections, choice, archived) { sections.items(filter, search, archived) }
     Follow(rest, choice, sections, remember(items) { items.map { it.key } })
     val now = clock(60_000)
-    val current by rememberUpdatedState(rows)
     val opens by rememberUpdatedState(open)
-    val acts = remember(rest) { MissionRowActs { key -> rest.press { current[key]?.let(opens) } } }
+    val chooses by rememberUpdatedState { choice: MissionChoice, on: List<MissionRow> ->
+        for (source in sources) {
+            val own = on.filter { it.connection == source.id }
+            if (own.isNotEmpty()) source.sessions?.missions?.changes?.act(choice, own)
+        }
+    }
+    val acts =
+        remember(rest, swipes) {
+            MissionRowActs(
+                swipes,
+                open = { row -> rest.press { opens(row) } },
+                select = { row ->
+                    rest.press {
+                        swipes.open = null
+                        view.toggle(row.key)
+                    }
+                },
+                choose = { row, choice -> rest.press { chooses(choice, listOf(row)) } },
+            )
+        }
+    val failures =
+        steady(
+            rest,
+            sources.mapNotNull { source ->
+                source.sessions?.missions?.changes?.let { changes ->
+                    changes.failure?.let { changes to it }
+                }
+            },
+        )
+    val endSelection = { view.selected = emptyList() }
+    if (selecting) BackHandler(onBack = endSelection)
+    val selection =
+        if (!selecting) null
+        else
+            selectionHeader(chosen, endSelection) {
+                chooses(it, chosen)
+                endSelection()
+            }
     val bare = sections.isEmpty() && filter == MissionFilter.ALL && view.search == null
     TabPage(
         frame,
+        title = selection?.title ?: frame.place.label,
+        menu = selection?.menu.orEmpty(),
+        leading = selection?.leading,
         actions =
-            buildList {
-                if (!bare)
-                    add(
-                        HeaderAction(LineIcons.search, "Search projects", "projects-search-open") {
-                            view.openSearch()
-                        }
-                    )
-                if (rows.isNotEmpty())
-                    add(HeaderAction("projects-filter") { FilterButton(view, it) })
-            },
-        search = view.search?.let { missionSearch(view, it) },
+            selection?.actions
+                ?: buildList {
+                    if (!bare)
+                        add(
+                            HeaderAction(
+                                LineIcons.search,
+                                "Search projects",
+                                "projects-search-open",
+                            ) {
+                                view.openSearch()
+                            }
+                        )
+                    if (rows.isNotEmpty())
+                        add(HeaderAction("projects-filter") { FilterButton(view, it) })
+                },
+        search = view.search?.takeIf { !selecting }?.let { missionSearch(view, it) },
         refresh = refresh,
     ) {
+        for ((changes, failure) in failures) Problem(failure.text, changes::dismissFailure)
         if (bare) {
             val show = { view.filter = MissionFilter.ARCHIVED }
             NoMissions(
@@ -155,7 +211,7 @@ internal fun MissionsScreen(
             return@TabPage
         }
         ListWithAction(
-            if (view.search != null) null
+            if (view.search != null || selecting) null
             else ({ FloatingAction("New project", "project-new", LineIcons.plus, able, create) })
         ) { below ->
             LazyColumn(
@@ -175,6 +231,7 @@ internal fun MissionsScreen(
                                     ago(row.active, now),
                                     row.label(now),
                                     selected == row.key,
+                                    if (selecting) row in chosen else null,
                                     acts,
                                     moves,
                                 )
@@ -191,6 +248,20 @@ internal fun MissionsScreen(
             }
         }
     }
+}
+
+/**
+ * Takes the projects that left the list out of the selection, once their computer lists its own.
+ */
+@Composable
+private fun LeaveSelection(
+    view: MissionListState,
+    listed: Set<String>,
+    sources: List<HomeSource>,
+) {
+    val read = sources.filter { it.directory.cursor != null }.map { it.id }
+    val left = view.selected.filter { it !in listed && it.substringBeforeLast('/') in read }
+    SideEffect(left) { if (left.isNotEmpty()) view.selected -= left }
 }
 
 /**
