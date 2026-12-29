@@ -2,10 +2,13 @@ import {
   missionIdSchema,
   missionEditsFeature,
   missionLibraryFeature,
+  missionLimitsFeature,
   missionLooksFeature,
   missionNamesFeature,
+  missionPauseFeature,
   missionsFeature,
   missionThreadEditsFeature,
+  missionThreadNamesFeature,
   missionThreadsFeature,
   missionUsageFeature,
   type Entity,
@@ -48,6 +51,12 @@ const lost = "The connection was lost. Check before you try again.";
 
 export const tooOld = "The server on this connection is too old for projects.";
 
+const pauseMethods: ReadonlySet<MissionMethod> = new Set([
+  "missions.pause",
+  "missions.goOn",
+  "missions.tellNews",
+]);
+
 type Edits = NonNullable<Params<"missions.update">["ifUnchanged"]>;
 
 const comparable = (values: { [Key in keyof Edits]: unknown }, key: keyof Edits) =>
@@ -65,9 +74,12 @@ export function createMissions(request: Request) {
   let hasThreads = false;
   let hasUsage = false;
   let hasLooks = false;
-  let changesThreads = false;
+  let editsThreads = false;
+  let namesThreads = false;
   let hasLibrary = false;
   let takesOnlyNames = false;
+  let hasPause = false;
+  let hasLimits = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
@@ -76,7 +88,16 @@ export function createMissions(request: Request) {
   const listeners = new Set<() => void>();
   const libraries = new Map<string, LibraryState>();
   const libraryListeners = new Set<() => void>();
-  const read = () => ({ rows, connection, supported, hasLooks, hasLibrary });
+  const read = () => ({
+    rows,
+    connection,
+    supported,
+    hasLooks,
+    /** Whether threads can be resolved and get a name here, kept while the connection is away. */
+    editsThreads,
+    namesThreads,
+    hasLibrary,
+  });
   let missions = read();
   let snapshot = { ...missions, threads };
 
@@ -95,8 +116,9 @@ export function createMissions(request: Request) {
     hasThreads = hasFeature(status, missionThreadsFeature);
     hasUsage = hasFeature(status, missionUsageFeature);
     takesOnlyNames = hasFeature(status, missionNamesFeature);
+    hasPause = hasFeature(status, missionPauseFeature);
+    hasLimits = hasFeature(status, missionLimitsFeature);
     const looks = hasFeature(status, missionLooksFeature);
-    changesThreads = hasFeature(status, missionThreadEditsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -107,12 +129,24 @@ export function createMissions(request: Request) {
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
     const keepsFiles =
       hasFeature(status, missionLibraryFeature) || (next === undefined && hasLibrary);
-    if (next === connection && has === supported && looks === hasLooks && keepsFiles === hasLibrary)
-      return;
+    const edits =
+      hasFeature(status, missionThreadEditsFeature) || (next === undefined && editsThreads);
+    const names =
+      hasFeature(status, missionThreadNamesFeature) || (next === undefined && namesThreads);
+    const isSame =
+      next === connection &&
+      has === supported &&
+      looks === hasLooks &&
+      edits === editsThreads &&
+      names === namesThreads &&
+      keepsFiles === hasLibrary;
+    if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
     supported = has;
     hasLooks = looks;
+    editsThreads = edits;
+    namesThreads = names;
     hasLibrary = keepsFiles;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
@@ -181,11 +215,13 @@ export function createMissions(request: Request) {
       !supported ||
       (method === "missions.threads" && !hasThreads) ||
       (method === "missions.usage" && !hasUsage) ||
-      (method === "missions.changeThread" && !changesThreads) ||
+      (method === "missions.changeThread" && !editsThreads) ||
       (method.startsWith("missions.library") && !hasLibrary) ||
       (method === "missions.create" &&
         !takesOnlyNames &&
-        isIncomplete(params as Params<"missions.create">))
+        isIncomplete(params as Params<"missions.create">)) ||
+      (pauseMethods.has(method) && !hasPause) ||
+      ("continueAfterLimit" in params && !hasLimits)
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {

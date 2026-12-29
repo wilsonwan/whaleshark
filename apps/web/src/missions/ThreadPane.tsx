@@ -1,8 +1,8 @@
 import { AppWindow, ArrowLeft, Ellipsis } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
-import { composerOf, focusComposer } from "../composer";
+import { composerOf } from "../composer";
 import { plainText } from "../git";
-import { currentView, dropThread, getHistory, type MissionPlace } from "../history";
+import { currentView, dropThread, type MissionPlace, useHistory } from "../history";
 import { projectOverlay, useLayout } from "../layout";
 import { ownRequestCard } from "../requests";
 import {
@@ -11,7 +11,6 @@ import {
   isFocusUnmoved,
   leaveThread,
   noteConversationUsed,
-  openSessionPage,
   projectKey,
   type Session,
   sessionTitle,
@@ -29,9 +28,14 @@ import { cx } from "../ui/classes";
 import { focusOnceShown } from "../ui/focus-once-shown";
 import { IconButton } from "../ui/IconButton";
 import { Marked } from "../ui/Mark";
-import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
+import { Menu, MenuSeparator } from "../ui/Menu";
 import { Revealed } from "../ui/Revealed";
 import { ArchivedBar } from "./ArchivedBar";
+import { openPage } from "./thread-acts";
+import { useThreadDesk, useThreadOf, wholeId } from "./thread-desk";
+import { ThreadNotices } from "./ThreadFloat";
+import { ThreadItems } from "./ThreadItems";
+import { ThreadTitle } from "./ThreadTitle";
 import { reasonOf } from "./threads";
 import { useMission, useWaitsInMission } from "./use";
 
@@ -70,34 +74,47 @@ function useThreadFocus(
   }, [wanted, isMeant, isWaiting, id, asks, arrow]);
 }
 
-const pageLabel = "Open as a page";
-
 /** The menu of the open thread. `children` are the items of its conversation. */
 function ThreadMenu({ children }: { children?: ReactNode }) {
-  const source = useSource();
   const isNarrow = projectOverlay(useLayout().window);
-  const openPage = () => {
-    const view = currentView(getHistory());
-    const id = view.kind === "mission" ? threadSession(source, view) : undefined;
-    const session = source.getState()?.sessions.find((row) => row.id === id);
-    if (!session) return;
-    openSessionPage(source, session);
-    requestAnimationFrame(() => focusComposer(session.id));
-  };
+  const view = currentView(useHistory());
+  const place = view.kind === "mission" ? view : undefined;
+  const desk = useThreadDesk(place?.machine ?? "", place?.id);
+  const button = useRef<HTMLButtonElement>(null);
+  const isLeft = useRef(false);
+  const id = place?.thread;
+  const session = useThreadOf(desk, id).thread?.session;
+  if (!desk || id === undefined) return null;
   return (
     <>
       {!isNarrow && (
         <IconButton
-          label={pageLabel}
+          label="Open as a page"
           icon={<AppWindow />}
           className="order-3 @max-[26rem]:hidden"
-          onClick={openPage}
+          disabled={!session}
+          focusableWhenDisabled
+          onClick={() => session && openPage(desk, wholeId(desk, session))}
         />
       )}
-      <Menu trigger={<IconButton label="Thread menu" icon={<Ellipsis />} className="order-3" />}>
-        <MenuItem icon={<AppWindow />} onClick={openPage}>
-          {pageLabel}
-        </MenuItem>
+      <Menu
+        wide
+        onOpenChange={(open) => {
+          if (open) isLeft.current = false;
+        }}
+        finalFocus={() => (isLeft.current ? false : (button.current ?? true))}
+        trigger={
+          <IconButton ref={button} label="Thread menu" icon={<Ellipsis />} className="order-3" />
+        }
+      >
+        <ThreadItems
+          desk={desk}
+          id={id}
+          at="open"
+          from={() => button.current}
+          onLeave={() => (isLeft.current = true)}
+          onRename={() => desk.change({ renaming: { thread: id, at: "bar" } })}
+        />
         <MenuSeparator />
         {children}
       </Menu>
@@ -129,7 +146,7 @@ function Arrow({
           <ArrowLeft />
         </Marked>
       }
-      onClick={leaveThread}
+      onClick={() => leaveThread()}
     />
   );
 }
@@ -159,6 +176,7 @@ export function ThreadPane({
   const shown = useMission(view.id);
   const header = useHeaderPlaces(ThreadMenu);
   const arrow = useRef<HTMLButtonElement>(null);
+  const desk = useThreadDesk(view.machine, view.id);
   const id = threadSession(source, view);
   useSessionReference(id);
   const session = id === undefined ? undefined : state?.sessions.find((row) => row.id === id);
@@ -197,11 +215,7 @@ export function ThreadPane({
       >
         {bar?.start}
         <Arrow view={view} session={id} isOnlyBar={bar !== null} button={arrow} />
-        <h2 title={title} className="min-w-0 flex-1 truncate px-1 text-ui font-semibold">
-          <bdi>
-            <Revealed text={title} />
-          </bdi>
-        </h2>
+        <ThreadTitle desk={desk} id={view.thread!} title={title} />
         <div ref={header.setButtons} className="flex shrink-0 items-center gap-1 empty:hidden" />
         {bar?.end}
       </div>
@@ -229,6 +243,7 @@ export function ThreadPane({
             ) : (
               <p>{offline ? "Disconnected." : "Loading the thread…"}</p>
             )}
+            {desk && <ThreadNotices desk={desk} />}
           </div>
         )}
       </header.Provider>

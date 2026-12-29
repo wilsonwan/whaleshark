@@ -152,6 +152,49 @@ class MissionsTest {
     }
 
     @Test
+    fun aPausedProjectSaysWhatWasCutOffAndHowMuchNewsWaits() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun read(json: JsonObject) = entity("mission", json) as EntityData.Mission?
+        val paused = read(data)!!
+        assertEquals(data.getValue("pausedAt").jsonPrimitive.long, paused.pausedAt)
+        assertEquals(
+            data.getValue("cutOff").jsonArray.map { it.jsonPrimitive.content },
+            paused.cutOff,
+        )
+        assertEquals(3L, paused.newsWaiting)
+
+        val older = JsonObject(data - "pausedAt" - "cutOff" - "newsWaiting")
+        assertEquals(
+            paused.copy(pausedAt = null, cutOff = emptyList(), newsWaiting = 0),
+            read(older),
+        )
+        assertNull(read(data.with("pausedAt", JsonNull))!!.pausedAt)
+        assertNull(read(data.with("cutOff", "all")))
+
+        val mission = whole.obj("mission")
+        assertNull(detail().mission.pausedAt)
+        assertEquals(true, detail().mission.continueAfterLimit)
+        val before = JsonObject(mission - "pausedAt" - "continueAfterLimit")
+        assertNull(detail(whole.with("mission", before)).mission.continueAfterLimit)
+        assertNotNull(
+            Missions.pause(id, true).method.result(results("missions.pause").first()).pausedAt
+        )
+    }
+
+    @Test
+    fun pausingAndGoingOnAreTheCallsOfTheDesktop() {
+        assertEquals(
+            params("missions.pause"),
+            listOf(true, false).map { Missions.pause(id, it).params },
+        )
+        val sent = params("missions.goOn")
+        val sessions = sent.last().getValue("sessions").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(sent, listOf(Missions.goOn(id), Missions.goOn(id, sessions)).map { it.params })
+        assertThrows(IllegalArgumentException::class.java) { Missions.goOn(id, emptyList()) }
+        assertEquals(params("missions.tellNews").single(), Missions.tellNews(id).params)
+    }
+
+    @Test
     fun aThreadSaysWhereItStands() {
         val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
         val threads = sent.map { entity("mission-thread", it) }
@@ -372,7 +415,9 @@ class MissionsTest {
         val plan = mission.plan
         assertNull(Missions.change(id, plan, plan.copy(coordinator = MissionAgent("other"))))
         assertEquals(
-            params("missions.update").filter { "color" !in it && "notify" !in it },
+            params("missions.update").filterNot {
+                "color" in it || "notify" in it || "continueAfterLimit" in it
+            },
             listOf(
                     plan.copy(rules = "- Decide by yourself."),
                     plan.copy(

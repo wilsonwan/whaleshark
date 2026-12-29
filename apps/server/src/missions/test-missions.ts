@@ -41,6 +41,8 @@ const methodNames = {
   "sessions.answer": 1,
   "sessions.goBack": 1,
   "sessions.compact": 1,
+  "sessions.rename": 1,
+  "sessions.suggestName": 1,
 } as const;
 
 export const settle = async () => {

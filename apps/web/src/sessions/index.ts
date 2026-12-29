@@ -82,6 +82,7 @@ export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
 export { TitleField } from "./TitleField";
+export { useNameWriter } from "./name-writer";
 export { forwarding } from "./forwarding";
 export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
@@ -105,7 +106,16 @@ export {
   type SessionState,
 } from "./model";
 export { showDetails, useAskedDetails } from "./details";
-export { Dot, hidesRequest, sentenceOf, states, stateText, TitleText, wordsOf } from "./look";
+export {
+  Dot,
+  hidesRequest,
+  rowSentence,
+  sentenceOf,
+  states,
+  stateText,
+  TitleText,
+  wordsOf,
+} from "./look";
 export { useMinuteClock } from "./minute-clock";
 export {
   watchVisible,

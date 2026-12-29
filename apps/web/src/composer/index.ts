@@ -1,6 +1,5 @@
 export { AttachmentChips } from "./AttachmentChips";
 export { sizeText, blockedBy, sendFile, withUploadSlot } from "./attachments";
-export { useUndoTime } from "./removals";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";
 export { activeRecording, finishBeforeSend } from "./dictate";
@@ -54,6 +53,7 @@ export { WaitingForConnection } from "./WaitingForConnection";
 export { OfferedPrompt } from "./PromptForm";
 export { offerPrompt } from "./saved-prompts";
 export { useModifiedReturn, useSendKey } from "./return-key";
+export { useUndoTime } from "./removals";
 export { canDropFiles } from "./attach";
 export { dropFiles } from "./attach";
 export { SelectionArea, SelectionBar, useWordActions } from "./SelectionBar";

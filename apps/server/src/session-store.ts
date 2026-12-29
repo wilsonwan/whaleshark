@@ -889,6 +889,16 @@ export class SessionStore {
     return !!this.db.prepare("SELECT 1 FROM delayed_queues WHERE session_id=?").get(id);
   }
 
+  /** The sessions that wait for a usage limit to go on by themselves. */
+  continuing(): Set<string> {
+    return new Set(
+      this.db
+        .prepare("SELECT id FROM sessions WHERE continue_at IS NOT NULL")
+        .all()
+        .map((row) => String(row.id)),
+    );
+  }
+
   delayedQueues() {
     return this.db
       .prepare("SELECT session_id FROM delayed_queues")

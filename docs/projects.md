@@ -28,7 +28,9 @@ enough.
   and writes the decision down, asks before a release and before anything about money or your accounts,
   merges when the checks pass, and shows you what can be seen.
 
-Every session of a project uses your account with the agent, like a session you start yourself.
+Every session of a project uses your account with the agent, like a session you start yourself. When a
+usage limit stops one, it goes on by itself after the limit ends, also while **Continue when the limit
+resets** is off in the settings of the computer.
 
 ## Find a project
 
@@ -160,7 +162,8 @@ reported · 2 parts merged".
 
 The chat also has a line for each thread that the coordinator starts or writes to. On a computer, the
 line shows how the thread stands now, and a press opens it. See
-[threads in the chat](#threads-in-the-chat).
+[threads in the chat](#threads-in-the-chat). What waits for you stands there too, as a card that you
+can [answer in the chat](#answer-in-the-chat).
 
 On a computer, the chat and the conversations of the threads say when things were said: above the
 first message, above the first one of each day, and after a pause of an hour or more. When you open a
@@ -221,9 +224,9 @@ On a computer, the [project pane](#the-project-pane) beside the chat shows how t
 your phone, press **Overview** above the chat. That button also shows how many things need you.
 
 - **Threads**: the work of the project. Each thread is one subject with its own session. On a
-  computer, the goal and how many parts are done stand at the top. Below them you can answer the
-  permissions and questions of all its sessions, and then come the
-  [threads by their state](#threads).
+  computer, the goal and how many parts are done stand at the top, and then come the
+  [threads by their state](#threads). A question about no thread has a line between them, which leads
+  to its card in the chat. While there is no chat yet, everything can be answered there.
 - **Context**: what every thread can use: the beginning of your rules, and below it the
   [files of the project](#give-a-project-files). It is on a computer only, and not there while the
   server of the project is too old for it.
@@ -344,9 +347,10 @@ Your phone does not show the files of a project yet.
 On a computer, the threads stand in groups. A thread moves to another group by itself. The groups
 are, in this order:
 
-- **Pinned**: threads whose session you pinned, whatever their state.
+- **Pinned**: threads that you pinned, until they are resolved or archived.
 - **Waiting on you**: a session asks for something, the coordinator has a question, or a session
-  failed and the coordinator does nothing more about it.
+  failed and the coordinator does nothing more about it. Answer in the chat, or press the thread and
+  answer there.
 - **Ready for review**: an open pull request still needs somebody, or there is a result to look at.
 - **Working**: a session works, has a message queued, or waits for a usage limit. A failed
   session stays here while the coordinator can still take care of it.
@@ -354,20 +358,20 @@ are, in this order:
   are open, all of them do.
 - **Idle**: nothing is going on, or you stopped the session.
 - **Suggested**: the coordinator plans it, but no session has begun.
-- **Resolved**: the coordinator finished it.
+- **Resolved**: you or the coordinator finished it.
 - **Archived**: its session is archived.
 
 Groups without a thread are left out. Press a heading to fold or unfold a group. A group that you fold
 stays folded in that project, on this device. **Resolved** and **Archived** are folded at first, and
 again each time the app starts.
 
-The coordinator resolves a thread when nothing is left to do in it, and the thread then says "The
-coordinator resolved this thread." A small task with nothing to look at can also end by itself, and
-its thread says "This thread resolved itself." A thread with an open pull request never does that.
-The session, branch and pull request of a resolved thread stay as they are. If the thread only waits
-for the answer to a question, its turn is stopped and the question is closed. A new message to a
-resolved thread opens it again, whether you, the coordinator, another session or an automation writes
-it. If the project had reached its goal, it is at work again.
+You resolve a thread when you are done with it. The coordinator does so when nothing is left to do
+in it, and the thread then says "The coordinator resolved this thread." A small task with nothing to
+look at can also end by itself, and its thread says "This thread resolved itself." A thread with an
+open pull request never does that. The session, branch and pull request of a resolved thread stay as
+they are. If the thread only waits for the answer to a question, its turn is stopped and the question
+is closed. A new message to a resolved thread opens it again, whether you, the coordinator, another
+session or an automation writes it. If the project had reached its goal, it is at work again.
 
 A blue dot means that there is something you have not read.
 
@@ -388,6 +392,46 @@ threads by date or not at all, sort them by their last activity, and leave out t
 archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
 
+#### The menu of a thread
+
+On a computer, each row has a menu: point at the row and press the three dots, right-click it, or
+press Shift+F10. While it is open, a letter presses an entry:
+
+- **Open as a page** (O).
+- **Mark as unread** or **Mark as read** (U).
+- **Rename** (R). F2 on the row and a press on the name of the open thread do the same. Enter saves,
+  Escape keeps the old name. The new name also shows in the chat and on the phone.
+- **Suggest a new name** gives the thread a written name, when a name can be written.
+- **Pin** or **Unpin** (P).
+- **Earlier sessions** lists the sessions that worked on the thread before.
+- **Resolve** or **Open again** (A).
+
+The **Thread menu** of the open thread has these entries too, except **Mark as unread**. It also has
+**Previous thread** and **Next thread**. The menu of its page has **Resolve** and **Open again**.
+
+#### Resolving threads
+
+**Resolve** asks nothing. A notice with **Undo** stays for 8 seconds, and Ctrl+Z in the list does
+the same. A thread cannot be resolved while it works or asks for a permission. If it waits for an
+answer, its question is closed, and **Undo** does not bring that back. A pinned thread leaves
+**Pinned** when it is resolved, and is there again when it is opened again.
+
+To resolve several threads, point at a row and tick the box in the place of its sign. Then press
+**Resolve** in the bar at the lower edge. A thread that cannot be resolved stays ticked, and the app
+says why. Escape takes the ticks away.
+
+Above the message box of a resolved thread stands **Open again**. A message to it does the same.
+
+#### Keys for threads
+
+- Alt+Page Up and Alt+Page Down open the previous and the next thread, in the order of the list and
+  without the folded groups.
+- Ctrl+Alt+Enter resolves the thread that is open, or that of the row with the focus. On a resolved
+  thread it opens it again. It never sends the message that you are writing.
+- In the list, Up and Down go from row to row. Tab goes from the tick box to the row to its menu.
+
+To change the first three, open **Settings**, then **Keyboard shortcuts**.
+
 ### Threads in the chat
 
 On a computer, a small line in the chat stands for a thread. It has the name of the thread and the
@@ -405,7 +449,8 @@ its line is darker than the others.
   "3 threads reported · 2 parts merged".
 
 The coordinator can also name a thread in its text as a link. It has a speech bubble before it, or the
-sign of the thread while that waits, failed or is resolved.
+sign of the thread while that waits, failed or is resolved. An entry of a list that begins with such a
+link has a line through it while its thread is resolved, so an older summary still shows what is open.
 
 In the conversation of a thread, what the coordinator told it is one line: **Task from the
 coordinator** for the first message, and **From the coordinator** for later ones. Press it to read the
@@ -415,6 +460,40 @@ exact words, and **Show the chat** in it to go back to the coordinator.
 
 A project that needs you has an amber number in the sidebar. The coordinator can keep working on other
 parts while you decide.
+
+### Answer in the chat
+
+On a computer, a question or a permission stands as a card in the chat of the project, at the place
+where it came up. When the coordinator then writes about it, the card stands below that message. It
+scrolls with the chat, so you can write to the coordinator first and answer later. On your phone,
+answer in the **Overview**.
+
+- **One press on a choice is the answer.** Then the thread goes on. A question with several answers,
+  or several questions at once, have **Send**.
+- **Write another answer** opens a field for your own words. What you write there and do not send also
+  stands in the thread, and is still there after a restart.
+- A permission has the same buttons as in the thread. For something to look at, press **Look** first.
+- **Open thread** shows the conversation that the question comes from. **Dismiss**, which ends a
+  question without an answer, is only there.
+- **Later** makes the card one line in the chat of this device. Press the line to open the card again.
+  Nothing is sent: the thread still waits, and everything that counts what waits for you still counts
+  it.
+
+With the keyboard, 1 to 9, Up, Down, Home and End mark a choice while the cursor is in the card, and
+Enter answers with the marked one. A number alone never answers. In the message box, they are text as
+always. A card that has just come or moved takes no answer for a moment, so that a press that was
+meant for something else does nothing.
+
+An answered question stays as two lines: what was asked, and your answer, or **Closed** when it ended
+without one. Press it to see all the choices again. It is the same wherever you answered. An answered
+permission leaves nothing in the chat, and what you say to the coordinator becomes a message.
+
+**Next request**, or Ctrl+Alt+U, leads to what has waited longest, in your sessions and in your
+projects, and then to the next. In an open project, what waits there comes first. It also opens a card
+that you put away with **Later**. You can change the key in **Settings**, under **Keyboard
+shortcuts**.
+
+### What it tells you
 
 You get a notification when the coordinator writes to you, when something waits for you, and when the
 project reaches its goal. It names the project, and the thread if it is about one:

@@ -104,6 +104,7 @@ describe("examples", () => {
       "model_unavailable",
       "too_many_sessions",
       "session_archived",
+      "project_paused",
       "too_many_subscriptions",
       "forge_unavailable",
       "forge_signed_out",

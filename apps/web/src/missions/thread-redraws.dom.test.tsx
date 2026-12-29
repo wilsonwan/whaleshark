@@ -1,14 +1,23 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import type { Session } from "../sessions";
 import { renderApp, showView } from "../test/app";
-import { largeProject, missionId } from "../test/missions";
-import { createMockSource, type ItemDraft, useFakeClock } from "../test/sessions";
+import { colourQuestion, largeProject, missionId } from "../test/missions";
+import {
+  createMockSource,
+  type ItemDraft,
+  needing,
+  openItem,
+  session,
+  useFakeClock,
+} from "../test/sessions";
 import { ReplyText } from "../pictures";
+import { RequestCard } from "../requests";
 import { ThreadSign } from "./ThreadSign";
 
 vi.mock("../pictures", { spy: true });
 vi.mock("./ThreadSign", { spy: true });
+vi.mock("../requests", { spy: true });
 
 const idOf = (name: string) => name.padEnd(22, "_");
 
@@ -90,4 +99,96 @@ test("a sentence that arrives does not draw the older messages again", async () 
   );
   const texts = vi.mocked(ReplyText).mock.calls.map(([{ text }]) => text);
   expect([...new Set(texts)]).toEqual(["Half a sentence"]);
+});
+
+test("a row under the pointer, a tick and a menu draw that row of 200, and no message", async () => {
+  useFakeClock();
+  const { sample, mission } = largeProject({ working: 26, otherSessions: 0 });
+  const chat = sample.timelines.chat.toSpliced(-3, 0, {
+    id: "list",
+    kind: "agent",
+    author: "Sample agent",
+    model: null,
+    text: `- [Bed 1](thread:${idOf("checking1")}) gets sun\n- [Bed 2](thread:${idOf("checking2")}) gets rain`,
+    streaming: false,
+    time: Date.now(),
+  } as ItemDraft);
+  const source = createMockSource({ ...sample, timelines: { chat } }, { missions: [mission] });
+  renderApp({ source });
+  act(() => showView({ kind: "mission", machine: "local", id: missionId }));
+  await screen.findByText(/gets rain/);
+  const row = (name: string) =>
+    document.querySelector<HTMLElement>(`[data-thread-row="${idOf(name)}"]`)!;
+  await waitFor(() => expect(row("working1")).toBeTruthy());
+  const signs = vi.mocked(ThreadSign);
+  const messages = vi.mocked(ReplyText);
+  const drawn = (change: () => void) => {
+    for (const spy of [signs, messages]) spy.mockClear();
+    act(change);
+    expect(messages).not.toHaveBeenCalled();
+    return signs.mock.calls.length;
+  };
+  const control = (name: string, kind: string) =>
+    row(name).querySelector<HTMLElement>(`[data-control="${kind}"]`)!;
+  expect(drawn(() => void fireEvent.pointerEnter(row("checking1")))).toBe(1);
+  drawn(() => control("checking1", "tick").click());
+  expect(drawn(() => void fireEvent.pointerEnter(row("checking2")))).toBe(1);
+  expect(drawn(() => control("checking2", "tick").click())).toBe(1);
+  expect(drawn(() => control("checking2", "menu").click())).toBe(1);
+  drawn(() => {
+    void source.missions!.call("missions.changeThread", {
+      id: missionId,
+      thread: idOf("checking1"),
+      resolved: true,
+    });
+  });
+  await waitFor(() =>
+    expect(screen.getByText(/gets sun/).classList.contains("line-through")).toBe(true),
+  );
+  expect(messages).not.toHaveBeenCalled();
+});
+
+test("with ten cards a change draws one of them again, and cards come and go around the messages", async () => {
+  useFakeClock();
+  const { sample, mission } = largeProject({ otherSessions: 0 });
+  const names = Array.from({ length: 10 }, (_, index) => `working${index + 1}`);
+  const at = Date.now();
+  const sessions = sample.sessions.map((row) =>
+    names.includes(row.id)
+      ? needing(row.id, "question", at, { title: row.title, mission: row.mission! }, colourQuestion)
+      : row,
+  );
+  const asked = Object.fromEntries(names.map((name) => [name, [openItem(colourQuestion, at)]]));
+  const timelines = { ...sample.timelines, ...asked };
+  const source = createMockSource({ ...sample, sessions, timelines }, { missions: [mission] });
+  renderApp({ source });
+  act(() => showView({ kind: "mission", machine: "local", id: missionId }));
+  const conversation = within(await screen.findByRole("region", { name: "Conversation" }));
+  await waitFor(() =>
+    expect(conversation.getAllByRole("button", { name: "Green" })).toHaveLength(10),
+  );
+  const bodies = () => [...document.querySelectorAll('[aria-label="Conversation"] [data-seq]')];
+  const messages = bodies();
+  expect(messages.length).toBeGreaterThan(10);
+  const [texts, requests] = [vi.mocked(ReplyText), vi.mocked(RequestCard)];
+  const drawn = async (change: () => void) => {
+    texts.mockClear();
+    requests.mockClear();
+    await act(async () => change());
+    return { messages: texts.mock.calls.length, cards: requests.mock.calls.length };
+  };
+  const row = (id: string) => source.getState()!.sessions.find((one) => one.id === id)!;
+
+  const renamed = { ...row("working3"), title: "Another name" } as Session;
+  const { messages: again, cards } = await drawn(() => source.put({ sessions: [renamed] }));
+  expect(again).toBe(0);
+  expect(cards).toBeGreaterThan(0);
+  expect(cards).toBeLessThanOrEqual(2);
+
+  const { request: _request, ...ended } = { request: undefined, ...row("working4") };
+  const done = session("working4", { ...ended, state: "done" } as never);
+  expect((await drawn(() => source.put({ sessions: [done] }))).messages).toBe(0);
+  const next = needing("working12", "question", at + 1, { mission: row("working12").mission! });
+  expect((await drawn(() => source.put({ sessions: [next] }))).messages).toBe(0);
+  expect(bodies()).toEqual(messages);
 });

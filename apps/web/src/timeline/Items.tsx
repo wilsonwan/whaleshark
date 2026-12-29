@@ -25,7 +25,7 @@ import { MessageMenu } from "../going-back";
 import { ReadAloudButton } from "../read-aloud";
 import { cx } from "../ui/classes";
 import {
-  outcomeLabels,
+  outcomeLabel,
   type AgentMessage,
   type PageItem,
   type TimelineItem,
@@ -293,8 +293,8 @@ const outcomeIcons: Record<TurnOutcome, ReactNode> = {
 
 function TurnEndView({ item }: { item: TurnEnd }) {
   return (
-    <article aria-label={outcomeLabels[item.outcome]} className="flex flex-col gap-1">
-      {item.outcome === "failed" ? <FailedView item={item} /> : <EndLabel outcome={item.outcome} />}
+    <article aria-label={outcomeLabel(item)} className="flex flex-col gap-1">
+      {item.outcome === "failed" ? <FailedView item={item} /> : <EndLabel item={item} />}
     </article>
   );
 }
@@ -305,7 +305,7 @@ function FailedView({ item }: { item: Extract<TurnEnd, { outcome: "failed" }> })
   if (!signedOut && !untrusted) return <FailedEnd id={id} error={error} why={why} />;
   return (
     <>
-      <EndLabel outcome="failed" />
+      <EndLabel item={item} />
       {signedOut ? (
         <SignedOutEnd id={id} error={error} {...signedOut} />
       ) : (
@@ -316,13 +316,13 @@ function FailedView({ item }: { item: Extract<TurnEnd, { outcome: "failed" }> })
   );
 }
 
-function EndLabel({ outcome }: { outcome: TurnOutcome }) {
+function EndLabel({ item }: { item: TurnEnd }) {
   return (
     <p className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]">
       <span aria-hidden className="inline-flex">
-        {outcomeIcons[outcome]}
+        {outcomeIcons[item.outcome]}
       </span>
-      {outcomeLabels[outcome]}
+      {outcomeLabel(item)}
     </p>
   );
 }

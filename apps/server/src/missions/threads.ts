@@ -36,7 +36,7 @@ interface Options {
   sessions: Pick<Sessions, "hasRunningChildren" | "oldestRequest" | "onlyAsks" | "sendsQueue">;
   /** The parts of a project in the order of the plan, each with the session that works on it. */
   parts: (mission: string) => StoredPart[];
-  coordinator: (mission: string) => string | undefined;
+  canCoordinatorAct: (mission: string) => boolean;
 }
 
 type SessionData = SessionEntity["data"];
@@ -198,10 +198,9 @@ export class Threads {
   }
 
   #read(mission: StoredMission, only?: ReadonlySet<string>): Thread[] {
-    const { store, parts, coordinator } = this.#options;
+    const { store, parts } = this.#options;
     const { id } = mission;
-    const chief = coordinator(id);
-    const canCoordinatorAct = chief !== undefined && canAct(this.#data(chief));
+    const canCoordinatorAct = this.#options.canCoordinatorAct(id);
     const rows = store.threads(id);
     const dismissed = store.dismissed(id);
     const sessions = new Map<string, PartSession[]>();

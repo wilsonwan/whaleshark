@@ -71,7 +71,7 @@ export async function inConversation(source: SessionSource, session: string, ent
   }
 }
 
-/** Calls `end` after `time`, not counting the time that `held` is true. */
+/** Calls `end` after `time` in milliseconds, not counting the time that `held` is true. */
 export function useUndoTime(held: boolean, end: () => void, time = undoTime) {
   const left = useRef(time);
   const onEnd = useEffectEvent(end);

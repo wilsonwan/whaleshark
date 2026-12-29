@@ -5,7 +5,8 @@ import {
 } from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
 import { sampleLibrary, type Session } from "../sessions";
-import { approvalRequest } from "./requests";
+import type { Request } from "../requests";
+import { approvalRequest, questionRequest } from "./requests";
 import { type ItemDraft, needing, openItem, project, session } from "./sessions";
 
 type MockMission = NonNullable<MockOptions["missions"]>[number];
@@ -260,6 +261,94 @@ export function friends(now = Date.now()) {
       timelines: { chat, pairing, windows: [openItem(asked, ago(6))] },
     },
     mission,
+  };
+}
+
+/**
+ * The same project with four more threads: one that asks something, one at rest, a pinned one, and
+ * one at rest with an earlier session.
+ */
+export function busyFriends(now = Date.now()) {
+  const { sample, mission } = friends(now);
+  const ago = (minutes: number) => now - minutes * minute;
+  const part = partsOf(ago(70));
+  const rest = (
+    id: string,
+    title: string,
+    thread: string,
+    fields: Parameters<typeof session>[1] = {},
+  ) => session(id, { title, state: "done", ...inMission(thread), created: ago(80), ...fields });
+  const asked = questionRequest("sound");
+  return {
+    mission: {
+      ...mission,
+      parts: [
+        ...mission.parts!,
+        part("sound", "Sound of a call", "working", { session: "sound" }),
+        part("names", "Short names for computers", "checking", { session: "names" }),
+        part("star", "Star on the first page", "checking", { session: "star" }),
+        part("tray", "Icon in the tray", "checking", { session: "tray" }),
+      ],
+    },
+    sample: {
+      ...sample,
+      sessions: [
+        ...sample.sessions,
+        needing(
+          "sound",
+          "question",
+          ago(4),
+          { title: "Sound of a call", ...inMission("sound") },
+          asked,
+        ),
+        rest("names", "Short names for computers", "names"),
+        rest("star", "Star on the first page", "star", { pinnedAt: ago(30) }),
+        rest("tray-first", "First icon in the tray", "tray", { created: ago(200) }),
+        rest("tray", "Icon in the tray", "tray"),
+      ],
+      timelines: { ...sample.timelines, sound: [openItem(asked, ago(4))] },
+    },
+  };
+}
+
+/** What the thread "Choose the colours" asks. */
+export const colourQuestion = {
+  id: "colour",
+  kind: "question",
+  questions: [
+    {
+      header: null,
+      text: "Which colour for the buttons?",
+      multiple: false,
+      written: true,
+      options: [
+        { label: "Blue (Recommended)", description: "As in the rest of the app" },
+        { label: "Green", description: "Easier to see outside" },
+        { label: "Orange", description: null },
+      ],
+    },
+  ],
+} satisfies Request;
+
+/** The project of the friends with one more thread, which asks for something. */
+export function friendsAsked(request: Request = colourQuestion, now = Date.now()) {
+  const { sample, mission } = friends(now);
+  const at = now - 3 * minute;
+  const title = "Choose the colours";
+  return {
+    sample: {
+      ...sample,
+      sessions: [
+        ...sample.sessions,
+        needing("colours", request.kind, at, { title, ...inMission("colours") }, request),
+      ],
+      timelines: { ...sample.timelines, colours: [openItem(request, at)] },
+    },
+    mission: {
+      ...mission,
+      parts: [...mission.parts!, partsOf(at)("colours", title, "working", { session: "colours" })],
+      needsYou: 3,
+    },
   };
 }
 

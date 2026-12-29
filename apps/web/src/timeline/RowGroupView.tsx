@@ -1,6 +1,7 @@
 import { Fragment, memo, type ReactNode } from "react";
 import type { SessionLinks } from "@whaleshark/protocol";
 import { Suggestion } from "../composer";
+import { CardSlot } from "../missions";
 import { arrivalWords, requestTitle } from "../requests";
 import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
@@ -12,7 +13,8 @@ import { NewsLine, NewsText } from "./NewsLine";
 import { OpenedPulls } from "./OpenedPulls";
 import { placeOf, type RowGroup } from "./row-groups";
 import { StepView, TurnDivider, WorkView, type RowLook } from "./Rows";
-import type { StepRow, TimelineRow } from "./work";
+import type { PlacedRow } from "./card-places";
+import type { StepRow } from "./work";
 
 export interface CardFacts {
   session: Session;
@@ -56,7 +58,7 @@ export const RowGroupView = memo(function RowGroupView({
   toggled: ReadonlyMap<string, boolean>;
   onToggle: (steps: readonly StepRow[], open: boolean) => void;
 }) {
-  function show(row: TimelineRow): ReactNode {
+  function show(row: PlacedRow): ReactNode {
     switch (row.kind) {
       case "request": {
         const request = cards?.session.state === "needs-you" ? cards.session.request : null;
@@ -119,6 +121,8 @@ export const RowGroupView = memo(function RowGroupView({
             <OpenedPulls key={rowKey(row)} session={cards.session} row={row} links={cards.links} />
           )
         );
+      case "card":
+        return <CardSlot key={rowKey(row)} card={row.card.key} />;
       case "files":
         return <StepView key={rowKey(row)} row={row} {...look} />;
       case "entry":

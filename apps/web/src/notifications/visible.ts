@@ -12,15 +12,27 @@ export function onSessionVisible(listener: () => void) {
   };
 }
 
-export function useVisibleSession(key: string | undefined) {
+const requests = new Map<string, number>();
+const requestKey = (session: string, request: string) => JSON.stringify([session, request]);
+
+/** Whether a request of a session is on the screen outside the session's own conversation. */
+export const isRequestVisible = (session: string, request: string) =>
+  requests.has(requestKey(session, request));
+
+function useCounted(counts: Map<string, number>, key: string | undefined) {
   useLayoutEffect(() => {
     if (key === undefined) return;
-    visible.set(key, (visible.get(key) ?? 0) + 1);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
     for (const listener of listeners) listener();
     return () => {
-      const left = visible.get(key)! - 1;
-      if (left) visible.set(key, left);
-      else visible.delete(key);
+      const left = counts.get(key)! - 1;
+      if (left) counts.set(key, left);
+      else counts.delete(key);
     };
-  }, [key]);
+  }, [counts, key]);
 }
+
+export const useVisibleRequest = (session: string, request: string, isVisible: boolean) =>
+  useCounted(requests, isVisible ? requestKey(session, request) : undefined);
+
+export const useVisibleSession = (key: string | undefined) => useCounted(visible, key);

@@ -33,9 +33,12 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  CardSlotsContext,
+  ChatCardsView,
   ChatThreadsContext,
+  NewCards,
   ThreadCard,
-  ThreadLink,
+  threadWords,
   useChatThreads,
   useCoordinator,
 } from "../missions";
@@ -77,6 +80,7 @@ import {
 import { foldEarlier } from "./news";
 import { firstLines } from "./thread-notes";
 import { type Coordinator, CoordinatorContext } from "./CoordinatorMessage";
+import { useCards } from "./use-cards";
 import { useNewLine } from "./use-new-line";
 import { itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
@@ -366,8 +370,19 @@ export function Timeline({
       ),
     [keepRows, items, running, mode, active, names, requestSeq, revealed, pulls, moments],
   );
-  const groups = useMemo(() => groupRows(shown), [groupRows, shown]);
-  const empty = loaded && shown.length === 0 && !view.loadingOlder && sending.length === 0;
+  const chatThreads = useChatThreads(session);
+  const {
+    store: cardStore,
+    rows,
+    placed,
+    cards: cardPlaces,
+  } = useCards(chatThreads, session.id, shown, {
+    isLoaded: loaded,
+    hasOlder: hasOlder || !!fold,
+    hasNewer: !!gap,
+  });
+  const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
+  const empty = loaded && rows.length === 0 && !view.loadingOlder && sending.length === 0;
   const [newestAtStop, setNewestAtStop] = useState<number | null>(null);
   const newestRef = useRef(newest);
   const anchor = useRef<{ seq: number; offset: number } | null>(null);
@@ -408,40 +423,47 @@ export function Timeline({
     ownRef.current = own;
   }, [own]);
   const [ownAbove, setOwnAbove] = useState<number | "not-loaded" | null>(null);
-  const recordAnchor = useCallback(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const top = element.getBoundingClientRect().top;
-    const row = rowBelow(content.current, top);
-    const cut = entryFrom(row);
-    const firstSeq = cut ? Number(cut.dataset.seq) : Infinity;
-    const { seqs, notLoaded } = ownRef.current;
-    const bottom = top + element.clientHeight;
-    const last = entryFrom(rowBelow(content.current, bottom));
-    const inView = (seq: number) =>
-      seq >= firstSeq &&
-      (!last ||
-        seq < Number(last.dataset.seq) ||
-        (seq === Number(last.dataset.seq) && topOf(last) < bottom));
-    setOwnAbove(
-      !row || seqs.some(inView)
-        ? null
-        : (seqs.find((seq) => seq < firstSeq) ?? (notLoaded ? "not-loaded" : null)),
-    );
-    let next = entryFrom(cut && nextRow(cut));
-    while (cut?.hasAttribute("data-loose") && next?.hasAttribute("data-loose"))
-      next = entryFrom(nextRow(next));
-    // A visual that starts above the view may change its height, and a line without a sentence may
-    // still move to one, so what comes after them is kept.
-    const isPassed = cut?.querySelector("[data-visual]")
-      ? !cut.contains(document.activeElement) && cut.getBoundingClientRect().top < top
-      : cut?.hasAttribute("data-loose");
-    const first =
-      cut && next && isPassed && next.getBoundingClientRect().top < top + element.clientHeight
-        ? next
-        : cut;
-    anchor.current = first ? { seq: Number(first.dataset.seq), offset: topOf(first) - top } : null;
-  }, [topOf]);
+  /** `scrolled` is how far the person scrolled since the last time. */
+  const recordAnchor = useCallback(
+    (scrolled = 0) => {
+      const element = scroller.current;
+      if (!element) return;
+      cardPlaces.measure(element, content.current, scrolled);
+      const top = element.getBoundingClientRect().top;
+      const row = rowBelow(content.current, top);
+      const cut = entryFrom(row);
+      const firstSeq = cut ? Number(cut.dataset.seq) : Infinity;
+      const { seqs, notLoaded } = ownRef.current;
+      const bottom = top + element.clientHeight;
+      const last = entryFrom(rowBelow(content.current, bottom));
+      const inView = (seq: number) =>
+        seq >= firstSeq &&
+        (!last ||
+          seq < Number(last.dataset.seq) ||
+          (seq === Number(last.dataset.seq) && topOf(last) < bottom));
+      setOwnAbove(
+        !row || seqs.some(inView)
+          ? null
+          : (seqs.find((seq) => seq < firstSeq) ?? (notLoaded ? "not-loaded" : null)),
+      );
+      let next = entryFrom(cut && nextRow(cut));
+      while (cut?.hasAttribute("data-loose") && next?.hasAttribute("data-loose"))
+        next = entryFrom(nextRow(next));
+      // A visual that starts above the view may change its height, and a line without a sentence may
+      // still move to one, so what comes after them is kept.
+      const isPassed = cut?.querySelector("[data-visual]")
+        ? !cut.contains(document.activeElement) && cut.getBoundingClientRect().top < top
+        : cut?.hasAttribute("data-loose");
+      const first =
+        cut && next && isPassed && next.getBoundingClientRect().top < top + element.clientHeight
+          ? next
+          : cut;
+      anchor.current = first
+        ? { seq: Number(first.dataset.seq), offset: topOf(first) - top }
+        : null;
+    },
+    [topOf, cardPlaces],
+  );
 
   const askedFrom = useRef<number | null>(null);
   const askedNewer = useRef<number | null>(null);
@@ -474,7 +496,12 @@ export function Timeline({
 
   /** `scrolled` is how far the view scrolled since the anchor was taken. */
   const restoreAnchor = useCallback(
-    (element: HTMLElement, scrolled = 0) => {
+    (element: HTMLElement, scrolled = 0, isPressed = false) => {
+      const drift = cardPlaces.drift(element, scrolled, isPressed);
+      if (drift !== null) {
+        if (Math.abs(drift) >= 0.5) element.scrollTop += drift;
+        return;
+      }
       if (!anchor.current) return;
       const { seq, offset } = anchor.current;
       const entry = entryAt(content.current, seq);
@@ -482,7 +509,7 @@ export function Timeline({
       const moved = topOf(entry) - element.getBoundingClientRect().top - offset + scrolled;
       if (Math.abs(moved) >= 0.5) element.scrollTop += moved;
     },
-    [topOf],
+    [topOf, cardPlaces],
   );
 
   const foldedBefore = fold ? items[0]?.seq : undefined;
@@ -529,18 +556,33 @@ export function Timeline({
   const settle = useCallback(() => {
     const element = scroller.current;
     if (!element || (keepsPlace && goBack(element))) return;
+    const scrolled = element.scrollTop - lastTop.current;
+    const tall = cardPlaces.takeTall(element);
     if (following.current && !feed?.getView().timeline.gap) {
       element.scrollTop = element.scrollHeight;
+      if (tall) {
+        element.scrollTop += tall.getBoundingClientRect().top - element.getBoundingClientRect().top;
+        follow({ kind: "user-away" });
+      }
     } else {
-      const scrolled = element.scrollTop - lastTop.current;
       const cutShort = scrolled < 0 && distanceFromEnd(element) < 1;
       restoreAnchor(element, cutShort ? 0 : scrolled);
     }
     lastTop.current = element.scrollTop;
     noteView(element);
-    recordAnchor();
+    recordAnchor(scrolled);
     loadNearEdge();
-  }, [recordAnchor, restoreAnchor, loadNearEdge, noteView, feed, keepsPlace, goBack]);
+  }, [
+    recordAnchor,
+    restoreAnchor,
+    loadNearEdge,
+    noteView,
+    feed,
+    keepsPlace,
+    goBack,
+    cardPlaces,
+    follow,
+  ]);
 
   const keepInPlace = useCallback(
     (change: () => void) => {
@@ -551,9 +593,9 @@ export function Timeline({
       }
       const view = element.getBoundingClientRect();
       const before = motion.before(content.current, view);
-      recordAnchor();
+      recordAnchor(element.scrollTop - lastTop.current);
       flushSync(change);
-      restoreAnchor(element);
+      restoreAnchor(element, 0, true);
       if (following.current) {
         if (distanceFromEnd(element) > 0) follow({ kind: "user-away" });
         else element.scrollTop = element.scrollHeight;
@@ -621,7 +663,7 @@ export function Timeline({
     const entry = sent !== undefined && entryAt(content.current, sent);
     if (before === null || !entry || sent! <= before || !following.current || !element) return;
     motion.rise(content.current, element.getBoundingClientRect(), entry, element.scrollTop - top);
-  }, [settle, shown, view.loadingOlder, working, loaded, sent, motion, sending.length]);
+  }, [settle, rows, view.loadingOlder, working, loaded, sent, motion, sending.length]);
 
   useEffect(() => {
     if (!session.unread) {
@@ -694,9 +736,10 @@ export function Timeline({
           distanceFromEnd: distanceFromEnd(element),
         });
       }
+      const scrolled = top - lastTop.current;
       lastTop.current = top;
       noteView(element);
-      recordAnchor();
+      recordAnchor(scrolled);
       loadNearEdge();
     };
     const stopIntent = watchScrollIntent(element, towardEnd, away, intend);
@@ -712,9 +755,8 @@ export function Timeline({
   }, [follow, recordAnchor, loadNearEdge, noteView]);
 
   const [target, setTarget] = useTarget();
-  const scrollTo = (seq: number, margin: number) => {
+  const scrollTo = (entry: HTMLElement | null, margin: number) => {
     const element = scroller.current;
-    const entry = entryAt(content.current, seq);
     if (!element || !entry) return;
     returning.current = null;
     follow({ kind: "user-away" });
@@ -730,8 +772,22 @@ export function Timeline({
   };
   const goTo = (seq: number) => {
     if (fold && items[0] && seq < items[0].seq) flushSync(() => setEarlierShown(true));
-    scrollTo(seq, targetMargin);
+    scrollTo(entryAt(content.current, seq), targetMargin);
     setTarget(seq);
+  };
+  /** Shows a whole card, or its beginning. Returns whether it is on the page. */
+  const revealCard = (card: string) => {
+    const element = scroller.current;
+    const host = cardPlaces.slots.host(card);
+    if (!element || !host.isConnected) {
+      if (feed?.getView().timeline.gap) feed.returnToLatest();
+      return false;
+    }
+    const view = element.getBoundingClientRect();
+    const { top, bottom, height } = host.getBoundingClientRect();
+    if (top < view.top || bottom > view.bottom)
+      scrollTo(host, height + 2 * targetMargin > element.clientHeight ? 0 : targetMargin);
+    return true;
   };
   const isPlaceFolded = !!place && !!fold && !!items[0] && place.seq < items[0].seq;
   useLayoutEffect(() => {
@@ -814,7 +870,6 @@ export function Timeline({
       !item.from &&
       !item.automatic,
   )?.id;
-  const chatThreads = useChatThreads(session);
   const asked = isInProject ? ownMessages(live)[0] : undefined;
   const newestBefore = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -969,9 +1024,24 @@ export function Timeline({
                                               <ChatThreadsContext.Provider value={chatThreads}>
                                                 <CoordinatorContext.Provider value={coordinating}>
                                                   <ThreadLinks.Provider
-                                                    value={chatThreads ? ThreadLink : undefined}
+                                                    value={chatThreads ? threadWords : undefined}
                                                   >
-                                                    {groups.map(showGroup)}
+                                                    <CardSlotsContext.Provider
+                                                      value={cardPlaces.slots}
+                                                    >
+                                                      {groups.map(showGroup)}
+                                                    </CardSlotsContext.Provider>
+                                                    {chatThreads && cardStore && (
+                                                      <ChatCardsView
+                                                        threads={chatThreads}
+                                                        chat={session.id}
+                                                        cards={cardStore}
+                                                        slots={cardPlaces.slots}
+                                                        visible={visible}
+                                                        placed={placed}
+                                                        reveal={revealCard}
+                                                      />
+                                                    )}
                                                   </ThreadLinks.Provider>
                                                 </CoordinatorContext.Provider>
                                               </ChatThreadsContext.Provider>
@@ -997,6 +1067,7 @@ export function Timeline({
             </div>
           )}
         </section>
+        {chatThreads && cardStore && <NewCards threads={chatThreads} cards={cardStore} />}
         {chatThreads && <ThreadCard chat={chatThreads} list={scroller} />}
         <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
         <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />

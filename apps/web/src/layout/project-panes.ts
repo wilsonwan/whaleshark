@@ -141,9 +141,15 @@ export function toggleOpened(project: string, group: string) {
 }
 
 /** The groups that the person folded in a project, and those that are open until a restart. */
-export function useProjectFolds(project: string) {
-  const readFolded = () => projectPaneOf(project).folded;
-  const readOpened = () => openedIn(project);
+export const projectFolds = (project: string) => ({
+  folded: projectPaneOf(project).folded,
+  opened: openedIn(project),
+});
+
+/** The same as `projectFolds`, for something that is drawn. */
+export function useProjectFolds(project: string): ReturnType<typeof projectFolds> {
+  const readFolded = () => projectFolds(project).folded;
+  const readOpened = () => projectFolds(project).opened;
   return {
     folded: useSyncExternalStore(subscribeProjectPanes, readFolded, readFolded),
     opened: useSyncExternalStore(subscribeProjectPanes, readOpened, readOpened),

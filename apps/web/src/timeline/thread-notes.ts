@@ -3,6 +3,9 @@ import { startsTurn, type ThreadsItem, type TimelineItem, type UserMessage } fro
 import type { ReaderRow, RequestRow } from "./reader";
 import { isStep, type TimelineRow } from "./work";
 
+/** How many lines stand at one sentence before they are only counted. */
+export const mostLines = 4;
+
 type Side = "above" | "below";
 /** The sentence that each item about threads stands at, by the ids of both. */
 export type Places = ReadonlyMap<string, { sentence: string; side: Side }>;
@@ -24,10 +27,10 @@ export const isNewsItem = (
 const sentIntoTurn = (item: TimelineItem | undefined) =>
   item?.kind === "user" && !item.news && !item.turn;
 
-const beginsTurn = (item: TimelineItem | undefined) =>
+export const beginsTurn = (item: TimelineItem | undefined) =>
   item !== undefined && startsTurn(item) && !sentIntoTurn(item);
 
-const endsTurn = (item: TimelineItem | undefined) =>
+export const endsTurn = (item: TimelineItem | undefined) =>
   item?.kind === "turn-end" || item?.kind === "agent-switch" || item?.kind === "session-move";
 
 /** Finds the row that a line about threads stands at, from the row of its own in the same turn. */

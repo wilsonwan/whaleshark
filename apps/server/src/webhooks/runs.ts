@@ -24,6 +24,7 @@ function failure(error: unknown) {
       return "The selected permission mode is unavailable.";
     if (error.code === errorCode.conflict)
       return "The webhook or its session changed before the run started.";
+    if (error.code === errorCode.projectPaused) return error.message;
     if (error.code === errorCode.notFound) return "The folder or session is no longer available.";
     if (error.code === errorCode.gitFailed || error.code === errorCode.notARepository)
       return "Git could not create the worktree.";

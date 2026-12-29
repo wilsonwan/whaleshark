@@ -21,12 +21,15 @@ import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
   missionLibraryFeature,
+  missionLimitsFeature,
   missionLooksFeature,
   missionNamesFeature,
   missionNoticesFeature,
+  missionPauseFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionThreadNamesFeature,
   missionThreadsFeature,
   missionUsageFeature,
 } from "./missions.ts";
@@ -287,8 +290,10 @@ export const supportedFeatures: readonly string[] = [
   missionUsageFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionThreadNamesFeature,
   missionNoticesFeature,
   missionLibraryFeature,
+  missionPauseFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -468,12 +473,18 @@ export const androidAppName = "whaleshark-android";
  * `missions.changeThread`.
  * `mission-thread-items`: the chat of a mission holds items of the kind `threads`. A client that does
  * not announce it gets a `notice` with the same words in place of each.
+ * `mission-thread-names`: a name that a person gives to the session of a thread is also the title of
+ * its part.
  * `mission-library`: a mission keeps files for all its sessions, with the methods
  * `missions.library*`, the field `library` of the entity `mission`, the source of a mission's file in
  * `media.read`, and `asFile` in `attachments.upload`. No client has to announce it.
  * `mission-names`: `missions.create` needs only a name. In a mission of a client that announces it, or
  * of one with only a name, the coordinator is silent until the person writes, except in the first one
  * of the computer.
+ * `mission-pause`: a mission can be paused, with the methods `missions.pause`, `missions.goOn` and
+ * `missions.tellNews` and the fields `pausedAt`, `cutOff` and `newsWaiting`.
+ * `mission-limits`: a mission keeps whether its sessions go on by themselves after a usage limit, as
+ * `continueAfterLimit`.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
@@ -637,9 +648,12 @@ export const serverFeatures: readonly string[] = [
   missionUsageFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionThreadNamesFeature,
   missionNoticesFeature,
   missionLibraryFeature,
   missionNamesFeature,
+  missionPauseFeature,
+  missionLimitsFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

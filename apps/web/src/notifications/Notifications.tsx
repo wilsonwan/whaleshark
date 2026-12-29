@@ -1,12 +1,15 @@
 import { X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { isSessionVisible } from "./visible";
+import { isRequestVisible, isSessionVisible } from "./visible";
 import { updateLayout, withSidebar } from "../layout/layout";
 import type { MachinesStore } from "../machines/store";
 import { openGuest, useGuestLinks } from "../guests";
 import { useSource } from "../sessions";
 import type { DesktopNotifications } from "../desktop";
 import { watchNotifications } from "./watch";
+
+const isShown = (session: string, request?: string) =>
+  isSessionVisible(session) || (request !== undefined && isRequestVisible(session, request));
 
 export function Notifications({
   desktop,
@@ -23,7 +26,7 @@ export function Notifications({
       updateLayout((state, window) => withSidebar({ ...state, drawer: null }, true, window));
       setMissing(true);
     };
-    return watchNotifications(desktop, [source], machines, isSessionVisible, showMissing, (guest) =>
+    return watchNotifications(desktop, [source], machines, isShown, showMissing, (guest) =>
       openGuest(source, guests, guest),
     );
   }, [desktop, source, machines, guests]);

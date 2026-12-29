@@ -30,6 +30,8 @@ export interface MockMission {
   library?: readonly MockFile[];
   /** Names the threads as a server does that knows them, each with what differs from its part. */
   named?: Readonly<Record<string, Partial<MissionThread>>>;
+  cutOff?: string[];
+  newsWaiting?: number;
 }
 
 const plannedParts = ({ parts = [], turnedDown = {} }: MockMission) =>
@@ -200,6 +202,13 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
           ? { outcome: "error", ...reply }
           : { outcome: "result", connection: 0, result: reply as Result<M> };
       }
+      const isRefused = method === "missions.goOn" || method === "missions.tellNews";
+      if (isRefused && held.get((params as { id: string }).id)?.mission.pausedAt)
+        return {
+          outcome: "error",
+          code: "project_paused",
+          message: "This project is paused. Resume it to go on.",
+        };
       const value = answer(method, params);
       return value
         ? { outcome: "result", connection: 0, result: value as Result<M> }
@@ -253,6 +262,9 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
           updatedAt,
           archivedAt,
           library: libraries.of(id)!.state(),
+          pausedAt: one.mission.pausedAt ?? null,
+          cutOff: archivedAt === null ? (one.cutOff ?? []) : [],
+          newsWaiting: archivedAt === null ? (one.newsWaiting ?? 0) : 0,
         },
       },
       ...(one.named ? (one.parts ?? []) : []).map((part) => ({
@@ -330,6 +342,20 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
         const { archived } = params as Params<"missions.archive">;
         return change(one, { archivedAt: archived ? now() : null });
       }
+      case "missions.pause": {
+        const { paused } = params as Params<"missions.pause">;
+        if (paused === !!one.mission.pausedAt) return { mission: one.mission };
+        return change(one, { pausedAt: paused ? now() : null });
+      }
+      case "missions.goOn": {
+        const { sessions } = params as Params<"missions.goOn">;
+        const cutOff = one.cutOff?.filter((id) => sessions && !sessions.includes(id));
+        publish({ ...one, cutOff });
+        return {};
+      }
+      case "missions.tellNews":
+        publish({ ...one, newsWaiting: 0 });
+        return {};
       case "missions.answer": {
         const { ask } = params as Params<"missions.answer">;
         const asks = one.asks?.filter(({ id }) => id !== ask);
@@ -367,6 +393,30 @@ export function mockMissions(given: readonly MockMission[] = [], libraries = moc
     }
   }
 
+  /** Opens the resolved thread of a session that the person sent a message to. */
+  function asked(session: string) {
+    for (const one of held.values()) {
+      const part = one.parts?.find((part) => part.session === session);
+      if (part?.state !== "done") continue;
+      const more = changeThread(
+        one,
+        { id: one.mission.id, thread: part.id, resolved: false },
+        now(),
+      );
+      if (typeof more === "object") change(one, { state: "working", reached: null }, more);
+    }
+  }
+
+  /** Gives a thread the name that the person gave to the session it shows. */
+  function named(session: string, title: string) {
+    for (const one of held.values()) {
+      const part = one.parts?.find((part) => part.session === session);
+      if (!part || part.title === title) continue;
+      const parts = one.parts!.map((other) => (other === part ? { ...part, title } : other));
+      change(one, {}, { parts });
+    }
+  }
+
   for (const one of held.values()) publish(one);
-  return store;
+  return Object.assign(store, { asked, named });
 }

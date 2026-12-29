@@ -671,7 +671,13 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
       untrusted: z.literal(true).optional(),
       /** Why the turn failed, in one plain sentence. Absent when the server cannot tell from `error`. */
       why: z.string().optional(),
+      /**
+       * What stopped the turn: `pause` when its mission was paused. Absent when the person stopped
+       * it. Read a word you do not know as absent.
+       */
+      stoppedBy: linkWordSchema.optional(),
     })
+    .refine((end) => end.stoppedBy === undefined || end.outcome === "stopped")
     .refine((end) => end.limit === undefined || end.outcome === "failed")
     .refine((end) => end.signedOut === undefined || end.outcome === "failed")
     .refine((end) => end.untrusted === undefined || end.outcome === "failed")

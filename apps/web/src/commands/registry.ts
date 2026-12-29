@@ -12,6 +12,7 @@ import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
 import { focusedSendNext } from "./send-next";
+import { threadActs } from "./thread-acts";
 import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
 import { dictationShortcut } from "../dictation/display";
@@ -340,6 +341,7 @@ const definitions: readonly Command[] = [
   {
     id: "session.nextRequest",
     title: "Next request",
+    shortcut: "Ctrl+Alt+U",
     words: ["session", "needs you", "waiting", "approval", "question", "trust", "secret"],
     available: hasNextRequest,
     run: openNextRequest,
@@ -377,6 +379,34 @@ const definitions: readonly Command[] = [
     available: hasOpenThread,
     run: () => switchChatAndThread(composerOf, () => getOverlays().palette),
     focusAfter: () => null,
+  },
+  {
+    id: "thread.previous",
+    title: "Previous thread",
+    words: ["project", "list", "up", "before"],
+    shortcut: "Alt+PageUp",
+    available: () => threadActs()?.isBesideChat() ?? false,
+    run: () => threadActs()?.step(-1),
+    focusAfter: () => null,
+  },
+  {
+    id: "thread.next",
+    title: "Next thread",
+    words: ["project", "list", "down", "after"],
+    shortcut: "Alt+PageDown",
+    available: () => threadActs()?.isBesideChat() ?? false,
+    run: () => threadActs()?.step(1),
+    focusAfter: () => null,
+  },
+  {
+    id: "thread.resolve",
+    get title() {
+      return threadActs()?.isTargetResolved() ? "Open the thread again" : "Resolve the thread";
+    },
+    words: ["project", "done", "finish", "reopen", "close"],
+    shortcut: "Ctrl+Alt+Enter",
+    available: () => threadActs()?.hasTarget() ?? false,
+    run: () => threadActs()?.toggleResolved(),
   },
   {
     id: "layout.bottom",
@@ -831,6 +861,9 @@ export const commands: readonly Command[] = definitions.map((command) => {
   if (!normalShortcut) return command;
   return {
     ...command,
+    get title() {
+      return command.title;
+    },
     normalShortcut,
     get shortcut() {
       return chosenShortcut(command.id, readSavedSetting("keyboard.shortcuts"), normalShortcut);

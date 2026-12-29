@@ -19,7 +19,7 @@ export interface ThreadSession {
 export interface ThreadFacts {
   /** Whether it is archived with its project, also while the others are still to follow. */
   isPutAway: boolean;
-  /** Whether the coordinator is there, not archived, not stopped and not failed. */
+  /** Whether the coordinator is there, not archived, not paused, not stopped and not failed. */
   canCoordinatorAct: boolean;
   isPartDone: boolean;
   resolvedAt: number;

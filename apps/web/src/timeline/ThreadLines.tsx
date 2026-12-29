@@ -3,8 +3,7 @@ import { type CurveTo, lineButton, LineRow, ThreadButton, type ThreadNote } from
 import { useKeepInPlace } from "../ui/keep-in-place";
 import { threadCount } from "./news";
 import { Chevron, SeveralThreads } from "./NewsLine";
-
-const mostLines = 4;
+import { mostLines } from "./thread-notes";
 
 function Lines({
   notes,

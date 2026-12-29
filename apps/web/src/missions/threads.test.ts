@@ -70,6 +70,7 @@ interface Case {
   coordinator?: string | null;
   unread?: boolean;
   named?: GivenThreads["named"];
+  cutOff?: string[];
 }
 
 const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenThreads => ({
@@ -88,6 +89,7 @@ const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenTh
       ? sessions
       : [chat(), ...sessions],
   ...(more.named && { named: more.named }),
+  ...(more.cutOff && { cutOff: more.cutOff }),
 });
 const threadIn = (one: Case) => threadsOf(given(one))[0]!;
 
@@ -321,6 +323,21 @@ test("a row says the first thing there is to say", () => {
   expect(line({ parts: { ...suggested, ...note } })).toBe("Testing");
 });
 
+test("a row says that the pause cut its session off, after a question or a failure", () => {
+  const line = (one: Case) => threadIn({ cutOff: ["chat", "s"], ...one }).line;
+  const said = { line: { kind: "answer", text: "Half of it" } } as const;
+  const parts = { note: "Testing", ...pull("open") };
+  const stopped = own({ state: "stopped", ...said });
+  expect(line({ parts, sessions: [stopped] })).toBe("Stopped by the pause");
+  expect(line({ parts, sessions: [own(said)] })).toBe("Stopped by the pause");
+  expect(line({ parts, sessions: [stopped], cutOff: ["chat"] })).toBe("Half of it");
+  expect(line({ sessions: [stopped], asks: [ask()] })).toBe("Which colour?");
+  expect(line({ sessions: [needing("s", "approval", 1, inPart())] })).toBe("Approval");
+  const failure = own({ state: "error", line: { kind: "answer", text: "No room left" } });
+  expect(line({ sessions: [failure] })).toBe("No room left");
+  expect(line({ parts: { state: "done" }, sessions: [stopped] })).toBe("");
+});
+
 test("the secret that a subagent asks for stays hidden", () => {
   const secret = needing("child", "secret", 1, {
     ...inPart(),
@@ -404,7 +421,8 @@ const some = [
   thread("h", "working", { active: T0 - 1 }),
   thread("i", "review"),
   thread("j", "waiting"),
-  thread("k", "resolved", { pinned: true }),
+  thread("k", "idle", { pinned: true }),
+  thread("l", "resolved", { pinned: true, created: 1 }),
 ];
 
 test("the groups by state have an order, and empty ones are left out", () => {
@@ -416,14 +434,14 @@ test("the groups by state have an order, and empty ones are left out", () => {
     "landing: f",
     "idle: e",
     "suggested: c d",
-    "resolved: b",
+    "resolved: b l",
     "archived: a",
   ]);
   expect(shown([some[4]!])).toEqual(["idle: e"]);
 });
 
 test("by date and without groups, what has not begun or is over stays last", () => {
-  const last = ["suggested: c d", "resolved: b", "archived: a"];
+  const last = ["suggested: c d", "resolved: b l", "archived: a"];
   expect(shown(some, { group: "date" })).toEqual([
     "pinned: k",
     "today: h i j",

@@ -57,7 +57,8 @@ test("each conversation draws again for itself alone", async () => {
   expect(await drawn(() => user.type(box, "a"))).toEqual(["invite"]);
   const line = { kind: "step", text: "Reading" } as const;
   expect(await drawn(() => put("laptop", { line }))).toEqual(["chat"]);
-  expect(await drawn(() => put("pairing", { line }))).toEqual([]);
+  expect(await drawn(() => put("pairing", { line }))).toEqual(["chat"]);
+  expect(await drawn(() => put("mine", { line }))).toEqual([]);
   expect(
     await drawn(() => fireEvent.pointerDown(inside("chat").getByText(/^Joining works now/))),
   ).toEqual([]);

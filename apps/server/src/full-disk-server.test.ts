@@ -18,6 +18,7 @@ import {
   turn,
   useSessionServers,
   waitForAgentItem,
+  waitForOpenRequests,
   waitForState,
 } from "./test-session-server.ts";
 import { TestClock } from "./test-sessions.ts";
@@ -39,6 +40,11 @@ function writtenState(session: string) {
 
 const items = async (client: ProtocolClient, session: string) =>
   known(await timeline(client, session));
+
+async function missionData({ client }: ProtocolClient, id: string) {
+  const { entities } = await client.call("directory.subscribe", {});
+  return entities.find((entity) => entity.kind === "mission" && entity.id === id)?.data;
+}
 
 test("an answer goes on when the disk fills in its middle, and is written when there is room", async () => {
   leave(roomFrom);
@@ -171,4 +177,36 @@ test("deleting an automation waits for disk space and survives a crash", async (
   expect(await refusal(later.client.call("schedules.get", params))).toMatchObject({
     code: "not_found",
   });
+}, 30_000);
+
+test("a paused project with an open question does not keep the server from starting on a full disk", async () => {
+  leave(roomFrom);
+  const server = await start("filling-disk");
+  const client = await connect();
+  const agent = { agent: "fake", model: null, thinkingLevel: null };
+  const { mission } = await client.client.call("missions.create", {
+    title: "Reef",
+    icon: "🪸",
+    goal: "The reef is mapped.",
+    folders: [await addProject(client)],
+    coordinator: agent,
+    worker: agent,
+    mode: "ask",
+  });
+  const { id } = mission;
+  const session = mission.session!;
+  await waitForState(client, session, "done");
+  await client.client.call("sessions.send", { session, text: "question" });
+  await waitForOpenRequests(client, session);
+  await client.client.call("missions.pause", { id, paused: true });
+  await stop(server);
+
+  leave(fullBelow - 1);
+  const restarted = await start("filling-disk");
+  const cutOff = { pausedAt: expect.any(Number), cutOff: [session] };
+  expect(await missionData(await connect(), id)).toMatchObject(cutOff);
+  leave(roomFrom);
+  await stop(restarted);
+  await start("filling-disk");
+  expect(await missionData(await connect(), id)).toMatchObject(cutOff);
 }, 30_000);

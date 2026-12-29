@@ -1225,6 +1225,7 @@ class MissionsTest : ShellFixture() {
             )
         )
         go("place-MISSIONS", "project-${id("shop")}")
+        loaded("timeline")
         tag("timeline").performScrollToNode(hasTestTag("news"))
         compose.onNodeWithText("The cart is done.").assertDoesNotExist()
         tag("news").assertTextContains("3 sessions reported · 2 parts merged", substring = true)
@@ -1262,12 +1263,17 @@ class MissionsTest : ShellFixture() {
             )
         )
         go("place-MISSIONS", "project-${id("shop")}")
+        loaded("timeline")
         for ((item, words) in
             listOf(
                 "item-l1" to "Started the thread The cart, resolved",
                 "item-l2" to "Wrote to the thread The mail after an order, suggested",
             )) {
             tag("timeline").performScrollToNode(hasTestTag(item))
+            compose.waitUntil(10000) {
+                testScheduler.runCurrent()
+                compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithContentDescription(words).assertHasNoClickAction()
         }
         tag("timeline").performScrollToNode(hasTestTag("item-l3"))

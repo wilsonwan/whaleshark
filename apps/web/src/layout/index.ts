@@ -13,6 +13,7 @@ export {
   changeProjectPaneShare,
   coverChat,
   coversChat,
+  projectFolds,
   projectOnPage,
   projectPaneOf,
   resetProjectPanes,

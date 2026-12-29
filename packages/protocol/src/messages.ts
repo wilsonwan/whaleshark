@@ -164,6 +164,8 @@ export const errorCode = {
   tooManySessions: "too_many_sessions",
   /** Pinning or snoozing an archived session. */
   sessionArchived: "session_archived",
+  /** The mission is paused, and this would start or answer something in it. */
+  projectPaused: "project_paused",
   /** The connection already holds its most timeline subscriptions. */
   tooManySubscriptions: "too_many_subscriptions",
   forgeUnavailable: "forge_unavailable",
