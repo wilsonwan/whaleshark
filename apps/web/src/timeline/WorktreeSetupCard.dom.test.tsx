@@ -169,7 +169,7 @@ test("cancel warns about background services before retry, including after recon
   expect(cancel).toHaveBeenCalledWith("a", "one");
   const warning =
     "Setup was stopped. A service the command deliberately moved to the background may still be running.";
-  const summary = "The worktree is available. " + warning;
+  const summary = `The worktree is available. ${warning} Check for it before retrying to avoid starting a second copy.`;
   const status = () => within(card()!).getByRole("status").textContent;
   expect(status()).toBe(summary);
   expect(screen.queryByRole("button", { name: "Open terminal" })).toBeNull();
@@ -180,9 +180,10 @@ test("cancel warns about background services before retry, including after recon
   state.setup = { ...state.setup, reason: warning };
   await act(() => vi.advanceTimersByTimeAsync(3000));
   expect(status()).toBe(summary);
-  await user.click(button("Retry"));
+  expect(retry).not.toHaveBeenCalled();
+  await user.click(within(card()!).getByRole("button", { name: "Retry", description: summary }));
   expect(retry).toHaveBeenCalledWith("a", "one");
-  expect(button("Cancel")).toBeTruthy();
+  expect(button("Cancel").hasAttribute("aria-describedby")).toBe(false);
   expect(card()?.textContent).not.toContain(warning);
 });
 

@@ -14,7 +14,7 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   connectionId,
   hasFeature,
@@ -33,6 +33,7 @@ import { clockAhead } from "./Jobs";
 
 const refreshMs = 800;
 const retryRefreshMs = 3000;
+const retryWarning = `${worktreeSetupStopped} Check for it before retrying to avoid starting a second copy.`;
 const titles = {
   running: "Preparing worktree",
   succeeded: "Starting agent",
@@ -206,6 +207,7 @@ export function WorktreeSetupCard({ session }: { session: string }) {
 
 function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
   const source = useSource();
+  const statusId = useId();
   const [setup, setSetup] = useState<WorktreeSetup | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
@@ -297,9 +299,9 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
         <span className="text-meta text-muted tabular-nums">{duration(total)}</span>
       </div>
       {!preparing && (
-        <p role={state === "failed" ? "alert" : "status"} className="wrap-anywhere">
+        <p id={statusId} role={state === "failed" ? "alert" : "status"} className="wrap-anywhere">
           {tree === "ready" && "The worktree is available. "}
-          <Revealed text={state === "cancelled" ? worktreeSetupStopped : problem} />
+          <Revealed text={state === "cancelled" ? retryWarning : problem} />
         </p>
       )}
       {((preparing && !complete) || details) && (
@@ -353,6 +355,7 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
           <Button
             className="ml-auto"
             size="small"
+            aria-describedby={state === "cancelled" ? statusId : undefined}
             disabled={busy || (canRetry && editing)}
             onClick={() => void change()}
           >
