@@ -1,6 +1,6 @@
 import type { SessionPort, Terminal } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type DesktopServer, type RequestOutcome } from "../desktop";
 import { showView } from "../history";
 import { getLayout } from "../layout";
@@ -14,7 +14,6 @@ import { deferred } from "../test/agents";
 import { restoreRealTimers } from "../test/timers";
 import type { View } from "./desktop";
 
-beforeAll(() => import("../terminals/Screen"));
 beforeEach(useFastClock);
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({
@@ -164,6 +163,11 @@ const status = () =>
 const words = () => status().textContent;
 const address = () => screen.getByRole("textbox", { name: "Browser address" });
 const terminal = () => document.querySelector("[data-terminal-input]");
+/** The clock of the test does not wait for the code of the terminal to load, so this does. */
+async function terminalFocused() {
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => expect(document.activeElement).toBe(terminal()));
+}
 const waiting = "Waiting for localhost:5173. Dev is starting.";
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -301,7 +305,7 @@ test("the page opens once when its port appears, through a forward, and the term
   await run("Dev");
   await waitFor(() => expect(words()).toBe(waiting));
   expect(screen.getByRole("tab", { name: "Browser", selected: true })).toBeTruthy();
-  await waitFor(() => expect(document.activeElement).toBe(terminal()));
+  await terminalFocused();
   await tick(3000);
   expect(there.looks.mock.calls.length).toBeGreaterThan(3);
   expect(loads).toEqual([]);
@@ -380,7 +384,7 @@ test.each([true, false])(
     await waitFor(() => expect(words()).toBe(waiting));
     expect(there.started()).toBe(2);
     expect(getLayout().state.bottom).toBe(true);
-    await waitFor(() => expect(document.activeElement).toBe(terminal()));
+    await terminalFocused();
     there.listen({ port: 5173 });
     await tick(1000);
     expect(loads).toHaveLength(1);
@@ -659,7 +663,7 @@ test.each([
 ])("%s starts the command and opens nothing", async (_name, options) => {
   const { run, there } = await start(options);
   await run("Dev");
-  await waitFor(() => expect(document.activeElement).toBe(terminal()));
+  await terminalFocused();
   expect(there.started()).toBe(1);
   expect(screen.queryByRole("tab", { name: "Browser" })).toBeNull();
   expect(there.looks).not.toHaveBeenCalled();
@@ -669,5 +673,5 @@ test("the terminal keeps the focus where the tools lie over the conversation", a
   const { run } = await start({ width: 800 });
   await run("Dev");
   await waitFor(() => expect(words()).toBe(waiting));
-  await waitFor(() => expect(document.activeElement).toBe(terminal()));
+  await terminalFocused();
 });
