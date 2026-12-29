@@ -2,7 +2,7 @@ import type { ThreadMention } from "@whaleshark/protocol";
 
 /** What one item of the chat says of one thread. */
 export interface ThreadNote {
-  /** `started`, `sent`, `suggested`, `news`, or another word that this app does not know. */
+  /** `started`, `sent`, `news`, or another word that this app does not know. */
   act: string;
   thread: ThreadMention;
   /** The place of the item in the conversation. */
@@ -12,7 +12,6 @@ export interface ThreadNote {
 const acts: Readonly<Record<string, string>> = {
   started: "Started the thread",
   sent: "Wrote to the thread",
-  suggested: "Suggested the thread",
   news: "News from the thread",
 };
 

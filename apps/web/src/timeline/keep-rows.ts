@@ -24,7 +24,8 @@ function sameRow(a: TimelineRow, b: TimelineRow): boolean {
       a.closing === b.closing &&
       sameMark(a.mark, b.mark) &&
       sameNotes(a.above, b.above) &&
-      sameNotes(a.below, b.below)
+      sameNotes(a.below, b.below) &&
+      sameList(a.suggested ?? [], b.suggested ?? [])
     );
   if (a.kind === "files" && b.kind === "files")
     return a.tight === b.tight && sameList(a.calls, b.calls);

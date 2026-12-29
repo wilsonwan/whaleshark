@@ -237,8 +237,9 @@ line to read the words, and **Show the chat** to go to the coordinator.
 - **Another agent or model** for one task: ask for it, such as "use the large model for this". The
   choice for the project stays.
 - **Only proposals**: ask for them, such as "what could we do next?" or "propose first". The
-  coordinator then suggests threads and starts none of them. Say in the chat which ones it can start,
-  and what should be different.
+  coordinator then suggests threads and starts none of them. On a computer they stand in a card below
+  its message, and [a press on one starts it](#threads-that-the-coordinator-suggests). You can also
+  say in the chat which ones it can start, and what should be different.
 - **A rule** for everybody who works in the project: say that it is one, such as "Add to the rules:
   give times in minutes", or ask to change a rule or take one out. The rest of your rules stays as you
   wrote it, and threads that work hear of the change. A line in the chat says **Rules changed**. Press
@@ -427,7 +428,7 @@ are, in this order:
   are open, all of them do.
 - **Idle**: nothing is going on, or you stopped the session.
 - **Suggested**: the coordinator suggested or plans it, but no session has begun. A suggestion starts
-  nothing by itself.
+  nothing by itself. Start it from its [card in the chat](#threads-that-the-coordinator-suggests).
 - **Resolved**: you or the coordinator finished it, or nothing happened in it for a week.
 - **Archived**: its session is archived.
 
@@ -536,6 +537,30 @@ its line is darker than the others.
 The coordinator can also name a thread in its text as a link. It has a speech bubble before it, or the
 sign of the thread while that waits, failed or is resolved. An entry of a list that begins with such a
 link has a line through it while its thread is resolved, so an older summary still shows what is open.
+
+#### Threads that the coordinator suggests
+
+On a computer, threads that the coordinator only suggests stand in a card below its message, with a
+row for each.
+
+- **Start one**: press its row. The thread opens beside the chat as soon as it has begun, unless you
+  went on with something else. Its row then has a tick, and a press on it opens the thread again.
+- **Start all**: press **Start 3 threads** at the lower edge. The chat stays where it is, and no
+  thread opens.
+- **Read or change the task**: press the arrow down in the row. The box has all that the thread will be
+  told. Change it if you like, and press **Start** or Ctrl+Enter, or **Save** to start it later. What
+  you did not save stays in this window, and is saved when you start the thread.
+- **Put away** what you do not want, with the cross in the row. **Bring back** undoes that.
+
+When as many threads work as the project may have at once, the row says "Starts when there is room".
+The thread then begins by itself. Until then you can still put it away. If a thread could not start,
+its row says why, and you can press it again.
+
+When the coordinator suggests again, a new card takes over what it still suggests. The older card
+keeps the threads that you started from it, and says that a newer card is below.
+
+If the task was changed elsewhere while you changed it, the app asks which one counts: **Take the
+other one** or **Keep mine**. A project that is paused or archived starts nothing from a card.
 
 To write to one certain thread, type `@` in the chat and pick it. The list has the threads that have
 started, the last active first, and then the files of the folder. Go on typing to find a thread by

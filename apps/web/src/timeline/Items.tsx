@@ -28,6 +28,7 @@ import {
   outcomeLabel,
   type AgentMessage,
   type PageItem,
+  type ThreadsItem,
   type TimelineItem,
   type TurnEnd,
   type TurnOutcome,
@@ -36,14 +37,14 @@ import {
 import { PassedOn } from "./PassedOn";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt, sourceOf } from "../composer";
-import { FirstThreads, RulesLine, type ThreadNote } from "../missions";
+import { FirstThreads, RulesLine, SuggestedPlace, type ThreadNote } from "../missions";
 import { MoveLine } from "../session-move";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
 import { NewsLine, NewsText } from "./NewsLine";
-import { notesOf } from "./thread-notes";
+import { isSuggested, notesOf } from "./thread-notes";
 import { LineAbove, ThreadLines } from "./ThreadLines";
 import { CompactionLine } from "./CompactionLine";
 import { CoordinatorContext, CoordinatorMessage, suggestionWords } from "./CoordinatorMessage";
@@ -363,6 +364,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   closing = false,
   above,
   below,
+  suggested,
   firstSince = null,
   now,
 }: {
@@ -384,6 +386,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   above?: readonly ThreadNote[] | undefined;
   /** The threads that were started with a message. */
   below?: readonly ThreadNote[] | undefined;
+  /** The cards with threads that were suggested with a message. */
+  suggested?: readonly ThreadsItem[] | undefined;
   /**
    * When the person wrote last, in milliseconds since the epoch, where the first threads of a
    * project may stand here. Null elsewhere.
@@ -413,6 +417,11 @@ export const TimelineEntry = memo(function TimelineEntry({
                 {afterLines}
               </div>
             )}
+            {suggested?.map((card) => (
+              <div key={card.id} className="py-1.5">
+                <SuggestedPlace item={card} />
+              </div>
+            ))}
           </AgentMessageView>
         </>
       );
@@ -474,7 +483,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       content = <ProofCard item={item} />;
       break;
     case "threads":
-      content = (
+      content = isSuggested(item) ? (
+        <SuggestedPlace item={item} />
+      ) : (
         <>
           <ThreadLines notes={notesOf(item)} />
           {afterLines}
@@ -489,11 +500,11 @@ export const TimelineEntry = memo(function TimelineEntry({
     <div
       data-seq={item.seq}
       data-target={target ? "" : undefined}
-      data-loose={item.kind === "threads" ? "" : undefined}
+      data-loose={item.kind === "threads" ? (isSuggested(item) ? "card" : "line") : undefined}
       className={cx(
         "min-w-0 rounded-card outline-2 outline-offset-4 transition-[outline-color] duration-(--motion-panel)",
         tight && "-mt-[12px]",
-        item.kind === "threads" && "[[data-loose]+&]:-mt-[16px]",
+        item.kind === "threads" && !isSuggested(item) && "[[data-loose=line]+&]:-mt-[16px]",
         inWork && "work-step",
         target ? "outline-accent-border" : "outline-transparent",
       )}

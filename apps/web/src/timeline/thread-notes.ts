@@ -46,13 +46,16 @@ const sentenceBefore = (turn: readonly ReadRow[], at: number) =>
 const sentenceAfter = (turn: readonly ReadRow[], at: number) =>
   turn.findIndex((row, index) => index > at && isSentenceRow(row));
 
+const belowSentence: Rule = (turn, at) => {
+  const before = sentenceBefore(turn, at);
+  const found = before >= 0 ? before : sentenceAfter(turn, at);
+  return found < 0 ? undefined : { at: found, side: "below" };
+};
+
 /** Where the line of each `act` stands. One without a rule stays where it is. */
 const rules: Readonly<Record<string, Rule>> = {
-  started(turn, at) {
-    const before = sentenceBefore(turn, at);
-    const found = before >= 0 ? before : sentenceAfter(turn, at);
-    return found < 0 ? undefined : { at: found, side: "below" };
-  },
+  started: belowSentence,
+  suggested: belowSentence,
   sent(turn, at, isUnderNews) {
     const before = sentenceBefore(turn, at);
     const isInterrupted = turn.slice(before + 1, at).some((row) => sentIntoTurn(itemOf(row)));
@@ -61,6 +64,12 @@ const rules: Readonly<Record<string, Rule>> = {
     return found < 0 ? undefined : { at: found, side: "above" };
   },
 };
+
+/** Whether the item is a card with threads that a person can start. */
+export const isSuggested = (
+  item: TimelineItem | undefined,
+): item is ThreadsItem & { act: "suggested" } =>
+  item?.kind === "threads" && item.act === "suggested";
 
 const ruleOf = (item: TimelineItem | undefined) =>
   item?.kind === "threads" && Object.hasOwn(rules, item.act) ? rules[item.act] : undefined;
@@ -125,7 +134,7 @@ export function oncePerThread(notes: readonly ThreadNote[]): readonly ThreadNote
   return [...new Map(notes.map((note) => [note.thread.id, note])).values()];
 }
 
-/** Gives each sentence the lines that stand at it. */
+/** Gives each sentence the lines and the cards with suggestions that stand at it. */
 export function hangNotes(
   rows: readonly TimelineRow[],
   items: readonly TimelineItem[],
@@ -133,9 +142,14 @@ export function hangNotes(
 ): readonly TimelineRow[] {
   if (!places.size) return rows;
   const sides = { above: new Map<string, ThreadNote[]>(), below: new Map<string, ThreadNote[]>() };
+  const cards = new Map<string, ThreadsItem[]>();
   for (const item of items) {
     const place = places.get(item.id);
     if (!place || item.kind !== "threads") continue;
+    if (isSuggested(item)) {
+      cards.set(place.sentence, [...(cards.get(place.sentence) ?? []), item]);
+      continue;
+    }
     const notes = sides[place.side].get(place.sentence) ?? [];
     notes.push(...notesOf(item));
     sides[place.side].set(place.sentence, notes);
@@ -144,11 +158,13 @@ export function hangNotes(
     if (row.kind !== "entry") return row;
     const above = sides.above.get(row.item.id);
     const below = sides.below.get(row.item.id);
-    return above || below
+    const suggested = cards.get(row.item.id);
+    return above || below || suggested
       ? {
           ...row,
           ...(above && { above: oncePerThread(above) }),
           ...(below && { below: oncePerThread(below) }),
+          ...(suggested && { suggested }),
         }
       : row;
   });

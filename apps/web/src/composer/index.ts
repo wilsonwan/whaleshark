@@ -28,7 +28,7 @@ export { RemovedRow } from "./WaitingRow";
 export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";
-export { composerOf, focusComposer } from "./focus";
+export { composerOf, focusComposer, isMessageBox } from "./focus";
 export { folderBoxAt } from "./named-folder";
 export { composerColumn } from "./MessageField";
 export { DictationControls } from "./DictationControls";
