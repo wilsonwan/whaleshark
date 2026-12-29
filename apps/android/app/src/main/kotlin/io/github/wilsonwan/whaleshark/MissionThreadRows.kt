@@ -66,8 +66,11 @@ internal const val ROOM_FOR_REQUEST = 0.7f
 internal class ThreadsPlace(private val machine: MachineSessions, private val project: String) {
     val list = LazyListState()
 
-    /** What [list] showed last. */
+    /** What [list] showed last, and for which words of the [search]. */
     var shown = emptyList<ShownThread>()
+    var shownFor = ""
+
+    val search = ThreadSearch()
 
     /** What was written for each ask of the coordinator and not sent, also in the chat. */
     val words = mutableStateMapOf<String, String>()
@@ -82,14 +85,20 @@ internal class ThreadsPlace(private val machine: MachineSessions, private val pr
 
 /**
  * Keeps the place in the list when its first row moves, also while the list is not drawn. The list
- * would follow the row by its key.
+ * would follow the row by its key. It begins at its top for other words of the search.
  */
 @Composable
 internal fun KeepPlace(place: ThreadsPlace, shown: List<ShownThread>) {
-    SideEffect(place, shown) {
+    val words = place.search.words
+    SideEffect(place, shown, words) {
         Snapshot.withoutReadObservation {
             val before = place.shown.byKey()
             place.shown = shown
+            if (place.shownFor != words) {
+                place.shownFor = words
+                place.list.requestScrollToItem(0)
+                return@withoutReadObservation
+            }
             val now = shown.byKey()
             val state = place.list
             val first = state.firstVisibleItemIndex
@@ -121,7 +130,12 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
         return nothing("No threads yet. Work that the coordinator starts shows up here.")
     items(shown, { it.item.key }, { it.item::class }) { shown ->
         when (val item = shown.item) {
-            is ThreadItem.Heading -> ThreadHeading(item) { view.threads.toggle(item) }
+            is ThreadItem.Heading ->
+                ThreadHeading(
+                    item,
+                    if (view.threads.search.words.isNotEmpty()) null
+                    else ({ view.threads.toggle(item) }),
+                )
             is ThreadItem.Thread -> {
                 ThreadLine(view, item.thread)
                 ThreadFiles(view.files, item.thread, signSize + signGap)
@@ -141,19 +155,22 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
 }
 
 @Composable
-private fun ThreadHeading(group: ThreadItem.Heading, toggle: () -> Unit) {
+private fun ThreadHeading(group: ThreadItem.Heading, toggle: (() -> Unit)?) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.fillMaxWidth()
             .padding(horizontal = 8.dp)
             .padding(top = 8.dp)
             .clip(RoundedCornerShape(rowCorner))
-            .clickable(role = Role.Button, onClick = toggle)
+            .then(
+                if (toggle == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClick = toggle)
+            )
             .heightIn(min = touchTarget)
             .testTag(group.key)
-            .semantics {
+            .semantics(mergeDescendants = true) {
                 heading()
-                stateDescription = if (group.open) "Expanded" else "Collapsed"
+                if (toggle != null) stateDescription = if (group.open) "Expanded" else "Collapsed"
             }
             .padding(horizontal = 12.dp),
         Arrangement.spacedBy(4.dp),
@@ -165,12 +182,13 @@ private fun ThreadHeading(group: ThreadItem.Heading, toggle: () -> Unit) {
             color = quiet,
             style = MaterialTheme.typography.bodyMedium,
         )
-        Icon(
-            if (group.open) LineIcons.chevronDown else LineIcons.chevronRight,
-            contentDescription = null,
-            Modifier.size(16.dp),
-            tint = quiet,
-        )
+        if (toggle != null)
+            Icon(
+                if (group.open) LineIcons.chevronDown else LineIcons.chevronRight,
+                contentDescription = null,
+                Modifier.size(16.dp),
+                tint = quiet,
+            )
     }
 }
 

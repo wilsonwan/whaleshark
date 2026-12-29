@@ -163,6 +163,9 @@ what there is to say:
 
 **New project** is the button at the lower right.
 
+While a computer is not connected, its projects stand in the list as they were last, and the end of the
+list says that it is not connected.
+
 ### Search and filter
 
 Press the magnifying glass and type a part of the name. Capital letters and accents make no
@@ -350,6 +353,9 @@ Press a thread to open its session, and the name of a group to fold or open it. 
 stays folded in that project, on this phone. **Resolved** and **Archived** are folded again each time
 the app starts. **Go back** from a session leads to where you opened it: the overview, the chat or
 the search.
+
+To find a thread by its name, press the magnifying glass above the list and type a part of the name. It
+also finds threads that are resolved or archived.
 
 On your phone, the goal and the progress stand at the top of **Rules**. Once the goal is reached,
 **Threads** begins with how that was checked and what could come next.
@@ -796,4 +802,5 @@ automations that they made stop. Nothing is deleted. Under **Projects**, open th
 to read everything in it, such as its rules and memory under **Rules**, which is behind **+** on a
 computer. There, a bar stands in the place of the message box. Press **Bring back** to write, change
 the rules or answer questions again. That also turns on the automations that were on before. Times
-that passed in the meantime are not made up for.
+that passed in the meantime are not made up for. On your phone, the bar also stands in the chat of the
+project and in its threads.

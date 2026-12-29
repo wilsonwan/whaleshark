@@ -144,6 +144,12 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         desk.wantedTab = null
     }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
+    val threads = remember(desk) { desk?.threads }
+    val search =
+        threads?.search?.takeIf {
+            tab == MissionTab.THREADS && detail?.parts.orEmpty().isNotEmpty()
+        }
+    val words = search?.words.orEmpty()
     Page(
         row?.title?.oneLine() ?: OF_PROJECT,
         if (files == null) doors.back else files.back(inFiles, doors.back),
@@ -155,14 +161,15 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                 missionMenu(row, desk, source.connected != null && !desk.busy, doors, own) {
                     choosing = true
                 },
-        actions = files?.actions(inFiles).orEmpty(),
-        search = files?.search(inFiles),
+        actions =
+            files?.actions(inFiles).orEmpty() +
+                listOfNotNull(search?.let { searchThreadsAction(it::open) }),
+        search = files?.search(inFiles) ?: search?.header(),
     ) {
-        if (row == null || desk == null || detail == null) {
+        if (row == null || desk == null || detail == null || threads == null) {
             Unread(source, desk)
             return@Page
         }
-        val threads = remember(desk) { desk.threads }
         val view =
             MissionView(source, sessions, desk, detail, row, threads, doors, now, files?.host)
         val archived = row.archivedAt != null
@@ -173,8 +180,12 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             remember(detail, source.directory) {
                 missionThreads(detail, source.directory).sections()
             }
-        val open = sections.filter { threads.open(it, archived) }.mapTo(HashSet()) { it.group }
-        val shown = remember(sections, open) { sections.shown(open) }
+        val found = remember(sections, words) { sections.named(words) }
+        val open =
+            found
+                .filter { words.isNotEmpty() || threads.open(it, archived) }
+                .mapTo(HashSet()) { it.group }
+        val shown = remember(found, open) { found.shown(open) }
         if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
         val scheduled = if (tab == MissionTab.SCHEDULED) rememberScheduled(view, list) else null
         LazyColumn(
@@ -191,16 +202,22 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             changes.failure?.let { item("failed") { Problem(it.text, changes::dismissFailure) } }
             if (row.session == null && !archived)
                 item("not-started") { Box(missionSide) { QuietWords(NOT_STARTED) } }
-            item("tabs") {
-                Tabs(row, tab) {
-                    if (it != tab) files?.trail?.closeSearch()
-                    chosen = it
+            if (words.isEmpty())
+                item("tabs") {
+                    Tabs(row, tab) {
+                        if (it != tab) {
+                            files?.trail?.closeSearch()
+                            search?.close()
+                        }
+                        chosen = it
+                    }
                 }
-            }
             when (tab) {
                 MissionTab.THREADS -> {
-                    detail.mission.reached?.let { item("reached") { Reached(view, it) } }
-                    threads(view, shown)
+                    val reached = detail.mission.reached.takeIf { words.isEmpty() }
+                    reached?.let { item("reached") { Reached(view, it) } }
+                    if (words.isNotEmpty() && shown.isEmpty()) noThreadNamed(words)
+                    else threads(view, shown)
                 }
                 MissionTab.FILES -> files?.let { library(it) }
                 MissionTab.SCHEDULED -> scheduled?.let { scheduled(view, it) }

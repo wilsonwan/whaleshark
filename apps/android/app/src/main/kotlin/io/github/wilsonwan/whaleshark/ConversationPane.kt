@@ -300,6 +300,7 @@ private fun ConversationBody(
         }
     }
     val low = LocalWindowInfo.current.containerDpSize.height < lowForWriting
+    val archivedProject = directory.archivedProjectOf(id)
     val box: @Composable (Dp) -> Unit = { room ->
         val inCard = sessions?.cards?.chat?.takeIf { it.chat == id }?.writing != null
         if (!low || !inCard)
@@ -312,7 +313,9 @@ private fun ConversationBody(
                         (move != null || moving.busy(id) || moving.failure(id) != null)
                 )
                     MoveStatus(moving, id, move, connection, room) { menu = MenuStep.MOVE }
-                if (
+                if (archivedProject != null && sessions != null)
+                    ArchivedBar(sessions, archivedProject, connection != null)
+                else if (
                     row != null &&
                         controls != null &&
                         !move.blocksWriting &&
@@ -418,11 +421,12 @@ private fun ConversationBody(
                     device,
                     { subagentsView = SubagentsView() }.takeIf { subagents?.found == true },
                     side?.let { { it.sheet.show() } },
+                    archivedProject != null,
                 ),
             ) {
                 menu = null
             }
-        if (row?.session?.archivedAt != null && sessions != null) {
+        if (row?.session?.archivedAt != null && archivedProject == null && sessions != null) {
             val connection = linked
             SlimLine(
                 "This session is archived.",

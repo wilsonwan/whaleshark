@@ -117,6 +117,50 @@ test("skips newer texts outside the project before counting search candidates", 
   expect(searcher.find("build", "q").places).toMatchObject([{ session: "older" }]);
 });
 
+const threadId = "3f2c9d51-7a8e";
+const wetWindow = `The [\\[new\\] window](thread:${threadId}) is **wet**.`;
+
+function expectOnlyTheTitle() {
+  for (const query of ["window", "wet"]) {
+    const lines = searcher.find(query).places.map(({ line }) => line.map(({ text }) => text));
+    expect(lines.map((pieces) => pieces.join(""))).toEqual(["The [new] window is wet."]);
+  }
+  for (const query of [threadId, "thread"]) expect(places(query)).toEqual([]);
+}
+
+test("knows a link to a thread by its title, and not by its address", () => {
+  session("a");
+  write("a", agent(wetWindow));
+  expectOnlyTheTitle();
+});
+
+test("shows the title also for a text that is in the index with the link", () => {
+  session("a");
+  const seq = write("a", agent(wetWindow));
+  expect(searcher.find("window").complete).toBe(true);
+  index.put("a", seq, [{ seq, time: clock, text: wetWindow }]);
+  expectOnlyTheTitle();
+});
+
+test("knows the threads in a question and its answer by their titles", () => {
+  session("a");
+  const thread = "[Pay page](thread:one)";
+  write("a", {
+    kind: "request",
+    request: "r",
+    details: {
+      kind: "question",
+      questions: [
+        { text: `Ship the ${thread}?`, header: null, options: [], multiple: false, written: true },
+      ],
+    },
+    outcome: "answered",
+    answers: [{ chosen: [], written: `After the ${thread} is tested` }],
+  });
+  expect(places("pay tested")).toEqual(["a:1"]);
+  expect(places("thread")).toEqual([]);
+});
+
 const shop = "S".repeat(22);
 const other = "O".repeat(22);
 

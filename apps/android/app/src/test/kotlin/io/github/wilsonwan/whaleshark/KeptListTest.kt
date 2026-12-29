@@ -7,6 +7,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions
 import java.io.File
 import java.nio.file.Files
 import java.time.Duration
@@ -47,10 +48,10 @@ private fun session(
         startedBy = startedBy,
     )
 
-private fun list(vararg sessions: Pair<String, EntityData.Session>) =
+private fun list(vararg entities: Pair<String, EntityData>) =
     DirectorySnapshot(
         null,
-        (listOf("p" to EntityData.Project("Demo", "/home/sam/demo", null)) + sessions)
+        (listOf("p" to EntityData.Project("Demo", "/home/sam/demo", null)) + entities)
             .map { (id, data) -> Entity(id, 7, data) }
             .associateBy { it.key },
     )
@@ -87,14 +88,57 @@ class KeptListsTest {
     }
 
     @Test
-    fun aListOfTheVersionBeforeIsStillRead() {
+    fun aListOfAnEarlierVersionIsStillRead() {
         val kept = list("a" to session("First")).forTheList()
+        for ((version, missing) in listOf(1 to 2, 2 to 1)) {
+            lists.write("m", kept)
+            val file = files().single()
+            val old = file.readBytes().dropLast(missing).toByteArray()
+            old[3] = version.toByte()
+            Files.write(file.toPath(), old)
+            assertEquals(kept, lists.read("m"))
+        }
+    }
+
+    private fun of(mission: String, part: String? = null) = SessionMission(mission, part)
+
+    private val shop =
+        mission("Use $KEY in the shop", icon = "\uD83C\uDF31", needsYou = 2, reached = true)
+            .copy(color = MissionColor.TEAL, notify = "nothing", createdAt = 4, updatedAt = 5)
+
+    @Test
+    fun aProjectIsKeptWithItsCoordinatorAndWithoutItsThreads() {
+        val kept =
+            list(
+                    "shop" to shop,
+                    "old" to mission("The old shop", archivedAt = 9).copy(session = "old-chat"),
+                    "chat" to session("Coordinator").copy(mission = of("shop")),
+                    "pay" to session("Payment").copy(mission = of("shop", "pay"), lastActivity = 8),
+                    "helper" to session("Helper").copy(parent = "chat"),
+                    "old-chat" to session("Before", archivedAt = 9).copy(mission = of("old")),
+                )
+                .forTheList()
         lists.write("m", kept)
-        val file = files().single()
-        val old = file.readBytes().dropLast(1).toByteArray()
-        old[3] = 1
-        Files.write(file.toPath(), old)
-        assertEquals(kept, lists.read("m"))
+        val read = lists.read("m")!!
+        assertEquals(kept, read)
+        assertEquals(setOf("p", "shop", "old", "chat"), read.entities.keys.map { it.id }.toSet())
+        assertEquals(MissionOf("shop", "chat", null), read.ownerOf("chat"))
+        val row = checkNotNull(read.mission("shop"))
+        assertEquals(
+            shop.copy(title = row.title, done = 0, total = 0, updatedAt = 8),
+            row,
+        )
+        assertEquals(9L, read.mission("old")?.archivedAt)
+        assertFalse(KEY in files().single().readBytes().decodeToString())
+        assertTrue(read.sessions().isEmpty())
+        assertTrue(read.widgetSessions("m", 0).isEmpty())
+        assertTrue(recentSessions(listOf("m" to read), 9).isEmpty())
+    }
+
+    @Test
+    fun aCoordinatorWithoutItsProjectIsDropped() {
+        lists.write("m", list("chat" to session("Coordinator").copy(mission = of("gone"))))
+        assertEquals(listOf("p"), lists.read("m")!!.entities.keys.map { it.id })
     }
 
     @Test
@@ -191,6 +235,96 @@ class KeptListScreenTest : ShellFixture() {
         loaded("session-new")
         tag("session-old").assertDoesNotExist()
         compose.onNodeWithText("Not up to date").assertDoesNotExist()
+    }
+
+    private val shop = ScriptedMissions.id("shop")
+    private val idea = ScriptedMissions.id("idea")
+
+    private fun first() = compose.onNodeWithText("Give away a stream of work")
+
+    private fun FakeMachine.nowLists(vararg names: String) =
+        missions(*names.map { missions.add(it, "Project $it") }.toTypedArray())
+
+    private fun TestScope.openWithProjects(): FakeMachine {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("new")))
+        fake.nowLists("later")
+        supply(fake)
+        val kept =
+            list(
+                shop to mission("New shop", needsYou = 2),
+                idea to mission("An idea").copy(session = null),
+                "chat" to session("Coordinator").copy(mission = SessionMission(shop)),
+                "old" to session("From last time"),
+            )
+        KeptLists { app.noBackupFilesDir }.write("m", kept.forTheList())
+        openSavedMachine()
+        awaitTag("session-old")
+        return fake
+    }
+
+    private fun TestScope.go(name: String) {
+        awaitTag(name)
+        tap(name)
+        repeat(4) { flush() }
+    }
+
+    @Test
+    fun theProjectsOfTheLastTimeShowUntilTheServerSentItsOwn() = runTest {
+        val fake = openWithProjects()
+        tag("session-chat").assertDoesNotExist()
+        go("place-MISSIONS")
+        for (words in listOf("New shop", "2 for you", "not connected")) tag("project-$shop")
+            .assert(hasContentDescription(words, substring = true))
+        first().assertDoesNotExist()
+        tag("projects-of-m").assertTextContains("Not up to date", substring = true)
+        fake.connect()
+        loaded("project-${ScriptedMissions.id("later")}")
+        tag("project-$shop").assertDoesNotExist()
+    }
+
+    @Test
+    fun aProjectOfTheLastTimeOpensWhatThePhoneKnows() = runTest {
+        openWithProjects()
+        go("place-MISSIONS")
+        go("project-$shop")
+        awaitTag("kept-of-conversation")
+        go("project-overview")
+        tag("overview").assertExists()
+        repeat(2) {
+            systemBack()
+            repeat(4) { flush() }
+        }
+        go("project-$idea")
+        tag("overview").assertExists()
+        tag("project-form").assertDoesNotExist()
+        compose.onNodeWithText("An idea").assertIsDisplayed()
+    }
+
+    @Test
+    fun nothingSaysThatThereIsNoProjectBeforeAComputerDid() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("new")))
+        fake.missions()
+        supply(fake)
+        openSavedMachine()
+        go("place-MISSIONS")
+        tag("projects-of-m").assertIsDisplayed()
+        first().assertDoesNotExist()
+        for (name in listOf("project-new", "projects-search-open", "projects-filter")) tag(name)
+            .assertDoesNotExist()
+        fake.connect()
+        loaded("project-new")
+        first().assertIsDisplayed()
+        tag("project-new").assertIsEnabled()
+    }
+
+    @Test
+    fun withoutAnyComputerTheProjectsSayThatThereIsNone() = runTest {
+        go("place-MISSIONS")
+        compose.onNodeWithText("No connections yet.").assertIsDisplayed()
+        first().assertDoesNotExist()
+        tag("project-new").assertDoesNotExist()
     }
 
     private fun TestScope.openWithLine(line: SessionLine?): FakeMachine {
