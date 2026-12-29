@@ -50,6 +50,7 @@ import type { LimitSettings } from "../usage/continuations.ts";
 import { missionUsageReport } from "../usage/mission-report.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
 import { startMode, withPassedFiles, type StoredFiles } from "../tools/session-tools.ts";
+import { filesComing, filesMissed, FirstFiles } from "./first-files.ts";
 import { isEnd, longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
 import { LeftThreads, type AskedStart } from "./left-threads.ts";
@@ -244,6 +245,7 @@ export class Missions {
   #left: LeftThreads;
   #rules: RuleChanges;
   #plainAsks: PlainAsks;
+  #firstFiles: FirstFiles;
   /** Since when each piece of news can be told, by its id. */
   #tellableSince = new Map<string, ReadonlyMap<number, number>>();
   /** The threads that said in their running turn that nothing is left to do. */
@@ -285,6 +287,7 @@ export class Missions {
   constructor(options: Options) {
     this.#options = options;
     this.#store = new MissionStore(options.db);
+    this.#firstFiles = new FirstFiles(options.clock);
     this.library = new Library({
       ...options.library,
       db: options.db,
@@ -293,7 +296,10 @@ export class Missions {
       find: (id) => void this.#store.get(id),
       active: (id) => void this.#openMission(id),
       titles: (id) => this.#store.titles(id),
-      changed: (id) => this.#publish(id),
+      publish: (id) => this.#publish(id),
+      changed: (id, rows) => {
+        if (this.#firstFiles.changed(id, rows)) this.#arm(id);
+      },
     });
     this.#untold = new Untold(this.#store);
     this.#telling = new Telling(options.db);
@@ -2267,10 +2273,12 @@ export class Missions {
     const left = this.moves.leftBrief(session, !!mission);
     const cutOff =
       mission && member.part === null ? this.#pauses.brief(mission.id, isNew) : undefined;
+    const coming = mission && member.part === null ? this.#firstFiles.coming(mission.id) : 0;
     const texts = [
       ...(left === undefined ? [] : [left]),
       ...(mission ? this.#standingBrief(member, mission, isNew) : []),
       ...(cutOff === undefined ? [] : [cutOff]),
+      ...(coming ? [filesComing(coming)] : []),
     ];
     return texts.length ? this.#options.sessions.hideGiven(texts.join("\n\n")) : undefined;
   }
@@ -2713,7 +2721,10 @@ export class Missions {
     if (!coordinator) return this.#folders(mission).length ? Math.max(quietMs, again) : undefined;
     const data = this.#data(coordinator.session);
     if (!data || data.archivedAt != null || runs(data.state)) return undefined;
-    if (this.#isFirstTurnDue(mission)) return Math.max(mission.createdAt + quietMs - now, again);
+    if (this.#isFirstTurnDue(mission)) {
+      const due = Math.max(mission.createdAt + quietMs, this.#firstFiles.until(mission.id));
+      return Math.max(due - now, again);
+    }
     const since = this.#tellableSince.get(mission.id) ?? new Map<number, number>();
     const news = this.#store.news(mission.id).filter(({ id }) => since.has(id));
     if (data.state === "stopped") {
@@ -2749,10 +2760,13 @@ export class Missions {
 
   async #sendFirstTurn(id: string, session: string): Promise<void> {
     const isDue = () => this.#isFirstTurnDue(this.#store.get(id));
+    const missed = this.#firstFiles.missed(id);
+    const text = missed ? `${firstTurn}\n\n${filesMissed(missed)}` : firstTurn;
     try {
-      await this.#send(session, firstTurn, noNews, () => {
+      await this.#send(session, text, noNews, () => {
         if (!isDue()) throw new MethodError(errorCode.conflict, "The person wrote first.");
       });
+      this.#firstFiles.forget(id);
       this.#options.log(`Began the first turn of the coordinator ${session}`);
     } catch (error) {
       if (!(error instanceof MethodError) || isDue()) throw error;
@@ -2791,8 +2805,10 @@ export class Missions {
     const data = this.#data(session);
     if (data && this.#isFull(data) && (await sessions.startAfresh(session)))
       log(`Gave the coordinator ${session} a fresh conversation`);
-    if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id)))
+    if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id))) {
+      if (this.#firstFiles.until(id) > clock.now()) return;
       return this.#sendFirstTurn(id, session);
+    }
     const found = await this.#newsFiles.find(
       this.#endedThreads(this.#store.news(id)).map(({ session: from }) => ({
         session: from,
@@ -2949,6 +2965,7 @@ export class Missions {
       endless = goal === undefined,
       maxSessions = defaultMissionSessions,
       rules = defaultMissionRules,
+      files,
       ...params
     }: ParsedParams<"missions.create">,
     hasGreeting = false,
@@ -2958,7 +2975,8 @@ export class Missions {
         errorCode.limitReached,
         `This computer already has ${maxMissions} projects. Archive one first.`,
       );
-    const beginsAtOnce = !hasGreeting && goal !== undefined && named.length > 0;
+    const beginsAtOnce =
+      !hasGreeting && (files !== undefined || (goal !== undefined && named.length > 0));
     const folders = this.#checkFolders(named);
     const [project = noFolderFeature] = folders;
     const coordinator = this.#options.sessions.checkStart(
@@ -2986,7 +3004,8 @@ export class Missions {
     };
     const session = await this.#startCoordinator(mission, (made) => {
       const { project, mode, created } = this.#options.sessions.scheduleTarget(made);
-      const begins = this.#store.isEmpty() && (goal !== undefined || folders.length > 0);
+      const begins =
+        this.#store.isEmpty() && (goal !== undefined || folders.length > 0 || files !== undefined);
       this.#store.save({
         ...mission,
         ...(!beginsAtOnce && { opening: begins ? "begins" : "waits" }),
@@ -2998,6 +3017,8 @@ export class Missions {
         createdAt: created,
         updatedAt: created,
       });
+      if (files !== undefined)
+        this.#firstFiles.await(mission.id, files, created, begins && !beginsAtOnce);
     });
     if (beginsAtOnce) await this.#send(session, beginText, noNews);
     else this.#arm(mission.id);

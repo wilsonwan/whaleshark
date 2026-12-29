@@ -525,7 +525,7 @@ test("a new project cannot use the only folder when it belongs to a private sess
   await user.click(await screen.findByRole("button", { name: "New project" }));
   const dialog = within(await screen.findByRole("dialog", { name: "New project" }));
   await user.click(dialog.getByRole("button", { name: "Add context" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Folder" }));
+  await user.click(await screen.findByRole("menuitem", { name: /^Folder/ }));
   await user.click(await screen.findByRole("button", { name: "Choose" }));
   const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
   expect(list.getAllByRole("button").map((row) => row.textContent)).toEqual([

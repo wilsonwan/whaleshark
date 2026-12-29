@@ -495,6 +495,8 @@ test("before the person has written the coordinator suggests, and every text say
     expect(text).toContain("mission_suggest");
     expect(text).not.toContain("mission_part");
   }
+  for (const text of [firstTurn, opened(true), opened(false)])
+    expect(text).toContain("the project keeps");
 });
 
 test("an answer counts as a word of the person, closing a question does not", async () => {

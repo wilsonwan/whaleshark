@@ -22,11 +22,13 @@ import io.github.wilsonwan.whaleshark.protocol.isLeftOutOfLibrary
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import java.io.IOException
 import java.io.InputStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -43,6 +45,10 @@ internal class LibraryChosen(
     val picks: List<LibraryPick<OpenFile>>,
     val refused: List<LibraryRefusal> = emptyList(),
     val fromFolder: Boolean = false,
+    /** The name of the chosen folder. */
+    val folder: String = "",
+    /** How many files and folders in it [isLeftOutOfLibrary] left out. */
+    val leftOut: Int = 0,
 )
 
 /** A file on its way into a project. */
@@ -66,12 +72,20 @@ internal class AddingFailure(
     val reason: String,
     val file: AddingFile? = null,
     val help: AddingHelp? = null,
+    /** How many of the chosen files it is about. */
+    val files: Int = 1,
 )
 
 /** Some of the chosen files have the paths of others. */
 internal class AddingQuestion(val chosen: LibraryChosen, val choice: LibraryChoice<OpenFile>) {
     val all
         get() = choice.ready.size
+
+    val others
+        get() = all > choice.taken.size
+
+    fun picks(replace: Boolean) =
+        if (replace) choice.ready else choice.ready.filter { it.path !in choice.taken }
 }
 
 /** The files that go into one project, one after the other, while the app runs. */
@@ -119,7 +133,17 @@ internal class LibraryAdding(
     var said by mutableStateOf("")
         private set
 
-    private var added = 0
+    fun spoken() {
+        said = ""
+    }
+
+    /** How many of [total] are there. */
+    var added by mutableIntStateOf(0)
+        private set
+
+    /** How many files the person chose since nothing was on its way and no failure was left. */
+    var offered by mutableIntStateOf(0)
+        private set
 
     val left
         get() = waiting.size + if (current == null) 0 else 1
@@ -131,16 +155,24 @@ internal class LibraryAdding(
                 ?: failure.reason
     }
 
+    /** Files from the form of a new project, where only a copy has a folder above it. */
+    fun give(picks: List<LibraryPick<OpenFile>>) {
+        offered = picks.size
+        choose { LibraryChosen(picks, fromFolder = picks.any { '/' in it.path }) }
+    }
+
     /** Looks at what was chosen with [read], and offers it. */
     fun choose(read: suspend (LibraryRoom) -> LibraryChosen) {
         if (looking || question != null) return
         looking = true
         look =
             machine.scope.launch {
+                val close = if (desk.limits == null) machine.library.open(desk.id) else null
                 try {
                     val limits = snapshotFlow { desk.limits }.filterNotNull().first()
                     offer(read(limits), limits)
                 } finally {
+                    close?.invoke()
                     looking = false
                 }
             }
@@ -151,16 +183,24 @@ internal class LibraryAdding(
             (waiting + listOfNotNull(current)).map { LibraryPlace(it.path, it.size, false) }
 
     private fun offer(chosen: LibraryChosen, limits: LibraryRoom) {
-        if (machine.closing()) return fail(AddingFailure(CLOSING))
+        if (left == 0 && failures.isEmpty()) offered = 0
+        if (machine.closing()) return refuse(CLOSING, chosen.picks.size)
+        if (chosen.picks.isEmpty() && chosen.refused.isEmpty())
+            return refuse("“${chosen.folder}” has no files that can be added.", 0)
         val choice = checkChoice(chosen.picks, places(), limits)
-        (chosen.refused + choice.refused).forEach { fail(AddingFailure(it.reason)) }
+        (chosen.refused + choice.refused).forEach { refuse(it.reason, 1) }
         val problem = roomProblem(choice.ready, places(), limits)
         when {
             choice.ready.isEmpty() -> Unit
-            problem != null -> fail(AddingFailure(problem))
+            problem != null -> refuse(problem, choice.ready.size)
             choice.taken.isEmpty() -> begin(choice.ready, emptySet(), chosen.fromFolder)
             else -> question = AddingQuestion(chosen, choice)
         }
+    }
+
+    private fun refuse(reason: String, files: Int) {
+        offered += files
+        fail(AddingFailure(reason, files = files))
     }
 
     fun cancelQuestion() {
@@ -170,23 +210,25 @@ internal class LibraryAdding(
     fun answer(replace: Boolean) {
         val asked = question ?: return
         question = null
-        val choice = asked.choice
-        val picks = if (replace) choice.ready else choice.ready.filter { it.path !in choice.taken }
+        val picks = asked.picks(replace)
         val problem = desk.limits?.let { roomProblem(picks, places(), it) }
-        if (problem != null) fail(AddingFailure(problem))
-        else if (picks.isNotEmpty()) begin(picks, choice.taken, asked.chosen.fromFolder)
+        if (problem != null) refuse(problem, picks.size)
+        else if (picks.isNotEmpty()) begin(picks, asked.choice.taken, asked.chosen.fromFolder)
     }
 
     private fun begin(
         picks: List<LibraryPick<OpenFile>>,
         taken: Set<String>,
         fromFolder: Boolean,
-    ) =
+    ) {
+        offered += picks.size
         enqueue(
             picks.map {
-                AddingFile(it.path, it.size ?: 0, it.path in taken, fromFolder, it.source)
+                val copied = fromFolder && '/' in it.path
+                AddingFile(it.path, it.size ?: 0, it.path in taken, copied, it.source)
             }
         )
+    }
 
     private fun enqueue(files: List<AddingFile>) {
         waiting += files
@@ -379,15 +421,30 @@ internal class KeptAdding(
     }
 }
 
-private const val NOT_READ = "The file could not be read. Choose it again."
+private fun unreadable(kind: String, name: String = ""): LibraryRefusal {
+    val what = if (name.isEmpty()) "The $kind" else "The $kind “$name”"
+    return LibraryRefusal(name, "$what could not be read. Choose it again.")
+}
+
+private inline fun <T> fromProvider(read: () -> T): T? =
+    try {
+        read()
+    } catch (_: IOException) {
+        null
+    } catch (stopped: CancellationException) {
+        throw stopped
+    } catch (_: RuntimeException) {
+        null
+    }
 
 /** Files of another app, for the [folder] of a project. */
 internal suspend fun readFiles(context: Context, uris: List<Uri>, folder: String): LibraryChosen =
     withContext(Dispatchers.IO) {
         val refused = mutableListOf<LibraryRefusal>()
         val picks = uris.mapNotNull { uri ->
+            ensureActive()
             var name = ""
-            try {
+            fromProvider {
                 if (!ofAnotherApp(context, uri)) throw IOException()
                 var size: Long? = null
                 val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
@@ -403,13 +460,11 @@ internal suspend fun readFiles(context: Context, uris: List<Uri>, folder: String
                     return@mapNotNull null
                 }
                 LibraryPick<OpenFile>(within(folder, name), size) { context.stream(uri) }
-            } catch (_: IOException) {
-                refused += LibraryRefusal(name, NOT_READ)
-                null
-            } catch (_: RuntimeException) {
-                refused += LibraryRefusal(name, NOT_READ)
-                null
             }
+                ?: run {
+                    refused += unreadable("file", name)
+                    null
+                }
         }
         LibraryChosen(picks, refused)
     }
@@ -432,30 +487,36 @@ private fun Cursor.number(column: String) =
         .takeIf { it >= 0 && getType(it) == Cursor.FIELD_TYPE_INTEGER }
         ?.let(::getLong)
 
-/**
- * All files of a chosen folder with what [isLeftOutOfLibrary] keeps, for the [folder] of a project.
- * It stops when there are more than [most].
- */
-internal suspend fun readFolder(
-    context: Context,
-    tree: Uri,
-    folder: String,
-    most: Long,
-): LibraryChosen =
+/** All files of a chosen folder with what [isLeftOutOfLibrary] keeps, for [folder] in a project. */
+internal suspend fun readFolder(context: Context, tree: Uri, folder: String): LibraryChosen =
     withContext(Dispatchers.IO) {
-        try {
+        fromProvider {
             if (!ofAnotherApp(context, tree)) throw IOException()
             val root = DocumentsContract.getTreeDocumentId(tree)
             val name = context.nameOf(DocumentsContract.buildDocumentUriUsingTree(tree, root))
+            if ('/' in name)
+                return@withContext LibraryChosen(
+                    emptyList(),
+                    listOf(LibraryRefusal(name, "“$name” has a name that cannot be used here.")),
+                    fromFolder = true,
+                )
             val refused = mutableListOf<LibraryRefusal>()
             val picks = mutableListOf<LibraryPick<OpenFile>>()
+            var leftOut = 0
             val folders = ArrayDeque(listOf(root to name))
-            while (folders.isNotEmpty() && picks.size <= most) {
+            while (folders.isNotEmpty()) {
+                ensureActive()
                 val (id, path) = folders.removeFirst()
-                for (child in context.children(tree, id)) {
+                val children = fromProvider { context.children(tree, id) }
+                if (children == null) {
+                    refused += unreadable("folder", path)
+                    continue
+                }
+                for (child in children) {
+                    ensureActive()
                     val below = "$path/${child.name}"
                     when {
-                        isLeftOutOfLibrary(below) -> Unit
+                        isLeftOutOfLibrary(below) -> leftOut++
                         '/' in child.name ->
                             refused +=
                                 LibraryRefusal(
@@ -480,22 +541,9 @@ internal suspend fun readFolder(
                     }
                 }
             }
-            if (picks.isEmpty() && refused.isEmpty())
-                refused += LibraryRefusal(name, "“$name” has no files that can be added.")
-            LibraryChosen(picks, refused, fromFolder = true)
-        } catch (_: IOException) {
-            unreadFolder
-        } catch (_: RuntimeException) {
-            unreadFolder
-        }
+            LibraryChosen(picks, refused, fromFolder = true, name, leftOut)
+        } ?: LibraryChosen(emptyList(), listOf(unreadable("folder")), fromFolder = true)
     }
-
-private val unreadFolder =
-    LibraryChosen(
-        emptyList(),
-        listOf(LibraryRefusal("", "The folder could not be read. Choose it again.")),
-        fromFolder = true,
-    )
 
 private class Child(val id: String, val name: String, val folder: Boolean, val size: Long?)
 

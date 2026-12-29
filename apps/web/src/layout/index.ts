@@ -20,6 +20,7 @@ export {
   projectOnPage,
   projectPaneOf,
   resetProjectPanes,
+  showFiles,
   showRules,
   showThreads,
   subscribeProjectPanes,

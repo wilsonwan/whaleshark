@@ -8,21 +8,25 @@ export const pinsDropped = "data-pins-dropped";
 const holdsFiles = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
 
 /**
- * Takes files and folders of the computer that are dropped anywhere on the tab that `inside` is
- * in. Gives that tab while they are over it.
+ * Takes files and folders of the computer that are dropped anywhere on the tab, or other `place`,
+ * that `inside` is in. Gives that place while they are over it.
  */
 export function useFileDrop(
   inside: RefObject<HTMLElement | null>,
   isOn: boolean,
   onDrop: (chosen: ReturnType<typeof fromDrop>, pins: boolean) => void,
+  place = '[role="tabpanel"]',
 ): HTMLElement | null {
   const [over, setOver] = useState<HTMLElement | null>(null);
   const take = useEffectEvent(onDrop);
   useEffect(() => {
-    const tab = inside.current?.closest<HTMLElement>('[role="tabpanel"]');
+    const tab = inside.current?.closest<HTMLElement>(place);
     if (!tab || !isOn) return;
+    const covered = () =>
+      tab.getAttribute("role") === "dialog" &&
+      tab.closest('[inert], [aria-hidden="true"], [data-nested-dialog-open]');
     function onDragOver(event: DragEvent) {
-      if (!holdsFiles(event)) return;
+      if (!holdsFiles(event) || covered()) return;
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer!.dropEffect = "copy";
@@ -34,7 +38,7 @@ export function useFileDrop(
     }
     function onDropped(event: DragEvent) {
       setOver(null);
-      if (!holdsFiles(event)) return;
+      if (!holdsFiles(event) || covered()) return;
       event.preventDefault();
       event.stopPropagation();
       const { target } = event;
@@ -57,6 +61,23 @@ export function useFileDrop(
       tab.removeEventListener("dragleave", onDragLeave);
       tab.removeEventListener("drop", onDropped);
     };
-  }, [inside, isOn]);
+  }, [inside, isOn, place]);
+  useEffect(() => {
+    if (!over || over.getAttribute("role") !== "dialog") return;
+    const end = () => setOver(null);
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      end();
+    };
+    const view = over.ownerDocument.defaultView;
+    view?.addEventListener("keydown", cancel, true);
+    view?.addEventListener("dragend", end);
+    return () => {
+      view?.removeEventListener("keydown", cancel, true);
+      view?.removeEventListener("dragend", end);
+    };
+  }, [over]);
   return over;
 }

@@ -436,9 +436,9 @@ export function mockMissions(
 
   function answer(method: MissionMethod, params: Params<MissionMethod>): object | undefined {
     if (method === "missions.create") {
-      const { mode: _, goal, folders, ...fields } = params as Params<"missions.create">;
+      const { mode: _, goal, folders, files, ...fields } = params as Params<"missions.create">;
       const standIn = [...(goal ? [] : ["goal"]), ...(folders ? [] : ["folder"])];
-      const begins = held.size === 0 && standIn.length < 2;
+      const begins = held.size === 0 && (standIn.length < 2 || files !== undefined);
       const made: Mission = {
         endless: !goal,
         maxSessions: 4,

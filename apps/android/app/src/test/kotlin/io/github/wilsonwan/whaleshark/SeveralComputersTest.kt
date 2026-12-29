@@ -72,6 +72,48 @@ class SeveralComputersTest : ComputersFixture() {
     }
 
     @Test
+    fun theFilesStayForAnotherComputerWhichMayBeTooOldForThem() = runTest {
+        val picked = PickedFiles(this@SeveralComputersTest)
+        val machines =
+            computers(
+                "laptop" to listOf(atlas),
+                "office" to listOf(notes),
+                off = setOf("office"),
+            ) {
+                missions()
+                features = features + MISSION_LIBRARY + MISSION_NAMES
+            }
+        val office = machines.getValue("office")
+        office.features = office.features - MISSION_LIBRARY
+        office.connect()
+        settle()
+        press("place-MISSIONS")
+        press("project-new")
+        tag("project-title").performTextInput("New shop")
+        press("project-context")
+        press("project-add-files")
+        picked.give(picked.request(), picked.files("plan.md"))
+        compose.waitUntil(10_000) {
+            testScheduler.runCurrent()
+            compose.onAllNodesWithTag("project-file-plan.md").fetchSemanticsNodes().isNotEmpty()
+        }
+        tag("project-takes-no-files").assertDoesNotExist()
+        press("project-computer")
+        press("project-on-office")
+        tag("project-file-plan.md").assertExists()
+        tag("project-takes-no-files").assertExists()
+        press("project-send")
+        tag("project-form-problem").assertExists()
+        tag("project-takes-no-files").assertIsFocused()
+        assertTrue(office.params("missions.create").isEmpty())
+        press("project-file-out-plan.md")
+        tag("project-takes-no-files").assertDoesNotExist()
+        tag("project-form-problem").assertDoesNotExist()
+        press("project-send")
+        assertEquals(1, office.params("missions.create").size)
+    }
+
+    @Test
     fun backChecksTheComputerOfANewProject() = runTest {
         computers("laptop" to listOf(atlas), "office" to listOf(notes)) { missions() }
         press("place-MISSIONS")

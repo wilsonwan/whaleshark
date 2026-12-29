@@ -206,6 +206,9 @@ class ScriptedMissions {
 
     fun detail(name: String) = details[id(name)]
 
+    /** The files of the next mission that the app makes, or null from an older server. */
+    var nextLibrary: ScriptedLibrary? = null
+
     /** Gives a mission files and returns its entity as it is now. */
     fun keeps(name: String, library: ScriptedLibrary): JsonObject {
         libraries[id(name)] = library
@@ -302,7 +305,7 @@ class ScriptedMissions {
                     "goal".takeIf { "goal" !in params },
                     "folder".takeIf { "folders" !in params },
                 )
-            val first = details.isEmpty() && filled.size < 2
+            val first = details.isEmpty() && (filled.size < 2 || "files" in params)
             val name = "made-${++made}"
             add(
                 name,
@@ -311,7 +314,8 @@ class ScriptedMissions {
                 standIn = filled.takeIf { names }.orEmpty(),
                 opening = if (!names) null else if (first) "begins" else "waits",
             )
-            change(id(name), params - "mode")
+            change(id(name), params - "mode" - "files")
+            nextLibrary?.let { libraries[id(name)] = it }
             return mission(id(name)) to entity(id(name))
         }
         val id = params.getValue("id").jsonPrimitive.content

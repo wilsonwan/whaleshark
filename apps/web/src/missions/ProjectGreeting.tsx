@@ -30,19 +30,17 @@ export function useGreeting(chat: ChatThreads | null): Mission | null | undefine
 }
 
 function Words({ title, mission }: { title: string; mission: Mission }) {
-  const lacks = (part: string) => mission.standIn?.includes(part) ?? false;
   const name = <span className="font-medium">{title}</span>;
   if (mission.opening === "begins")
     return (
       <>
-        The coordinator of {name} first looks at{" "}
-        {lacks("goal") ? "the folders" : lacks("folder") ? "the goal" : "the goal and the folders"},
-        and suggests where to begin. Nothing starts before you say so. You can write at any time.
+        The coordinator of {name} first looks at what you gave it, and suggests where to begin.
+        Nothing starts before you say so. You can write at any time.
       </>
     );
   return (
     <>
-      {lacks("goal") ? (
+      {mission.standIn?.includes("goal") ? (
         <>{name} is ready. </>
       ) : (
         <>

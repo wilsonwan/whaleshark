@@ -26,8 +26,8 @@ import { cx } from "../ui/classes";
 import { AnchoredMenu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { openById } from "./act";
 import { AddingLine, ReplaceQuestion } from "./AddingLine";
-import { fromDialog } from "./chosen-files";
 import { FileDetails } from "./FileDetails";
+import { FileInput } from "./FileInput";
 import { openFile } from "./file-window";
 import {
   draggedFile,
@@ -290,21 +290,7 @@ export function ContextTab({
   const over = useFileDrop(root, !disabled && !isOnRemoved, (chosen, pins) =>
     add(chosen, pins ? "" : folder, pins),
   );
-  const input = (isFolder: boolean) => (
-    <input
-      ref={isFolder ? folders : files}
-      type="file"
-      hidden
-      multiple
-      aria-label={isFolder ? "A folder to add" : "Files to add"}
-      {...(isFolder && { webkitdirectory: "" })}
-      onChange={({ currentTarget }) => {
-        const chosen = fromDialog(currentTarget.files ?? []);
-        currentTarget.value = "";
-        if (chosen.files.length || chosen.leftOut) add(() => chosen, folder);
-      }}
-    />
-  );
+  const addChosen = (chosen: Choice["chosen"]) => add(chosen, folder);
 
   const coordinator = detail.mission.session;
   const rowProps = ({ key, entry, files: count }: KeyedRow, isPinnedRow: boolean) => ({
@@ -471,7 +457,7 @@ export function ContextTab({
         </p>
       )}
       <AddingLine state={adding} adder={adder} isOffline={offline} />
-      {failure && (
+      {failure && adding.step.kind !== "retry" && adding.step.kind !== "comparing" && (
         <div role="alert" className="flex flex-col items-start gap-2 text-small">
           {failure}
           <Button size="small" onClick={library.retry}>
@@ -499,8 +485,8 @@ export function ContextTab({
           </div>
         </div>
       )}
-      {input(false)}
-      {input(true)}
+      <FileInput ref={files} onChoose={addChosen} />
+      <FileInput ref={folders} isFolder onChoose={addChosen} />
       {over &&
         createPortal(
           <div className="pointer-events-none absolute inset-0 z-20 flex items-end justify-center rounded-card border-2 border-accent p-6">

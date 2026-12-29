@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_PLACES
 import io.github.wilsonwan.whaleshark.protocol.RepositoryAddress
 import io.github.wilsonwan.whaleshark.protocol.gitHubAddress
@@ -44,32 +45,46 @@ import io.github.wilsonwan.whaleshark.theme.gitHubMark
 private const val LEAVES_CLONE =
     "You can close this. The clone goes on, and you find the folder under “A folder on the computer” when it is done."
 
-/** What can be added to a project, each with the step it leads to. */
+/** What can be added to a project. */
 private enum class ContextKind(
     val label: String,
     val tag: String,
+    /** Where a folder of the computer comes from, or null for files of the phone. */
+    val step: ContextStep? = null,
     /** The button of the question that comes first. */
-    val agrees: String,
-    val step: ContextStep,
+    val agrees: String = "",
 ) {
     FOLDER(
         "A folder on the computer",
         "project-add-folder",
-        "Choose a folder",
         ContextStep.FOLDERS,
+        "Choose a folder",
     ),
     REPOSITORY(
         "A repository on GitHub",
         "project-add-repository",
-        "Choose a repository",
         ContextStep.REPOSITORIES,
-    );
+        "Choose a repository",
+    ),
+    PHOTOS("Photos on this phone", "project-add-photos"),
+    FILES("Files on this phone", "project-add-files"),
+    COPY("A folder on this phone", "project-add-copy");
 
     val icon: ImageVector
-        get() = if (this == FOLDER) LineIcons.folder else gitHubMark.image
+        get() =
+            when (this) {
+                FOLDER -> LineIcons.folder
+                REPOSITORY -> gitHubMark.image
+                PHOTOS -> LineIcons.image
+                FILES -> LineIcons.file
+                COPY -> LineIcons.folderInput
+            }
 }
 
-/** The [folders] of the project, and the way to add one. */
+/**
+ * The [folders] and the files of the project, and the way to add more. [refused] is new each time
+ * the project was not made because of its files.
+ */
 @Composable
 internal fun MissionContext(
     source: HomeSource,
@@ -78,6 +93,7 @@ internal fun MissionContext(
     projects: List<ProjectChoice>,
     folders: List<String>,
     enabled: Boolean,
+    refused: MissionProblem? = null,
 ) {
     val adders = sessions.projects
     val add = { folder: String -> draft.add(folder, folders) }
@@ -97,7 +113,16 @@ internal fun MissionContext(
         draft.step = null
     }
     RetainedEffect(draft, sessions) { onRetire { close() } }
-    for (id in folders) {
+    val plus = remember { FocusRequester() }
+    fun toPlus() {
+        draft.writes = null
+        plus.requestFocus()
+    }
+    fun leaveMenu() {
+        draft.step = null
+        toPlus()
+    }
+    ContextRows(folders, draft.files, enabled, ::toPlus) { id ->
         val name = projects.find { it.id == id }?.name?.oneLine() ?: "Unknown folder"
         Row(
             missionSide.fillMaxWidth().heightIn(min = 56.dp).testTag("project-folder-$id"),
@@ -108,22 +133,47 @@ internal fun MissionContext(
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             IconAction(LineIcons.x, "Take out $name", "project-folder-out-$id", enabled = enabled) {
                 draft.takeOut(id, folders)
+                toPlus()
             }
         }
     }
-    Box {
+    val takesFiles = sessions.missions.keepsFiles && draft.before == null
+    if (draft.before == null) {
+        FileProblems(draft.files, takesFiles, refused)
+        FilesInFormQuestion(draft.files)
+    }
+    val pickers = rememberFilePickers("") { draft.files.choose(sessions.scope, it) }
+    val roomForFolders = folders.size < MissionLimits.FOLDERS
+    Box(Modifier.focusRequester(plus).focusProperties { canFocus = enabled }) {
         NavRow("Add context", "project-context", LineIcons.plus, enabled = enabled) {
             draft.step = ContextStep.MENU
         }
-        RoundMenu(enabled && draft.step == ContextStep.MENU, { draft.step = null }) {
-            for (kind in ContextKind.entries) MenuItem(
-                kind.label,
-                kind.icon,
-                kind.tag,
-                enabled = kind == ContextKind.FOLDER || source.connected != null,
-            ) {
-                draft.after = kind.step
-                if (draft.agreed) go(kind.step) else draft.step = ContextStep.QUESTION
+        RoundMenu(enabled && draft.step == ContextStep.MENU, ::leaveMenu) {
+            val first = remember { FocusRequester() }
+            LaunchedEffect(first) { first.requestFocus() }
+            Column(Modifier.focusRequester(first)) {
+                for (kind in ContextKind.entries) {
+                    val step = kind.step
+                    if (step == null && !takesFiles) continue
+                    val available =
+                        if (step == null) !draft.files.looking
+                        else
+                            roomForFolders &&
+                                (kind == ContextKind.FOLDER || source.connected != null)
+                    MenuItem(kind.label, kind.icon, kind.tag, enabled = available) {
+                        if (step != null) {
+                            draft.after = step
+                            if (draft.agreed) go(step) else draft.step = ContextStep.QUESTION
+                        } else {
+                            leaveMenu()
+                            when (kind) {
+                                ContextKind.PHOTOS -> pickers.photos()
+                                ContextKind.FILES -> pickers.files()
+                                else -> pickers.folder()
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -26,11 +26,16 @@ Two things in the form help the coordinator, and both can come later:
 - **Goal**: what is true when the work is done, such as "Three friends use it every day without help
   from me". The coordinator reads it with your first message and stops when it is reached. A project
   without a goal has no end.
-- **Context**: folders on the computer, and repositories of yours on GitHub, which are cloned first.
-  Before the first one, the form says what threads may do in a folder.
+- In **Context**, press the plus to choose a folder where threads can work or a repository on GitHub
+  to clone first. The form explains what threads may do in a folder the first time you choose one.
+  Choose **Files…** or **A copy of a folder…** to give the project
+  [files of its own](#give-a-project-files). You can also drop files and folders anywhere on the form.
+  A dropped folder is always copied. The form tells you which files it cannot take and why.
 
-The first project of a computer is different when it has a goal or a folder: its coordinator looks at
-them by itself and suggests where to begin. It starts nothing else before you say so.
+If the first project on a computer has a goal, a folder or files, the coordinator looks at what you
+gave it and suggests where to begin. It waits for your files. If some are missing, it goes ahead
+after a minute without another file or ten minutes in all. You can write at any time. It starts no
+work until you say so.
 
 **Create project** or Ctrl+Enter (Command+Enter on a Mac) creates the project from every field. When you
 close the form with something in it, it asks before that is lost.
@@ -60,7 +65,8 @@ and press **Create project**.
 
 - The icon stands in the field of the name. Press it to choose another one and its colour. From then on
   it stays as it is when you change the name.
-- **Add context** offers a folder on the computer or a repository on GitHub.
+- With **Add context**, choose a folder on the computer or a repository on GitHub. You can also copy
+  photos, files or a whole folder from your phone into the project.
 - When a project needs a goal and a folder because the server on the computer is older, the page says
   so.
 
@@ -428,7 +434,10 @@ coordinator also put files there that others should have. The name of the thread
 file. On a computer, the files are in the tab **Context** of the project pane. On your phone, they are
 in the tab **Files** of the **Overview**.
 
-To add some, press **+** in the tab. They go into the folder that is open there, and **New folder**
+Files you choose in the new project form, including any you drop there on a computer, are added as
+soon as the project opens.
+
+To add more, press **+** in the tab. They go into the folder that is open there, and **New folder**
 makes an empty one.
 
 - On a computer, choose **Files…** or **A folder…**, or drop them on the tab. On your phone, choose

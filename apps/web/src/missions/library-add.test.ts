@@ -1,10 +1,10 @@
 import { missionLimits } from "@whaleshark/protocol";
-import { describe, expect, test } from "vite-plus/test";
-import { failed } from "../sessions";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { failed, MissionError } from "../sessions";
 import { serverWithFiles, settle } from "../test/library";
 import { missionId } from "../test/missions";
-import { fromDialog, fromDrop, type Chosen } from "./chosen-files";
-import { adderOf } from "./library-add";
+import { fromDialog, fromDrop } from "./chosen-files";
+import { adderOf, type Choice } from "./library-add";
 import { libraryOf } from "./library-store";
 
 type Server = ReturnType<typeof serverWithFiles>;
@@ -15,11 +15,11 @@ const text = (path: string, words = path) => {
 };
 const sized = (name: string, size: number) =>
   Object.defineProperty(new File([], name), "size", { value: size });
-const chosen = (...paths: string[]): Chosen => fromDialog(paths.map((path) => text(path)));
+const chosen = (...paths: string[]) => fromDialog(paths.map((path) => text(path)));
 
 const adderFor = ({ store }: Server) => adderOf(store, missionId);
-async function add(server: Server, what: Chosen, folder = "") {
-  adderFor(server).add({ source: server.source, folder, chosen: () => what });
+async function add(server: Server, chosen: Choice["chosen"], folder = "") {
+  adderFor(server).add({ source: server.source, folder, chosen });
   await settle();
 }
 const step = (server: Server) => adderFor(server).snapshot().step;
@@ -45,7 +45,13 @@ describe("what is chosen", () => {
     );
     await finish(server);
     expect(server.paths()).toEqual(["site", "site/img", "site/img/logo.svg", "site/index.html"]);
-    expect(report(server)).toEqual({ refusals: [], notAdded: [], leftOut: 3 });
+    expect(report(server)).toEqual({
+      refusals: [],
+      notAdded: [],
+      leftOut: 3,
+      total: 2,
+      missing: 0,
+    });
     expect(server.calls.at(-1)?.params).toHaveProperty("fromFolder", true);
   });
 
@@ -203,8 +209,62 @@ describe("the limits", () => {
       { path: "b", reason },
       { path: "c", reason },
     ]);
+    expect(report(server)).toMatchObject({ total: 3, missing: 2 });
     expect(server.uploads).toHaveLength(2);
     expect(step(server).kind).toBe("idle");
+
+    server.library.limits = { ...server.library.limits, files: 3 };
+    adderFor(server).retry();
+    await settle();
+    await finish(server, 2);
+    expect(server.uploads.map(({ name }) => name)).toEqual(["a", "b", "c"]);
+    expect(server.paths()).toEqual(["a", "b", "c"]);
+    expect(report(server)).toBeUndefined();
+  });
+
+  test("a retry while the project is full keeps the upload until there is room", async () => {
+    const server = limited({ files: 2 });
+    const adder = adderFor(server);
+    const old = server.library.shown[0]!;
+    await add(server, chosen("plan.md"));
+    server.library.put({ path: "other.txt", content: "from a thread" });
+    server.publish();
+    await server.uploads[0]!.end();
+    expect(adder.canRetry).toBe(true);
+
+    adder.retry();
+    await settle();
+    expect(adder.canRetry).toBe(true);
+    expect(report(server)).toMatchObject({
+      total: 1,
+      missing: 1,
+      notAdded: [{ path: "plan.md", reason: expect.stringContaining("There is room for 0 more") }],
+    });
+    expect(server.count("missions.libraryAdd")).toBe(1);
+
+    await server.store.call("missions.libraryRemove", {
+      id: missionId,
+      entry: old.id,
+      removed: true,
+    });
+    adder.retry();
+    await settle();
+    expect(server.paths()).toEqual(["other.txt", "plan.md"]);
+    expect(server.uploads).toHaveLength(1);
+    expect(report(server)).toBeUndefined();
+  });
+
+  test("the report counts each choice once, and all of its files when nothing was added", async () => {
+    const server = limited({ files: 3 });
+    const large = sized("large", server.library.limits.fileBytes + 1);
+    await add(server, fromDialog([large, text("a")]));
+    await server.uploads[0]!.end(failed("The server could not store it.", "failed"));
+    expect(report(server)).toMatchObject({ total: 2, missing: 2 });
+    await add(server, chosen("b", "c", "d"));
+    expect(report(server)).toMatchObject({ total: 5, missing: 5 });
+    await add(server, chosen("e", "g/.hidden/f"));
+    await finish(server, 1);
+    expect(report(server)).toMatchObject({ total: 6, missing: 5, leftOut: 1 });
   });
 });
 
@@ -257,6 +317,12 @@ describe("files that are there", () => {
       { path: "a.txt", reason: "The project already has a file “a.txt”." },
     ]);
     expect(server.paths()).toEqual(["a.txt", "b.txt"]);
+    adderFor(server).retry();
+    await settle();
+    expect(step(server)).toEqual({ kind: "asking", taken: ["a.txt"], hasOthers: false });
+    adderFor(server).answer("cancel");
+    await settle();
+    expect(server.count("missions.libraryAdd")).toBe(2);
   });
 });
 
@@ -316,9 +382,81 @@ describe("sending", () => {
       { path: "a", reason: "The server could not store it." },
     ]);
   });
+
+  test("retrying keeps the destination folder and other refusals without double counting", async () => {
+    const server = serverWithFiles([{ path: "plans" }]);
+    const adder = adderFor(server);
+    const large = sized("large", server.library.limits.fileBytes + 1);
+    await add(server, fromDialog([large, text("tea.md")]), "plans");
+    const busy = failed<{ id: string }>("Busy.", "failed");
+    await server.uploads[0]!.end(busy);
+    adder.retry();
+    await settle();
+    await server.uploads[1]!.end(busy);
+    expect(report(server)).toMatchObject({ total: 2, missing: 2 });
+    adder.retry();
+    await settle();
+    await finish(server, 2);
+    expect(server.paths()).toEqual(["plans", "plans/tea.md"]);
+    expect(report(server)).toMatchObject({
+      total: 2,
+      missing: 1,
+      notAdded: [{ path: "plans/large" }],
+    });
+    expect(adder.canRetry).toBe(false);
+  });
+
+  test("retrying a later choice leaves dismissed files alone", async () => {
+    const server = serverWithFiles();
+    const adder = adderFor(server);
+    const busy = failed<{ id: string }>("Busy.", "failed");
+    await add(server, chosen("first"));
+    await server.uploads[0]!.end(busy);
+    adder.dismissReport();
+    await add(server, chosen("second"));
+    await server.uploads[1]!.end(busy);
+    adder.retry();
+    await settle();
+    await finish(server, 2);
+    expect(server.paths()).toEqual(["second"]);
+  });
 });
 
 describe("a lost connection", () => {
+  test("retrying a failed list compares the original choice without reading it again", async () => {
+    const server = serverWithFiles([{ path: "plan.md", content: "old" }]);
+    const busy = new MissionError("The files are busy.");
+    vi.spyOn(server.store, "call").mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    const read = vi.fn(chosen("plan.md", "Brand/logo.svg"));
+    await add(server, read);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(step(server)).toMatchObject({ kind: "retry", total: 2, message: busy.message });
+      expect(server.uploads).toHaveLength(0);
+      adderFor(server).goOn();
+      await settle();
+    }
+    expect(read).toHaveBeenCalledOnce();
+    expect(step(server)).toEqual({ kind: "asking", taken: ["plan.md"], hasOthers: true });
+    adderFor(server).answer("others");
+    await settle();
+    await finish(server);
+    expect(server.uploads.map(({ name }) => name)).toEqual(["logo.svg"]);
+    expect(report(server)).toBeUndefined();
+  });
+
+  test("a stopped choice stays stopped if the first list of files never arrives", async () => {
+    const server = serverWithFiles();
+    server.holds = true;
+    await add(server, chosen("plan.md"));
+    expect(step(server).kind).toBe("comparing");
+    adderFor(server).stop();
+    await server.connect(false);
+    await server.release();
+    expect(step(server).kind).toBe("idle");
+    expect(report(server)).toBeUndefined();
+    expect(server.uploads).toHaveLength(0);
+  });
+
   test("Go on begins with the file that was under way", async () => {
     const server = serverWithFiles();
     await add(server, chosen("a", "b", "c"));

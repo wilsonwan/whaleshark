@@ -20,6 +20,7 @@ export interface ProjectPaneChoice {
 
 const threadsTab = "threads";
 const rulesTab = "rules";
+const filesTab = "context";
 const initial: ProjectPaneChoice = Object.freeze({
   open: true,
   tab: threadsTab,
@@ -230,6 +231,9 @@ function showTab(project: string, wanted: string, added?: readonly string[]) {
 
 /** Puts the threads of a project on the screen, in a narrow window in the place of its chat. */
 export const showThreads = (project: string) => showTab(project, threadsTab);
+
+/** The same for its files. */
+export const showFiles = (project: string) => showTab(project, filesTab);
 
 /** The same for the rules of a project, in a tab that stays until it is closed. */
 export const showRules = (project: string) =>

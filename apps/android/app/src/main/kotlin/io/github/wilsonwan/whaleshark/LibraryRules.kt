@@ -30,7 +30,7 @@ internal val LibraryEntry.kindShown
 
 internal fun kindOfFile(path: String, mediaType: String?): LibraryKind {
     val type = mediaType.orEmpty()
-    val ending = nameOf(path).substringAfterLast('.', "").lowercase()
+    val ending = endingOf(path)
     return when {
         type in drawnTypes -> LibraryKind.PICTURE
         type == "application/pdf" -> LibraryKind.PDF
@@ -42,6 +42,8 @@ internal fun kindOfFile(path: String, mediaType: String?): LibraryKind {
         else -> LibraryKind.OTHER
     }
 }
+
+internal fun endingOf(path: String) = nameOf(path).substringAfterLast('.', "").lowercase()
 
 internal fun nameOf(path: String) = path.substringAfterLast('/')
 

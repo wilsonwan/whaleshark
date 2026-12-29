@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
@@ -245,6 +246,19 @@ internal class MissionBook(private val machine: MachineSessions) {
     var looks by mutableStateOf(true)
         private set
 
+    private var saidFiles by mutableStateOf<Boolean?>(null)
+
+    /**
+     * Whether a project can have files there, as far as the server said so last. Before it says so,
+     * a project that has files tells.
+     */
+    val keepsFiles
+        get() =
+            saidFiles
+                ?: machine.link.directory.snapshot.value.entities.values.any {
+                    (it.data as? EntityData.Mission)?.library != null
+                }
+
     private var asks by mutableStateOf(false)
 
     /** The project that was made last, until it is [taken]. */
@@ -282,20 +296,24 @@ internal class MissionBook(private val machine: MachineSessions) {
         old = MISSIONS !in connection.features
         names = MISSION_NAMES in connection.features
         looks = connection.missionLooks
+        saidFiles = connection.missionLibrary
         if (!old)
             for (id in viewers.keys.toList()) desk(id).observe(snapshot.sequence(id), connection)
     }
 
     private fun DirectorySnapshot.sequence(id: String) = entities[EntityKey("mission", id)]?.seq
 
-    fun start(plan: MissionPlan) {
+    /** Makes a project and then adds the [files] to it. */
+    fun start(plan: MissionPlan, files: List<LibraryPick<OpenFile>> = emptyList()) {
         val connection = machine.connection
         if (connection == null || starting) return
         asks = true
         startProblem = null
         machine.scope.launch {
-            when (val result = machine.actions.missions(connection, Missions.create(plan))) {
+            val call = Missions.create(plan, files.size)
+            when (val result = machine.actions.missions(connection, call)) {
                 is SessionResult.Success -> {
+                    if (files.isNotEmpty()) machine.library.desk(result.value.id).adding.give(files)
                     desk(result.value.id).made(result.value)
                     made = result.value
                 }

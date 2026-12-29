@@ -174,6 +174,21 @@ class MissionsTest {
     }
 
     @Test
+    fun theNumberOfFilesIsSentOnlyWhenThereAreSome() {
+        val plan = detail().mission.plan
+        assertFalse("files" in Missions.create(plan).params)
+        for (count in listOf(1, 12, LibraryLimits.FILES)) assertEquals(
+            JsonPrimitive(count),
+            Missions.create(plan, count).params["files"],
+        )
+        for (count in listOf(-1, LibraryLimits.FILES + 1)) assertThrows(
+            IllegalArgumentException::class.java
+        ) {
+            Missions.create(plan, count)
+        }
+    }
+
+    @Test
     fun theDirectoryHasItInShortAndSessionsNameIt() {
         val data = directory.first { it.str("kind") == "mission" }.obj("data")
         val short = entity("mission", data) as EntityData.Mission

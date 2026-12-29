@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.AppInfo
 import io.github.wilsonwan.whaleshark.protocol.Bye
 import io.github.wilsonwan.whaleshark.protocol.ErrorCodes
 import io.github.wilsonwan.whaleshark.protocol.Hello
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LIBRARY
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.Reply
 import io.github.wilsonwan.whaleshark.protocol.ReplyError
@@ -116,14 +117,15 @@ class MachineStateTest {
     }
 
     @Test
-    fun theColoursOfProjectsNeedOnlyTheServer() = phoneTest { phone ->
+    fun theColoursAndFilesOfProjectsNeedOnlyTheServer() = phoneTest { phone ->
         phone.server.greeting =
-            (phone.server.greeting as Hello).copy(features = listOf(MISSION_LOOKS))
+            (phone.server.greeting as Hello).copy(features = listOf(MISSION_LOOKS, MISSION_LIBRARY))
         val machine = phone.machine()
         machine.start()
         phone.attach(phone.next())
         val state = machine.reaches<MachineState.Connected>()
         assertTrue(state.missionLooks)
+        assertTrue(state.missionLibrary)
         assertEquals(emptyList<String>(), state.features)
     }
 
