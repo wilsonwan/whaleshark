@@ -7,8 +7,9 @@ import {
   symlinkSync,
   truncateSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ParsedParams } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { compareBranch } from "./pull-request-comparison.ts";
@@ -443,7 +444,7 @@ test("the comparison excludes private tracked data and never follows a replaced 
   write(folder, "sub/hidden", "original");
   write(privateDir, "hidden", "secret");
   const runGit = gitRunner({ environment: async () => env, clock });
-  const comparison = await compareBranch(
+  const { comparison } = await compareBranch(
     {
       folder,
       folders: [folder],
@@ -649,4 +650,121 @@ test("rules with a known secret ask no model, and rules changed while it writes 
   });
   answer("TEA: Edit it");
   expect(await first).toMatchObject({ title: "TEA: Edit it" });
+});
+
+const form = "## What it does\n\n<!-- Say it briefly. -->\n\n- [ ] Has a test\n";
+const templates = (texts: string[]) =>
+  texts.map((text) => /\nTemplate\n([\s\S]*)\nPatch\n/.exec(text)?.[1]);
+
+/** Commits files to `main`, the base, and starts `topic` again from there with one change. */
+function base(run: Awaited<ReturnType<typeof setup>>["run"], files: Record<string, string>) {
+  run("switch", "main");
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    write(folder, path, text);
+    run("add", "-f", path);
+  }
+  return finish(run);
+}
+
+function finish(run: Awaited<ReturnType<typeof setup>>["run"]) {
+  run("commit", "-m", "Add forms");
+  run("update-ref", "refs/remotes/origin/main", "HEAD");
+  run("switch", "-C", "topic");
+  write(folder, "a", "edited");
+  run("commit", "-am", "Edit it");
+}
+
+test("the template is found in its three places in order, in any case of letters", async () => {
+  const { run, generate, texts, added } = await setup();
+  write(folder, "a", "edited");
+  await generate({ includeChanges: true });
+  run("checkout", "a");
+  base(run, { "docs/Pull_Request_Template.txt": "Of docs" });
+  await generate();
+  base(run, { PULL_REQUEST_TEMPLATE: "Of the root", "pull_request_template.rst": "Not one" });
+  await generate();
+  base(run, {
+    ".github/PULL_REQUEST_TEMPLATE/one.md": "One of several",
+    ".github/pull_request_template.txt": "Second",
+  });
+  await generate();
+  base(run, { ".github/PULL_REQUEST_TEMPLATE.md": form });
+  await generate();
+  expect(templates(texts)).toEqual([undefined, "Of docs", "Of the root", "Second", form]);
+  expect(added.map((text) => text?.includes("part named Template"))).toEqual([
+    undefined,
+    true,
+    true,
+    true,
+    true,
+  ]);
+});
+
+test("the template is the one of the base, never an uncommitted, linked or later one", async () => {
+  const { run, generate, texts } = await setup();
+  base(run, { ".github/pull_request_template.md": form });
+  write(folder, ".github/pull_request_template.md", "Uncommitted");
+  await generate({ includeChanges: true });
+  run("commit", "-am", "Change the form");
+  await generate();
+  run("switch", "main");
+  run("rm", ".github/pull_request_template.md");
+  write(folder, "outside.md", "Behind a link");
+  mkdirSync(join(folder, ".github"), { recursive: true });
+  symlinkSync("../outside.md", join(folder, ".github/pull_request_template.md"));
+  run("add", ".github", "outside.md");
+  finish(run);
+  await generate();
+  expect(templates(texts)).toEqual([form, form, undefined]);
+});
+
+test("a template that is too long, blank or not text is left out, and so is one with the switch off", async () => {
+  const { run, generate, texts, added, handlers, call } = await setup();
+  const path = ".github/pull_request_template.md";
+  base(run, { [path]: "é".repeat(8000) });
+  await generate();
+  for (const text of ["é".repeat(8001), "a".repeat(40_000), " \n\n"]) {
+    base(run, { [path]: text });
+    expect(await generate()).toMatchObject({ generated: true });
+  }
+  run("switch", "main");
+  writeFileSync(join(folder, path), Buffer.from([0xff, 0xfe, 0x41]));
+  run("add", path);
+  finish(run);
+  expect(await generate()).toMatchObject({ generated: true });
+  base(run, { [path]: form });
+  await handlers["settings.update"]({ pullRequestTemplate: false }, call);
+  await generate();
+  expect(templates(texts)).toEqual(["é".repeat(8000), ...Array(5).fill(undefined)]);
+  expect(added.slice(1)).toEqual(Array(5).fill(undefined));
+});
+
+test("a template that Git cannot read never makes the suggestion fail", async () => {
+  const { run, generate, texts, env } = await setup();
+  base(run, { ".github/pull_request_template.md": form });
+  unlinkSync(join(env.PATH, "git"));
+  writeGitWrapper(
+    env.PATH,
+    { ...env, PATH: process.env.PATH ?? "/usr/bin:/bin" },
+    'case " $* " in *" ls-tree "*) exit 128 ;; esac',
+  );
+  expect(await generate()).toMatchObject({ generated: true, title: "Proposed title" });
+  expect(templates(texts)).toEqual([undefined]);
+});
+
+test("a template is scrubbed, and the input keeps its limit with it", async () => {
+  const file = (path: string) => ({
+    path,
+    change: "M",
+    read: async () => ({ counts: { added: 1, removed: 1 }, patch: "p".repeat(5000) }),
+  });
+  const files = Array.from({ length: 20 }, (_, i) => file("file-" + i));
+  const comparison = { commits: [], files, total: 20, more: false, cut: false };
+  const scrub = (text: string) => text.replaceAll("made-up-token", "[secret]");
+  const template = "## made-up-token\n" + "t".repeat(7900);
+  const input = await proposalInput("", "topic", "main", comparison, scrub, template);
+  expect(Array.from(input.text).length).toBeLessThanOrEqual(60_000);
+  expect(input.text).toContain("\nTemplate\n## [secret]\n" + "t".repeat(7900) + "\nPatch\n");
+  expect(input.cut).toBe(true);
 });

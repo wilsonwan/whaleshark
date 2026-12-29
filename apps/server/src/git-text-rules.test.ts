@@ -32,6 +32,16 @@ test("own rules without a word are as if the repository was followed, also over 
   }
 });
 
+test("a template is explained before a chosen form and before own rules, which win over it", () => {
+  const told = (style: (typeof styles)[number]) =>
+    gitTextInstructions("pullRequestText", { style, rules: "Say TEA:" }, true)!;
+  const alone = told("repository");
+  expect(alone).toContain("Tick a box only when the message field shows that what it says is true");
+  expect(told("conventional").startsWith(alone + "\n")).toBe(true);
+  expect(told("custom").startsWith(alone + "\n")).toBe(true);
+  expect(told("custom").slice(alone.length)).toContain("They win over everything above");
+});
+
 test("only a chosen form or own rules add to what a model is told", () => {
   for (const operation of ["commitText", "pullRequestText"] as const) {
     expect(gitTextInstructions(operation, { style: "repository", rules: "" })).toBeUndefined();

@@ -1045,6 +1045,7 @@ function serverHandlers(
     forges,
     writer: gitWriter,
     slots: gitSlots,
+    template: () => settings.values.pullRequestTemplate ?? true,
     clock: sessionClock,
     log: parts.log,
     fail: parts.fail,

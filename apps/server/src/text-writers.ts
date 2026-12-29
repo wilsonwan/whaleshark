@@ -167,7 +167,6 @@ export class TextWriters {
     const { record, secrets } = this.#sessions.live(session);
     const { agent, title, worktree, project } = record;
     const rules = this.#options.gitText?.(project) ?? gitTextRules(undefined, {});
-    const instructions = gitTextInstructions(operation, rules);
     let redacted = false;
     return {
       rules,
@@ -180,7 +179,9 @@ export class TextWriters {
         redacted ||= clean !== text;
         return clean;
       },
-      write: (text: string, startedAt: number) => {
+      /** With `filled`, the text holds a template to fill in. */
+      write: (text: string, startedAt: number, filled = false) => {
+        const instructions = gitTextInstructions(operation, rules, filled);
         const writer = this.writer(agent, project, operation, instructions);
         if (!writer) {
           if (operation === "pullRequestText") throw unavailablePullRequestText();
