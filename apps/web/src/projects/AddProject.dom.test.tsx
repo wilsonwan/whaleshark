@@ -17,9 +17,10 @@ import {
   renderApp,
   repo,
 } from "../test/app";
+import { useFastClock } from "../test/fast-clock";
 import { windowsTreeWith } from "../test/folders";
 import { connectedState, fakeServer, result, sourceOf } from "../test/server";
-import { project } from "../test/sessions";
+import { onComputer, project } from "../test/sessions";
 import { fakeSignIn, signInFrom } from "../test/sign-in";
 import { restoreRealTimers } from "../test/timers";
 import { freeNameDelayMs } from "./make-folder";
@@ -313,17 +314,34 @@ describe("a repository", () => {
     expect(screen.getByRole("dialog", { name: "Trust this folder?" })).toBeTruthy();
   });
 
-  test("that GitHub does not show, or that cannot be looked up, can still be cloned", async () => {
-    const { start, lookUp } = await open();
+  test("that GitHub does not show still offers a clone attempt before the reason", async () => {
+    const { start } = await open();
     type("ada/gone");
     await wait(lookupDelayMs);
-    expect(detail(row(/ada\/gone/))).toContain("GitHub shows no such repository to This server");
-    lookUp.mockResolvedValueOnce(failed("GitHub could not be reached.", "forge_failed"));
+    const clone = row("Clone ada/gone");
+    expect(detail(clone)).toBe(
+      "You can still try to clone it. GitHub did not show this repository to this server.",
+    );
+    await click(clone);
+    expect(start).toHaveBeenCalledExactlyOnceWith({ url: "https://github.com/ada/gone.git" });
+  });
+
+  test("keeps a different lookup failure after the invitation even when the list needs sign-in", async () => {
+    const { start, lookUp } = await open({ repositories: { account: "signed-out" } });
+    const reason = `GitHub could not be reached. Request ${"a".repeat(100)}\u200b timed out.`;
+    lookUp.mockResolvedValueOnce(failed(reason, "forge_failed"));
     type("ada/engine");
     await wait(lookupDelayMs);
-    expect(detail(row(/ada\/engine/))).toBe("GitHub could not be reached. You can still clone it.");
-    await click(row(/ada\/engine/));
-    expect(start).toHaveBeenCalledOnce();
+    const clone = row("Clone ada/engine");
+    expect(detail(clone)).toBe(`You can still clone it. ${reason}`);
+    const message = form().getByText(/^You can still clone it\./);
+    expect(message.classList).toContain("whitespace-normal");
+    expect(message.classList).toContain("wrap-anywhere");
+    expect(message.querySelector('[data-hidden-character="U+200B"]')).toBeTruthy();
+    expect(form().getByText(/^GitHub is signed out on this server\./)).toBeTruthy();
+    expect(form().getByText("gh auth login")).toBeTruthy();
+    await click(clone);
+    expect(start).toHaveBeenCalledExactlyOnceWith({ url: "https://github.com/ada/engine.git" });
   });
 
   test("of one's own is found by its name without a lookup, and says who sees it", async () => {
@@ -400,6 +418,30 @@ describe("a repository", () => {
     expect(getMemory().project).toBe("p1");
   });
 
+  test.each([
+    ["signed-out", "You can open the existing folder."],
+    [
+      "signed-in",
+      "You can open the existing folder. GitHub did not show this repository to this server.",
+    ],
+  ] as const)(
+    "offers to open an existing folder when lookup fails while %s",
+    async (account, text) => {
+      const { start } = await open(
+        { repositories: { account, projects: [{ project: "p1", owner: "acme", name: "widget" }] } },
+        [project("p0", "other"), project("p1", "widget")],
+      );
+      type("gh repo clone acme/widget my-widget");
+      await wait(lookupDelayMs);
+      const existing = row("Open acme/widget, Already added");
+      expect(detail(existing)).toBe(text);
+      expect(form().queryByRole("heading", { name: /^Clone into/ })).toBeNull();
+      await click(existing);
+      expect(start).not.toHaveBeenCalled();
+      expect(getMemory().project).toBe("p1");
+    },
+  );
+
   test("of one's own is found by the name alone in a clone command", async () => {
     await open({ repositories: { repositories: [repository("notes"), repository("paper")] } });
     type("gh repo clone notes");
@@ -421,18 +463,57 @@ describe("a repository", () => {
 });
 
 describe("GitHub", () => {
+  test("a pasted command can clone while signed out, with one explanation beside Sign in", async () => {
+    useFastClock();
+    const source = onComputer(
+      createMockSource(
+        { projects: [], sessions: [] },
+        { forgeSignIn: fakeSignIn(), repositories: { account: "signed-out" } },
+      ),
+    );
+    const start = vi.spyOn(source, "startClone");
+    const { user } = renderApp({ source });
+    await act(async () => openAddProject());
+    const command = "gh repo clone acme/widget my-widget";
+    await user.paste(command);
+    await wait(lookupDelayMs);
+    expect(field().value).toBe(command);
+    expect(detail(row("Clone acme/widget"))).toBe("You can still clone it.");
+    const status = form().getByText(/signed out|not signed in|sign in to GitHub on/i);
+    expect(status.textContent).toBe(
+      "GitHub is signed out on whale. You can clone public repositories without signing in.",
+    );
+    expect(row("Sign in").disabled).toBe(false);
+    expect(row("Check again").disabled).toBe(false);
+    await user.keyboard("{Enter}");
+    expect(start).toHaveBeenCalledExactlyOnceWith({ url: "https://github.com/acme/widget.git" });
+  });
+
+  test("a signed-out lookup keeps its reason when the list has no sign-in step", async () => {
+    const { lookUp, start } = await open();
+    lookUp.mockResolvedValueOnce(failed("Sign in on the laptop.", "forge_signed_out"));
+    type("acme/widget");
+    await wait(lookupDelayMs);
+    expect(detail(row("Clone acme/widget"))).toBe("You can still clone it. Sign in on the laptop.");
+    await act(async () => enter());
+    expect(start).toHaveBeenCalledExactlyOnceWith({ url: "https://github.com/acme/widget.git" });
+  });
+
   test("signed out offers the sign-in where a repository may be meant, and a public one needs none", async () => {
     const signIn = fakeSignIn();
     const { source } = await open({
       forgeSignIn: signIn,
       repositories: { account: "signed-out" },
     });
-    expect(form().queryByRole("button", { name: "Sign in to GitHub" })).toBeNull();
+    expect(form().queryByRole("button", { name: "Sign in" })).toBeNull();
     type("ada/engine");
     await act(async () => {});
     expect(row(/^Clone ada\/engine/).disabled).toBe(false);
+    const list = vi.spyOn(source, "listRepositories");
+    await click(row("Check again"));
+    expect(list).toHaveBeenCalledExactlyOnceWith({ refresh: true });
     restoreRealTimers();
-    vi.spyOn(source, "listRepositories").mockResolvedValue({
+    list.mockResolvedValue({
       ok: true,
       value: { repositories: [repository("engine")], next: null, complete: true },
     });

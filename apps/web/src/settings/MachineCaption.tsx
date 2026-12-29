@@ -76,6 +76,3 @@ export function LeftOut() {
     </p>
   );
 }
-
-/** A section's caption for settings that the app keeps itself. */
-export const appScope = "Applies to this app";

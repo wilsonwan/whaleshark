@@ -122,6 +122,14 @@ describe("settings window", () => {
     expect(screen.queryByRole("button", { name: "Back to About" })).toBeNull();
   });
 
+  test("Sessions does not label Messages or Snooze as applying only to this app", async () => {
+    renderApp();
+    act(() => openSettings("sessions"));
+    const page = within(await screen.findByRole("group", { name: "Sessions" }));
+    for (const name of ["Messages", "Snooze"])
+      expect(page.getByRole("region", { name }).textContent).not.toContain("Applies to this app");
+  });
+
   test("Sessions saves what Send does while the agent works", async () => {
     const { user } = renderApp();
     act(() => openSettings("sessions"));

@@ -1,5 +1,6 @@
 import { useFolderOrder } from "../folder-pins";
 import {
+  errorCode,
   repositoryAddress,
   withoutCloneCommand,
   type ListedRepository,
@@ -16,7 +17,7 @@ import {
 } from "react";
 import { PathText } from "../git";
 import { GitHubStep, usePlaces } from "../github";
-import { useMachineName } from "../machines";
+import { inSentence, useMachineName } from "../machines";
 import {
   checkFolderName,
   dayText,
@@ -129,19 +130,37 @@ function FolderRow({
   );
 }
 
+const descriptionOf = ({ description }: ListedRepository) =>
+  description && <Revealed text={description} />;
+
 /** What stands under a repository that was typed. */
-function lookedUp(lookup: Lookup, machine: string) {
+function lookedUp(lookup: Lookup, machine: string, signInShown: boolean, opensExisting: boolean) {
   switch (lookup.state) {
     case "none":
       return undefined;
     case "looking":
       return "Looking it up…";
     case "found":
-      return lookup.repository.description || undefined;
-    case "failed":
-      return isMissing(lookup.failure)
-        ? `GitHub shows no such repository to ${machine}. You can still try to clone it.`
-        : `${lookup.failure.message} You can still clone it.`;
+      return descriptionOf(lookup.repository);
+    case "failed": {
+      const { failure } = lookup;
+      const missing = isMissing(failure);
+      const invitation = opensExisting
+        ? "You can open the existing folder."
+        : missing
+          ? "You can still try to clone it."
+          : "You can still clone it.";
+      const text = missing
+        ? `${invitation} GitHub did not show this repository to ${inSentence(machine)}.`
+        : signInShown && failure.code === errorCode.forgeSignedOut
+          ? invitation
+          : `${invitation} ${failure.message}`;
+      return (
+        <span className="block wrap-anywhere whitespace-normal">
+          <Revealed text={text} />
+        </span>
+      );
+    }
   }
 }
 
@@ -157,7 +176,7 @@ function RepositoryRow({
 }: {
   label: string;
   icon?: ReactNode;
-  detail?: string;
+  detail?: ReactNode;
   /** Undefined while nobody said. */
   isPrivate?: boolean;
   project: string | undefined;
@@ -180,7 +199,7 @@ function RepositoryRow({
           {end && <span className="sr-only">, {end}</span>}
         </>
       }
-      detail={detail && <Revealed text={detail} />}
+      detail={detail}
       end={end && <span aria-hidden>{end}</span>}
     />
   );
@@ -238,6 +257,7 @@ export function FindProject({
   const words = typedFolders || isOther || (address && "error" in address) ? "" : typed;
   const lists = useOffersRepositories();
   const read = useRepositories(!disabled && lists && words !== "", words);
+  const refusal = words !== "" && read.refusal ? readingOf(read.refusal) : null;
   const lookup = useRepositoryLookup(offered?.gitHub ?? null, read.repositories);
   const projectOf = useProjectOf(!disabled && lists && typed !== "");
   const cloning = snapshot.clones.flatMap((one) => {
@@ -307,7 +327,7 @@ export function FindProject({
       <RepositoryRow
         key={label}
         label={label}
-        detail={repository.description}
+        detail={descriptionOf(repository)}
         isPrivate={repository.private}
         project={project}
         isCloning={cloning.includes(label.toLowerCase())}
@@ -321,15 +341,16 @@ export function FindProject({
     );
   };
 
+  const project = projectOf(offered?.gitHub ?? null);
+  const opensExisting = lookup.state === "failed" && project !== undefined;
   const offeredRow = () => {
     if (!offered) return null;
-    const project = projectOf(offered.gitHub);
     const repository = lookup.state === "found" ? lookup.repository : undefined;
     return (
       <RepositoryRow
         label={repository ? repositoryLabel(repository) : offered.label}
         icon={offered.gitHub ? undefined : <GitBranch />}
-        detail={lookedUp(lookup, machine)}
+        detail={lookedUp(lookup, machine, refusal?.state === "signed-out", opensExisting)}
         isPrivate={repository?.private}
         project={project}
         isCloning={cloning.includes(offered.label.toLowerCase())}
@@ -390,7 +411,13 @@ export function FindProject({
           {offered && (
             <section>
               <SectionHeading level={3}>
-                Clone into <PathText text={lists ? places.usual : "~"} />
+                {opensExisting ? (
+                  "Repository"
+                ) : (
+                  <>
+                    Clone into <PathText text={lists ? places.usual : "~"} />
+                  </>
+                )}
               </SectionHeading>
               <Rows label="Repository">{offeredRow()}</Rows>
             </section>
@@ -504,16 +531,11 @@ export function FindProject({
           </Rows>
         )}
         {elsewhere}
-        {words !== "" && read.refusal && (
+        {refusal && (
           <div className="flex flex-col gap-2 px-2.5 pt-2">
-            {read.refusal.code === "forge_signed_out" && (
-              <p>
-                Sign in to GitHub on {machine} to find your repositories. A public one can be cloned
-                without that.
-              </p>
-            )}
             <GitHubStep
-              reading={readingOf(read.refusal)}
+              reading={refusal}
+              signedOutMessage={`GitHub is signed out on ${inSentence(machine)}. You can clone public repositories without signing in.`}
               place={terminal}
               check={() => read.read()}
             />
