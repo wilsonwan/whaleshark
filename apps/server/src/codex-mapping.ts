@@ -677,12 +677,14 @@ export class CodexMapping {
         if (open?.hasText)
           this.#sink.report({ type: "item-changed", key, content: { ...content, text: "" } });
         for (const [index, title] of titles.entries()) {
+          const cleaned = this.#sink.clean.whole(title).trim();
           const step = statuslessTool("completed", {
             ...otherTool("Browser", null),
-            summary: this.#sink.clean.line(title, maxSummaryLength),
+            summary: this.#sink.clean.line(cleaned, maxSummaryLength),
           });
           this.#sink.report({
             type: "item-added",
+            fromMark: true,
             key: `${key}:${index}`,
             content: this.#fit(step.content),
           });

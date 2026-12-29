@@ -19,12 +19,12 @@ export function codexMarks(text: string): string[] | undefined {
       if (!field) return;
       try {
         const value = JSON.parse(field[2]!) as string;
-        if (field[1] === "title") title = value.trim();
+        if (field[1] === "title") title = value;
       } catch {
         return;
       }
     }
-    if (match[1] === "browser-complete" && title) titles.push(title);
+    if (match[1] === "browser-complete" && /\S/u.test(title)) titles.push(title);
   }
   return titles;
 }

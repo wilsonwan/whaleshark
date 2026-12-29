@@ -189,6 +189,7 @@ export class QuickReplies {
           const parsed = itemContentSchema.safeParse(event.content);
           if (!parsed.success) return live.finish();
           if (parsed.data.kind === "thinking") return;
+          if (event.type === "item-added" && event.fromMark && parsed.data.kind === "tool") return;
           if (parsed.data.kind !== "agent") return live.finish();
           const before =
             event.type === "item-changed" && event.appendText ? (answers.get(event.key) ?? "") : "";

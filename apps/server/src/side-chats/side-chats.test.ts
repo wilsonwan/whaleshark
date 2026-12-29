@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import type { EventData, KnownItem, MethodName, Result, SideChat } from "@whaleshark/protocol";
 import { OnlyToolsError, type AdapterEvent, type AgentAdapter } from "../adapter.ts";
+import { CodexMapping, type MappingSink } from "../codex-mapping.ts";
 import { scheduleDelivery } from "../schedules/delivery.ts";
 import { sender } from "../sessions.ts";
 import { missionNews } from "../missions/link.ts";
@@ -167,6 +168,48 @@ const command: AdapterEvent = {
   },
 };
 const done: AdapterEvent = { type: "turn-ended", outcome: "done" };
+
+function codexReply(sink: MappingSink, activity: "mark" | "call") {
+  const mapping = new CodexMapping(sink);
+  mapping.threadOpened("thread", "model");
+  mapping.turnStarting();
+  mapping.turnStarted("turn");
+  const completed = (item: object) =>
+    mapping.notification("item/completed", { threadId: "thread", turnId: "turn", item });
+  if (activity === "mark")
+    completed({ type: "agentMessage", id: "m", text: '::browser-complete{title="Read the map"}' });
+  else
+    completed({
+      type: "dynamicToolCall",
+      id: "m",
+      tool: "Browser",
+      status: "completed",
+      fromMark: true,
+    });
+  completed({ type: "agentMessage", id: "a", text: "Go north." });
+  mapping.notification("turn/completed", {
+    threadId: "thread",
+    turn: { id: "turn", status: "completed" },
+  });
+}
+
+test.each(["mark", "call"] as const)("a Codex browser %s in a side chat", async (activity) => {
+  const { agent, open, send, items, session } = setup();
+  const chat = await open(await session());
+  await send(chat.id);
+  codexReply(agent.last().options, activity);
+  if (activity === "call") {
+    expect(agent.last().closes).toBe(1);
+    expect((await items(chat.id)).at(-1)).toMatchObject({ kind: "turn-end", error: brokeOutText });
+  } else {
+    expect(agent.last().closes).toBe(0);
+    expect(await items(chat.id)).toMatchObject([
+      { kind: "user" },
+      { kind: "tool", status: "done", tool: { name: "Browser", summary: "Read the map" } },
+      { kind: "agent", text: "Go north." },
+    ]);
+  }
+});
 
 test("a question in a side chat links only to answers in that chat", async () => {
   const { session, agent, ask, open, items, send } = setup();
@@ -787,6 +830,18 @@ async function working(enabled = true, adapter: Partial<AgentAdapter> = {}, data
     context.events.filter((e) => e.name === "quickReplies.changed").map((e) => e.data);
   return { ...context, id, work, steer, replies };
 }
+
+test.each(["mark", "call"] as const)("a Codex browser %s in a quick reply", async (activity) => {
+  const { agent, steer, replies } = await working();
+  await steer();
+  codexReply(agent.last().options, activity);
+  if (activity === "call") expect(replies()).toEqual([]);
+  else
+    expect(replies()).toMatchObject([
+      { text: "Go north.", complete: false },
+      { text: "Go north.", complete: true },
+    ]);
+});
 
 test("a quick reply keeps skill mentions in progress outside the question", async () => {
   const { agent, work, steer, clock } = await working();

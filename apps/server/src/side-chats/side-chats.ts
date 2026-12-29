@@ -632,7 +632,8 @@ export class SideChats {
     }
     const parsed = itemContentSchema.safeParse(event.content);
     if (!parsed.success) return;
-    if (brokeOut(parsed.data, this.#options.toolNames)) return this.#breakOut(live);
+    const fromMark = event.type === "item-added" && event.fromMark && parsed.data.kind === "tool";
+    if (!fromMark && brokeOut(parsed.data, this.#options.toolNames)) return this.#breakOut(live);
     const content = this.#asShown(parsed.data);
     const { outputPending } = event;
     if (event.type === "item-added")
