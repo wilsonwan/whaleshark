@@ -124,7 +124,14 @@ internal fun MissionCard(row: ConversationRow) {
                 rest.placed(top, top + it.size.height, cards.scrolls())
                 val grown = it.size.height - measured.height
                 val bottomMoved = abs(top - measured.top + grown) >= 1
-                if (measured.height > 0 && grown != 0 && bottomMoved)
+                val grewPastPage =
+                    answer != null &&
+                        face.waits &&
+                        grown > 0 &&
+                        it.size.height > cards.room() &&
+                        cards.atEnd() &&
+                        !cards.scrolls()
+                if (measured.height > 0 && grown != 0 && (bottomMoved || grewPastPage))
                     cards.sized(key, grown, measured.top)
                 measured.height = it.size.height
                 measured.top = top

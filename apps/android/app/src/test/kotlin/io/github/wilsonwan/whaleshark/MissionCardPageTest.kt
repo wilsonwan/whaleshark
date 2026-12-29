@@ -168,6 +168,32 @@ class MissionCardPageTest : MissionCardFixture() {
         fake.asks("one", "cart", tea, at = now + 10_500)
         settle()
         answersWithList(fake, 41, state = "needs-you") { tag(one).assertDoesNotExist() }
+        assertHighCardAtTop(one)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp", fontScale = 2f)
+    fun aCardBelowAnAnswerShowsItsTopWhenTheChoicesArriveLate() = runTest {
+        val fake = open(talk(40))
+        openChat()
+        awaits { shows("item-a40") }
+        val one = card("one")
+        val details = fake.stall("timeline.fetch")
+        try {
+            fake.asks("one", "cart", tea, at = now + 10_500)
+            settle()
+            answersWithList(fake, 41) { tag(one).assertDoesNotExist() }
+            tag(one).assertIsDisplayed()
+            inCard(one, "pick-0").assertDoesNotExist()
+        } finally {
+            details.complete(Unit)
+        }
+        rest()
+        inCard(one, "pick-0").assertExists()
+        assertHighCardAtTop(one)
+    }
+
+    private fun assertHighCardAtTop(one: String) {
         val card = tag(one).getUnclippedBoundsInRoot()
         val page = tag("timeline").getUnclippedBoundsInRoot()
         assertTrue("$card on $page", card.bottom > page.bottom)

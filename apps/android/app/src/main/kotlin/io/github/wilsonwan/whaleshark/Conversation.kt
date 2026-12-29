@@ -423,27 +423,21 @@ internal fun Conversation(
         remember(cardRows) {
             cardRows.map { row -> row.key to row.stand?.takeIf { it.answer }?.told }
         }
-    fun highCardAtEnd(): Int? {
-        val last = rows.indexOfLast { it.part == RowPart.CARD }
-        if (last < 0 || last != rows.indexOfLast { !it.endsTurn }) return null
-        val key = rows[last].key
-        val height = list.layoutInfo.visibleItemsInfo.find { it.key == key }?.size ?: 0
+    fun cardAtEnd(): Int? {
+        val last = rows.indexOfLast { !it.endsTurn }
+        val row = rows.getOrNull(last) ?: return null
+        val card = row.card ?: return null
+        // LazyColumn fills the space above a short final row when scrolling to its start.
+        if (card.open && row.stand?.answer == true) return last
+        val height = list.layoutInfo.visibleItemsInfo.find { it.key == row.key }?.size ?: 0
         return last.takeIf { height > list.layoutInfo.viewportSize.height }
     }
     fun showEnd() {
-        if (cards?.writing == null) list.requestScrollToItem(highCardAtEnd() ?: counted(page))
+        if (cards?.writing == null) list.requestScrollToItem(cardAtEnd() ?: counted(page))
     }
-    fun followsCards() = near && !going && !page.snapshot.detached && cards?.writing == null
     DisposableEffect(shownCards) {
-        if (shownCards.isNotEmpty() && followsCards()) showEnd()
+        if (shownCards.isNotEmpty() && near && !going && !page.snapshot.detached) showEnd()
         onDispose {}
-    }
-    val topOfCard by rememberUpdatedState(::highCardAtEnd)
-    LaunchedEffect(shownCards) {
-        if (shownCards.lastOrNull()?.second == null) return@LaunchedEffect
-        withFrameNanos {}
-        if (followsCards() && !list.isScrollInProgress)
-            topOfCard()?.let { list.requestScrollToItem(it) }
     }
     val end = rows.size + if (works) 1 else 0
     val lifecycle = LocalLifecycleOwner.current.lifecycle.currentStateFlow
