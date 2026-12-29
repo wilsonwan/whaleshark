@@ -1,7 +1,11 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import io.github.wilsonwan.whaleshark.connection.*
 import io.github.wilsonwan.whaleshark.protocol.RESET_ID
 import io.github.wilsonwan.whaleshark.sessions.*
@@ -30,6 +34,63 @@ class UsageScreenTest : ShellFixture() {
     )
     @Test
     fun usageDark() = pictures("dark")
+
+    @Config(
+        qualifiers = "w400dp-h900dp-notnight-xhdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    @Test
+    fun waitingLight() = waiting("light")
+
+    @Config(
+        qualifiers = "w400dp-h900dp-night-xhdpi",
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    @Test
+    fun waitingDark() = waiting("dark")
+
+    @Config(
+        qualifiers = "w320dp-h900dp-notnight-xhdpi",
+        fontScale = 2f,
+        shadows = [ShadowNativeHardwareRenderer::class],
+    )
+    @Test
+    fun waitingLargeText() = waiting("large")
+
+    private fun capture(name: String, node: SemanticsNodeInteraction = compose.onRoot()) {
+        val bitmap = node.captureToImage().asAndroidBitmap()
+        val out = java.io.File("build/usage").apply { mkdirs() }
+        out.resolve("after-$name.png").outputStream().use {
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    private fun waiting(theme: String) = runTest {
+        val office = FakeMachine(backgroundScope).apply { connect() }
+        val laptop = FakeMachine(backgroundScope).apply { connect() }
+        val reply = laptop.hold("usage.report")
+        openBoth(mapOf("m" to office, "n" to laptop))
+        total("$2.50")
+        text("Estimated API cost so far").assertIsDisplayed()
+        val status = tag("usage-status").assertTextEquals("Waiting for laptop…")
+        status.assertIsDisplayed()
+        assertEquals(
+            LiveRegionMode.Polite,
+            status.fetchSemanticsNode().config[SemanticsProperties.LiveRegion],
+        )
+        val bounds = status.getBoundsInRoot()
+        assertTrue(
+            bounds.left >= 0.dp && bounds.right <= (if (theme == "large") 320.dp else 400.dp)
+        )
+        tag("usage-reading").assertDoesNotExist()
+        text("No usage in this period").assertDoesNotExist()
+        capture("waiting-$theme")
+        reply.complete(Unit)
+        settle()
+        total("$5.00")
+        tag("usage-status").assertDoesNotExist()
+        text("so far").assertDoesNotExist()
+    }
 
     private fun pictures(theme: String) = runTest {
         val fake = usage {
@@ -77,15 +138,8 @@ class UsageScreenTest : ShellFixture() {
                 }
             }
         }
-        fun capture(page: String, node: SemanticsNodeInteraction = compose.onRoot()) {
-            val bitmap = node.captureToImage().asAndroidBitmap()
-            val out = java.io.File("build/usage").apply { mkdirs() }
-            out.resolve("after-$page-$theme.png").outputStream().use {
-                bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
-            }
-        }
         awaitTag("usage-total")
-        capture("cost")
+        capture("cost-$theme")
         fun above(first: String, second: String) {
             fun top(name: String) = compose.onNodeWithText(name).getBoundsInRoot().top
             assertTrue(top(first) < top(second))
@@ -101,12 +155,15 @@ class UsageScreenTest : ShellFixture() {
         awaitTag("usage-plan-codex")
         tap("usage-plan-codex")
         settle()
-        capture("limits", compose.onNode(isDialog()))
+        capture("limits-$theme", compose.onNode(isDialog()))
         tap("usage-reset-full")
         text("account aaaaaaaaaa (office)").assertExists()
         text("5h and Weekly").assertExists()
         text("2 left after this reset").assertExists()
-        capture("confirm", compose.onNode(hasAnyDescendant(hasTestTag("confirm")) and isDialog()))
+        capture(
+            "confirm-$theme",
+            compose.onNode(hasAnyDescendant(hasTestTag("confirm")) and isDialog()),
+        )
         tap("confirm")
         settle()
         assertFalse("handle" in fake.params(reset).single())
@@ -117,7 +174,7 @@ class UsageScreenTest : ShellFixture() {
         settle()
         tap("usage-plan-claudecode")
         settle()
-        capture("credits", compose.onNode(isDialog()))
+        capture("credits-$theme", compose.onNode(isDialog()))
     }
 
     private val reset = "usage.spendReset"
@@ -737,6 +794,129 @@ class UsageScreenTest : ShellFixture() {
         settle()
         total("$2.50")
         text("Not up to date").assertDoesNotExist()
+    }
+
+    @Test
+    fun partialHistoryKeepsItsFiguresAndDoesNotPollWhilePausedOrAway() = runTest {
+        val fake = usage {
+            val ready = usage.report
+            usage.report = { params -> ready(params).changed { put("scanning", true) } }
+        }
+        total("$2.50")
+        tag("usage-status").assertTextEquals("Reading history…")
+        text("Estimated API cost so far").assertExists()
+        val scene = compose.activityRule.scenario
+        scene.moveToState(Lifecycle.State.STARTED)
+        kotlinx.coroutines.delay(USAGE_SCAN_PAUSE_MS * 3)
+        assertEquals(1, fake.params("usage.report").size)
+        scene.moveToState(Lifecycle.State.RESUMED)
+        settle()
+        assertEquals(2, fake.params("usage.report").size)
+        total("$2.50")
+        tap("place-SESSIONS")
+        settle()
+        kotlinx.coroutines.delay(USAGE_SCAN_PAUSE_MS * 3)
+        assertEquals(2, fake.params("usage.report").size)
+        val previous = fake.usage.report
+        fake.usage.report = { params -> previous(params).changed { put("scanning", false) } }
+        tap("place-USAGE")
+        settle()
+        total("$2.50")
+        tag("usage-status").assertDoesNotExist()
+        text("so far").assertDoesNotExist()
+    }
+
+    @Test
+    fun theOtherComputersFiguresStayBesideAScanOrAnError() = runTest {
+        val office = FakeMachine(backgroundScope).apply { connect() }
+        val laptop = FakeMachine(backgroundScope).apply { connect() }
+        val ready = laptop.usage.report
+        laptop.usage.report = { params -> ready(params).changed { put("scanning", true) } }
+        openBoth(mapOf("m" to office, "n" to laptop))
+        total("$5.00")
+        tag("usage-status").assertTextEquals("Reading history on laptop…")
+        tap("usage-tokens")
+        settle()
+        holds("usage-headline", "Tokens processed so far")
+        total("19K")
+        assertEquals(1, office.params("usage.report").size)
+        laptop.usage.report = ready
+        kotlinx.coroutines.delay(USAGE_SCAN_PAUSE_MS + 1)
+        settle()
+        tag("usage-status").assertDoesNotExist()
+        text("so far").assertDoesNotExist()
+        laptop.failNext("usage.report", "internal", "The history is busy")
+        tap("usage-range-30")
+        settle()
+        total("9.5K")
+        text("laptop · The history is busy").assertExists()
+        tag("usage-status").assertDoesNotExist()
+        text("No usage in this period").assertDoesNotExist()
+        tap("usage-refresh")
+        settle()
+        total("19K")
+        text("The history is busy").assertDoesNotExist()
+    }
+
+    @Test
+    fun onePlanCanBeReadBeforeAnotherComputerAnswers() = runTest {
+        val office = FakeMachine(backgroundScope).apply { connect() }
+        val laptop = FakeMachine(backgroundScope).apply { connect() }
+        openBoth(mapOf("m" to office, "n" to laptop))
+        val slow = laptop.hold("usage.limits")
+        tap("usage-limits")
+        settle()
+        holds("usage-plan-claudecode", "office")
+        tag("usage-status").assertTextEquals("Waiting for laptop…")
+        text("No plan limits reported").assertDoesNotExist()
+        slow.complete(Unit)
+        settle()
+        tag("usage-status").assertDoesNotExist()
+        holds("usage-plan-claudecode", "laptop")
+        holds("usage-plan-claudecode", "office")
+    }
+
+    @Test
+    fun aScrolledBreakdownStaysOnTheSameModelAcrossRefreshAndReopen() = runTest {
+        var leading = false
+        val fake = usage {
+            usage.report = {
+                val rows =
+                    List(100) { index ->
+                        val cost = if (leading && index == 80) 200L else 100L - index
+                        usage.figures(cost = cost * 1_000_000).changed {
+                            put("agent", "codex")
+                            put("model", "model-$index")
+                        }
+                    }
+                usage.report(usage.figures(cost = 5_000_000), null, rows)
+            }
+        }
+        tag("usage-row-99").assertDoesNotExist()
+        tag("usage-main").performScrollToIndex(45)
+        settle()
+        holds("usage-row-40", "model-40")
+        val top = tag("usage-row-40").getBoundsInRoot().top
+        leading = true
+        val reply = fake.hold("usage.report")
+        tap("usage-refresh")
+        settle()
+        assertEquals(top, tag("usage-row-40").getBoundsInRoot().top)
+        reply.complete(Unit)
+        settle()
+        holds("usage-row-41", "model-40")
+        assertEquals(top, tag("usage-row-41").getBoundsInRoot().top)
+        tap("place-SESSIONS")
+        settle()
+        val again = fake.hold("usage.report")
+        tap("place-USAGE")
+        settle()
+        holds("usage-row-41", "model-40")
+        assertEquals(top, tag("usage-row-41").getBoundsInRoot().top)
+        again.complete(Unit)
+        settle()
+        assertEquals(top, tag("usage-row-41").getBoundsInRoot().top)
+        tag("usage-row-0").assertDoesNotExist()
     }
 
     private suspend fun TestScope.openBoth(machines: Map<String, FakeMachine>): List<MachineEntry> {

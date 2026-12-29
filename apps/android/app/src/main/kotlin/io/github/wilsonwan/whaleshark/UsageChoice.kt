@@ -116,18 +116,19 @@ internal fun OutsideUsage.explained(): String {
 internal fun outsideComputers(
     state: UsageState,
     sources: List<UsageSource>,
+    choices: Map<MachineSessions, Map<String, Boolean>?>,
 ): List<OutsideComputer> = sources.mapNotNull { source ->
-    key(source.id) {
+    key(source.sessions) {
         val sessions = source.sessions
         val connection = source.connection
         ReadOutside(sessions, connection)
-        val answers = sessions.outsideAnswers()
+        val answers = choices[sessions]
         val listed = sessions.outside.listed
         val lost =
             connection == null &&
                 (sessions !in state.answered || sessions.serverSettings.failure == null)
         if (answers == null || listed == null || lost) null
-        else OutsideComputer(source, listed, answers)
+        else remember(source, listed, answers) { OutsideComputer(source, listed, answers) }
     }
 }
 
@@ -145,7 +146,10 @@ internal fun OutsideQuestion(
     focused: (Boolean) -> Unit,
     saved: () -> Unit,
 ) {
-    val asked = rows.flatMap { row -> row.computers.map { it.source } }.distinctBy { it.id }
+    val asked =
+        remember(rows) {
+            rows.flatMap { row -> row.computers.map { it.source } }.distinctBy { it.id }
+        }
     val saving = asked.any { it.sessions in state.answered && it.sessions.serverSettings.saving }
     fun answer(allowed: (String) -> Boolean) =
         state.allow(
