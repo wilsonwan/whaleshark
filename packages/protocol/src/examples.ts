@@ -3904,7 +3904,7 @@ const goingBackExamples = {
 };
 
 const sessionsSearch = {
-  params: [{ query: "failing test" }, { query: "天気" }],
+  params: [{ query: "failing test" }, { query: "天気" }, { query: "price", mission: missionId }],
   result: [
     {
       epoch,
@@ -8441,6 +8441,17 @@ const gitBaseFiles = {
   ],
 };
 
+const gitWhitespaceOnly = {
+  params: [
+    { target: { session: sessionId }, side: "unstaged" },
+    { target: { project: apiId }, side: "commit", commit: "a".repeat(40) },
+  ],
+  result: [
+    { paths: ["src/app.ts", "src/logger.ts"], more: false },
+    { paths: [], more: true },
+  ],
+};
+
 const gitDiff = {
   params: [
     { target: { session: sessionId }, path: "notes", side: "commit", commit: "a".repeat(40) },
@@ -9153,6 +9164,7 @@ export const methodExamples: Record<
     ],
   },
   "git.baseFiles": gitBaseFiles,
+  "git.whitespaceOnly": gitWhitespaceOnly,
   "git.stage": gitStage,
   "git.unstage": gitUnstage,
   "git.commit": gitCommit,

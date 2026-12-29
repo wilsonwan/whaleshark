@@ -37,6 +37,7 @@ import {
   type BaseFiles,
   type BranchCommits,
   type DiffRequest,
+  type DiffSide,
   type GitDiff,
   type GitStatus,
   type GitStatusEntry,
@@ -60,6 +61,7 @@ import { count } from "../ui/count";
 import { IconButton } from "../ui/IconButton";
 import { ScrollRootContext } from "../ui/keep-in-place";
 import { Select } from "../ui/Select";
+import { keepReading, SteadyPlace } from "../ui/SteadyPlace";
 import { CommentBar } from "./CommentBar";
 import { commentsOf, type Section, type SessionComments } from "./comments";
 import { useEarlierEdits, withEarlier } from "./earlier-edits";
@@ -75,11 +77,15 @@ import {
 } from "./model";
 import { revealed, useReveal, type Reveal } from "./reveal";
 import { seenFilesOf, stampOf, useMark, type SeenFiles } from "./seen";
+import { fileAt, useHiddenFiles, type ChangesPlace, type WhitespaceChoice } from "./whitespace";
 
 interface Shown {
   key: string;
   path: string;
   fullPath?: string;
+  /** The path that comments on the file have. */
+  commentPath?: string | null;
+  side?: DiffSide;
   note?: string;
   added: number | null;
   removed: number | null;
@@ -90,7 +96,6 @@ interface Shown {
 }
 
 interface RecordedFile extends Shown {
-  commentPath: string | null;
   edits: readonly FileChange[];
 }
 
@@ -102,7 +107,9 @@ interface Look {
   diffs: DiffBatcher;
   wrap: boolean;
   split: boolean;
-  ignoreWhitespace: boolean;
+  whitespace: WhitespaceChoice;
+  /** Whether files start folded. One that was seen always does. */
+  startFolded: boolean;
   range: string;
   seen: SeenFiles;
   /** Whether the person opened or closed the file, and otherwise nothing. */
@@ -112,8 +119,8 @@ interface Look {
 
 const markKey = ({ range }: Pick<Look, "range">, key: string) => `${range}\n${key}`;
 
-function markView({ range, ignoreWhitespace }: Look) {
-  return (range === "uncommitted" || range === "base") && ignoreWhitespace
+function markView({ range, whitespace }: Look) {
+  return (range === "uncommitted" || range === "base") && whitespace.ignored
     ? "no whitespace "
     : "all ";
 }
@@ -161,7 +168,7 @@ function FileSection({
     if (file.stamp === undefined) seen.unverified(key);
     else seen.verify(key, view, file.stamp);
   }, [file.stamp, seen, key, view, mark]);
-  const open = look.folds.get(file.key) ?? !isSeen;
+  const open = look.folds.get(file.key) ?? !(isSeen || look.startFolded);
   const marked = useRef(false);
   useLayoutEffect(() => {
     if (marked.current) element.current?.scrollIntoView?.({ block: "nearest" });
@@ -172,6 +179,8 @@ function FileSection({
       ref={element}
       id={sectionId(file.key)}
       data-path={file.fullPath ?? file.path}
+      data-comment-path={file.commentPath ?? undefined}
+      data-side={file.side}
       aria-label={plainText(file.path) + (file.note ? ", " + file.note : "")}
       className="min-w-0 [contain-intrinsic-block-size:auto_24rem] [content-visibility:auto]"
     >
@@ -241,7 +250,7 @@ function RecordedSection({ file, look }: { file: RecordedFile; look: Look }) {
   const body =
     changes && (drawn || look.find.match?.key === file.key) ? (
       <CommentedDiffs
-        path={file.commentPath}
+        path={file.commentPath ?? null}
         file={file.key}
         changes={changes}
         comments={look.comments}
@@ -323,7 +332,7 @@ function Failure({ text, retry }: { text: string; retry: (() => void) | undefine
 }
 
 type GitLook = Look & { commentPath: ((path: string) => string) | null };
-type DiffLook = Pick<Look, "wrap" | "split" | "comments"> & {
+type DiffLook = Pick<Look, "wrap" | "split" | "comments" | "whitespace"> & {
   commentPath: string | null;
   section?: Section;
 };
@@ -526,8 +535,11 @@ function useDiff(
       gone.abort();
     };
   }, [session, key, attempt, asOf, diffs, drawn]);
+  const current = read?.key === key;
   return {
-    read: read?.key === key ? read.value : ({ kind: "reading" } as const),
+    read: current ? read.value : ({ kind: "reading" } as const),
+    /** What stays in place until the diff is read in another way. */
+    former: !current && read && "result" in read.value ? read.value.result : undefined,
     retry:
       read?.value.kind === "failed" && read.value.attempt === attempt
         ? () => setAttempt(attempt + 1)
@@ -561,6 +573,9 @@ function LinesOfFile({
 }
 
 const noChange = <p className="px-3 py-1 text-small text-muted">No changes here now.</p>;
+const onlyWhitespace = (
+  <p className="px-3 py-1 text-small text-muted">Only the whitespace of this file changed.</p>
+);
 
 function contentOf(
   result: GitDiff,
@@ -623,13 +638,18 @@ function contentOf(
           <>
             {mode}
             <p className="px-3 py-1 text-small text-muted">
-              Renamed from <PathText text={content.oldPath} />, with no changes to its lines.
+              Renamed from <PathText text={content.oldPath} />, with no changes to its lines
+              {look.whitespace.ignored ? " other than whitespace" : ""}.
             </p>
           </>
         ),
       };
     case "no-change":
-      return { added: null, removed: null, body: noChange };
+      return {
+        added: null,
+        removed: null,
+        body: look.whitespace.ignored ? onlyWhitespace : noChange,
+      };
   }
 }
 
@@ -647,7 +667,7 @@ function RowSection({
   const staged = row.list === "staged";
   const request: DiffRequest = {
     ...diffRequest(row),
-    ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+    ...(look.whitespace.ignored ? { ignoreWhitespace: true } : {}),
   };
   return (
     <DiffSection
@@ -678,7 +698,7 @@ function DiffSection({
 }) {
   const { filling } = look;
   const { element, seen, drawn } = useDrawn(filling, sectionKey);
-  const { read, retry } = useDiff(session, request, asOf, look.diffs, {
+  const { read, former, retry } = useDiff(session, request, asOf, look.diffs, {
     seen,
     drawn: drawn || !!look.find.search,
   });
@@ -703,25 +723,34 @@ function DiffSection({
     if (commentPath && section && hunks)
       return look.comments.showSection(commentPath, section, hunks);
   }, [look.comments, commentPath, section, hunks]);
-  const result = "result" in read ? read.result : null;
+  const result = "result" in read ? read.result : former;
   const shown = result ? contentOf(result, request.path, { ...look, section, commentPath }) : null;
   const file: Shown = {
     key: sectionKey,
     path: request.path,
+    commentPath,
+    side: request.side,
     note,
     added: shown?.added ?? null,
     removed: shown?.removed ?? null,
     stamp: read.kind === "read" ? (shown?.stamp ?? null) : undefined,
     failure: read.kind === "failed" && <Failure text={read.message} retry={retry} />,
     body:
-      read.kind === "reading" ? (
+      read.kind === "reading" && !former ? (
         <Status>Reading the diff…</Status>
       ) : (
         (shown?.body ?? (read.kind === "gone" ? noChange : null))
       ),
   };
-  return <FileSection file={file} look={look} element={element} />;
+  return (
+    <SteadyPlace change={result} find={readSection}>
+      <FileSection file={file} look={look} element={element} />
+    </SteadyPlace>
+  );
 }
+
+const readSection = (box: HTMLElement, earlier: unknown) =>
+  keepReading(box, box, box.parentElement, earlier === undefined);
 
 function useFolderStatus(session: Session, branch: string | undefined) {
   const source = useGitSource();
@@ -909,11 +938,20 @@ function Uncommitted({
     const lists = fileLists(listed);
     return [...lists.conflicts, ...lists.staged, ...lists.changes];
   }, [listed]);
+  const { files, allHidden, line } = useHiddenFiles(
+    rows,
+    (row) => ({
+      path: row.path,
+      commentPath: look.commentPath?.(row.path) ?? null,
+      side: diffRequest(row).side,
+    }),
+    { session: session.id, sides: bothSides, asOf: freshStatus, choice: look.whitespace },
+  );
   const { setKeys } = arranged;
-  useEffect(() => setKeys(rows.map((row) => row.key)), [rows, setKeys]);
+  useKeys(files, (row) => row.key, setKeys);
   if (rows.length === 0)
     return warning || <p className="px-3 py-2 text-muted">No changes to commit</p>;
-  const shown: Shown[] = rows.map((row) => ({
+  const shown: Shown[] = files.map((row) => ({
     key: row.key,
     path: row.path,
     note: row.list === "staged" ? "Staged" : undefined,
@@ -925,9 +963,10 @@ function Uncommitted({
     <>
       {warning}
       <div className="flex min-h-0 flex-1">
-        {list ? <FileList files={shown} look={look} /> : null}
+        {list && !allHidden ? <FileList files={shown} look={look} /> : null}
         <Scroller>
-          {rows.map((row) => (
+          {line}
+          {files.map((row) => (
             <RowSection
               key={row.key}
               session={session.id}
@@ -949,6 +988,17 @@ function Uncommitted({
       </div>
     </>
   );
+}
+
+const bothSides = ["staged", "unstaged"] as const;
+
+function useKeys<File>(
+  files: readonly File[],
+  keyOf: (file: File) => string,
+  setKeys: Arranged["setKeys"],
+) {
+  const joined = JSON.stringify(files.map(keyOf));
+  useEffect(() => setKeys(JSON.parse(joined) as string[]), [joined, setKeys]);
 }
 
 type BaseRead =
@@ -998,9 +1048,21 @@ function ComparedFiles({
     };
   }, [source, session.id, key, status, commit]);
   const value: BaseRead = read?.key === key ? read.value : { kind: "reading" };
-  const files = value.kind === "read" ? value.files.files : undefined;
+  const listed = value.kind === "read" ? value.files.files : undefined;
+  const side = commit ? "commit" : "base";
+  const { files, allHidden, line } = useHiddenFiles(
+    listed ?? [],
+    ({ path }) => ({ path, commentPath: look.commentPath?.(path) ?? null, side }),
+    {
+      session: session.id,
+      sides: [side],
+      commit,
+      asOf: value.kind === "read" ? value.files : null,
+      choice: look.whitespace,
+    },
+  );
   const { setKeys } = arranged;
-  useEffect(() => setKeys(files?.map((file) => file.path) ?? []), [files, setKeys]);
+  useKeys(files, (file) => file.path, setKeys);
   if (value.kind === "reading") return <Status>Reading changes…</Status>;
   if (value.kind === "failed")
     return (
@@ -1017,7 +1079,7 @@ function ComparedFiles({
   const { base, more } = value.files;
   if (base === null)
     return <p className="px-3 py-2 text-muted">This repository names no default branch.</p>;
-  if (!files?.length)
+  if (!listed?.length)
     return (
       <p className="px-3 py-2 text-muted">
         {commit ? (
@@ -1038,9 +1100,10 @@ function ComparedFiles({
   }));
   return (
     <div className="flex min-h-0 flex-1">
-      {list ? <FileList files={shown} look={look} /> : null}
+      {list && !allHidden ? <FileList files={shown} look={look} /> : null}
       <Scroller>
-        {!commit && (
+        {line}
+        {!commit && !allHidden && (
           <p className="px-3 py-1.5 text-small text-muted">
             Compared with where this branch left <PathText text={base} />, uncommitted edits and new
             files included.
@@ -1053,7 +1116,7 @@ function ComparedFiles({
             request={{
               path: file.path,
               ...(commit ? { side: "commit", commit } : { side: "base" }),
-              ...(look.ignoreWhitespace ? { ignoreWhitespace: true } : {}),
+              ...(look.whitespace.ignored ? { ignoreWhitespace: true } : {}),
             }}
             asOf={value.files}
             sectionKey={file.path}
@@ -1220,6 +1283,12 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   const [selected, select] = useState<BranchCommit>();
   const [choice, setRange] = useState<ChangeRange>(reveal?.range ?? "session");
   const [shownReveal, setShownReveal] = useState<Reveal | null>(null);
+  const [led, setLed] = useState<ChangesPlace | null>(null);
+  const [showsHidden, setShowsHidden] = useState(false);
+  const showHidden = (shown: boolean) => {
+    setShowsHidden(shown);
+    setLed(null);
+  };
   const body = useRef<HTMLDivElement>(null);
   const [folds, setFolds] = useState<Look["folds"]>(new Map());
   const fold = useCallback(
@@ -1236,19 +1305,35 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
   if (reveal && reveal !== shownReveal) {
     setShownReveal(reveal);
     setRange(reveal.range);
+    if (reveal.range !== choice) setShowsHidden(false);
+    setLed({ path: reveal.path });
   }
-  useEffect(() => {
-    if (!reveal) return;
-    const find = () =>
-      [...(body.current?.querySelectorAll<HTMLElement>("section[data-path]") ?? [])].find(
-        (section) => section.dataset.path === reveal.path,
+  const goTo = useCallback(
+    (place: ChangesPlace) => {
+      const section = fileAt(
+        [...(body.current?.querySelectorAll<HTMLElement>("section[data-path]") ?? [])],
+        place,
+        ({ dataset }) => ({
+          path: dataset.path!,
+          commentPath: dataset.commentPath ?? null,
+          side: dataset.side,
+        }),
       );
-    const show = () => {
-      const section = find();
       if (!section) return false;
       fold(decodeURIComponent(section.id.slice("changes-".length)), true);
       section.scrollIntoView?.({ block: "start" });
       section.querySelector("button")?.focus({ preventScroll: true });
+      return true;
+    },
+    [fold],
+  );
+  useEffect(() => {
+    if (led?.comment) report(goTo(led) ? "" : "This file is not in the changes shown now.");
+  }, [led, goTo]);
+  useEffect(() => {
+    if (!reveal) return;
+    const show = () => {
+      if (!goTo(reveal)) return false;
       revealed(reveal);
       return true;
     };
@@ -1258,11 +1343,12 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     });
     if (body.current) watcher.observe(body.current, { childList: true, subtree: true });
     return () => watcher.disconnect();
-  }, [reveal, fold]);
+  }, [reveal, goTo]);
   const [wrap, setWrap] = useSavedSetting("changes.wrap");
   const comments = commentsOf(session.id);
   const [split, setSplit] = useState(false);
-  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const [ignoreWhitespace, setIgnoreWhitespace] = useSavedSetting("changes.ignoreWhitespace");
+  const [start] = useSavedSetting("changes.start");
   const [list, setList] = useState(true);
   const source = useGitSource();
   const offersCommits = hasFeature(useConnection(), gitCommitsFeature);
@@ -1290,7 +1376,8 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
     diffs: diffs.batcher,
     wrap,
     split,
-    ignoreWhitespace,
+    whitespace: { ignored: ignoreWhitespace, shown: showsHidden, show: showHidden, led },
+    startFolded: start === "folded",
     range,
     seen: seenFilesOf(session.id),
     folds,
@@ -1310,6 +1397,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
               select(undefined);
               setRange(next);
               setFolds(new Map());
+              showHidden(false);
             }}
           />
         </div>
@@ -1326,7 +1414,10 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
                 label="Ignore whitespace"
                 icon={<Space />}
                 pressed={ignoreWhitespace}
-                onPressedChange={setIgnoreWhitespace}
+                onPressedChange={(pressed) => {
+                  setIgnoreWhitespace(pressed);
+                  showHidden(false);
+                }}
               />
             ) : null}
             <IconButton
@@ -1378,6 +1469,7 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           select={(commit) => {
             select(commit);
             setFolds(new Map());
+            showHidden(false);
           }}
         />
       )}
@@ -1386,7 +1478,14 @@ export function ChangesView({ session, branch }: { session: Session; branch?: st
           {plainText(problem)}
         </p>
       ) : null}
-      <CommentBar key={session.id} session={session} comments={comments} />
+      <CommentBar
+        key={session.id}
+        session={session}
+        comments={comments}
+        show={
+          showingFiles ? ({ path, section }) => setLed({ path, section, comment: true }) : undefined
+        }
+      />
     </div>
   );
 }

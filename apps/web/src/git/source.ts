@@ -55,6 +55,13 @@ export interface DiffFile {
 
 export type BaseFiles = GitBaseFilesResult;
 
+export interface WhitespaceSide {
+  side: DiffSide;
+  /** With the side `commit` only. */
+  commit?: string;
+}
+export type WhitespaceOnly = Result<"git.whitespaceOnly">;
+
 export type PathsChange = ({ paths: readonly string[] } | { all: true }) & {
   expected?: Params<"git.stage">["expected"];
 };
@@ -103,6 +110,7 @@ export interface GitSource {
   diff: (session: string, request: DiffRequest) => Promise<Outcome<GitDiff>>;
   commits: (session: string, offset: number) => Promise<Outcome<BranchCommits>>;
   baseFiles: (session: string, commit?: string) => Promise<Outcome<BaseFiles>>;
+  whitespaceOnly: (session: string, of: WhitespaceSide) => Promise<Outcome<WhitespaceOnly>>;
   stage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   unstage: (session: string, change: PathsChange) => Promise<Outcome<WriteResult>>;
   /** Written by the model that writes titles. The same changes get the same text again. */

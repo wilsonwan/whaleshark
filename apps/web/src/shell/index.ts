@@ -13,6 +13,7 @@ export {
   closeComputerReady,
   closeFirstTalk,
   closeOverlaysTo,
+  closePalette,
   closeSettings,
   focusAfterClose,
   getOverlays,

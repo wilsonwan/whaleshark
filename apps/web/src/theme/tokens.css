@@ -125,6 +125,12 @@
   --diff-del-fg: light-dark(#b42b2b, #fca5a5);
   --diff-add-word: light-dark(#b9ebcb, #1f5337);
   --diff-del-word: light-dark(#fbc9c9, #642a2f);
+  --diff-blue-bg: light-dark(#ecf4ff, #12233f);
+  --diff-blue-fg: light-dark(#1b4fa8, #8fbcff);
+  --diff-orange-bg: light-dark(#fff3e6, #33200f);
+  --diff-orange-fg: light-dark(#8f4700, #ffb26b);
+  --diff-blue-word: light-dark(#bcd7ff, #244a80);
+  --diff-orange-word: light-dark(#ffd2a3, #6b4115);
   --diff-hunk-bg: light-dark(#f3f6fb, #161c28);
   --diff-hunk-fg: light-dark(#5a6882, #7e92b5);
 

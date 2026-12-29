@@ -6,6 +6,7 @@ import {
   isGitPath,
   maxGitBaseFiles,
   maxGitCommits,
+  maxGitWhitespaceOnly,
   type FileChange,
   type GitTarget,
   type ImageSource,
@@ -90,7 +91,13 @@ export interface GitReaderOptions {
   log: (line: string) => void;
 }
 
-type GitMethod = "images.read" | "git.status" | "git.diff" | "git.baseFiles" | "git.commits";
+type GitMethod =
+  | "images.read"
+  | "git.status"
+  | "git.diff"
+  | "git.baseFiles"
+  | "git.commits"
+  | "git.whitespaceOnly";
 
 interface Base {
   name: string;
@@ -570,6 +577,60 @@ export class GitReader {
     });
   }
 
+  whitespaceOnly(
+    params: ParsedParams<"git.whitespaceOnly">,
+  ): Promise<Result<"git.whitespaceOnly">> {
+    return this.#logged("git.whitespaceOnly", params.target, async (run) => {
+      const { targets } = this.#options;
+      const folder = await targets.folder(params.target);
+      const repository = await targets.repository(run, folder);
+      if (repository === null) {
+        throw new MethodError(
+          errorCode.notARepository,
+          "The working folder is not in a Git repository.",
+        );
+      }
+      const { root } = repository;
+      const hidden: Hidden = { folders: hiddenFolders(folder, root) };
+      if (params.commit) await this.#checkCommit(run, root, hidden, params.commit);
+      const base =
+        params.side === "base"
+          ? await this.#base(run, repository, hidden, params.target)
+          : undefined;
+      if (base === null) return { paths: [], more: false };
+      const git = this.#gitIn(run, root, hidden);
+      const list = (...options: string[]) =>
+        git(
+          [...trackedCommand(params, base), ...summaryOptions, "--no-renames", ...options, "-z"],
+          maxSmallOutputBytes,
+          "cut",
+        );
+      // Some versions of Git leave files out of `--raw` when they are to ignore whitespace.
+      const raw = await list("--raw");
+      const files = ordinaryEdits(raw.stdout);
+      if (![...files.values()].includes(true)) return { paths: [], more: raw.cut };
+      const all = await list("--numstat");
+      const counts = lineCounts(all.stdout);
+      const rest = await list("--numstat", "--ignore-all-space");
+      const left = lineCounts(rest.stdout);
+      const order = [...files.keys()];
+      // Git may leave a file without other changes out, so in a cut list only the files up to the
+      // last whole record are known to have none.
+      const read = order.indexOf([...left.keys()].at(-1) ?? "") + 1;
+      const known = !rest.cut || (read === 0 && raw.cut && left.size > 0) ? order.length : read;
+      const paths = order
+        .slice(0, known)
+        .filter((path) => files.get(path) && counts.get(path) && !(left.get(path) ?? 0))
+        .flatMap((path) => decodeLine(Buffer.from(path, "latin1")) ?? [])
+        .filter(isGitPath)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      return {
+        paths: paths.slice(0, maxGitWhitespaceOnly),
+        more: raw.cut || all.cut || rest.cut || paths.length > maxGitWhitespaceOnly,
+      };
+    });
+  }
+
   async #base(
     run: Run,
     repository: Repository,
@@ -769,7 +830,10 @@ function trackedResult(file: DiffFile, summary: DiffSummary, lines: PatchLines) 
   );
 }
 
-function trackedCommand(params: ParsedParams<"git.diff">, base: Base | undefined) {
+function trackedCommand(
+  params: Pick<ParsedParams<"git.diff">, "side" | "commit" | "ignoreWhitespace">,
+  base: Base | undefined,
+) {
   return [
     ...(params.commit ? commitDiff(params.commit) : diffCommand),
     ...(params.side === "staged" ? ["--cached"] : []),
@@ -846,6 +910,28 @@ function splitRecords(output: Buffer): Buffer[] {
     start = end + 1;
   }
   return records;
+}
+
+/** The paths in Git's raw records, in order, and whether each is one edit of an ordinary file. */
+function ordinaryEdits(output: Buffer): Map<string, boolean> {
+  const files = new Map<string, boolean>();
+  const records = splitRecords(output);
+  for (let index = 0; index + 1 < records.length; index += 2) {
+    const path = records[index + 1]!.toString("latin1");
+    const edit = /^:100(?:644|755) (100(?:644|755)) .* M$/.exec(records[index]!.toString("latin1"));
+    files.set(path, !files.has(path) && edit !== null && edit[0].startsWith(`:${edit[1]}`));
+  }
+  return files;
+}
+
+/** The changed lines of each path in `--numstat -z`, or null where Git does not count them. */
+function lineCounts(output: Buffer): Map<string, number | null> {
+  const counts = new Map<string, number | null>();
+  for (const record of splitRecords(output)) {
+    const [added = "", removed = "", ...path] = record.toString("latin1").split("\t");
+    counts.set(path.join("\t"), added === "-" ? null : Number(added) + Number(removed));
+  }
+  return counts;
 }
 
 function result(

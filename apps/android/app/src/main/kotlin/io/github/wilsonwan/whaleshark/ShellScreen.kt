@@ -170,6 +170,7 @@ internal fun ShellScreen(shell: Shell) {
     var automation by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var fromAutomation by rememberSaveable { mutableStateOf(false) }
+    var fromSearch by rememberSaveable { mutableStateOf<String?>(null) }
     var failedRun by rememberSaveable { mutableStateOf(false) }
     val missions = rememberMissionPlace()
     var threadFrom by
@@ -299,6 +300,7 @@ internal fun ShellScreen(shell: Shell) {
         keepChatPlace()
         leaveLinks()
         fromAutomation = false
+        fromSearch = null
         pending = null
         over = null
         composing = false
@@ -356,9 +358,17 @@ internal fun ShellScreen(shell: Shell) {
         if (next == place && next == Place.SESSIONS && pages.isEmpty()) homeView.toTop()
         leaveLinks()
         fromAutomation = false
+        fromSearch = null
         pages = emptyList()
         composing = false
         place = next
+    }
+    fun backToSearch() {
+        session = null
+        over = null
+        missions.forget()
+        fromSearch = null
+        place = Place.SESSIONS
     }
     fun show(vararg next: String, connection: String? = null) {
         pending = null
@@ -526,6 +536,7 @@ internal fun ShellScreen(shell: Shell) {
             place == Place.FORGE && subjectMachine?.sessions?.forge?.back() == true -> Unit
             place == Place.AUTOMATIONS && editing != null -> leaveForm()
             place == Place.AUTOMATIONS && automation != null -> automation = null
+            place == Place.MISSIONS && fromSearch != null -> backToSearch()
             place == Place.MISSIONS && missions.back() -> Unit
             place != Place.SESSIONS -> {
                 visited?.links?.visiting = false
@@ -533,7 +544,9 @@ internal fun ShellScreen(shell: Shell) {
             }
             over == TERMINAL_BROWSER -> over = TERMINAL
             over == CHANGE_PROJECT -> over = OVERVIEW
+            over != null && over == fromSearch -> backToSearch()
             over != null -> over = null
+            session != null && fromSearch != null -> backToSearch()
             session != null -> {
                 val left = session.orEmpty()
                 leaveSession(currentMachine, source?.shownDirectory()?.missionOf(left), left)
@@ -658,7 +671,8 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     LaunchedEffect(left) {
                         if (left == null || session != left.row.id) return@LaunchedEffect
-                        leaveSession(machine, left.row.owner as? MissionOf, left.row.id)
+                        if (fromSearch != null) backToSearch()
+                        else leaveSession(machine, left.row.owner as? MissionOf, left.row.id)
                     }
                     val held = opened ?: sessionPages.lastOrNull()
                     if (sessions != null && held != null) {
@@ -974,6 +988,9 @@ internal fun ShellScreen(shell: Shell) {
                             }
                         else {
                             fun find(id: String) = all.find { it.entry.id == id }
+                            fun searched(page: String? = null) {
+                                if (homeView.search != null) fromSearch = page.orEmpty()
+                            }
                             HomePane(
                                 homeFrame,
                                 sources,
@@ -987,6 +1004,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 SessionPlace(this.session, item, seq)
                                             }
                                             openSession(it, session)
+                                            searched()
                                         }
                                     },
                                     menu = sessionsMenu,
@@ -1002,6 +1020,12 @@ internal fun ShellScreen(shell: Shell) {
                                             ({ starter.toggle(true) })
                                         else null,
                                     refresh = refreshAll,
+                                    openMission = { id, mission, page ->
+                                        find(id)?.let {
+                                            openMission(it, mission, page)
+                                            searched(page)
+                                        }
+                                    },
                                 ),
                                 opening = pending != null,
                                 notice = {

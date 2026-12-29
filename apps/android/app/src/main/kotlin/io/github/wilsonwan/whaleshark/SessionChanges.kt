@@ -326,7 +326,13 @@ internal class SessionChanges(private val machine: MachineSessions, val session:
     }
 
     fun folded(path: String) =
-        folds[path] ?: (seen(path) || (files[path]?.lines ?: 0) > MOST_OPEN_LINES)
+        folds[path]
+            ?: (seen(path) ||
+                when (machine.changesStart()) {
+                    "open" -> false
+                    "folded" -> true
+                    else -> (files[path]?.lines ?: 0) > MOST_OPEN_LINES
+                })
 
     /** Whether the person marked the file as seen and it did not change since. */
     private fun mark(path: String) = selected?.let { "${it.id}\n$path" } ?: path

@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.machines.androidLog
 import io.github.wilsonwan.whaleshark.protocol.*
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
 import io.github.wilsonwan.whaleshark.sessions.SessionActions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
@@ -68,6 +69,9 @@ internal class MachineSessions(
 
     /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
     var fetchFirst: () -> Boolean = { true }
+
+    /** How files in Changes start, as this person set it. */
+    var changesStart: () -> String = { Settings.changesStart.initial }
 
     /** Whether the app may close at any moment, so that no dictation or upload should start. */
     var closing: () -> Boolean = { false }

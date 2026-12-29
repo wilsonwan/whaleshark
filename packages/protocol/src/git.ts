@@ -233,6 +233,26 @@ export const gitBaseFilesResultSchema = z.object({
   more: z.boolean(),
 });
 
+export const maxGitWhitespaceOnly = 2000;
+
+export const gitWhitespaceOnlyParamsSchema = z
+  .object({
+    target: gitTargetSchema,
+    side: z.enum(gitDiffSides),
+    commit: gitCommitIdSchema.optional(),
+  })
+  .refine((params) => (params.side === "commit") === (params.commit !== undefined), {
+    path: ["commit"],
+    message: "expected a commit with side commit, and only there",
+  });
+
+export const gitWhitespaceOnlyResultSchema = z.object({
+  /** The files that a diff without whitespace shows no line of, from the top-level folder, sorted. */
+  paths: z.array(gitPathSchema).max(maxGitWhitespaceOnly),
+  /** True when there may be others that are not in the list. */
+  more: z.boolean(),
+});
+
 export const gitDiffHiddenReasons = ["binary", "too-large", "not-utf8"] as const;
 
 const gitDiffFileResultSchema = z

@@ -95,6 +95,9 @@ a line number to comment on it, and tick the files you have reviewed. The ticks 
 the file changes. For a file marked **Changed since you looked**, choose **Only what is new** to see
 what changed since you ticked it, or the whole change if the earlier commit is gone.
 
+On the desktop, the files can also start open, so that you read them by scrolling. Choose **Open** for
+**How files start** in **Settings → General → Changes**. Files you ticked stay folded.
+
 When you choose **Start a review**, your comments wait until you send them together. A bar at the
 bottom says how many wait. Press **Finish review** to send them. Pending comments stay in this
 window. If your browser asks whether to leave or reload the page, cancel to keep them.

@@ -1,10 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import { ReplyText } from "../pictures";
 import type { Session } from "../sessions";
 import { renderApp, showView } from "../test/app";
 import { largeProject, missionId } from "../test/missions";
 import { createMockSource, type ItemDraft, useFakeClock } from "../test/sessions";
+import { ReplyText } from "../pictures";
 import { ThreadSign } from "./ThreadSign";
 
 vi.mock("../pictures", { spy: true });
@@ -30,13 +30,13 @@ test("one thread of 200 that changes draws its own lines again, and no message",
   const line = (name: string) =>
     within(conversation).getByRole("button", { name: new RegExp(`^Started the thread ${name},`) });
   await waitFor(() => expect(line("Bed 1, working")).toBeTruthy());
-  const messages = vi.mocked(ReplyText);
-  expect(messages).toHaveBeenCalled();
+  const texts = vi.mocked(ReplyText);
+  expect(texts).toHaveBeenCalled();
   const drawn = (change: () => void) => {
     const signs = vi.mocked(ThreadSign);
-    for (const spy of [signs, messages]) spy.mockClear();
+    for (const spy of [signs, texts]) spy.mockClear();
     act(change);
-    return { signs: signs.mock.calls.length, messages: messages.mock.calls.length };
+    return { signs: signs.mock.calls.length, messages: texts.mock.calls.length };
   };
   const put = (id: string, fields: object) => () => {
     const row = source.getState()!.sessions.find((one) => one.id === id)!;

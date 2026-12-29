@@ -114,9 +114,16 @@ internal data class SessionRow(
     val subagents: Int = 0,
     val run: RunOf? = null,
     val owner: SessionOwner? = null,
+    /** Stands in a search for its title, as the name of its thread. */
+    val name: String? = null,
+    /** Says in a search what it belongs to, as the name of its project. */
+    val place: String? = null,
 ) {
+    val belongs
+        get() = place ?: owner?.label
+
     val title =
-        with(session.title) {
+        with(name ?: session.title) {
             val end =
                 if (length > 400 || codePointCount(0, length) > 200) offsetByCodePoints(0, 200)
                 else length
@@ -152,7 +159,7 @@ internal data class SessionRow(
     ) =
         listOfNotNull(
                 isolatedTitle,
-                owner?.label,
+                belongs,
                 project.takeIf { withProject },
                 agent,
                 status.words,

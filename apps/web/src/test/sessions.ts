@@ -1,11 +1,6 @@
 import { vi } from "vite-plus/test";
 import type { Request } from "../requests/model";
-import {
-  createMockSource,
-  type ItemDraft,
-  type MockSource,
-  olderPageDelay,
-} from "../sessions/mock";
+import { createMockSource, type ItemDraft, type MockSource } from "../sessions/mock";
 import type {
   Project,
   RequestKind,
@@ -16,7 +11,8 @@ import type {
 } from "../sessions";
 import { requestOf } from "./requests";
 
-export { createMockSource, type ItemDraft, olderPageDelay };
+export { createMockSource, type ItemDraft };
+export { olderPageDelay } from "../sessions/mock";
 
 export const minute = 60_000;
 export const hour = 60 * minute;

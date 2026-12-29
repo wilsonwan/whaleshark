@@ -1,4 +1,4 @@
-import { conversationSearchFeature } from "@whaleshark/protocol";
+import { conversationSearchFeature, missionConversationSearchFeature } from "@whaleshark/protocol";
 import { expect, test, vi } from "vite-plus/test";
 import { connectedState, fakeServer, result, sessionEntity } from "../test/server";
 import { searchParts, type InsideAnswer } from "./conversation-search";
@@ -137,3 +137,67 @@ test("a timed out refresh keeps visible matches and retries the incomplete searc
     vi.useRealTimers();
   }
 });
+
+const mission = "m".repeat(22);
+const asked = ({ server }: Awaited<ReturnType<typeof computer>>) =>
+  server.requests.filter(({ method }) => method === "sessions.search").map(({ params }) => params);
+
+test("a search in one project asks only its computer, for the project", async () => {
+  const features = [conversationSearchFeature, missionConversationSearchFeature];
+  const alpha = await computer("alpha", features);
+  const bravo = await computer("bravo", features);
+  const answers: InsideAnswer[] = [];
+  searchParts([alpha.part, bravo.part])("found", (from) => answers.push(from), {
+    machine: "bravo",
+    mission,
+  });
+  expect(asked(alpha)).toEqual([]);
+  expect(asked(bravo)).toEqual([{ query: "found", mission }]);
+  bravo.found(10);
+  await settle();
+  expect(answers.at(-1)).toMatchObject({ name: "bravo", places: [{ seq: 4 }] });
+  expect(answers.at(-1)).not.toHaveProperty("cut");
+});
+
+test.each([
+  [50, true],
+  [3, undefined],
+])(
+  "an older server is asked for everything, and of %i places those of the project are kept",
+  async (count, cut) => {
+    const alpha = await computer("alpha");
+    const answers: InsideAnswer[] = [];
+    searchParts([alpha.part])("found", (from) => answers.push(from), { machine: "alpha", mission });
+    expect(asked(alpha)).toEqual([{ query: "found" }]);
+    const ids = Array.from({ length: count }, (_, at) => `s${at}`);
+    alpha.server.replyTo(
+      "sessions.search",
+      result({
+        epoch: "alpha",
+        complete: true,
+        sessions: ids.map((id, at) =>
+          sessionEntity(
+            id,
+            2,
+            at === 0 ? { mission: { id: mission } } : at === 1 ? { parent: "s0" } : {},
+          ),
+        ),
+        places: ids.map((session) => ({
+          session,
+          item: "i4",
+          seq: 4,
+          time: 1,
+          line: [{ text: "found", found: true }],
+        })),
+      }),
+    );
+    await settle();
+    const last = answers.at(-1);
+    expect(last?.state === "found" && last.places.map(({ session }) => session.id)).toEqual([
+      "alpha/s0",
+      "alpha/s1",
+    ]);
+    expect(last).toMatchObject(cut ? { cut } : {});
+    expect(!!(last && "cut" in last)).toBe(!!cut);
+  },
+);

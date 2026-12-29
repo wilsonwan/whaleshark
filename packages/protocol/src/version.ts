@@ -38,6 +38,7 @@ import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
 import {
   conversationSearchFeature,
+  missionConversationSearchFeature,
   projectConversationSearchFeature,
   sessionSearchFeature,
 } from "./session-search.ts";
@@ -117,6 +118,7 @@ export const gitCommitCheckoutFeature = "git-commit-checkout";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
+export const gitWhitespaceOnlyFeature = "git-whitespace-only";
 export const gitSwitchFeature = "git-switch";
 export const gitCreateBranchFeature = "git-create-branch";
 export const putOnGitHubFeature = "put-on-github";
@@ -184,6 +186,7 @@ export const supportedFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",
   gitInitFeature,
@@ -349,6 +352,7 @@ export const androidAppName = "whaleshark-android";
  * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-whitespace-only`: it names the files with only whitespace changes with `git.whitespaceOnly`.
  * `git-create-branch`: it creates and switches to an exact local name with `git.createBranch`.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
@@ -397,6 +401,7 @@ export const androidAppName = "whaleshark-android";
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
  * `project-conversation-search`: `sessions.search` accepts a project id.
+ * `mission-conversation-search`: `sessions.search` accepts the id of a mission.
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
@@ -524,6 +529,7 @@ export const serverFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",
   gitInitFeature,
@@ -567,6 +573,7 @@ export const serverFeatures: readonly string[] = [
   changeNoticesFeature,
   conversationSearchFeature,
   projectConversationSearchFeature,
+  missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,

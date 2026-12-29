@@ -382,7 +382,20 @@ On the desktop, press **Ctrl+F** (**Cmd+F** on Mac) in **Changes** to find words
 diffs, even in folded files. Choose **Match case** to use capitals as typed, press **Return** or
 **Shift+Return** to go forwards or back, and **Escape** to close.
 
-In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
+In a changed line, the words that changed stand out, and a sign says whether the line was added (**+**)
+or removed (**−**). If red and green are hard to tell apart, choose **Blue and orange** for **Added and
+removed lines** in **Settings → General → Changes**, or in **Settings → Appearance** on the phone.
+
+The same place has **How files start**. With **Automatic**, files start open, and the phone folds those
+above 1,000 lines. Choose **Open** or **Folded** to start all of them that way. Files you marked as seen
+stay folded, and a file that you open or fold yourself stays as you left it.
+
+On the desktop, press **Ignore whitespace** in **Not committed**, **Against base branch** or a commit to
+leave out changes to spaces and line ends. Files where nothing else changed are hidden, and a line says
+how many. **Show them** brings them back. Comments you wrote on a hidden file still wait and are still
+sent.
+
+When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
 Tabs in the same browser and windows in the same desktop app share these marks.
 If a diff fails to load, the mark disappears and **Try again** stays visible even when the file is
@@ -841,7 +854,9 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 
 ## Keep order
 
-On the desktop, Ctrl+K opens search by default. You can find a session, a folder or a command.
+On the desktop, Ctrl+K opens search by default. You can find a session, a project and its threads,
+a folder or a command. Archived projects are found too. To search in one project only, choose
+**Search in a project…** there.
 You can also find a session by its folder,
 part of its branch name or the title or number of a linked pull request or issue. An exact branch
 name or number, like `142` or `#142`, comes first.

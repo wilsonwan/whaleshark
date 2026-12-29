@@ -304,6 +304,19 @@ const restingStates: ReadonlySet<ThreadState> = new Set(["review", "landing", "i
 const knownState = (state: string): ThreadState =>
   threadStates.find((known) => known === state) ?? "idle";
 
+/** How a thread stands as far as the server names it and its session shows it. */
+export function namedLook(
+  named: Pick<NamedThread, "state">,
+  session: Session | undefined,
+): Pick<Thread, "state" | "failed" | "looks"> {
+  const state = knownState(named.state);
+  return {
+    state,
+    failed: state !== "archived" && session !== undefined && failed(session),
+    looks: state === "review" && session !== undefined && session.pullRequest?.state !== "open",
+  };
+}
+
 const same = (a: Thread, b: Thread) =>
   (Object.keys(a) as (keyof Thread)[]).every((key) => a[key] === b[key]);
 

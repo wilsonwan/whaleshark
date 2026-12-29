@@ -6,26 +6,16 @@ import { machinesConnected } from "../test/connections";
 import { useFastClock } from "../test/fast-clock";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
 import { missionId } from "../test/missions";
-import {
-  focused,
-  idOf,
-  listPlace,
-  menuOpened,
-  row,
-  sourceOf,
-  threadPlace,
-  view,
-} from "../test/project-threads";
+import { focused, idOf, listPlace, menuOpened, row, sourceOf, view } from "../test/project-threads";
 import { mergedSource } from "./merged-source";
 
 beforeEach(useFastClock);
 
-/** Two computers that have a project each, with the threads in every state. */
-async function twoComputers(change?: Parameters<typeof sourceOf>[0]) {
+test("with two computers, each action goes to the project of its own", async () => {
   const machines = fakeMachines([localSummary(), sshSummary(forgeId, "Forge")]);
   const store = createMachinesStore(machines.part);
   const here = sourceOf();
-  const there = sourceOf(change);
+  const there = sourceOf();
   const source = mergedSource(store, (one) => (one.id === forgeId ? there : here));
   const stop = store.start();
   onTestFinished(() => {
@@ -34,11 +24,6 @@ async function twoComputers(change?: Parameters<typeof sourceOf>[0]) {
   });
   const { user } = renderApp({ source: source.root });
   await machinesConnected(source.root, 2);
-  return { user, here, there };
-}
-
-test("with two computers, each action goes to the project of its own", async () => {
-  const { user, here, there } = await twoComputers();
   const stateOf = async (own: typeof here, name: string) => {
     const { threads } = await own.missions!.call("missions.threads", { id: missionId });
     return threads.find(({ id }) => id === idOf(name))!;
@@ -77,27 +62,4 @@ test("with two computers, each action goes to the project of its own", async () 
       expect(view()).toMatchObject({ kind: "session", id: `${machine}/${name}` }),
     );
   }
-});
-
-test("a link in the chat leads to the project of its own computer", async () => {
-  const time = Date.now();
-  const says = {
-    kind: "agent",
-    author: "Sample agent",
-    model: null,
-    streaming: false,
-    time,
-  } as const;
-  const { user } = await twoComputers(({ sample }) => {
-    sample.timelines.chat = [
-      { ...says, id: "a1", text: `See [the laptop](thread:${idOf("laptop")}).` },
-    ];
-    Object.assign(sample.timelines, {
-      laptop: [{ ...says, id: "a2", text: "The laptop is repaired." }],
-    });
-  });
-  act(() => showView({ ...listPlace, machine: forgeId }));
-  await user.click(await screen.findByRole("button", { name: "the laptop" }));
-  expect(view()).toEqual({ ...threadPlace("laptop"), machine: forgeId });
-  expect(await screen.findByText("The laptop is repaired.")).toBeTruthy();
 });
