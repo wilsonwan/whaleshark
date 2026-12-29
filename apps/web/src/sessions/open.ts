@@ -49,6 +49,18 @@ export function showSession(source: SessionSource, id: string, onShown?: () => v
   openThread(thread.machine, thread.id, thread.thread, onShown);
 }
 
+/** Shows a session, also one that is archived and was not read yet. */
+export function openById(source: SessionSource, id: string, show = showSession) {
+  const listed = () => !!source.getState()?.sessions.some((session) => session.id === id);
+  if (listed()) return show(source, id);
+  const release = source.showReference(id, () =>
+    queueMicrotask(() => {
+      if (listed()) show(source, id);
+      release();
+    }),
+  );
+}
+
 /** What the open view shows a session as, or undefined when it shows others. */
 export function shownAs(source: SessionSource, id: string): "page" | "chat" | "thread" | undefined {
   const view = currentView(getHistory());

@@ -41,10 +41,7 @@ private const val OUT_OF_PLAN = "Threads that are not in the plan any more"
 private const val SHOWN_AT_FIRST = 5
 private const val WAIT_FOR_SHAPES_MS = 300L
 
-private val kinds =
-    listOf("Input", "Output", "Cache write", "Cache read").map { label ->
-        mix.first { it.label == label }
-    }
+private val kinds = listOf(MixPart.INPUT, MixPart.OUTPUT, MixPart.CACHE_WRITE, MixPart.CACHE_READ)
 
 @Composable
 internal fun MissionUsageSheet(
@@ -229,7 +226,7 @@ private fun Kinds(figures: UsageFigures) {
     ) {
         val total = figures.tokens.toDouble().coerceAtLeast(1.0)
         val sizes = kinds.map {
-            val used = it.pick(figures)
+            val used = it.count(figures)
             if (used.signum() == 0) 0f else (used.toDouble() / total).toFloat().coerceAtLeast(1e-9f)
         }
         val parts = barParts(sizes, size.width, 2.dp.toPx())
@@ -252,7 +249,7 @@ private fun Kinds(figures: UsageFigures) {
             Box(Modifier.size(10.dp).background(palette[kind.color], swatch))
             Text(kind.label, style = MaterialTheme.typography.bodyMedium)
             Text(
-                compact(kind.pick(figures)),
+                compact(kind.count(figures)),
                 fontWeight = FontWeight.Medium,
                 style = MaterialTheme.typography.bodyMedium,
             )

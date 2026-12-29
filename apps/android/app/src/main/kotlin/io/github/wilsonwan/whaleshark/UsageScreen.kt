@@ -45,12 +45,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.wilsonwan.whaleshark.protocol.UsageFigures
 import io.github.wilsonwan.whaleshark.protocol.UsageGroup
 import io.github.wilsonwan.whaleshark.theme.ColorToken
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.pageTitle
+import java.math.BigInteger
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -82,18 +84,18 @@ private fun usageNames(): (String) -> String {
     }
 }
 
-internal class MixPart(
+internal enum class MixPart(
     val label: String,
     val color: ColorToken,
-)
+    val count: (UsageFigures) -> BigInteger,
+) {
+    INPUT("Input", ColorTokens.usageInput, UsageFigures::input),
+    OUTPUT("Output", ColorTokens.usageOutput, UsageFigures::output),
+    CACHE_READ("Cache read", ColorTokens.usageCacheRead, UsageFigures::cacheRead),
+    CACHE_WRITE("Cache write", ColorTokens.usageCacheWrite, UsageFigures::cacheWrite),
+}
 
-internal val mix =
-    listOf(
-        MixPart("Input", ColorTokens.usageInput),
-        MixPart("Output", ColorTokens.usageOutput),
-        MixPart("Cache read", ColorTokens.usageCacheRead),
-        MixPart("Cache write", ColorTokens.usageCacheWrite),
-    )
+private val mix = MixPart.entries
 
 @Composable
 internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSource>) {

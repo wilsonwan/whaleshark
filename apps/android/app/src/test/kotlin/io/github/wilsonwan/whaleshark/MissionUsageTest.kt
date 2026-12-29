@@ -20,13 +20,13 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MissionUsageTest : ProjectChatFixture() {
-    private fun figures(input: Long, output: Long = 0, cacheRead: Long = 0, turns: Int = 1) =
+    private fun figures(input: Long, output: Long = 0, cacheRead: Long = 0, cacheWrite: Long = 0) =
         buildJsonObject {
             put("input", input)
             put("output", output)
             put("cacheRead", cacheRead)
-            put("cacheWrite", 0)
-            put("turns", turns)
+            put("cacheWrite", cacheWrite)
+            put("turns", 1)
             put("reportedCostMicros", 0)
             put("estimatedCostMicros", 0)
             put("cacheSavingsMicros", 0)
@@ -124,6 +124,36 @@ class MissionUsageTest : ProjectChatFixture() {
         go("used-${id("cart")}")
         gone("project-usage-page")
         tag("conversation").assertExists()
+    }
+
+    @Test
+    fun theTokenBarNamesEachCountInProjectOrder() = runTest {
+        val counts = figures(input = 11, output = 22, cacheRead = 33, cacheWrite = 44)
+        val totals = "totals" to counts
+        val coordinator = "coordinator" to JsonObject(share(0) + counts)
+        openWith(emptyList()) {
+            answers("missions.usage") { JsonObject(report(emptyList()) + totals + coordinator) }
+        }
+        openPage()
+        val kinds =
+            compose
+                .onAllNodes(
+                    hasText("Input") or
+                        hasText("Output") or
+                        hasText("Cache write") or
+                        hasText("Cache read")
+                )
+                .fetchSemanticsNodes()
+                .map { node -> node.config[SemanticsProperties.Text].map { it.text } }
+        assertEquals(
+            listOf(
+                listOf("Input", "11"),
+                listOf("Output", "22"),
+                listOf("Cache write", "44"),
+                listOf("Cache read", "33"),
+            ),
+            kinds,
+        )
     }
 
     @Test

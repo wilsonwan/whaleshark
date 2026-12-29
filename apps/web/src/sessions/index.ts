@@ -155,6 +155,7 @@ export {
 export { arePlaceCapsShown, showPlaceCaps } from "./place-caps";
 export { useMinuteClock } from "./minute-clock";
 export {
+  openById,
   openSession,
   placeOf as placeOfSession,
   showSession,

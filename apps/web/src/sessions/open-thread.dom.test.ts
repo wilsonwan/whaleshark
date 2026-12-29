@@ -14,7 +14,7 @@ import { createMockSource, session } from "../test/sessions";
 import { setCommandSource } from "./current";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
-import { openSession, openSessionPage, showSession, shownAs } from "./open";
+import { openById, openSession, openSessionPage, showSession, shownAs } from "./open";
 import { leaveThread, openMission, openThread } from "./open-thread";
 import { watchVisible } from "./opening";
 
@@ -94,6 +94,17 @@ describe.each(["a project that was read", "a project that was not read"])("in %s
     goBack();
     expect(view()).toEqual(threadPlace("windows"));
   });
+});
+
+test("opening by id fetches an archived session that is absent from the list", async () => {
+  const source = createMockSource({
+    projects: [],
+    sessions: [session("earlier", { state: "done", archivedAt: 1 })],
+  });
+  showView({ kind: "usage" });
+  expect(source.getState()!.sessions).toHaveLength(0);
+  openById(source, "earlier");
+  await expect.poll(view).toEqual(page("earlier"));
 });
 
 test("a session whose part left the plan opens its page, and Back leads to the project", async () => {
