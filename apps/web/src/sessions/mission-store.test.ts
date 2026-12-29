@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vite-plus/test";
 import {
+  missionKeptFilesFeature,
   missionLibraryFeature,
   missionLooksFeature,
   missionMethods,
@@ -581,4 +582,36 @@ test("the sample answers a name as a server does", async () => {
   expect(older.mission.opening).toBe("waits");
   const first = await mockMissions().call("missions.create", { ...named, goal: "Sell kites." });
   expect(first.mission).toMatchObject({ standIn: ["folder"], opening: "begins", endless: false });
+});
+
+test("an own change shows at once, and the project is read again all the same", async () => {
+  const { store, request, replies, reply } = setup();
+  store.sync(live(1));
+  store.apply([row(1, 10)]);
+  store.follow(missionId);
+  await reply(10);
+  const before = store.known(missionId)!;
+  const change = store.call("missions.update", { id: missionId, title: "Mine" });
+  const mission = { ...before.mission, title: "Mine", updatedAt: 30 };
+  replies.shift()!({ outcome: "result", connection: 1, result: { mission } } as never);
+  await change;
+  expect(store.known(missionId)).toEqual({ ...before, mission });
+  expect(store.known(missionId)).toBe(store.known(missionId));
+  store.apply([row(2, 30)]);
+  expect(request).toHaveBeenCalledTimes(3);
+  await reply(20);
+  expect(store.known(missionId)?.mission.title).toBe("Mine");
+  await reply(30);
+  expect(store.known(missionId)?.mission.title).toBe(before.mission.title);
+});
+
+test("a server says whether it keeps removed files, and that stays known while it is away", () => {
+  const { store } = setup();
+  store.sync(live(1));
+  expect(store.snapshot().keepsFiles).toBe(false);
+  store.sync(live(1, [missionsFeature, missionKeptFilesFeature]));
+  expect(store.snapshot().keepsFiles).toBe(true);
+  store.apply([row(1, 10)]);
+  store.sync({ ...live(1), live: false, state: { ...connectedState(0), state: "lost" } } as never);
+  expect(store.snapshot().keepsFiles).toBe(true);
 });
