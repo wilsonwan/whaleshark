@@ -426,6 +426,24 @@ class SessionActionsTest {
     }
 
     @Test
+    fun anAnswerToAPausedProjectSaysSoInOurWordsAndIsTakenAfterwards() = runTest {
+        val machine = fake()
+        val actions = testActions(machine)
+        machine.play("s", Turn.APPROVAL)
+        val request = machine.summary()
+        val allow = Answer.Approval("allow")
+        actions.requestDetails("s", request).success()
+        machine.failNext("sessions.answer", "project_paused", "allow is not taken")
+        assertEquals(
+            Failure("This project is paused. Resume it to go on.", "project_paused"),
+            actions.answer("s", request, allow),
+        )
+        actions.answer("s", request, allow).success()
+        val (refused, taken) = machine.calls("sessions.answer")
+        assertEquals(refused, taken)
+    }
+
+    @Test
     fun questionLabelsAndWritingMustFitEveryQuestion() {
         val q =
             Question(
