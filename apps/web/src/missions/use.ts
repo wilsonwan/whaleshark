@@ -3,12 +3,14 @@ import {
   useMachineStores,
   families,
   ownerOf,
+  useFromSource,
   useSource,
   useSourceState,
   type Session,
 } from "../sessions";
 import type { ProofItem } from "../timeline";
 import type { MissionDetail, MissionRow, Missions } from "../sessions";
+import { coordinatorOf, projectOf, useProjectActions, type Project } from "./acts";
 import { threadsOf, type Thread } from "./threads";
 
 export interface ListedMission extends MissionRow {
@@ -110,6 +112,15 @@ export function useMission(id: string): ShownMission | undefined {
     failure: store.failure(id),
     offline: snapshot!.connection === undefined,
   };
+}
+
+/** A project of the source in use, for its menu and its name. Undefined when it has none with the id. */
+export function useProject(machine: string, id: string): Project | undefined {
+  const source = useSource();
+  useProjectActions();
+  const shown = useMission(id);
+  useFromSource(() => coordinatorOf(source, machine, shown?.row.data.session));
+  return shown && projectOf({ source, store: shown.store, machine, row: shown.row });
 }
 
 /** Gives the id that a session of the computer has among those of every computer. */

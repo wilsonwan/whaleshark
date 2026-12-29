@@ -28,6 +28,20 @@ enough.
 
 Every session of a project uses your account with the agent, like a session you start yourself.
 
+### The menu of a project
+
+The three dots above an open project hold everything you can do with it. While the menu is open, the
+letter at the end of an entry does the same as pressing it.
+
+- **Pin** (P) and **Mark as unread** (U) are the pin and the mark of the chat with the coordinator, so
+  they are the same on every device.
+- **Rename** (R) turns the name into a field. Pressing the name does the same. Enter saves, and
+  Escape gives the old name back. If the name changed on another device meanwhile, yours stays in the
+  field with the new one beside it, and Enter saves it.
+- **Icon and colour** is described below.
+- **Change the project** (S) opens the title, the goal, the folders and the limits.
+- **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
+
 ### Icon and colour
 
 Press the icon beside the name of an open project to choose an emoji and one of nine colours. Each
@@ -144,9 +158,9 @@ When the goal is reached, the coordinator says how it checked that, and may sugg
 next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
 goal or turn on **Has no end**. The coordinator starts again without a message from you.
 
-To put a project away, choose **Archive the project** in its menu. Its sessions go with it, and the
-automations that they made stop. Nothing is deleted. Under **Projects**, open the archived project to
-read everything in it, such as its rules and memory under **Rules**. On a computer, a bar stands in the
-place of the message box. Press **Bring back** to write, change the rules or answer questions again.
-That also turns on the automations that were on before. Times that passed in the meantime are not made
-up for.
+To put a project away, choose **Archive the project** in its menu. On a computer the app asks first.
+Its sessions stop and go with it, an answer in progress is cut off, and the automations that they made
+stop. Nothing is deleted. Under **Projects**, open the archived project to read everything in it, such
+as its rules and memory under **Rules**. On a computer, a bar stands in the place of the message box.
+Press **Bring back** to write, change the rules or answer questions again. That also turns on the
+automations that were on before. Times that passed in the meantime are not made up for.

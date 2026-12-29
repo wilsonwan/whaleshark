@@ -1,0 +1,91 @@
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowUpDown,
+  Mail,
+  MailOpen,
+  Palette,
+  Pencil,
+  PencilLine,
+  Pin,
+  PinOff,
+} from "lucide-react";
+import { Fragment, type ReactNode } from "react";
+import { MenuItem, MenuSeparator } from "../ui/Menu";
+import type { Project } from "./acts";
+
+/** What the entries do where the menu was opened. */
+export interface ProjectDoing {
+  pin: (isPinned: boolean) => void;
+  markUnread: (unread: boolean) => void;
+  rename: () => void;
+  look: () => void;
+  /** Absent where the project has no place of its own. */
+  move?: (() => void) | undefined;
+  change: () => void;
+  /** Asks first. */
+  archive: () => void;
+  bringBack: () => void;
+}
+
+interface Entry {
+  name: string;
+  icon: ReactNode;
+  letter?: string;
+  off: boolean;
+  run: () => void;
+  /** Whether a line stands above it. */
+  apart?: boolean;
+}
+
+function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
+  const { data, coordinator, isAway, isBusy } = project;
+  const off = isAway || isBusy;
+  if (data.archivedAt !== null)
+    return [
+      { name: "Bring back", icon: <ArchiveRestore />, letter: "A", off, run: doing.bringBack },
+    ];
+  const isPinned = project.pinnedAt !== null;
+  const { unread } = project;
+  const { move } = doing;
+  return [
+    {
+      name: isPinned ? "Unpin" : "Pin",
+      icon: isPinned ? <PinOff /> : <Pin />,
+      letter: "P",
+      off: off || !coordinator,
+      run: () => doing.pin(!isPinned),
+    },
+    {
+      name: unread ? "Mark as read" : "Mark as unread",
+      icon: unread ? <MailOpen /> : <Mail />,
+      letter: "U",
+      off: off || !coordinator,
+      run: () => doing.markUnread(!unread),
+    },
+    { name: "Rename", icon: <Pencil />, letter: "R", off, run: doing.rename, apart: true },
+    { name: "Icon and colour", icon: <Palette />, off, run: doing.look },
+    ...(move ? [{ name: "Move", icon: <ArrowUpDown />, letter: "M", off: false, run: move }] : []),
+    { name: "Change the project", icon: <PencilLine />, letter: "S", off, run: doing.change },
+    {
+      name: "Archive the project",
+      icon: <Archive />,
+      letter: "A",
+      off,
+      run: doing.archive,
+      apart: true,
+    },
+  ];
+}
+
+/** What a person can do with a project, wherever it is shown. */
+export function ProjectItems({ project, doing }: { project: Project; doing: ProjectDoing }) {
+  return entriesOf(project, doing).map(({ name, icon, letter, off, run, apart }) => (
+    <Fragment key={name}>
+      {apart && <MenuSeparator />}
+      <MenuItem icon={icon} letter={letter} disabled={off} onClick={run}>
+        {name}
+      </MenuItem>
+    </Fragment>
+  ));
+}

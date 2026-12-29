@@ -392,10 +392,11 @@ test("an archived project opens with read-only rules and memory", async () => {
   expect(button("Change signing").hasAttribute("disabled")).toBe(true);
 });
 
-test("a project is archived without a question, and comes back", async () => {
+test("a project is archived after a question, stays open and comes back without one", async () => {
   const { user } = await open();
   await user.click(await screen.findByRole("button", { name: "Project menu" }));
   await user.click(await screen.findByRole("menuitem", { name: "Archive the project" }));
+  await user.click(await screen.findByRole("button", { name: "Archive" }));
   await waitFor(() => expect(sidebar().queryByRole("button", { name: title })).toBeNull());
   expect(await screen.findByText("This project is archived.")).toBeTruthy();
   await user.click(button("Bring back"));
