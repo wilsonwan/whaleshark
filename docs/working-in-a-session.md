@@ -60,8 +60,13 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   choices stay for it. A row under the box says what became of each message. One that could not
   start waits there, also after you close the app, until you choose **Put back** or **Remove**.
 - A message you did not send stays in the box, also after you close the app.
-  On your phone, the draft keeps its folder choice when you reconnect. If the folder was removed
-  or **No folder** is no longer available, choose a folder before sending.
+  On your phone, open **Sessions** and tap a session marked **Draft** to keep writing.
+  If you were starting a new session, tap the first line of your message under **Unsent**
+  at the top of the list. Each computer can have one such draft. The computer and folder
+  filters apply here too. Search shows **Draft** on matching sessions, skips draft text
+  and hides **Unsent** until you close search.
+  The draft keeps its folder choice when you reconnect. If the folder was removed or
+  **No folder** is no longer available, choose a folder before sending.
 - On the web and desktop, press Up in an empty message box to bring back your last message with its
   files. Press Up again for the ones before it and Down for the newer ones. Change it and send it as
   a new message. The conversation stays as it is.

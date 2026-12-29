@@ -1198,6 +1198,13 @@ internal fun ShellScreen(shell: Shell) {
                                     addProject = { show("projects", connection = it) },
                                     openConnection = { show("connection", connection = it) },
                                     start = starter.takeUnless { wide },
+                                    openDraft = { id ->
+                                        find(id)?.let { target ->
+                                            if (target === starting && form != null)
+                                                starter?.toggle(true)
+                                            else compose(target)
+                                        }
+                                    },
                                     newSession =
                                         if (wide && opened != null && starter != null)
                                             ({ starter.toggle(true) })

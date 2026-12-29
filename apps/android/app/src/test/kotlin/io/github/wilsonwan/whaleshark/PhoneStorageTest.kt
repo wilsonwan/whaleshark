@@ -1,17 +1,105 @@
 package io.github.wilsonwan.whaleshark
 
+import android.os.Looper
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.*
+import androidx.lifecycle.Lifecycle
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
 
-class PhoneStorageTest : ShellFixture() {
+class PhoneStorageTest : ComputersFixture() {
+    @Test
+    fun restartingOfflineShowsDraftsOnTheRightComputerEvenWhenSessionIdsMatch() = runTest {
+        fun listFor(title: String, activity: Int) =
+            listOf(
+                FakeMachine.project("project", "Garden", "/garden"),
+                FakeMachine.session("same", "project").sessionData {
+                    put("title", title)
+                    put("lastActivity", activity)
+                    put("state", "done")
+                },
+            )
+        val machines =
+            computers("studio" to listFor("Planting", 2), "attic" to listFor("Drawing", 1))
+        fun row(title: String) =
+            compose.onNode(
+                hasTestTag("session-same") and hasContentDescription(title, substring = true)
+            )
+        val mark = hasContentDescription("Draft", substring = true)
+        row("Planting").performClick()
+        loaded("message")
+        tag("message").performTextReplacement("Three new trees")
+        press("back")
+        row("Planting").assert(mark)
+        press("new-session")
+        tag("choose-connection").assertContentDescriptionEquals("Connection: studio")
+        tag("message").performTextReplacement("Check the soil\nWhat grows here?")
+        systemBack()
+        settle()
+        tag("draft-studio").assertIsDisplayed()
+
+        val folder = app.noBackupFilesDir.resolve("drafts")
+        val first = folder.resolve(draftFileName(DraftKey("studio", null)))
+        val ongoing = folder.resolve(draftFileName(DraftKey("studio", "same")))
+        val lists = machines.keys.map { shell.lists.file(it) }
+        compose.waitUntil(10000) {
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            first.isFile && ongoing.isFile && lists.all { it.isFile }
+        }
+        val scenario = compose.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.CREATED)
+        app.sessions = null
+        val fresh = ScriptedApp()
+        fresh.restartWith(app)
+        try {
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                fresh.shell.machines.value != null
+            }
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    WhalesharkTheme { WindowLayers { ShellScreen(fresh.shell) } }
+                }
+            }
+            awaitTag("draft-studio")
+            row("Planting")
+                .assert(mark)
+                .assertContentDescriptionContains("studio is not connected", substring = true)
+            row("Drawing")
+                .assert(!mark)
+                .assertContentDescriptionContains("attic is not connected", substring = true)
+            tag("draft-attic").assertDoesNotExist()
+            tag("draft-studio")
+                .assertTextEquals("Check the soil", "Draft · Garden · studio")
+                .performClick()
+            tag("message").assertTextContains("Check the soil\nWhat grows here?")
+            tag("start").assertIsNotEnabled()
+            systemBack()
+            row("Planting").performClick()
+            awaitTag("kept-of-conversation")
+            awaitTag("message")
+            tag("message").assertTextContains("Three new trees")
+        } finally {
+            compose.runOnUiThread { compose.activity.setContent {} }
+            compose.waitForIdle()
+            fresh.onTerminate()
+        }
+    }
+
     private fun File.sample(bytes: Int): File = apply {
         parentFile!!.mkdirs()
         writeBytes(ByteArray(bytes) { 42 })

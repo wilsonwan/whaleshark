@@ -18,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-class StartComposerTest : ShellFixture() {
+class StartComposerTest : ComputersFixture() {
     @Test
     @Config(qualifiers = "w800dp-h400dp")
     fun addStaysOpenWhenTheUnfocusedBoxBecomesCompact() = runTest {
@@ -173,6 +173,104 @@ class StartComposerTest : ShellFixture() {
 
     private fun assertMode(name: String) = inModels {
         tag("sheet-mode").assertTextEquals("Permissions", name)
+    }
+
+    private suspend fun TestScope.leaveTwoDrafts(launcher: String): Map<String, FakeMachine> {
+        val machines =
+            computers(
+                "studio" to
+                    listOf(
+                        FakeMachine.project("base", "Base", "/base"),
+                        FakeMachine.project("garden", "Garden", "/garden"),
+                        FakeMachine.session("home", "base"),
+                    ),
+                "attic" to listOf(FakeMachine.project("maps", "Maps", "/maps")),
+            ) {
+                capabilities("files")
+            }
+        fun form(name: String) =
+            shell.machines.value!!.single { it.entry.id == name }.sessions!!.newSession
+        press(launcher)
+        tag("choose-connection").assertContentDescriptionEquals("Connection: studio")
+        press("new-project")
+        press("new-project-garden")
+        inBox("message").performTextReplacement("Plant trees\nStart outside.")
+        chooseMode("ask")
+        form("studio").input.add(picked("photo"))
+        settle()
+        compose.onNodeWithText("Attachment ready", substring = true).assertExists()
+        systemBack()
+        settle()
+        compose.runOnIdle {
+            form("attic").apply {
+                open("maps")
+                edit("Draw paths")
+                close()
+            }
+        }
+        settle()
+        tag("draft-studio").assertTextEquals("Plant trees", "Draft · Garden · studio")
+        tag("draft-attic").assertTextEquals("Draw paths", "Draft · Maps · attic")
+        return machines
+    }
+
+    private fun assertDraft(computer: String, folder: String, message: String) {
+        tag("choose-connection").assertContentDescriptionEquals("Connection: $computer")
+        tag("new-project").assertContentDescriptionEquals("Folder: $folder")
+        inBox("message").assertTextContains(message)
+    }
+
+    @Test
+    fun returningToEitherDraftKeepsItsOwnFilesChoicesAndTextUntilSent() = runTest {
+        val machines = leaveTwoDrafts("new-session")
+        press("draft-attic")
+        assertDraft("attic", "Maps", "Draw paths")
+        compose.onNodeWithText("Attachment ready", substring = true).assertDoesNotExist()
+        systemBack()
+        settle()
+        press("draft-studio")
+        assertDraft("studio", "Garden", "Plant trees\nStart outside.")
+        assertMode("Ask for everything")
+        compose.onNodeWithText("Attachment ready", substring = true).assertExists()
+        for (machine in machines.values) {
+            assertTrue(machine.params("sessions.start").isEmpty())
+            assertTrue(machine.params("sessions.send").isEmpty())
+        }
+        press("start")
+        loaded("conversation")
+        val studio = machines.getValue("studio")
+        assertEquals(JsonPrimitive("garden"), studio.params("sessions.start").single()["project"])
+        assertEquals(1, studio.params("attachments.upload").size)
+        val sent = studio.params("sessions.send").single()
+        assertEquals(JsonPrimitive("Plant trees\nStart outside."), sent["text"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("upload-1"))), sent["attachments"])
+        press("back")
+        tag("draft-studio").assertDoesNotExist()
+        press("draft-attic")
+        assertDraft("attic", "Maps", "Draw paths")
+        val attic = machines.getValue("attic")
+        assertTrue(attic.params("sessions.start").isEmpty())
+        assertTrue(attic.params("sessions.send").isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h900dp")
+    fun wideListCanOpenEitherDraftOverAConversationOrAnotherComposer() = runTest {
+        val machines = leaveTwoDrafts("message")
+        press("session-home")
+        loaded("conversation")
+        press("draft-studio")
+        assertDraft("studio", "Garden", "Plant trees\nStart outside.")
+        assertMode("Ask for everything")
+        press("draft-attic")
+        assertDraft("attic", "Maps", "Draw paths")
+        press("draft-studio")
+        assertDraft("studio", "Garden", "Plant trees\nStart outside.")
+        tag("draft-attic").assertTextEquals("Draw paths", "Draft · Maps · attic")
+        for (machine in machines.values) {
+            assertTrue(machine.params("sessions.start").isEmpty())
+            assertTrue(machine.params("sessions.send").isEmpty())
+        }
     }
 
     @Test
@@ -368,6 +466,8 @@ class StartComposerTest : ShellFixture() {
         testScheduler.runCurrent()
         tag("message").assertTextContains("")
         tap("back")
+        tag("draft-m").assertDoesNotExist()
+        tag("session-s-3").assertContentDescriptionContains("Draft", substring = true)
         tap("session-s-3")
         compose.waitForIdle()
         testScheduler.runCurrent()
@@ -452,6 +552,8 @@ class StartComposerTest : ShellFixture() {
         assertEquals(5, fake.params("agents.list").size)
         assertEquals(1, fake.params("sessions.start").size)
         assertTrue(fake.params("sessions.send").isEmpty())
+        systemBack()
+        tag("draft-m").assertTextEquals("work", "Draft · Demo")
     }
 
     @Test
@@ -566,6 +668,7 @@ class StartComposerTest : ShellFixture() {
         tap("start")
         testScheduler.runCurrent()
         tap("back")
+        tag("draft-m").assertTextEquals("first", "Draft · Demo")
         tap("new-session")
         tag("message").assertIsNotEnabled().assertTextContains("first")
         start.complete(Unit)
