@@ -197,15 +197,39 @@ counts for all projects. Which groups are folded is kept for each project.
 
 ## When it needs you
 
-A project that needs you has an amber number in the sidebar. You get a notice when work needs your
-help or the project reaches its goal. If a subagent asks a question only you can answer, you get
-a notice right away. The coordinator can keep working on other parts while you decide.
+A project that needs you has an amber number in the sidebar. The coordinator can keep working on other
+parts while you decide.
+
+You get a notification when the coordinator writes to you, when something waits for you, and when the
+project reaches its goal. It names the project, and the thread if it is about one:
+
+- When a session asks for a permission, or a subagent asks a question that only you can answer, it
+  comes right away.
+- Other questions of a thread go to the coordinator first. You are told when it leaves one to you, or
+  when it cannot answer because it stopped or failed.
+- A thread that failed is also told once the coordinator leaves it to you.
 
 The coordinator can remove a part from the plan only after its sessions stop. You can still read
 those sessions, but you cannot restart them. Their pull request watches stop too.
 
 The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
 than you allowed.
+
+### Choose how much it notifies
+
+Open the menu of the project and choose **Notifications**. On your phone the menu is in the
+**Overview**. The choice is saved at once and counts on all your devices.
+
+- **Everything**: also each time a thread ends a turn.
+- **Coordinator and what needs you**: the messages of the coordinator, and whatever waits for you.
+  Every project starts with this.
+- **Coordinator only**: its messages, and what it needs from you. Nothing about a thread.
+- **Only what needs you**: questions, permissions, failures and a reached goal, but not the messages.
+- **Nothing**: no notifications about this project.
+
+With **Coordinator only** and **Nothing**, a thread can wait for a permission or an answer without
+anyone telling you. The marks in the app still show it. A device where notifications are off in its
+settings stays quiet, whatever you choose here.
 
 ## When it is done
 

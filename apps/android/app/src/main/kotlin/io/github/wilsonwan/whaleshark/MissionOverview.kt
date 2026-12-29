@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
+import io.github.wilsonwan.whaleshark.protocol.MissionNotices
 import io.github.wilsonwan.whaleshark.protocol.MissionReached
 import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -59,6 +60,24 @@ internal enum class MissionTab(val label: String) {
     DECISIONS("Decisions"),
     RULES("Rules"),
 }
+
+/** How much a project can notify, from the most to nothing. */
+internal val noticeLevels =
+    MissionNotices.entries.map {
+        val (name, detail) =
+            when (it) {
+                MissionNotices.ALL -> "Everything" to "Also when a thread ends a turn"
+                MissionNotices.COORDINATOR_AND_NEEDS_YOU ->
+                    "Coordinator and what needs you" to
+                        "Its messages, and when a thread waits for you"
+                MissionNotices.COORDINATOR ->
+                    "Coordinator only" to "Not when a thread waits for you"
+                MissionNotices.NEEDS_YOU ->
+                    "Only what needs you" to "Questions, permissions, failures and a reached goal"
+                MissionNotices.NOTHING -> "Nothing" to "The marks in the app stay"
+            }
+        PickEntry(it.wire, name, detail)
+    }
 
 /** Where the pages of a project lead. */
 internal class MissionDoors(
@@ -107,6 +126,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         rememberSaveable(stateSaver = nameSaver(MissionTab.THREADS)) {
             mutableStateOf(MissionTab.THREADS)
         }
+    var choosing by rememberSaveable { mutableStateOf(false) }
     if (sessions != null) DisposableEffect(sessions, id) { onDispose(sessions.missions.open(id)) }
     LaunchedEffect(tab, detail) { if (tab == MissionTab.DECISIONS) desk?.seen() }
     Page(
@@ -115,7 +135,10 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         Modifier.testTag("overview"),
         menu =
             if (row == null || desk == null) emptyList()
-            else missionMenu(row, desk, source.connected != null && !desk.busy, doors),
+            else
+                missionMenu(row, desk, source.connected != null && !desk.busy, doors) {
+                    choosing = true
+                },
     ) {
         if (row == null || desk == null || detail == null) {
             Unread(source, desk)
@@ -154,6 +177,8 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
             }
         }
     }
+    if (choosing && row != null && desk != null)
+        NoticesSheet(row, desk, source.connected != null && !desk.busy) { choosing = false }
 }
 
 internal fun archiveEntry(archived: Boolean, able: Boolean, act: () -> Unit) =
@@ -165,16 +190,47 @@ internal fun archiveEntry(archived: Boolean, able: Boolean, act: () -> Unit) =
         act = act,
     )
 
+@Composable
+private fun NoticesSheet(
+    row: EntityData.Mission,
+    desk: MissionDesk,
+    able: Boolean,
+    close: () -> Unit,
+) =
+    PickSheet(
+        "Notifications",
+        "notices",
+        noticeLevels.map { it.copy(enabled = able) },
+        row.notify,
+        close,
+    ) { chosen ->
+        MissionNotices.entries
+            .find { it.wire == chosen && chosen != row.notify }
+            ?.let { desk.act(Missions.notify(desk.id, it)) }
+    }
+
 private fun missionMenu(
     row: EntityData.Mission,
     desk: MissionDesk,
     able: Boolean,
     doors: MissionDoors,
+    notices: () -> Unit,
 ): List<MenuEntry> {
     val archived = row.archivedAt != null
     val archive = archiveEntry(archived, able) { desk.act(Missions.archive(desk.id, !archived)) }
-    if (archived) return listOf(archive)
-    return listOf(
+    val level =
+        row.notify?.let {
+            MenuEntry(
+                "Notifications",
+                LineIcons.bell,
+                enabled = able,
+                tag = "project-notices",
+                detail = noticeLevels.find { level -> level.id == it }?.name,
+                act = notices,
+            )
+        }
+    if (archived) return listOfNotNull(level, archive)
+    return listOfNotNull(
         MenuEntry(
             "Change the project",
             LineIcons.pencil,
@@ -182,6 +238,7 @@ private fun missionMenu(
             tag = "project-change",
             act = doors.change ?: {},
         ),
+        level,
         archive,
     )
 }

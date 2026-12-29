@@ -62,6 +62,7 @@ function Items({ project, children }: { project: Project; children: ReactNode })
         />
       )}
       <Menu
+        wide
         open={open}
         trigger={
           <IconButton ref={opener} label="Project menu" icon={<Ellipsis />} className="order-3" />

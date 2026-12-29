@@ -337,6 +337,8 @@ internal class MenuEntry(
     val enabled: Boolean = true,
     val alert: Boolean = false,
     val tag: String = "menu-$label",
+    /** A second line under the label, in smaller, quieter text. */
+    val detail: String? = null,
     val act: () -> Unit,
 )
 
@@ -400,6 +402,7 @@ private fun HeaderMenu(
                     entry.label,
                     entry.icon,
                     entry.tag,
+                    entry.detail,
                     enabled = entry.enabled,
                     alert = entry.alert,
                 ) {

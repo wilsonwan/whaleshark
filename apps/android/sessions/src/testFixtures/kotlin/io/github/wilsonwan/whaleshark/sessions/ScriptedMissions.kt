@@ -102,6 +102,7 @@ class ScriptedMissions {
         newDecisions: Int = 0,
         archivedAt: Long? = null,
         createdAt: Long = ++clock,
+        notify: String? = "coordinator-and-needs-you",
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -124,6 +125,7 @@ class ScriptedMissions {
                 put("createdAt", createdAt)
                 put("updatedAt", updatedAt)
                 put("archivedAt", archivedAt)
+                if (notify != null) put("notify", notify)
             }
             put("parts", JsonArray(parts))
             put("decisions", JsonArray(decisions))
@@ -163,6 +165,7 @@ class ScriptedMissions {
                     "updatedAt",
                     "archivedAt",
                 )) put(key, mission.getValue(key))
+            mission["notify"]?.let { put("notify", it) }
             put("done", parts.count { it["state"] == JsonPrimitive("done") })
             put("total", parts.size)
             counts.getValue(id).forEach(::put)

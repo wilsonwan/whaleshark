@@ -62,7 +62,11 @@ class MissionsTest : ShellFixture() {
             }
     }
 
-    private fun FakeMachine.shop(archivedAt: Long? = null, blocks: Boolean = false) =
+    private fun FakeMachine.shop(
+        archivedAt: Long? = null,
+        blocks: Boolean = false,
+        notify: String? = "coordinator-and-needs-you",
+    ) =
         missions(
             missions.add(
                 "shop",
@@ -88,6 +92,7 @@ class MissionsTest : ShellFixture() {
                 files = mapOf("index.md" to "The shop sells kites."),
                 newDecisions = 1,
                 archivedAt = archivedAt,
+                notify = notify,
             )
         )
 
@@ -1282,5 +1287,114 @@ class MissionsTest : ShellFixture() {
         tag("project-new").assertIsNotEnabled()
         compose.onNodeWithText(MISSIONS_UPDATE).assertExists()
         assertTrue(fake.calls.none { it.method.startsWith("missions.") })
+    }
+
+    private fun TestScope.projectMenu() {
+        compose
+            .onNode(hasContentDescription("Menu") and hasAnyAncestor(hasTestTag("overview")))
+            .performClick()
+        settle()
+    }
+
+    private fun TestScope.chooseNotices(level: String) {
+        projectMenu()
+        go("project-notices", "notices-$level")
+    }
+
+    private val allNotices =
+        listOf("all", "coordinator-and-needs-you", "coordinator", "needs-you", "nothing")
+
+    private fun chosenNotices() = allNotices.filter { level ->
+        val node = tag("notices-$level").fetchSemanticsNode()
+        node.config[SemanticsProperties.Selected]
+    }
+
+    @Test
+    fun howMuchAProjectNotifiesIsChosenInItsMenu() = runTest {
+        val fake = open()
+        overview()
+        projectMenu()
+        tag("project-notices")
+            .assertTextContains("Notifications")
+            .assertTextContains("Coordinator and what needs you")
+        go("project-notices")
+        assertEquals(listOf("coordinator-and-needs-you"), chosenNotices())
+        for (level in allNotices) tag("notices-$level").assertHeightIsAtLeast(48.dp)
+        tag("notices-coordinator").assertTextContains("Not when a thread waits for you")
+        go("notices-nothing")
+        val sent = fake.params("missions.update").single()
+        assertEquals(setOf("id", "notify"), sent.keys)
+        assertEquals(JsonPrimitive("nothing"), sent["notify"])
+        projectMenu()
+        tag("project-notices").assertTextContains("Nothing")
+        go("project-notices")
+        assertEquals(listOf("nothing"), chosenNotices())
+        go("notices-nothing")
+        assertEquals("the same choice is not sent again", 1, fake.params("missions.update").size)
+    }
+
+    @Test
+    fun aLevelThatCouldNotBeSavedSaysSoAndStaysAsItWas() = runTest {
+        val fake = open()
+        overview()
+        fake.failNext("missions.update", "internal", "The disk is full.")
+        chooseNotices("all")
+        compose.onNodeWithText("The disk is full.").assertExists()
+        projectMenu()
+        tag("project-notices").assertTextContains("Coordinator and what needs you")
+    }
+
+    @Test
+    fun theLevelWaitsForTheComputer() = runTest {
+        val fake = open()
+        overview()
+        projectMenu()
+        go("project-notices")
+        fake.drop()
+        settle()
+        for (level in allNotices) tag("notices-$level").assertIsNotEnabled()
+        dismissSheet()
+        settle()
+        projectMenu()
+        tag("project-notices").assertIsNotEnabled()
+    }
+
+    @Test
+    fun aServerWithoutLevelsHasNoRowForThem() = runTest {
+        open { shop(notify = null) }
+        overview()
+        projectMenu()
+        tag("project-archive").assertExists()
+        tag("project-notices").assertDoesNotExist()
+    }
+
+    @Test
+    fun aLevelOfALaterServerIsNoneOfTheChoices() = runTest {
+        open { shop(notify = "at-night") }
+        overview()
+        projectMenu()
+        go("project-notices")
+        assertEquals(emptyList<String>(), chosenNotices())
+    }
+
+    @Test
+    fun anArchivedProjectCanStillBeMadeQuiet() = runTest {
+        val fake = open { shop(archivedAt = now) }
+        go("place-MISSIONS", "projects-archived", "project-${id("shop")}", "project-overview")
+        chooseNotices("nothing")
+        assertEquals(JsonPrimitive("nothing"), fake.params("missions.update").single()["notify"])
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-mdpi", fontScale = 2f)
+    fun theLevelsCanBeReadWithLargeText() = runTest {
+        open()
+        overview()
+        projectMenu()
+        go("project-notices")
+        for (level in allNotices) {
+            tag("notices-list").performScrollToNode(hasTestTag("notices-$level"))
+            tag("notices-$level").assertIsDisplayed()
+        }
     }
 }
