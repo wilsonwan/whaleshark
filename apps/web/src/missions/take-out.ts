@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { currentView, getHistory } from "../history";
 import { areThreadsShown } from "../layout";
 import { leaveThread, type Session, wantThreadFocus } from "../sessions";
@@ -24,6 +24,8 @@ import {
   sessionOf,
   type ThreadDesk,
   type ThreadNotice,
+  useOnStore,
+  useThreadOf,
 } from "./thread-desk";
 
 let onPage: { desk: ThreadDesk; session: string } | undefined;
@@ -58,12 +60,59 @@ export const useDeskLeftBy = (session: string) => {
 type LeftNotice = Extract<ThreadNotice, { kind: "left" }>;
 
 /** Whether threads can be taken out of the project here, now or once its computer is there again. */
-export const canTakeOut = (desk: ThreadDesk) =>
+const canTakeOut = (desk: ThreadDesk) =>
   desk.store.snapshot().movesSessions && !isArchivedProject(desk);
 
-/** Whether the person moved the thread in. Only such a thread can leave. */
-export const wasMovedIn = ({ store }: ThreadDesk, id: string) =>
-  store.snapshot().threads.get(id)?.origin === "moved";
+const stays = (origin: string) =>
+  origin === "moved" ? undefined : "It began in this project and stays in it.";
+const unavailable = "Could not check how this thread began.";
+
+/** The directory can omit older resolved threads. Read their origin while the menu is open. */
+export function useTakeOut(desk: ThreadDesk, id: string) {
+  const session = useThreadOf(desk, id).thread?.session;
+  const visible = useOnStore(desk, canTakeOut);
+  const listed = useOnStore(desk, ({ store }) => store.snapshot().threads.get(id));
+  const connection = useOnStore(desk, ({ store }) => store.snapshot().connection);
+  const request = useMemo(
+    () =>
+      visible && session && !listed && connection !== undefined
+        ? { desk, id, session, connection }
+        : undefined,
+    [visible, session, listed, connection, desk, id],
+  );
+  const [answer, setAnswer] = useState<{ request: typeof request; refusal: string | undefined }>();
+  useEffect(() => {
+    if (!request) return;
+    const { desk, id, session } = request;
+    let closed = false;
+    async function read() {
+      let before: number | undefined;
+      while (!closed) {
+        const page = await desk.store.call("missions.threads", { id: desk.mission, before });
+        const row = page.threads.find((one) => one.id === id && one.mission === desk.mission);
+        if (row) return row.session === session ? stays(row.origin) : unavailable;
+        if (page.next === null || (before !== undefined && page.next >= before)) break;
+        before = page.next;
+      }
+      return unavailable;
+    }
+    const show = (refusal: string | undefined) => {
+      if (!closed) setAnswer({ request, refusal });
+    };
+    void read().then(show, (problem: unknown) =>
+      show(problem instanceof Error ? problem.message : unavailable),
+    );
+    return () => {
+      closed = true;
+    };
+  }, [request]);
+  if (!visible) return undefined;
+  const found = answer?.request === request ? answer : undefined;
+  return {
+    disabled: connection === undefined || !session || (!listed && !found),
+    refusal: listed ? stays(listed.origin) : found?.refusal,
+  };
+}
 
 /**
  * Takes a thread out of the project without asking. Its session is one of the person's own then.

@@ -26,6 +26,8 @@ import {
   failures,
   featuresOf,
   focused,
+  held,
+  idOf,
   isOff,
   listPlace,
   menuOpened,
@@ -33,6 +35,7 @@ import {
   pane,
   reply,
   sourceOf,
+  threadPlace,
   view,
 } from "../test/project-threads";
 import { createMockSource, needing, session } from "../test/sessions";
@@ -110,7 +113,7 @@ function watchFocus() {
 
 const intercept = (
   source: Source,
-  method: "missions.addSession" | "missions.create" | "missions.takeOut",
+  method: "missions.addSession" | "missions.create" | "missions.takeOut" | "missions.threads",
   answer: (params: never, go: () => Promise<unknown>) => unknown,
 ) => {
   const missions = source.missions!;
@@ -557,6 +560,61 @@ describe("taking a thread out of the project", () => {
     const names = entries();
     expect(names.indexOf("Take out of the project")).toBe(names.indexOf("Pin") + 1);
     expect(names.indexOf("Take out of the project")).toBeLessThan(names.indexOf("Resolve"));
+  });
+
+  test("a resolved thread outside the directory can leave from a later page of threads", async () => {
+    const id = idOf("pairing");
+    const source = sample(({ mission }) => {
+      mission.movedIn = [id];
+      const older = mission.parts.find((part) => part.id === id)!;
+      mission.parts.push(
+        ...Array.from({ length: missionLimits.threads }, (_, i) => ({
+          ...older,
+          id: idOf(`later${i}`),
+          session: null,
+        })),
+      );
+    });
+    const { user } = await openProject({ source, at: threadPlace("pairing") });
+    const store = source.missions!;
+    const seq = store.snapshot().threads.get(id)!.seq + 1;
+    act(() => store.apply([{ kind: "mission-thread", id, seq, data: { removed: true } }]));
+    expect(store.snapshot().threads.has(id)).toBe(false);
+    await user.click(button("Thread menu"));
+    await menuOpened();
+    expect(entries()).toContain("Open again");
+    expect(entry(takeOutLabel).textContent).not.toContain("It began in this project");
+    await waitFor(() => expect(isOff(entry(takeOutLabel))).toBe(false));
+    await user.click(entry(takeOutLabel));
+    await waitFor(() => expect(view()).toEqual(listPlace));
+    expect(source.getState()!.sessions.find(({ id }) => id === "pairing")!.mission).toBeUndefined();
+  });
+
+  test("reopening retries a failed lookup and a late answer cannot replace the directory", async () => {
+    const { user, source } = await withMoved();
+    const store = source.missions!;
+    const id = "thread-of-mine";
+    const data = store.snapshot().threads.get(id)!;
+    const seq = data.seq + 1;
+    act(() => store.apply([{ kind: "mission-thread", id, seq, data: { removed: true } }]));
+    const gate = held();
+    let calls = 0;
+    intercept(source, "missions.threads", async () => {
+      if (++calls === 1) throw new MissionError("The request timed out.");
+      await gate.wait;
+      return { threads: [], next: null };
+    });
+    await openLineMenu();
+    expect(isOff(entry(takeOutLabel))).toBe(true);
+    expect(entry(takeOutLabel).textContent).toContain("The request timed out.");
+    await user.keyboard("{Escape}");
+    await openLineMenu();
+    expect(isOff(entry(takeOutLabel))).toBe(true);
+    expect(calls).toBe(2);
+    act(() => store.apply([{ kind: "mission-thread", id, seq: seq + 1, data }]));
+    expect(isOff(entry(takeOutLabel))).toBe(false);
+    await act(async () => gate.release());
+    expect(isOff(entry(takeOutLabel))).toBe(false);
   });
 
   test("from its row, the focus goes to the next row, and Undo brings it back", async () => {

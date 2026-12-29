@@ -23,7 +23,7 @@ import {
   useSourceState,
 } from "../sessions";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
-import { canTakeOut, takeOut, wasMovedIn } from "./take-out";
+import { takeOut, useTakeOut } from "./take-out";
 import { markUnread, openPage, pin, reopen, resolve, suggest, type ActPlace } from "./thread-acts";
 import {
   canEdit,
@@ -187,15 +187,13 @@ export function TakeOutItem({
   from: () => Element | null;
 }) {
   const isBusy = useOnDesk(desk, ({ busy }) => busy.has(id)) ?? false;
-  const isOff = useOnStore(desk, isAway) ?? true;
-  const isThere = useOnStore(desk, canTakeOut);
-  const canLeave = useOnStore(desk, (one) => wasMovedIn(one, id));
-  if (!isThere) return null;
+  const item = useTakeOut(desk, id);
+  if (!item) return null;
   return (
     <MenuItem
       icon={<LogOut />}
-      disabled={isBusy || isOff}
-      refusal={canLeave ? undefined : "It began in this project and stays in it."}
+      disabled={isBusy || item.disabled}
+      refusal={item.refusal}
       onClick={() => void takeOut(desk, id, at, from())}
     >
       Take out of the project

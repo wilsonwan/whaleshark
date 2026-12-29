@@ -5,7 +5,10 @@ import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -266,6 +269,39 @@ class MovingIntoProjectTest : ProjectChatFixture() {
         compose.onNodeWithContentDescription("Menu").performClick()
         settle()
         tag("menu-into-project").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun aResolvedThreadMissingFromTheDirectoryCanLeaveFromALaterPage() = runTest {
+        val fake =
+            open(threads = emptyList()) {
+                features += listOf(MISSION_MOVES, MISSION_THREADS, MISSION_THREAD_EDITS)
+                shop(parts = listOf(part("pay", pay.second, "done", session = "two")))
+                answers("missions.threads") { params ->
+                    val first = params["before"] == null
+                    val row =
+                        if (first) thread("cart", cart.second, "working", "one")
+                        else thread("pay", pay.second, "resolved", "two", origin = "moved")
+                    buildJsonObject {
+                        putJsonArray("threads") {
+                            val data = row.getValue("data").jsonObject
+                            add(JsonObject(data + ("id" to row.getValue("id"))))
+                        }
+                        put("next", 2.takeIf { first })
+                    }
+                }
+                answers("missions.takeOut") { buildJsonObject {} }
+            }
+        openChat()
+        go("project-overview", "threads-RESOLVED")
+        val row = "thread-${id("pay")}"
+        tag("overview-list").performScrollToNode(hasTestTag(row))
+        tag(row).performTouchInput { longClick() }
+        settle()
+        tag("thread-TAKE_OUT").performScrollTo().assertIsEnabled()
+        assertEquals(JsonPrimitive(2), fake.sent("missions.threads").last()["before"])
+        go("thread-TAKE_OUT")
+        assertEquals(JsonPrimitive(id("pay")), fake.sent("missions.takeOut").single()["thread"])
     }
 
     @Test

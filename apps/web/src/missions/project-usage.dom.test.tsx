@@ -355,6 +355,35 @@ test("a whole turn between renders refreshes once, and closing cancels a pending
 });
 
 describe("copying the report", () => {
+  test("a missing name never puts a model id or path on the clipboard, even while loading", async () => {
+    const source = sourceOf();
+    const { listModels } = source;
+    const gate = held();
+    vi.spyOn(source, "listModels").mockImplementation(async (...args) => {
+      await gate.wait;
+      return listModels(...args);
+    });
+    const data = report();
+    data.threads[0]!.models[1]!.model = "/home/sample/retired-model";
+    data.coordinator.models = [{ ...model("former-model"), agent: "former-agent" }];
+    const { user } = await settings(source, data);
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await user.click(inSettings("Copy the report"));
+    const pending = copy.mock.calls[0]![0];
+    expect(pending).not.toMatch(/sample-large|sample-small|\/home|retired-model|former-/);
+    expect(pending).toContain("Sample agent, Unknown model: 450,000 tokens");
+    await act(async () => {
+      gate.release();
+      await fakeTurn(2000);
+    });
+    await user.click(inSettings("Copy the report"));
+    const listed = copy.mock.calls[1]![0];
+    expect(listed).not.toMatch(/\/home|retired-model|former-/);
+    expect(listed).toContain("Sample agent, Sample large: 450,000 tokens");
+    expect(listed).toContain("Sample agent, Unknown model: 150,000 tokens");
+    expect(listed).toContain("Unknown agent, Unknown model");
+  });
+
   test("the full numbers and names include all rows, two models and the rest after eight", async () => {
     const data = report();
     data.threads[4]!.title = "First\u202erun guide";

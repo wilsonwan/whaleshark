@@ -16,6 +16,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MISSION_MOVES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.Missions
@@ -134,7 +135,7 @@ internal data class ThreadNow(
             add(if (session.unread) ThreadAct.READ else ThreadAct.UNREAD)
         }
         if (names && suggests) add(ThreadAct.SUGGEST)
-        if (MISSION_MOVES in features && movedIn != null) add(ThreadAct.TAKE_OUT)
+        if (MISSION_MOVES in features) add(ThreadAct.TAKE_OUT)
     }
 }
 
@@ -282,6 +283,34 @@ private const val NAME_CHANGED = "The name was changed in the meantime."
 internal class ThreadActs(private val machine: MachineSessions) {
     private val pending = mutableStateMapOf<String, Unit>()
     private val pages = mutableStateMapOf<String, Int>()
+    private val moved = mutableStateMapOf<Triple<String, String, String?>, Boolean>()
+
+    private val ThreadNow.key
+        get() = Triple(mission, id, own)
+
+    fun withOrigin(now: ThreadNow): ThreadNow {
+        if (now.movedIn != null) return now
+        return moved[now.key]?.let { now.copy(movedIn = it) } ?: now
+    }
+
+    /** Older resolved threads can be in the plan but missing from the directory. */
+    suspend fun readOrigin(connection: Connected, now: ThreadNow) {
+        var before: Long? = null
+        while (true) {
+            val result = machine.actions.missions(connection, Missions.threads(now.mission, before))
+            if (result !is SessionResult.Success) return
+            val page = result.value
+            val row = page.threads.find { it.id == now.id }?.thread
+            if (row != null) {
+                if (row.mission == now.mission && row.session == now.own)
+                    moved[now.key] = row.origin == MOVED_IN
+                return
+            }
+            val next = page.next ?: return
+            if (before != null && next >= before) return
+            before = next
+        }
+    }
 
     /** What the server could do when it was connected last. */
     var features by mutableStateOf(emptyList<String>())
@@ -363,7 +392,7 @@ internal class ThreadActs(private val machine: MachineSessions) {
 
     /** Does everything but [ThreadAct.RENAME], which needs a name first. */
     fun act(act: ThreadAct, mission: String, thread: String) {
-        val now = machine.threadNow(mission, thread) ?: return
+        val now = machine.threadNow(mission, thread)?.let(::withOrigin) ?: return
         if (busy(thread) || act !in offers(now)) return
         val hold = now.hold.takeIf { act == ThreadAct.RESOLVE }
         val connection = machine.connection
@@ -553,14 +582,25 @@ internal fun rememberThread(
     val connection = machine.link.state.collectAsState().value as? Connected
     val directory = machine.link.directory.snapshot.collectAsState().value
     val detail = machine.missions.desk(mission).detail
-    val now = remember(machine, directory, detail, mission, id) { machine.threadNow(mission, id) }
+    val thread =
+        remember(machine, directory, detail, mission, id) { machine.threadNow(mission, id) }
     val reads = connection != null && directory.threadOf(mission, id) == null
     DisposableEffect(machine, mission, reads) {
         val close = if (reads) machine.missions.open(mission) else null
         onDispose { close?.invoke() }
     }
-    if (now == null) return null
-    return ThreadShown(now, acts.offers(now), connection != null && !acts.busy(id))
+    val now = thread?.let(acts::withOrigin) ?: return null
+    val offers = acts.offers(now)
+    if (
+        now.movedIn == null &&
+            ThreadAct.TAKE_OUT in offers &&
+            connection != null &&
+            MISSION_THREADS in connection.features
+    )
+        LaunchedEffect(machine, connection, mission, id, now.own) {
+            acts.readOrigin(connection, now)
+        }
+    return ThreadShown(now, offers, connection != null && !acts.busy(id))
 }
 
 /** The thread whose own session is [row], or null for every other session. */
