@@ -28,6 +28,8 @@ const detailsOf = (agent: string): Setting<AgentDetails> => ({
   same: (a, b) => JSON.stringify(a[agent]) === JSON.stringify(b[agent]),
 });
 
+type Look = Parameters<typeof withLook>[2];
+
 const usualNameOf = (agent: Agent) => agent.usualName ?? agent.name;
 
 /** Why a name typed for an agent cannot be saved, or null when it can. */
@@ -52,16 +54,26 @@ export function LookRows({
   agent: Agent;
   /** The agents beside it, whose names are taken. */
   agents: readonly Agent[];
-  /** The connected computers. */
+  /** The computers, also those that are away. */
   targets: readonly SettingsTarget[];
 }) {
   const state = useTargetSetting(detailsOf(agent.id), targets);
+  const [sending, setSending] = useState<{ look: Look; done: Promise<boolean> } | null>(null);
   const older = targets.filter(({ settings }) => settings && !settings.agentDetails);
-  const keeping = targets.find(({ settings }) => settings?.agentDetails);
+  const keeping = state.targets[0] ?? targets.find(({ settings }) => settings?.agentDetails);
   if (!keeping) return null;
   const { name = "", colour } = keeping.settings?.agentDetails?.[agent.id] ?? {};
-  const write = (look: Parameters<typeof withLook>[2]) =>
-    state.write({}, ({ settings }) => withLook(settings?.agentDetails, agent.id, look));
+  const wanted = { colour, ...sending?.look };
+  const disabled = state.targets.length === 0 || (state.disabled && !sending);
+  function sendAfterLast(change: Look) {
+    const look = { ...sending?.look, ...change };
+    const send = () =>
+      state.write({}, ({ settings }) => withLook(settings?.agentDetails, agent.id, look));
+    const next = { look, done: sending ? sending.done.then(send) : send() };
+    setSending(next);
+    void next.done.finally(() => setSending((last) => (last === next ? null : last)));
+    return next.done;
+  }
   return (
     <SettingsGroup
       label="Name and colour"
@@ -82,14 +94,14 @@ export function LookRows({
         saved={name}
         usual={usualNameOf(agent)}
         others={agents.filter(({ id }) => id !== agent.id)}
-        disabled={state.disabled && !state.saving}
+        disabled={disabled}
         saving={state.saving}
-        save={(next) => write({ name: next })}
+        save={(next) => sendAfterLast({ name: next })}
       />
       <ColourRow
         colour={colour}
-        disabled={state.disabled && !state.saving}
-        save={(next) => write({ colour: next })}
+        disabled={disabled}
+        save={async (next) => next === wanted.colour || sendAfterLast({ colour: next })}
       />
       {state.failure && (
         <p role="alert" className="px-3.5 text-small whitespace-pre-line text-error wrap-anywhere">
@@ -189,7 +201,7 @@ function ColourRow({
   const reached = at ?? Math.max(0, chosen);
   const other = picked ?? (chosen < 0 ? colour : undefined);
   const finish = useEffectEvent(async (value: string) => {
-    if (value !== colour) await save(value);
+    await save(value);
     pick(null);
   });
   useEffect(() => {
@@ -249,9 +261,7 @@ function ColourRow({
                 style={{ background: drawn(value) }}
                 onFocus={() => moveTo(index)}
                 onBlur={() => moveTo(null)}
-                onClick={() => {
-                  if (index !== chosen) void save(value);
-                }}
+                onClick={() => void save(value)}
               >
                 {index === chosen && !picked && <Check aria-hidden className="text-sheet" />}
               </button>

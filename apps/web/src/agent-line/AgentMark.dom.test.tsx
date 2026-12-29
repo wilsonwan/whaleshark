@@ -1,15 +1,30 @@
 import { render } from "@testing-library/react";
 import { agentColours } from "@whaleshark/protocol";
 import { expect, test } from "vite-plus/test";
-import { SourceProvider } from "../sessions";
+import { SourceProvider, type SessionSource, type SourceMachine } from "../sessions";
 import { createMockSource, sampleSettings } from "../test/app";
 import { chosen, derive, luminance, markColour } from "../theme";
 import css from "../theme/tokens.css?raw";
 import { AgentMark } from "./AgentMark";
 
-const marks = (agentDetails: typeof sampleSettings.agentDetails) => {
-  const settings = { ...sampleSettings, agentDetails };
-  const source = createMockSource({ projects: [], sessions: [], settings });
+const themes = { light: "Original", dark: "Original", own: new Map() };
+
+/** A colour as a mark takes it, in the words of the DOM. */
+function drawn(colour: string) {
+  const probe = document.createElement("i");
+  probe.style.color = markColour(colour, themes);
+  expect(probe.style.color).not.toBe("");
+  return probe.style.color;
+}
+
+const sourceWith = (agentDetails: typeof sampleSettings.agentDetails) =>
+  createMockSource({
+    projects: [],
+    sessions: [],
+    settings: { ...sampleSettings, agentDetails },
+  });
+
+const marks = (source: SessionSource) => {
   const { container } = render(
     <SourceProvider source={source}>
       {["claudecode", "codex", "pebble"].map((agent) => (
@@ -24,21 +39,53 @@ const marks = (agentDetails: typeof sampleSettings.agentDetails) => {
 };
 
 test("a mark is a plain shape in the colour the person chose, and as usual without one", () => {
-  expect(marks({})).toEqual([
+  expect(marks(sourceWith({}))).toEqual([
     { kind: "img", colour: "" },
     { kind: "span", colour: "" },
     { kind: "svg", colour: "" },
   ]);
   const colour = "#7757dc";
   const own = { colour };
-  const drawn = document.createElement("i");
-  drawn.style.color = markColour(colour, { light: "Original", dark: "Original", own: new Map() });
-  expect(drawn.style.color).not.toBe("");
-  expect(marks({ claudecode: own, codex: own, pebble: own })).toEqual([
-    { kind: "span", colour: drawn.style.color },
-    { kind: "span", colour: drawn.style.color },
-    { kind: "svg", colour: drawn.style.color },
+  expect(marks(sourceWith({ claudecode: own, codex: own, pebble: own }))).toEqual([
+    { kind: "span", colour: drawn(colour) },
+    { kind: "span", colour: drawn(colour) },
+    { kind: "svg", colour: drawn(colour) },
   ]);
+});
+
+const [red, blue, green] = ["#d14343", "#3a6fe0", "#2e9457"];
+
+test.each([
+  { rule: "the computer in use", here: red, isHereOn: true, there: blue, expected: red },
+  { rule: "a connected one", here: red, isHereOn: false, there: blue, expected: blue },
+  { rule: "the one in use", here: red, isHereOn: false, there: undefined, expected: red },
+  { rule: "one that is away", here: undefined, isHereOn: true, there: undefined, expected: green },
+])("a mark takes the colour of $rule: $expected", ({ here, isHereOn, there, expected }) => {
+  const row = (id: string, colour: string | undefined, isOn: boolean): SourceMachine => ({
+    id,
+    name: id,
+    kind: "ssh",
+    active: true,
+    connection: isOn
+      ? { source: "sample" }
+      : {
+          source: "server",
+          state: { state: "connecting", socket: id, machine: id },
+          live: false,
+          tooOld: false,
+          machine: null,
+        },
+    settings: { ...sampleSettings, agentDetails: colour ? { pebble: { colour } } : undefined },
+    archivedCount: null,
+  });
+  const machines = [
+    row("away", green, false),
+    row("here", here, isHereOn),
+    row("there", there, true),
+  ];
+  const source = sourceWith({});
+  const state = { ...source.getState()!, machines, settings: machines[1]!.settings };
+  expect(marks({ ...source, getState: () => state }).at(-1)?.colour).toBe(drawn(expected));
 });
 
 const grounds = [
@@ -87,7 +134,6 @@ test.each([
 });
 
 test("a colour that stands out already is drawn as it was chosen", () => {
-  const themes = { light: "Original", dark: "Original", own: new Map() };
   expect(markColour("#000000", themes)).toMatch(/^light-dark\(#000000, /);
   expect(markColour("#ffffff", themes)).toMatch(/, #ffffff\)$/);
 });

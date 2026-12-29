@@ -1,14 +1,18 @@
 import type { AgentDetails, AgentLook } from "@whaleshark/protocol";
-import { ready, useMaybeFromSource, type SourceState } from "../sessions";
+import { connected, useMaybeFromSource, type SourceState } from "../sessions";
 import { useMarkColour } from "../theme";
 
-/** The choices of the computer in use, or those of another connected one while it has none. */
+/**
+ * The choices of the computer in use, or of another one while it has none. What a connected
+ * computer has comes before what one had that is away.
+ */
 function detailsOf(state: SourceState | undefined): AgentDetails | undefined {
-  return (
-    state?.settings?.agentDetails ??
-    state?.machines.find((row) => ready(row.connection) && row.settings?.agentDetails)?.settings
-      ?.agentDetails
-  );
+  if (!state) return undefined;
+  const keeping = state.machines.filter(({ settings }) => settings?.agentDetails);
+  const inUse = keeping.find(({ settings }) => settings === state.settings);
+  const found =
+    inUse && connected(inUse) ? inUse : (keeping.find(connected) ?? inUse ?? keeping[0]);
+  return (found ?? state).settings?.agentDetails;
 }
 
 const none: AgentLook = {};

@@ -9,6 +9,7 @@ import {
   type Agent,
   type MachineSettings,
   type Model,
+  type Outcome,
   failed,
   ok,
 } from "../sessions";
@@ -1719,6 +1720,28 @@ describe("the agents of several computers", () => {
     expect(screen.queryByRole("button", { name: "Remove on " + long })).toBeNull();
   });
 
+  test("a computer that went away does not decide the name and the colour shown", async () => {
+    const { a, b, listed } = await start({
+      both: true,
+      everySettings: { agentDetails: { future: { name: "Old", colour: "#d14343" } } },
+    });
+    await listed([{ ...capable, capabilities: noCapabilities }], true);
+    const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Name for Future" });
+    await waitFor(() => expect(field().value).toBe("Old"));
+    act(() => a.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    const settings = {
+      ...sampleSettings,
+      agentDetails: { future: { name: "New", colour: "#3a6fe0" } },
+    };
+    await act(async () =>
+      b.changed(1, "e", 1, 2, [{ kind: "settings", id: "machine", seq: 2, data: settings }]),
+    );
+    await waitFor(() => expect(field().value).toBe("New"));
+    expect(screen.getByRole("radio", { checked: true })).toBe(
+      screen.getByRole("radio", { name: "Blue" }),
+    );
+  });
+
   test("the row says where an agent is turned off or removed", async () => {
     const { user, a, b, listed } = await start({
       both: true,
@@ -2556,6 +2579,38 @@ describe("the name and the colour of an agent", () => {
     expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ agentDetails: {} }));
     await waitFor(() => expect(colour("Violet").getAttribute("aria-checked")).toBe("false"));
   });
+
+  const reef = { name: "Reef" };
+  test.each<{ first: Outcome<void>; said: string }>([
+    { first: ok(undefined), said: "is saved" },
+    { first: failed("The disk is full."), said: "is refused" },
+  ])(
+    "colours pressed before the name $said follow it, and none is lost with it",
+    async ({ first }) => {
+      const { user, update } = await pageOf();
+      let answer = () => {};
+      update.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = () => resolve(first);
+        }),
+      );
+      await user.type(field(), "Reef");
+      await user.click(colour("Red"));
+      await user.click(colour("Blue"));
+      await user.click(colour("Red"));
+      expect(update).toHaveBeenCalledOnce();
+      expect(update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agentDetails: { future: reef } }),
+      );
+      await act(async () => answer());
+      await waitFor(() => expect(colour("Red").getAttribute("aria-checked")).toBe("true"));
+      expect(update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agentDetails: { future: { ...reef, colour: "#d14343" } } }),
+      );
+      expect(field().value).toBe("Reef");
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
 
   test("another colour is saved once, when the person is done", async () => {
     const { update } = await pageOf();
