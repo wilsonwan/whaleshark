@@ -194,7 +194,6 @@ test("a scan with only one page keeps the row being read until the new breakdown
 });
 
 async function refreshSessions() {
-  useFastClock();
   vi.setSystemTime(T0);
   const user = setupUser();
   const source = computer();
@@ -260,6 +259,7 @@ async function refreshSessions() {
 }
 
 test("a session keeps its place across incomplete pages after the oldest day's spending expires", async () => {
+  useFastClock();
   const { grid, next, data } = await refreshSessions();
   fireEvent.scroll(grid);
   await act(async () => next.resolve(ok(page(data, 200))));
@@ -271,6 +271,7 @@ test("a session keeps its place across incomplete pages after the oldest day's s
 });
 
 test("choosing a new session while the next page loads replaces the saved place", async () => {
+  useFastClock();
   const { grid, next, data } = await refreshSessions();
   fireEvent.keyDown(grid, { key: "Home" });
   fireEvent.keyDown(grid, { key: "ArrowDown" });
@@ -282,6 +283,7 @@ test("choosing a new session while the next page loads replaces the saved place"
 });
 
 test("clicking a new row takes precedence when the old session returns on the last page", async () => {
+  useFastClock();
   const { grid, next, data, read } = await refreshSessions();
   const last = deferred<Outcome<Report>>();
   [data.rows[1499], data.rows[1998]] = [data.rows[1998]!, data.rows[1499]!];
@@ -298,6 +300,7 @@ test("clicking a new row takes precedence when the old session returns on the la
 });
 
 test("a failed page leaves the available rows reachable without waiting for a missing session", async () => {
+  useFastClock();
   const { grid, next } = await refreshSessions();
   await act(async () => next.resolve(failed("Read stopped")));
   expect(screen.getByRole("alert").textContent).toContain("Read stopped");
