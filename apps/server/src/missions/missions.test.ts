@@ -1646,6 +1646,9 @@ function watchedProject() {
     fill: () => {
       free = 0;
     },
+    empty: () => {
+      free = Infinity;
+    },
   };
 }
 
@@ -2290,6 +2293,22 @@ test("a held queue does not count as work, one that goes out by itself does", as
   const stopping = h.sessions.stop({ session });
   h.report(session, { type: "turn-ended", outcome: "interrupted" });
   await stopping;
+  expect(h.data(session).queue?.count).toBe(1);
+  expect(threads.of(part)).toMatchObject({ state: "idle" });
+});
+
+test("a stop of a queue that waits for disk space leaves its thread idle", async () => {
+  const { h, fill, empty } = watchedProject();
+  const { part, session, threads } = await oneThread(h);
+  await h.ask("sessions.send", { session, text: "More", delivery: "queue" });
+  fill();
+  await h.end(session);
+  expect(h.data(session)).toMatchObject({ state: "done", queue: { count: 1 } });
+  expect(threads.of(part)).toMatchObject({ state: "working" });
+  empty();
+  await h.sessions.stop({ session });
+  expect(threads.of(part)).toMatchObject({ state: "idle" });
+  await h.wake(2000);
   expect(h.data(session).queue?.count).toBe(1);
   expect(threads.of(part)).toMatchObject({ state: "idle" });
 });

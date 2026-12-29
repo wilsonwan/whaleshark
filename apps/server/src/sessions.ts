@@ -2696,7 +2696,8 @@ export class Sessions implements ToolSessions {
 
   #markStopping(ids: readonly string[], root?: string) {
     const { db } = this.#options;
-    return inTransaction(db, () => {
+    const heldQueues: string[] = [];
+    const saved = inTransaction(db, () => {
       const stopping = new Set<string>();
       for (const id of ids) {
         const live = this.#find(id);
@@ -2706,12 +2707,15 @@ export class Sessions implements ToolSessions {
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
         const delayed = this.#store.clearDelay(id);
+        if (delayed) heldQueues.push(id);
         if (!live || (!delayed && !worksOrRuns(live))) continue;
         stopping.add(id);
         if (live.record.parent) stopping.add(root ?? live.record.parent);
       }
       return !(db instanceof PatientDatabase) || db.saveStops([...stopping]);
     });
+    for (const id of heldQueues) this.onStandingChanged?.(id);
+    return saved;
   }
 
   #finishStopping(ids: readonly string[]) {
