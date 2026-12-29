@@ -209,6 +209,7 @@ describe("client connection", () => {
           "suggest-name",
           "delete-session",
           "delete-session-files",
+          "delete-session-worktree",
           "session-move",
           "session-move-history",
           "session-move-settings",

@@ -2123,7 +2123,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     wake: (id, expected) => snooze(id, null, expected),
     goOn,
     archive: (id) => archive(id, true),
-    privateFiles: () => Promise.resolve(ok({})),
+    privateFiles: async (id) => ok({ worktree: trees.deletion(id) }),
     deleteSession: async (id) => {
       const result = await gated("delete", id, (entry) => {
         if (entry.archivedAt === null)

@@ -25,10 +25,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.hub.SessionAt
+import io.github.wilsonwan.whaleshark.protocol.DeletionCheck
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
-import io.github.wilsonwan.whaleshark.protocol.PrivateFiles
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
 import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
@@ -222,7 +222,7 @@ internal fun SessionMenu(
             MenuStep.DELETE ->
                 Rows {
                     val preview by
-                        produceState<SessionResult<PrivateFiles?>?>(null, target) {
+                        produceState<SessionResult<DeletionCheck?>?>(null, target) {
                             value =
                                 if (target == null || PRIVATE_FILES !in target.connection.features)
                                     SessionResult.Success(null)
@@ -232,12 +232,19 @@ internal fun SessionMenu(
                                     } ?: SessionResult.Failure("Not connected")
                         }
                     var remove by remember(target) { mutableStateOf(false) }
-                    val files = (preview as? SessionResult.Success)?.value
+                    var removeWorktree by remember(target) { mutableStateOf(false) }
+                    val check = (preview as? SessionResult.Success)?.value
+                    val files = check?.folder
+                    val worktree = check?.worktree
                     val question = "Delete “${original.isolatedTitle}”? This cannot be undone."
                     when {
                         preview == null -> Text("Checking the session’s files…")
                         preview is SessionResult.Failure ->
                             Text("Could not check the files. Close this menu and try again.")
+                        worktree != null -> {
+                            Text(question)
+                            DeletedWorktreeRows(worktree, removeWorktree) { removeWorktree = it }
+                        }
                         files == null -> Text("$question Files in the folder stay.")
                         else -> {
                             Text(question)
@@ -248,15 +255,8 @@ internal fun SessionMenu(
                             else if (files.bytes == null) Text("Files in the folder stay.")
                             else {
                                 Text("Files stay here unless you delete them too.")
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .toggleable(remove, role = Role.Checkbox) { remove = it }
-                                        .testTag("delete-files"),
-                                    Arrangement.spacedBy(12.dp),
-                                    Alignment.CenterVertically,
-                                ) {
-                                    Checkbox(remove, null)
-                                    Text("Also delete the files")
+                                TickRow("Also delete the files", "delete-files", remove) {
+                                    remove = it
                                 }
                             }
                         }
@@ -271,7 +271,12 @@ internal fun SessionMenu(
                         ) {
                             dismiss()
                             if (target != null)
-                                actions?.choose(target, RowAction.DELETE, deleteFiles = remove)
+                                actions?.choose(
+                                    target,
+                                    RowAction.DELETE,
+                                    deleteFiles = remove,
+                                    removeWorktree = worktree?.removal?.takeIf { removeWorktree },
+                                )
                         }
                     }
                 }

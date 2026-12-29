@@ -28,6 +28,7 @@ import io.github.wilsonwan.whaleshark.protocol.Computers
 import io.github.wilsonwan.whaleshark.protocol.ConnectionEnd
 import io.github.wilsonwan.whaleshark.protocol.ConnectionState
 import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION
+import io.github.wilsonwan.whaleshark.protocol.DELETE_SESSION_WORKTREE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_CONTROL
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_PASTE
 import io.github.wilsonwan.whaleshark.protocol.DESKTOP_VIDEO
@@ -280,6 +281,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         SESSION_MOVE_HISTORY,
         SESSION_MOVE_SETTINGS,
         PRIVATE_FILES,
+        DELETE_SESSION_WORKTREE,
         AGENT_FIELDS,
         CHANGED_SETTINGS,
         CHANGED_QUICK_REPLIES,

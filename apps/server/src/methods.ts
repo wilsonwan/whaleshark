@@ -19,6 +19,7 @@ import {
   sessionSearchFeature,
   missionNamesFeature,
   privateFilesFeature,
+  deleteSessionWorktreeFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
   noFolderFeature,
@@ -142,6 +143,7 @@ import { SessionStore } from "./session-store.ts";
 import { SessionWorktrees } from "./session-worktrees.ts";
 import { MergeArchive } from "./merge-archive.ts";
 import { WorktreeCleanup } from "./worktree-cleanup.ts";
+import { WorktreeDeletion } from "./worktree-deletion.ts";
 import { CleanupChecks } from "./cleanup-check.ts";
 import { scheduled } from "./schedules/delivery.ts";
 import { WebhookWay } from "./webhooks/way/index.ts";
@@ -1197,6 +1199,22 @@ function serverHandlers(
   });
   sessions.onMerged = () => mergeArchive.changed();
   parts.onStop(async () => mergeArchive.close());
+  const cleanupChecks = new CleanupChecks({
+    clock: sessionClock,
+    runGit,
+    targets: gitTargets,
+    sessions,
+  });
+  const worktreeDeletion = new WorktreeDeletion({
+    clock: sessionClock,
+    sessions,
+    store: new SessionStore(parts.db),
+    sessionWorktrees,
+    worktrees,
+    checks: cleanupChecks,
+    log: parts.log,
+  });
+  parts.onStop(() => worktreeDeletion.close());
   const cleanup = new WorktreeCleanup({
     cleanPrivateFolders: () =>
       cleanPrivateFolders(
@@ -1211,7 +1229,7 @@ function serverHandlers(
     terminals,
     sessionWorktrees,
     worktrees,
-    checks: new CleanupChecks({ clock: sessionClock, runGit, targets: gitTargets, sessions }),
+    checks: cleanupChecks,
     pullRequests,
     settings: () => settings.values,
     log: parts.log,
@@ -1979,11 +1997,20 @@ function serverHandlers(
     "sessions.keep": (params) => sessions.keep(params),
     "sessions.snooze": (params) => sessions.snooze(params),
     "sessions.goOn": (params) => sessions.goOn(params),
-    "sessions.privateFiles": ({ session }) => {
+    "sessions.privateFiles": async ({ session }, call) => {
       const id = sessions.archivedProject(session);
-      return privateFiles(parts.db, privateProject(parts.dataDir, projects.get(id)));
+      const files = await privateFiles(parts.db, privateProject(parts.dataDir, projects.get(id)));
+      if (!call.features?.includes(deleteSessionWorktreeFeature)) return files;
+      return { ...files, worktree: await worktreeDeletion.offer(session) };
     },
-    "sessions.delete": async ({ session, deleteFiles }, call) => {
+    "sessions.delete": async ({ session, deleteFiles, removeWorktree }, call) => {
+      if (removeWorktree !== undefined && deleteFiles)
+        throw new MethodError(
+          errorCode.invalidParams,
+          "A session with a worktree has no private files to delete.",
+        );
+      const clearWorktree =
+        removeWorktree === undefined ? undefined : worktreeDeletion.accept(session, removeWorktree);
       await terminals.settled();
       await folderFiles?.settled(session);
       if (terminals.opening(session) || terminals.list({ session }).length)
@@ -2001,7 +2028,9 @@ function serverHandlers(
       search.refresh();
       removals.removeFiles(deleted);
       await release?.();
+      const keptWorktree = await clearWorktree?.();
       const place = privateProject(parts.dataDir, projects.get(project));
+      let keptPath: string | undefined;
       if (place) {
         if (
           await sessions.whileClearingFolder(project, () =>
@@ -2009,9 +2038,9 @@ function serverHandlers(
           )
         )
           await removals.remove(project, 0);
-        else if (call.features?.includes(privateFilesFeature)) return { keptPath: place.path };
+        else if (call.features?.includes(privateFilesFeature)) keptPath = place.path;
       }
-      return {};
+      return { ...(keptPath && { keptPath }), ...(keptWorktree && { keptWorktree }) };
     },
     "sessions.archive": async (params) => {
       missions.checkArchive(params);

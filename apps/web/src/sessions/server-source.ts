@@ -72,6 +72,7 @@ import {
   archiveAfterMergeFeature,
   quickRepliesFeature,
   usageChoiceFeature,
+  deleteSessionWorktreeFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -309,6 +310,9 @@ function agentOf({
 }
 
 type SearchResult = Outcome<readonly Session[]> | null;
+
+/** The server's limit for removing a worktree is 5 minutes. */
+const worktreeRemovalMs = 315_000;
 
 function failureOf(outcome: Exclude<RequestOutcome, { outcome: "result" }>): Failure {
   if (outcome.outcome === "failure") return { message: appFailures[outcome.reason] };
@@ -2019,8 +2023,19 @@ export function createServerSource(
     stopMove: (session) => call("sessions.stopMove", { session }, done),
     reclaimMove: (session) => call("sessions.reclaimMove", { session }, done),
     privateFiles: (session) => call("sessions.privateFiles", { session }, (result) => result),
-    deleteSession: (session, deleteFiles) =>
-      call("sessions.delete", { session, ...(deleteFiles && { deleteFiles }) }, (result) => result),
+    deleteSession: (session, deleteFiles, fingerprint) => {
+      const removeWorktree = announces(deleteSessionWorktreeFeature) ? fingerprint : undefined;
+      return call(
+        "sessions.delete",
+        {
+          session,
+          ...(deleteFiles && { deleteFiles }),
+          ...(removeWorktree && { removeWorktree }),
+        },
+        (result) => result,
+        removeWorktree ? worktreeRemovalMs : undefined,
+      );
+    },
     unarchive: (session) => call("sessions.archive", { session, archived: false }, done),
     markRead: (session, expected) =>
       call(
@@ -2385,7 +2400,7 @@ export function createServerSource(
         "worktrees.remove",
         { session, fingerprint, deleteUnpushedBranch },
         (result) => result,
-        315_000,
+        worktreeRemovalMs,
       ),
     setWorktreeSettings: async (project, change) => {
       const error = projectSettingsError(change);

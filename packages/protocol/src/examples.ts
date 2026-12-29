@@ -3776,13 +3776,48 @@ const sessionsMarkRead = {
   result: [{}],
 };
 
+const deletedWorktree = {
+  folder: "/data/worktrees/api-2f4c9a1e/ws-fix-login",
+  branch: "ws/fix-login",
+};
+const deletionFingerprint = "3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b";
 const privateFiles = {
   params: [{ session: otherSessionId }],
-  result: [{ folder: { path: "/data/without-folder/work", bytes: 125, shared: false } }],
+  result: [
+    { folder: { path: "/data/without-folder/work", bytes: 125, shared: false } },
+    {
+      worktree: {
+        ...deletedWorktree,
+        state: "removable",
+        commits: 2,
+        fingerprint: deletionFingerprint,
+      },
+    },
+    { worktree: { ...deletedWorktree, state: "changes", files: 3, commits: 0 } },
+    { worktree: { ...deletedWorktree, state: "shared" } },
+    { worktree: { ...deletedWorktree, state: "missing" } },
+    {
+      worktree: { ...deletedWorktree, state: "kept", message: "Git has the worktree locked." },
+    },
+  ],
 };
 const sessionsDelete = {
-  params: [{ session: otherSessionId }, { session: otherSessionId, deleteFiles: true as const }],
-  result: [{}, { keptPath: "/data/without-folder/work" }],
+  params: [
+    { session: otherSessionId },
+    { session: otherSessionId, deleteFiles: true as const },
+    { session: otherSessionId, removeWorktree: deletionFingerprint },
+  ],
+  result: [
+    {},
+    { keptPath: "/data/without-folder/work" },
+    {
+      keptWorktree: {
+        folder: deletedWorktree.folder,
+        message: "The worktree has uncommitted changes.",
+      },
+    },
+    { keptWorktree: { folder: deletedWorktree.folder } },
+  ],
 };
 const sessionsMarkUnread = { params: [{ session: sessionId }], result: [{}] };
 
@@ -7872,7 +7907,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("sessions.snooze", 1020, sessionsSnooze.params),
     ...requests("sessions.goOn", 1025, sessionsGoOn.params),
     ...requests("sessions.delete", 1035, sessionsDelete.params),
-    ...requests("sessions.privateFiles", 1038, privateFiles.params),
+    ...requests("sessions.privateFiles", 1043, privateFiles.params),
     ...requests("sessions.archive", 1030, sessionsArchive.params),
     ...requests("sessions.markRead", 1040, sessionsMarkRead.params),
     ...requests("sessions.markUnread", 1050, sessionsMarkUnread.params),
@@ -8100,7 +8135,7 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(1030, sessionsArchive.result),
     ...replies(1040, sessionsMarkRead.result),
     ...replies(1035, sessionsDelete.result),
-    ...replies(1038, privateFiles.result),
+    ...replies(1043, privateFiles.result),
     ...replies(1050, sessionsMarkUnread.result),
     ...replies(1060, sessionsArchived.result),
     ...Object.values(moveExamples).flatMap((examples, index) =>

@@ -89,6 +89,27 @@ test("private file checks and deletion use the session id and only send an expli
   expect(await remove).toEqual({ ok: true, value: {} });
 });
 
+test.each([true, false])(
+  "a worktree is removed with its session only on a server that can (%s), which gets longer to answer",
+  async (can) => {
+    const { source, fake } = await connected([
+      "delete-session",
+      "delete-session-files",
+      ...(can ? ["delete-session-worktree"] : []),
+    ]);
+    const fingerprint = "a".repeat(64);
+    const reply = source.deleteSession("one", undefined, fingerprint);
+    expect(fake.requests.at(-1)?.options).toEqual(can ? { timeoutMs: 315_000 } : undefined);
+    expect(fake.requests.at(-1)?.params).toEqual({
+      session: "one",
+      ...(can && { removeWorktree: fingerprint }),
+    });
+    const keptWorktree = { folder: "/data/worktrees/one", message: "It changed." };
+    fake.replyTo("sessions.delete", resultOf({ keptWorktree }));
+    expect(await reply).toEqual({ ok: true, value: { keptWorktree } });
+  },
+);
+
 const directoryRequests = (fake: FakeServer) =>
   fake.requests.filter((request) => request.method !== "agents.list");
 

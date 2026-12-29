@@ -3153,9 +3153,7 @@ export class Sessions implements ToolSessions {
       throw changeInProgress();
     if (
       owner.record.worktree &&
-      (owner === root
-        ? [...this.#store.worktreeUsers(id)].some((key) => key !== id)
-        : !this.#store.descendants(id, true).next().done)
+      (owner === root ? this.#sharesWorktree(id) : !this.#store.descendants(id, true).next().done)
     )
       throw new MethodError(
         errorCode.notAllowed,
@@ -8035,6 +8033,23 @@ export class Sessions implements ToolSessions {
     }
     if (removed === "refused" && record.worktree.state === "removed") throw worktreeRemoved();
     return { project: record.project, worktree: record.worktree };
+  }
+
+  /**
+   * The worktree a session works in, also one of another session, and whether any other session
+   * works in it. Undefined without a worktree, or once it was removed.
+   */
+  worktreeUse(sessionId: string): { worktree: SessionWorktree; shared: boolean } | undefined {
+    const owner = this.#owner(sessionId);
+    const { worktree } = owner.record;
+    if (worktree === null || worktree.state === "removed") return undefined;
+    const shared = owner.record.id !== sessionId || this.#sharesWorktree(sessionId);
+    return { worktree, shared };
+  }
+
+  #sharesWorktree(owner: string) {
+    for (const id of this.#store.worktreeUsers(owner)) if (id !== owner) return true;
+    return false;
   }
 
   /**

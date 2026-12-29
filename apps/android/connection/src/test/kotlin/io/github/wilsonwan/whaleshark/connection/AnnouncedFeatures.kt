@@ -86,6 +86,7 @@ internal val announcedFeatures =
         "session-move-history",
         "session-move-settings",
         "delete-session-files",
+        "delete-session-worktree",
         "agent-fields",
         "changed-settings",
         "changed-quick-replies",

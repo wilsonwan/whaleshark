@@ -924,7 +924,11 @@ class SessionExamplesTest {
             "sessions.pin" -> pinSession(session(), p.flag("pinned"))
             "sessions.privateFiles" -> privateFiles(session())
             "sessions.delete" ->
-                deleteSession(session(), "deleteFiles" in p && p.flag("deleteFiles"))
+                deleteSession(
+                    session(),
+                    "deleteFiles" in p && p.flag("deleteFiles"),
+                    p["removeWorktree"]?.jsonPrimitive?.content,
+                )
             "sessions.archive" -> archiveSession(session(), p.flag("archived"))
             "sessions.archived" ->
                 archivedSessions(
@@ -1439,9 +1443,8 @@ class SessionExamplesTest {
                 when (val result = method.result(raw.with("later", "field"))) {
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
-                    is PrivateFiles -> compareFields(raw["folder"], result)
-                    is DeleteResult ->
-                        assertEquals(raw["keptPath"]?.jsonPrimitive?.content, result.keptPath)
+                    is DeletionCheck -> compareFields(raw, result)
+                    is DeleteResult -> compareFields(raw, result)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
                         assertEquals(

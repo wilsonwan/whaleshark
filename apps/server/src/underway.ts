@@ -10,6 +10,7 @@ const changing = [
   "git.putOnGitHub",
   "git.startBranch",
   "pullRequests.publish",
+  "sessions.delete",
   "sessions.moveToWorktree",
   "sessions.start",
   "worktrees.cleanUp",

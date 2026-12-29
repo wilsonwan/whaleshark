@@ -850,6 +850,11 @@ at the same time, or when the folder itself must stay as it is.
   Whaleshark leaves the session and changes in place.
 - When you are done, choose **Remove worktree…**. Whaleshark warns you if work would be lost.
 
+When you delete a session that has a worktree, Whaleshark says what happens to it and offers to
+remove it too if no work would be lost. A worktree with changes always stays. To remove one with
+changes, choose **Remove worktree…** in the session's menu on the desktop before you delete the
+session.
+
 A worktree does not hold files that Git ignores, such as installed packages. In **Settings**, then
 **Folders**, you can name ignored files to copy.
 
@@ -885,6 +890,9 @@ If a session starts another on a different computer, you can snooze or archive
 one without hiding the other on Android.
 On Android, a shortcut you pinned to your home screen still opens the archived session.
 To delete it for good, open **Archived** and choose **Delete** in its menu. Files in the folder stay.
+If the session has a worktree, the question shows its branch and folder. **Also remove the worktree**
+is there if nothing in it is changed and no other session uses it. A branch with commits that are
+nowhere else stays.
 
 When you act on several sessions, the sidebar shows which ones failed and why. It counts skipped
 sessions separately. If you choose **Mark as read**, replies that arrive after you press it stay

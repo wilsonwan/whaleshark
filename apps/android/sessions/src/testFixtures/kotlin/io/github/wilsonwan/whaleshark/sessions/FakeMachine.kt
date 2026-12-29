@@ -407,6 +407,11 @@ class FakeMachine(
 
     private val more = mutableMapOf<String, (JsonObject) -> JsonObject>()
 
+    /** What the server says about the worktree of a session before it is deleted. */
+    var deletedWorktree: JsonObject? = null
+    /** What the server says is still there of a worktree after its session was deleted. */
+    var keptWorktree: JsonObject? = null
+
     /** Also answers [method], as a part of the server that no session needs. */
     fun answers(method: String, answer: (params: JsonObject) -> JsonObject) {
         more[method] = answer
@@ -1617,6 +1622,10 @@ class FakeMachine(
             "sessions.privateFiles" ->
                 return ok(
                     buildJsonObject {
+                        deletedWorktree?.let {
+                            put("worktree", it)
+                            return@buildJsonObject
+                        }
                         put(
                             "folder",
                             buildJsonObject {
@@ -1632,7 +1641,12 @@ class FakeMachine(
                 countArchives(id)
                 return ok(
                     buildJsonObject {
-                        if ("delete-session-files" in features && "deleteFiles" !in params)
+                        keptWorktree?.let { put("keptWorktree", it) }
+                        if (
+                            "delete-session-files" in features &&
+                                "deleteFiles" !in params &&
+                                deletedWorktree == null
+                        )
                             put("keptPath", "/private/work")
                     }
                 )

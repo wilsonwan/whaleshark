@@ -19,19 +19,57 @@ const val PRIVATE_FILES = "delete-session-files"
 
 data class PrivateFiles(val path: String, val bytes: Long?, val shared: Boolean)
 
-data class DeleteResult(val keptPath: String?)
+const val DELETE_SESSION_WORKTREE = "delete-session-worktree"
+
+/** What becomes of a session's worktree when the session is deleted. [state] is an open set. */
+data class DeletedWorktree(
+    val folder: String,
+    val branch: String,
+    val state: String,
+    val files: Long?,
+    val commits: Long?,
+    val message: String?,
+    val fingerprint: String?,
+)
+
+/** What deleting a session leaves on the disk, or can delete there too. */
+data class DeletionCheck(val folder: PrivateFiles?, val worktree: DeletedWorktree?)
+
+data class LeftWorktree(val folder: String, val message: String?)
+
+data class DeleteResult(val keptPath: String?, val keptWorktree: LeftWorktree?)
 
 fun privateFiles(session: String) =
     SessionCall(SessionMethods.privateFiles, buildJsonObject { put("session", entityId(session)) })
 
-fun deleteSession(session: String, deleteFiles: Boolean = false) =
+/** [removeWorktree] is the fingerprint that [privateFiles] gave for the session's worktree. */
+fun deleteSession(session: String, deleteFiles: Boolean = false, removeWorktree: String? = null) =
     SessionCall(
         SessionMethods.delete,
         buildJsonObject {
             put("session", entityId(session))
             if (deleteFiles) put("deleteFiles", true)
+            if (removeWorktree != null) put("removeWorktree", removeWorktree)
         },
     )
+
+internal fun Fields.keptReason() =
+    optional("message") { value, path -> readText(value, path, MAX_KEPT_REASON) }
+
+internal fun readDeletedWorktree(fields: Fields) =
+    with(fields) {
+        DeletedWorktree(
+            text("folder", Limits.MAX_PATH_LENGTH),
+            string("branch"),
+            text("state", 64),
+            optional("files", ::readCount),
+            optional("commits", ::readCount),
+            keptReason(),
+            optional("fingerprint") { value, path -> readText(value, path, 64) },
+        )
+    }
+
+private const val MAX_KEPT_REASON = 200
 
 const val KEEP_RUNS = "keep-runs"
 
