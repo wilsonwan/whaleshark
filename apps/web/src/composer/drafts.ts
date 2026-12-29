@@ -21,6 +21,8 @@ import {
   type Failure,
 } from "../sessions";
 import {
+  hasMessage,
+  onlyKeptChanged,
   onlyPasteCopiesChanged,
   mostSavedCharacters,
   readDraft,
@@ -80,7 +82,11 @@ export const goneAttachmentText =
 export const archivedText = "This session was archived, so the message was not sent.";
 export const hiddenKeyText = "A key in this message was not kept. Add it again before you send it.";
 
-const keptFullText = "You can keep up to 20 messages in this session.";
+const mostKept = 20;
+const keptFullText = `You can keep up to ${mostKept} messages in this session.`;
+const startsFullText = `${mostKept} messages are starting or did not start. Put one back or remove one first.`;
+const keptUnsavedText = "Could not save kept messages on this device.";
+const startsUnsavedText = "Could not save the message on this device, so nothing was sent.";
 
 const gone = (file: Attachment, paste?: PastedText): Chip => ({
   state: "gone",
@@ -182,6 +188,18 @@ interface DraftState {
   failure: string | null;
   /** What became of the words in the box, where nothing failed. It goes with the next `failure`. */
   note?: string;
+}
+
+export interface Exchange {
+  /** What the message in the box is kept as, where that is not its own text. */
+  words?: string;
+  /** When it is kept, which tells it from the others: at least `nextKeptAt`. */
+  at?: number;
+  /** Whether it is on its way, so that it may arrive although nobody hears of it. */
+  uncertain?: boolean;
+  /** What this window still knows of the kept message, which is saved without its keys. */
+  known?: SavedMessage;
+  back?: Partial<Pick<DraftState, "text" | "chips">>;
 }
 
 type SavedPart = Pick<
@@ -512,6 +530,7 @@ export class Draft {
       this.#stored = stored;
       return false;
     }
+    this.#revision = {};
     this.#notify(hadUnsent);
     return true;
   }
@@ -667,6 +686,12 @@ export class Draft {
       return this.#publish(false, hadUnsent);
     }
     if (!this.#changed({ raw, saved })) return;
+    if (onlyKeptChanged(this.#stored, saved)) {
+      this.#stored = raw;
+      this.#state = { ...this.#state, kept: saved?.kept ?? [] };
+      this.#saved = JSON.stringify(toSave(this.#state, this.#project));
+      return this.#notify(hadUnsent);
+    }
     const before = this.#state;
     this.#discardRemovedUploads(saved);
     const mine = this.#state;
@@ -798,27 +823,85 @@ export class Draft {
     this.#notify(hadUnsent);
   }
 
-  exchange(pick?: SavedMessage) {
+  get #startsSessions() {
+    return this.#place?.session === newSessionKey;
+  }
+
+  /** The earliest `at` for the next message that is kept. */
+  get nextKeptAt() {
+    return Math.max(Date.now(), (this.#state.kept[0]?.at ?? 0) + 1);
+  }
+
+  /**
+   * Keeps the message in the box and puts the picked one in its place, in one write. Where it is
+   * not saved, it changes nothing, says why in the box and gives false.
+   */
+  exchange(pick?: SavedMessage, options: Exchange = {}) {
     const { kept, chips, replaces, taking } = this.#state;
-    if (replaces || taking || (pick && !kept.includes(pick))) return;
-    if (!pick && kept.length >= 20) return this.update({ failure: keptFullText });
+    if (replaces || taking || (pick && !kept.includes(pick))) return false;
+    if (!pick && kept.length >= mostKept) {
+      this.update({ failure: this.#startsSessions ? startsFullText : keptFullText });
+      return false;
+    }
     if (chips.some((chip) => chip.state === "uploading" || chip.state === "failed")) {
       this.update({ failure: "Finish uploads or remove failed files first." });
-      return;
+      return false;
     }
-    const body = messageToSave(this.#state);
-    if (!body && !pick) return;
+    const { words = this.#state.text, at = this.nextKeptAt, uncertain, known, back } = options;
+    const body = messageToSave({ ...this.#state, text: words });
+    if (!body && !pick) return false;
     const next = kept.filter((row) => row !== pick);
-    if (body) {
-      const at = Math.max(Date.now(), (kept[0]?.at ?? 0) + 1);
-      next.unshift({ ...body, at });
+    if (body)
+      next.unshift({
+        ...body,
+        project: this.#project,
+        at,
+        ...(uncertain && { uncertainRemoval: true as const }),
+      });
+    const picked = known ?? pick;
+    return this.#changeKept(
+      next,
+      {
+        ...reopened(picked ?? null),
+        ...(this.#startsSessions && { uncertainRemoval: undefined }),
+        spans: [],
+        dictation: undefined,
+        failure: picked?.hidden ? hiddenKeyText : null,
+        ...back,
+      },
+      undefined,
+      (this.#startsSessions && pick?.project) || this.#project,
+    );
+  }
+
+  /**
+   * Changes or drops the message kept at that time, and leaves what stands in the box alone.
+   * Whether that is saved.
+   */
+  settleKept(at: number, change: Partial<SavedMessage> | null) {
+    this.follow();
+    if (!this.#place) return false;
+    const current = readDraft(this.#place);
+    const { saved } = current;
+    if (current.unavailable) return false;
+    if (!saved?.kept?.some((row) => row.at === at)) return change === null;
+    const settle = (rows: readonly SavedMessage[]) =>
+      rows.flatMap((row) => (row.at !== at ? [row] : change ? [{ ...row, ...change }] : []));
+    const hadUnsent = this.hasUnsent;
+    const kept = settle(this.#state.kept);
+    if (this.#changed(current)) {
+      const others = { ...saved, kept: settle(saved.kept) };
+      const next = others.kept.length || hasMessage(others) ? others : null;
+      if (writeDraft(this.#place, next, undefined, saved).raw === undefined) return false;
+    } else {
+      const next = toSave({ ...this.#state, kept }, this.#project);
+      const written = writeDraft(this.#place, next, undefined, saved);
+      if (written.raw === undefined) return false;
+      this.#recordSave(next, written);
     }
-    this.#changeKept(next, {
-      ...reopened(pick ?? null),
-      spans: [],
-      dictation: undefined,
-      failure: pick?.hidden ? hiddenKeyText : null,
-    });
+    this.#state = { ...this.#state, kept };
+    this.#notify(hadUnsent);
+    return true;
   }
 
   removeKept(message: SavedMessage) {
@@ -831,8 +914,8 @@ export class Draft {
 
   restoreKept(message: SavedMessage) {
     const { kept } = this.#state;
-    if (kept.length >= 20) {
-      this.update({ failure: keptFullText });
+    if (kept.length >= mostKept) {
+      this.update({ failure: this.#startsSessions ? startsFullText : keptFullText });
       return false;
     }
     const restored = this.#changeKept(
@@ -848,6 +931,7 @@ export class Draft {
     kept: readonly SavedMessage[],
     change: Partial<DraftState> = {},
     undo?: SavedMessage,
+    project = this.#project,
   ) {
     const place = this.#place;
     if (!place) return false;
@@ -860,12 +944,13 @@ export class Draft {
       this.update({ failure: "The message changed in another window. Try again." });
       return false;
     }
-    const next = toSave({ ...this.#state, ...change, kept }, this.#project);
+    const next = toSave({ ...this.#state, ...change, kept }, project);
     const written = writeDraft(place, next, undo && this.#removed.get(undo), current.saved);
     if (written.raw === undefined) {
-      this.update({ failure: "Could not save kept messages on this device." });
+      this.update({ failure: this.#startsSessions ? startsUnsavedText : keptUnsavedText });
       return false;
     }
+    this.#project = project;
     this.#recordSave(next, written);
     this.update({ ...change, kept });
     return true;

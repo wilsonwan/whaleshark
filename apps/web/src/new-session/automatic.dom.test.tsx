@@ -113,6 +113,61 @@ test("a new session begins with Automatic and starts on the chosen computer", as
   ]);
 });
 
+const chord = "{Control>}{Shift>}{Enter}{/Shift}{/Control}";
+const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+
+test("a message sent in the background stays in the box until its computer is found", async () => {
+  const h = await start();
+  const choice = deferred<Choice>();
+  const answers: Choice[] = [{ state: "waiting", place: 1 }];
+  h.answers(() => answers.shift() ?? choice.promise);
+  h.lamp.answers["sessions.send"] = () => ({});
+  await h.user.type(box(), "First" + chord);
+  await screen.findByText(/All computers are full/);
+  expect(box().value).toBe("First");
+  expect(screen.queryByRole("list", { name: "Sent from here" })).toBeNull();
+  await act(async () => choice.resolve({ state: "chosen", computer: h.lamp.id }));
+  await waitFor(() => expect(h.lamp.of("sessions.start")).toHaveLength(1));
+  expect(h.lamp.of("sessions.start")[0]).toMatchObject({ project: "p2" });
+  await waitFor(() => expect(box().value).toBe(""));
+  expect((await screen.findByRole("list", { name: "Sent from here" })).textContent).toBe(
+    "Started on LampFirstOpen",
+  );
+  expect(h.connection.textContent).toContain("Automatic");
+  h.answers(() => ({ state: "chosen", computer: h.kiln.id }));
+  await h.user.type(box(), "Second" + chord);
+  await waitFor(() => expect(h.kiln.of("sessions.start")).toHaveLength(1));
+  await waitFor(() => expect(box().value).toBe(""));
+});
+
+test("Stop waiting keeps a message that was to go out in the background", async () => {
+  const h = await start();
+  const choice = deferred<Choice>();
+  const answers: Choice[] = [{ state: "waiting", place: 1 }];
+  h.answers(() => answers.shift() ?? choice.promise);
+  await h.user.type(box(), "First" + chord);
+  await h.user.click(await screen.findByRole("button", { name: "Stop waiting" }));
+  await act(async () => {
+    choice.resolve({ state: "chosen", computer: h.lamp.id });
+    await flush();
+  });
+  expect(h.lamp.of("sessions.start")).toEqual([]);
+  expect(box().value).toBe("First");
+});
+
+test("without a connection the key and the menu do no more than Send", async () => {
+  const h = await start(false);
+  await h.user.type(box(), "First");
+  expect(screen.getByRole("button", { name: "Send options" })).toBeTruthy();
+  await act(async () => h.kiln.disconnect());
+  act(() => box().focus());
+  await h.user.keyboard(chord);
+  expect(screen.queryByRole("button", { name: "Send options" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBe("true");
+  expect(h.kiln.of("sessions.start")).toEqual([]);
+  expect(box().value).toBe("First");
+});
+
 test("choosing the original computer drops the fetch retry for the automatic choice", async () => {
   const h = await start();
   h.answers(() => ({ state: "chosen", computer: h.lamp.id }));

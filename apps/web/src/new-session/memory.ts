@@ -19,6 +19,7 @@ import {
   type PickedModel,
 } from "./kept-choices";
 import type { AgentChoice } from "./starting";
+import { forgetRows } from "./start-rows";
 import { useSyncExternalStore } from "react";
 
 export { newSessionKey };
@@ -150,7 +151,10 @@ export function visitedProject(source: SessionSource, project: string) {
 
 export function forgetTarget(id: string, removed: boolean) {
   saved.delete(id);
-  if (removed) writeKept(id, {});
+  if (removed) {
+    writeKept(id, {});
+    forgetRows(id);
+  }
   if (id !== newMachine()) return;
   if (removed && id !== "local") {
     const local = saved.get("local");
@@ -264,6 +268,7 @@ export function useMemory(): NewSessionMemory {
 
 export function resetNewSession() {
   saved.clear();
+  forgetRows();
   returned = false;
   remember(freshFor("local"));
 }

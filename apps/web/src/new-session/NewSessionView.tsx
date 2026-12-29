@@ -1,6 +1,7 @@
 import { registerAgentPicker } from "../agent-line";
 import { cliConversationsFeature, noFolderFeature } from "@whaleshark/protocol";
-import { FolderPlus, MessageSquare } from "lucide-react";
+import { ArrowRight, ArrowUp, ChevronDown, FolderPlus, MessageSquare } from "lucide-react";
+import { commandById, registerSendNext } from "../commands";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { useFolderOrder } from "../folder-pins";
@@ -40,6 +41,7 @@ import {
   draftFor,
   keepWords,
   isCurrentDraft,
+  machineOf,
   useDraft,
   type Chip,
   type Draft,
@@ -79,10 +81,14 @@ import {
   type StartRequest,
 } from "../sessions";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
+import { IconButton } from "../ui/IconButton";
+import { Menu, MenuItem } from "../ui/Menu";
 import { Select } from "../ui/Select";
 import { useOfferedAgents, useListAgentsWhenShown } from "./agents";
 import { canRun, pickable, startingProject } from "./choose";
 import {
+  getMemory,
   newMachine,
   newSessionKey,
   pickedIn,
@@ -94,7 +100,15 @@ import {
 import { lastUsed } from "./last-used";
 import { carriedText, modeToStart, startingChoice, useModelsOf, usePreset } from "./starting";
 import { useWorktreeChoice } from "./WorktreeChoice";
-import { automationRequest, chooseTarget, pendingStart, startNewSession } from "./start";
+import {
+  automationRequest,
+  chooseTarget,
+  pendingStart,
+  startNewSession,
+  withoutFetching,
+} from "./start";
+import { type NewSessionBox, startInBackground } from "./start-next";
+import { StartRows } from "./StartRows";
 import { type Seat, useAutomatic } from "./automatic";
 import { readSavedSetting, useSavedSetting } from "../saved-settings/store";
 
@@ -309,7 +323,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const isSeeking = !!automatic?.isSeeking;
   const stopWaiting = automatic?.stop;
   useLayoutEffect(() => {
-    if (isSeeking && stopWaiting) return inputs.subscribe(stopWaiting);
+    if (!isSeeking || !stopWaiting) return;
+    const { revision } = inputs;
+    return inputs.subscribe(() => {
+      if (inputs.revision !== revision) stopWaiting();
+    });
   }, [inputs, isSeeking, stopWaiting]);
   const dictating = !!activeRecording(inputs);
   const speaking = dictating || dictation?.kind === "recording";
@@ -342,7 +360,18 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     chooseTarget(id, draftFor(newSessionKey, id).occupied ? undefined : same?.id);
     remember({ named: true });
   };
-  const start = async (text: string, again?: Seat): Promise<string | null> => {
+  const box: NewSessionBox = {
+    origin: machine,
+    inMemory: !source.forMachine,
+    text: draft,
+    automation,
+    choice: tree.choice,
+    leave: tree.letGoOfProposal,
+  };
+  const start = async (
+    text: string,
+    { again, inBackground }: { again?: Seat; inBackground?: boolean } = {},
+  ): Promise<string | null> => {
     if (!startable || isSeeking || (source.forMachine && !ready(source.getConnection())))
       return reason ?? notReadyText;
     const sentText = automation ? automationRequest(text) : text;
@@ -351,9 +380,15 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       inputs.update({ failure: problem });
       return problem;
     }
+    const now = inputs.read();
+    const isShown =
+      now.chips === chips &&
+      now.excerpts === excerpts &&
+      (source.forMachine ? now.text : getMemory().draft) === draft;
+    if (inBackground && !isShown) return notReadyText;
     inputs.update({ failure: null });
     setRetry(null);
-    const revision = inputs.read();
+    const { revision } = inputs;
     const written: StartRequest = again?.request ?? {
       ...(!withoutFolder && tree.worktree && { worktree: tree.worktree }),
       project,
@@ -371,7 +406,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     if (
       seat === undefined ||
       !isCurrentDraft(machine, newSessionKey, inputs) ||
-      inputs.read() !== revision
+      inputs.revision !== revision
     )
       return notReadyText;
     const spoken = conversing && !sendable;
@@ -381,25 +416,23 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
       return seat;
     }
     const { request } = seat;
+    if (inBackground) {
+      const computer = machineOf(seat.source.getConnection());
+      const result = startInBackground(box, seat.source, request, computer, keepTried);
+      void result?.then((stage) => {
+        if (stage.state === "failed" && !stage.again) reload();
+      });
+      return result ? null : notReadyText;
+    }
     const outcome = await startNewSession(seat.source, request, keepTried, machine);
     if (outcome?.outcome !== "not-started") return outcome ? null : notReadyText;
     const { code, message } = outcome.failure;
     if (tree.connection === source.getConnection()) {
-      const { worktree } = request;
-      if (
-        code === "fetch_failed" &&
-        worktree?.base.kind === "remote" &&
-        worktree.base.fetch !== false
-      ) {
+      const unfetched = withoutFetching(request, outcome.failure);
+      if (unfetched) {
         setRetry({
           isAutomatic,
-          seat: {
-            source: seat.source,
-            request: {
-              ...request,
-              worktree: { ...worktree, base: { ...worktree.base, fetch: false } },
-            },
-          },
+          seat: { source: seat.source, request: unfetched },
           retryInputs: spoken ? retryInputs.with(0, withExcerpts(excerpts, text)) : retryInputs,
         });
       } else if (code === "branch_exists" || code === "invalid_branch") field.current?.focus();
@@ -408,26 +441,41 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
     return message;
   };
 
-  const [due, setDue] = useState(0);
+  const [due, setDue] = useState({ times: 0, inBackground: false });
   const startDue = useRef(() => {});
   useEffect(() => {
     startDue.current = () => {
-      if (startable && sendable) followManualStart(start(message));
+      if (startable && sendable && due.inBackground) void start(message, { inBackground: true });
+      else if (startable && sendable) followManualStart(start(message));
       else inputs.update({ failure: `${notReadyText} Press Send again.` });
     };
   });
   useEffect(() => {
-    if (due) startDue.current();
+    if (due.times) startDue.current();
   }, [due]);
-  const send = () => {
+  const send = (inBackground = false) => {
     if (!canStart || agent === null) return;
     if (dictation && !micBusy(dictation)) inputs.update({ dictation: undefined });
-    finishBeforeSend(inputs, agent, () => setDue((times) => times + 1));
+    finishBeforeSend(inputs, agent, () =>
+      setDue(({ times }) => ({ times: times + 1, inBackground })),
+    );
   };
+  const canSendNext = canStart && !sending && !conversing;
+  useLayoutEffect(() => {
+    if (canSendNext && field.current) return registerSendNext(field.current, () => send(true));
+  });
+  const sendNext = commandById("session.sendNext");
+  const offersCli = !automation && live && hasFeature(connection, cliConversationsFeature);
 
   return (
-    <div data-view="new-session" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div data-column className="m-auto flex w-full max-w-[712px] flex-col gap-5 p-4">
+    <div
+      data-view="new-session"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto before:flex-1 before:content-['']"
+    >
+      <div
+        data-column
+        className="mx-auto flex w-full max-w-[712px] flex-none flex-col gap-5 px-4 pt-4"
+      >
         <h1 className="text-center text-heading">
           {automation ? "What should run automatically?" : "What should your agent do?"}
         </h1>
@@ -481,7 +529,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                 failure: null,
               });
             }}
-            onSend={send}
+            onSend={() => send()}
             placeholder={
               automation ? "Say what to do, and when" : "Describe a task or ask a question"
             }
@@ -535,6 +583,25 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
                     disabled={!live || starting || isSeeking || conversing}
                   />
                 )}
+                {canSendNext && (
+                  <Menu
+                    align="end"
+                    wide
+                    finalFocus={() => field.current ?? false}
+                    trigger={<IconButton label="Send options" icon={<ChevronDown />} />}
+                  >
+                    <MenuItem icon={<ArrowUp />} hint={sendKey} onClick={() => send()}>
+                      Send
+                    </MenuItem>
+                    <MenuItem
+                      icon={<ArrowRight />}
+                      hint={sendNext.shortcut}
+                      onClick={() => send(true)}
+                    >
+                      Send and start another
+                    </MenuItem>
+                  </Menu>
+                )}
                 <EndButton
                   sendKey={sendKey}
                   action={
@@ -578,7 +645,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
             {retry && (
               <Button
                 disabled={!startable || speaking}
-                onClick={() => followManualStart(start(message, retry.seat))}
+                onClick={() => followManualStart(start(message, { again: retry.seat }))}
               >
                 Start without fetching
               </Button>
@@ -645,7 +712,27 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               tree.controls
             )}
           </div>
-          {!automation && live && hasFeature(connection, cliConversationsFeature) && (
+        </div>
+      </div>
+      <div
+        className={cx(
+          "mx-auto min-h-0 w-full max-w-[712px] flex-1 px-4",
+          offersCli ? "basis-13" : "basis-4",
+        )}
+      >
+        <div className="flex flex-col pb-4">
+          <StartRows
+            box={box}
+            blocked={
+              starting || isSeeking
+                ? "The message in the box is being sent"
+                : micBusy(dictation)
+                  ? "Finish dictating first"
+                  : undefined
+            }
+            focusBox={() => field.current?.focus()}
+          />
+          {offersCli && (
             <div className="pt-2 text-center text-muted">
               <Button
                 variant="quiet"
