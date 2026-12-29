@@ -478,7 +478,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const [sort] = useSavedSetting("sidebar.sort");
   const [foldAfter] = useSavedSetting("sidebar.foldAfter");
   const [needsYouFirst] = useSavedSetting("sidebar.needsYouFirst");
-  const { only, additional: showOnly, clear } = useShowOnly();
+  const { only, additional: showOnly, isListKnown, clear } = useShowOnly();
   const limits = limited(showOnly);
   const arranged = useMemo(() => {
     const all = arrange(
@@ -1384,7 +1384,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           {/* The scroll content is as wide as its widest child. Containment keeps a long title
               from widening it, so the title is cut instead. */}
           <div className="[contain:inline-size]">
-            {limited(only) && !listed.length && (
+            {limited(only) && isListKnown && !listed.length && (
               <p className="px-(--sidebar-inset) py-1 ps-[calc(var(--sidebar-inset)+var(--sidebar-pad))] text-small text-muted">
                 No session matches.
               </p>

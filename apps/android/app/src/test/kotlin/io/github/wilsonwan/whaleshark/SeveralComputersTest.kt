@@ -1,11 +1,15 @@
 package io.github.wilsonwan.whaleshark
 
+import android.app.Activity
+import android.os.Looper
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.theme.WhalesharkTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -13,6 +17,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
 
 private const val ADDRESS = "https://github.com/acme/atlas.git"
 
@@ -807,6 +813,176 @@ class SeveralComputersTest : ComputersFixture() {
         tag("session-s").assertExists()
         tag("session-u").assertDoesNotExist()
         tag("session-t").assertDoesNotExist()
+    }
+
+    /**
+     * Starts the app anew once it has stored what it keeps, with the last list of each computer.
+     * The computers have the entities given here when they connect.
+     */
+    private suspend fun TestScope.afterRestart(
+        vararg projects: Pair<String, List<JsonObject>>,
+        work: suspend (Map<String, FakeMachine>) -> Unit,
+    ) {
+        settle()
+        val previous = app
+        previous.shownOnly.load()
+        for (machine in previous.shell.machines.value!!) {
+            val list = machine.sessions!!.link.directory.snapshot.value
+            if (list.cursor != null) previous.shell.lists.write(machine.entry.id, list.forTheList())
+        }
+        val fakes = answering(*projects)
+        val fresh = ScriptedApp()
+        fresh.restartWith(previous)
+        fun use(app: ScriptedApp) {
+            ReflectionHelpers.setField(Activity::class.java, compose.activity, "mApplication", app)
+            compose.runOnUiThread {
+                compose.activity.setContent {
+                    WhalesharkTheme { WindowLayers { ShellScreen(app.shell) } }
+                }
+            }
+        }
+        try {
+            compose.waitUntil(10000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                fresh.shell.machines.value != null
+            }
+            use(fresh)
+            settle()
+            work(fakes)
+        } finally {
+            use(previous)
+            fresh.onTerminate()
+        }
+    }
+
+    private suspend fun TestScope.connect(fake: FakeMachine) {
+        fake.connect()
+        settle()
+    }
+
+    private fun TestScope.showOnly(option: String) {
+        press("session-filters")
+        press("show-$option")
+    }
+
+    private val site = FakeMachine.project("w", "site", "/code/site")
+    private val onLaptop =
+        "laptop" to
+            listOf(atlas, site, FakeMachine.session("s", "a"), FakeMachine.session("t", "w"))
+    private val onOffice = "office" to listOf(atlasAt("b"), FakeMachine.session("u", "b"))
+
+    @Test
+    fun theFilterOutlivesTheAppWhileItsComputersAreAway() = runTest {
+        computers(onLaptop, onOffice)
+        showOnly("folder-shared:$KEY")
+        showOnly("computer-laptop")
+        tag("chip-project").assertExists()
+        afterRestart(onLaptop, onOffice) { all ->
+            fun assertLimited() {
+                tag("session-filters").assertContentDescriptionEquals("Filters on")
+                tag("chip-connection").assertContentDescriptionEquals("Remove filter: laptop")
+                tag("chip-project").assertContentDescriptionEquals("Remove filter: Atlas")
+                tag("session-s").assertExists()
+                tag("session-t").assertDoesNotExist()
+                tag("session-u").assertDoesNotExist()
+                val laptop = shell.machines.value!!.single { it.entry.id == "laptop" }
+                assertEquals("a", laptop.project.value)
+            }
+            assertLimited()
+            connect(all.getValue("office"))
+            assertLimited()
+            connect(all.getValue("laptop"))
+            assertLimited()
+            showOnly("all-computers")
+            tag("session-u").assertExists()
+            tag("session-t").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun aFolderOnSeveralComputersIsShownFromEachAfterARestart() = runTest {
+        computers(onLaptop, onOffice)
+        showOnly("folder-shared:$KEY")
+        afterRestart(onLaptop, onOffice) { all ->
+            for (name in listOf(null, "office", "laptop")) {
+                name?.let { connect(all.getValue(it)) }
+                tag("chip-project").assertExists()
+                tag("session-s").assertExists()
+                tag("session-u").assertExists()
+                tag("session-t").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun aFolderRenamedWhileTheAppWasClosedShowsItsNewName() = runTest {
+        computers(onLaptop, onOffice)
+        showOnly("folder-laptop/w")
+        val renamed = FakeMachine.project("w", "shop", "/code/site")
+        val laptop = "laptop" to listOf(atlas, renamed, FakeMachine.session("t", "w"))
+        afterRestart(laptop, onOffice) { all ->
+            tag("chip-project").assertContentDescriptionEquals("Remove filter: site")
+            connect(all.getValue("laptop"))
+            tag("chip-project").assertContentDescriptionEquals("Remove filter: shop")
+            tag("session-t").assertExists()
+            tag("session-u").assertDoesNotExist()
+            assertEquals("shop", app.shownOnly.filter.project?.name)
+        }
+    }
+
+    @Test
+    fun aFolderThatIsGoneFreesTheListOnceItsComputerConnects() = runTest {
+        computers(onLaptop, onOffice)
+        showOnly("folder-laptop/w")
+        val laptop = "laptop" to listOf(atlas, FakeMachine.session("s", "a"))
+        afterRestart(laptop, onOffice) { all ->
+            connect(all.getValue("office"))
+            tag("chip-project").assertExists()
+            tag("session-u").assertDoesNotExist()
+            connect(all.getValue("laptop"))
+            tag("chip-project").assertDoesNotExist()
+            tag("session-u").assertExists()
+            tag("session-s").assertExists()
+        }
+    }
+
+    @Test
+    fun aRemovedConnectionGoesOutOfTheFilter() = runTest {
+        computers(onLaptop, onOffice, "shelf" to listOf(notes, FakeMachine.session("v", "n")))
+        suspend fun remove(name: String) {
+            val left = shell.machines.value!!.map { it.entry }.filter { it.id != name }
+            SavedMachines(app.noBackupFilesDir, app.engine.knownHosts).write(left)
+            shell.load()
+            settle()
+        }
+        showOnly("folder-shared:$KEY")
+        showOnly("computer-office")
+        remove("office")
+        tag("chip-connection").assertDoesNotExist()
+        tag("chip-project").assertExists()
+        tag("session-s").assertExists()
+        tag("session-v").assertDoesNotExist()
+        remove("laptop")
+        tag("chip-project").assertDoesNotExist()
+        tag("session-v").assertExists()
+        assertEquals(HomeFilter(), app.shownOnly.filter)
+    }
+
+    @Test
+    fun aChipThatWasTakenAwayStaysAwayAfterTheNextStart() = runTest {
+        computers(onLaptop, onOffice)
+        showOnly("computer-laptop")
+        showOnly("folder-laptop/w")
+        afterRestart(onLaptop, onOffice) {
+            press("chip-connection")
+            tag("chip-project").assertDoesNotExist()
+            afterRestart(onLaptop, onOffice) {
+                tag("chip-connection").assertDoesNotExist()
+                tag("chip-project").assertDoesNotExist()
+                tag("session-filters").assertContentDescriptionEquals("Filters")
+                for (id in listOf("s", "t", "u")) tag("session-$id").assertExists()
+            }
+        }
     }
 
     private companion object {

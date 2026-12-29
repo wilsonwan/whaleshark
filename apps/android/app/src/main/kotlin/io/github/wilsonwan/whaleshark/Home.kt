@@ -290,12 +290,24 @@ internal fun HomePane(
     )
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    if (filtering)
+        ShownOnlySheet(sources, filter, { filtering = false }) {
+            actions.filter(it)
+            view.toTop()
+        }
     TabPage(
         frame,
         listOfNotNull(
             actions.newSession?.let {
                 HeaderAction(LineIcons.plus, "New session", "new-session", onClick = it)
             },
+            if (search == null)
+                filtersAction(sources, filter) {
+                    start?.toggle(false)
+                    filtering = true
+                }
+            else null,
             if (search == null)
                 HeaderAction(LineIcons.search, "Search", "search") {
                     start?.toggle(false)

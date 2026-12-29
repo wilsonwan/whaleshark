@@ -16,6 +16,22 @@ abstract class ComputersFixture : ShellFixture() {
         off: Set<String> = emptySet(),
         prepare: FakeMachine.() -> Unit = {},
     ): Map<String, FakeMachine> {
+        val fakes = answering(*projects, prepare = prepare)
+        for ((name, fake) in fakes) if (name !in off) fake.connect()
+        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
+            .write(
+                fakes.keys.map { MachineEntry(it, it, "sam", listOf(Address("$it.example", 22))) }
+            )
+        shell.load()
+        settle()
+        return fakes
+    }
+
+    /** What answers for the computers of these names from now on. None is connected. */
+    protected fun TestScope.answering(
+        vararg projects: Pair<String, List<JsonObject>>,
+        prepare: FakeMachine.() -> Unit = {},
+    ): Map<String, FakeMachine> {
         val fakes =
             projects.toMap().mapValues { (_, entities) ->
                 FakeMachine(backgroundScope, entities).apply {
@@ -51,13 +67,6 @@ abstract class ComputersFixture : ShellFixture() {
                 toBring = app.toBring,
             )
         }
-        for ((name, fake) in fakes) if (name !in off) fake.connect()
-        SavedMachines(app.noBackupFilesDir, app.engine.knownHosts)
-            .write(
-                fakes.keys.map { MachineEntry(it, it, "sam", listOf(Address("$it.example", 22))) }
-            )
-        shell.load()
-        settle()
         return fakes
     }
 

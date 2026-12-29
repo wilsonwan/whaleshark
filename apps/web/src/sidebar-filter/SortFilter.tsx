@@ -177,6 +177,7 @@ function Showing() {
   const id = useId();
   const listed = ownSessions(state?.sessions).filter((row) => row.archivedAt === null);
   const { ranks } = useFolderOrder();
+  const projects = state?.projects ?? [];
   const used = new Set(listed.map((row) => row.project));
   const byName = <Row,>(rows: readonly Row[], option: (row: Row) => Option) => {
     const names = new Map<string, Option>();
@@ -190,7 +191,12 @@ function Showing() {
   };
   const options: Record<ShowOnlyKind, Option[]> = {
     projects: byName(
-      state?.projects.filter((row) => used.has(row.id) || only.projects.has(row.name)) ?? [],
+      [
+        ...projects.filter((row) => used.has(row.id) || only.projects.has(row.name)),
+        ...[...only.projects]
+          .filter((name) => !projects.some((row) => row.name === name))
+          .map((name) => ({ id: "", name })),
+      ],
       ({ id: project, name }) => ({
         rank: ranks.get(project),
         value: name,

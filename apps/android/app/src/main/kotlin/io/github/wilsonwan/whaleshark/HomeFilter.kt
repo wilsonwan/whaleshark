@@ -126,29 +126,35 @@ internal fun SearchChips(
                 change(HomeFilter(source.id))
             }
         }
-    val about = sources.filter { filter.connection == null || filter.connection == it.id }
-    val projects = homeProjects(about)
-    val enabled =
-        about
-            .filter { it.connected?.features?.contains(FOLDER_PINS) == true }
-            .mapTo(mutableSetOf()) { it.id }
-    for (project in projects.pinsFirst(LocalReading.current.pinnedFolders, enabled)) key(
-        project.id
-    ) {
+    for (project in folderChoices(sources, filter)) key(project.id) {
         val first = project.places.first()
         val own = ProjectFilter(project)
-        val computers = about.filter { it.id in own.places }.joinToString { it.name }
         HeaderChip(
             project.name,
             "project-${first.project.id}",
             filter.project?.id == project.id,
-            label = if (several) "${project.name}, on $computers" else project.name,
+            label =
+                if (several) "${project.name}, on ${project.computers(sources)}" else project.name,
         ) {
             if (filter.project?.places?.get(first.machine) != first.project.id)
                 change(filter.copy(project = own))
         }
     }
 }
+
+/** The folders on the chosen computer, or on all of them. Pinned ones come first. */
+@Composable
+internal fun folderChoices(sources: List<HomeSource>, filter: HomeFilter): List<JoinedProject> {
+    val about = sources.filter { filter.connection == null || filter.connection == it.id }
+    val enabled =
+        about
+            .filter { it.connected?.features?.contains(FOLDER_PINS) == true }
+            .mapTo(mutableSetOf()) { it.id }
+    return homeProjects(about).pinsFirst(LocalReading.current.pinnedFolders, enabled)
+}
+
+internal fun JoinedProject.computers(sources: List<HomeSource>) =
+    sources.filter { on(it.id) != null }.joinToString { it.name }
 
 /** Shows and changes which connection a page is about. Absent while there is only one. */
 @Composable
