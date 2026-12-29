@@ -235,6 +235,15 @@ export class MissionStore {
       .get(session);
   }
 
+  hasMessage(session: string): boolean {
+    return !!this.#db
+      .prepare(
+        `SELECT 1 FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind') = 'user'
+        LIMIT 1`,
+      )
+      .get(session);
+  }
+
   /** Whether a person wrote a message, or an answer, that the agent of the session got. */
   hasPersonWritten(session: string): boolean {
     return !!this.#db

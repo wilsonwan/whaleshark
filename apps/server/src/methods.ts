@@ -858,6 +858,7 @@ function serverHandlers(
     },
     agentChanged: (id) => browser.withdraw(id),
     modeChanged: (id) => browser.withdrawControl(id),
+    modelLine: (...change) => missions.modelLine(...change),
     jobSecretGiven: (id) => jobs.secretGiven(id),
     archiveJobs: (id) => jobs.archive(id),
     quickReplies: () => sideChats?.quick,

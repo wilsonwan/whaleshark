@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  type AgentModel,
   defaultMissionRules,
   defaultMissionSessions,
   errorCode,
@@ -51,6 +52,7 @@ import { startMode } from "../tools/session-tools.ts";
 import { longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
 import { LeftThreads } from "./left-threads.ts";
+import { modelLine, type ModelChoice } from "./model-line.ts";
 import { filesNamed, namedNote, namesIn, type SentWords } from "./named.ts";
 import { personMessage } from "./person-message.ts";
 import { RuleChanges, type RuleEdit } from "./rule-changes.ts";
@@ -379,6 +381,17 @@ export class Missions {
   of(session: string, parent?: string | null): { id: string; part?: string } | undefined {
     const member = this.#members.get(session) ?? (parent ? this.#owner(parent) : undefined);
     return member && { id: member.mission, ...(member.part !== null && { part: member.part }) };
+  }
+
+  /** The line about another model for a thread or a coordinator that already has a message. */
+  modelLine(
+    session: string,
+    before: ModelChoice,
+    now: ModelChoice,
+    offered: AgentModel | undefined,
+  ): string | undefined {
+    if (!this.#members.has(session) || !this.#store.hasMessage(session)) return undefined;
+    return modelLine(before, now, offered);
   }
 
   #owner(session: string): Member | undefined {
