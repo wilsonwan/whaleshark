@@ -28,6 +28,7 @@ import {
   pane,
   reply,
   row,
+  showMore,
   sourceOf,
   thread,
   threadPlace,
@@ -157,6 +158,7 @@ describe("the menu of a row", () => {
   test("of a resolved thread opens it again and has no pin", async () => {
     const { user, openMenu } = await openProject();
     await user.click(button(/^Resolved/));
+    await showMore(user, "Resolved");
     await openMenu("pairing");
     expect(entries()).toEqual([...rowMenu.filter((name) => name !== "Pin"), "Open again"]);
     await user.keyboard("a");
@@ -223,7 +225,8 @@ describe("the menu of a row", () => {
     else expect(tickOf("names")).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(focused()).toBe(dotsOf("names")));
-    await user.click(row("pairing") ?? button(/^Resolved/));
+    await user.click(button(/^Resolved/));
+    await showMore(user, "Resolved");
     await user.click(row("pairing"));
     await reply();
     expect(bar() === null).toBe(what === "resolve threads");
@@ -305,6 +308,7 @@ describe("resolving", () => {
     });
     expect(line.getAttribute("aria-label")).toMatch(/, Resolved$/);
     await app.user.click(button(/^Resolved/));
+    await showMore(app.user, "Resolved");
     expect(group("Resolved")).toContain("invite");
   });
 

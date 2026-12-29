@@ -79,27 +79,43 @@ export function groupThreads(
   });
 }
 
-export interface ListedGroup extends ThreadGroup {
-  /** Whether its rows are on the screen, and not only its heading. */
-  isShown: boolean;
+/** How many rows a group with a heading has until the person asks for all of them. */
+const rowsAtFirst = 5;
+
+/** What the person did with the groups of one project. */
+export interface GroupFolds {
+  isOpen: (group: GroupKey) => boolean;
+  /** Whether it shows all of its rows once it is open. */
+  isWhole: (group: GroupKey) => boolean;
 }
 
-/** The list of threads as it is drawn. A search opens every group that has something to show. */
+export interface ListedGroup extends ThreadGroup {
+  /** Whether it is open, and not only its heading on the screen. */
+  isShown: boolean;
+  /** Its threads that are on the screen. */
+  rows: readonly Thread[];
+  /** Whether it can leave threads out while it is open. */
+  isLong: boolean;
+  /** How many it leaves out while it is open. */
+  left: number;
+}
+
+/** The list of threads as it is drawn. A search opens every group and leaves nothing out. */
 export function listOfThreads(
   threads: readonly Thread[],
-  {
-    query,
-    view,
-    isOpen,
-  }: { query: string; view: ThreadView; isOpen: (group: GroupKey) => boolean },
+  { query, view, isOpen, isWhole }: { query: string; view: ThreadView } & GroupFolds,
   now: number,
 ): { groups: readonly ListedGroup[]; rows: readonly Thread[] } {
   const isSearching = query.trim() !== "";
-  const groups = groupThreads(namedLike(threads, query), view, now).map((group) => ({
-    ...group,
-    isShown: group.key === "every" || isSearching || isOpen(group.key),
-  }));
-  return { groups, rows: groups.flatMap((group) => (group.isShown ? group.threads : [])) };
+  const groups = groupThreads(namedLike(threads, query), view, now).map(({ key, threads }) => {
+    const showsAll = key === "every" || isSearching;
+    const isShown = showsAll || isOpen(key);
+    const isLong = !showsAll && threads.length > rowsAtFirst;
+    const left = isLong && !isWhole(key) ? threads.length - rowsAtFirst : 0;
+    const rows = isShown ? threads.slice(0, threads.length - left) : [];
+    return { key, threads, isShown, rows, isLong, left };
+  });
+  return { groups, rows: groups.flatMap((group) => group.rows) };
 }
 
 /**
