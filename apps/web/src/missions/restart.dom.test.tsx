@@ -278,6 +278,25 @@ describe("the settings", () => {
     expect(line()).toBeNull();
   });
 
+  test("Pause reaches the server while a restart is still running", async () => {
+    const source = sourceWith();
+    const restarts = holdRestarts(source);
+    const app = await advanced(source);
+    await app.user.click(confirm(await ask(app)));
+    await waitFor(() => expect(document.activeElement).toBe(rowButton()));
+    await app.user.click(settings().getByRole("button", { name: "Pause" }));
+    expect(source.missions!.call).toHaveBeenCalledWith("missions.pause", {
+      id: missionId,
+      paused: true,
+    });
+    expect(settings().getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(rowButton().textContent).toBe("Restarting…");
+    expect(isOff(rowButton())).toBe(true);
+    await restarts.answer();
+    expect(inRow().getByText("This project is paused.")).toBeTruthy();
+    expect(isOff(rowButton())).toBe(true);
+  });
+
   test("a restart goes on when the settings are closed", async () => {
     const source = sourceWith();
     const restarts = holdRestarts(source);

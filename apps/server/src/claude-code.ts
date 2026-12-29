@@ -422,6 +422,7 @@ class ClaudeCodeSession implements AdapterSession {
   #exit: ProcessExit | undefined;
   #silence: unknown;
   #turnRunning = false;
+  #turnStart: "confirmed" | (() => void) | undefined;
   /** The running turn is one that Claude Code began by itself. */
   #ownTurn = false;
   /** The person stopped it, so it begins no turn by itself until the next message. */
@@ -618,6 +619,12 @@ class ClaudeCodeSession implements AdapterSession {
       this.#mapping.turnEndedWithoutResult();
       throw error;
     });
+  }
+
+  whenTurnStarts(started: () => void): void {
+    if (!this.#turnRunning) return;
+    if (this.#turnStart === "confirmed") started();
+    else this.#turnStart = started;
   }
 
   #beginTurn(): UUID {
@@ -995,6 +1002,10 @@ class ClaudeCodeSession implements AdapterSession {
       this.#open.onlyTools && onlyToolsMode,
     );
     if (text === undefined) {
+      if (this.#turnRunning && this.#turnStart !== "confirmed") {
+        this.#turnStart?.();
+        this.#turnStart = "confirmed";
+      }
       if (!this.#cancelsQueued) this.#dropSteers();
       for (const write of this.#steersAwaitingInit.splice(0)) write();
       return undefined;
@@ -1254,6 +1265,7 @@ class ClaudeCodeSession implements AdapterSession {
     this.#limits.clearTurn();
     this.#endPending(this.#interruptAsked);
     this.#turnRunning = false;
+    this.#turnStart = undefined;
     this.#ownTurn = false;
     this.#untaken = undefined;
     this.#awaitingTranscript = undefined;

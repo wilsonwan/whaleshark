@@ -269,6 +269,7 @@ export class Missions {
   #tellingNow = new Map<string, Promise<void>>();
   /** Those whose coordinator is told the news without a wait for an earlier failure. */
   #resumed = new Set<string>();
+  #idleRestarts = new Set<string>();
   #starting = new Map<string, Map<string, Start>>();
   #answering = new Set<string>();
   #failures = new Map<string, number>();
@@ -483,6 +484,7 @@ export class Missions {
       tellsNews: (session) => this.#telling.carried(session).length > 0,
       tellNews: async (id, isOver) => {
         if (this.#store.news(id).length) await this.#tellNow(id, isOver);
+        else this.#idleRestarts.add(id);
       },
       over: (id) => this.#guard(() => this.#restarted(id)),
     });
@@ -762,7 +764,10 @@ export class Missions {
       this.#publishWaiting(mission);
     if (data.archivedAt != null) return;
     if (owner.part === null) {
-      if (runs(data.state)) this.#resumed.delete(mission);
+      if (runs(data.state)) {
+        this.#resumed.delete(mission);
+        this.#idleRestarts.delete(mission);
+      }
       if (previous && runs(previous.data.state) && !runs(data.state)) this.#rested(owner, data);
       else if (previous?.data.queue?.count && !data.queue?.count) this.#arm(mission);
       return;
@@ -2780,7 +2785,8 @@ export class Missions {
       const isHeld = data.state !== "error" && !this.#pauses.isCutOff(coordinator.session);
       if (isHeld || !news.length) return undefined;
     }
-    if (!news.length) return this.#isFull(data) ? Math.max(quietMs, again) : undefined;
+    if (!news.length)
+      return this.#shouldStartAfresh(mission.id, data) ? Math.max(quietMs, again) : undefined;
     const times = [...since.values()];
     const latest = Math.max(...times) + newsQuietMs;
     const quiet = Math.min(latest, Math.min(...times) + longestNewsQuietMs) - now;
@@ -2820,8 +2826,8 @@ export class Missions {
     }
   }
 
-  #isFull({ context }: Session): boolean {
-    return !!context && context.used >= context.limit * fullContext;
+  #shouldStartAfresh(id: string, { context }: Session): boolean {
+    return !this.#idleRestarts.has(id) && !!context && context.used >= context.limit * fullContext;
   }
 
   async #tryWake(id: string): Promise<void> {
@@ -2850,7 +2856,12 @@ export class Missions {
     }
     const { session } = coordinator;
     const data = this.#data(session);
-    if (!restartOver && data && this.#isFull(data) && (await sessions.startAfresh(session)))
+    if (
+      !restartOver &&
+      data &&
+      this.#shouldStartAfresh(id, data) &&
+      (await sessions.startAfresh(session))
+    )
       log(`Gave the coordinator ${session} a fresh conversation`);
     if (!this.#closed && this.#isFirstTurnDue(this.#store.get(id))) {
       if (this.#firstFiles.until(id) > clock.now()) return;

@@ -66,7 +66,7 @@ function Line({ session, project }: { session: string; project: Project }) {
       }
       action={failure && !running ? "Try again" : "Restart"}
       button={button}
-      disabled={isAway || isBusy || isOwn}
+      disabled={isAway || isBusy || running}
       failure={running ? "" : failure}
       onPress={() => void run()}
     />

@@ -503,7 +503,12 @@ export class CutOffStore {
   }
 
   finishStop(session: string): void {
-    if (!this.isStopping(session) || this.#left.has(session) || this.#running.has(session)) return;
+    if (this.#left.has(session) || this.#running.has(session)) return;
+    this.clearStopping(session);
+  }
+
+  clearStopping(session: string): void {
+    if (!this.isStopping(session)) return;
     this.#turns.delete(session);
     this.#write(session);
   }

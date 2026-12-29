@@ -33,7 +33,7 @@ export function Restart() {
           : data.session === null
             ? "The coordinator has not started yet."
             : undefined;
-  const isOff = refusal !== undefined || isBusy;
+  const isOff = refusal !== undefined || isBusy || isRestarting;
   async function run() {
     setAsking(false);
     setDone(false);

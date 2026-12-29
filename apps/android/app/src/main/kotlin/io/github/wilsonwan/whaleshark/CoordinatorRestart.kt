@@ -23,6 +23,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -35,6 +37,10 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
+import java.text.DateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Date
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -105,17 +111,11 @@ internal fun SilentLine(
     val since = mission.silentSince
     val step = restarts.step(id)?.takeIf { !it.done }
     val problem = restarts.problem(id)
-    val words = rememberTimeWords()
-    val now = clock(60_000)
     val text =
         when {
             step != null && (step.inChat || since != null) -> RESTARTING
             problem != null -> problem
-            since != null -> {
-                val today = words.date(since) == words.date(now)
-                "No sign of the coordinator since " +
-                    "${if (today) words.clock(since) else words.full(since)}."
-            }
+            since != null -> "No sign of the coordinator since ${lastSign(since)}."
             else -> return
         }
     SlimLine(
@@ -128,6 +128,21 @@ internal fun SilentLine(
         maxLines = 8,
     ) {
         restarts.restartInChat(id)
+    }
+}
+
+@Composable
+private fun lastSign(since: Long): String {
+    val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0]
+    val now = clock(60_000)
+    return remember(context, locale, since, now) {
+        val zone = ZoneId.systemDefault()
+        fun day(at: Long) = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        val at = Date(since)
+        val time = android.text.format.DateFormat.getTimeFormat(context).format(at)
+        if (day(since) == day(now)) time
+        else "${DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(at)} $time"
     }
 }
 

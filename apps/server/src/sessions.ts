@@ -3238,6 +3238,7 @@ export class Sessions implements ToolSessions {
       throw error;
     } finally {
       deadline.cancel();
+      if (live.restart.begun && !isOver()) this.#cutOff.clearStopping(id);
       live.restart = undefined;
       if (live.turn) live.turn.begun = undefined;
     }
@@ -7933,6 +7934,7 @@ export class Sessions implements ToolSessions {
         told: !!told || replacing,
         ...(input.kind === "compact" && { compact: { lastActivity: next.lastActivity } }),
       });
+      if (live.restart) this.#cutOff.setTurn(next.id, "stopping");
       if (input.kind === "compact" && goesOn) {
         const notice = { kind: "notice", text: compactAgainNotice, startsTurn: true } as const;
         firstSeq = live.timeline.addNow(randomUUID(), notice, now).seq;

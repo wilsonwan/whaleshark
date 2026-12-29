@@ -333,17 +333,29 @@ test("a coordinator that the person had stopped reads the reports that wait, and
   expect(lastTurn(h, chief)).toContain("Search works.");
 });
 
-test("a stopped coordinator without news is awake again after a restart", async () => {
+test.each(["message", "report"])("idle restart keeps a full chat for the next %s", async (next) => {
   const { h, id, chief, threads } = await atWork(["Basket"]);
+  h.report(chief, { type: "context", used: 70, limit: 100 });
   const stopping = await h.send("sessions.stop", { session: chief });
   await h.interrupted(chief);
   await stopping();
   await h.ask("missions.restartCoordinator", { id });
+  await h.wake(hour);
   expect(openings(h, chief)).toHaveLength(1);
   expect(h.data(chief).state).toBe("done");
-  await h.end(threads[0]!, "The basket works.");
+  if (next === "message") {
+    await h.ask("sessions.send", { session: chief, text: "And the total?" });
+    expect(lastTurn(h, chief)).toContain("And the total?");
+  } else {
+    await h.end(threads[0]!, "The basket works.");
+    await h.wake();
+    expect(lastTurn(h, chief)).toContain("The basket works.");
+  }
+  expect(h.agentOf(chief).options.reference).toBe("conversation");
+  await h.end(chief, "The total is twelve.");
   await h.wake();
-  expect(lastTurn(h, chief)).toContain("The basket works.");
+  await h.ask("sessions.send", { session: chief, text: "Thanks" });
+  expect(h.agentOf(chief).options.reference).toBeUndefined();
 });
 
 test("the news is told at once after a restart, also in the wait after a failure", async () => {
@@ -640,8 +652,7 @@ test("the next message tries again after a restart that failed", async () => {
   expect(h.data(chief).state).toBe("working");
 });
 
-test.each(["starts", "fails", "hangs"])("restart waits while a turn %s", async (how) => {
-  const { h, id, chief } = await atWork();
+function holdStart(h: Harness) {
   const open = h.agent.adapter.open.bind(h.agent.adapter);
   let started = () => {};
   vi.spyOn(h.agent.adapter, "open").mockImplementationOnce(async (options) => ({
@@ -650,6 +661,12 @@ test.each(["starts", "fails", "hangs"])("restart waits while a turn %s", async (
       started = confirm;
     },
   }));
+  return () => started();
+}
+
+test.each(["starts", "fails", "hangs"])("restart waits while a turn %s", async (how) => {
+  const { h, id, chief } = await atWork();
+  const started = holdStart(h);
   const pending = (await beginRestart(h, id))();
   await h.interrupted(chief);
   expect(lastTurn(h, chief)).toContain(cutWords);
@@ -788,22 +805,48 @@ test.each(["turn", "background command"])("restart times out while closing a %s"
   else expect(h.data(chief).state).toBe("done");
 });
 
-test("nothing is lost when the server ends in the middle", async () => {
+const restartStages = ["stopping", "opening", "starting", "started"];
+
+test.each(restartStages)("the server crashes with the coordinator %s", async (phase) => {
   const db = sharedDatabase();
   const before = await setup({ db });
   const { id, chief } = await before.begin([]);
   before.report(chief, { type: "reference", reference: "conversation" });
   await before.end(chief, "The plan is made.");
   await before.ask("sessions.send", { session: chief, text: "Look at the basket" });
-  await beginRestart(before, id);
+  if (phase === "opening") before.agent.failures.hold = new Promise(() => {});
+  const started = holdStart(before);
+  const reply = await beginRestart(before, id);
+  if (phase !== "stopping") {
+    await before.interrupted(chief);
+    expect(before.data(chief).state).toBe("working");
+    if (phase === "started") {
+      before.report(chief, {
+        type: "background",
+        works: [{ key: "dev", kind: "command", text: "pnpm dev", since: before.clock.time }],
+      });
+      started();
+      expect((await reply()).result).toEqual({});
+    }
+  }
 
   const after = await setup({ db });
   await after.wake(goOnAfterMs * 3);
+  expect(after.messages(chief).filter((message) => message === "Look at the basket")).toHaveLength(
+    1,
+  );
+  if (phase === "started") {
+    expect(after.data(chief).state).toBe("working");
+    expect(after.agentOf(chief).options.reference).toBe("conversation");
+    expect(lastTurn(after, chief)).toContain("pnpm dev");
+    return;
+  }
   expect(after.agent.opened).toEqual([]);
   expect(after.data(chief).state).toBe("stopped");
   await after.ask("missions.restartCoordinator", { id });
   await after.ask("sessions.send", { session: chief, text: "Are you there?" });
   expect(lastTurn(after, chief)).toContain("Are you there?");
+  expect(after.agentOf(chief).options.reference).toBe("conversation");
 });
 
 test("a compaction that waits to be done again after a restart of the server is not done", async () => {

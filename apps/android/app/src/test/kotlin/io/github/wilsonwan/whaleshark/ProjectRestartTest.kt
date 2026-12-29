@@ -9,9 +9,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -58,9 +57,8 @@ class ProjectRestartTest : ProjectChatFixture() {
             settle()
         }
 
-    private fun clockOf(at: Long, pattern: String = "h:mm a") =
-        DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)
-            .format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
+    private fun clockOf(at: Long) =
+        android.text.format.DateFormat.getTimeFormat(compose.activity).format(Date(at))
 
     private fun FakeMachine.restarts() = params(restart).size
 
@@ -98,11 +96,14 @@ class ProjectRestartTest : ProjectChatFixture() {
     }
 
     @Test
-    fun aTimeOfAnotherDayHasItsDate() = runTest {
+    @Config(qualifiers = "fr-rFR-w400dp-h900dp")
+    fun aTimeOfAnotherDayHasItsDateInThePhonesLocale() = runTest {
         val before = now - 3 * 24 * 3_600_000L
         silent(before)
-        val time = clockOf(before, "EEE d MMM h:mm a")
-        compose.onNodeWithText("No sign of the coordinator since $time.").assertIsDisplayed()
+        val date = DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.FRANCE).format(Date(before))
+        compose
+            .onNodeWithText("No sign of the coordinator since $date ${clockOf(before)}.")
+            .assertIsDisplayed()
     }
 
     @Test
