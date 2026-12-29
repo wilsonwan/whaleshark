@@ -2737,7 +2737,7 @@ test("a name that a person gives to the session of a thread is that of its part"
   h.clock.advance(1000);
   await h.ask("sessions.rename", { session, title: "Window" });
   expect(threads.of(part)).toEqual({ ...resolved, title: "Window" });
-  await h.wake(longestQuietMs);
+  await h.wake(longestNewsQuietMs);
   expect(h.agentOf(chief).turns).toHaveLength(turns);
 
   const restarted = setup({ db: h.db });
