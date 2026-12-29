@@ -71,6 +71,15 @@ export function opensMinimalTurn(item: TimelineItem | undefined) {
   return beginsTurn(item) || (item?.kind === "user" && !item.continuesTurn);
 }
 
+export function continuesAnswer(before: TimelineItem | undefined, item: TimelineItem) {
+  return (
+    before?.kind === "agent" &&
+    item.kind === "agent" &&
+    before.author === item.author &&
+    before.model === item.model
+  );
+}
+
 function closingAnswers(
   items: readonly TimelineItem[],
   mode: Mode,
@@ -78,18 +87,25 @@ function closingAnswers(
   rested: number,
 ) {
   const minimal = mode === "Minimal";
-  const closing = new Set<TimelineItem>();
+  const closing = new Map<TimelineItem, "part" | "last">();
   let answer: TimelineItem | undefined;
   for (const item of items) {
     if (minimal ? opensMinimalTurn(item) || endsTurn(item) : item.kind === "user") {
-      if (answer) closing.add(answer);
+      if (answer) closing.set(answer, "last");
       answer = undefined;
     }
     if (item.kind === "agent") answer = item;
     if (minimal && (item.kind === "tool" || item.kind === "thinking" || item.kind === "user"))
       answer = undefined;
   }
-  if (answer && (!active || (minimal && answer.seq <= rested))) closing.add(answer);
+  if (answer && (!active || (minimal && answer.seq <= rested))) closing.set(answer, "last");
+  if (minimal) {
+    for (let index = items.length - 1; index > 0; index--) {
+      const item = items[index]!;
+      const before = items[index - 1]!;
+      if (closing.has(item) && continuesAnswer(before, item)) closing.set(before, "part");
+    }
+  }
   return closing;
 }
 
@@ -154,7 +170,7 @@ export function readerRows(
       item,
       tight: tight && line,
       divider: label,
-      ...(closing.has(item) && { closing: true }),
+      ...(closing.get(item) === "last" && { closing: true }),
     });
     tight = line;
     if (item.kind === "turn-end") finish();

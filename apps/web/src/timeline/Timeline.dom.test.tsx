@@ -2188,6 +2188,7 @@ describe("the timeline in the app", () => {
       items: [
         userDraft("question"),
         agentDraft("a1", "First answer"),
+        { id: "th", kind: "thinking", text: "Check the figures", streaming: false, time: T0 },
         agentDraft("a2", "Last answer"),
       ],
     });
@@ -2204,6 +2205,7 @@ describe("the timeline in the app", () => {
     setUp({
       items: [
         agentDraft("a1", "First answer"),
+        { id: "th", kind: "thinking", text: "Check the figures", streaming: false, time: T0 },
         agentDraft("a2", "Last answer"),
         {
           kind: "user",
@@ -3113,6 +3115,31 @@ describe("the timeline in the app", () => {
       expect(chat.getByRole("button", { name: "Ran read author, done" })).toBeTruthy();
       expect(chat.queryByRole("button", { name: "Ran read title, done" })).toBeNull();
       expect(chat.getByRole("button", { name: "Show steps" })).toBeTruthy();
+    });
+
+    test("Minimal keeps both parts of a reply together when opening its steps", async () => {
+      setUp({
+        items: [
+          userDraft("u1"),
+          toolDraft("c1", command("read report")),
+          agentDraft("start", "The river is wide."),
+          agentDraft("end", "The bridge is open."),
+          userDraft("u2"),
+          agentDraft("next", "Take the bridge."),
+        ],
+      });
+      act(() => writeSavedSetting("reader.mode", "Minimal"));
+      const region = await open();
+      const chat = within(region);
+      const parts = [...region.querySelectorAll("[data-answer]")];
+      expect(parts.map((part) => part.getAttribute("data-item"))).toEqual(["start", "end", "next"]);
+      expect(parts.map((part) => !!part.querySelector("[data-meta]"))).toEqual([false, true, true]);
+      fireEvent.click(chat.getByRole("button", { name: "Show steps" }));
+      const commandLine = chat.getByRole("button", { name: "Ran read report, done" });
+      expect(commandLine.compareDocumentPosition(chat.getByText("The river is wide."))).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      expect(chat.getByText("The bridge is open.")).toBeTruthy();
     });
 
     test("Minimal finds a correction even when an earlier failed command appears below it", async () => {

@@ -296,6 +296,28 @@ test("Minimal keeps an earlier answer when a question on a partial page needs no
   expect(withTurnWork(rows, items).map(words)).toEqual(["work", "First.", "Next", "Second."]);
 });
 
+test("Minimal puts the work before every part of a split closing answer", () => {
+  const items = itemsOf([
+    asks,
+    says("Looking"),
+    says(" it up."),
+    works,
+    says("The"),
+    says(" river"),
+    says(" is wide."),
+  ]);
+  const read = (active: boolean, rested = -1) =>
+    withTurnWork(conversationRows({ items, mode: "Minimal", active, rested }), items);
+  expect(read(true).map(words)).toEqual(["Ask", "work"]);
+  for (const rows of [read(false), read(true, items.at(-1)!.seq)]) {
+    expect(rows.map(words)).toEqual(["Ask", "work", "The", " river", " is wide."]);
+    expect(rows.slice(2).map((row) => row.kind === "entry" && row.item)).toEqual(items.slice(4));
+    expect(rows.filter((row) => row.kind === "entry" && row.closing)).toMatchObject([
+      { item: items.at(-1) },
+    ]);
+  }
+});
+
 test("a correction keeps its steps while the next request keeps the title as an answer", () => {
   const items = itemsOf([
     (seq) => userItem(seq, "Find the title"),

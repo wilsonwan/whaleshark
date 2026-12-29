@@ -7,6 +7,7 @@ import { groupNews } from "./news";
 import { type OpenedPullsRow, withPulls } from "./opened-pulls";
 import { withoutSteps } from "./project-steps";
 import {
+  continuesAnswer,
   type FileCall,
   type Mode,
   opensMinimalTurn,
@@ -78,7 +79,11 @@ export function conversationRows({
   };
   const first = read(items);
   const places = placeNotes(first, isJoined);
-  const unplaced = places.size ? read(items.filter(({ id }) => !places.has(id))) : first;
+  const unplaced = !places.size
+    ? first
+    : mode === "Minimal"
+      ? first.filter((row) => row.kind !== "entry" || !places.has(row.item.id))
+      : read(items.filter(({ id }) => !places.has(id)));
   const rows = steps ? unplaced : withoutSteps(unplaced);
   const grouped = groupNews(isJoined ? groupWork(rows) : rows, isJoined);
   const all = withPulls(grouped, pulls);
@@ -115,7 +120,7 @@ export function withTurnWork(
   for (let index = start; index < items.length; index++) {
     const item = items[index]!;
     if (opensMinimalTurn(item) || endsTurn(item)) finish(item.seq);
-    if (item.kind === "agent") answer = item.seq;
+    if (item.kind === "agent" && !continuesAnswer(items[index - 1], item)) answer = item.seq;
     if (item.kind === "user") answer = undefined;
     if (item.kind !== "thinking" && item.kind !== "tool") continue;
     answer = undefined;
