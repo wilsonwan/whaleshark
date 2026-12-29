@@ -314,6 +314,37 @@ test("a rate limit ends the rest for its computer only", async () => {
   expect(asked()).toHaveLength(2);
 });
 
+const noNetwork =
+  "The computer with the server cannot reach GitHub: no such host. Check its internet connection, then try again.";
+const down = "GitHub has a problem of its own (HTTP 502). Try again in a few minutes.";
+const mayHave = "The change may have happened. Load the item again. ";
+test.each([
+  [noNetwork, "2 pull requests closed, 1 not closed, 1 not tried", noNetwork, 2],
+  [mayHave + noNetwork, "1 may be closed, 1 not tried", "May be closed. " + noNetwork, 1],
+  [mayHave + down, "1 may be closed, 1 not tried", "May be closed. " + down, 1],
+])(
+  "without GitHub the rest of its computer is not tried: %s",
+  async (message, counts, first, again) => {
+    const { alpha, beta } = await twoComputers();
+    const close = vi
+      .spyOn(alpha, "setPullRequestState")
+      .mockResolvedValue(failed(message, "forge_failed"));
+    const other = vi.spyOn(beta, "setPullRequestState");
+    for (const id of [100, 103])
+      for (const folder of ["alpha", "beta"]) await click(row(id, folder), { ctrlKey: true });
+    await click(within(bar()!).getByRole("button", { name: "Close" }));
+    await confirm();
+    await settle();
+    expect(numbers(close)).toEqual([100]);
+    expect(numbers(other)).toEqual([100, 103]);
+    expect(notice()!.textContent).toContain(counts);
+    expect(notice()!.textContent).toContain(first);
+    expect(notice()!.textContent).toContain("Not tried. " + message.replace(mayHave, ""));
+    await click(button("Try again"));
+    expect(asked()).toHaveLength(again);
+  },
+);
+
 test("Stop lets the request under way end and sends no other", async () => {
   const { forge, close } = await setup();
   const first = deferred<Closed>();

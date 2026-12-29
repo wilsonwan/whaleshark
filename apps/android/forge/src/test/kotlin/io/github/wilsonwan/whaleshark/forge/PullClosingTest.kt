@@ -194,6 +194,49 @@ class PullClosingTest {
     }
 
     @Test
+    fun withoutGitHubTheRestOfItsComputerIsNotTried() = runTest {
+        val noNetwork =
+            "The computer with the server cannot reach GitHub: no such host. " +
+                "Check its internet connection, then try again."
+        val down = "GitHub has a problem of its own (HTTP 502). Try again in a few minutes."
+        val mayHave = "The change may have happened. Load the item again. "
+        for ((said, how) in
+            listOf(
+                noNetwork to NotClosed.How.REFUSED,
+                mayHave + noNetwork to NotClosed.How.UNKNOWN,
+                mayHave + down to NotClosed.How.UNKNOWN,
+            )) {
+            val one = Computer(this, "one")
+            val two = Computer(this, "two")
+            one.fake.connect()
+            two.fake.connect()
+            flush()
+            for (number in listOf(1, 3, 5)) one.refusals[number] = ReplyError("forge_failed", said)
+            val closing = closing()
+            closing.start(
+                listOf(one.toClose(1), two.toClose(2), one.toClose(3), two.toClose(4)) +
+                    one.toClose(5)
+            )
+            flush()
+            assertEquals(said, listOf(1), one.sent)
+            assertEquals(listOf(2, 4), two.sent)
+            assertEquals(2, closing.end.closed)
+            assertEquals(
+                listOf(
+                    Triple(1, how, how == NotClosed.How.REFUSED),
+                    Triple(3, NotClosed.How.UNTRIED, true),
+                    Triple(5, NotClosed.How.UNTRIED, true),
+                ),
+                closing.end.words(),
+            )
+            assertEquals(
+                List(3) { said.removePrefix(mayHave) },
+                closing.end.left.map { it.reason },
+            )
+        }
+    }
+
+    @Test
     fun stopLetsTheRequestUnderWayEnd() = runTest {
         val one = Computer(this)
         one.fake.connect()

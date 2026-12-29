@@ -106,6 +106,9 @@ function withoutRetried(ended: readonly Ended[], pulls: readonly PullToClose[]) 
 const connectionLost = "The connection to the computer was lost.";
 /** What the server puts before the reason when a change was sent and no clear answer came. */
 const mayHaveHappened = /^The change may have happened\. (Load the item again\. )?/;
+/** What the server says when it cannot reach GitHub or GitHub is down. No code stands for this. */
+const gitHubAway =
+  /^(The computer with the server cannot reach GitHub: |GitHub has a problem of its own )/;
 const wholeComputer = new Set<string | undefined>([
   errorCode.forgeRateLimited,
   errorCode.forgeSignedOut,
@@ -117,7 +120,8 @@ const wholeComputer = new Set<string | undefined>([
 function endsComputer({ code, message }: Failure) {
   if (message === appFailures.not_connected || message === appFailures.connection_lost)
     return connectionLost;
-  return wholeComputer.has(code) ? message.replace(mayHaveHappened, "") : undefined;
+  const said = message.replace(mayHaveHappened, "");
+  return wholeComputer.has(code) || gitHubAway.test(said) ? said : undefined;
 }
 
 function notClosed(

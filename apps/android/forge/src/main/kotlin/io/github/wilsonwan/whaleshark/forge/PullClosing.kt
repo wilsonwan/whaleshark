@@ -135,7 +135,7 @@ class PullClosing(private val scope: CoroutineScope) {
                         if (unsent) NotClosed(pull, NotClosed.How.UNTRIED, CONNECTION_LOST)
                         else if (lost) NotClosed(pull, NotClosed.How.UNKNOWN, said, again = false)
                         else NotClosed(pull, NotClosed.How.REFUSED, said)
-                    val halts = result.code in wholeComputer
+                    val halts = result.code in wholeComputer || gitHubAway.any(said::startsWith)
                     if (halts) halted[link] = said
                     if (result.code == "forge_rate_limited") pull.work.coolDown(link, scope)
                     if (lost || !halts && !unsent) changed += pull
@@ -190,6 +190,16 @@ class PullClosing(private val scope: CoroutineScope) {
         /** The failures after which nothing more can be done on the same computer. */
         val wholeComputer =
             setOf("forge_rate_limited", "forge_signed_out", "forge_unavailable", "unknown_method")
+
+        /**
+         * What the server says when it cannot reach GitHub or GitHub is down. No code stands for
+         * this.
+         */
+        val gitHubAway =
+            listOf(
+                "The computer with the server cannot reach GitHub: ",
+                "GitHub has a problem of its own ",
+            )
 
         val Failure.uncertain
             get() = replyLost || message.startsWith(UNCERTAIN)
