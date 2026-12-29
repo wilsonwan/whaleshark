@@ -4,9 +4,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 
 /**
@@ -14,12 +17,51 @@ import androidx.compose.runtime.snapshotFlow
  * in the window when that gets wider.
  */
 @Stable
-internal class MissionListState(var index: Int = 0, var offset: Int = 0) {
+internal class MissionListState(
+    filter: MissionFilter = MissionFilter.ALL,
+    search: String? = null,
+    var index: Int = 0,
+    var offset: Int = 0,
+) {
+    var filter by mutableStateOf(filter)
+
+    /** The text of the search, or null while there is none. */
+    var search by mutableStateOf(search)
+        private set
+
+    /** Whether the search was just opened, so that it takes the focus. */
+    var startsSearch = false
+        private set
+
+    fun openSearch() {
+        startsSearch = true
+        search = ""
+    }
+
+    fun seek(text: String) {
+        search = text
+    }
+
+    fun searchOpened() {
+        startsSearch = false
+    }
+
+    fun closeSearch() {
+        search = null
+    }
+
     companion object {
         val saver =
             listSaver<MissionListState, Any?>(
-                save = { listOf(it.index, it.offset) },
-                restore = { (index, offset) -> MissionListState(index as Int, offset as Int) },
+                save = { listOf(it.filter.name, it.search, it.index, it.offset) },
+                restore = { (filter, search, index, offset) ->
+                    MissionListState(
+                        MissionFilter.valueOf(filter as String),
+                        search as String?,
+                        index as Int,
+                        offset as Int,
+                    )
+                },
             )
     }
 }

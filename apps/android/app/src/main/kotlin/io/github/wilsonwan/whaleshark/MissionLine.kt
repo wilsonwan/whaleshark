@@ -164,6 +164,10 @@ internal fun NonePinned() =
 internal fun ColumnScope.NoMissions(
     able: Boolean,
     create: () -> Unit,
+    /** Shows the archived ones, when there are any. */
+    archived: (() -> Unit)?,
+    /** Whether nothing stands below it, so that it can take the middle of the page. */
+    alone: Boolean,
     modifier: Modifier = Modifier,
     below: LazyListScope.() -> Unit,
 ) =
@@ -173,7 +177,7 @@ internal fun ColumnScope.NoMissions(
             item("about") {
                 Column(
                     Modifier.fillMaxWidth()
-                        .heightIn(min = height)
+                        .heightIn(min = if (alone) height else 0.dp)
                         .padding(horizontal = 32.dp, vertical = 24.dp),
                     Arrangement.Center,
                     Alignment.CenterHorizontally,
@@ -199,6 +203,8 @@ internal fun ColumnScope.NoMissions(
                         icon = LineIcons.plus,
                         onClick = create,
                     )
+                    if (archived != null)
+                        Action("Show archived projects", "projects-archived", onClick = archived)
                 }
             }
             below()

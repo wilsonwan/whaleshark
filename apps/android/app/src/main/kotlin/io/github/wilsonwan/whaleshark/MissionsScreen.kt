@@ -63,18 +63,34 @@ private sealed interface MissionItem {
     }
 
     data class Project(override val key: String) : MissionItem
+
+    data class Nothing(val filter: MissionFilter, val search: String) : MissionItem {
+        override val key = "nothing"
+    }
+
+    data class ArchivedMatches(val count: Int) : MissionItem {
+        override val key = "archived-matches"
+    }
 }
 
-private fun List<MissionSection>.items() = buildList {
-    if (this@items.none { it.group == MissionGroup.PINNED }) {
-        add(MissionItem.Heading(MissionGroup.PINNED))
-        add(MissionItem.NonePinned)
+private fun List<MissionSection>.items(filter: MissionFilter, search: String, archived: Int) =
+    buildList {
+        val sections = this@items
+        if (sections.isEmpty()) add(MissionItem.Nothing(filter, search))
+        else if (
+            filter == MissionFilter.ALL &&
+                search.isEmpty() &&
+                sections.none { it.group == MissionGroup.PINNED }
+        ) {
+            add(MissionItem.Heading(MissionGroup.PINNED))
+            add(MissionItem.NonePinned)
+        }
+        for (section in sections) {
+            section.group?.let { add(MissionItem.Heading(it)) }
+            section.keys.mapTo(this) { MissionItem.Project(it) }
+        }
+        if (archived > 0) add(MissionItem.ArchivedMatches(archived))
     }
-    for (section in this@items) {
-        add(MissionItem.Heading(section.group))
-        section.keys.mapTo(this) { MissionItem.Project(it) }
-    }
-}
 
 @Composable
 internal fun MissionsScreen(
@@ -87,41 +103,70 @@ internal fun MissionsScreen(
     create: () -> Unit,
 ) {
     val rows = missionRows(sources)
-    val next = remember(rows) { rows.values.toList().sections() }
+    val filter = view.filter
+    val search = view.search?.trim().orEmpty()
+    val found = remember(rows, search) { rows.values.toList().named(search) }
+    val next = remember(found, filter) { found.sections(filter) }
     val able = sources.any { it.takesMissions }
     val rest = view.rememberRest(rows.isNotEmpty())
+    val choice = filter to search
     val sections =
         next.after(
-            rest.shownFor(Unit),
+            rest.shownFor(choice),
             if (rest.busy) Hold.ALL else Hold.NONE,
             rows::containsKey,
         )
-    val items = remember(sections) { sections.items() }
-    Follow(rest, Unit, sections, remember(items) { items.map { it.key } })
+    val archived =
+        if (search.isEmpty() || filter == MissionFilter.ARCHIVED) 0 else found.count { it.archived }
+    val items = remember(sections, choice, archived) { sections.items(filter, search, archived) }
+    Follow(rest, choice, sections, remember(items) { items.map { it.key } })
     val now = clock(60_000)
     val current by rememberUpdatedState(rows)
     val opens by rememberUpdatedState(open)
     val acts = remember(rest) { MissionRowActs { key -> rest.press { current[key]?.let(opens) } } }
-    TabPage(frame, refresh = refresh) {
-        if (sections.isEmpty()) {
-            NoMissions(able, create, Modifier.refreshes(refresh)) { connections(sources) }
+    val bare = sections.isEmpty() && filter == MissionFilter.ALL && view.search == null
+    TabPage(
+        frame,
+        actions =
+            buildList {
+                if (!bare)
+                    add(
+                        HeaderAction(LineIcons.search, "Search projects", "projects-search-open") {
+                            view.openSearch()
+                        }
+                    )
+                if (rows.isNotEmpty())
+                    add(HeaderAction("projects-filter") { FilterButton(view, it) })
+            },
+        search = view.search?.let { missionSearch(view, it) },
+        refresh = refresh,
+    ) {
+        if (bare) {
+            val show = { view.filter = MissionFilter.ARCHIVED }
+            NoMissions(
+                able,
+                create,
+                show.takeIf { rows.isNotEmpty() },
+                alone = sources.none { it.needsWords },
+                modifier = Modifier.refreshes(refresh),
+            ) {
+                connections(sources)
+            }
             return@TabPage
         }
-        ListWithAction({
-            FloatingAction("New project", "project-new", LineIcons.plus, able, create)
-        }) { below ->
+        ListWithAction(
+            if (view.search != null) null
+            else ({ FloatingAction("New project", "project-new", LineIcons.plus, able, create) })
+        ) { below ->
             LazyColumn(
                 Modifier.fillMaxSize().testTag("projects").refreshes(refresh).follows(rest),
                 rest.list,
                 contentPadding = PaddingValues(top = 8.dp, bottom = below),
             ) {
                 for (item in items) item(item.key, item::class) {
+                    val moves = Modifier.animateItem(null, fadeOutSpec = null)
                     when (item) {
-                        is MissionItem.Heading ->
-                            SectionHeading(
-                                item.group.title,
-                                Modifier.animateItem(null, fadeOutSpec = null),
-                            )
+                        is MissionItem.Heading -> SectionHeading(item.group.title, moves)
                         MissionItem.NonePinned -> NonePinned()
                         is MissionItem.Project ->
                             rows[item.key]?.let { row ->
@@ -131,9 +176,15 @@ internal fun MissionsScreen(
                                     row.label(now),
                                     selected == row.key,
                                     acts,
-                                    Modifier.animateItem(null, fadeOutSpec = null),
+                                    moves,
                                 )
                             }
+                        is MissionItem.Nothing ->
+                            NothingHere(item.filter, item.search) {
+                                view.filter = MissionFilter.ALL
+                            }
+                        is MissionItem.ArchivedMatches ->
+                            ArchivedMatches(item.count) { view.filter = MissionFilter.ARCHIVED }
                     }
                 }
                 connections(sources)
@@ -153,7 +204,7 @@ private fun ColumnScope.ListWithAction(
     list: @Composable (below: Dp) -> Unit,
 ) {
     val density = LocalDensity.current
-    var foot by remember { mutableStateOf(88.dp) }
+    var foot by remember(action == null) { mutableStateOf(if (action == null) 16.dp else 88.dp) }
     Box(Modifier.weight(1f).fillMaxWidth()) {
         Box(Modifier.fillMaxSize().endsAboveUndo()) { list(foot) }
         if (action != null)
@@ -170,11 +221,16 @@ private fun ColumnScope.ListWithAction(
     }
 }
 
+private val HomeSource.tooOld
+    get() = sessions?.missions?.old == true
+
+private val HomeSource.needsWords
+    get() = connected == null || tooOld
+
 /** What a connection that shows no projects, or old ones, needs. */
 private fun LazyListScope.connections(sources: List<HomeSource>) {
-    for (source in sources) {
-        val old = source.sessions?.missions?.old == true
-        if (source.connected != null && !old) continue
+    for (source in sources.filter { it.needsWords }) {
+        val old = source.tooOld
         item("connection-${source.id}", "connection") {
             Column(
                 Modifier.fillMaxWidth()

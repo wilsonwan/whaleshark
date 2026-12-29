@@ -6,6 +6,8 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.SessionMission
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import java.text.Normalizer
+import java.util.Locale
 
 /** What the sessions and threads of a project say about it. */
 internal data class MissionFacts(
@@ -164,17 +166,54 @@ private val lastActiveFirst =
         .thenBy { it.id }
         .thenBy { it.connection }
 
+/** Which projects the list shows. */
+internal enum class MissionFilter(val label: String, private val kind: String) {
+    ALL("All projects", ""),
+    PINNED("Pinned", "pinned "),
+    ARCHIVED("Archived", "archived ");
+
+    fun takes(row: MissionRow) =
+        when (this) {
+            ALL -> !row.archived
+            PINNED -> row.pinned
+            ARCHIVED -> row.archived
+        }
+
+    val none = "No ${kind}projects."
+
+    fun noMatch(search: String) = "No ${kind}project has \u201c$search\u201d in its name."
+}
+
+private val accents = Regex("\\p{M}+")
+
+private fun String.plain() =
+    accents
+        .replace(Normalizer.normalize(this, Normalizer.Form.NFD), "")
+        .lowercase(Locale.ROOT)
+        .trim()
+
+/** The rows with [search] in their name, whatever its case, accents and outer spaces. */
+internal fun List<MissionRow>.named(search: String): List<MissionRow> {
+    val sought = search.plain()
+    return if (sought.isEmpty()) this else filter { sought in it.name.plain() }
+}
+
 internal enum class MissionGroup(val title: String) {
     PINNED("Pinned"),
     MORE("More projects"),
 }
 
-/** The rows of a [group], by their keys. */
-internal data class MissionSection(val group: MissionGroup, val keys: List<String>)
+/** The rows of a [group], or of a list without groups, by their keys. */
+internal data class MissionSection(val group: MissionGroup?, val keys: List<String>)
 
 /** The groups that have rows, in the order of the page. */
-internal fun List<MissionRow>.sections(): List<MissionSection> {
-    val (pinned, more) = filter { !it.archived }.sortedWith(lastActiveFirst).partition { it.pinned }
+internal fun List<MissionRow>.sections(
+    filter: MissionFilter = MissionFilter.ALL
+): List<MissionSection> {
+    val rows = filter(filter::takes).sortedWith(lastActiveFirst)
+    if (filter != MissionFilter.ALL)
+        return listOf(MissionSection(null, rows.map { it.key })).filter { rows.isNotEmpty() }
+    val (pinned, more) = rows.partition { it.pinned }
     return listOf(MissionGroup.PINNED to pinned, MissionGroup.MORE to more)
         .filter { (_, rows) -> rows.isNotEmpty() }
         .map { (group, rows) -> MissionSection(group, rows.map { it.key }) }

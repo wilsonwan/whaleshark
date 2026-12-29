@@ -317,4 +317,55 @@ class MissionRowsTest {
             resting(case.visible.toList(), places("abcde"), places(case.now)),
         )
     }
+
+    @Test
+    fun aFilterShowsOneListWithoutGroups() {
+        val rows =
+            listOf(row("a", 3), row("b", 2, true), row("c", 1).copy(archived = true), row("d", 9))
+        val cases =
+            mapOf(
+                MissionFilter.ALL to
+                    mapOf(
+                        MissionGroup.PINNED to listOf("b"),
+                        MissionGroup.MORE to listOf("d", "a"),
+                    ),
+                MissionFilter.PINNED to mapOf(null to listOf("b")),
+                MissionFilter.ARCHIVED to mapOf(null to listOf("c")),
+            )
+        for ((filter, groups) in cases) {
+            assertEquals(groups, rows.sections(filter).names())
+            assertEquals(emptyList<MissionSection>(), emptyList<MissionRow>().sections(filter))
+        }
+    }
+
+    @Test
+    fun theSearchLooksPastCaseAccentsAndSpaces() {
+        val rows =
+            listOf(
+                row("Café Öl"),
+                row("The new shop"),
+                row("Old shop").copy(archived = true),
+                row("Shop of a friend").copy(archived = true),
+            )
+        class Case(val search: String, val archived: Int, vararg val names: String)
+        val cases =
+            listOf(
+                Case("", 2, "Café Öl", "The new shop"),
+                Case("  ", 2, "Café Öl", "The new shop"),
+                Case("cafe ol", 0, "Café Öl"),
+                Case("CAFE\u0301", 0, "Café Öl"),
+                Case(" new ", 0, "The new shop"),
+                Case("shop", 2, "The new shop"),
+                Case("garden", 0),
+            )
+        for (case in cases) {
+            val found = rows.named(case.search)
+            assertEquals(
+                case.search,
+                case.names.toList(),
+                found.filterNot { it.archived }.map { it.name },
+            )
+            assertEquals(case.search, case.archived, found.count { it.archived })
+        }
+    }
 }

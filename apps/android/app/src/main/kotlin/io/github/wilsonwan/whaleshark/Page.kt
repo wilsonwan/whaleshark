@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -143,7 +144,8 @@ internal class HeaderAction(
 
 /**
  * A search that takes the place of the buttons and the title, with [chips] in a row under it. The
- * [text] is only what it starts with.
+ * [text] is only what it starts with. When it appears it takes the focus, unless it was there
+ * before and [returns].
  */
 internal class HeaderSearch(
     val text: String,
@@ -153,6 +155,7 @@ internal class HeaderSearch(
     val submit: () -> Unit = {},
     val chips: (@Composable () -> Unit)? = null,
     val searchKey: Any? = null,
+    val returns: Boolean = false,
     val close: () -> Unit,
 )
 
@@ -353,6 +356,8 @@ internal fun MenuItem(
     detail: String? = null,
     enabled: Boolean = true,
     alert: Boolean = false,
+    /** Whether this is the chosen one, in a menu of which one entry always is. */
+    chosen: Boolean? = null,
     choose: () -> Unit,
 ) =
     DropdownMenuItem(
@@ -369,6 +374,9 @@ internal fun MenuItem(
             }
         },
         leadingIcon = icon?.let { { Icon(it, contentDescription = null, Modifier.size(20.dp)) } },
+        trailingIcon =
+            if (chosen != true) null
+            else ({ Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp)) }),
         enabled = enabled,
         colors =
             if (alert)
@@ -376,7 +384,10 @@ internal fun MenuItem(
                     MenuDefaults.itemColors(textColor = it, leadingIconColor = it)
                 }
             else MenuDefaults.itemColors(),
-        modifier = Modifier.heightIn(min = touchTarget).testTag(tag),
+        modifier =
+            Modifier.heightIn(min = touchTarget).testTag(tag).semantics {
+                if (chosen != null) selected = chosen
+            },
         onClick = choose,
     )
 
@@ -440,7 +451,7 @@ private fun SearchField(search: HeaderSearch, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    var asked by rememberSaveable { mutableStateOf(false) }
+    var asked by rememberSaveable { mutableStateOf(search.returns) }
     LaunchedEffect(Unit) {
         if (!asked) focus.requestFocus()
         asked = true

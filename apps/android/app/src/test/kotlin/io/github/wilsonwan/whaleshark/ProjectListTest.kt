@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties.ContentDescription
+import androidx.compose.ui.semantics.SemanticsProperties.LiveRegion
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
@@ -60,6 +61,12 @@ class ProjectListTest : ShellFixture() {
         project("shop", "The new shop", needsYou = 2)
         project("garden", "Garden for the street")
         project("letters", "Letters to the city")
+    }
+
+    private fun FakeMachine.withArchived() {
+        three()
+        project("old", "The old shop", archivedAt = now - 5 * HOUR)
+        project("older", "An older shop", archivedAt = now - 9 * HOUR)
     }
 
     private suspend fun TestScope.open(
@@ -199,6 +206,104 @@ class ProjectListTest : ShellFixture() {
         settle()
         tag(row("shop")).assertIsDisplayed()
         compose.onNodeWithText("Give away a stream of work").assertDoesNotExist()
+    }
+
+    @Test
+    fun withOnlyArchivedProjectsThePageLeadsToThem() = runTest {
+        open { project("old", "The old shop", archivedAt = now - 5 * HOUR) }
+        compose.onNodeWithText("Give away a stream of work").assertIsDisplayed()
+        tag("projects-search-open").assertDoesNotExist()
+        tag("projects-filter").assertContentDescriptionEquals("Filter: All projects")
+        press("projects-archived")
+        tag("projects-filter").assertContentDescriptionEquals("Filter: Archived")
+        assertEquals("The old shop, archived, 5 h ago", heard("old"))
+    }
+
+    @Test
+    fun theFilterShowsPinnedOrArchivedProjects() = runTest {
+        val fake = open { withArchived() }
+        tag(row("old")).assertDoesNotExist()
+        press("projects-filter")
+        tag("projects-filter-ALL").assertIsSelected()
+        tag("projects-filter-PINNED").assertIsNotSelected()
+        press("projects-filter-PINNED")
+        compose.onNodeWithText("No pinned projects.").assertIsDisplayed()
+        press("projects-all")
+        order("shop", "garden", "letters")
+        change(fake, chat("garden", now) { put("pinnedAt", 1) })
+        press("projects-filter")
+        press("projects-filter-PINNED")
+        tag(row("garden")).assertIsDisplayed()
+        tag(row("shop")).assertDoesNotExist()
+        compose.onNodeWithText("Pinned").assertDoesNotExist()
+        press("projects-filter")
+        press("projects-filter-ARCHIVED")
+        order("old", "older")
+        tag(row("garden")).assertDoesNotExist()
+    }
+
+    private fun TestScope.seek(text: String) {
+        tag("projects-search").performTextClearance()
+        tag("projects-search").performTextInput(text)
+        settle()
+    }
+
+    @Test
+    fun aSearchFindsNamesAndSaysHowManyAreArchived() = runTest {
+        open { withArchived() }
+        press("projects-search-open")
+        tag("projects-search").assertIsFocused()
+        tag("project-new").assertDoesNotExist()
+        seek(" SHÓP ")
+        tag(row("shop")).assertIsDisplayed()
+        tag(row("garden")).assertDoesNotExist()
+        tag("projects-none-pinned").assertDoesNotExist()
+        compose.onNodeWithText("More projects").assertIsDisplayed()
+        tag("projects-archived-matches").assertTextEquals("2 archived projects match")
+        seek("castle")
+        compose
+            .onNodeWithText("No project has \u201ccastle\u201d in its name.")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(LiveRegion))
+        seek("shop")
+        press("projects-archived-matches")
+        order("old", "older")
+        tag("projects-search").assertTextEquals("shop")
+        systemBack()
+        settle()
+        tag("projects-search").assertDoesNotExist()
+        order("old", "older")
+    }
+
+    @Test
+    fun backFromAProjectLeadsToTheSearch() = runTest {
+        open()
+        press("projects-search-open")
+        seek("garden")
+        press(row("garden"))
+        tag("projects").assertDoesNotExist()
+        systemBack()
+        settle()
+        tag("projects-search").assertTextEquals("garden").assertIsNotFocused()
+        tag(row("garden")).assertIsDisplayed()
+        tag(row("shop")).assertDoesNotExist()
+    }
+
+    @Test
+    fun filterAndSearchSurviveARecreatedActivity() = runTest {
+        open { withArchived() }
+        press("projects-filter")
+        press("projects-filter-ARCHIVED")
+        press("projects-search-open")
+        seek("older")
+        compose.activityRule.scenario.recreate()
+        settle()
+        tag("projects-search").assertTextEquals("older")
+        tag(row("older")).assertIsDisplayed()
+        tag(row("old")).assertDoesNotExist()
+        systemBack()
+        settle()
+        tag("projects-filter").assertContentDescriptionEquals("Filter: Archived")
     }
 
     @Test

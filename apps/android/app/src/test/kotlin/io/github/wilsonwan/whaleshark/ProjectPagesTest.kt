@@ -708,31 +708,37 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
 
     @Test
     @Config(qualifiers = "w1000dp-h800dp")
-    fun theArchivedGroupOfAWideWindowStaysOpen() = runTest {
+    fun theFilterOfAWideWindowStays() = runTest {
         val fake = open()
         val old = "project-${ScriptedMissions.id("old")}"
-        go("place-MISSIONS", "projects-archived", "project-$shop")
-        assertChat()
+        go("place-MISSIONS", "projects-filter", "projects-filter-ARCHIVED", old)
+        tag("overview").assertExists()
         back()
         tag(old).assertExists()
+        tag("project-$shop").assertDoesNotExist()
         fillIn()
         go("project-send")
         tag(STARTING).assertExists()
-        back()
         tag(old).assertExists()
-        go("project-$made")
-        tag("overview").assertExists()
         fake.coordinatorStarts()
         settle()
         assertCoach()
+        tag(old).assertExists()
         back()
         tag(old).assertExists()
+        go("projects-filter", "projects-filter-ALL")
+        tag("project-$shop").assertExists()
     }
 
     @Test
     fun aProjectWithoutAChatOpensAsItsOverview() = runTest {
         open()
-        go("place-MISSIONS", "projects-archived", "project-${ScriptedMissions.id("old")}")
+        go(
+            "place-MISSIONS",
+            "projects-filter",
+            "projects-filter-ARCHIVED",
+            "project-${ScriptedMissions.id("old")}",
+        )
         assertOverview()
         tag("project-bring-back").assertExists()
         go("overview-RULES")

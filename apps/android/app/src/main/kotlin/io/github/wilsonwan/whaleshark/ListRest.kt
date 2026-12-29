@@ -61,6 +61,7 @@ internal class ListRest(val list: LazyListState) {
     /** Takes in what the list shows now, and whether rows moved by themselves. */
     fun show(choice: Any?, sections: List<MissionSection>, keys: List<Any>): Boolean {
         val same = choice == this.choice
+        if (!same && this.choice != null) list.requestScrollToItem(0)
         val before = places
         shown = sections
         this.choice = choice

@@ -1065,7 +1065,8 @@ class MissionsTest : ShellFixture() {
         compose.onNodeWithText("Give away a stream of work").assertIsDisplayed()
         tag("project-new").assertIsDisplayed().assertIsEnabled()
         go("projects-archived")
-        tag("project-${id("shop")}").assert(hasText("Archived"))
+        tag("project-${id("shop")}")
+            .assertContentDescriptionContains("New shop, archived", substring = true)
     }
 
     @Test

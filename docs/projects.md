@@ -108,6 +108,14 @@ what there is to say:
 
 **New project** is the button at the lower right.
 
+### Search and filter
+
+Press the magnifying glass and type a part of the name. Capital letters and accents make no
+difference. When archived projects match too, the last line says how many. Press it to see them.
+
+The button beside the magnifying glass chooses what the list shows: **All projects**, **Pinned** or
+**Archived**. It is coloured while you do not see all of them.
+
 ## Follow it
 
 A project opens as a chat with its coordinator. You can write to it at any time. Reports of its
