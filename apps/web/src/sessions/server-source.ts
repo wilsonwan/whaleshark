@@ -2445,9 +2445,10 @@ export function createServerSource(
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
+      const takesChanged = changed?.agentDetails ? settings?.agentDetails : announces(feature);
       return error
         ? failed(error, "invalid_params")
-        : call("settings.update", changed && announces(feature) ? change : values, done);
+        : call("settings.update", changed && takesChanged ? change : values, done);
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value, replace) => {

@@ -405,7 +405,7 @@ function Detail({
         </h3>
         {usualName !== undefined && <p className="text-small text-muted">{usualName}</p>}
       </div>
-      {isRemovedFrom(copies) && <RemovedNotice copies={removedAt} />}
+      {isRemovedFrom(copies) && <RemovedNotice copies={removedAt} combined />}
       {value && kept.length > 0 && !isRemovedFrom(copies) && (
         <Switch
           label="Turned on"

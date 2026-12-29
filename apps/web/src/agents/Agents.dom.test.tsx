@@ -1711,6 +1711,7 @@ describe("the agents of several computers", () => {
     await user.type(screen.getByRole("textbox", { name: "Name for Future" }), "Night shift{Enter}");
     expect(a.requests.findLast((r) => r.method === "settings.update")?.params).toEqual({
       agentDetails: { future: { name: "Night shift" } },
+      changed: { agentDetails: ["future"] },
       scope: "everywhere",
     });
     expect(b.waiting()).not.toContain("settings.update");
@@ -1747,9 +1748,14 @@ describe("the agents of several computers", () => {
       },
     });
     await listed([{ ...target, state: "outdated", setup: sampleSetup }]);
-    const group = within(screen.getByRole("region", { name: "Removed" }));
+    const group = () => within(screen.getByRole("region", { name: "Removed" }));
     expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
-    await user.click(group.getByRole("button", { name: "Add back Future" }));
+    await user.click(group().getByRole("button", { name: "Future" }));
+    expect(
+      await screen.findByText(new RegExp(`^You removed this agent on desk and ${long}\\.`)),
+    ).toBeTruthy();
+    await user.click(button("Back to agents"));
+    await user.click(group().getByRole("button", { name: "Add back Future" }));
     for (const fake of [a, b])
       expect(fake.requests.findLast((r) => r.method === "settings.update")?.params).toMatchObject({
         agentPreferences: {},

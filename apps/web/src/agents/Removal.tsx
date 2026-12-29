@@ -1,7 +1,7 @@
 import { useEffect, useState, type RefObject } from "react";
 import { AgentMark } from "../agent-line/AgentMark";
 import type { Agent } from "../sessions";
-import { SettingsGroup, useTargetSetting, type SettingsTarget } from "../settings";
+import { listNames, SettingsGroup, useTargetSetting, type SettingsTarget } from "../settings";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { ConfirmRemoval } from "../ui/Dialog";
@@ -86,18 +86,22 @@ export function RemoveAgent({ copy, on = "" }: { copy: AgentCopy; on?: string })
 export function RemovedNotice({
   copies,
   on = "",
+  combined = false,
 }: {
   copies: readonly AgentCopy[];
   /** Where, when the page has several computers. */
   on?: string;
+  /** Whether it is for all of the copies on a page of several computers. */
+  combined?: boolean;
 }) {
   const { agent } = copies[0]!;
+  const from = combined ? ` on ${listNames(copies.map(({ name }) => name))}` : on;
   const { disabled, turn } = usePower(copies, agent.id);
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <p className="min-w-40 flex-1 text-small text-muted">
-        You removed this agent{on || " from this computer"}. Its program and your conversations are
-        still there.
+        You removed this agent{from || " from this computer"}. Its program and your conversations
+        are still there.
       </p>
       <Button disabled={disabled} onClick={() => void turn("on")}>
         Add back{on}
