@@ -63,6 +63,7 @@ import { SubagentStopContext } from "./SubagentLine";
 import { watchScrollIntent, distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { createRowKeeper } from "./keep-rows";
+import { createMadeReader } from "./made-files";
 import { PageError, MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
 import { ShowRequest } from "./RequestButton";
@@ -334,6 +335,11 @@ export function Timeline({
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
+  const [readMade] = useState(createMadeReader);
+  const made = useMemo(
+    () => readMade(all, { isActive: active, hasNewer: !!gap }),
+    [readMade, all, active, gap],
+  );
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
   const [links, setLinks] = useState<SessionLinks | null>(null);
   const [groupRows] = useState(createRowGrouper);
@@ -383,10 +389,11 @@ export function Timeline({
           requestSeq,
           revealed,
           pulls,
+          made,
           moments,
         }),
       ),
-    [keepRows, items, running, mode, active, names, requestSeq, revealed, pulls, moments],
+    [keepRows, items, running, mode, active, names, requestSeq, revealed, pulls, made, moments],
   );
   const chatThreads = useChatThreads(session);
   const {

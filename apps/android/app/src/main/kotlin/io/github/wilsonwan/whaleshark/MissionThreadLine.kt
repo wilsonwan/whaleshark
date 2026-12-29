@@ -88,7 +88,7 @@ private val ThreadState.words
     get() = if (this == ThreadState.QUEUED) STARTS_LATER.lowercase() else group.title.lowercase()
 
 @Composable
-private fun rememberFace(threads: ChatThreads, thread: ThreadMention): ThreadFace {
+internal fun rememberFace(threads: ChatThreads, thread: ThreadMention): ThreadFace {
     DisposableEffect(threads, thread.id) {
         val hide = threads.show(thread.id)
         onDispose(hide)

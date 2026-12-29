@@ -1,4 +1,5 @@
 import { joinRequests } from "./joined-requests";
+import { type MadePlaces, withMade } from "./made-files";
 import { lastTime, markRows } from "./marks";
 import type { TimelineItem } from "./model";
 import { groupNews } from "./news";
@@ -18,6 +19,8 @@ export interface ConversationParts {
   /** The id of a message that shows in every mode. */
   revealed?: string | undefined;
   pulls?: readonly OpenedPullsRow[];
+  /** The files that stand under messages about threads. */
+  made?: MadePlaces;
   /** What is known of the time before the items, where the conversation says when things were said. */
   moments?: Moments | null;
 }
@@ -40,6 +43,7 @@ export function conversationRows({
   requestSeq,
   revealed,
   pulls = [],
+  made = new Map(),
   moments = null,
 }: ConversationParts): readonly TimelineRow[] {
   const isJoined = mode === "Balanced";
@@ -56,5 +60,5 @@ export function conversationRows({
         seen: moments.seen,
       })
     : all;
-  return leadNews(hangNotes(marked, items, places));
+  return withMade(leadNews(hangNotes(marked, items, places)), made);
 }

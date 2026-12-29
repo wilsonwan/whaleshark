@@ -79,6 +79,7 @@ internal fun ConversationItem(
         RowPart.EARLIER ->
             return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
         RowPart.CARD -> return
+        RowPart.MADE -> return ThreadFiles(row) { open(row.key) }
         RowPart.ITEM -> {
             val told = item.content as? ItemContent.User
             if (told?.news != null) return NewsText(told.text)

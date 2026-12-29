@@ -72,6 +72,7 @@ function startOf(row: TimelineRow): number {
       return startOf(row.steps[0]!);
     case "request":
     case "pulls":
+    case "made":
       return row.seq;
   }
 }

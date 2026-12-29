@@ -30,9 +30,10 @@ private class Spot(val after: Int, val loaded: Boolean = true)
  * there are messages after the last loaded one.
  *
  * The request of a thread stands after the first news about the thread since then, and after the
- * sentence that this news leads to. An ask stands where a line about a thread that was started then
- * would stand. Everything else stands after the last row that began before it. An open card whose
- * place is not there yet stands above the first row, and an answered one is left out.
+ * sentence that this news leads to with its files. An ask stands where a line about a thread that
+ * was started then would stand. Everything else stands after the last row that began before it. An
+ * open card whose place is not there yet stands above the first row, and an answered one is left
+ * out.
  */
 internal fun List<ConversationRow>.withCards(
     cards: List<CardPlace>,
@@ -126,7 +127,7 @@ private class Spots(
         return rows
             .indexOfFirst { it.key == key && it.part == RowPart.ITEM }
             .takeIf { it >= 0 }
-            ?.let { Spot(it) }
+            ?.let { Spot(rows.pastFiles(it)) }
     }
 
     private fun standing(at: Long): Spot? {
@@ -161,7 +162,7 @@ private class Spots(
 
     private companion object {
         val marks = setOf(RowPart.TIME, RowPart.NEW)
-        val summaries = setOf(RowPart.CHANGES, RowPart.LINKS)
+        val summaries = setOf(RowPart.CHANGES, RowPart.LINKS, RowPart.MADE)
     }
 }
 
@@ -170,8 +171,12 @@ private fun List<ConversationRow>.endOfNews(index: Int): Int {
     var end = index
     if (this[index].opened)
         while (getOrNull(end + 1)?.let { it.isNews || it.part in quietParts } == true) end++
-    return if (this[index].leads) end + 1 else end
+    return if (this[index].leads) pastFiles(end + 1) else end
 }
+
+/** The row with the files of the sentence at [index], or that row itself without any. */
+private fun List<ConversationRow>.pastFiles(index: Int) =
+    if (getOrNull(index + 1)?.part == RowPart.MADE) index + 1 else index
 
 /** When the first thing in the row began. */
 private val ConversationRow.begins

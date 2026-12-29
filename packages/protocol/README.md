@@ -3731,6 +3731,21 @@ decisions were `decided` since the last one. A client shows it as one line.
 and at most 20, in the order in which the news names them first. The `session` of
 each is the one of its latest news.
 
+`files`, when it is there, names the files that these threads made or changed, at
+most 20, and `moreFiles` counts the others. They come only with the news that a
+thread ended its turn, stopped or failed, and only from the edits of its own agent
+that took effect: not from a command or a subagent. Each edit is told once. News
+of a coordinator’s turn that did not end well is told again with its files. A file
+stands once, as it was left: `change` is `added` for one that the thread made,
+also when it changed it later, and `modified` for every other; an unknown word is
+read as `modified`. A renamed file has its new path, and a deleted one is left out,
+as is one that the server could not read, or outside of the folder of its
+`session`. The files stand in the order of `threads`, and of each thread those it
+made come first. `size` and `mediaType` are those of that moment, and the item
+never changes: a client reads the file as it is now, with `media.read` or
+`files.read` and the `session` and `path`. When the files took too long to find,
+the news has none, and the next one about the thread names them.
+
 That a session of a part ended its turn is told when no part works any more. A
 part works while a session of it has a turn that waits for nobody, a subagent
 that runs, or a queued message that goes out by itself, and while it is `queued`. An end is told without

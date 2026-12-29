@@ -707,7 +707,7 @@ internal fun ShellScreen(shell: Shell) {
                     val opened = if (machine != null) session else null
                     fun closeFiles() {
                         if (
-                            over == FILES &&
+                            (over == FILES || isThreadFile(over)) &&
                                 place == Place.SESSIONS &&
                                 pages.isEmpty() &&
                                 session == opened &&
@@ -2067,6 +2067,24 @@ internal fun ShellScreen(shell: Shell) {
                                                                                     place ==
                                                                                         Place
                                                                                             .SESSIONS,
+                                                                                ::closeFiles,
+                                                                            )
+                                                                    isThreadFile(route) ->
+                                                                        if (opened != null)
+                                                                            ThreadFileRoute(
+                                                                                route,
+                                                                                current,
+                                                                                opened,
+                                                                                over == route &&
+                                                                                    place ==
+                                                                                        Place
+                                                                                            .SESSIONS,
+                                                                                {
+                                                                                    openSession(
+                                                                                        current,
+                                                                                        it,
+                                                                                    )
+                                                                                },
                                                                                 ::closeFiles,
                                                                             )
                                                                     route == TERMINAL ->

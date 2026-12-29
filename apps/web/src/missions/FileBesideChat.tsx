@@ -184,6 +184,7 @@ function FileWindow({
     button.focus();
   }, [hasChat, isOnlyChat]);
 
+  const media = useMemo(() => ({ mission: id, file: entry.id }), [id, entry.id]);
   const newer = replacementOf(entry, list?.entries);
   const openNewer = (next: MissionLibraryEntry) => {
     const isInChat = !isOnlyChat && chat.current?.contains(document.activeElement);
@@ -246,7 +247,8 @@ function FileWindow({
           <FileLook
             key={entry.id}
             source={source}
-            mission={id}
+            media={media}
+            path={entry.path}
             entry={entry}
             notice={!isOnlyChat && notice}
           >

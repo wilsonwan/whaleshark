@@ -1,6 +1,7 @@
 import "./thread-commands";
 
 export { openById } from "./act";
+export { type MadeFile, MadeFiles } from "./MadeFiles";
 export { MissionIcon } from "./Icon";
 export { MissionFound, ThreadFound } from "./SearchRows";
 export { findMissions, findWithin, type KnownMission, type KnownThread } from "./search";

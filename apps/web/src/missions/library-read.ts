@@ -5,39 +5,47 @@ import {
   type MissionLibraryEntry,
 } from "@whaleshark/protocol";
 import { png } from "../pictures";
-import type { Failure, SessionSource } from "../sessions";
+import type { Failure, MediaSource, SessionSource } from "../sessions";
 import { nameOf } from "./library-view";
 
 /** How much of a text is read to show it, and the most that is copied. */
 export const maxShownText = 1024 * 1024;
 const maxSmallPicture = 5 * 1024 * 1024;
+const maxShownPicture = 20 * 1024 * 1024;
+
+/** What a file is shown by. */
+export type FileFacts = Pick<
+  MissionLibraryEntry,
+  "kind" | "path" | "mediaType" | "size" | "version"
+>;
 
 const photos: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-const isPhoto = ({ mediaType }: MissionLibraryEntry) => photos.includes(mediaType ?? "");
-const isDrawing = ({ mediaType, size }: MissionLibraryEntry) =>
+const isPhoto = ({ mediaType }: FileFacts) => photos.includes(mediaType ?? "");
+const isDrawing = ({ mediaType, size }: FileFacts) =>
   mediaType === "image/svg+xml" && size <= maxReadSvgBytes;
 
 /** How a file is shown when it is opened. */
 export type Look = "picture" | "text" | "media" | "none";
 
-export function lookOf(entry: MissionLibraryEntry): Look {
+export function lookOf(entry: FileFacts): Look {
+  if (isPhoto(entry) && entry.size > maxShownPicture) return "none";
   if (isPhoto(entry) || isDrawing(entry)) return "picture";
   if (isText(entry)) return "text";
   return mediaTypeFor(entry.path) ? "media" : "none";
 }
 
 /** Whether the row of a file can show a small picture of it. */
-export const hasSmallPicture = (entry: MissionLibraryEntry) =>
+export const hasSmallPicture = (entry: FileFacts) =>
   (isPhoto(entry) && entry.size <= maxSmallPicture) || isDrawing(entry);
 
 /** What can be put on the clipboard. */
-export function copiesAs(entry: MissionLibraryEntry): "text" | "picture" | undefined {
+export function copiesAs(entry: FileFacts): "text" | "picture" | undefined {
   if (entry.kind !== "file") return undefined;
-  if (isPhoto(entry)) return "picture";
+  if (isPhoto(entry)) return entry.size <= maxShownPicture ? "picture" : undefined;
   return isText(entry) && entry.size <= maxShownText ? "text" : undefined;
 }
 
-const isText = ({ mediaType }: MissionLibraryEntry) =>
+const isText = ({ mediaType }: FileFacts) =>
   /^(?:text\/|application\/json$|image\/svg)/.test(mediaType ?? "");
 
 /** A file that could not be read, with the words for it. */
@@ -55,9 +63,22 @@ export interface FileOfProject {
   entry: MissionLibraryEntry;
 }
 
+/** A file to read, wherever it is. */
+export interface ReadableFile {
+  source: SessionSource;
+  media: MediaSource;
+  entry: FileFacts;
+}
+
+export const ofProject = ({ source, mission, entry }: FileOfProject): ReadableFile => ({
+  source,
+  media: { mission, file: entry.id },
+  entry,
+});
+
 /** The first bytes of a file, `most` of them or all. */
 export async function readBytes(
-  { source, mission, entry }: FileOfProject,
+  { source, media, entry }: ReadableFile,
   signal?: AbortSignal,
   most = Infinity,
 ): Promise<Uint8Array<ArrayBuffer>> {
@@ -65,14 +86,11 @@ export async function readBytes(
   const bytes = new Uint8Array(length);
   for (let offset = 0; offset < length;) {
     signal?.throwIfAborted();
-    const part = await source.readMedia(
-      { mission, file: entry.id },
-      {
-        offset,
-        length: Math.min(mediaPageBytes, length - offset),
-        ...(entry.version !== null && { version: entry.version }),
-      },
-    );
+    const part = await source.readMedia(media, {
+      offset,
+      length: Math.min(mediaPageBytes, length - offset),
+      ...(entry.version !== null && { version: entry.version }),
+    });
     if (!part.ok) throw new ReadError(part.failure);
     if (!part.value.bytes.length) throw new ReadError({ message: "The file could not be read." });
     bytes.set(part.value.bytes, offset);
@@ -103,13 +121,13 @@ export function dataUrl(blob: Blob): Promise<string> {
 }
 
 /** A picture as an address for an `img`. */
-export async function pictureOf(file: FileOfProject, signal?: AbortSignal): Promise<string> {
+export async function pictureOf(file: ReadableFile, signal?: AbortSignal): Promise<string> {
   const bytes = await readBytes(file, signal);
   return dataUrl(new Blob([bytes], { type: file.entry.mediaType ?? "" }));
 }
 
 /** Puts a text or a picture on the clipboard. Browsers need it asked for before the file is read. */
-export async function copyFile(file: FileOfProject): Promise<void> {
+export async function copyFile(file: ReadableFile): Promise<void> {
   if (copiesAs(file.entry) === "picture") {
     const picture = pictureOf(file).then(png);
     return navigator.clipboard.write([new ClipboardItem({ "image/png": picture })]);
@@ -125,12 +143,8 @@ export async function copyFile(file: FileOfProject): Promise<void> {
 }
 
 /** Saves a file under its name. */
-export async function download({ source, mission, entry }: FileOfProject): Promise<void> {
-  const opened = await source.openMedia(
-    { mission, file: entry.id },
-    nameOf(entry.path),
-    entry.version ?? undefined,
-  );
+export async function download({ source, media, entry }: ReadableFile): Promise<void> {
+  const opened = await source.openMedia(media, nameOf(entry.path), entry.version ?? undefined);
   if (!opened.ok) throw new ReadError(opened.failure);
   try {
     if (!(await opened.value.save())) throw new ReadError({ message: "Could not save the file." });

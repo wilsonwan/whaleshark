@@ -199,6 +199,8 @@ internal fun Conversation(
     val seenBefore = machine.unseen.before(store.session)
     val arrangement = remember(store) { ShownRows() }
     val withCards = remember(store) { ShownRows() }
+    val madeFiles = remember(store) { MadeReader() }
+    val runs = session.state == SessionState.WORKING || session.state == SessionState.NEEDS_YOU
     val cards =
         rememberChatCards(
             machine,
@@ -219,7 +221,7 @@ internal fun Conversation(
                 next.snapshot.cursor == null || next.snapshot.older,
                 next.snapshot.pageBoundary,
             )
-        return arrangement.of(next, connected, works, pulls, chat, coordinator, view) {
+        return arrangement.of(next, connected, works, pulls, chat, coordinator, view, runs) {
             val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
             val all =
                 next.rows
@@ -228,7 +230,9 @@ internal fun Conversation(
             val rows =
                 when (chat) {
                     null -> all
-                    ChatKind.COORDINATOR -> all.asChat(view, next.keys)
+                    ChatKind.COORDINATOR ->
+                        all.asChat(view, next.keys)
+                            .withMade(madeFiles.read(next.snapshot, runs), view.opened)
                     ChatKind.THREAD -> all.asThread(view, coordinator)
                 }
             MadeRows(rows, all, view)
@@ -292,6 +296,7 @@ internal fun Conversation(
             pulls,
             chat,
             coordinator,
+            runs,
             openedRows,
             showsEarlier,
             seenBefore,
@@ -374,7 +379,8 @@ internal fun Conversation(
         beginning?.shown?.takeIf {
             state.cursor != null && !state.older && rows.take(2).none { it.part == RowPart.EARLIER }
         }
-    DisposableEffect(pulls, roomBelow, replies.value, greeting == null) {
+    val filesShown = remember(messages) { messages.count { it.part == RowPart.MADE } }
+    DisposableEffect(pulls, roomBelow, replies.value, greeting == null, filesShown) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
@@ -884,6 +890,7 @@ private val ConversationRow.opensInPlace
     get() =
         when (part) {
             RowPart.NEWS,
+            RowPart.MADE,
             RowPart.THREADS -> true
             RowPart.ITEM ->
                 item.content.let {

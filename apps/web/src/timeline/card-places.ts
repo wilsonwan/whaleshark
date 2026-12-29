@@ -148,7 +148,9 @@ export function placeCards(
   const placed = new Map<number, CardPlace[]>();
   for (const card of cards) {
     const index = placeOfCard(rows, card, loaded);
-    if (index !== undefined) placed.set(index, [...(placed.get(index) ?? []), card]);
+    if (index === undefined) continue;
+    const after = rows[index + 1]?.kind === "made" ? index + 1 : index;
+    placed.set(after, [...(placed.get(after) ?? []), card]);
   }
   if (!placed.size) return rows;
   const rowsOf = (index: number) =>

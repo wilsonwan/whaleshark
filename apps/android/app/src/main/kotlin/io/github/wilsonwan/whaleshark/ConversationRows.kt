@@ -20,6 +20,7 @@ internal enum class RowPart {
     THREADS,
     EARLIER,
     CARD,
+    MADE,
 }
 
 /**
@@ -51,6 +52,8 @@ internal data class ConversationRow(
     val startedAfter: Long? = null,
     /** What waits for the person at this place, or waited. */
     val card: CardPlace? = null,
+    /** The files that the threads made which the message above tells of. */
+    val made: MadeFiles? = null,
 )
 
 internal val ConversationRow.isAnswer
@@ -67,8 +70,11 @@ internal fun List<ConversationRow>.indexOf(id: String, seq: Long): Int {
         row.part in writtenParts && row.holds(id) || row.lines.any { it.item == id }
     }
     return if (written >= 0) written
-    else indexOfLast { it.part != RowPart.CARD && it.item.seq <= seq }
+    else indexOfLast { it.part !in addedParts && it.item.seq <= seq }
 }
+
+/** What is no part of the conversation itself. */
+private val addedParts = setOf(RowPart.CARD, RowPart.MADE)
 
 internal val writtenParts = setOf(RowPart.ITEM, RowPart.STEPS, RowPart.TOGETHER)
 

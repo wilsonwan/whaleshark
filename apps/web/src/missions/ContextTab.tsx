@@ -47,7 +47,7 @@ import {
 } from "./FilesHeader";
 import { useFileSort, useOpenFolder } from "./files-view";
 import { useAdder, type Choice } from "./library-add";
-import { copiesAs, copyFile, download } from "./library-read";
+import { copiesAs, copyFile, download, ofProject } from "./library-read";
 import { useLibrary, withEntry, withoutEntry } from "./library-store";
 import { isBelow, libraryView, type LibraryRow, type ShownKind } from "./library-view";
 import { makerOf } from "./library-words";
@@ -528,14 +528,14 @@ export function ContextTab({
             save={() =>
               void run(
                 pressed.entry.id,
-                () => download({ source, mission: id, entry: pressed.entry }),
+                () => download(ofProject({ source, mission: id, entry: pressed.entry })),
                 "Downloading…",
               )
             }
             copy={() =>
               void run(
                 pressed.entry.id,
-                () => copyFile({ source, mission: id, entry: pressed.entry }),
+                () => copyFile(ofProject({ source, mission: id, entry: pressed.entry })),
                 "Copying…",
               )
             }

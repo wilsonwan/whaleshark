@@ -1358,6 +1358,7 @@ function serverHandlers(
     answered: (session, request) => notifications.answered(session, request),
     quieted: (mission) => notifications.quiet(mission),
     library: { dataDir: parts.dataDir, uid: parts.uid, attachments, ...options.library },
+    newsFiles: { files, folder: (session) => gitTargets.folder({ session }) },
     projects,
     attachments,
     undoStart: async (session) => {

@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { maxPathLength, realPathSchema } from "./paths.ts";
+import { gitPathSchema, isGitPath, maxPathLength, realPathSchema } from "./paths.ts";
 import { fileChangeSchema } from "./timeline.ts";
+
+export { gitPathSchema, isGitPath };
 
 export const maxGitStatusEntries = 1000;
 /** Measured on the entries encoded as JSON. */
@@ -26,24 +28,6 @@ function longerThan(text: string, max: number): boolean {
   }
   return false;
 }
-
-/** Whether a path follows the rules of `gitPathSchema`, apart from its length. */
-export function isGitPath(path: string): boolean {
-  if (path.includes("\u0000")) return false;
-  return path
-    .split("/")
-    .every((part) => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
-}
-
-/**
- * A file's path from the repository's top-level folder: 1 to 4,096 characters with no NUL, made of
- * parts joined by single `/`, with no empty part, no part `.` or `..`, and no part `.git` in any
- * case.
- */
-export const gitPathSchema = boundedText(maxPathLength).refine(
-  isGitPath,
-  "expected a relative path inside the repository",
-);
 
 export const gitOperations = ["merge", "rebase", "cherry-pick", "revert", "bisect"] as const;
 export const gitStagedChanges = [
