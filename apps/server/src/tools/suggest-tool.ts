@@ -46,7 +46,7 @@ export const suggestTool = tool({
   area: "projects",
   title: "Suggest threads",
   description:
-    "For the coordinator of a project: suggest one to four threads for the person to choose from. Nothing starts: they see a card in the chat, and start a thread there or say yes. about is one line for the card, and text the whole task, as for mission_start_session. folder takes the name or the id of a folder of the project. The card also takes over what you suggested before and what still waits. Give thread, the id of one that has not started, to change it in place of making another; for one that the person turned down only when they ask for it. mission_part with dropped takes a suggestion back.",
+    "For the coordinator of a project: suggest threads, and start none. Give threads, a list of 1 to 4, each with title, about (one line for the card) and text (the whole task). The person sees a card in the chat, and starts a thread there or says yes. text is like that of mission_start_session. folder takes the name or the id of a folder of the project. The card also takes over what you suggested before and what still waits. Give thread, the id of one that has not started, to change it in place of making another; for one that the person turned down only when they ask for it. mission_part with dropped takes a suggestion back.",
   input: z.strictObject({ threads: z.array(suggestedThread).min(1).max(maxSuggested) }),
   async run(server, caller, { threads }) {
     const { id } = server.missions.coordinated(caller);

@@ -201,6 +201,7 @@ import type { ToolEntry } from "./tools/catalogue.ts";
 import type { Conversation, ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
+import { LoadedTools } from "./tools/loaded-tools.ts";
 
 export interface Call {
   requester?: ClientRequester;
@@ -762,6 +763,7 @@ function serverHandlers(
     screenshots: () => screenshots,
     recordings: () => recordings,
     sessions: () => sessions,
+    loaded: new LoadedTools(parts.db),
     clock: sessionClock,
   });
   let sideChats: SideChats | undefined;
