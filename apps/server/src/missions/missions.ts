@@ -4,6 +4,8 @@ import {
   defaultMissionRules,
   defaultMissionSessions,
   errorCode,
+  maxThreadMentions,
+  maxThreadTitleLength,
   missionIndexFile,
   missionLimits,
   type LinkedPullRequest,
@@ -17,6 +19,7 @@ import {
   type PermissionMode,
   type Result,
   type SessionEntity,
+  type ThreadMention,
   type TimelineItem,
 } from "@whaleshark/protocol";
 import type { Directory } from "../directory.ts";
@@ -529,6 +532,32 @@ export class Missions {
       source.check();
     }
     return false;
+  }
+
+  /**
+   * Writes in the chat that the coordinator started a session for a part, or wrote to one. A
+   * session that is not the coordinator, or not of a part in its plan, leaves no line.
+   */
+  noteThread(coordinator: string, session: string, act: "started" | "sent"): void {
+    this.#guard(() => {
+      const from = this.#members.get(coordinator);
+      const to = this.#members.get(session);
+      if (from?.part !== null || to?.mission !== from.mission) return;
+      const part = this.#store.parts(to.mission).find(({ id }) => id === to.part);
+      if (part)
+        this.#options.sessions.addThreads(coordinator, act, [
+          this.#mention(coordinator, part, session),
+        ]);
+    });
+  }
+
+  #mention(
+    coordinator: string,
+    { id, title }: Pick<StoredPart, "id" | "title">,
+    session: string,
+  ): ThreadMention {
+    const shown = this.#options.sessions.scrubCheck(coordinator, title);
+    return { id, session, title: cutString(shown, maxThreadTitleLength) };
   }
 
   /** Refuses what would start a session outside of the project's limit. */
@@ -1106,10 +1135,18 @@ export class Missions {
     };
     const { text, entries } = newsBatch(news, about);
     const last = entries.at(-1)!.id;
+    const threads = new Map<string, ThreadMention>();
+    for (const { session: from } of entries) {
+      const part = from === null ? undefined : this.#members.get(from)?.part;
+      const title = part ? parts.get(part) : undefined;
+      if (from !== null && part && title !== undefined)
+        threads.set(part, this.#mention(session, { id: part, title }, from));
+    }
     const counts: MissionNews = {
       reported: new Set(entries.flatMap(({ session }) => session ?? [])).size,
       merged: entries.filter(({ kind }) => kind === "merged").length,
       decided: this.#store.decisions(id).filter(({ at }) => at > this.#store.get(id).toldAt).length,
+      ...(threads.size && { threads: [...threads.values()].slice(0, maxThreadMentions) }),
     };
     await this.#send(session, text, counts, () => {
       this.#store.deliverNews(session, last, clock.now());

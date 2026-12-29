@@ -1055,6 +1055,49 @@ class MissionsTest : ShellFixture() {
         tag("timeline").performScrollToNode(hasText("Start with the cart"))
     }
 
+    private fun line(seq: Int, act: String, vararg titles: String) = buildJsonObject {
+        put("kind", "threads")
+        put("id", "l$seq")
+        put("seq", seq)
+        put("rev", seq)
+        put("time", now)
+        put("act", act)
+        putJsonArray("threads") {
+            for (title in titles) addJsonObject {
+                put("id", id("cart"))
+                put("session", null as String?)
+                put("title", title)
+            }
+        }
+    }
+
+    @Test
+    fun theChatSaysWhichThreadsWereStartedAndWrittenTo() = runTest {
+        open(
+            listOf(
+                line(1, "started", "The cart"),
+                line(2, "sent", "The cart", "The mails"),
+                line(3, "put-aside", "One\u202ETwo"),
+            )
+        )
+        go("place-MISSIONS", "project-${id("shop")}")
+        for ((item, words) in
+            listOf(
+                "item-l1" to "Started a thread: The cart",
+                "item-l2" to "Wrote to 2 threads: The cart, The mails",
+            )) {
+            tag("timeline").performScrollToNode(hasTestTag(item))
+            compose
+                .onNode(hasText(words))
+                .assertContentDescriptionEquals(words)
+                .assertHasNoClickAction()
+        }
+        tag("timeline").performScrollToNode(hasTestTag("item-l3"))
+        compose
+            .onNodeWithContentDescription("Thread: One", substring = true)
+            .assertTextContains("202E", substring = true)
+    }
+
     @Test
     fun aComputerWithoutProjectsIsNeverAsked() = runTest {
         val fake = open {}

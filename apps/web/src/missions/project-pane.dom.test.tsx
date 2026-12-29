@@ -732,7 +732,7 @@ describe("the place in the chat", () => {
     await screen.findByText("Question 60");
     scrollTo(0);
     await screen.findByText("Question 10");
-    scrollTo(530);
+    scrollTo(730);
     const before = firstShown();
     expect(Number(before.split(" ")[1])).toBeLessThan(90);
     toSession();

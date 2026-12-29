@@ -108,6 +108,7 @@ export function timelineItem(item: ServerItem): TimelineItem {
       };
     case "build":
     case "proof":
+    case "threads":
     case "subagent":
     case "session-move":
     case "agent-switch":

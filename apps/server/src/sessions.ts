@@ -45,6 +45,7 @@ import {
   requestDetailsSchema,
   type ArchivedPlace,
   type ItemContent,
+  type ThreadMention,
   type QuestionAnswer,
   type ParsedParams,
   type Delivery,
@@ -1781,6 +1782,7 @@ export class Sessions implements ToolSessions {
         cut,
       );
       if (source) source.delivery = { delivery: "started" };
+      source?.accepted?.();
       if (automatic) {
         const writer = this.#writers.writer(adapter.id, live.record.project, "title");
         if (writer && writer.safe(text)) this.#titles.add(params.session, text, now, writer);
@@ -1844,6 +1846,7 @@ export class Sessions implements ToolSessions {
     );
     if (source)
       source.delivery = { delivery: kind === "steer" ? "steered" : "queued", entry: entry.id };
+    source?.accepted?.();
     if (kind === "steer" && live.turn) {
       if (params[quickMessage] && !source && !schedule && !job && !watch && !told)
         (live.turn.quickMessages ??= new Set()).add(entry.id);
@@ -7903,13 +7906,24 @@ export class Sessions implements ToolSessions {
     if (!this.isArchived(id)) this.#notice(this.#get(id), text, undefined, accepted);
   }
 
+  /** Adds a line about threads to the chat of their coordinator, and does nothing else. */
+  addThreads(sessionId: string, act: string, threads: ThreadMention[]): void {
+    this.#addItem(this.#get(sessionId), { kind: "threads", act, threads });
+  }
+
   #notice(live: Live, text: string, report?: string, accepted?: () => void) {
+    this.#addItem(live, { kind: "notice", text }, () => {
+      accepted?.();
+      this.#store.finishReport(report);
+    });
+  }
+
+  #addItem(live: Live, content: ItemContent, accepted?: () => void) {
     if (this.#claims.get(live.record.id)?.computer) return;
     const next: SessionRecord = { ...live.record };
     live.timeline.commit(() => {
       accepted?.();
-      this.#store.finishReport(report);
-      live.timeline.addNow(randomUUID(), { kind: "notice", text }, this.#clock.now());
+      live.timeline.addNow(randomUUID(), content, this.#clock.now());
       next.seq = live.timeline.seq;
       this.#store.updateSession(next);
     });
@@ -8186,6 +8200,8 @@ export interface SentBy {
     started?: (id: string) => void;
     check?: () => void;
     delivery?: SentMessage;
+    /** Runs once, right after the message started a turn or joined the queue. */
+    accepted?: () => void;
   };
 }
 

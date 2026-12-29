@@ -11,6 +11,7 @@ import { buildItemSchema } from "./builds.ts";
 import { proofItemSchema } from "./proofs.ts";
 import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
+import { entityIdSchema, linkWordSchema, missionIdSchema } from "./names.ts";
 import { maxPathLength } from "./paths.ts";
 
 /** Field names and string values are binding, because the Kotlin parser reads the same bytes. */
@@ -535,12 +536,30 @@ export const maxHandoverLength = 60_000;
 export const noHandover = "Started the agent anew without a summary.";
 const switchAgent = z.object({ id: agentIdSchema, name: agentText });
 
+/** The most threads that one item names. */
+export const maxThreadMentions = 20;
+/** The longest title of a thread in an item. */
+export const maxThreadTitleLength = 200;
+
+/** A thread as it was called when the item was written. */
+export const threadMentionSchema = z.object({
+  /** The id of the thread, which is the id of its part. */
+  id: missionIdSchema,
+  /** The session that worked on it then. Null when it had none. */
+  session: entityIdSchema.nullable(),
+  title: boundedText(maxThreadTitleLength),
+});
+export type ThreadMention = z.output<typeof threadMentionSchema>;
+const threadMentionsSchema = z.array(threadMentionSchema).min(1).max(maxThreadMentions);
+
 /** Gathers what happened since the coordinator's last wake-up into one line of the chat. */
 export const missionNewsSchema = z.object({
   /** How many sessions ended a turn, failed, waited or wrote. */
   reported: safeCount(),
   merged: safeCount(),
   decided: safeCount(),
+  /** The threads that the news is about, in the order in which it names them first. */
+  threads: threadMentionsSchema.optional(),
 });
 export type MissionNews = z.output<typeof missionNewsSchema>;
 
@@ -597,6 +616,12 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   pageItemSchema,
   buildItemSchema,
   proofItemSchema,
+  z.object({
+    kind: z.literal("threads"),
+    /** What happened: `started` or `sent`. An open word. For one you do not know, show only the titles. */
+    act: linkWordSchema,
+    threads: threadMentionsSchema,
+  }),
   sessionMoveItemSchema,
   z.object({
     kind: z.literal("agent-switch"),

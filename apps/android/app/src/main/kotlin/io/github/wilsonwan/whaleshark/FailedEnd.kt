@@ -50,6 +50,7 @@ internal fun TimelineSnapshot.lastTurnItem(): TimelineItem? {
     if (detached) return null
     val last = items.lastOrNull {
         it.content !is ItemContent.Request &&
+            it.content !is ItemContent.Threads &&
             (it.content !is ItemContent.Notice || it.content.beginsTurn)
     }
     if (last?.content !is ItemContent.TurnEnd) return null

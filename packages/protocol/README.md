@@ -1555,6 +1555,7 @@ An item is never removed, and its `seq` never changes. A newer version of it has
 | `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `build`      | `build`: the id of a build that the agent offers. `name` and `about`: one line each for people. `platform`: `android` or `ios`. `app`: the name of the app in its system. `size` in bytes. `state`: `ready`, `replaced` or `gone`. See [Builds to try](#builds-to-try).                                                                                                                                                                                                                                         |
 | `proof`      | `proof`: the id of finished work that the agent shows. `title`: what it is, 1 to 80 characters. `advice`: what the agent recommends, 1 to 300 characters. Both are one line. `shows`: an object described in [Finished work](#finished-work). `state`: `ready` or `gone`.                                                                                                                                                                                                                                       |
+| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. See [Missions](#missions).                                                                                                                                                                                                                             |
 | `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points.                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                                                                                                                                                                       |
 
@@ -3386,6 +3387,16 @@ such a session inside its mission. The timeline of the coordinator is the chat
 of the mission. What its sessions report wakes the coordinator with a `user`
 item that has `news`: how many sessions `reported`, pull requests `merged` and
 decisions were `decided` since the last one. A client shows it as one line.
+`threads`, when it is there, names the threads that the news is about, each once
+and at most 20, in the order in which the news names them first. The `session` of
+each is the one of its latest news.
+
+When the coordinator starts a session for a thread, or writes to one, its
+timeline gets an item of the kind `threads`. Like the ones in `news`, its threads
+are called what they were called at that moment, and the item never changes. It
+starts no turn and wakes nobody. A client that does not announce
+`mission-thread-items` gets a `notice` in its place, with the same words as the
+line of the item, such as `Started a thread: Pair a phone`.
 
 The server holds the limit and the rules, whatever the coordinator does: a
 session of a part never has a higher mode than the coordinator (`not_allowed`),

@@ -98,6 +98,7 @@ internal fun ConversationItem(
             is ItemContent.Page -> VisualItem(content, visuals, keep)
             is ItemContent.Build -> BuildCard(content, item.time)
             is ItemContent.Proof -> ProofCard(content, item.id)
+            is ItemContent.Threads -> ThreadsLine(content)
             is ItemContent.Agent ->
                 Answer(checkNotNull(row.markdown), cache, speech, lastAnswer, onParsed)
             is ItemContent.Notice ->

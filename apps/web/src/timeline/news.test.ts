@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { TimelineItem } from "./model";
-import { foldEarlier, groupNews, newsWords } from "./news";
+import { foldEarlier, groupNews, newsWords, threadsWords } from "./news";
 import { readerRows } from "./reader";
 import { groupWork } from "./work";
 
@@ -33,6 +33,14 @@ const command = (): TimelineItem => ({
   status: "done",
   duration: null,
 });
+const thread = (id: string, title = id) => ({ id, session: `session ${title}`, title });
+const line = (...titles: string[]) =>
+  ({
+    ...at(today),
+    kind: "threads",
+    act: "started",
+    threads: titles.map((title) => thread(title)),
+  }) as TimelineItem;
 const rowsOf = (...items: TimelineItem[]) =>
   groupNews(groupWork(readerRows(items, "Balanced", true)));
 
@@ -71,4 +79,53 @@ test("when nothing happened today, the last thing the person wrote stays", () =>
     from: 2,
     words: "Earlier days · 2 messages",
   });
+});
+
+test("a line about a thread stands alone between steps and inside a run of news", () => {
+  const steps = rowsOf(command(), command(), line("Basket"), command(), command());
+  expect(steps.map(({ kind }) => kind)).toEqual(["work", "entry", "work"]);
+  const run = rowsOf(news(1), command(), line("Basket"), news(2), command());
+  expect(run.map(({ kind }) => kind)).toEqual(["news", "entry", "news"]);
+  expect(run[0]).toMatchObject({ news: { reported: 1 } });
+  expect(run[2]).toMatchObject({ news: { reported: 2 } });
+});
+
+test("every reader mode shows the line about a thread", () => {
+  for (const mode of ["Minimal", "Balanced", "Full"] as const)
+    expect(readerRows([line("Basket")], mode, true)).toHaveLength(1);
+});
+
+test("added-up news has each thread once, as the latest one calls it", () => {
+  const told = (...threads: ReturnType<typeof thread>[]) => {
+    const item = news(1) as { news: object };
+    return { ...item, news: { ...item.news, threads } } as unknown as TimelineItem;
+  };
+  const [row] = rowsOf(
+    told(thread("a"), thread("b")),
+    news(1),
+    told(thread("c"), thread("a", "later")),
+  );
+  expect(row).toMatchObject({
+    news: { reported: 3, threads: [thread("a", "later"), thread("b"), thread("c")] },
+  });
+  expect(rowsOf(news(1), news(1))[0]).toEqual(
+    expect.objectContaining({ news: { reported: 2, merged: 0, decided: 0 } }),
+  );
+});
+
+test("the line about threads says what happened and to which", () => {
+  const words = (act: string, ...titles: string[]) =>
+    threadsWords({ act, threads: titles.map((title) => thread(title)) });
+  expect(words("started", "Basket")).toBe("Started a thread: Basket");
+  expect(words("started", "Basket", "Till")).toBe("Started 2 threads: Basket, Till");
+  expect(words("sent", "Basket")).toBe("Wrote to a thread: Basket");
+  expect(words("sent", "Basket", "Till")).toBe("Wrote to 2 threads: Basket, Till");
+  expect(words("put-aside", "Basket")).toBe("Thread: Basket");
+  expect(words("put-aside", "Basket", "Till")).toBe("Threads: Basket, Till");
+});
+
+test("a line about a thread is no message of the days before", () => {
+  const yesterday = today - day / 2;
+  const items = [user(yesterday), { ...line("Basket"), time: yesterday }, said()];
+  expect(foldEarlier(items, today, false)?.words).toBe("Yesterday and before · 1 message");
 });

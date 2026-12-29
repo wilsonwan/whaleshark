@@ -45,6 +45,12 @@ test.each(["before", "after"])(
   },
 );
 
+test("a line about a thread after the failure leaves the message to send again", () => {
+  const line = { ...base, id: "l", kind: "threads", act: "sent", threads: [] };
+  const source = { send: vi.fn(), goOn: vi.fn() };
+  expect(sendAgain(source, session, items(message, signedOut, line), false)?.end).toBe("e");
+});
+
 test.each([
   ["a stopped turn", session, items(message, { ...end, outcome: "stopped", error: undefined })],
   ["a message after it", session, items(message, signedOut, message)],

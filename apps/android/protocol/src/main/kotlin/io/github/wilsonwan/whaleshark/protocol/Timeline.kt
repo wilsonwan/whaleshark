@@ -73,6 +73,12 @@ sealed interface ItemContent {
         val state: ProofState,
     ) : ItemContent
 
+    /**
+     * What the coordinator of a mission did with [threads]. [act] is an open word, such as
+     * `started` or `sent`.
+     */
+    data class Threads(val act: String, val threads: List<ThreadMention>) : ItemContent
+
     data class Agent(
         val author: String,
         val model: String?,
@@ -480,6 +486,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
         "page" -> readPageItem(f, "page")
         "build" -> readBuildItem(f)
         "proof" -> readProofItem(f)
+        "threads" -> ItemContent.Threads(f.match("act", Regex("[a-z-]{1,32}")), f.threadMentions())
         "agent" ->
             ItemContent.Agent(
                 f.string("author"),

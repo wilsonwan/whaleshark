@@ -1,6 +1,8 @@
 package io.github.wilsonwan.whaleshark
 
+import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.MissionNews
+import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -34,6 +36,18 @@ class MissionWordsTest {
         )
         assertEquals("1 session reported", MissionNews(1, 0, 0).words())
         assertEquals("Update for the coordinator", MissionNews(0, 0, 0).words())
+    }
+
+    @Test
+    fun theLineAboutThreadsSaysWhatHappenedAndToWhich() {
+        fun words(act: String, vararg titles: String) =
+            ItemContent.Threads(act, titles.map { ThreadMention(it, null, it) }).words()
+        assertEquals("Started a thread: Basket", words("started", "Basket"))
+        assertEquals("Started 2 threads: Basket, Till", words("started", "Basket", "Till"))
+        assertEquals("Wrote to a thread: Basket", words("sent", "Basket"))
+        assertEquals("Wrote to 2 threads: Basket, Till", words("sent", "Basket", "Till"))
+        assertEquals("Thread: Basket", words("put-aside", "Basket"))
+        assertEquals("Threads: Basket, Till", words("put-aside", "Basket", "Till"))
     }
 
     @Test
