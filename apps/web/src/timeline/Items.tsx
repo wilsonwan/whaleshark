@@ -35,14 +35,17 @@ import {
 } from "./model";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt, sourceOf } from "../composer";
+import { FirstThreads, type ThreadNote } from "../missions";
 import { MoveLine } from "../session-move";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
-import { threadsWords } from "./news";
 import { NewsLine, NewsText } from "./NewsLine";
+import { notesOf } from "./thread-notes";
+import { LineAbove, ThreadLines } from "./ThreadLines";
 import { CompactionLine } from "./CompactionLine";
+import { CoordinatorContext, CoordinatorMessage } from "./CoordinatorMessage";
 import { FileActivity } from "./EditCards";
 import { fullTime, messageTime } from "./time";
 import { RequestLine } from "./RequestLine";
@@ -99,7 +102,8 @@ function SentMessage({ item }: { item: UserMessage }) {
   );
 }
 
-function UserMessageView({ item, now }: MessageProps<UserMessage>) {
+function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { target: boolean }) {
+  const coordinator = useContext(CoordinatorContext);
   const sender = useOrigin(item.from?.session);
   const scheduled = item.automatic === "schedule";
   const schedule = useScheduleLabel(scheduled ? item.automaticId : undefined);
@@ -113,6 +117,21 @@ function UserMessageView({ item, now }: MessageProps<UserMessage>) {
           : item.automatic === "limit-reset"
             ? "Sent by Whaleshark after the limit reset"
             : null;
+  if (coordinator && !item.automatic && item.from?.session === coordinator.session)
+    return (
+      <CoordinatorMessage
+        isTask={item.id === coordinator.task}
+        target={target}
+        onShowChat={coordinator.showChat}
+      >
+        <p data-quote-body="" className="max-w-full whitespace-pre-wrap text-primary wrap-anywhere">
+          <Revealed text={item.text} controls />
+        </p>
+        {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
+        <QuickReply message={item.id} />
+        <MessageMeta item={item} now={now} isStill />
+      </CoordinatorMessage>
+    );
   const notes = notesIn(item.text);
   return (
     <article
@@ -148,7 +167,14 @@ interface MessageProps<Item> {
   now: number;
 }
 
-function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
+function MessageMeta({
+  item,
+  now,
+  isStill = false,
+}: MessageProps<UserMessage | AgentMessage> & {
+  /** Whether it shows without the pointer on the message. */
+  isStill?: boolean;
+}) {
   const ask = useContext(AskContext);
   const [status, setStatus] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
@@ -168,8 +194,10 @@ function MessageMeta({ item, now }: MessageProps<UserMessage | AgentMessage>) {
     <div
       data-meta=""
       className={cx(
-        "-mb-2 flex min-h-6 [@media(hover:hover)]:-mb-5 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
-        "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
+        "flex min-h-6 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
+        !isStill && "-mb-2 [@media(hover:hover)]:-mb-5",
+        !isStill &&
+          "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
       )}
     >
       {item.time > 0 && (
@@ -232,7 +260,8 @@ function AgentMessageView({
   item,
   now,
   closing,
-}: MessageProps<AgentMessage> & { closing: boolean }) {
+  children,
+}: MessageProps<AgentMessage> & { closing: boolean; children?: ReactNode }) {
   return (
     <article
       aria-label={item.author}
@@ -243,6 +272,7 @@ function AgentMessageView({
       <div data-body data-quote-body="" className="conversation-text min-w-0">
         <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
       </div>
+      {children}
       {closing && <MessageMeta item={item} now={now} />}
     </article>
   );
@@ -317,6 +347,9 @@ export const TimelineEntry = memo(function TimelineEntry({
   target = false,
   quiet = false,
   closing = false,
+  above,
+  below,
+  firstSince = null,
   now,
 }: {
   item: TimelineItem;
@@ -333,20 +366,42 @@ export const TimelineEntry = memo(function TimelineEntry({
   quiet?: boolean;
   /** Whether it is the last part of an answer. */
   closing?: boolean;
+  /** The threads that a message is about. */
+  above?: readonly ThreadNote[] | undefined;
+  /** The threads that were started with a message. */
+  below?: readonly ThreadNote[] | undefined;
+  /**
+   * When the person wrote last, in milliseconds since the epoch, where the first threads of a
+   * project may stand here. Null elsewhere.
+   */
+  firstSince?: number | null;
   /** The time the view opened, which decides how times read. */
   now: number;
 }) {
   let content: ReactNode;
+  const afterLines = firstSince !== null && <FirstThreads since={firstSince} />;
   switch (item.kind) {
     case "user":
       content = item.news ? (
         <NewsLine news={item.news}>{() => <NewsText text={item.text} />}</NewsLine>
       ) : (
-        <UserMessageView item={item} now={now} />
+        <UserMessageView item={item} now={now} target={target} />
       );
       break;
     case "agent":
-      content = <AgentMessageView item={item} now={now} closing={closing} />;
+      content = (
+        <>
+          {above && <LineAbove notes={above} />}
+          <AgentMessageView item={item} now={now} closing={closing}>
+            {below && (
+              <div>
+                <ThreadLines notes={below} curve="above" />
+                {afterLines}
+              </div>
+            )}
+          </AgentMessageView>
+        </>
+      );
       break;
     case "turn-end":
       content = <TurnEndView item={item} />;
@@ -404,9 +459,10 @@ export const TimelineEntry = memo(function TimelineEntry({
       break;
     case "threads":
       content = (
-        <p className="text-small text-muted wrap-anywhere">
-          <Revealed text={threadsWords(item)} controls />
-        </p>
+        <>
+          <ThreadLines notes={notesOf(item)} />
+          {afterLines}
+        </>
       );
       break;
     case "unknown":
@@ -417,9 +473,11 @@ export const TimelineEntry = memo(function TimelineEntry({
     <div
       data-seq={item.seq}
       data-target={target ? "" : undefined}
+      data-loose={item.kind === "threads" ? "" : undefined}
       className={cx(
         "min-w-0 rounded-card outline-2 outline-offset-4 transition-[outline-color] duration-(--motion-panel)",
         tight && "-mt-[12px]",
+        item.kind === "threads" && "[[data-loose]+&]:-mt-[16px]",
         inWork && "work-step",
         target ? "outline-accent-border" : "outline-transparent",
       )}

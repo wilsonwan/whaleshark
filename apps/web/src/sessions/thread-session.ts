@@ -9,7 +9,8 @@ export const projectKey = ({ machine, id }: Pick<MissionPlace, "machine" | "id">
 const wholeId = (source: SessionSource, machine: string, id: string) =>
   source.forMachine ? `${machine}/${id}` : id;
 
-const missionsOf = (source: SessionSource, machine: string) =>
+/** The projects of a computer. */
+export const missionsOf = (source: SessionSource, machine: string) =>
   (source.forMachine?.(machine) ?? source).missions;
 
 /**

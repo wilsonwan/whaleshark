@@ -1,14 +1,15 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { createMachinesStore } from "../machines";
-import { currentView, getHistory, renderApp } from "../test/app";
+import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { friendsSource, missionId } from "../test/missions";
+import { friends, friendsSource, missionId } from "../test/missions";
 import { approvalRequest } from "../test/requests";
 import {
   createMockSource,
   type ItemDraft,
+  minute,
   needing,
   openItem,
   project,
@@ -24,13 +25,17 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const view = () => currentView(getHistory());
 
 /** This computer beside Forge, which has the project. */
-async function onForge(mine: Session[], timelines: Record<string, ItemDraft[]> = {}) {
+async function onForge(
+  mine: Session[],
+  timelines: Record<string, ItemDraft[]> = {},
+  createThere = () => friendsSource(),
+) {
   const serverId = "22222222-0000-4000-8000-000000000000";
   const rows = [localSummary(), sshSummary(forgeId, "Forge", undefined, { serverId })];
   const machines = fakeMachines(rows);
   const store = createMachinesStore(machines.part);
   const here = createMockSource({ projects: [project("p1")], sessions: mine, timelines });
-  let there = friendsSource();
+  let there = createThere();
   const source = mergedSource(store, (row) => (row.id === forgeId ? there : here));
   const stop = store.start();
   onTestFinished(() => {
@@ -41,7 +46,7 @@ async function onForge(mine: Session[], timelines: Record<string, ItemDraft[]> =
   await machinesConnected(source.root, 2);
   const reconnect = () => {
     act(() => machines.set([rows[0]!, { ...rows[1]!, active: false }]));
-    there = friendsSource();
+    there = createThere();
     act(() => machines.set(rows));
   };
   return { user, here, there, reconnect };
@@ -74,6 +79,35 @@ test("a project on another computer shows with the sessions of that computer", a
   expect(currentConversation()?.session.id).toBe(`${forgeId}/laptop`);
   await user.click(button("Go back"));
   expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId });
+});
+
+test("a link to a thread leads to the project of its own computer", async () => {
+  const thread = "laptop".padEnd(22, "_");
+  const time = Date.now() - 5 * minute;
+  const turn = { model: null, effort: null };
+  const text = `- [the laptop](thread:${thread})`;
+  const reply = { author: "Sample agent", model: null, streaming: false };
+  const started = { id: thread, session: "laptop", title: "Thread laptop" };
+  const from = { session: "chat" };
+  const chat: ItemDraft[] = [
+    { id: "x1", kind: "user", time, text: "Go", turn },
+    { id: "x2", kind: "agent", time, text, ...reply },
+    { id: "x3", kind: "threads", time, act: "started", threads: [started] },
+  ];
+  const laptop: ItemDraft[] = [
+    { id: "x4", kind: "user", time, text: "Repair the laptop.", turn, from },
+  ];
+  const { user } = await onForge([session("mine")], {}, () => {
+    const { sample, mission } = friends();
+    const timelines = { ...sample.timelines, chat, laptop };
+    return createMockSource({ ...sample, timelines }, { missions: [mission] });
+  });
+  act(() => showView({ kind: "mission", machine: forgeId, id: missionId }));
+  await user.click(await screen.findByRole("button", { name: "the laptop" }));
+  expect(view()).toEqual({ kind: "mission", machine: forgeId, id: missionId, thread });
+  await user.click(await screen.findByRole("button", { name: "Task from the coordinator" }));
+  expect(screen.getByText("Repair the laptop.")).toBeTruthy();
+  expect(button(/^Started the thread Laptop/).getAttribute("aria-current")).toBe("true");
 });
 
 test("the scheduled work of a project on another computer opens on the page of that computer", async () => {

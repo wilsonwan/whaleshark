@@ -35,6 +35,22 @@ export function messageTime(time: number, now: number): string {
   return sameYear ? `${day} ${clock}` : `${day} ${date.getFullYear()} ${clock}`;
 }
 
+/** "Today, 11:39", "Yesterday, 18:02", "12 March, 09:15", or "12 March 2025, 09:15". */
+export function dayTime(time: number, now: number): string {
+  const date = new Date(time);
+  const today = new Date(now);
+  const isDaysAgo = (days: number) =>
+    date.toDateString() ===
+    new Date(today.getFullYear(), today.getMonth(), today.getDate() - days).toDateString();
+  const year = date.getFullYear() === today.getFullYear() ? "" : ` ${date.getFullYear()}`;
+  const day = isDaysAgo(0)
+    ? "Today"
+    : isDaysAgo(1)
+      ? "Yesterday"
+      : `${date.getDate()} ${monthNames[date.getMonth()]}${year}`;
+  return `${day}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /** The full date and time, such as "Wednesday 12 March 2025, 11:39:05". */
 export function fullTime(time: number): string {
   const date = new Date(time);

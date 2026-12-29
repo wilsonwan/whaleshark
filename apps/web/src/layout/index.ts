@@ -3,6 +3,7 @@ export {
   getLayout,
   panesInMenu,
   projectOverlay,
+  subscribeLayout,
   toolsOverlay,
   useLayout,
 } from "./layout";
@@ -16,6 +17,7 @@ export {
   projectPaneOf,
   resetProjectPanes,
   showThreads,
+  subscribeProjectPanes,
   toggleFolded,
   toggleOpened,
   toggleProjectPane,

@@ -11,7 +11,8 @@ import {
 import type { ProofItem } from "../timeline";
 import type { MissionDetail, MissionRow, Missions } from "../sessions";
 import { coordinatorOf, projectOf, useProjectActions, type Project } from "./acts";
-import { standingsIn, threadsOf, works, type Thread } from "./threads";
+import { threadBoard } from "./thread-board";
+import { standingsIn, works, type Thread } from "./threads";
 
 export interface ListedMission extends MissionRow {
   machine: string;
@@ -202,22 +203,10 @@ export function useSessionsOf(machine: string) {
   }, [whole, sessions, machine]);
 }
 
-/** The threads of a mission. One that did not change stays the same object. */
-export function useThreads(detail: MissionDetail, machine: string): readonly Thread[] {
-  const state = useSourceState();
-  const whole = useWhole(machine);
-  const { sessions, projects } = state ?? {};
-  const isRead =
-    projects?.some((row) => row.machine === machine) ||
-    sessions?.some((row) => row.machine === machine);
-  const [before, keep] = useState<readonly Thread[]>([]);
-  const threads = useMemo(() => {
-    const { mission, parts, asks } = detail;
-    const rows = isRead ? sessions : undefined;
-    return threadsOf({ mission, parts, asks, machine, whole, sessions: rows }, before);
-  }, [detail, machine, whole, sessions, isRead, before]);
-  if (threads !== before) keep(threads);
-  return threads;
+/** The threads of a project. One that did not change stays the same object. */
+export function useThreads(machine: string, mission: string): readonly Thread[] {
+  const board = threadBoard(useSource(), machine, mission);
+  return useSyncExternalStore(board.subscribe, board.threads, board.threads);
 }
 
 /** The card of finished work that an item is, when it is among the newest of its session. */

@@ -98,6 +98,12 @@ export function readMark(
   return unreadRevision === undefined ? source.markRead(id) : source.markRead(id, unreadRevision);
 }
 
+let openedUnread: { id: string; visit: number } | null = null;
+
+/** Whether a session was unread when the person opened the view that shows it now. */
+export const wasOpenedUnread = (id: string) =>
+  openedUnread?.id === id && openedUnread.visit === placeVisit();
+
 const deferredReads = new Map<string, { visit: number; session: Session }>();
 
 function takeOpeningRead(id: string) {
@@ -171,6 +177,7 @@ export function openSession(
     const alreadyShown = sameView(before, view);
     const covered = (alreadyShown && wasBehind) || isCovered(view);
     if (alreadyShown && !covered && !latestVisible.get(session.id)?.()) return;
+    openedUnread = { id: session.id, visit: placeVisit() };
     deferredReads.set(session.id, { visit: placeVisit(), session });
     if (!covered) markVisible(source, session.id);
   };

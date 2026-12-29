@@ -14,19 +14,26 @@ export function HoverFact({ icon, children }: { icon: ReactNode; children: React
   );
 }
 
+const places = {
+  beside: { side: "right", sideOffset: 12 },
+  below: { side: "bottom", sideOffset: 4 },
+} as const;
+
 /**
-  What `useHoverCard` shows, beside its row. It is hidden from screen readers, so the row's
+  What `useHoverCard` shows, beside its row or just below it. It is hidden from screen readers, so the row's
   description has to say the same.
 */
 export function HoverCard({
   shown,
   onStay,
   onLeave,
+  place = "beside",
   children,
 }: {
   shown: ShownCard;
   onStay: () => void;
   onLeave: () => void;
+  place?: keyof typeof places;
   children: ReactNode;
 }) {
   return (
@@ -34,9 +41,8 @@ export function HoverCard({
       <PreviewCard.Portal>
         <PreviewCard.Positioner
           anchor={shown.anchor}
-          side="right"
+          {...places[place]}
           align="start"
-          sideOffset={12}
           collisionPadding={8}
           className="z-50"
         >

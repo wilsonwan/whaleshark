@@ -377,7 +377,7 @@ function Threads({
         disabled={disabled}
         toChat={uncoverChat}
       />
-      <ThreadList project={project} threads={useThreads(detail, machine)} onOpen={open} />
+      <ThreadList project={project} threads={useThreads(machine, row.id)} onOpen={open} />
     </>
   );
 }

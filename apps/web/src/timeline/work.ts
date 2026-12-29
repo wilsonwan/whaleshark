@@ -15,7 +15,7 @@ export interface WorkRow {
 
 export type TimelineRow = ReaderRow | RequestRow | WorkRow | NewsRow | OpenedPullsRow;
 
-const isStep = (row: ReaderRow | RequestRow): row is StepRow =>
+export const isStep = (row: ReaderRow | RequestRow): row is StepRow =>
   row.kind === "files" ||
   (row.kind === "entry" &&
     ((row.item.kind === "tool" && !(row.item.tool.kind === "other" && row.item.tool.app)) ||
