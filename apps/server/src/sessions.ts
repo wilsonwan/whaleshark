@@ -376,6 +376,7 @@ export interface SideChatSource {
   trusted: () => Promise<boolean>;
   /** Replaces the secrets the session was given. */
   scrub: Readonly<Record<"content" | "withheld", (content: ItemContent) => ItemContent>>;
+  cleanCopy(copy: GivenSecrets): TextCleaner;
 }
 
 export interface SessionsProjects {
@@ -4258,6 +4259,7 @@ export class Sessions implements ToolSessions {
         content: (content) => secrets.scrubContent(content),
         withheld: (content) => secrets.withheld(content),
       },
+      cleanCopy: (copy) => new TextCleaner(copy, secrets),
     };
   }
 

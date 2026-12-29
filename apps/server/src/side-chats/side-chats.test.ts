@@ -13,6 +13,7 @@ import { commandApproval } from "../sessions-test-support.ts";
 import type { Handlers } from "../methods.ts";
 import { memoryDatabase, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAdapter } from "../test-sessions.ts";
+import type { ToolSessions } from "../tools/catalogue.ts";
 import {
   brokeOutText,
   chatGoneText,
@@ -51,12 +52,16 @@ function setup({
     "INSERT OR IGNORE INTO projects (id, name, path, trust) VALUES (?, 'api', '/srv/api', 'trusted')",
   ).run(project);
   const grants: { session: string; revoked: boolean }[] = [];
+  let readTools!: () => ToolSessions;
   const handlers = setupHandlers({
     virtualFolders: ["/srv/api"],
     db,
     dataDir,
     log,
     sessionClock: clock,
+    onTools: (options) => {
+      readTools = options.sessions;
+    },
     environment: async () => ({ PATH: "/usr/bin" }),
     adapters: [
       {
@@ -132,6 +137,7 @@ function setup({
     clock,
     agent,
     grants,
+    tools: readTools(),
     handlers,
     ask,
     open,
@@ -169,7 +175,7 @@ const command: AdapterEvent = {
 };
 const done: AdapterEvent = { type: "turn-ended", outcome: "done" };
 
-function codexReply(sink: MappingSink, activity: "mark" | "call") {
+function codexReply(sink: MappingSink, activity: "mark" | "call", title = "Read the map") {
   const mapping = new CodexMapping(sink);
   mapping.threadOpened("thread", "model");
   mapping.turnStarting();
@@ -177,7 +183,11 @@ function codexReply(sink: MappingSink, activity: "mark" | "call") {
   const completed = (item: object) =>
     mapping.notification("item/completed", { threadId: "thread", turnId: "turn", item });
   if (activity === "mark")
-    completed({ type: "agentMessage", id: "m", text: '::browser-complete{title="Read the map"}' });
+    completed({
+      type: "agentMessage",
+      id: "m",
+      text: `::browser-complete{title=${JSON.stringify(title)}}`,
+    });
   else
     completed({
       type: "dynamicToolCall",
@@ -209,6 +219,28 @@ test.each(["mark", "call"] as const)("a Codex browser %s in a side chat", async 
       { kind: "agent", text: "Go north." },
     ]);
   }
+});
+
+test.each([
+  { action: "trimming", value: "night-ferry-42\n" },
+  { action: "shortening", value: "night-ferry-42".repeat(20) },
+])("a side chat cleans the original's secrets from a title before $action", async ({ value }) => {
+  const { agent, ask, id, items, open, send, tools } = await working();
+  const chat = await open(id);
+  await send(chat.id);
+  const supplied = tools.askForSecret(
+    id,
+    { label: "Token", reason: null },
+    new AbortController().signal,
+  );
+  const request = (await items(id)).at(-1)!.id;
+  await ask("sessions.answer", { session: id, request, answer: { kind: "secret", value } });
+  await supplied;
+  codexReply(agent.last().options, "mark", `Checked ${value}`);
+  expect((await items(chat.id))[1]).toMatchObject({
+    kind: "tool",
+    tool: { name: "Browser", summary: "Checked [secret]" },
+  });
 });
 
 test("a question in a side chat links only to answers in that chat", async () => {
