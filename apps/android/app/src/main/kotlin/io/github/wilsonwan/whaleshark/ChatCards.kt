@@ -377,14 +377,7 @@ internal class ChatCards(
     /** Keeps what gave each open question its place in the [rows], where it stays once answered. */
     fun keepPlaces(rows: List<ConversationRow>) {
         val places = rows.filter { it.card?.open == true }.associate { it.key to it.stand?.told }
-        if (places.isEmpty()) return
-        val kept = book.kept.on(machine.machineId, chat)
-        val next = kept.map { card ->
-            val told = places[card.key]
-            if (card.question && told != null && told > (card.told ?: -1)) card.copy(told = told)
-            else card
-        }
-        book.kept.keep(machine.machineId, chat, next)
+        book.kept.keepPlaces(machine.machineId, chat, places)
     }
 
     private fun CardFace.toKeep() =

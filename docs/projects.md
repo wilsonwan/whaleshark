@@ -312,9 +312,9 @@ coordinator gets the news automatically.
 
 On your phone, a card stands in the chat for everything in the project that waits for you, so that you
 can [answer it right there](#answer-in-the-chat-on-your-phone). It stands at the news about its thread,
-or at the end when there is no news yet. When you ask how things stand and the answer names its thread,
-the card goes below that answer. The chat goes on below it, and the card still works when you scroll
-back to it. Once you have answered it, it stays where it is.
+or at the end when there is no news yet. If a later answer to you links to that thread, the open card
+moves just below the answer when the coordinator finishes it. You can scroll back and answer the
+question there. Once you answer it, the card stays where it is.
 
 On a computer, the [project pane](#the-project-pane) beside the chat shows how the work stands. On
 your phone, press **Overview** above the chat. That button also shows how many things need you.

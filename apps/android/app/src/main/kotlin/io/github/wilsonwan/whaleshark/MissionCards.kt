@@ -39,7 +39,7 @@ private val longestWaiting = compareBy<CardPlace>({ it.at }, { it.key })
 private class Block(val end: Int, val began: Long)
 
 /** Where a card stands. The place is not on the page when it is not [loaded]. */
-private class Spot(
+private data class Spot(
     val after: Int,
     val loaded: Boolean = true,
     val told: Long = 0,
@@ -120,19 +120,26 @@ private class Spots(
     private val newer: Boolean,
     private val answers: List<ChatAnswer>,
 ) {
-    private val folds = rows.firstOrNull()?.part == RowPart.EARLIER
-    private val away = Spot(if (folds) 0 else -1, loaded = false)
+    private val fold = rows.take(2).indexOfFirst { it.part == RowPart.EARLIER }
+    private val away = Spot(fold, loaded = false)
     private val turns by lazy { all.turns(view.boundary) }
     private val blocks by lazy { blocks() }
     private val answersOnPage by lazy {
-        val first = if (folds) all[all.foldedUntil(view.today, view.zone)].item.seq else 0
-        answers.filter { it.asked >= first }
+        if (fold < 0) answers
+        else {
+            val shown = rows.ownMessages().mapTo(HashSet()) { rows[it].item.seq }
+            answers.filter { it.asked in shown }
+        }
     }
 
-    fun of(card: CardPlace) =
-        (if (card.ask) announced(card.at)
-        else listOfNotNull(reported(card), answered(card)).maxByOrNull { it.told })
-            ?: standing(card.at)
+    fun of(card: CardPlace): Spot? {
+        if (card.ask) return announced(card.at) ?: standing(card.at)
+        if (card.thread == null) return standing(card.at)
+        val news = reported(card)
+        val answer = answered(card)
+        return if (answer != null && (news == null || answer.told > news.told)) answer
+        else news ?: standing(card.at)
+    }
 
     /** Where the card of a thread stood before, while the row above it is still there. */
     fun same(card: CardPlace, stand: CardStand): Spot? {
@@ -145,12 +152,10 @@ private class Spots(
 
     private fun answered(card: CardPlace): Spot? {
         val last = answersOnPage.lastFor(card) ?: return null
-        val index = rows.indexOfFirst { it.part == RowPart.ITEM && it.holds(last.id) }
-        return if (index < 0) null else Spot(rows.pastFiles(index), told = last.seq, answer = true)
+        return below(last.id)?.copy(told = last.seq, answer = true)
     }
 
     private fun reported(card: CardPlace): Spot? {
-        if (card.thread == null) return null
         val until = card.told.takeIf { !card.open } ?: Long.MAX_VALUE
         val news =
             all.firstOrNull { row ->
@@ -168,7 +173,7 @@ private class Spots(
     private fun announced(at: Long): Spot? {
         val last = all.indexOfLast { it.begins <= at }
         if (last < 0 || newer && last == all.lastIndex) return null
-        val first = if (folds) all.foldedUntil(view.today, view.zone) else 0
+        val first = if (fold >= 0) all.foldedUntil(view.today, view.zone) else 0
         if (last < first) return away
         val turn = turns[last] ?: return null
         if (all[last].endsTurn) return null
@@ -177,16 +182,19 @@ private class Spots(
             (last downTo first).firstOrNull(::announces)
                 ?: (last + 1..all.lastIndex).firstOrNull(::announces)
                 ?: return null
-        val key = all[sentence].key
+        return below(all[sentence].item.id)
+    }
+
+    private fun below(id: String): Spot? {
         return rows
-            .indexOfFirst { it.key == key && it.part == RowPart.ITEM }
+            .indexOfFirst { it.part == RowPart.ITEM && it.holds(id) }
             .takeIf { it >= 0 }
             ?.let { Spot(rows.pastFiles(it)) }
     }
 
     private fun standing(at: Long): Spot? {
         val last = blocks.indexOfLast { it.began <= at }
-        if (last < 0) return if (folds || view.older) away else Spot(-1)
+        if (last < 0) return if (fold >= 0 || view.older) away else Spot(-1)
         if (newer && last == blocks.lastIndex) return null
         val end = blocks[last].end
         val alone = view.older && view.boundary != null && rows[end].item.seq < view.boundary
@@ -197,7 +205,7 @@ private class Spots(
         val written =
             all.mapNotNull { row -> row.threads?.let { row.item.id to row.item.time } }.toMap()
         return buildList {
-            var index = if (folds) 1 else 0
+            var index = fold + 1
             while (index < rows.size) {
                 while (index < rows.lastIndex && rows[index].part in marks) index++
                 val row = rows[index]

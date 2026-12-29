@@ -118,8 +118,14 @@ class MissionCardPageTest : MissionCardFixture() {
     }
 
     /** The coordinator names the thread of the card in an answer and then ends its turn. */
-    private suspend fun TestScope.answersWithList(fake: FakeMachine, seq: Int, before: () -> Unit) {
-        fake.change(member("chat", state = "working"))
+    private suspend fun TestScope.answersWithList(
+        fake: FakeMachine,
+        seq: Int,
+        state: String = "working",
+        before: () -> Unit,
+    ) {
+        fake.change(member("chat", state = state))
+        settle()
         fake.publish("chat", ask(seq, "How do things stand?"), lists(seq + 1, cart))
         settle()
         before()
@@ -161,7 +167,7 @@ class MissionCardPageTest : MissionCardFixture() {
         val one = card("one")
         fake.asks("one", "cart", tea, at = now + 10_500)
         settle()
-        answersWithList(fake, 41) { tag(one).assertDoesNotExist() }
+        answersWithList(fake, 41, state = "needs-you") { tag(one).assertDoesNotExist() }
         val card = tag(one).getUnclippedBoundsInRoot()
         val page = tag("timeline").getUnclippedBoundsInRoot()
         assertTrue("$card on $page", card.bottom > page.bottom)

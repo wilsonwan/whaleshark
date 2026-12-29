@@ -242,13 +242,14 @@ internal fun Conversation(
             MadeRows(rows, all, view)
         }
     }
+    val reader = remember(store, page.snapshot.cursor?.epoch) { AnswerReader() }
     fun placedOf(next: Page): MadeRows {
         val made = messagesOf(next)
         val places = cards?.places.orEmpty()
         if (places.isEmpty() || next.snapshot.cursor == null) return made
-        return withCards.of(made, places, next.snapshot.detached, runs) {
+        return withCards.of(made, places, next.snapshot.detached, runs, reader) {
             val detached = next.snapshot.detached
-            val answers = next.snapshot.items.answers(made.view.boundary, !runs && !detached)
+            val answers = reader.read(next.snapshot, atRest = !runs)
             val writing = Snapshot.withoutReadObservation { cards?.writing }
             val held = withCards.standOf(writing)
             made.copy(
@@ -292,7 +293,7 @@ internal fun Conversation(
                 val old = page.snapshot
                 val fresh = next.snapshot
                 if (
-                    (returning || near && old.newerUntil == null) &&
+                    (returning || near && old.newerUntil == null && cards?.writing == null) &&
                         !going &&
                         !fresh.detached &&
                         fresh.cursor != null &&
@@ -322,7 +323,8 @@ internal fun Conversation(
             messagesOf(displayed).rows
         }
     val rows = remember(messages, cards?.places, displayed, runs) { rowsOf(displayed) }
-    if (cards != null) SideEffect(cards, rows) { cards.keepPlaces(rows) }
+    val cardRows = remember(rows) { rows.filter { it.card != null } }
+    if (cards != null) SideEffect(cards, cardRows) { cards.keepPlaces(cardRows) }
     DisposableEffect(shownAtEnd) {
         if (shownAtEnd != null) {
             list.requestScrollToItem(counted(page))
@@ -417,7 +419,10 @@ internal fun Conversation(
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
-    val shownCards = remember(rows) { rows.mapNotNull { it.card?.key } }
+    val shownCards =
+        remember(cardRows) {
+            cardRows.map { row -> row.key to row.stand?.takeIf { it.answer }?.told }
+        }
     fun highCardAtEnd(): Int? {
         val last = rows.indexOfLast { it.part == RowPart.CARD }
         if (last < 0 || last != rows.indexOfLast { !it.endsTurn }) return null
@@ -425,27 +430,19 @@ internal fun Conversation(
         val height = list.layoutInfo.visibleItemsInfo.find { it.key == key }?.size ?: 0
         return last.takeIf { height > list.layoutInfo.viewportSize.height }
     }
-    fun showEnd() = list.requestScrollToItem(highCardAtEnd() ?: counted(page))
+    fun showEnd() {
+        if (cards?.writing == null) list.requestScrollToItem(highCardAtEnd() ?: counted(page))
+    }
+    fun followsCards() = near && !going && !page.snapshot.detached && cards?.writing == null
     DisposableEffect(shownCards) {
-        if (shownCards.isNotEmpty() && near && !going && !page.snapshot.detached) showEnd()
-        onDispose {}
-    }
-    val answered =
-        remember(rows) {
-            rows.filter { it.stand?.answer == true }.map { it.key to it.stand?.told }
-        }
-    val followsAnswer by rememberUpdatedState {
-        answered.isNotEmpty() && near && !going && !page.snapshot.detached
-    }
-    DisposableEffect(answered) {
-        if (followsAnswer()) showEnd()
+        if (shownCards.isNotEmpty() && followsCards()) showEnd()
         onDispose {}
     }
     val topOfCard by rememberUpdatedState(::highCardAtEnd)
-    LaunchedEffect(answered) {
+    LaunchedEffect(shownCards) {
+        if (shownCards.lastOrNull()?.second == null) return@LaunchedEffect
         withFrameNanos {}
-        // Only up to its top: going to the end as the card grows would hide that it grew.
-        if (followsAnswer() && !list.isScrollInProgress)
+        if (followsCards() && !list.isScrollInProgress)
             topOfCard()?.let { list.requestScrollToItem(it) }
     }
     val end = rows.size + if (works) 1 else 0
@@ -941,7 +938,8 @@ private class ShownRows {
 
     /** Where the [card] stands in the rows that were made last, by its key. */
     fun standOf(card: String?): Map<String, CardStand> {
-        val row = if (parts == null) null else made.rows.find { it.key == card }
+        if (card == null || parts == null) return emptyMap()
+        val row = made.rows.find { it.key == card }
         return row?.stand?.let { mapOf(row.key to it) }.orEmpty()
     }
 }

@@ -383,6 +383,35 @@ class MissionCardTest : MissionCardFixture() {
 
     @Test
     @Config(qualifiers = "w400dp-h1200dp")
+    fun aMoveBelowAnAnswerTakesNeitherThePressNorTheFocus() = runTest {
+        val fake = open(chat)
+        openChat()
+        val one = card("one")
+        fake.asks("one", "cart", tea, at = now + 2500)
+        rest()
+        fake.change(member("chat", state = "working"))
+        settle()
+        fake.publish("chat", ask(3, "How do things stand?"), lists(4, cart))
+        rest()
+        tag("message").performClick().performTextInput("Half a thought")
+        assertTrue(top(one) < top("item-u3"))
+        slowly {
+            fake.change(member("chat"))
+            frames(12)
+            assertTrue(top(one) > top("item-a4"))
+            inCard(one, "pick-0").performClick()
+            frames(4)
+            assertTrue(fake.answers("one").isEmpty())
+        }
+        rest()
+        tag("message").assertIsFocused().assertTextContains("Half a thought")
+        assertNull(tag(one).fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion))
+        press(one, "pick-0")
+        assertEquals(1, fake.answers("one").size)
+    }
+
+    @Test
+    @Config(qualifiers = "w400dp-h1200dp")
     fun aCardThatIsAnsweredBelowAnAnswerStaysThere() = runTest {
         cardStore = KeptCards(backgroundScope, app).also { it.load() }
         val fake = open(chat)
@@ -397,6 +426,12 @@ class MissionCardTest : MissionCardFixture() {
             if (shows("item-u5")) assertTrue(top(one) < top("item-u5"))
         }
         assertStands()
+        press(one, "card-later")
+        assertEquals(4L, cardStore.on("m", "chat").single().told)
+        rest()
+        press(one, "card-put-away")
+        assertEquals(4L, cardStore.on("m", "chat").single().told)
+        rest()
         press(one, "pick-0")
         inCard(one, "card-done").assertExists()
         assertStands()
@@ -434,6 +469,27 @@ class MissionCardTest : MissionCardFixture() {
         fake.publish("chat", ask(5, "Good."))
         rest()
         assertTrue(top(one) < top("item-u3"))
+    }
+
+    @Test
+    fun aLongAnswerLeavesTheCardBeingWrittenInOnTheScreen() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea, at = now + 2500)
+        rest()
+        val one = card("one")
+        press(one, "write-answer")
+        val field = inCard(one, "written-0")
+        field.assertIsFocused().performTextInput("Water")
+        fake.publish(
+            "chat",
+            ask(3, "How do things stand?"),
+            lists(4, cart),
+            say(5, "A long list follows.\n".repeat(80)),
+        )
+        rest()
+        field.assertIsDisplayed().assertIsFocused().assertTextContains("Water")
+        assertEquals(0L, cardStore.on("m", "chat").single().told)
     }
 
     @Test

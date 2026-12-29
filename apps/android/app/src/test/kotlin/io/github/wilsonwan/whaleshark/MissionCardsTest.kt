@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.Tool
 import io.github.wilsonwan.whaleshark.protocol.ToolOutput
 import io.github.wilsonwan.whaleshark.protocol.ToolStatus
 import io.github.wilsonwan.whaleshark.protocol.TurnOutcome
+import io.github.wilsonwan.whaleshark.sessions.TimelineSnapshot
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
@@ -95,11 +96,19 @@ class MissionCardsTest {
         val boundary: Long? = null,
         val newer: Boolean = false,
         val atRest: Boolean = true,
+        val seen: Long? = null,
     )
 
-    private fun rows(items: List<TimelineItem>, cards: List<CardPlace>, page: Page = Page()) =
+    private fun rows(
+        items: List<TimelineItem>,
+        cards: List<CardPlace>,
+        page: Page = Page(),
+        reader: AnswerReader = AnswerReader(),
+    ) =
         chat(items, page).let { (rows, all, view) ->
-            val answers = items.answers(page.boundary, page.atRest && !page.newer)
+            val snapshot =
+                TimelineSnapshot(items = items, pageBoundary = page.boundary, detached = page.newer)
+            val answers = reader.read(snapshot, page.atRest)
             rows.withCards(cards, all, view, page.newer, answers)
         }
 
@@ -114,7 +123,7 @@ class MissionCardsTest {
                 ZoneOffset.UTC,
                 page.opened,
                 page.earlier,
-                null,
+                page.seen,
                 page.older,
                 page.boundary,
             )
@@ -474,6 +483,14 @@ class MissionCardsTest {
                     ask(3),
                     list(4, "ab"),
                 ),
+                case(
+                    "the link is literal text and the message began when the question came up",
+                    "i1 i2 i3 a?",
+                    of("a", 1.5),
+                    ask(1),
+                    say(2, "](thread:a)", time = at(1.5)),
+                    say(3),
+                ),
                 Case(
                     "an answer that names two that wait",
                     listOf("i1", "i2", "i3", "i4", "b?", "a?"),
@@ -565,6 +582,37 @@ class MissionCardsTest {
                     list(4, "a"),
                 ),
                 case(
+                    "a report after a message from a session that names it",
+                    "i1 a? i2 i3",
+                    of("a", 1.5),
+                    ask(1),
+                    item(2, ItemContent.User("Report", from = "another")),
+                    list(3, "a"),
+                ),
+                case(
+                    "a notice starts another turn",
+                    "i1 i2 i3 a? i4 i5",
+                    of("a", 1.5),
+                    ask(1),
+                    list(2, "a"),
+                    say(3),
+                    item(4, ItemContent.Notice("Started", startsTurn = true)),
+                    list(5, "a"),
+                    page = works,
+                ),
+                case(
+                    "the turn ends after a sentence with lines",
+                    "i1 i2 a? steps-i4 i5 i6",
+                    of("a", 1.5),
+                    ask(1),
+                    list(2, "a"),
+                    line(3, "started", "b"),
+                    step(4),
+                    end(5),
+                    list(6, "a"),
+                    page = works,
+                ),
+                case(
                     "an answer before news about the thread",
                     "i1 i2 i3 i4 news-i5 i6 a?",
                     of("a", 2.5),
@@ -622,6 +670,23 @@ class MissionCardsTest {
         )
 
     @Test
+    fun anAnswerKeepsTheCardOnceItWasAtRestAlsoWhileTheCoordinatorWorksAgain() {
+        val reader = AnswerReader()
+        val cards = listOf(of("a", 2.5))
+        val items =
+            listOf(ask(1), say(2), ask(3), list(4, "a"), step(5), list(6, "a", streaming = true))
+        fun shown(count: Int, page: Page) = rows(items.take(count), cards, page, reader).keys()
+        val before = listOf("i1", "i2", "a?", "i3", "i4")
+        val after = listOf("i1", "i2", "i3", "i4", "a?")
+        assertEquals(before, shown(4, works))
+        assertEquals(after, shown(4, Page()))
+        assertEquals(after, shown(4, works))
+        assertEquals(after + listOf("steps-i5", "i6"), shown(6, works))
+        assertEquals(before, shown(4, Page(newer = true)))
+        assertEquals(after, shown(4, works))
+    }
+
+    @Test
     fun anAnsweredQuestionStaysWhereItStood() =
         check(
             listOf(
@@ -647,6 +712,16 @@ class MissionCardsTest {
                     ask(4),
                     list(5, "a"),
                     news(6, "a"),
+                ),
+                case(
+                    "answered before a later message of the same answer",
+                    "i1 i2 a? steps-i3 i4",
+                    answered("a", 1.5, told = 2),
+                    ask(1),
+                    list(2, "a"),
+                    step(3),
+                    say(4),
+                    page = works,
                 ),
                 case(
                     "answered where it came up",
@@ -739,6 +814,22 @@ class MissionCardsTest {
                     *old,
                     page = Page(earlier = false),
                 ),
+                case(
+                    "a new line above the folded days",
+                    "earlier a? i4 i5",
+                    asked,
+                    *old,
+                    page = Page(earlier = false, seen = 1),
+                ),
+                case(
+                    "the question is folded but the list is on the page",
+                    "earlier a? i2 i3",
+                    asked,
+                    ask(1, yesterday),
+                    list(2, "a"),
+                    say(3),
+                    page = Page(earlier = false, seen = 0),
+                ),
                 case("the folded days with the answer open", "i1 i2 i3 a? i4 i5", asked, *old),
             )
         )
@@ -775,7 +866,7 @@ class MissionCardsTest {
                     listOf(card),
                     all,
                     view,
-                    answers = items.answers(null, atRest = true),
+                    answers = AnswerReader().read(TimelineSnapshot(items), atRest = true),
                     held = mapOf(card.key to before),
                 )
                 .single { it.card != null }
@@ -790,7 +881,7 @@ class MissionCardsTest {
         val card = of("a", 1.5)
         fun now(from: Int): String? {
             val (rows, all, view) = chat(items.drop(from), Page(older = from > 0))
-            val answers = items.drop(from).answers(null, atRest = true)
+            val answers = AnswerReader().read(TimelineSnapshot(items.drop(from)), atRest = true)
             val held = mapOf(card.key to CardStand(null, null, false))
             return rows
                 .withCards(listOf(card), all, view, answers = answers, held = held)

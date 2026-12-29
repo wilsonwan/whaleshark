@@ -53,15 +53,45 @@ class KeptCardsTest {
     @Test
     fun whatGaveACardItsPlaceOutlivesTheApp() = runTest {
         val old =
-            """{"at":1,"cards":[{"id":"r4","session":"s","at":4,"seq":7,"thread":"part",""" +
-                """"question":true,"away":false}]}"""
+            """
+            {"at":1,"cards":[
+              {"id":"r4","session":"s","at":4,"seq":7,"thread":"part","question":true,"away":false},
+              {"id":"r5","session":"s","at":5,"seq":7,"thread":"part","question":true,"away":true}
+            ]}
+            """
         store.edit().putString("m\nold", old).commit()
         val all = listOf(question(1).copy(told = 0), question(2).copy(told = 12), question(3))
         KeptCards(backgroundScope, app).also { it.load() }.keep("m", "chat", all)
         wait { store.all.size == 2 }
         val again = KeptCards(backgroundScope, app).also { it.load() }
         assertEquals(all, again.on("m", "chat"))
-        assertEquals(listOf(question(4)), again.on("m", "old"))
+        assertEquals(listOf(question(4), question(5, away = true)), again.on("m", "old"))
+    }
+
+    @Test
+    fun onlyANewerPlaceOfAKeptQuestionIsWritten() {
+        var writes = 0L
+        val cards = KeptCards { ++writes }
+        val first = question(1, away = true)
+        val second = question(2)
+        val ask = KeptCard("ask", null, 3, away = true)
+        cards.keep("m", "chat", listOf(first, second, ask))
+        fun remember(told: Long?) =
+            cards.keepPlaces(
+                "m",
+                "chat",
+                mapOf(first.key to told, second.key to null, ask.key to 1L, question(4).key to 5L),
+            )
+        remember(null)
+        assertEquals(1L, writes)
+        remember(0)
+        assertEquals(0L, cards.on("m", "chat").first().told)
+        remember(12)
+        remember(12)
+        remember(8)
+        remember(null)
+        assertEquals(3L, writes)
+        assertEquals(listOf(first.copy(told = 12), second, ask), cards.on("m", "chat"))
     }
 
     @Test
