@@ -1,4 +1,4 @@
-import { expect } from "vite-plus/test";
+import { expect, onTestFinished } from "vite-plus/test";
 import type { PermissionMode } from "@whaleshark/protocol";
 import type { DevicePlatform } from "../devices/platform.ts";
 import type { HandlerOptions } from "../methods.ts";
@@ -36,6 +36,8 @@ export function setup(
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
+  // Node does not count its memory, so a file with many tests would keep every one of them.
+  if (!options.db) onTestFinished(() => db.close());
   const clock = new TestClock();
   const logs: string[] = [];
   const log = (line: string) => logs.push(line);
