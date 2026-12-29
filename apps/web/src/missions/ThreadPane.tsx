@@ -289,7 +289,7 @@ export function ThreadPane({
               <p>
                 {thread.isOutOfReach
                   ? `${thread.on} cannot be reached now. The thread goes on there.`
-                  : `This thread runs on ${thread.on}.`}
+                  : `This thread ${isArchived ? "ran" : "runs"} on ${thread.on}.`}
               </p>
             ) : deleted ? (
               <p>

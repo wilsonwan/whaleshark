@@ -252,6 +252,8 @@ data class MissionPart(
     val updatedAt: Long,
     /** What its agent is told to do. */
     val detail: String = "",
+    /** The other computer that it was started on. [session] is null then. */
+    val on: ThreadElsewhere? = null,
 )
 
 data class MissionDecision(
@@ -590,6 +592,7 @@ private fun readPart(f: Fields): MissionPart {
         f.listKept("pullRequests", MissionLimits.PULLS) { it.count("number") },
         f.count("updatedAt"),
         if ("detail" in f.json) f.bounded("detail", MissionLimits.DETAIL) else "",
+        f.optional("on", ::readElsewhere),
     )
 }
 

@@ -3,6 +3,7 @@ import { expect, onTestFinished, test } from "vite-plus/test";
 import { awayMs } from "../computer-links/away-work.ts";
 import { deskId, lampId, twoComputers } from "../computer-links/test-two-computers.ts";
 import { stopTimeoutMs } from "../sessions.ts";
+import { blue } from "./test-pauses.ts";
 import { awayBrief } from "./words.ts";
 import { longestNewsQuietMs } from "./hold.ts";
 import { fullPlan } from "./old-parts.ts";
@@ -102,6 +103,11 @@ const restarted = (h: Awaited<ReturnType<typeof world>>) =>
 
 const asksOnDesk = (desk: Harness, session: string, details: { kind: string }) =>
   desk.report(session, { type: "request", key: details.kind, details } as never);
+
+const cutOffIn = async (lamp: Harness) => {
+  const { entities } = await lamp.ask("directory.subscribe", {});
+  return (entities.find(({ kind }) => kind === "mission")!.data as { cutOff: string[] }).cutOff;
+};
 
 test("a thread on another computer stands in the list, and its brief names no tool of projects", async () => {
   const h = await world({ rules: "Never touch the prices" });
@@ -398,17 +404,100 @@ test("a pause stops it there, and it can go on like the others that were cut off
   const { part, session } = await h.start();
   await h.stopped(h.lamp.ask("missions.pause", { id: h.id, paused: true }));
   expect(h.desk.data(session).state).toBe("stopped");
-  const mission = async () =>
-    (await h.lamp.ask("directory.subscribe", {})).entities.find(({ kind }) => kind === "mission")!
-      .data as { cutOff: string[] };
-  expect((await mission()).cutOff).toEqual([h.awayId(session)]);
+  expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
   expect(await h.refused({ title: "Docs" })).toEqual(refusal("paused"));
   await h.lamp.ask("missions.pause", { id: h.id, paused: false });
   expect(await h.news()).toEqual([]);
   await h.lamp.ask("missions.goOn", { id: h.id });
   await settle();
   expect(await h.thread(part)).toMatchObject({ state: "working" });
-  expect((await mission()).cutOff).toEqual([]);
+  expect(await cutOffIn(h.lamp)).toEqual([]);
+});
+
+test.each([
+  { asked: "a question", request: question, answer: blue, isAway: false },
+  { asked: "a question", request: question, answer: blue, isAway: true },
+  {
+    asked: "a permission",
+    request: approval,
+    answer: { kind: "approval", choice: "allow" },
+    isAway: false,
+  },
+  {
+    asked: "a permission",
+    request: approval,
+    answer: { kind: "approval", choice: "allow" },
+    isAway: true,
+  },
+])(
+  "a pause leaves $asked there open, asked while out of reach: $isAway",
+  async ({ request, answer, isAway }) => {
+    const h = await world();
+    const { part, session } = await h.start();
+    const pause = (paused: boolean) => h.lamp.ask("missions.pause", { id: h.id, paused });
+    const stops = () => h.link.asked.filter(({ tool }) => tool === "session_stop").length;
+    if (isAway) {
+      h.breaks();
+      await pause(true);
+      expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
+    }
+    asksOnDesk(h.desk, session, request);
+    await settle();
+    if (isAway) h.comesBack();
+    else await pause(true);
+    await h.stopped();
+    const asked = h.desk.data(session).request;
+    expect(asked).toMatchObject({ kind: request.kind });
+    expect(await h.thread(part)).toMatchObject({ state: "waiting" });
+    expect(await cutOffIn(h.lamp)).toEqual([]);
+    h.breaks();
+    h.comesBack();
+    await h.stopped();
+    expect(stops()).toBe(0);
+
+    const says = () =>
+      h.desk.ask("sessions.answer", { session, request: asked!.id, answer } as never);
+    if (isAway) {
+      await says();
+      await h.stopped();
+      expect(stops()).toBe(1);
+      expect(h.desk.data(session).state).toBe("stopped");
+      expect(await cutOffIn(h.lamp)).toEqual([h.awayId(session)]);
+      return;
+    }
+    await pause(false);
+    await says();
+    await h.stopped();
+    expect(stops()).toBe(0);
+    expect(await h.thread(part)).toMatchObject({ state: "working" });
+  },
+);
+
+test("one that asked before anyone knew that it began keeps its question in a pause", async () => {
+  const h = await world();
+  h.link.isAnswerLost = true;
+  expect(await h.refused({ title: "Tests" })).toEqual(refusal("Nobody knows yet"));
+  h.breaks();
+  const [there] = h.visitors.all(lampId);
+  asksOnDesk(h.desk, there!.session, question);
+  await h.lamp.ask("missions.pause", { id: h.id, paused: true });
+  h.link.isAnswerLost = false;
+  h.comesBack();
+  await h.stopped();
+  expect(h.desk.data(there!.session)).toMatchObject({ request: { kind: "question" } });
+});
+
+test("archiving stops one there that waits for the person, and the plan still says where", async () => {
+  const h = await world();
+  const { part, session } = await h.start();
+  asksOnDesk(h.desk, session, question);
+  await settle();
+  await h.lamp.ask("missions.pause", { id: h.id, paused: true });
+  await h.stopped(h.lamp.ask("missions.archive", { id: h.id, archived: true }));
+  expect(h.desk.data(session)).toMatchObject({ state: "stopped", request: null });
+  expect((await h.lamp.ask("missions.get", { id: h.id })).parts).toMatchObject([
+    { id: part, session: null, on: { computer: deskId, name: "Desk", session } },
+  ]);
 });
 
 test.each(["missions.pause", "missions.archive"] as const)(

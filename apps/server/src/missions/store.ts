@@ -67,7 +67,7 @@ export interface StoredMission extends Definition {
   archivedAt: number | null;
 }
 
-export interface StoredPart extends Omit<MissionPart, "pullRequests"> {
+export interface StoredPart extends Omit<MissionPart, "pullRequests" | "on"> {
   /** It runs, or ran last, on another computer. `session` is null then. */
   isAway?: boolean;
 }

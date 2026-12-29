@@ -56,8 +56,12 @@ class MissionsTest {
         )
         assertEquals(MissionAgent("claudecode", "opus", "high"), read.mission.plan.coordinator)
         assertNull(read.mission.reached)
-        assertEquals(PartState.CHECKING, read.parts.single().state)
-        assertEquals(listOf(12L), read.parts.single().pulls)
+        val (basket, tests) = read.parts
+        assertEquals(PartState.CHECKING, basket.state)
+        assertEquals(listOf(12L), basket.pulls)
+        assertNull(basket.on)
+        assertEquals("Desk", tests.on?.name)
+        assertNull(tests.session)
         assertTrue(read.decisions.single().differs)
         assertEquals(listOf(false, true, false), read.asks.map { it.look })
         assertEquals(listOf("Yes", "Wait a week"), read.asks.first().choices)
@@ -71,7 +75,7 @@ class MissionsTest {
 
     @Test
     fun whatALaterServerSendsDoesNoHarm() {
-        val part = whole.objects("parts").single()
+        val part = whole.objects("parts").first()
         val ask = whole.objects("asks").first()
         val later =
             whole

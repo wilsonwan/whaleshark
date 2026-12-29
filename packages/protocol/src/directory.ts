@@ -543,6 +543,14 @@ const threadSuggestionSchema = z.object({
   failed: z.literal(true).optional(),
 });
 
+/** The other computer of the person that a thread runs on, or ran on last. */
+export const threadPlaceSchema = z.object({
+  computer: serverIdSchema,
+  name: boundedText(maxMachineNameLength),
+  /** The session there. Null while it is not known whether it began. */
+  session: boundedText(maxAwaySessionLength).nullable(),
+});
+
 /** A thread of a mission: a part of its plan together with the session that works on it. */
 export const missionThreadSchema = z.object({
   mission: missionIdSchema,
@@ -554,12 +562,8 @@ export const missionThreadSchema = z.object({
   /** Null before it has started, when its conversation was deleted, or with `on`. */
   session: entityIdSchema.nullable(),
   /** Present while it runs, or ran last, on another computer of the person. `session` is null then. */
-  on: z
-    .object({
-      computer: serverIdSchema,
-      name: boundedText(maxMachineNameLength),
-      /** The session there. Null while it is not known whether it began. */
-      session: boundedText(maxAwaySessionLength).nullable(),
+  on: threadPlaceSchema
+    .extend({
       /** Present while that computer cannot be reached. */
       unreachable: z.literal(true).optional(),
     })

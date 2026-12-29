@@ -378,6 +378,15 @@ test("a thread on another computer says which, in the list, on its card and in w
   expect(threadIn({}).on).toBeNull();
 });
 
+test("without a word of the server about a thread, as in an archived project, the plan says where it ran", () => {
+  const on = { computer: "3f1c2a90-7b64-4d15-9e02-5a8b6c7d1e2f", name: "Desk", session: "there" };
+  const ran = (state: string) =>
+    threadIn({ archived: true, parts: { session: null, on, state }, sessions: [] });
+  expect(ran("working")).toMatchObject({ state: "idle", session: null, on: "Desk" });
+  expect(ran("working").line).toMatch(/^On Desk/);
+  expect(ran("done")).toMatchObject({ state: "resolved", line: "On Desk" });
+});
+
 test("a thread that the server names is shown before its part is read, in its own project only", () => {
   const threads = threadsOf(
     given({

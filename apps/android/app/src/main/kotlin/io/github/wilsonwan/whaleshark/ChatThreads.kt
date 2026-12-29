@@ -134,7 +134,7 @@ private fun DirectorySnapshot.face(
         state == ThreadState.IDLE && works?.state == SessionState.STOPPED,
         own ?: listed(thread.session),
         (listedThread(mission, thread.id) ?: read?.now(mission))?.let(hasMenu) == true,
-        now?.place,
+        (if (now != null) now.on else read?.on)?.place,
     )
 }
 

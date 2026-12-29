@@ -203,10 +203,11 @@ function stateOf(facts: Facts): ThreadState {
     return "resolved";
   }
   const isDone = part?.state === "done";
-  if (facts.isAway) return isDone ? "resolved" : id === null ? "suggested" : "idle";
+  const hasStarted = id !== null || !!facts.isElsewhere;
+  if (facts.isAway) return isDone ? "resolved" : hasStarted ? "idle" : "suggested";
   if (id !== null && (session ? session.archivedAt !== null : facts.isRead)) return "archived";
   if (isDone && !members.some((row) => asks(row) || works(row))) return "resolved";
-  if (id === null) return "suggested";
+  if (!hasStarted) return "suggested";
   if (needsAnswer(facts) || (session !== undefined && failed(session))) return "waiting";
   if (members.some(works)) return "working";
   if (landingPull(session)) return "landing";
@@ -317,7 +318,7 @@ function lineOf(state: ThreadState, facts: Facts, about = "") {
 }
 
 /** On which other computer a thread is, in front of what it says otherwise. */
-function placedLine(on: NamedThread["on"], line: string) {
+export function placedLine(on: NamedThread["on"], line: string) {
   if (!on) return line;
   const place = `On ${on.name}${on.unreachable ? ", which is away" : ""}`;
   return line ? `${place} · ${line}` : place;
@@ -392,7 +393,7 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
     const listed = named?.get(id);
     const own = listed && namedInPlan(listed, part);
     const opens = own ? own.session : (part?.session ?? null);
-    const on = own?.on;
+    const on: NamedThread["on"] = own ? own.on : part?.on;
     const stopped = on?.session
       ? awaySessionId({ role: "for", computer: on.computer, session: on.session })
       : opens;
@@ -422,7 +423,7 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
     const hasFailed = session !== undefined && failed(session);
     const restarting = own?.state === "working" && hasFailed;
     const all = session ? [session, ...live] : live;
-    const changedAt = (on ? own.since : part?.updatedAt) ?? own?.since ?? 0;
+    const changedAt = (own?.on ? own.since : part?.updatedAt) ?? own?.since ?? 0;
     const active = all.length ? Math.max(...all.map((row) => row.lastActivity)) : changedAt;
     const thread: Thread = {
       id,

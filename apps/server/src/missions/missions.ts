@@ -3422,6 +3422,7 @@ export class Missions {
     const mission = this.#read(id);
     const starts = this.#startsOf(id);
     const dismissed = this.#store.dismissed(id);
+    const places = this.away.places(id);
     return {
       mission,
       parts: withStarts(this.#listedParts(id), starts)
@@ -3430,6 +3431,7 @@ export class Missions {
         .map((part) => asStarting(part, starts))
         .map(({ isAway: _, ...part }) => ({
           ...part,
+          ...(places.has(part.id) && { on: places.get(part.id)! }),
           pullRequests: this.#members
             .ofPart(id, part.id)
             .flatMap(({ session }) => this.#options.sessions.links.pulls(session).map(partPull))

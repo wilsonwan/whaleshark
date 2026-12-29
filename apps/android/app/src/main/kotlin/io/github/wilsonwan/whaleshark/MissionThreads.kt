@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.protocol.MissionPart
 import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.PartState
 import io.github.wilsonwan.whaleshark.protocol.SessionState
+import io.github.wilsonwan.whaleshark.protocol.ThreadElsewhere
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 
 internal const val STOPPED_BY_PAUSE = "Stopped by the pause"
@@ -69,9 +70,9 @@ private val shownStates =
 internal val EntityData.MissionThread.shownState
     get() = shownStates.getValue(state)
 
-/** On which other computer it runs, such as "On Desk", or null for one that runs here. */
-internal val EntityData.MissionThread.place
-    get() = on?.let { "On ${it.name.oneLine()}${if (it.unreachable) ", which is away" else ""}" }
+/** On which computer the thread runs, such as "On Desk". */
+internal val ThreadElsewhere.place
+    get() = "On ${name.oneLine()}${if (unreachable) ", which is away" else ""}"
 
 /** The thread [id] of the project [mission], as the server lists it now. */
 internal fun DirectorySnapshot.threadOf(mission: String, id: String) =
@@ -90,6 +91,7 @@ internal class MissionThread(
     private val listed: EntityData.MissionThread?,
     /** Whether a pause cut off its own session, which did nothing since. */
     private val isCutOff: Boolean = false,
+    inArchive: Boolean = false,
 ) {
     val id
         get() = part.id
@@ -111,11 +113,17 @@ internal class MissionThread(
     private val queues =
         session != null && session.state != SessionState.STOPPED && (session.queue?.count ?: 0) > 0
 
+    /** The other computer that it runs on, or null for one that runs here. */
+    val on = if (listed != null) listed.on else part.on
+
+    private val isPutAway =
+        if (own != null) session == null || session.archivedAt != null else on != null && inArchive
+
     private val workedOut =
         when {
-            own != null && (session == null || session.archivedAt != null) -> ThreadState.ARCHIVED
+            isPutAway -> ThreadState.ARCHIVED
             part.state == PartState.DONE && !works && asking.isEmpty() -> ThreadState.RESOLVED
-            own == null && listed?.on == null -> ThreadState.SUGGESTED
+            own == null && on == null -> ThreadState.SUGGESTED
             failed || asking.isNotEmpty() || asks.any { !it.look } -> ThreadState.WAITING
             works || stopsAtLimit || queues -> ThreadState.WORKING
             session?.pullRequest?.state == "open" || asks.isNotEmpty() -> ThreadState.REVIEW
@@ -156,7 +164,7 @@ internal class MissionThread(
 
     /** What stands below its name, or null when there is nothing to say. */
     fun line(): Status? {
-        val place = listed?.place ?: return ownLine()
+        val place = on?.place ?: return ownLine()
         val own = ownLine() ?: return Status(place, ColorTokens.textMuted)
         return own.copy(words = "$place · ${own.words}")
     }
@@ -274,6 +282,7 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 asks[part.id].orEmpty(),
                 listed,
                 own in cutOff || listed?.on?.let { on -> cutOff.any(on::isSession) } == true,
+                detail.mission.archivedAt != null,
             )
         }
     val others =

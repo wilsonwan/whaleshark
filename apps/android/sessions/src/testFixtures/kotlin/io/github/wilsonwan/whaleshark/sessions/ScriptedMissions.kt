@@ -27,6 +27,7 @@ class ScriptedMissions {
             pulls: List<Int> = emptyList(),
             updatedAt: Long = 1,
             detail: String = "",
+            on: String? = null,
         ) = buildJsonObject {
             put("id", id(id))
             put("title", title)
@@ -41,6 +42,14 @@ class ScriptedMissions {
                 }
             }
             put("updatedAt", updatedAt)
+            if (on != null) put("on", elsewhere(on))
+        }
+
+        private fun elsewhere(name: String, unreachable: Boolean = false) = buildJsonObject {
+            put("computer", "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94")
+            put("name", name)
+            put("session", "there")
+            if (unreachable) put("unreachable", true)
         }
 
         fun decision(
@@ -128,13 +137,7 @@ class ScriptedMissions {
                 put("resolvedAt", createdAt.takeIf { state == "resolved" })
                 put("resolvedBy", "coordinator".takeIf { state == "resolved" })
                 put("createdAt", createdAt)
-                if (on != null)
-                    putJsonObject("on") {
-                        put("computer", "7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94")
-                        put("name", on)
-                        put("session", "there")
-                        if (unreachable) put("unreachable", true)
-                    }
+                if (on != null) put("on", elsewhere(on, unreachable))
             }
         }
 

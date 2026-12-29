@@ -116,6 +116,8 @@ export interface AwayThreadsHook {
   neverBegan(startId: string, isKnown: boolean): void;
   /** `row` has what was known before. False for a session that is no thread. */
   changed(row: AwaySessionRow, news: News): boolean;
+  /** Its computer said how the session stands, also when that is as before. */
+  heard(id: string): void;
   /** Nothing more is heard of the session. False for a session that is no thread. */
   ended(row: AwaySessionRow, why: string): boolean;
   /** The line to a computer opened, or it is away for so long that this is worth a word. */
@@ -375,7 +377,9 @@ export class AwayWork implements ToolComputers {
       if (previous < oldInventoryLimit && heard.size === oldInventoryLimit)
         queueMicrotask(() => void this.#checkMissing(computer, heard));
       this.#heard.set(computer, heard);
-      return this.#hear(computer, message.news);
+      this.#hear(computer, message.news);
+      const { session } = message.news;
+      return this.#options.threads?.heard(awaySessionId({ role: "for", computer, session }));
     }
     this.#heard.delete(computer);
     for (const row of this.#options.store.working(computer))
@@ -876,7 +880,11 @@ export class AwayWork implements ToolComputers {
       store.forgetStart(startId);
       const early = this.#early.get(row.id);
       this.#early.delete(row.id);
-      if (early) queueMicrotask(() => this.#hear(computer.computer, early));
+      if (early || thread)
+        queueMicrotask(() => {
+          if (early) this.#hear(computer.computer, early);
+          this.#options.threads?.heard(row.id);
+        });
       const note = isChild
         ? "Its result will arrive without waiting or polling, also when that computer is away for a while."
         : thread

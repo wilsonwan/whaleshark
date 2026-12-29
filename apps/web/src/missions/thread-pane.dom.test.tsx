@@ -728,6 +728,18 @@ describe("before there is something to read", () => {
     expect(screen.queryByText(/has not started yet/)).toBeNull();
   });
 
+  test("in an archived project it says where it ran", async () => {
+    const source = sourceOf((mission) => {
+      mission.mission.archivedAt = Date.now();
+      Object.assign(partIn(mission, "guide"), {
+        state: "working",
+        on: { computer: "3f1c2a90-7b64-4d15-9e02-5a8b6c7d1e2f", name: "Desk", session: "there" },
+      });
+    });
+    await open({ source, at: threadPlace("guide") });
+    expect(await thread().findByText("This thread ran on Desk.")).toBeTruthy();
+  });
+
   test("a computer that is away says so, and a held conversation stays", async () => {
     const source = sourceOf((mission) => {
       partIn(mission, "laptop").session = "unknown";

@@ -8,6 +8,7 @@ import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.part
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.thread
 import io.github.wilsonwan.whaleshark.sessions.Turn
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -193,10 +194,16 @@ class ThreadLinesTest : ProjectChatFixture() {
 
     @Test
     fun anArchivedProjectIsReadForItsLines() = runTest {
-        val fake = open(begun, threads = emptyList()) { shop(archivedAt = now) }
+        val plan =
+            listOf(
+                part("cart", cart.second, "working", session = "one"),
+                part("pay", pay.second, "working", on = "Desk"),
+            )
+        val fake = open(begun, threads = emptyList()) { shop(archivedAt = now, parts = plan) }
         go("place-MISSIONS")
         go("projects-archived", "project-${id("shop")}")
         assertEquals("Started the thread The cart, working", heard("cart"))
+        assertEquals("Started the thread The payment page, archived, On Desk", heard("pay"))
         assertEquals(1, fake.reads())
         gone("first-threads")
     }

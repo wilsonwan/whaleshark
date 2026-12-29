@@ -6,6 +6,7 @@ import {
   missionIndexFile,
   missionLimits,
   readAwaySession,
+  type MissionPart,
   type MissionThread,
 } from "@whaleshark/protocol";
 import type { AwayThreadsHook, AwayWork, LinkedComputer } from "../computer-links/away-work.ts";
@@ -98,6 +99,14 @@ const knownOf = (mission: StoredMission) =>
   createHash("sha256")
     .update(JSON.stringify([givenGoal(mission) ?? null, mission.rules]))
     .digest("base64url");
+
+const placeOf = ({ computer, name, id }: AwayThread) => ({
+  computer,
+  name,
+  session: (id !== null && readAwaySession(id)?.session) || null,
+});
+
+const waits = ({ state }: News) => state === "needs-you";
 
 const withoutStop = /[.\s]+$/u;
 
@@ -248,7 +257,13 @@ export class AwayThreads implements AwayThreadsHook {
     return new Map(this.#of(mission).map((thread) => [thread.part, this.#stand(thread)]));
   }
 
-  #stand({ id, computer, name, startId, created, askedAt }: AwayThread): Elsewhere {
+  /** Where each was started, by the ids of their parts. */
+  places(mission: string): Map<string, NonNullable<MissionPart["on"]>> {
+    return new Map(this.#of(mission).map((thread) => [thread.part, placeOf(thread)]));
+  }
+
+  #stand(thread: AwayThread): Elsewhere {
+    const { id, computer, startId, created, askedAt } = thread;
     const news = id === null ? undefined : this.#sessions.get(id)?.news;
     return {
       id,
@@ -264,9 +279,7 @@ export class AwayThreads implements AwayThreadsHook {
         hasFailureNews: false,
       },
       on: {
-        computer,
-        name,
-        session: (id !== null && readAwaySession(id)?.session) || null,
+        ...placeOf(thread),
         ...(this.#work?.isAway(computer) && { unreachable: true }),
       },
       hasOpenPullRequest: news?.pull?.state === "open",
@@ -409,7 +422,6 @@ export class AwayThreads implements AwayThreadsHook {
     });
     this.#host.started(mission, key);
     if (!this.#host.isPutAway(mission)) this.#host.noteThread(row.starter, mission, key, "started");
-    this.#stopIfHalted({ ...thread, id: row.id, startId: null });
     this.#host.changed(mission, [key], true);
   }
 
@@ -454,6 +466,8 @@ export class AwayThreads implements AwayThreadsHook {
     const works = isWorking(news);
     const hasAsked = news.request?.id !== before.request?.id;
     if (hasAsked) this.#set(thread, { asked_at: news.request ? clock.now() : null });
+    if (thread.stops && waits(news) && !this.#stopping.has(row.id))
+      this.#set(thread, { cut_at: null, cut_told_at: null });
     if (works && !isWorking(before)) {
       if (!thread.stops) this.#set(thread, { cut_at: null, cut_told_at: null });
       forgetEnd(mission, row.id);
@@ -507,7 +521,6 @@ export class AwayThreads implements AwayThreadsHook {
     for (const thread of this.#read("a.computer=?", computer)) {
       const name = this.#work?.nameOf(computer);
       if (name !== undefined && name !== thread.name) this.#set(thread, { name });
-      this.#stopIfHalted(thread);
       missions.set(thread.mission, [...(missions.get(thread.mission) ?? []), thread.part]);
     }
     for (const [mission, parts] of missions) this.#host.changed(mission, parts, false);
@@ -637,15 +650,26 @@ export class AwayThreads implements AwayThreadsHook {
     return this.#host.isPutAway(mission) || isPaused(this.#host.store.find(mission));
   }
 
-  /** Asks each computer to stop what works there, now or when it can be reached again. */
+  /**
+   * Asks each computer to stop what works there, now or when it can be reached again. In a pause,
+   * what waits for the person stays until it goes on.
+   */
   halt(mission: string, isPause: boolean): void {
-    const now = this.#host.clock.now();
     for (const thread of this.#of(mission)) {
       if (!this.#works(thread)) continue;
-      const isCut = isPause && thread.cutAt === null && !this.#isDone(thread);
-      this.#set(thread, { stops: 1, ...(isCut && { cut_at: now, cut_told_at: null }) });
-      this.#stop(thread);
+      this.#set(thread, { stops: 1 });
+      this.#stopOrLeave(thread, isPause);
     }
+  }
+
+  #stopOrLeave(thread: AwayThread, isPause: boolean): void {
+    if (isPause) {
+      const news = thread.id === null ? undefined : this.#sessions.get(thread.id)?.news;
+      if (news && waits(news)) return;
+      if (thread.cutAt === null && !this.#isDone(thread))
+        this.#set(thread, { cut_at: this.#host.clock.now(), cut_told_at: null });
+    }
+    this.#stop(thread);
   }
 
   /** What no computer was asked to stop just goes on. */
@@ -658,10 +682,13 @@ export class AwayThreads implements AwayThreadsHook {
     this.#set(thread, { stops: 0, ...(!isAsked && { cut_at: null, cut_told_at: null }) });
   }
 
-  #stopIfHalted(thread: AwayThread): void {
-    if (!thread.stops) return;
-    if (this.#isHalted(thread.mission)) this.#stop(thread);
-    else this.#goesOn(thread);
+  /** Its computer said where the session stands now. */
+  heard(id: string): void {
+    const thread = this.#with(id);
+    if (!thread?.stops) return;
+    if (!this.#isHalted(thread.mission)) this.#goesOn(thread);
+    else if (this.#works(thread)) this.#stopOrLeave(thread, !this.#host.isPutAway(thread.mission));
+    else this.#set(thread, { stops: 0 });
   }
 
   #stop({ mission, part, id }: AwayThread): void {

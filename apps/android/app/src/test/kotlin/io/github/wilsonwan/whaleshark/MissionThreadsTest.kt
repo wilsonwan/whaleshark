@@ -493,6 +493,19 @@ class MissionThreadsTest {
     }
 
     @Test
+    fun inAnArchivedProjectThePlanSaysWhereAThreadRan() {
+        val desk = ThreadElsewhere("7d1f0c52-3a84-4b6e-9f2d-5c8a1e6b0d94", "Desk", "there")
+        val ran = part(session = null).copy(on = desk)
+        val open = detail(listOf(ran, part("tea", session = null)))
+        val archived = open.copy(mission = open.mission.copy(archivedAt = 5))
+        val (there, never) = missionThreads(archived, snapshot()).threads
+        assertEquals(ARCHIVED, there.group)
+        assertEquals("On Desk", there.line()?.words)
+        assertEquals(SUGGESTED, never.group)
+        assertEquals(IDLE, thread(ran).group)
+    }
+
+    @Test
     fun whatTheServerSaysOfAThreadIsFirst() {
         val rests = own(works(SessionState.DONE))
         val groups =

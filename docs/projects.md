@@ -665,7 +665,9 @@ thread, and the coordinator hears when it ends or asks something.
 - **When as many threads work as you allow**, it does not wait in line. Its task stays in the plan, and the
   coordinator starts it once there is room.
 - **Pausing or archiving the project** stops it too. If the computer is away then, it is stopped once the
-  computer is back.
+  computer is back. In a pause, a question or a permission that waits for you there stays. If you answer it
+  on that computer before you press **Resume**, the thread stops after that, and can go on like the others
+  that the pause stopped.
 - **When you end the link** between the two computers, the coordinator hears nothing more of the thread.
   What was done there stays there.
 
