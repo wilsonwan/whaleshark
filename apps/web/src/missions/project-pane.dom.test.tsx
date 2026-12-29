@@ -456,7 +456,8 @@ describe("the tabs", () => {
       JSON.stringify({ [`local/${missionId}`]: { tab: "files", added: ["files"] } }),
     );
     await open();
-    expect(inPane().getAllByRole("tab")).toHaveLength(3);
+    await screen.findByText("14 of 19 done");
+    expect(inPane().getAllByRole("tab")).toHaveLength(4);
     expect(tab("Threads, 2 for you").getAttribute("aria-selected")).toBe("true");
   });
 
@@ -468,14 +469,14 @@ describe("the tabs", () => {
         .getAllByRole("tab")
         .map((one) => one.getAttribute("aria-label"));
     await screen.findByText("14 of 19 done");
-    expect(names()).toEqual(["Threads, 2 for you", "Rules"]);
+    expect(names()).toEqual(["Threads, 2 for you", "Rules", "Scheduled"]);
     await user.click(toggle("Open a tab"));
     await user.click(await screen.findByRole("menuitem", { name: "Decisions" }));
     expect(tab("Decisions").getAttribute("aria-selected")).toBe("true");
     await vi.waitFor(() => expect(focused()).toBe(tab("Decisions")));
     expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     await user.click(toggle("Close Decisions"));
-    expect(names()).toEqual(["Threads, 2 for you", "Rules"]);
+    expect(names()).toEqual(["Threads, 2 for you", "Rules", "Scheduled"]);
     await vi.waitFor(() => expect(focused()).toBe(tab("Threads, 2 for you")));
   });
 
