@@ -59,11 +59,14 @@ class ReachTest {
     @Test
     fun aDurationByItselfIsNotRepeatedButTheEntireRuleIsKept() {
         for (words in
-            listOf("For this session", "Allow for the rest of this session", "In this session"))
-            assertEquals(
-                "For the rest of this session",
-                said(allow("Yes", ChoiceReach.SESSION, words))!!.single().first,
-            )
+            listOf(
+                "For this session",
+                "Allow for the rest of this session",
+                "In this session",
+            )) assertEquals(
+            "For the rest of this session",
+            said(allow("Yes", ChoiceReach.SESSION, words))!!.single().first,
+        )
         val rule = "Read(" + "src/".repeat(20) + "**)"
         assertEquals(
             "For the rest of this session: $rule",

@@ -58,9 +58,10 @@ internal fun List<ApprovalChoice>.reaches(): List<Reach>? {
     }
         .map { choice ->
             val how = choice.how() ?: return null
-            val own = choice.words?.takeUnless {
-                it.isEmpty() || (how == ChoiceReach.SESSION && durationOnly.matches(it.trim()))
-            }
+            val own =
+                choice.words?.takeUnless {
+                    it.isEmpty() || (how == ChoiceReach.SESSION && durationOnly.matches(it.trim()))
+                }
             Reach(choice, how, how.words + own?.let { ": $it" }.orEmpty(), how.button)
         }
         .sortedBy { it.how }

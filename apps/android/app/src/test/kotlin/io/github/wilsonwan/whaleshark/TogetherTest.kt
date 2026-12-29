@@ -194,12 +194,13 @@ class TogetherTest {
     fun answeredCardsIdentifyTheSessionChoice() {
         fun allowed(path: String) =
             asked(
-                1,
-                reads(path, once, session, no),
-                3,
-                RequestOutcome.ANSWERED,
-                ChosenApproval(session.label, true),
-            ).content as ItemContent.Request
+                    1,
+                    reads(path, once, session, no),
+                    3,
+                    RequestOutcome.ANSWERED,
+                    ChosenApproval(session.label, true),
+                )
+                .content as ItemContent.Request
         assertEquals("Allowed for this session", allowed("a").result())
         assertEquals(
             "You allowed reading 2 files for this session",

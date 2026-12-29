@@ -37,13 +37,17 @@ internal fun sharedReaches(all: List<RequestDetails.Approval>): List<SharedReach
     val offered = all.map { it.choices.reaches().orEmpty() }
     return offered.firstOrNull().orEmpty().mapNotNull { reach ->
         val choices = offered.mapIndexed { index, reaches ->
-            reaches.find {
-                it.words == reach.words && it.how == reach.how &&
-                    (reach.how != ChoiceReach.SESSION ||
-                        (it.choice.words == reach.choice.words &&
-                            it.choice.label == reach.choice.label &&
-                            all[index].reason == all.first().reason))
-            }?.choice?.id
+            reaches
+                .find {
+                    it.words == reach.words &&
+                        it.how == reach.how &&
+                        (reach.how != ChoiceReach.SESSION ||
+                            (it.choice.words == reach.choice.words &&
+                                it.choice.label == reach.choice.label &&
+                                all[index].reason == all.first().reason))
+                }
+                ?.choice
+                ?.id
         }
         if (null in choices) null else SharedReach(reach, choices.filterNotNull())
     }
