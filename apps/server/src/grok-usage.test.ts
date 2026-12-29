@@ -4,6 +4,7 @@ import { expect, test } from "vite-plus/test";
 import { begin } from "./acp-server-support.ts";
 import { grok } from "./grok.ts";
 import {
+  allowUsage,
   connect,
   dataDir,
   entityData,
@@ -71,6 +72,7 @@ test("Grok estimates each turn once across resume with read-only plan limits", a
   const server = await begin(agent);
   let peer = await connect();
   const { client } = peer;
+  await allowUsage(peer, agent);
   expect(
     (await client.call("agents.list", {})).agents.find((a) => a.id === agent)?.capabilities,
   ).toMatchObject({

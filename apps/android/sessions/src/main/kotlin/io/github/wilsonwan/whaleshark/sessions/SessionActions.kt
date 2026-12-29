@@ -113,6 +113,7 @@ import io.github.wilsonwan.whaleshark.protocol.unqueueMessage
 import io.github.wilsonwan.whaleshark.protocol.updateIdentity
 import io.github.wilsonwan.whaleshark.protocol.usageLimits as limitsCall
 import io.github.wilsonwan.whaleshark.protocol.usageReport as reportCall
+import io.github.wilsonwan.whaleshark.protocol.usageSources as sourcesCall
 import io.github.wilsonwan.whaleshark.protocol.validAttachments
 import io.github.wilsonwan.whaleshark.protocol.validMessage
 import io.github.wilsonwan.whaleshark.protocol.validSecret
@@ -427,6 +428,9 @@ class SessionActions(
         withContext(dispatcher) {
             client.call(limitsCall(refresh, scoped = true), writeOn = connection)
         }
+
+    suspend fun usageSources(connection: Connected) =
+        withContext(dispatcher) { client.call(sourcesCall(), writeOn = connection) }
 
     suspend fun spendReset(
         connection: Connected,

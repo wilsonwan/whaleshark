@@ -25,6 +25,12 @@ export function KeptMessages({
   );
 }
 
+/** What names a kept message: its first line, or a quote or file where it has no text. */
+export const firstLine = ({ text, excerpts, files }: SavedMessage) =>
+  (text.trim() || excerpts?.[0]?.text.trim() || files?.[0]?.file.name || "Message")
+    .split(/\r?\n/u)[0]!
+    .slice(0, 200);
+
 function MessageList({ draft, close }: { draft: Draft; close: () => void }) {
   const [removed, setRemoved] = useState<readonly SavedMessage[]>([]);
   const rows = [...draft.read().kept, ...removed].sort((a, b) => b.at - a.at);
@@ -48,14 +54,7 @@ function MessageList({ draft, close }: { draft: Draft; close: () => void }) {
             />
           );
         const count = row.files?.length ?? 0;
-        const name = (
-          row.text.trim() ||
-          row.excerpts?.[0]?.text ||
-          row.files?.[0]?.file.name ||
-          "Message"
-        )
-          .split(/\r?\n/u)[0]!
-          .slice(0, 200);
+        const name = firstLine(row);
         return (
           <li
             key={row.at}

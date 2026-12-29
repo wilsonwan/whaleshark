@@ -162,7 +162,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). With `hub-devices`, a person can [approve a device at the hub](#devices-of-the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). With `guests-outside` it can let guests in from outside of its computer, see [Guests from outside](#guests-from-outside). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-pair`, it pairs with a phone by a code, see [Pairing with a phone](#pairing-with-a-phone). With `device-tools`, it installs the tools for devices, see [Installing the tools](#installing-the-tools). With `builds`, its agents offer builds and it opens them on devices, see [Builds to try](#builds-to-try). With `build-files`, it also sends the file of a build. With `proofs`, its agents show finished work, see [Finished work](#finished-work). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). One that announces `going-back` lets a session go back to an earlier message, see [Going back to a message](#going-back-to-a-message). One that announces `keep-runs` answers `sessions.keep`, see [Sessions of automations](#sessions-of-automations). One that announces `missions` keeps streams of work with a coordinator, see [Missions](#missions). With `mission-notices`, a person chooses how much each of them notifies, see [Notifications of a mission](#notifications-of-a-mission). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). With `hub-devices`, a person can [approve a device at the hub](#devices-of-the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). With `guests-outside` it can let guests in from outside of its computer, see [Guests from outside](#guests-from-outside). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, and with `mission-conversation-search` inside those of one mission, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-pair`, it pairs with a phone by a code, see [Pairing with a phone](#pairing-with-a-phone). With `device-tools`, it installs the tools for devices, see [Installing the tools](#installing-the-tools). With `builds`, its agents offer builds and it opens them on devices, see [Builds to try](#builds-to-try). With `build-files`, it also sends the file of a build. With `proofs`, its agents show finished work, see [Finished work](#finished-work). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). One that announces `going-back` lets a session go back to an earlier message, see [Going back to a message](#going-back-to-a-message). One that announces `keep-runs` answers `sessions.keep`, see [Sessions of automations](#sessions-of-automations). One that announces `missions` keeps streams of work with a coordinator, see [Missions](#missions). With `mission-notices`, a person chooses how much each of them notifies, see [Notifications of a mission](#notifications-of-a-mission). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
 
 ## Methods and events
 
@@ -232,7 +232,7 @@ The server also treats any message of a known type other than `hello` before the
 | `sessions.markRead`       | `session`: a session's id. `seq`, optional: an integer from 0 to 2^53 - 1.                        | An empty object. See [Read marks](#read-marks).                                                                                   |
 | `sessions.markUnread`     | `session`: a session's id.                                                                        | An empty object. See [Read marks](#read-marks).                                                                                   |
 | `sessions.archived`       | `before`, optional: `at` and `id`. `query`, optional: 1 to 200 characters.                        | `epoch`, `sessions` and `next`. See [Listing archived sessions](#listing-archived-sessions).                                      |
-| `sessions.search`         | `query`, 1 to 200 characters.                                                                     | `epoch`, `places`, `sessions` and `complete`. See [Searching conversations](#searching-conversations).                            |
+| `sessions.search`         | `query`, 1 to 200 characters. `project` and `mission`: ids, both optional.                        | `epoch`, `places`, `sessions` and `complete`. See [Searching conversations](#searching-conversations).                            |
 | `sessions.get`            | `sessions`: 1 to 100 session ids, each at most once.                                              | `epoch`, `sessions` and `missing`. See [Reading sessions by id](#reading-sessions-by-id).                                         |
 | `timeline.fetch`          | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.                  | `items` and `older`. See [Fetching a timeline](#fetching-a-timeline).                                                             |
 | `timeline.edits`          | `session`: a session's id. `before`, optional: a `seq`, an integer of 1 or more.                  | `items`, `older` and `commandsRan`. See [Fetching only the edits](#fetching-only-the-edits).                                      |
@@ -754,6 +754,7 @@ A later version adds a state by growth. A client that meets a `state` it does no
 - A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A top-level session started by an agent belongs to the user, and the turns that the agent starts there report to it (see [Sessions that an agent starts](#sessions-that-an-agent-starts)). A subagent has a `parent` equal to its `startedBy`. Treat an absent or null `parent` as top-level. A subagent inherits its parent’s working folder unless it owns a worktree. Its permission mode cannot exceed its parent’s current mode. Its turn result goes to the parent. It never continues automatically after a usage limit.
 - Three integer settings limit subagents. `subagentDepth` counts all launcher links (1 to 8, default 4), `subagentsRunning` limits running direct children including holds (1 to 16, default 4), and `subagentFailures` stops further starts after consecutive failures (1 to 10, default 3).
 - Each `user` item sent by an agent carries `from: { session: <id> }` with the sending session’s id, including the launcher’s first message. Messages from a person omit `from`.
+- `forwarded` stands on a `user` item with `from` that the coordinator of a [mission](#missions) passed on: `text` holds what the person wrote to the coordinator, to the letter, with only secrets removed, and `attachments` the same files. Its optional `note`, 1 to 20,000 characters, is what the coordinator added. A client shows such a message like one of the person, says that it was passed on, and offers the note. It is still a message of an agent: it never answers a permission.
 - `sessions.start` creates a session as `idle`, with no items. It starts no agent. It takes the optional `model` and `thinkingLevel`, see [Model and thinking level](#model-and-thinking-level). It fails with `not_found` for an unknown project, `unknown_agent` for an agent the server does not offer, `agent_unavailable` for an agent that is not `ready`, and `too_many_sessions` when the server already holds 2,000 sessions that are not archived.
 - `sessions.send` takes `text` of 1 to 100,000 characters, counted as Unicode code points, that is not only white space; other text fails with `invalid_params`. With at least one attachment, `text` may be empty or only white space, and the optional `attachments` holds 0 to 10 attachment ids, see [Attachments](#attachments). With no turn running, it adds a `user` item with the text, sets `lastActivity` to now and the state to `working`, and then starts the turn. A successful send unarchives the session in the same transaction as the message. If this would pass the cap, it fails with `too_many_sessions` and changes nothing. A person’s send also marks the session as read and wakes it. The agent tool `session_send` leaves the read mark and snooze alone. For the optional `delivery` field, see [The follow-up queue](#the-follow-up-queue). While a turn runs, `sessions.send` with `delivery` omitted or set to `start` fails with `session_busy`.
 - `sessions.stop` on a `working` or `needs-you` session asks the agent to end its turn. Stop includes running descendants, deepest first, even through idle sessions. Each turn has five seconds to end before the server closes its agent. The target receives one notice summarising the descendants stopped with it.
@@ -888,7 +889,7 @@ An entry has these fields:
 - The directory carries only a summary, the session's `queue` field with `count` and `version`, never the text. A client reads the entries with `sessions.queue` when the `version` changes.
 - `sessions.queue` takes `session`. It gives `entries`: the session's queue, oldest first, each with `id`, `kind`, `text` and `at`, and optionally `from` and `attachments`. The largest result, 20 entries of 100,000 characters at their largest encoded size, fits in one frame.
 - `sessions.unqueue` takes `session` and `entry`, an entry's id, and gives an empty object. It removes a `follow-up` entry. It fails with `not_found` when the session has no entry with the id, as when the entry was just sent, and with `already_sent` for a `steer` entry, which is already with the agent.
-- `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment left out returns to its previous state, as on removal. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. To another server, a user edits an entry by removing it and sending it again.
+- `sessions.editQueued` takes `session`, `entry`, `text` and optionally `attachments`, and gives an empty object. It is there when the server announces `queue-edits`. The entry keeps its `id`, its place and its `at`, and carries only the text and the attachments given: ids it has already, and pending ones. An attachment left out returns to its previous state, as on removal. It fails with `not_found` and `already_sent` as `sessions.unqueue` does, and with `not_allowed` for an entry with `from`, which only its sender may change. The one exception is an entry that a coordinator passed on (`forwarded`): a person may change it, and it is their own message then, without `from`. To another server, a user edits an entry by removing it and sending it again.
 
 With `queue-revisions`, each entry starts at revision zero. A missing `revision` means zero on both the entry and the edit request. Send the `revision` from when editing began. Each successful edit increases it by one. A mismatch returns `conflict` and leaves the message and its files alone.
 
@@ -1057,7 +1058,7 @@ With `delete-session`, `sessions.delete` removes one archived session. The machi
 
 ### Searching conversations
 
-`sessions.search` finds words inside conversations, of archived sessions too. It is there when the server announces `conversation-search`. With `project-conversation-search`, an optional `project` id limits the search to that folder before the result limit applies.
+`sessions.search` finds words inside conversations, of archived sessions too. It is there when the server announces `conversation-search`. With `project-conversation-search`, an optional `project` id limits the search to that folder before the result limit applies. With `mission-conversation-search`, an optional `mission` id limits it in the same way to the sessions of one [mission](#missions): its coordinator and its threads, also earlier and archived ones, with all their subagents. With both, a session must fit both. An id that names nothing finds nothing.
 
 - It takes `query`, bounded as in `sessions.archived`.
 - It replies with `epoch`; `places`, at most 50, the newest place of each session with the words, newest first; `sessions`, each session that `places` names, as an entity; and `complete`.
@@ -1950,6 +1951,20 @@ For work started on a linked pull request the comparison uses its base branch on
 Otherwise it uses the worktree's remote or the current branch's fetch remote, trying its HEAD, main and master in order.
 Pass the id as `commit` to `git.baseFiles` for the paths (`base` then names this commit), and with
 `side: "commit"` to `git.diff` or a change in `images.read`. They compare with the first parent.
+
+### `git.whitespaceOnly`
+
+With `git-whitespace-only`, `git.whitespaceOnly` names the files that `git.diff` shows no line of when it
+ignores whitespace. It takes `target`, a `side` as in `git.diff` and, for `side: "commit"` only, the full
+id of the `commit`. It returns:
+
+- `paths`: up to 2,000 paths from the repository's top-level folder, sorted.
+- `more`: `true` when there may be others. A file that is not in the list may then still be one.
+
+Only a changed ordinary text file with the same path and mode before and after is in the list. New,
+untracked, deleted, renamed, copied, binary and conflicted files, links and submodules are never in it, nor
+is a file with an added or removed empty line. The method only reads. Without a commit or a default branch
+to compare with, the list is empty.
 
 ### `git.diff`
 
@@ -3005,6 +3020,8 @@ A client uploads each attachment's bytes to the server, which stores them on the
 - A server that predates this answers `attachments.upload` with `unknown_method` and skips the frames.
 - When the connection is lost during an upload, the upload ends and its partial file is removed.
 
+With `asFile: true` the bytes are stored as a `file` without a media type, whatever they are, so that only the limit of a file holds for a picture. It is for the [files of a mission](#the-files-of-a-mission). A client sends it only to a server that announces `mission-library`. Together with `audio` it fails with `invalid_params`.
+
 ### The attachment
 
 | Field       | Meaning                                                                                                                 |
@@ -3015,7 +3032,7 @@ A client uploads each attachment's bytes to the server, which stores them on the
 | `size`      | Its size in bytes.                                                                                                      |
 | `mediaType` | For an image, `image/png`, `image/jpeg`, `image/gif` or `image/webp`. For a recording, `audio/wav`. For a file, `null`. |
 
-The name is shown to people and given to the agent, and is never used alone as a path. The kind and the media type come from the bytes, never from the name or the client: the first bytes of a PNG, JPEG, GIF or WebP make an `image`, and anything else is a `file`.
+The name is shown to people and given to the agent, and is never used alone as a path. The kind and the media type come from the bytes, never from the name or the client: the first bytes of a PNG, JPEG, GIF or WebP make an `image`, and anything else is a `file`, as is everything that came with `asFile`.
 
 ### Limits
 
@@ -3215,6 +3232,20 @@ nor a price. A group with more than one source, including unpriced usage, has
 `priced` set to `mixed`. The optional `priceOverrides` setting holds up to 200
 distinct prices. Missing or empty overrides use the shipped table.
 
+With `scope: "all"` the report also counts what agents saved by themselves on
+that computer, outside Whaleshark. A server that announces `usage-choice` opens
+only the files of agents with a yes in the setting `usageSources`, a record from
+agent id to boolean. An agent that is not in it was not answered, which counts
+as a no. Only a person can change it, with `settings.update`. Send
+`changed.usageSources` with the ids of the agents that were answered, so that two
+devices can answer at once. An older server has no such setting and reads all.
+
+`usage.sources` takes `{}` and lists what can be allowed, in the order of
+`agents.list`. `history` means that a place exists where the agent saves
+conversations, and `limits` that its installed program can report plan limits. An
+agent with neither is left out, and so is one that is turned off and was not
+answered. The call opens no conversation and asks no agent for its limits.
+
 ### Plan limits
 
 `usage.limits` takes an optional boolean `refresh`. Its `agents` follow
@@ -3227,6 +3258,14 @@ windows. Each window has a stable id, a label, an optional scope (null for
 all use), percent used to one decimal place, reset time and length in
 milliseconds. Times are milliseconds since the epoch. Unknown figures and
 plan names are null. Readings stay separate from token and cost reports.
+
+A server that announces `usage-choice` starts an agent's program for this only
+after a yes in `usageSources`, also with `refresh`. Without one the entry has
+`choice`: `open` when nobody answered and `no` after a no. It is then `missing`,
+or `ok` with what running sessions reported by themselves, and never `waiting`.
+`usage.spendReset` is refused with `not_allowed`. A client that does not
+announce the feature gets no `choice`. An entry without an answer and without
+limits is `failed` for it, with a message that asks to update the app.
 
 Only a person can request `usage.spendReset` with an `agent` that offers
 `spendReset`. It returns that agent's refreshed entry. A `failed` entry means
@@ -3263,7 +3302,7 @@ of projects; the coordinator works in the first), an agent and model for the
 `rules` that only a person changes, and `endless` for one without an end.
 
 - `missions.create` makes the mission and its coordinator, which begins at
-  once. `maxSessions` is 4 and `rules` are `defaultMissionRules` when they are
+  once, except as [below](#missions-with-only-a-name). `maxSessions` is 4 and `rules` are `defaultMissionRules` when they are
   left out. `mode` is the permission mode of the coordinator, and the most that
   its sessions may have. It fails as `sessions.start` does.
 - `missions.update` changes any field but `coordinator`. The agent, model and
@@ -3296,6 +3335,43 @@ are the same, also in `ifUnchanged`. Send it only to a server that announces
 `mission-looks`: an older one drops it. No client has to announce anything to
 receive it, in the results and in the entity `mission`.
 
+#### Missions with only a name
+
+A server that announces `mission-names` takes a `missions.create` without a
+`goal`, without `folders`, or with neither. An older one answers
+`invalid_params`. Without a goal, `endless` is `true` when it is left out, and
+`false` is `invalid_params`.
+
+A mission can then have two more fields in the results of `create`, `get`,
+`update` and `archive`. No client has to announce anything to receive them, and
+they are not in the entity `mission`.
+
+- `standIn`: what the server filled in, `goal` or `folder`. Leave out a word you
+  do not know. It is absent when there is nothing.
+  - `goal`: the `goal` is only the name. It follows a new name until someone sets
+    a goal. Before that, `missions.update` with `endless: false` and no goal gives
+    `not_allowed`.
+  - `folder`: the coordinator works in a private folder, which stays the first of
+    `folders`. `missions.update` takes `folders` with or without it, also in
+    `ifUnchanged`, and puts it in front. It counts for the limit of 20, and more
+    gives `limit_reached`. Nothing removes it while a mission has it.
+    `projects.create` with the coordinator's `session` makes it a real one.
+- `opening`: how the mission began. It never changes. Read another word as
+  `waits`.
+
+| `opening` | Means                                                                            |
+| --------- | -------------------------------------------------------------------------------- |
+| absent    | The coordinator began at once, or the mission is older.                          |
+| `waits`   | The coordinator is silent until the person writes.                               |
+| `begins`  | The first mission of this computer, with a goal or a folder: one turn by itself. |
+
+A client that announces `mission-names` says that it shows something useful in a
+mission whose coordinator is silent. A mission has `opening` when such a client
+made it, or when it was made without a goal or folders. The turn of `begins`
+comes five seconds after the mission was made, unless the person writes first.
+Until the person has written, or a thread has a session, the coordinator of a
+mission with `opening` cannot start sessions.
+
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get`, so not what was turned down, and `done` those of them that are
 done. `needsYou` counts the open asks and the open requests of all its sessions.
@@ -3315,10 +3391,10 @@ The entity `mission-thread` has:
 - `about`: before it has started, why it could not start, or else the start of
   what the part says, at most 500 characters. Empty with a session.
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
-- `resolvedAt` and `resolvedBy` (`person`, `coordinator` or `quiet`) while the
-  part is done, whatever the state is. Both are `null` otherwise. They are of the
-  moment when the part became done, and a later change of its note leaves them as
-  they are.
+- `resolvedAt` and `resolvedBy` (`person`, `coordinator`, `thread` or `quiet`,
+  an open word) while the part is done, whatever the state is. Both are `null`
+  otherwise. They are of the moment when the part became done, and a later change
+  of its note leaves them as they are.
 - `createdAt`.
 
 The first of these states that fits is the one it has:
@@ -3332,7 +3408,8 @@ The first of these states that fits is the one it has:
 | `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
 | `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
 | `working`   | A turn or a subagent runs, a queued message will go out by itself, it waits for a usage limit, or the coordinator still deals with a failure.                          | `workingSince` of its session, or else its `lastActivity`. |
-| `review`    | It has an open pull request that is not a draft, or a `look` names it.                                                                                                 | `lastActivity` of its session.                             |
+| `landing`   | It has an open pull request, and each open one that is not a draft merges without anyone, as `landing` of a session says.                                              | `lastActivity` of its session.                             |
+| `review`    | It has an open pull request that is neither a draft nor landing, or a `look` names it.                                                                                 | `lastActivity` of its session.                             |
 | `idle`      | Anything else.                                                                                                                                                         | `lastActivity` of its session.                             |
 
 The coordinator deals with a failure from the moment it happens until a turn
@@ -3383,6 +3460,15 @@ reply comes after that. The coordinator is not woken for this stop.
 | Turn down a thread that has a session or is resolved                                                                   | `not_allowed`      |
 | Turn down a thread while a session is started for it                                                                   | `session_busy`     |
 | The disk is full                                                                                                       | `storage_full`     |
+
+With `mission-thread-names`, a name that a person gives with `sessions.rename` or
+`sessions.suggestName` to the `session` of a thread is also the `title` of its
+part, stored in one transaction with it. That holds as well when only the part
+had another title. `updatedAt` of the mission rises and `mission-thread` has the
+new title. `updatedAt` of the part and `resolvedAt` stay as they are, and the
+coordinator is neither told nor woken. An earlier session of the part, a
+subagent and the session of the coordinator change no part, and neither does an
+agent that renames a session.
 
 A server that announces `mission-usage` also answers `missions.usage`. It takes
 `id`, and optionally `since`, `until` and `thread`. It counts turns that ended
@@ -3438,6 +3524,20 @@ decisions were `decided` since the last one. A client shows it as one line.
 and at most 20, in the order in which the news names them first. The `session` of
 each is the one of its latest news.
 
+That a session of a part ended its turn is told when no part works any more. A
+part works while a session of it has a turn that waits for nobody, a subagent
+that runs, or a queued message that goes out by itself. An end is told without
+waiting for the others when the person asked the coordinator for each one, when
+the coordinator said that it goes on after this part, when the plan has a part
+that can begin, and when a start or a message of the coordinator was refused for
+lack of room since its last news. A question, a failure, a word to the
+coordinator and news of a pull request never wait for that. The coordinator is
+woken two seconds after the latest news that can be told, ten seconds after the
+first at most, and never during its turn.
+
+With `resolvedBy` `thread`, the session of the part said that nothing is left to
+do, and its turn ended well.
+
 When the coordinator starts a session for a thread, or writes to one, its
 timeline gets an item of the kind `threads`. Like the ones in `news`, its threads
 are called what they were called at that moment, and the item never changes. It
@@ -3491,6 +3591,85 @@ server is older and the level cannot be chosen.
 
 A server without `mission-notices` notifies as at `needs-you`, but not about
 threads that failed.
+
+#### The files of a mission
+
+A server that announces `mission-library` keeps files for all sessions of a
+mission. The person adds some, and the coordinator and its threads add what they
+made. No client has to announce anything. An older server has none of what
+follows, so a client offers no files there.
+
+The server has its own copy of each file: what changes on the computer later
+changes nothing here. An entry is a `file` or a `folder` and has a `path`, such
+as `Drinks/menu.pdf`: 1 to 10 names of at most 255 characters each with `/`
+between them, together at most 400. No name is blank, `.` or `..`, and there are
+no control characters or line separators. The server stores the path in Unicode
+NFC. No two entries that are shown have the same path. An empty folder can
+exist, and adding a file makes the folders that are missing on the way.
+
+An entry says who added it: its `origin` is `person` or `agent`, `thread` is the
+thread with its title now, and `session` the session of the agent. Both are null
+for a person, and only `thread` for the coordinator. `kind` and `origin` are open
+words: leave out an entry of a kind that you do not know. `mediaType` is a guess
+to show the file by, from its bytes and its name, and never a promise.
+`firstLine` is the first line of a text that is not blank, cut to 200 characters.
+
+- `missions.library` returns every entry that is shown, in no promised order, the
+  `bytes` of its files together, and the `limits` of this server.
+- `missions.libraryRemoved` returns what can be brought back, removed last first,
+  a page at a time. Send `next` as `before` for the next page. What went with a
+  folder is not listed: the folder says in `files` how many come back with it.
+- `missions.libraryAdd` puts a stored attachment into the library. An upload that
+  is on no message is taken over and is gone from the attachments. One that is on
+  a message stays there, and the library has a copy. The same call can be sent
+  again after a lost answer: it returns the entry that the first one made, as
+  long as that is shown. The same bytes at the same path make no second entry.
+- `missions.libraryFolder` makes an empty folder.
+- `missions.libraryPin` pins an entry or takes the pin away.
+- `missions.libraryRemove` hides an entry with `removed: true`, a folder with all
+  that is in it, and brings it back with `removed: false`. A folder brings back
+  what went with it, and not what was removed before. When a folder with its path
+  is there again, the files join that one, and it is the entry that is returned.
+
+Nothing here deletes a file. `replace` hides the file that has the path now, with
+the new one in its `replacedBy`; the new one is pinned if the old one was. With
+`replace`, bringing back an old version makes the two change places. A file never
+takes the place of a folder, or a folder that of a file.
+
+| Code               | When                                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `not_found`        | There is no such mission or entry, the attachment is not stored any more, or the entry to pin is hidden.         |
+| `session_archived` | The mission is archived. What reads still works.                                                                 |
+| `conflict`         | The path is taken and `replace` is not set, or a file and a folder would stand in one place. The message has it. |
+| `limit_reached`    | It does not fit. The message says the limit, and for the bytes what is left.                                     |
+| `storage_full`     | Less than 64 MiB would be left on the disk.                                                                      |
+
+Only what is shown counts for the limits, so removing always makes room.
+
+`media.read` reads a file with the source `{ mission, file }`, also a hidden one,
+so that a person can look before bringing it back. Its `version` is that of the
+entry. It fails with `changed` for another one, and with `not_found` for a folder
+and for a file that is gone from the disk.
+
+The entity `mission` has `library`: how many `files` it shows, and when it last
+changed, in `changedAt`. A new `changedAt` says that `missions.library` returns
+something else. The `updatedAt` of the mission stays the same. While many files
+come in, the entity is sent at most twice a second, and the last change always
+arrives.
+
+To add files, a client does this:
+
+1. It reads `missions.library`. It leaves out what `isLeftOutOfLibrary` names when
+   the person chose a whole folder. The path of each file then begins with the
+   name of that folder, such as `site/img/logo.svg`.
+2. It compares the number and the sizes with `limits` before it uploads anything,
+   so that the person hears of a limit at once and not after 300 files.
+3. It compares the paths, in NFC, with the list. When some are taken by files, it
+   asks once whether to replace them, and sends `replace` for those.
+4. It uploads one file with `attachments.upload` and `asFile`, calls
+   `missions.libraryAdd`, and goes on with the next. That leaves the room for
+   attachments free. For a whole folder it sends `fromFolder`: the server then
+   returns a null `entry` for a file that is left out.
 
 ### Schedules
 

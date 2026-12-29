@@ -254,6 +254,7 @@ open class WhalesharkApp : Application() {
                 sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.changesStart = { phone.changesStart }
                 sessions.missingSpeech = { cloud, name ->
                     val wanted = voice.computer(cloud)
                     val saved = wanted?.let { shell.machines.value.orEmpty().forSpeech(it) }

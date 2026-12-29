@@ -71,8 +71,8 @@ export function openMission(machine: string, mission: string, onShown?: () => vo
   showView(thread === undefined ? place : { ...place, thread }, onShown);
 }
 
-/** Leads from the open thread to the list of the threads of its project. */
-export function leaveThread() {
+/** Leads from the open thread to the list of the threads of its project, there to its row or `next`. */
+export function leaveThread(next?: readonly string[]) {
   const left = currentView(getHistory());
   if (left.kind !== "mission" || left.thread === undefined) return;
   const project = projectKey(left);
@@ -80,7 +80,7 @@ export function leaveThread() {
   const from = document.activeElement;
   leaveThreadView(() => {
     showThreads(project);
-    wantThreadFocus({ project, thread, on: "list", from });
+    wantThreadFocus({ project, thread, on: "list", from, ...(next && { next }) });
   });
 }
 

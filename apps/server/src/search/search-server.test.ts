@@ -33,6 +33,8 @@ test("finds words of conversations over the protocol, also after a restart, unti
   expect(
     (await client.client.call("sessions.search", { query: "default", project: "other" })).places,
   ).toEqual([]);
+  const inMission = { query: "default", mission: "m".repeat(22) };
+  expect((await client.client.call("sessions.search", inMission)).places).toEqual([]);
   const reader = await connect();
   const quoted = await search(reader, '"connection lost" timeout');
   expect(quoted.places[0]?.line.filter((piece) => piece.found)).toEqual([

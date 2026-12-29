@@ -53,6 +53,13 @@ internal fun ThreadSign(
                 sign,
                 tint = colors[ColorTokens.githubOpen],
             )
+        ThreadState.LANDING ->
+            Icon(
+                LineIcons.gitMerge,
+                contentDescription = null,
+                sign,
+                tint = colors[ColorTokens.githubMerged],
+            )
         ThreadState.WAITING -> {
             val amber = colors[ColorTokens.statusApprBadgeFg]
             Canvas(sign) {

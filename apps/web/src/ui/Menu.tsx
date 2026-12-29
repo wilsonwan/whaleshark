@@ -124,39 +124,43 @@ export function AnchoredMenu({
   );
 }
 
-const item = cx(
+const itemLook = cx(
   "flex min-h-9 cursor-default items-center gap-2.5 rounded-row px-2.5 text-ui outline-none select-none",
   "data-highlighted:bg-hover",
   inlineIcon,
-  disabledLook,
 );
+const item = cx(itemLook, disabledLook);
 
 function ItemBody({
   lead,
   hint,
   detail,
   end,
+  faded = false,
   children,
 }: {
   lead: ReactNode;
   hint?: string;
   end?: ReactNode;
   detail?: ReactNode;
+  /** Fades all but the `detail`. */
+  faded?: boolean;
   children: ReactNode;
 }) {
+  const fade = faded && "opacity-45";
   return (
     <>
-      <span className="flex size-4 shrink-0 text-muted">{lead}</span>
+      <span className={cx("flex size-4 shrink-0 text-muted", fade)}>{lead}</span>
       {detail ? (
         <span className="flex min-w-0 flex-1 flex-col py-1.5">
-          <span className="truncate">{children}</span>
+          <span className={cx("truncate", fade)}>{children}</span>
           <span className="text-small text-muted">{detail}</span>
         </span>
       ) : (
         <span className="min-w-0 flex-1 truncate">{children}</span>
       )}
-      {end ? <span className="ml-3 shrink-0 text-muted">{end}</span> : null}
-      {hint ? <KeyHint className="ml-3">{hint}</KeyHint> : null}
+      {end ? <span className={cx("ml-3 shrink-0 text-muted", fade)}>{end}</span> : null}
+      {hint ? <KeyHint className={cx("ml-3", fade)}>{hint}</KeyHint> : null}
     </>
   );
 }
@@ -169,15 +173,39 @@ export interface MenuItemProps extends Omit<BaseMenu.Item.Props, "className" | "
   letter?: string;
   /** A second line under the label, in smaller, muted text. */
   detail?: ReactNode;
+  /** Why the item cannot be used now. It is off for as long as there is a reason, and shows it. */
+  refusal?: string | undefined;
   /** A short muted word or figure at the end of the item. */
   end?: ReactNode;
   children: ReactNode;
 }
 
-export function MenuItem({ icon, hint, letter, detail, end, children, ...props }: MenuItemProps) {
+export function MenuItem({
+  icon,
+  hint,
+  letter,
+  detail,
+  refusal,
+  end,
+  children,
+  disabled,
+  ...props
+}: MenuItemProps) {
   return (
-    <BaseMenu.Item {...props} data-letter={letter} aria-keyshortcuts={letter} className={item}>
-      <ItemBody lead={icon} hint={hint} detail={detail} end={end}>
+    <BaseMenu.Item
+      {...props}
+      disabled={disabled || refusal !== undefined}
+      data-letter={letter}
+      aria-keyshortcuts={letter}
+      className={refusal === undefined ? item : itemLook}
+    >
+      <ItemBody
+        lead={icon}
+        hint={hint}
+        detail={refusal ?? detail}
+        end={end}
+        faded={refusal !== undefined}
+      >
         {children}
       </ItemBody>
       {letter ? (

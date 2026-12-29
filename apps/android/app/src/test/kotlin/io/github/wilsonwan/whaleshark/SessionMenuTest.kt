@@ -668,6 +668,60 @@ class SessionMenuTest : ShellFixture() {
         compose.onNodeWithText("100% left", substring = true).assertExists()
     }
 
+    private fun FakeMachine.unread(choice: String) {
+        usage.limits = buildJsonObject {
+            putJsonArray("agents") {
+                addJsonObject {
+                    put("agent", "fake")
+                    put("state", "missing")
+                    put("limits", JsonNull)
+                    put("readAt", JsonNull)
+                    put("message", JsonNull)
+                    put("spendReset", false)
+                    put("choice", choice)
+                }
+            }
+        }
+    }
+
+    private fun TestScope.openDetails() {
+        more("s1")
+        choose("Details")
+        flush()
+    }
+
+    @Test
+    fun unansweredLimitsLeadToUsage() = runTest {
+        val fake = openList()
+        fake.unread("open")
+        openDetails()
+        compose.onNodeWithText("Choose whether to read them").performClick()
+        flush()
+        tag("details").assertDoesNotExist()
+        tag("usage-plans").assertExists()
+    }
+
+    @Test
+    fun unansweredLimitsLeadToTheAgentWhereUsageIsHidden() = runTest {
+        val fake = openList()
+        fake.unread("open")
+        compose.runOnUiThread { app.reading.show(Place.USAGE, false) }
+        openDetails()
+        compose.onNodeWithText("Choose whether to read them").performClick()
+        flush()
+        tag("usage-plans").assertDoesNotExist()
+        tag("agent-page").assertExists()
+    }
+
+    @Test
+    fun refusedLimitsAreNotOffered() = runTest {
+        val fake = openList()
+        fake.unread("no")
+        openDetails()
+        tag("limits").assertDoesNotExist()
+        tag("limits-choice").assertDoesNotExist()
+    }
+
     @Test
     fun withoutLimitsTheDetailsSayNothingOfThem() = runTest {
         val fake = openList()

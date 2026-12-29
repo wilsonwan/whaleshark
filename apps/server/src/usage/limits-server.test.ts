@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { usageChoiceFeature } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { startFoldersFile } from "../claude-code-stand-in-scripts.ts";
 import { openStorage } from "../storage.ts";
 import { latestVersion, migrations } from "../migrations.ts";
 import {
+  allowUsage,
   connect,
   dataDir,
   folder,
@@ -30,6 +32,7 @@ async function checkUsageShutdown(server: ServerProcess, beforeStop: (pid: numbe
     let reading: Promise<unknown>;
     try {
       const client = await connect();
+      await allowUsage(client, "claudecode");
       reading = client.client.call("usage.limits", {}).catch(() => {});
       const marker = join(home, "usage-started");
       await expect
@@ -143,9 +146,38 @@ describe("usage limits on a running server", () => {
     await start();
   });
 
+  test("no program is asked before a yes, and an app that cannot ask says so", async () => {
+    const { client: peer } = await connect();
+    const started = join(home, "usage-started");
+    const read = async (from: typeof peer) =>
+      (await from.call("usage.limits", { refresh: true })).agents.slice(0, 2);
+    expect(await read(peer)).toMatchObject([
+      { agent: "fake", state: "missing", limits: null, choice: "open" },
+      { agent: "claudecode", state: "missing", limits: null, choice: "open" },
+    ]);
+    const { client: older } = await connect(undefined, usageChoiceFeature);
+    const entries = await read(older);
+    expect(entries).toMatchObject([
+      { state: "failed", message: expect.stringContaining("Update this app") },
+      { state: "failed" },
+    ]);
+    expect(entries[0]).not.toHaveProperty("choice");
+    expect((await refusal(peer.call("usage.spendReset", { agent: "fake" }))).code).toBe(
+      "not_allowed",
+    );
+    expect(existsSync(started)).toBe(false);
+    await peer.call("settings.update", { usageSources: { fake: true, claudecode: false } });
+    for (const from of [peer, older]) {
+      const [fake, claude] = await read(from);
+      expect(fake).toMatchObject({ state: "ok", limits: { banked: 2 } });
+      expect(claude).toMatchObject({ state: "missing", limits: null, message: null });
+    }
+  });
+
   test("limits follow the agent list, the fake can spend once per request, and a spend leaves the waiting session alone", async () => {
     const client = await connect();
     const { client: peer } = client;
+    await allowUsage(client, "fake", "claudecode");
     const reading = await peer.call("usage.limits", {});
     const agents = await peer.call("agents.list", {});
     expect(reading.agents.map((entry) => entry.agent)).toEqual(

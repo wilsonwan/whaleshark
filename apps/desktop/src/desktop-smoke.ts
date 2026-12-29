@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { smokePageFile } from "./closed-page-smoke.ts";
 import { smokeGitFile } from "./smoke-page.ts";
 import { checkDisplay, endOfElectron } from "../../../scripts/electron-process.ts";
 import { runSmoke, type SmokeOptions } from "../../../scripts/smoke-server.ts";
@@ -14,7 +15,11 @@ export function desktopSmoke(options: SmokeOptions = {}, executable?: string) {
       withSmokeMachine(
         dataDir,
         async (machineEnv) => {
-          if (!executable) await writeFile(join(session, smokeGitFile), "Change to stage");
+          const page = executable ? undefined : join(session, smokePageFile);
+          if (page) {
+            await writeFile(join(session, smokeGitFile), "Change to stage");
+            await writeFile(page, "<p>Before</p>");
+          }
           const started = Date.now();
           const end = await endOfElectron(
             [
@@ -22,6 +27,7 @@ export function desktopSmoke(options: SmokeOptions = {}, executable?: string) {
               ...(display.virtual ? ["--smoke-shown"] : []),
               `--smoke-user-data=${userData}`,
               `--smoke-project=${project}`,
+              ...(page ? [`--smoke-page=${page}`] : []),
               `--data-dir=${dataDir}`,
             ],
             { display, executable, timeoutMs: desktopTimeoutMs, env: machineEnv },

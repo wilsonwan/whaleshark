@@ -13,9 +13,11 @@ import {
   answerAttachmentsFeature,
   grownItemsFeature,
   quickRepliesFeature,
+  usageChoiceFeature,
   quickReplyDefault,
   maxFilePageBytes,
   sessionSearchFeature,
+  missionNamesFeature,
   privateFilesFeature,
   maxTimelineSubscriptions,
   newProjectsFolder,
@@ -68,6 +70,7 @@ import {
   privateProject,
   privateFiles,
   checkFileDeletion,
+  checkFolderRemoval,
   clearPrivateFolder,
   startWithoutFolder,
   restorePrivateFolder,
@@ -117,6 +120,7 @@ import { SideChats } from "./side-chats/side-chats.ts";
 import { SideChatStore } from "./side-chats/store.ts";
 import { sideChatTools } from "./side-chats/tools.ts";
 import { MethodError } from "./method-error.ts";
+import type { LibraryOptions } from "./missions/library.ts";
 import { Missions } from "./missions/missions.ts";
 import { notificationHandlers } from "./notifications/handlers.ts";
 import { ProjectBringer } from "./bring-project.ts";
@@ -164,6 +168,7 @@ import { planForClient } from "./usage/plan-for-client.ts";
 import { PlanLimits } from "./usage/limits.ts";
 import { usageReport } from "./usage/report.ts";
 import { NativeHistory, conversationRoot } from "./usage/native.ts";
+import { usageSources } from "./usage/sources.ts";
 import { projectPlaces } from "./project-places.ts";
 import { holdsSomethingToTrust } from "./to-trust.ts";
 import { systemFiles } from "./files-system.ts";
@@ -302,6 +307,7 @@ export interface HandlerOptions {
   /** Excludes `find_tools`. An entry that breaks a catalogue rule fails the start. */
   tools: readonly ToolEntry[];
   attachments?: { limits?: AttachmentLimits; write?: WriteBytes };
+  library?: Pick<LibraryOptions, "limits" | "write" | "free">;
   presenceFiles?: PresenceFiles;
   /** The server leaves the computer's sleep alone when absent. */
   sleepBlock?: (clock: SessionClock) => SleepBlock;
@@ -363,7 +369,6 @@ type ConversationHandlers = {
   "agents.models": ConversationMethods["models"];
   "sessions.start": ConversationMethods["start"];
   "sessions.send": ConversationMethods["send"];
-  "sessions.rename": ConversationMethods["rename"];
   "sessions.pin": ConversationMethods["pin"];
   "sessions.snooze": ConversationMethods["snooze"];
   "sessions.archive": ConversationMethods["archive"];
@@ -450,6 +455,14 @@ function serverHandlers(
       if (params.updateAgents !== undefined) setups.daily.schedule();
       if (params.keepAwake !== undefined) awake?.update();
       if (params.keepRecord !== undefined) record.keep(params.keepRecord);
+      if (params.usageSources !== undefined) {
+        const after = params.usageSources;
+        for (const agent of Object.keys({ ...before.usageSources, ...after })) {
+          if (after[agent] === true || after[agent] === before.usageSources?.[agent]) continue;
+          sessions.usage.native?.forget(agent);
+          limits.refuse(agent);
+        }
+      }
       parts.machine.setDisplay({ name: params.displayName, icon: params.displayIcon });
       if (params.agentPreferences !== undefined) {
         variables.prune();
@@ -586,7 +599,9 @@ function serverHandlers(
     clock: sessionClock,
     log: parts.log,
   });
+  const usageAnswer = (agent: string) => settings.values.usageSources?.[agent];
   const limits = new PlanLimits({
+    answer: usageAnswer,
     adapters: options.adapters,
     check: (adapter) => checks.get(adapter),
     environment: () => environments.get(),
@@ -721,7 +736,8 @@ function serverHandlers(
     start: conversation()["sessions.start"],
     send: conversation()["sessions.send"],
     attachments,
-    rename: conversation()["sessions.rename"],
+    readPieces: (session, path, signal, keep) => files.readPieces(session, path, signal, keep),
+    rename: (params) => sessions.rename(params),
     pin: conversation()["sessions.pin"],
     snooze: conversation()["sessions.snooze"],
     archive: conversation()["sessions.archive"],
@@ -819,7 +835,10 @@ function serverHandlers(
     forgetBrief: (id) => missions.forgetBrief(id),
     cancelReopening: (id) => missions.cancelReopening(id),
     finishNews: (id, done) => missions.finishNews(id, done),
+    toldTurn: (id) => missions.toldTurn(id),
+    leaving: (id, from, returns) => missions.leaving(id, from, returns),
     asked: (id, by) => missions.asked(id, by),
+    named: (id, title) => missions.named(id, title),
     archived: (id) => {
       browser.withdraw(id);
       forwards.cancel(id);
@@ -846,11 +865,17 @@ function serverHandlers(
     }),
   });
   let guests: Guests | undefined;
-  sessions.usage.native = new NativeHistory(parts.home, process.env, async (agent) => {
-    if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
-    const env = { ...(await environments.get()), ...storeVariables(agent).env };
-    return stores(agent, env).locations.keys();
-  });
+  const usageHistory = new NativeHistory(
+    parts.home,
+    process.env,
+    async (agent) => {
+      if (!options.adapters.some((a) => a.id === agent && a.cli !== undefined)) return [];
+      const env = { ...(await environments.get()), ...storeVariables(agent).env };
+      return stores(agent, env).locations.keys();
+    },
+    usageAnswer,
+  );
+  sessions.usage.native = usageHistory;
   const browser = new BrowserShares(sessions, sessionClock);
   const visuals = new VisualChecks(sessionClock);
   const forwards = new PortForwards({
@@ -1278,6 +1303,7 @@ function serverHandlers(
     standing: (session) => notifications.standing(session)?.request?.id,
     answered: (session, request) => notifications.answered(session, request),
     quieted: (mission) => notifications.quiet(mission),
+    library: { dataDir: parts.dataDir, uid: parts.uid, attachments, ...options.library },
   });
   sessions.onStandingChanged = (id) => missions.standingChanged(id);
   const screenshots = new Screenshots({
@@ -1677,7 +1703,12 @@ function serverHandlers(
       project: clientProject(
         await (
           params.session
-            ? movePrivateFolder(params.session, params, projects, sessions, folders)
+            ? movePrivateFolder(params.session, params, projects, sessions, folders).then(
+                (project) => {
+                  missions.folderChanged(project.id);
+                  return project;
+                },
+              )
             : createProject(params, {
                 home: parts.home,
                 folders,
@@ -1701,7 +1732,7 @@ function serverHandlers(
         db: parts.db,
         folders,
         usual: projectsFolder(),
-        history: (sessions.usage.native ??= new NativeHistory()),
+        history: usageHistory,
         projects: projects.list(),
       }),
     "projects.toTrust": async ({ project }) => {
@@ -1887,6 +1918,7 @@ function serverHandlers(
       if (
         params.answer.kind === "question" &&
         params.answer.answers?.some((answer) => answer.attachments?.length) &&
+        !activeSender(params) &&
         !call?.features?.includes(answerAttachmentsFeature)
       )
         throw new MethodError(
@@ -1913,7 +1945,7 @@ function serverHandlers(
       ),
     "sessions.restoreQueued": (params) => sessions.restoreQueued(params),
     "sessions.suggestName": (params) => sessions.suggestName(params),
-    "sessions.rename": (params) => sessions.rename(params),
+    "sessions.rename": (params) => sessions.rename(params, "person"),
     "sessions.unsent": (params) => mergeArchive.unsent(params),
     "sessions.pin": (params) => sessions.pin(params),
     "sessions.keep": (params) => sessions.keep(params),
@@ -1970,7 +2002,12 @@ function serverHandlers(
     "usage.limits": async (params, call) => {
       const { agents } = await limits.list(params.refresh, call.transfers);
       return {
-        agents: agents.map((entry) => planForClient(entry, params.includeScopedCredits)),
+        agents: agents.map((entry) =>
+          planForClient(entry, {
+            includeScopedCredits: params.includeScopedCredits,
+            takesChoice: call.features?.includes(usageChoiceFeature),
+          }),
+        ),
       };
     },
     "usage.spendReset": async (params, call) =>
@@ -1982,8 +2019,18 @@ function serverHandlers(
           params.resetId,
           call.transfers,
         ),
-        params.handle !== undefined,
+        {
+          includeScopedCredits: params.handle !== undefined,
+          takesChoice: call.features?.includes(usageChoiceFeature),
+        },
       ),
+    "usage.sources": () =>
+      usageSources({
+        adapters: options.adapters,
+        settings: settings.values,
+        history: usageHistory,
+        check: (adapter) => checks.get(adapter),
+      }),
     "usage.report": (params) => usageReport(sessions.usage, params, settings.values.priceOverrides),
     "settings.follow": ({ names }) => {
       settings.follow(names);
@@ -2022,6 +2069,7 @@ function serverHandlers(
     },
     "projects.removal": ({ id }) => removals.preview(id),
     "projects.remove": ({ id, sessions }) => {
+      checkFolderRemoval(parts.db, privateProject(parts.dataDir, projects.get(id)));
       transfers?.removeProject(id);
       return removals.remove(id, sessions).finally(() => search.refresh());
     },
@@ -2104,6 +2152,7 @@ function serverHandlers(
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.commits": (params) => git.commits(params),
+    "git.whitespaceOnly": (params) => git.whitespaceOnly(params),
     "git.baseFiles": (params) => git.baseFiles(params),
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),
@@ -2150,6 +2199,7 @@ function serverHandlers(
     "media.read": async ({ source, offset, length, version }) => {
       if ("session" in source)
         return files.media(source.session, source.path, offset, length, version);
+      if ("mission" in source) return missions.library.media(source, offset, length, version);
       if (version !== undefined && version !== source.attachment)
         throw new MethodError(errorCode.changed, "This attachment changed.");
       const { size, bytes } = await attachments.readPart(source.attachment, offset, length);
@@ -2222,7 +2272,8 @@ function serverHandlers(
       }
     },
     ...pullWrites,
-    "missions.create": (params) => missions.create(params),
+    "missions.create": (params, call) =>
+      missions.create(params, call.features?.includes(missionNamesFeature)),
     "missions.update": (params) => missions.update(params),
     "missions.get": (params) => missions.get(params),
     "missions.threads": (params) => missions.threads(params),
@@ -2234,6 +2285,12 @@ function serverHandlers(
     "missions.seen": (params) => missions.seen(params),
     "missions.readFile": (params) => missions.readFile(params),
     "missions.writeFile": (params) => missions.changeFile(params),
+    "missions.library": (params) => missions.library.list(params),
+    "missions.libraryRemoved": (params) => missions.library.removed(params),
+    "missions.libraryAdd": (params) => missions.library.add(params),
+    "missions.libraryFolder": (params) => missions.library.addFolder(params),
+    "missions.libraryPin": (params) => missions.library.pin(params),
+    "missions.libraryRemove": (params) => missions.library.remove(params),
     "schedules.create": (params) => schedules.create(params),
     "schedules.update": (params) => schedules.update(params),
     "schedules.get": ({ id }) => schedules.get(id),

@@ -107,6 +107,32 @@ internal fun Action(
         )
 }
 
+/** The main action of a list, which floats over its rows. */
+@Composable
+internal fun FloatingAction(
+    text: String,
+    tag: String,
+    icon: ImageVector,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) =
+    Button(
+        onClick,
+        Modifier.heightIn(min = 56.dp).testTag(tag),
+        enabled,
+        colors =
+            ButtonDefaults.buttonColors(
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        elevation = ButtonDefaults.buttonElevation(4.dp, 4.dp, disabledElevation = 2.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+    ) {
+        Icon(icon, contentDescription = null, Modifier.size(iconSize))
+        Spacer(Modifier.width(10.dp))
+        Text(text)
+    }
+
 @Composable
 internal fun IconAction(
     icon: ImageVector,
@@ -219,6 +245,7 @@ internal fun NavRow(
     detailLines: Int = 2,
     detailColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     titleLines: Int = 2,
+    quiet: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -230,7 +257,7 @@ internal fun NavRow(
             .testTag(tag)
             .then(if (selected) Modifier.semantics { this.selected = true } else Modifier),
         color = if (selected) colors.surfaceBright else Color.Transparent,
-        contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+        contentColor = if (enabled && !quiet) colors.onSurface else colors.onSurfaceVariant,
     ) {
         Row(
             Modifier.heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),

@@ -110,6 +110,7 @@ describe("an answer", () => {
   test.each([
     ["Fixed the login. All tests pass.", "Fixed the login."],
     ["## Summary\n\nI **fixed** the _login_ in `auth.ts`. Next…", "I fixed the login in auth.ts."],
+    ["[Blue \\[big\\]](thread:766izfh9qBxFkaLASMFc1w) is there.", "Blue [big] is there."],
     ["- [x] Moved [the cart](https://x.test/a_(b)) to `lib`\n- More", "Moved the cart to lib"],
     ["```ts\nconst a = 1;\n```\nThat is the constant.", "That is the constant."],
     ["```sh\npnpm test\n```", "pnpm test"],

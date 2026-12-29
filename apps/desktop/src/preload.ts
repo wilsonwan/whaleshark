@@ -19,7 +19,7 @@ import {
   startupSwitch,
   type Startup,
 } from "./server-channels";
-import { checkShell } from "./smoke-page";
+import { checkShell, type ClosedPageVisits } from "./smoke-page";
 import { windowChannels } from "./window-channels";
 
 let nextUpload = 0;
@@ -364,6 +364,9 @@ if (process.argv.includes("--smoke")) {
         setColorScheme: (scheme) => ipcRenderer.invoke("smoke-color-scheme", scheme),
         projectFolder: async () => String(await ipcRenderer.invoke("smoke-project")),
         hover: (x, y) => ipcRenderer.invoke("smoke-hover", x, y),
+        press: (x, y) => ipcRenderer.invoke("smoke-press", x, y),
+        visits: () => ipcRenderer.invoke("smoke-visits") as Promise<ClosedPageVisits>,
+        writePage: (text) => ipcRenderer.invoke("smoke-page", text),
         coloursIn: (area) => ipcRenderer.invoke("smoke-colours", area) as Promise<string[]>,
         machineName: async () => String(await ipcRenderer.invoke("smoke-machine-name")),
       },

@@ -82,12 +82,17 @@ private val languages =
 internal class CodeColours(path: String) {
     private val language = languages[path.substringAfterLast('.', "").lowercase()]
 
+    /** False when the code stays plain. */
+    val known
+        get() = language != null
+
     /** [inComment] says that the line starts in a comment, and the result whether the next does. */
     fun of(line: String, inComment: Boolean = false): Pair<List<Inked>, Boolean> {
         val language = language ?: return emptyList<Inked>() to false
         val found = mutableListOf<Inked>()
         var at = 0
         var commented = inComment
+        var openApostrophe = false
         while (at < line.length) {
             val char = line[at]
             val start = at
@@ -109,7 +114,9 @@ internal class CodeColours(path: String) {
                     found += Inked(start, at, Ink.COMMENT)
                 }
                 char in language.quotes -> {
-                    val end = line.closing(char, at)
+                    val end = if (char == '\'' && openApostrophe) null else line.closing(char, at)
+                    // What follows an apostrophe that nothing closes holds no other that is closed.
+                    openApostrophe = openApostrophe || char == '\'' && end == null
                     at = end ?: if (char == '\'') at + 1 else line.length
                     if (end != null || char != '\'') found += Inked(start, at, Ink.STRING)
                 }

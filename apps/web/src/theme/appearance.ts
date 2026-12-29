@@ -102,7 +102,7 @@ export function applyAppearance(
   root: HTMLElement = document.documentElement,
 ) {
   root.dataset.mode = appearance.mode;
-  applyColours(root, selectedThemes());
+  applyColours(root, selectedThemes(), readSavedSetting("changes.colours"));
   root.dataset.font = appearance.font;
   root.style.setProperty("--ui-scale", windowZooms() ? "1" : String(appearance.zoom / 100));
   root.style.setProperty("--message-size", `${appearance.messageSize}px`);
@@ -149,6 +149,7 @@ export function initAppearance(window?: DesktopZoom) {
       "theme.light",
       "theme.dark",
       "colourTheme",
+      "changes.colours",
       "font",
       "interfaceSize",
       "messageTextSize",

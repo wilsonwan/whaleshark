@@ -59,6 +59,7 @@ class ThreadLinesTest : ProjectChatFixture() {
         val states =
             mapOf(
                 "waiting" to "waiting on you",
+                "landing" to "landing",
                 "review" to "ready for review",
                 "queued" to "starts when there is room",
                 "suggested" to "suggested",
@@ -499,7 +500,7 @@ class ThreadLinesTest : ProjectChatFixture() {
         settle()
         go("place-MISSIONS")
         for (name in fakes.keys) {
-            compose.onNodeWithText("Shop of $name").performClick()
+            compose.onNodeWithContentDescription("Shop of $name", substring = true).performClick()
             settle()
             find("item-a9")
             assertEquals("Started the thread Cart of $name, working", heard("cart"))
@@ -589,6 +590,17 @@ class ThreadLinesTest : ProjectChatFixture() {
         go("show-chat")
         tag("project-overview").assertExists()
         find("item-a2")
+    }
+
+    @Test
+    fun wordsOfThePersonThatWerePassedOnToAThreadAreNoSuchLine() = runTest {
+        openThread(
+            ask(1, "Build the cart in blue", from = "chat") { putJsonObject("forwarded") {} },
+            say(2, "On it."),
+        )
+        compose.onNodeWithText("Build the cart in blue").assertExists()
+        compose.onNodeWithText("Passed on from the project chat").assertExists()
+        compose.onNodeWithText("Task from the coordinator").assertDoesNotExist()
     }
 
     @Test

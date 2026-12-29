@@ -5,7 +5,7 @@ import {
 } from "@whaleshark/protocol";
 import { createMockSource, type MockOptions } from "./app";
 import type { Session } from "../sessions";
-import { approvalRequest } from "./requests";
+import { approvalRequest, questionRequest } from "./requests";
 import { type ItemDraft, needing, openItem, project, session } from "./sessions";
 
 type MockMission = NonNullable<MockOptions["missions"]>[number];
@@ -82,8 +82,9 @@ export function friends(now = Date.now()) {
     session("mine", { title: "Tidy the settings page", state: "done" }),
   ];
   const thread = (id: string, title: string) => ({ id: idOf(id), session: id, title });
+  const turn = { model: null, effort: null };
   const chat: ItemDraft[] = [
-    { id: "y1", kind: "user", text: "Start with the hub.", time: now - day },
+    { id: "y1", kind: "user", text: "Start with the hub.", turn, time: now - day },
     {
       id: "y2",
       kind: "agent",
@@ -93,7 +94,18 @@ export function friends(now = Date.now()) {
       streaming: false,
       time: now - day + minute,
     },
-    { id: "t1", kind: "user", text: "How far is the hub?", time: ago(50) },
+    {
+      id: "y3",
+      kind: "threads",
+      act: "started",
+      threads: [
+        thread("windows", "Windows installer"),
+        thread("laptop", "Laptop between two networks"),
+        thread("pairing", "Pairing a phone"),
+      ],
+      time: now - day + 2 * minute,
+    },
+    { id: "t1", kind: "user", text: "How far is the hub?", turn, time: ago(50) },
     {
       id: "t2",
       kind: "agent",
@@ -244,6 +256,53 @@ export function friends(now = Date.now()) {
       timelines: { chat, pairing, windows: [openItem(asked, ago(6))] },
     },
     mission,
+  };
+}
+
+/**
+ * The same project with four more threads: one that asks something, one at rest, a pinned one, and
+ * one at rest with an earlier session.
+ */
+export function busyFriends(now = Date.now()) {
+  const { sample, mission } = friends(now);
+  const ago = (minutes: number) => now - minutes * minute;
+  const part = partsOf(ago(70));
+  const rest = (
+    id: string,
+    title: string,
+    thread: string,
+    fields: Parameters<typeof session>[1] = {},
+  ) => session(id, { title, state: "done", ...inMission(thread), created: ago(80), ...fields });
+  const asked = questionRequest("sound");
+  return {
+    mission: {
+      ...mission,
+      parts: [
+        ...mission.parts!,
+        part("sound", "Sound of a call", "working", { session: "sound" }),
+        part("names", "Short names for computers", "checking", { session: "names" }),
+        part("star", "Star on the first page", "checking", { session: "star" }),
+        part("tray", "Icon in the tray", "checking", { session: "tray" }),
+      ],
+    },
+    sample: {
+      ...sample,
+      sessions: [
+        ...sample.sessions,
+        needing(
+          "sound",
+          "question",
+          ago(4),
+          { title: "Sound of a call", ...inMission("sound") },
+          asked,
+        ),
+        rest("names", "Short names for computers", "names"),
+        rest("star", "Star on the first page", "star", { pinnedAt: ago(30) }),
+        rest("tray-first", "First icon in the tray", "tray", { created: ago(200) }),
+        rest("tray", "Icon in the tray", "tray"),
+      ],
+      timelines: { ...sample.timelines, sound: [openItem(asked, ago(4))] },
+    },
   };
 }
 

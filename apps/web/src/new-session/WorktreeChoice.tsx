@@ -134,5 +134,21 @@ export function useWorktreeChoice(
       ) : null}
     </>
   );
-  return { controls, worktree, ready, fetchBeforeWorktree, choice, connection, bases };
+  /** Keeps the place for the next message, without the base that only this one came with. */
+  const letGoOfProposal = () => {
+    if (proposed === undefined || !choice) return;
+    remember({
+      choice: { ...choice, checked, base: fromPull || choice === proposal ? null : choice.base },
+    });
+  };
+  return {
+    controls,
+    worktree,
+    ready,
+    fetchBeforeWorktree,
+    choice,
+    connection,
+    bases,
+    letGoOfProposal,
+  };
 }

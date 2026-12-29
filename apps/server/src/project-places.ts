@@ -33,7 +33,7 @@ export function projectPlaces({
   projects,
 }: Options): Promise<Result<"projects.places">> {
   return folders.search(async (home, leaveOut, abandon) => {
-    const { rows, scanning } = await history.snapshot();
+    const { rows, scanning } = await history.snapshot("folders");
     const candidates = workedIn(db, rows);
     const before: GitFolder[] = [];
     const seen = new Set<string>();

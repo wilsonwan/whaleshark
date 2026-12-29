@@ -910,7 +910,12 @@ class SessionExamplesTest {
                 )
             "sessions.get" ->
                 getSessions(p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content })
-            "sessions.search" -> searchConversations(p.str("query"))
+            "sessions.search" ->
+                searchConversations(
+                    p.str("query"),
+                    p["project"]?.jsonPrimitive?.content,
+                    p["mission"]?.jsonPrimitive?.content,
+                )
             "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
             "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)
@@ -1020,6 +1025,7 @@ class SessionExamplesTest {
                 listScheduleRuns(p.str("id"), p.str("before"), p.num("limit").toInt())
             "usage.spendReset" ->
                 spendReset(p.str("agent"), p.str("accountKey"), p.str("resetId"), null)
+            "usage.sources" -> usageSources()
             "usage.limits" -> usageLimits(p["refresh"]?.jsonPrimitive?.boolean == true)
             "computer.use" -> computerUse()
             "record.report" ->
@@ -1131,6 +1137,13 @@ class SessionExamplesTest {
         }
         assertThrows(IllegalArgumentException::class.java) { uploadAttachment(name, 0, 0) }
     }
+
+    private fun isOfAProjectsFiles(method: String, params: JsonObject) =
+        when (method) {
+            "attachments.upload" -> "asFile" in params
+            "media.read" -> "mission" in params.obj("source")
+            else -> false
+        }
 
     @Test
     fun allMethodExamples() {
@@ -1345,6 +1358,7 @@ class SessionExamplesTest {
                 "git.writeMessage",
                 "usage.report",
                 "usage.limits",
+                "usage.sources",
                 "usage.spendReset",
                 "computer.use",
                 "record.report",
@@ -1391,6 +1405,7 @@ class SessionExamplesTest {
             val table = ExportedExamples.table("methods").obj(name)
             val calls =
                 table.objects("params").mapNotNull { raw ->
+                    if (isOfAProjectsFiles(name, raw)) return@mapNotNull null
                     params(name, raw)?.also {
                         assertEquals(method, it.method)
                         assertEquals(raw, it.params)
@@ -1459,6 +1474,8 @@ class SessionExamplesTest {
                         assertEquals(status == null, result.status == null)
                         if (status != null) compareFields(status, result.status)
                         assertEquals(raw["commit"]?.jsonPrimitive?.content, result.commit)
+                        if (method == GitWrites.startBranch)
+                            assertEquals(raw.str("branch"), result.branch)
                     }
                     is TerminalRecord -> compareTerminal(raw.obj("terminal"), result)
                     is AttachedTerminal -> {
@@ -1735,6 +1752,10 @@ class SessionExamplesTest {
                             compareFields(raw["refused"], result)
                             continue
                         }
+                        if (method == SessionMethods.usageSources) {
+                            compareFields(raw["agents"], result)
+                            continue
+                        }
                         if (method == SessionMethods.usageLimits) {
                             val agents = raw.objects("agents")
                             assertEquals(agents.size, result.size)
@@ -1742,7 +1763,11 @@ class SessionExamplesTest {
                                 val read = result[i] as AgentLimits
                                 assertEquals(agent.str("agent"), read.agent)
                                 assertEquals(agent.str("state"), read.state.name.lowercase())
-                                val windows = agent["limits"]?.jsonObject?.objects("windows")
+                                assertEquals(
+                                    agent["choice"]?.jsonPrimitive?.content,
+                                    read.choice?.name?.lowercase(),
+                                )
+                                val windows = (agent["limits"] as? JsonObject)?.objects("windows")
                                 assertEquals(windows?.size, read.limits?.windows?.size)
                             }
                             continue
@@ -2195,11 +2220,15 @@ private val changeKeys =
         "worktreeIdleDays",
         "updateByItself",
         "allowPortForwardStreams",
+        "usageSources",
+        "changed",
         "scope",
     )
 
 private fun settingsChange(p: JsonObject): SettingsChange? {
     if (!changeKeys.containsAll(p.keys)) return null
+    val changed = p["changed"]?.jsonObject
+    if (changed != null && changed.keys != setOf("usageSources")) return null
     fun text(key: String) = p[key]?.jsonPrimitive?.content
     fun flag(key: String) = p[key]?.jsonPrimitive?.boolean
     val agent = p["newSessionAgent"]
@@ -2243,6 +2272,9 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         worktreeIdleDays = p["worktreeIdleDays"]?.jsonPrimitive?.int,
         updateByItself = flag("updateByItself"),
         allowPortForwardStreams = flag("allowPortForwardStreams"),
+        usageSources = p["usageSources"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },
+        changed =
+            changed?.mapValues { (_, names) -> names.jsonArray.map { it.jsonPrimitive.content } },
         scope = text("scope")?.let { wire -> SettingsScope.entries.first { it.wire == wire } },
     )
 }

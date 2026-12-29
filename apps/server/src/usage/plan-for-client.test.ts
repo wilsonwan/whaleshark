@@ -12,7 +12,7 @@ test("clients receive only reported credits and older clients can still read Fab
     readAt: 20,
     message: null,
   };
-  expect(planForClient(entry, true)).toBe(entry);
+  expect(planForClient(entry, { includeScopedCredits: true })).toEqual(entry);
   const live = {
     ...entry,
     limits: {
@@ -25,5 +25,35 @@ test("clients receive only reported credits and older clients can still read Fab
     },
   };
   expect(planForClient(live).limits).toEqual({ ...limits, banked: 3 });
-  expect(planForClient(live, true).limits?.credits).toEqual(live.limits.credits);
+  expect(planForClient(live, { includeScopedCredits: true }).limits?.credits).toEqual(
+    live.limits.credits,
+  );
+});
+
+const empty = {
+  agent: "codex",
+  limits: null,
+  spendReset: false,
+  state: "missing" as const,
+  readAt: null,
+  message: null,
+};
+
+test("a client that cannot ask says why the limits of an agent without an answer are not there", () => {
+  const open = { ...empty, choice: "open" as const };
+  const refused = { ...empty, choice: "no" as const };
+  expect(planForClient(open, { takesChoice: true })).toEqual(open);
+  expect(planForClient(refused, { takesChoice: true })).toEqual(refused);
+  expect(planForClient(open)).toEqual({
+    ...empty,
+    state: "failed",
+    message: expect.stringMatching(/^Update this app\. .*Usage/),
+  });
+  expect(planForClient(refused)).toEqual(empty);
+  const limits = { plan: null, banked: null, windows: [] };
+  expect(planForClient({ ...open, state: "ok", limits })).toEqual({
+    ...empty,
+    state: "ok",
+    limits,
+  });
 });

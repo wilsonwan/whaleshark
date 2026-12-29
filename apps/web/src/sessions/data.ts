@@ -43,6 +43,7 @@ import type {
   SideChat,
   LostFiles,
   SessionPoint,
+  UsageSource,
 } from "@whaleshark/protocol";
 import {
   createContext,
@@ -95,6 +96,8 @@ export interface MachineSettings {
   /** Absent from a server that cannot limit an agent to some models. */
   onlyModels?: OnlyModels;
   quickReplies?: Record<string, boolean>;
+  /** Whether usage outside Whaleshark may be read, by agent. Absent from an older server. */
+  usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
   archiveAfterMerge?: ArchiveAfterMerge;
   keepAwake?: boolean;
@@ -133,6 +136,7 @@ export type SettingsChange = {
   | { continueAfterLimit: boolean }
   | { snoozeUntilLimit: boolean }
   | { quickReplies: Record<string, boolean> }
+  | { usageSources: Record<string, boolean> }
   | { promptSuggestions: boolean }
   | { archiveAfterMerge: ArchiveAfterMerge }
   | { keepAwake: boolean }
@@ -875,6 +879,8 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   usageReport: (
     ...args: [...T, params: Params<"usage.report">]
   ) => Promise<Outcome<Result<"usage.report">>>;
+  /** Only for a server whose settings have `usageSources`. */
+  usageSources: (...args: T) => Promise<Outcome<readonly UsageSource[]>>;
   usageLimits: (
     ...args: [...T, params: Params<"usage.limits">]
   ) => Promise<Outcome<Result<"usage.limits">>>;

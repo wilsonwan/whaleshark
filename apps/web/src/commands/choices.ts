@@ -81,6 +81,9 @@ function writtenKeys(event: KeyEventLike) {
     .join("+");
 }
 
+/** The keys with Enter that a command has at first, which no message box takes from it. */
+const withEnter = ["Ctrl+Shift+Enter", "Ctrl+Alt+Enter"];
+
 const reserved = new Set([
   "Alt+F4",
   "Alt+Tab",
@@ -138,7 +141,7 @@ export function refusal(keys: string, event?: KeyEventLike) {
         "home",
         "end",
       ].includes(key)) ||
-    (["enter", "tab", " ", "backspace"].includes(key) && keys !== "Ctrl+Shift+Enter") ||
+    (["enter", "tab", " ", "backspace"].includes(key) && !withEnter.includes(keys)) ||
     keys === "Alt+Up"
   )
     return "Keep this key for writing. Try another shortcut.";

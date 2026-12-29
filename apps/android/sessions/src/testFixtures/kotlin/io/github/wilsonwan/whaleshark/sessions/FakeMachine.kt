@@ -18,6 +18,7 @@ import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
@@ -34,6 +35,7 @@ import io.github.wilsonwan.whaleshark.protocol.SIDE_CHATS
 import io.github.wilsonwan.whaleshark.protocol.SIDE_CHAT_KEYS
 import io.github.wilsonwan.whaleshark.protocol.SavedSettings
 import io.github.wilsonwan.whaleshark.protocol.TerminalOutput
+import io.github.wilsonwan.whaleshark.protocol.USAGE_CHOICE
 import io.github.wilsonwan.whaleshark.protocol.encodeFrame
 import io.github.wilsonwan.whaleshark.protocol.encodeMessage
 import io.github.wilsonwan.whaleshark.protocol.parseMessage
@@ -67,6 +69,13 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
+
+/** What a list becomes when a change names the entries it [changed], or [value] without names. */
+private fun merged(before: JsonElement?, value: JsonElement, changed: JsonElement?): JsonElement {
+    if (changed == null || before !is JsonObject || value !is JsonObject) return value
+    val names = changed.jsonArray.map { it.jsonPrimitive.content }.toSet()
+    return JsonObject(before - names + value.filterKeys { it in names })
+}
 
 private fun JsonObject.number(key: String) = getValue(key).jsonPrimitive.long
 
@@ -610,6 +619,7 @@ class FakeMachine(
                 emptyList(),
                 nextConnection++,
                 throughHub = throughHub,
+                missionLooks = MISSION_LOOKS in features,
             )
     }
 
@@ -1162,7 +1172,8 @@ class FakeMachine(
                     )
                         titleKeySet = false
                 }
-                val chosen = params - "scope"
+                val chosen = params - "scope" - "changed"
+                val changed = params["changed"] as? JsonObject
                 val own = data["onlyHere"]?.jsonArray?.toSet()
                 val names = chosen.keys.map(::JsonPrimitive).toSet()
                 val onlyHere =
@@ -1176,7 +1187,9 @@ class FakeMachine(
                         put(
                             "data",
                             data.updated {
-                                chosen.forEach { (name, value) -> put(name, value) }
+                                chosen.forEach { (name, value) ->
+                                    put(name, merged(data[name], value, changed?.get(name)))
+                                }
                                 if (onlyHere != null) put("onlyHere", JsonArray(onlyHere.toList()))
                             },
                         )
@@ -1401,6 +1414,9 @@ class FakeMachine(
                 )
             "usage.limits" ->
                 return if (usage.supported) ok(usage.limits) else refused("unknown_method")
+            "usage.sources" ->
+                return if (USAGE_CHOICE in features) ok(usage.sources())
+                else refused("unknown_method")
             "git.status",
             "git.diff" -> {
                 val target = params.getValue("target").jsonObject.string("session")

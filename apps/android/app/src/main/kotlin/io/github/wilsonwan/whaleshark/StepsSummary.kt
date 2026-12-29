@@ -96,7 +96,7 @@ internal fun StepsHead(summary: StepsSummary, modifier: Modifier = Modifier) {
 
 internal val countGap = Arrangement.spacedBy(6.dp)
 
-/** The added lines in green and the removed ones in red, each only when there are any. */
+/** The added and the removed lines, each only when there are any. */
 @Composable
 internal fun ChangeCounts(lines: LineCounts, style: TextStyle = quietText) {
     val colors = LocalWhalesharkColors.current

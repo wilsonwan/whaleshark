@@ -347,7 +347,7 @@ export function mergedSource(
     },
     loadArchived: (retryFailed?: boolean) => archive.loadArchived(retryFailed),
     searchArchived: (text: string) => archive.searchArchived(text),
-    searchInside: ((text, answer) => searchParts(included())(text, answer)) as SearchInside,
+    searchInside: ((...asked) => searchParts(included())(...asked)) as SearchInside,
   };
   const known = (id: string) => rows.some((row) => row.id === id);
   const merged = routed(directory, (id) => parts.get(id), known, flush);

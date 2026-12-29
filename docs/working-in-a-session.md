@@ -55,6 +55,10 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - On the desktop, Return sends the message and Shift+Return always starts a new line. To start a
   new line with Return, choose **Settings** → **Sessions** → **Return key** → **Starts a new line**
   and press Ctrl+Return (Cmd+Return on a Mac) to send.
+- On the web and desktop, press Ctrl+Shift+Enter, or choose **Send and start another** from the menu
+  beside Send, to start the session and write the next message at once. The folder, agent and other
+  choices stay for it. A row under the box says what became of each message. One that could not
+  start waits there, also after you close the app, until you choose **Put back** or **Remove**.
 - A message you did not send stays in the box, also after you close the app.
   On your phone, the draft keeps its folder choice when you reconnect. If the folder was removed
   or **No folder** is no longer available, choose a folder before sending.
@@ -282,7 +286,8 @@ and desktop, it also applies to spoken messages.
 Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
 sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
 connected computers, or the first unread answer if no request waits. You stay here if nothing
-waits, the send fails or the message waits for a connection.
+waits, the send fails or the message waits for a connection. On **New session**, the same key sends
+the message and lets you begin the next one.
 
 If someone changes a waiting message while you edit it, **Save** keeps your work open.
 Compare the updated message above your edit. Choose **Replace** on the web or desktop, or
@@ -377,7 +382,20 @@ On the desktop, press **Ctrl+F** (**Cmd+F** on Mac) in **Changes** to find words
 diffs, even in folded files. Choose **Match case** to use capitals as typed, press **Return** or
 **Shift+Return** to go forwards or back, and **Escape** to close.
 
-In a changed line, the words that changed stand out. When you have read a file, mark it as **Seen**: it
+In a changed line, the words that changed stand out, and a sign says whether the line was added (**+**)
+or removed (**−**). If red and green are hard to tell apart, choose **Blue and orange** for **Added and
+removed lines** in **Settings → General → Changes**, or in **Settings → Appearance** on the phone.
+
+The same place has **How files start**. With **Automatic**, files start open, and the phone folds those
+above 1,000 lines. Choose **Open** or **Folded** to start all of them that way. Files you marked as seen
+stay folded, and a file that you open or fold yourself stays as you left it.
+
+On the desktop, press **Ignore whitespace** in **Not committed**, **Against base branch** or a commit to
+leave out changes to spaces and line ends. Files where nothing else changed are hidden, and a line says
+how many. **Show them** brings them back. Comments you wrote on a hidden file still wait and are still
+sent.
+
+When you have read a file, mark it as **Seen**: it
 folds, and it opens again by itself when it changes. These marks stay on the device you set them on.
 Tabs in the same browser and windows in the same desktop app share these marks.
 If a diff fails to load, the mark disappears and **Try again** stays visible even when the file is
@@ -416,9 +434,15 @@ If you see **Not every file was searched**, some file names may be missing from 
 If Files cannot search file names, press **Try again** to search the names again. Matching lines
 stay on screen.
 
-For Markdown, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files remembers
-your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100 columns in a
-table, with the first row kept in sight.
+For Markdown, HTML, CSV, TSV and SVG, choose **Shown** or **Raw** at the top of the file. Files
+remembers your choice for each kind, opens a line in **Raw** and shows up to 2,000 rows and 100
+columns in a table, with the first row kept in sight.
+
+An HTML file is shown as a page of up to 4 MiB. The page runs no script and loads nothing, so
+pictures and styles from other files are missing, and a line above it says so. Its links lead only to
+places on the same page. When the file changes, the page is drawn again by itself.
+
+**Copy contents** copies the whole file, next to **Copy path**.
 
 ## Commit, push and open a pull request
 
@@ -443,9 +467,12 @@ Git shows what the remote took or where the pull left the folder, without undoin
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
 
-The arrow beside the button has the other ways: only commit, do all of it in one go, or choose files. If
-the session works on the main branch, the button says so, and **Start a branch** moves the changes to a
-new branch first.
+The arrow beside the button has the other ways: only commit, commit on a new branch, do all of it in one
+go, or choose files. **Commit on a new branch** makes a branch that is named after the message and commits
+there. The branch you were on stays as it was, and nothing is pushed. If the session works on the main
+branch, the button says so, and **Start a branch** moves the changes to a new branch first.
+
+On either device, a grey entry in these menus says why it cannot be used.
 
 While **Conflicts** lists any files, **Stage all** and **Unstage all** are unavailable.
 Resolve each conflict and stage that file with its **+** button.
@@ -467,7 +494,8 @@ files, and is not read for the text. The page says so. Press **Include** to take
    changes to a new branch first.
 3. The button then offers **Open a PR**. After that the PR stands there with its checks.
 
-The arrow beside the button lets you commit, do it all in one go, or **Choose files**. If you staged
+The arrow beside the button lets you commit, use **Commit on a new branch**, which does not push, do it all
+in one go, or **Choose files**. If you staged
 changes, only those files are checked. Changing another file’s checkbox keeps the staged version. To use the
 version on disk, uncheck the file and check it again, or choose **Commit all files**.
 After you choose, newly changed files stay unchecked and say **New since you chose**.
@@ -826,7 +854,9 @@ A worktree does not hold files that Git ignores, such as installed packages. In 
 
 ## Keep order
 
-On the desktop, Ctrl+K opens search by default. You can find a session, a folder or a command.
+On the desktop, Ctrl+K opens search by default. You can find a session, a project and its threads,
+a folder or a command. Archived projects are found too. To search in one project only, choose
+**Search in a project…** there.
 You can also find a session by its folder,
 part of its branch name or the title or number of a linked pull request or issue. An exact branch
 name or number, like `142` or `#142`, comes first.

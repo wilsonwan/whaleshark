@@ -6,6 +6,7 @@ import {
   fileViewsFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitWhitespaceOnlyFeature,
   gitSwitchFeature,
   gitCreateBranchFeature,
   projectPlacesFeature,
@@ -25,6 +26,7 @@ import {
   deleteSessionFeature,
   privateFilesFeature,
   sayInsteadFeature,
+  usageChoiceFeature,
 } from "@whaleshark/protocol";
 import { sampleBrowser } from "../browser/mock";
 import type { Desktop } from "../desktop/desktop";
@@ -97,10 +99,12 @@ function sampleConnection(id: string, name: string): MachineState {
       moveHistoryFeature,
       moveSettingsFeature,
       sayInsteadFeature,
+      usageChoiceFeature,
       newFolderFeature,
       noFolderFeature,
       gitFoldersFeature,
       gitCommitsFeature,
+      gitWhitespaceOnlyFeature,
       gitSwitchFeature,
       gitCreateBranchFeature,
       projectPlacesFeature,
@@ -306,6 +310,7 @@ function bindTools(machine: string, tools: Tools, source: SessionSource): Tools 
       diff: (id, request) => call(id, (key) => git.diff(key, request)),
       commits: (id, offset) => call(id, (key) => git.commits(key, offset)),
       baseFiles: (id, commit) => call(id, (key) => git.baseFiles(key, commit)),
+      whitespaceOnly: (id, of) => call(id, (key) => git.whitespaceOnly(key, of)),
       stage: (id, change) => call(id, (key) => git.stage(key, change)),
       unstage: (id, change) => call(id, (key) => git.unstage(key, change)),
       writeMessage: (id, staged) => call(id, (key) => git.writeMessage(key, staged)),

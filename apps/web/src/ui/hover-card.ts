@@ -17,6 +17,9 @@ export interface ShownCard {
 const rowAt = (target: EventTarget | null) =>
   target instanceof Element ? target.closest<HTMLElement>("[data-card]") : null;
 
+const isButtonOfCard = (target: EventTarget | null) =>
+  target instanceof Element && target.closest("[data-hover-card] button") !== null;
+
 /**
   Which row of the list shows its card, by the row's `data-card`. It opens after a rest on a row, or at once from another row's
   card, and closes on a scroll, a key, a press, and when anything opens above the page.
@@ -73,7 +76,8 @@ export function useHoverCard(list: RefObject<HTMLElement | null>) {
       if (next && event.target instanceof HTMLElement && event.target.matches(":focus-visible"))
         rest(next);
     };
-    const press = () => {
+    const press = (event?: Event) => {
+      if (event?.type === "pointerdown" && isButtonOfCard(event.target)) return;
       close();
       closedAt.current = -Infinity;
     };
@@ -109,5 +113,5 @@ export function useHoverCard(list: RefObject<HTMLElement | null>) {
     return () => watch.disconnect();
   }, [shown, close]);
 
-  return { shown, stay, leave };
+  return { shown, stay, leave, close };
 }

@@ -193,6 +193,11 @@ sealed interface EntityData {
          */
         val onlyHere: Set<FollowedSetting>? = null,
         val quickReplies: Map<String, Boolean>? = null,
+        /**
+         * Whether usage outside Whaleshark may be read, by agent. One that is not in it was not
+         * answered. Null for an older server.
+         */
+        val usageSources: Map<String, Boolean>? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -242,6 +247,7 @@ sealed interface EntityData {
          * [MISSION_NOTICES].
          */
         val notify: String? = null,
+        val color: MissionColor? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission"
@@ -463,12 +469,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data
                             .optional("agentPreferences", ::readAgentPreferences)
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
-                    quickReplies =
-                        data.optional("quickReplies") { value, path ->
-                            readObject(value, path).mapValues { (agent, enabled) ->
-                                readBoolean(enabled, "$path.$agent")
-                            }
-                        },
+                    quickReplies = data.optional("quickReplies", ::readAgentSwitches),
+                    usageSources = data.optional("usageSources", ::readAgentSwitches),
                     onlyHere =
                         data.optional("onlyHere") { value, path ->
                             readArray(value, path)
@@ -479,6 +481,11 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
             },
         "mcp" to ::readMcp,
     )
+
+private fun readAgentSwitches(value: JsonElement, path: String) =
+    readObject(value, path).mapValues { (agent, enabled) ->
+        readBoolean(enabled, "$path.$agent")
+    }
 
 /** The most characters of a `sharedKey`, which are more than an address has. */
 private const val MAX_ADDRESS = 2100

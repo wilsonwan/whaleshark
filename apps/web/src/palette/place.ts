@@ -10,6 +10,7 @@ const session = [
   "session.changes",
   "session.switchAgent",
   "palette.snooze",
+  "thread.resolve",
   "session.archive",
   "session.stop",
 ];
@@ -34,7 +35,13 @@ const forge = [
   "forge.external",
 ];
 
-const mission = ["layout.tools", "layout.thread"];
+const mission = [
+  "layout.tools",
+  "layout.thread",
+  "thread.previous",
+  "thread.next",
+  "thread.resolve",
+];
 
 const others = ["session.new", "session.nextRequest", "palette.automation", "project.add"];
 
@@ -54,9 +61,13 @@ function idsFor(view: View["kind"]) {
 }
 
 /** The few commands that fit the view, in the order shown. */
-export function commandsFor<T extends { id: string }>(view: View["kind"], available: readonly T[]) {
+export function commandsFor<T extends { id: string }>(
+  view: View["kind"],
+  available: readonly T[],
+  isInMission = false,
+) {
   const byId = new Map(available.map((command) => [command.id, command]));
-  return [...idsFor(view), ...everywhere]
+  return [...idsFor(view), ...(isInMission ? ["palette.mission"] : []), ...everywhere]
     .filter((id) => view !== "forge" || id !== "forge.open")
     .flatMap((id) => byId.get(id) ?? []);
 }

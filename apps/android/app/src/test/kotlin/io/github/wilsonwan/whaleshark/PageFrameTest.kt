@@ -169,9 +169,12 @@ class PageFrameTest {
         idle()
     }
 
-    private fun load(create: (Context) -> WebView = { WebView(it) }): WebView? {
+    private fun load(
+        scripts: Boolean = true,
+        create: (Context) -> WebView = { WebView(it) },
+    ): WebView? {
         reason = null
-        frame.load(html.encodeToByteArray(), { current }, { reason = it }, create)
+        frame.load(html.encodeToByteArray(), { current }, { reason = it }, scripts, create)
         layout()
         return frame.getChildAt(0) as? WebView
     }
@@ -227,13 +230,13 @@ class PageFrameTest {
 
     @Test
     fun settingsAndClientsAreInPlaceBeforeLoading() {
-        val view = load { RecordingView(it, ::checkSettings) }!!
+        val view = load { RecordingView(it) { view -> checkSettings(view) } }!!
         assertNotNull(shadowOf(view).lastLoadedUrl)
     }
 
-    private fun checkSettings(view: RecordingView) {
+    private fun checkSettings(view: RecordingView, scripts: Boolean = true) {
         with(view.settings) {
-            assertTrue(javaScriptEnabled)
+            assertEquals(scripts, javaScriptEnabled)
             assertTrue(blockNetworkLoads)
             assertFalse(allowFileAccess)
             assertFalse(allowContentAccess)
@@ -245,7 +248,7 @@ class PageFrameTest {
             assertTrue(mediaPlaybackRequiresUserGesture)
             assertEquals(WebSettings.LOAD_NO_CACHE, cacheMode)
             assertFalse(safeBrowsingEnabled)
-            assertFalse(builtInZoomControls)
+            assertEquals(!scripts, builtInZoomControls)
             assertFalse(displayZoomControls)
         }
         assertFalse(view.isSaveEnabled)
@@ -324,6 +327,48 @@ class PageFrameTest {
         val third = load()!!
         frame.release()
         forbidden(third.request())
+    }
+
+    @Test
+    fun aPageWithoutScriptsIsServedOnceAndNothingElseIsAnswered() {
+        frame.whole = true
+        val view = load(scripts = false) { RecordingView(it) { checkSettings(it, false) } }!!
+        val url = shadowOf(view).lastLoadedUrl
+        for (address in listOf("https://else.invalid", "file:///tmp/a", "$url/part")) for (main in
+            listOf(true, false)) assertEquals(403, view.request(address, main)!!.statusCode)
+        val response = view.request()!!
+        assertArrayEquals(html.encodeToByteArray(), response.data.readBytes())
+        val headers = response.responseHeaders
+        assertEquals(
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; sandbox",
+            headers["Content-Security-Policy"],
+        )
+        assertEquals(403, view.request()!!.statusCode)
+        frame.release()
+        val scripted = load()!!.request()!!.responseHeaders
+        assertEquals(scripted.keys, headers.keys)
+        for (name in scripted.keys - "Content-Security-Policy") assertEquals(
+            name,
+            scripted[name],
+            headers[name],
+        )
+    }
+
+    @Test
+    fun aPageWithoutScriptsThatTriesToLeaveStays() {
+        val view = load(scripts = false)!!
+        val client = shadowOf(view).webViewClient
+        for (gesture in listOf(true, false)) assertTrue(
+            client.shouldOverrideUrlLoading(
+                view,
+                Resource("https://other.invalid", gesture = gesture),
+            )
+        )
+        idle()
+        assertNull(reason)
+        assertFalse(shadowOf(view).wasDestroyCalled())
+        assertTrue(client.onRenderProcessGone(view, null))
+        assertEquals(PageStop.GONE, reason)
     }
 
     @Test

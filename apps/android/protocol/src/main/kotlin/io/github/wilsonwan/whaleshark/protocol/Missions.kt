@@ -1,12 +1,15 @@
 package io.github.wilsonwan.whaleshark.protocol
 
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits as Limits
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 
 /**
  * Feature of servers that have missions. The apps call a mission a project: a stream of work that a
@@ -14,6 +17,7 @@ import kotlinx.serialization.json.putJsonArray
  */
 const val MISSIONS = "missions"
 const val MISSION_EDITS = "mission-edits"
+const val MISSION_LOOKS = "mission-looks"
 const val MISSION_THREADS = "mission-threads"
 const val MISSION_USAGE = "mission-usage"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
@@ -32,6 +36,9 @@ enum class MissionNotices(val wire: String) {
 private val noticesWord = Regex("[a-z-]{1,32}")
 
 private fun Fields.notices() = optional("notify") { _, _ -> match("notify", noticesWord) }
+
+/** Feature of servers that make a mission from only a name, and say how one began. */
+const val MISSION_NAMES = "mission-names"
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -75,6 +82,19 @@ const val DEFAULT_MISSION_RULES =
         "- Merge when the checks pass.\n" +
         "- Show me what can be seen."
 
+/** Only helps to tell missions apart, and never says anything about them. */
+enum class MissionColor(val wire: String) {
+    GREY("grey"),
+    RED("red"),
+    ORANGE("orange"),
+    BROWN("brown"),
+    GREEN("green"),
+    TEAL("teal"),
+    BLUE("blue"),
+    PURPLE("purple"),
+    PINK("pink"),
+}
+
 /** The mission of a session and the part it works on, which is null for the coordinator. */
 data class SessionMission(val id: String, val part: String? = null)
 
@@ -108,7 +128,10 @@ data class MissionAgent(
     val thinkingLevel: String? = null,
 )
 
-/** The [folders] are ids of projects of the directory, and the coordinator works in the first. */
+/**
+ * The [folders] are ids of projects of the directory, and the coordinator works in the first. A
+ * server with [MISSION_NAMES] makes a mission from an empty [goal] or without folders too.
+ */
 data class MissionPlan(
     val title: String,
     val icon: String,
@@ -126,6 +149,18 @@ data class MissionPlan(
 /** How the coordinator checked that the goal is reached, and what could come [next]. */
 data class MissionReached(val at: Long, val how: String, val next: List<String>)
 
+/** What the server filled in because the person gave none. */
+enum class StandIn(val wire: String) {
+    GOAL("goal"),
+    FOLDER("folder"),
+}
+
+/** How a mission began. A word this version does not know is read as [WAITS]. */
+enum class MissionOpening(val wire: String) {
+    WAITS("waits"),
+    BEGINS("begins"),
+}
+
 /** All times are in milliseconds since the epoch. */
 data class Mission(
     val id: String,
@@ -140,6 +175,10 @@ data class Mission(
     val archivedAt: Long?,
     /** See [EntityData.Mission.notify]. */
     val notify: String? = null,
+    val standIn: Set<StandIn> = emptySet(),
+    /** Null for a mission whose coordinator began at once, or that is older. */
+    val opening: MissionOpening? = null,
+    val color: MissionColor? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -205,6 +244,7 @@ enum class MissionThreadState(val wire: String) {
     SUGGESTED("suggested"),
     WAITING("waiting"),
     WORKING("working"),
+    LANDING("landing"),
     REVIEW("review"),
     IDLE("idle"),
 }
@@ -276,6 +316,12 @@ internal fun Fields.threadMentions() =
         )
     }
 
+/** A word this version does not know, and anything that is no word, is read as no colour. */
+private fun Fields.missionColor(): MissionColor? {
+    val word = (json["color"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return MissionColor.entries.find { it.wire == word }
+}
+
 internal fun readMissionData(f: Fields) =
     EntityData.Mission(
         f.text("title", MissionLimits.TITLE),
@@ -290,6 +336,7 @@ internal fun readMissionData(f: Fields) =
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
         f.notices(),
+        f.missionColor(),
     )
 
 internal fun readMissionThread(f: Fields): EntityData.MissionThread {
@@ -316,6 +363,16 @@ private fun Fields.agent(key: String): MissionAgent {
         f.nullable("thinkingLevel", ::readLevelId),
     )
 }
+
+private fun Fields.standIn(): Set<StandIn> {
+    val words = (json["standIn"] as? JsonArray).orEmpty().map { (it as? JsonPrimitive)?.content }
+    return StandIn.entries.filter { it.wire in words }.toSet()
+}
+
+private fun Fields.opening() =
+    optional("opening", ::readString)?.let { word ->
+        MissionOpening.entries.find { it.wire == word } ?: MissionOpening.WAITS
+    }
 
 private fun readMission(f: Fields) =
     Mission(
@@ -345,6 +402,9 @@ private fun readMission(f: Fields) =
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
         f.notices(),
+        f.standIn(),
+        f.opening(),
+        f.missionColor(),
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -480,16 +540,19 @@ object Missions {
             writing,
         )
 
-    /** Makes a mission and its coordinator, which begins at once. */
+    /**
+     * Makes a mission and its coordinator, which begins at once. An empty goal and no folders are
+     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end.
+     */
     fun create(plan: MissionPlan) =
         SessionCall(
             creating,
             buildJsonObject {
                 put("title", plan.title)
                 put("icon", plan.icon)
-                put("goal", plan.goal)
-                put("endless", plan.endless)
-                putFolders(plan.folders)
+                if (plan.goal.isNotEmpty()) put("goal", plan.goal)
+                put("endless", plan.endless || plan.goal.isEmpty())
+                if (plan.folders.isNotEmpty()) putFolders(plan.folders)
                 put("coordinator", plan.coordinator.json())
                 put("worker", plan.worker.json())
                 put("maxSessions", plan.maxSessions)
@@ -529,6 +592,33 @@ object Missions {
             SessionCall(updating, params)
         else null
     }
+
+    /**
+     * Changes only the title. With [expected] it fails with `conflict` when the title is no longer
+     * that one, which only a server with [MISSION_EDITS] takes.
+     */
+    fun rename(id: String, title: String, expected: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("title", title)
+                if (expected != null) putJsonObject("ifUnchanged") { put("title", expected) }
+            },
+        )
+
+    /**
+     * Changes only what is not null: the [icon], an emoji or empty for none, and the [color], the
+     * word of a [MissionColor] or empty for none. Only a server with [MISSION_LOOKS] takes a color.
+     */
+    fun look(id: String, icon: String? = null, color: String? = null) =
+        SessionCall(
+            updating,
+            call(id) {
+                require(icon != null || color != null)
+                icon?.let { put("icon", it) }
+                color?.let { put("color", it) }
+            },
+        )
 
     fun get(id: String) = SessionCall(getting, call(id))
 

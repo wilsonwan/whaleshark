@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -143,7 +144,8 @@ internal class HeaderAction(
 
 /**
  * A search that takes the place of the buttons and the title, with [chips] in a row under it. The
- * [text] is only what it starts with.
+ * [text] is only what it starts with. When it appears it takes the focus, unless it was there
+ * before and [returns].
  */
 internal class HeaderSearch(
     val text: String,
@@ -153,6 +155,7 @@ internal class HeaderSearch(
     val submit: () -> Unit = {},
     val chips: (@Composable () -> Unit)? = null,
     val searchKey: Any? = null,
+    val returns: Boolean = false,
     val close: () -> Unit,
 )
 
@@ -189,7 +192,9 @@ internal fun HeaderSurface(
     }
 }
 
-/** The [state] is also a dot on the button. */
+/**
+ * The [state] is also a dot on the button. A [muted] one looks disabled, but says why if pressed.
+ */
 @Composable
 internal fun RoundAction(
     icon: ImageVector,
@@ -199,6 +204,7 @@ internal fun RoundAction(
     enabled: Boolean = true,
     active: Boolean = false,
     state: String? = null,
+    muted: Boolean = false,
     shape: Shape = CircleShape,
     focus: FocusRequester? = null,
     onClick: () -> Unit,
@@ -220,7 +226,7 @@ internal fun RoundAction(
             shape,
             if (active) colors.primaryContainer else fillColor(),
             when {
-                !enabled -> colors.onSurfaceVariant
+                !enabled || muted -> colors.onSurfaceVariant
                 active -> colors.primary
                 else -> colors.onSurface
             },
@@ -350,11 +356,13 @@ internal fun MenuItem(
     detail: String? = null,
     enabled: Boolean = true,
     alert: Boolean = false,
+    /** Whether this is the chosen one, in a menu of which one entry always is. */
+    chosen: Boolean? = null,
     choose: () -> Unit,
 ) =
     DropdownMenuItem(
         text = {
-            Column {
+            Column(Modifier.padding(vertical = if (enabled || detail == null) 0.dp else 6.dp)) {
                 Text(label)
                 detail?.let {
                     Text(
@@ -366,6 +374,9 @@ internal fun MenuItem(
             }
         },
         leadingIcon = icon?.let { { Icon(it, contentDescription = null, Modifier.size(20.dp)) } },
+        trailingIcon =
+            if (chosen != true) null
+            else ({ Icon(LineIcons.check, contentDescription = null, Modifier.size(20.dp)) }),
         enabled = enabled,
         colors =
             if (alert)
@@ -373,7 +384,10 @@ internal fun MenuItem(
                     MenuDefaults.itemColors(textColor = it, leadingIconColor = it)
                 }
             else MenuDefaults.itemColors(),
-        modifier = Modifier.heightIn(min = touchTarget).testTag(tag),
+        modifier =
+            Modifier.heightIn(min = touchTarget).testTag(tag).semantics {
+                if (chosen != null) selected = chosen
+            },
         onClick = choose,
     )
 
@@ -432,12 +446,23 @@ internal fun SearchHeader(search: HeaderSearch) {
     }
 }
 
+/**
+ * Handles Back before the pages do, also in a list beside them. The handler that was added last is
+ * asked first, so this one is added once the pages of a recreated window have theirs.
+ */
+@Composable
+internal fun BackBeforePages(back: () -> Unit) {
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { placed = true }
+    if (placed) BackHandler(onBack = back)
+}
+
 @Composable
 private fun SearchField(search: HeaderSearch, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    var asked by rememberSaveable { mutableStateOf(false) }
+    var asked by rememberSaveable { mutableStateOf(search.returns) }
     LaunchedEffect(Unit) {
         if (!asked) focus.requestFocus()
         asked = true
@@ -448,7 +473,7 @@ private fun SearchField(search: HeaderSearch, modifier: Modifier) {
         snapshotFlow { field.text.toString() }
             .collect { if (it != current.text) current.change(it) }
     }
-    BackHandler(onBack = search.close)
+    BackBeforePages(search.close)
     Surface(modifier, CircleShape, fillColor(), colors.onSurface) {
         Row(
             Modifier.padding(start = 16.dp),

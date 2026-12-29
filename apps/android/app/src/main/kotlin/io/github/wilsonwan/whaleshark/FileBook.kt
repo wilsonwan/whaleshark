@@ -10,6 +10,9 @@ internal fun String.prefixPoints(max: Int): String =
     if (length <= max || codePointCount(0, length) <= max) this
     else substring(0, offsetByCodePoints(0, max))
 
+/** What the app draws of a line. */
+internal fun String.drawnPart() = prefixPoints(DRAWN_CHARACTERS)
+
 internal fun fileSize(size: Long): String =
     when {
         size < 1024 -> "$size B"
@@ -59,6 +62,10 @@ internal class FileBook(val path: String, val target: Long? = null, val mark: Bo
     var clipped by mutableStateOf(false)
         private set
 
+    /** That every page of the text is here. */
+    var whole by mutableStateOf(false)
+        private set
+
     var kind by mutableStateOf(ContentKind.TEXT)
         private set
 
@@ -79,17 +86,27 @@ internal class FileBook(val path: String, val target: Long? = null, val mark: Bo
     val beyond
         get() = mark && clipped && (target ?: 0) > lines
 
+    val colours = FileColours(this)
+
     private fun start(index: Int) =
         if (index == 0) 0 else starts[(index - 1) / 4096][(index - 1) % 4096]
 
+    private fun end(index: Int): Int {
+        if (index >= breaks) return text.length
+        val to = start(index + 1) - 1
+        return if (to > start(index) && text[to - 1] == '\r') to - 1 else to
+    }
+
+    /** The full lines from [first] on. The last one that is here can still be a part of a line. */
+    fun fullLines(first: Int): List<String> {
+        val known = if (next == null) lines else breaks
+        return (first until known).map { text.substring(start(it), end(it)) }
+    }
+
     fun line(index: Int): String {
         val from = start(index)
-        var to = if (index < breaks) start(index + 1) - 1 else text.length
-        if (index < breaks && to > from && text[to - 1] == '\r') to--
-        val shown =
-            text
-                .substring(from, minOf(from + 2 * DRAWN_CHARACTERS, to))
-                .prefixPoints(DRAWN_CHARACTERS)
+        val to = end(index)
+        val shown = text.substring(from, minOf(from + 2 * DRAWN_CHARACTERS, to)).drawnPart()
         if (from + shown.length == to) return shown
         return "$shown… ${text.codePointCount(from+shown.length,to)} more characters"
     }
@@ -121,6 +138,7 @@ internal class FileBook(val path: String, val target: Long? = null, val mark: Bo
         bytes += end
         clipped = end < data.size || (bytes == HELD_BYTES && page.next != null)
         next = if (clipped) null else page.next
+        whole = !clipped && next == null
         val previous = text.length
         text.append(if (end == data.size) part else data.decodeToString(0, end))
         for (i in previous until text.length) if (text[i] == '\n') {

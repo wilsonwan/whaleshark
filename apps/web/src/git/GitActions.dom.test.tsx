@@ -100,8 +100,9 @@ test("conflicts block bulk actions until each resolved file is staged", async ()
   expect(disabled("Stage all")).toBe(true);
   expect(disabled("Unstage all")).toBe(true);
   await user.click(button("Other ways to commit"));
-  const all = await screen.findByRole("menuitem", { name: "Commit all files" });
+  const all = await screen.findByRole("menuitem", { name: /^Commit all files/ });
   expect(all.getAttribute("aria-disabled")).toBe("true");
+  expect(within(all).getByText("Resolve the conflicts first")).toBeTruthy();
   await user.keyboard("{Escape}");
   await user.click(button("Stage b.txt"));
   await waitFor(() => expect(disabled("Stage all")).toBe(false));
@@ -207,7 +208,7 @@ test("a commit by Ctrl+Enter that fails keeps the message, and the next one from
   ]);
 });
 
-test("Fetch is always on, and Pull, Push and Commit say why they are off for each state of the repository", async () => {
+test("Fetch, Pull, Push and Commit say why they are off for each state of the repository", async () => {
   const app = await start({ upstream: null });
   const { git, user } = app;
   await user.type(field(), "Work");
@@ -230,6 +231,14 @@ test("Fetch is always on, and Pull, Push and Commit say why they are off for eac
     ],
   });
   await tooltip("Commit and push to main", "Resolve the conflicts first");
+
+  git.supportsGitHubCreation = () => false;
+  await showRepository(app, { remote: null, upstream: null });
+  for (const name of ["Fetch", "Pull", "Push"])
+    await tooltip(name, "This repository has no remote");
+
+  await showRepository(app, { head: null, upstream: null });
+  await tooltip("Push", "Make a commit first");
 
   await showRepository(app, { files: [{ path: "a.txt", worktree: "x\n" }] });
   await user.click(field());

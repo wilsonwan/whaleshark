@@ -255,7 +255,14 @@ export const savedSettings = {
   "bottom.height": onDevice(pixels(120, 240)),
   /** Whether long lines of changes go on in the next line. */
   "changes.wrap": onDevice(yesNo(true)),
+  /** What Ignore whitespace was left at. */
+  "changes.ignoreWhitespace": onDevice(yesNo(false)),
+  /** The colours of added and removed lines, and of every count of them. */
+  "changes.colours": everywhere(oneOf(["red-green", "blue-orange"], "red-green")),
+  /** Whether the lines of a file show at once. With `auto`, each page decides. */
+  "changes.start": everywhere(oneOf(["auto", "open", "folded"], "auto")),
   "files.markdown": onDevice(yesNo(false)),
+  "files.html": onDevice(yesNo(false)),
   "files.csv": onDevice(yesNo(false)),
   "files.tsv": onDevice(yesNo(false)),
   "files.svg": onDevice(yesNo(false)),

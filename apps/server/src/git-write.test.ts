@@ -1431,6 +1431,35 @@ describe("git.startBranch", () => {
     expect(next.branch).toBe("me/add-the-discount-code-winter10-3");
   });
 
+  test("a commit that names the new branch leaves the old one, the remote and the other files alone", async () => {
+    const { remote, work } = remoteWithClone();
+    write(work, "chosen.txt", "one\n");
+    write(work, "a-new-file.txt", "two\n");
+    write(work, "not-chosen.txt", "three\n");
+    git(env, work, "add", "chosen.txt", "a-new-file.txt");
+    const before = git(env, work, "rev-parse", "main");
+    const onRemote = git(env, remote, "for-each-ref");
+    const scene = open(work);
+
+    const made = await scene.call("git.startBranch", { hint: "Add the form" });
+    const { root: top, branch, head, index } = made.status!.repository!;
+    expect(branch).toBe(made.branch);
+    const { commit, status } = await scene.call("git.commit", {
+      message: "Add the form",
+      checkout: { root: top, branch, head, index },
+    });
+
+    expect(git(env, work, "rev-parse", "main")).toBe(before);
+    expect(git(env, work, "rev-parse", `${commit}^`)).toBe(before);
+    expect(git(env, work, "rev-parse", made.branch).trim()).toBe(commit);
+    expect(git(env, work, "show", "--format=", "--name-only", commit)).toBe(
+      "a-new-file.txt\nchosen.txt\n",
+    );
+    expect(status?.repository).toMatchObject({ branch: made.branch, head: commit });
+    expect(status?.repository?.entries.map((entry) => entry.path)).toEqual(["not-chosen.txt"]);
+    expect(git(env, remote, "for-each-ref")).toBe(onRemote);
+  });
+
   test("is refused while a merge is in progress", async () => {
     write(repo, "a.txt", "one\n");
     commitAll(env, repo, "first");

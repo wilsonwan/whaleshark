@@ -57,6 +57,7 @@ describe("compatibility", () => {
       "git-create-branch",
       "git-folders",
       "git-commits",
+      "git-whitespace-only",
       "git-auto-stage",
       "pull-publish-expected",
       "git-init",
@@ -100,6 +101,7 @@ describe("compatibility", () => {
       "change-notices",
       "conversation-search",
       "project-conversation-search",
+      "mission-conversation-search",
       "session-search",
       "dictation-recommend",
       "answer-attachments",
@@ -158,7 +160,10 @@ describe("compatibility", () => {
       "mission-usage",
       "mission-thread-edits",
       "mission-thread-items",
+      "mission-thread-names",
       "mission-notices",
+      "mission-library",
+      "mission-names",
       "mcp-apps",
       "mcp-edits",
       "start-anew",
@@ -167,6 +172,7 @@ describe("compatibility", () => {
       "archive-after-merge",
       "reset-id",
       "cli-conversations",
+      "usage-choice",
     ]);
   });
 

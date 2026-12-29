@@ -62,12 +62,18 @@ export {
   type WorktreeDefaults,
   type WorktreeDetails,
 } from "./data";
-export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
+export {
+  type FoundInside,
+  type InsideAnswer,
+  placesOf,
+  type SearchedMission,
+} from "./conversation-search";
 export { mockNetwork } from "./mock-network";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
 export { TitleField } from "./TitleField";
+export { useNameWriter } from "./name-writer";
 export { forwarding } from "./forwarding";
 export { entryNamed, entryOf, type JoinedProject, joinProjects, projectOn } from "./joined";
 export { defaultMachine } from "./default-machine";
@@ -103,9 +109,11 @@ export {
   showSessionPage,
   shownAs,
   clearOpeningRead,
+  wasOpenedUnread,
+  placeVisit,
 } from "./open";
 export { leaveThread, openMission, openThread, showOpenThread } from "./open-thread";
-export { coordinatorOf, projectKey, threadOf, threadSession } from "./thread-session";
+export { coordinatorOf, missionsOf, projectKey, threadOf, threadSession } from "./thread-session";
 export {
   isFocusUnmoved,
   type ThreadFocus,
@@ -134,7 +142,14 @@ export { newKey, ReviewReply } from "./message-key";
 export { sessionOn, connectionTo, type Reached } from "./across";
 export { ownerOf, ownSessions } from "./owner";
 export { openRuns, runOf, runState, type RunState } from "./runs";
-export { matchingSessions, ownerBadge, type SessionMatch } from "./search";
+export {
+  matchingSessions,
+  ownerBadge,
+  queryWords,
+  type SessionMatch,
+  type SessionPlaces,
+  titlesOnly,
+} from "./search";
 export { timelineItem } from "./server-items";
 export { arrangeList } from "./arrangement";
 export {
@@ -154,6 +169,7 @@ export {
   MissionError,
   type MissionMethod,
   type MissionRow,
+  type MissionThreadRow,
   type Missions,
 } from "./mission-store";
 export { useTitleApiState, type ApiStatus } from "./title-api-state";

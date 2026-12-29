@@ -16,6 +16,7 @@ import { CitationIcon } from "./CitationIcon";
 import { Formula } from "./Formula";
 import { Table } from "./Table";
 import { CodeBlock } from "./CodeBlock";
+import { threadOfEntry } from "./entry-thread";
 import { type FileName, namedPieces } from "./file-names";
 import { parseMarkdown, type Align, type Block, type Inline } from "./parse";
 
@@ -63,7 +64,24 @@ export interface FileLinkProps {
   children: ReactNode;
 }
 
+/** Words that lead to a thread of a project. Whether that has it is for the component to find out. */
+export interface ThreadLinkProps {
+  id: string;
+  children: ReactNode;
+}
+
+/** A paragraph in an entry of a list that is about a thread. */
+export interface ThreadEntryProps {
+  id: string;
+  /** Draws the paragraph, with classes that say how the thread is. */
+  draw: (className?: string) => ReactNode;
+}
+
 interface Options {
+  ThreadLink: ComponentType<ThreadLinkProps> | undefined;
+  ThreadEntry: ComponentType<ThreadEntryProps> | undefined;
+  /** The thread that the entry around these blocks is about. */
+  about?: string;
   previews?: Map<string, FileName>;
   FileLink: ComponentType<FileLinkProps> | undefined;
   Picture: ComponentType<PictureProps> | undefined;
@@ -132,6 +150,17 @@ function inlines(nodes: readonly Inline[], options: Options, linked = false): Re
             {inlines(node.children, options, true)}
           </Link>
         );
+      case "thread": {
+        const { ThreadLink } = options;
+        const children = inlines(node.children, options, true);
+        return ThreadLink ? (
+          <ThreadLink key={index} id={node.id}>
+            {children}
+          </ThreadLink>
+        ) : (
+          <Fragment key={index}>{children}</Fragment>
+        );
+      }
       case "file": {
         if (mediaTypeFor(node.file.name)) options.previews?.set(node.file.name, node.file);
         const children = inlines(node.children, options, true);
@@ -223,13 +252,21 @@ function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
           node.type === "heading" ? (`h${node.level}` as const) : node.tight ? "span" : "p";
         const style =
           node.type === "heading" ? headingClass(node.level) : node.tight ? "block" : undefined;
+        const { about, ThreadEntry } = options;
         return (
           <Fragment key={index}>
-            {withPreviews(node.children, options, (content) => (
-              <Tag data-leaf className={style}>
-                {content}
-              </Tag>
-            ))}
+            {withPreviews(node.children, options, (content) => {
+              const draw = (className?: string) => (
+                <Tag data-leaf className={cx(style, className)}>
+                  {content}
+                </Tag>
+              );
+              return ThreadEntry && about !== undefined ? (
+                <ThreadEntry id={about} draw={draw} />
+              ) : (
+                draw()
+              );
+            })}
           </Fragment>
         );
       }
@@ -253,7 +290,9 @@ function blocks(nodes: readonly Block[], options: Options): ReactNode[] {
                 {item.checked ? <SquareCheck /> : <Square />}
               </span>
             ) : null}
-            <div className="flex min-w-0 flex-col gap-1.5">{blocks(item.children, options)}</div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              {blocks(item.children, { ...options, about: threadOfEntry(item.children) })}
+            </div>
           </li>
         ));
         return node.ordered ? (
@@ -339,6 +378,8 @@ export const Markdown = memo(function Markdown({
   reveal = false,
   Picture,
   FileLink,
+  ThreadLink,
+  ThreadEntry,
 }: {
   text: string;
   formulas?: boolean;
@@ -351,6 +392,10 @@ export const Markdown = memo(function Markdown({
   Picture?: ComponentType<PictureProps>;
   /** Draws the words that may name a file. Without it, they are plain words. */
   FileLink?: ComponentType<FileLinkProps>;
+  /** Draws the words that lead to a thread. Without it, they are plain words. */
+  ThreadLink?: ComponentType<ThreadLinkProps>;
+  /** Draws the paragraphs of a list entry that is about one thread. Without it, as any other. */
+  ThreadEntry?: ComponentType<ThreadEntryProps>;
 }) {
   const tree = useMemo(() => parseMarkdown(text, formulas, streaming), [text, formulas, streaming]);
   const [arriving, setArriving] = useState(text.length <= firstWords);
@@ -358,7 +403,15 @@ export const Markdown = memo(function Markdown({
   return (
     <ArrivingContext.Provider value={arriving}>
       <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-        {blocks(tree, { breaks, reveal, streaming: streaming && !reveal, Picture, FileLink })}
+        {blocks(tree, {
+          breaks,
+          reveal,
+          streaming: streaming && !reveal,
+          Picture,
+          FileLink,
+          ThreadLink,
+          ThreadEntry,
+        })}
       </div>
     </ArrivingContext.Provider>
   );

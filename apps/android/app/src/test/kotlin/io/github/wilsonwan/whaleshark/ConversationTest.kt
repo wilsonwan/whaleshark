@@ -294,9 +294,11 @@ class ConversationTest {
                 continue
             }
             val question = questions[id]
+            val sender = item.content as? ItemContent.User
             val expected =
                 when {
-                    (item.content as? ItemContent.User)?.from != null -> "From another session: "
+                    sender?.forwarded != null -> "You: "
+                    sender?.from != null -> "From another session: "
                     question == null -> labels.getValue(id)
                     else -> "The agent asked"
                 }
@@ -454,6 +456,60 @@ class ConversationTest {
         text(value).performTouchInput { longClick() }
         text("Copy").performClick()
         assertEquals(value, copied())
+    }
+
+    @Test
+    fun wordsThatWerePassedOnLookLikeThePersonsAndOpenTheNote() {
+        val message = ItemContent.User("Make it blue", from = "chat", forwarded = Forwarded("In a"))
+        render(examples.first().copy(content = message))
+        compose.onNodeWithContentDescription("You: Make it blue").assertExists()
+        text("Passed on from the project chat").assertExists()
+        text("In a").assertDoesNotExist()
+        tag("coordinator-added")
+            .assertHeightIsAtLeast(48.dp)
+            .assert(hasStateDescription("Collapsed"))
+            .performClick()
+        text("In a").assertExists()
+        tag("coordinator-added").assert(hasStateDescription("Expanded")).performClick()
+        text("In a").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp", fontScale = 2f)
+    fun aNoteOfTheCoordinatorFitsBelowThePersonsWordsWithLargeText() {
+        val message = ItemContent.User("Make it blue", from = "chat", forwarded = Forwarded("In a"))
+        render(examples.first().copy(content = message))
+        val words = text("Passed on from the project chat").getUnclippedBoundsInRoot()
+        val button = tag("coordinator-added").getUnclippedBoundsInRoot()
+        assertTrue("$words $button", button.top >= words.bottom)
+        for (bounds in listOf(words, button)) {
+            assertTrue("$bounds", bounds.left >= 0.dp && bounds.right <= 360.dp)
+        }
+        tag("coordinator-added").performClick()
+        text("In a").assertIsDisplayed()
+    }
+
+    @Test
+    fun newsNameAThreadByItsTitleAlone() {
+        val link = """[Order \[form\]](thread:766izfh9qBxFkaLASMFc1w)"""
+        val said = ItemContent.User("The thread $link ended.", news = MissionNews(1, 0, 0))
+        render(examples.first().copy(content = said))
+        text("The thread Order [form] ended.").assertExists()
+    }
+
+    @Test
+    fun wordsOfAnotherSessionNameAThreadByItsTitleAlone() {
+        val link = """[Order \[form\]](thread:766izfh9qBxFkaLASMFc1w)"""
+        render(examples.first().copy(content = ItemContent.User("As in $link", from = "chat")))
+        text("As in Order [form]").assertExists()
+    }
+
+    @Test
+    fun wordsThatWerePassedOnWithoutANoteHaveNothingToOpen() {
+        val message = ItemContent.User("Make it blue", from = "chat", forwarded = Forwarded(null))
+        render(examples.first().copy(content = message))
+        text("Passed on from the project chat").assertExists()
+        tag("coordinator-added").assertDoesNotExist()
     }
 
     @Test

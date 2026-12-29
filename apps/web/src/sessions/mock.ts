@@ -9,7 +9,7 @@ import { sampleDirectory, mockMcp, mockDiscovery } from "../mcp/mock";
 import { sampleReport } from "../usage/sample-report";
 import { sampleDiagnostics } from "../diagnostics";
 import { families, runningBelow } from "./subagents";
-import { mockUsage } from "../usage/mock-usage";
+import { mockUsage, sampleUsageSources } from "../usage/mock-usage";
 import { canRun } from "../new-session/choose";
 import { noSwitchMode, switchBlock, switchMode } from "./agent-switch";
 import { mockClones } from "./mock-clones";
@@ -46,6 +46,7 @@ import {
   type ProjectRemoval,
   type Result,
   type SessionLinks,
+  type UsageSource,
   entryPath,
 } from "@whaleshark/protocol";
 import { agentRunning } from "./current";
@@ -112,7 +113,7 @@ import {
 import { moved } from "../ui/reorder";
 import { putBack, removedFrom, type Removed } from "./queue-order";
 import { mockUploads, sampleCommands, sampleMatches, sampleSkills } from "./mock-inputs";
-import type { SearchInside } from "./conversation-search";
+import { placesWithin, type SearchInside } from "./conversation-search";
 import { moving, type ContextFigure, type Project, type Session, type SessionState } from "./model";
 import {
   alreadySentText,
@@ -237,6 +238,8 @@ export interface MockOptions {
   /** The agents a session can be started with. The sample agents unless a test gives its own. */
   agents?: readonly Agent[];
   models?: Readonly<Record<string, readonly Model[]>>;
+  /** What Usage can read outside Whaleshark. */
+  usageSources?: readonly UsageSource[];
   /** Absent, the source cannot sign in to GitHub. */
   forgeSignIn?: ForgeSignInSource;
   /** What GitHub answers about the repositories of the signed-in person. */
@@ -328,6 +331,7 @@ export const sampleSettings: MachineSettings = {
   agentPreferences: {},
   onlyModels: {},
   quickReplies: {},
+  usageSources: Object.fromEntries(sampleUsageSources.map(({ agent }) => [agent, true])),
   promptSuggestions: true,
   archiveAfterMerge: "off",
   keepAwake: true,
@@ -512,6 +516,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       hidden.size + shownAtFirst.filter((session) => session.archivedAt !== null).length,
     archived: noArchived,
   };
+  const missions = mockMissions(options.missions);
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
   const players = new Map<string, Player>();
@@ -1017,6 +1022,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!checked.ok) return Promise.resolve(checked);
     const attachments = checked.value;
     if (entry.archivedAt !== null && atCap()) return capRefusal();
+    missions.asked(session);
     const now = Date.now();
     const fresh = {
       lastActivity: now,
@@ -1166,6 +1172,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         return Promise.resolve(failed<void>("The session name has changed.", "session_busy"));
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      missions.named(id, checked.title);
       return change(entry, { title: checked.title });
     });
   }
@@ -1238,7 +1245,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     return Promise.resolve(options.gate?.("search archived", null)).then(search);
   }
 
-  const searchInside: SearchInside = (text, answer) => {
+  const searchInside: SearchInside = (text, answer, within) => {
     const whose = { computer: "", name: "" };
     const word = text.trim().toLowerCase();
     let stopped = false;
@@ -1246,7 +1253,8 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     void Promise.resolve(options.gate?.("search inside", null)).then((refused) => {
       if (stopped) return;
       if (refused) return answer({ ...whose, state: "failed" });
-      const places = [...state.sessions, ...allArchived()].flatMap((session) => {
+      const every = [...state.sessions, ...allArchived()];
+      const found = every.flatMap((session) => {
         const item = (timelines.get(session.id)?.items ?? []).findLast(
           (item): item is Extract<TimelineItem, { kind: "user" | "agent" }> =>
             (item.kind === "user" || item.kind === "agent") &&
@@ -1261,6 +1269,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         ].filter((piece) => piece.text);
         return [{ session, seq: item.seq, time: item.time, line }];
       });
+      const places = within ? placesWithin(found, every, within.mission) : found;
       giveOut(places.map((place) => place.session).filter((row) => row.archivedAt !== null));
       answer({ ...whose, state: "found", complete: true, places });
     });
@@ -2010,7 +2019,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       options.webhookHub,
     ),
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
-    missions: mockMissions(options.missions),
+    missions,
     canSignInMcp: true,
     ...mockDiscovery(
       () => state.mcp!,
@@ -2052,11 +2061,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       agents.some((agent) => agent.id === id && agent.state === "ready" && agent.canWriteTitles),
     suggestName: async (id, title) => {
       const next = "Update the tests";
-      const result = await gated("suggest a new name for", id, (entry) =>
-        entry.title === title
-          ? change(entry, { title: next })
-          : Promise.resolve(failed("The session name has changed.")),
-      );
+      const result = await gated("suggest a new name for", id, (entry) => {
+        if (entry.title !== title)
+          return Promise.resolve(failed<void>("The session name has changed."));
+        missions.named(id, next);
+        return change(entry, { title: next });
+      });
       return result.ok ? ok(next) : result;
     },
     rename,
@@ -2376,7 +2386,10 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       return done;
     },
     setAgentSecret,
-    ...mockUsage(agents),
+    ...mockUsage(agents, {
+      sources: options.usageSources,
+      answers: () => state.settings?.usageSources,
+    }),
     computerUse: () =>
       Promise.resolve(ok({ lowDisk: false, lowMemory: false, sessions: [], other: {} })),
     diagnostics: ({ range }) =>

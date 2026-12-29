@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
+import { passedOnText } from "./missions/passed-on.ts";
 import { join } from "node:path";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { osReason } from "./exit.ts";
@@ -46,6 +47,7 @@ import {
   type ArchivedPlace,
   type ItemContent,
   type ThreadMention,
+  type Forwarded,
   type QuestionAnswer,
   type ParsedParams,
   type Delivery,
@@ -103,6 +105,7 @@ import { agentEnvironment, scrubbedError, type AgentVariableValues } from "./var
 import { agentVariable } from "./agent-programs.ts";
 import type { AgentProcessRecorder } from "./agent-records.ts";
 import type { Directory } from "./directory.ts";
+import { bestEffort } from "./best-effort.ts";
 import { Builds, type BuildInput, type BuildsOptions } from "./builds/builds.ts";
 import { Proofs, type ProofInput, type ProofSources, type ProofsOptions } from "./proofs/proofs.ts";
 import { goBackNote, Pages, type PageStorage } from "./pages/pages.ts";
@@ -425,11 +428,20 @@ export interface SessionsOptions {
   forgetBrief?: (id: string) => void;
   cancelReopening?: (id: string) => void;
   finishNews?: (id: string, done: boolean) => void;
+  /** Before the items from `from` on leave the conversation, or give way to those that left. */
+  leaving?: (id: string, from: number, returns: boolean) => void;
+  /** The agent took what `tellTurn` handed it last. */
+  toldTurn?: (id: string) => void;
   /**
    * Told in the transaction that takes a message in which something new is asked of a session. What
    * it returns is for after the commit.
    */
   asked?: (id: string, by: Writer) => (() => void) | undefined;
+  /**
+   * Told in the transaction in which a person names a session. What it returns is for after the
+   * commit.
+   */
+  named?: (id: string, title: string) => (() => void) | undefined;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -720,6 +732,7 @@ export class Sessions implements ToolSessions {
       },
       heldTail: (id: string, text: string) => this.#find(id)?.secrets.heldTail(text) ?? 0,
       lastMessage: (id: string) => this.#store.lastAgentMessage(id),
+      openQuestions: (id: string) => this.#openQuestions(id),
       fetch: (session: string, before: number | undefined) => this.fetch({ session, before }),
       archived: (query: string, before: ArchivedPlace | undefined) =>
         this.archivedPage({ query, before }),
@@ -1733,9 +1746,10 @@ export class Sessions implements ToolSessions {
           source.push !== undefined || live.record.parent === source.session
             ? live.secrets.scrub(message)
             : message,
-          schedule ? maxMessageLength : maxForwardedMessageLength,
+          schedule || source.forwarded ? maxMessageLength : maxForwardedMessageLength,
         )
       : message;
+    const forwarded = source?.forwarded;
     this.#refuseWorktree(live);
     const adapter = this.adapter(live.record.agent);
     const attachments = this.#options.attachments.check(
@@ -1784,6 +1798,7 @@ export class Sessions implements ToolSessions {
           key: params.key,
           replacingDenial: params[deferredDenial] && instead !== undefined,
           quotes: params.quotes,
+          forwarded,
           ...scheduledInput(schedule),
           ...(watch && { watch, automatic: "watch", automaticId: watch.number }),
           ...(job && { automatic: "job-ended", automaticId: job.id, accepted: job.accepted }),
@@ -1834,6 +1849,7 @@ export class Sessions implements ToolSessions {
       schedule: schedule?.id,
       job: job?.id,
       watch: watch?.number,
+      forwarded,
     };
     let publishAsked: (() => void) | undefined;
     const publishSchedules = inDurableTransaction(this.#options.db, () => {
@@ -1872,6 +1888,39 @@ export class Sessions implements ToolSessions {
       this.#handSteer(live, live.turn, entry.id, text, attachments);
     }
     return {};
+  }
+
+  /**
+   * Hands the running turn words of another session that are only for this turn: they start none, and
+   * when it ends without them they are gone. False when the turn cannot take them, or is still to be
+   * told all that it needs. What was given like this before and not handed over yet goes.
+   */
+  tellTurn(session: string, from: string, text: string): boolean {
+    const live = this.#get(session);
+    const { turn } = live;
+    if (!turn || turn.stop || turn.compact || this.#closed) return false;
+    if (!turn.briefed && !turn.startedIn) return false;
+    if (!this.adapter(live.record.agent).capabilities.steer) return false;
+    this.#refuseClaim(session);
+    const origin = this.#message(from, this.#mode(live));
+    const clean = this.#forwarded(from, text, maxMessageLength);
+    const entry: QueuedEntry = {
+      id: randomUUID(),
+      kind: "steer",
+      at: this.#clock.now(),
+      origin,
+      passing: true,
+    };
+    const earlier = turn.startedIn ? [] : live.queue.filter(({ passing }) => passing);
+    if (!earlier.length) this.#checkRoom(live);
+    inDurableTransaction(this.#options.db, () => {
+      for (const { id } of earlier) this.#store.removeEntry(session, id);
+      this.#store.appendEntry(session, { ...entry, text: clean });
+    });
+    this.#changeQueue(live);
+    this.#put(live);
+    this.#handSteer(live, turn, entry.id, clean, []);
+    return true;
   }
 
   /** A message keeps its id from the queue to the timeline, and its key is that id. */
@@ -1946,7 +1995,7 @@ export class Sessions implements ToolSessions {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const entry = this.#queued(live, params.entry);
-    if (entry.origin)
+    if (entry.origin && !entry.forwarded)
       throw new MethodError(errorCode.notAllowed, "You may change only messages you queued");
     this.#refuseHanded(entry, "changed");
     const revision = entry.revision ?? 0;
@@ -2069,7 +2118,14 @@ export class Sessions implements ToolSessions {
       this.#startTurn(
         live,
         adapter,
-        { kind: "message", text, attachments, asks: "person", ...automaticInput(entry) },
+        {
+          kind: "message",
+          text,
+          attachments,
+          asks: "person",
+          forwarded: entry.forwarded,
+          ...automaticInput(entry),
+        },
         written,
         entry,
       );
@@ -2162,7 +2218,7 @@ export class Sessions implements ToolSessions {
     const next = agentTitle(live.secrets.scrub(answer));
     if (!next || !sharesScripts(next, text) || !writer.safe(next))
       throw new MethodError(errorCode.agentUnavailable, "The writer gave no usable name.");
-    this.rename({ session, title: next, expected: title });
+    this.rename({ session, title: next, expected: title }, "person");
     return { title: next };
   }
 
@@ -2172,13 +2228,24 @@ export class Sessions implements ToolSessions {
   }
 
   /** Sets the title as the user's own. A title the user set is never replaced automatically. */
-  rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename"> {
-    this.checkComputerMove(params.session);
-    const live = this.#get(params.session);
-    if (params.expected !== undefined) this.#expectTitle(live, params.expected);
-    if (live.record.title !== params.title || !live.record.titleByUser) {
-      this.#change(live, { title: params.title, titleByUser: true });
+  rename(
+    { session, title, expected }: ParsedParams<"sessions.rename">,
+    by: "person" | "agent" = "agent",
+  ): Result<"sessions.rename"> {
+    this.checkComputerMove(session);
+    const live = this.#get(session);
+    if (expected !== undefined) this.#expectTitle(live, expected);
+    const isNew = live.record.title !== title || !live.record.titleByUser;
+    const next: SessionRecord = { ...live.record, title, titleByUser: true };
+    const publish = inTransaction(this.#options.db, () => {
+      if (isNew) this.#store.updateSession(next);
+      return by === "person" ? this.#options.named?.(session, title) : undefined;
+    });
+    if (isNew) {
+      live.record = next;
+      this.#put(live);
     }
+    publish?.();
     return {};
   }
 
@@ -2982,7 +3049,12 @@ export class Sessions implements ToolSessions {
   }
 
   /** The adapter gets the answer after the reply, once the answer is committed. */
-  answer(params: ParsedParams<"sessions.answer">): Result<"sessions.answer"> {
+  answer(
+    params: ParsedParams<"sessions.answer"> & {
+      /** The coordinator of a project answers its thread, whoever started the session. */
+      mayAnswer?: true;
+    },
+  ): Result<"sessions.answer"> {
     this.checkComputerMove(params.session);
     const live = this.#get(params.session);
     const turn = scopesOf(live).find(({ requests }) => requests.has(params.request));
@@ -3010,7 +3082,11 @@ export class Sessions implements ToolSessions {
         throw new ActionError(errorCode.notAllowed, "Only a person can answer this question");
       if (live.record.id === source.session)
         throw new ActionError(errorCode.notAllowed, "You cannot answer your own question");
-      if (live.record.startedBy !== source.session && this.#options.answerScope?.() !== "any")
+      if (
+        !params.mayAnswer &&
+        live.record.startedBy !== source.session &&
+        this.#options.answerScope?.() !== "any"
+      )
         throw new ActionError(
           errorCode.notAllowed,
           "You may answer questions only from sessions you started",
@@ -3420,6 +3496,7 @@ export class Sessions implements ToolSessions {
       if (now?.lost && now.lost.token !== confirmed) return { lost: now.lost };
       let removed: string[] = [];
       await this.#changeFiles(live, now, () => {
+        this.#options.leaving?.(session, wentBack.at + 1, true);
         removed = this.#points.comeBack(session, wentBack.at, this);
         live.timeline.jump();
         const { state, title, ...head } = wentBack.session;
@@ -3519,6 +3596,7 @@ export class Sessions implements ToolSessions {
     const before = record.wentBack;
     const worked = this.#points.changedFiles(id, from);
     const at = before?.at ?? live.timeline.seq;
+    this.#options.leaving?.(id, before ? Math.min(from, before.at + 1) : from, false);
     let removed: string[] = [];
     if (before && live.timeline.seq > before.at) {
       if (!sent && from > before.at) {
@@ -5181,7 +5259,10 @@ export class Sessions implements ToolSessions {
       await turn.record.step("earlier_agent", () => closing.catch(() => {}));
       if (this.#closed || live.turn !== turn) return;
     }
-    if (live.adapter === undefined && !(await this.#decided(live, turn))) return;
+    if (live.adapter === undefined) {
+      bestEffort(() => this.#options.restoreFolder?.(live.record.project));
+      if (!(await this.#decided(live, turn))) return;
+    }
     while (adapter.copies) {
       const pending = this.#pendingFork(live.record);
       if (!pending) break;
@@ -5349,8 +5430,10 @@ export class Sessions implements ToolSessions {
       if (turn.stop) outcome = { kind: "stopped" };
       else if (input.kind === "compact") await opened.compact();
       else {
-        const person = !input.automatic && !input.origin && input.report === undefined;
-        let prompt = person ? this.#withNote(live, turn, "start", input.text) : input.text;
+        const person =
+          !input.automatic && !input.origin && !input.forwarded && input.report === undefined;
+        const message = input.forwarded ? passedOnText(input.forwarded, input.text) : input.text;
+        let prompt = person ? this.#withNote(live, turn, "start", message) : message;
         const { pendingHandover, id, agent } = live.record;
         if (pendingHandover !== undefined) {
           const handover = this.#store.handover(id, pendingHandover, agent);
@@ -5358,17 +5441,17 @@ export class Sessions implements ToolSessions {
           prompt = handover + "\n\n" + prompt;
           turn.handover = pendingHandover;
         }
-        if (turn.filesNewer && !input.text.startsWith("/"))
-          prompt = filesNewerNote + "\n\n" + prompt;
+        if (turn.filesNewer && !message.startsWith("/")) prompt = filesNewerNote + "\n\n" + prompt;
         if (turn.cutOff) prompt = turn.cutOff.text + "\n\n" + prompt;
         const list = !isNew && prompt.startsWith("/") ? this.#commands.get(id) : undefined;
         const deferBrief = list && (!list.known || commandFor(prompt, list.commands));
         const brief = deferBrief ? undefined : this.#options.brief?.(id, isNew);
+        turn.briefed = true;
         if (brief !== undefined) prompt = brief + "\n\n" + prompt;
         const attachments = [...(turn.cutOff?.attachments ?? []), ...input.attachments];
         const taker = opened;
         await turn.record.step("send_message", async () =>
-          taker.startTurn(prompt, this.#handed(attachments), prompt.length - input.text.length),
+          taker.startTurn(prompt, this.#handed(attachments), prompt.length - message.length),
         );
         if (live.turn !== turn || live.adapter !== opened) return;
         turn.startedIn = opened;
@@ -5408,6 +5491,8 @@ export class Sessions implements ToolSessions {
     );
     this.#options.forgetBrief?.(live.record.id);
     turn.startedIn = undefined;
+    turn.briefed = undefined;
+    this.#dropPassing(live);
     turn.told.clear();
     this.#begin(live, turn, this.adapter(live.record.agent), input).catch(this.#escalate);
   }
@@ -6299,6 +6384,7 @@ export class Sessions implements ToolSessions {
     const context = live.unwrittenContext;
     if (context !== undefined) next.context = context.figure;
     let returned: string[] = [];
+    const hasPassing = live.queue.some(({ passing }) => passing);
     let ended: ItemContent[] = [];
     Timeline.commitAll(parent ? [live.timeline, parent.timeline] : [live.timeline], () => {
       for (const request of requests) {
@@ -6424,7 +6510,7 @@ export class Sessions implements ToolSessions {
     this.#options.attachments.release(turn);
     if (turn.stop) this.#clock.clearTimeout(turn.stop.timer);
     live.record = next;
-    if (returned.length > 0 || retry) this.#changeQueue(live);
+    if (returned.length > 0 || hasPassing || retry) this.#changeQueue(live);
     this.#endDrops(live);
     this.#put(live);
     if (limit && !this.#closed) {
@@ -6802,6 +6888,7 @@ export class Sessions implements ToolSessions {
         adapter.id === "codex" &&
         input.kind === "message" &&
         !input.origin &&
+        !input.forwarded &&
         !input.automatic
       )
         queuedMessage = { text: input.text, files: ids(input.attachments), quotes: queuedLinks };
@@ -6900,6 +6987,7 @@ export class Sessions implements ToolSessions {
               turn,
               entry ?? input.key,
               this.#store.quoteLinks(next.id, input.text, queuedLinks ?? input.quotes),
+              input.forwarded,
             ),
           );
         }
@@ -7015,6 +7103,18 @@ export class Sessions implements ToolSessions {
   /** Whether the agent began the session's last turn by itself. */
   restsAfterOwnTurn(id: string): boolean {
     return this.#find(id)?.restsAfterOwnTurn ?? false;
+  }
+
+  /** The open questions of a session that another session may answer, the oldest first. */
+  #openQuestions(id: string): { request: string; takesWords: boolean }[] {
+    return openRequests(this.#get(id)).flatMap((open) =>
+      open.kind === "question" && !open.personOnly && open.form.kind === "question"
+        ? {
+            request: open.id,
+            takesWords: open.form.questions.length === 1 && open.form.questions[0]!.written,
+          }
+        : [],
+    );
   }
 
   personOnlyQuestion(id: string, request: string): boolean {
@@ -7143,6 +7243,7 @@ export class Sessions implements ToolSessions {
         text,
         attachments,
         origin: entry.origin,
+        forwarded: entry.forwarded,
         ...automaticInput(entry),
       },
       { lastActivity: live.record.lastActivity },
@@ -7171,7 +7272,19 @@ export class Sessions implements ToolSessions {
     return false;
   }
 
+  /** Takes what was only for the running turn out of the queue. */
+  #dropPassing(live: Live): void {
+    const passing = live.queue.filter((entry) => entry.passing);
+    if (!passing.length) return;
+    inTransaction(this.#options.db, () => {
+      for (const { id } of passing) this.#store.removeEntry(live.record.id, id);
+    });
+    this.#changeQueue(live);
+    this.#put(live);
+  }
+
   #holdMessage(live: Live, entry: QueuedEntry, text: string): void {
+    if (entry.passing) return this.#dropPassing(live);
     const next = { ...live.record };
     live.timeline.commit(() => {
       this.#store.holdEntry(live.record.id, entry.id);
@@ -7200,7 +7313,9 @@ export class Sessions implements ToolSessions {
     }
     this.#options.attachments.hold(turn, ids(attachments));
     try {
-      const prompt = entry.origin ? text : this.#withNote(live, turn, id, text);
+      const message = entry.forwarded ? passedOnText(entry.forwarded, text) : text;
+      const prompt =
+        entry.origin || entry.forwarded ? message : this.#withNote(live, turn, id, message);
       const session = live.record.id;
       const adapter = this.adapter(live.record.agent);
       const canReply = () =>
@@ -7208,6 +7323,7 @@ export class Sessions implements ToolSessions {
       const quick =
         turn.quickMessages?.delete(id) &&
         !entry.origin &&
+        !entry.forwarded &&
         !entry.schedule &&
         !entry.job &&
         !entry.watch &&
@@ -7222,7 +7338,7 @@ export class Sessions implements ToolSessions {
           : undefined;
       const files = this.#handed(attachments);
       const sent = quick ? quickNote + prompt : prompt;
-      turn.startedIn.steer(id, sent, files, sent.length - text.length);
+      turn.startedIn.steer(id, sent, files, sent.length - message.length);
       if (quick && canReply())
         quick.ask(session, {
           message: id,
@@ -7290,6 +7406,7 @@ export class Sessions implements ToolSessions {
             attachments.map(publicAttachment),
             entry.origin?.session ?? entry.scheduledBy,
             this.#store.quoteLinks(next.id, text, links),
+            entry.forwarded,
           ),
           ...automaticInput(entry),
         },
@@ -7300,6 +7417,7 @@ export class Sessions implements ToolSessions {
       this.#store.updateSession(next);
     });
     live.record = next;
+    if (entry.passing) this.#options.toldTurn?.(live.record.id);
     this.#changeQueue(live);
     this.#put(live);
     this.#options.log(`The agent of session ${live.record.id} took the queued message ${entry.id}`);
@@ -8246,6 +8364,8 @@ export interface SentBy {
     delivery?: SentMessage;
     /** Runs once, right after the message started a turn or joined the queue. */
     accepted?: () => void;
+    /** The text is what the person wrote to the coordinator that sends it. */
+    forwarded?: Forwarded;
   };
 }
 

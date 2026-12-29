@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { entityIdSchema, epochSchema, type SessionSearch } from "./directory.ts";
+import { entityIdSchema, epochSchema, missionIdSchema, type SessionSearch } from "./directory.ts";
 import { safeCount } from "./messages.ts";
 import { archivedQuerySchema, sessionEntitySchema } from "./sessions.ts";
 import { itemIdSchema } from "./timeline.ts";
@@ -7,6 +7,8 @@ import { itemIdSchema } from "./timeline.ts";
 export const conversationSearchFeature = "conversation-search";
 
 export const projectConversationSearchFeature = "project-conversation-search";
+
+export const missionConversationSearchFeature = "mission-conversation-search";
 
 export const maxFoundSessions = 50;
 export const maxFoundPieces = 64;
@@ -33,6 +35,8 @@ export const foundPlaceSchema = z.object({
 export const sessionsSearchParamsSchema = z.object({
   query: archivedQuerySchema,
   project: entityIdSchema.optional(),
+  /** Only the sessions of this mission: its coordinator, its threads and all their subagents. */
+  mission: missionIdSchema.optional(),
 });
 
 export const sessionsSearchResultSchema = z.object({

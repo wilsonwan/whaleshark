@@ -98,6 +98,39 @@ class MissionsTest {
     }
 
     @Test
+    fun aProjectSaysWhatStandsInAndHowItBegan() {
+        val method = Missions.create(detail().mission.plan).method
+        val (older, named) = results("missions.create")
+        method.result(older).run {
+            assertEquals(emptySet<StandIn>(), standIn)
+            assertNull(opening)
+        }
+        val read = method.result(named)
+        assertEquals(setOf(StandIn.GOAL, StandIn.FOLDER), read.standIn)
+        assertEquals(MissionOpening.WAITS, read.opening)
+        assertEquals(read.plan.title, read.plan.goal)
+
+        fun changed(key: String, value: JsonElement) =
+            method.result(named.with("mission", named.obj("mission").with(key, value)))
+        assertEquals(MissionOpening.BEGINS, changed("opening", JsonPrimitive("begins")).opening)
+        assertEquals(MissionOpening.WAITS, changed("opening", JsonPrimitive("sleeps")).opening)
+        val words = listOf("rules", "folder").map(::JsonPrimitive)
+        assertEquals(setOf(StandIn.FOLDER), changed("standIn", JsonArray(words)).standIn)
+        val stored = buildJsonObject { put("goal", "Kites") }
+        assertEquals(emptySet<StandIn>(), changed("standIn", stored).standIn)
+    }
+
+    @Test
+    fun aNameIsEnoughForAProject() {
+        val agent = MissionAgent("claudecode")
+        val sent = Missions.create(MissionPlan("Kites", "", "", emptyList(), agent, agent)).params
+        val shown = params("missions.create").last()
+        assertEquals(shown, JsonObject(sent.filterKeys { it in shown }))
+        assertEquals(setOf("endless", "maxSessions", "rules"), sent.keys - shown.keys)
+        assertEquals(JsonPrimitive(true), sent["endless"])
+    }
+
+    @Test
     fun theDirectoryHasItInShortAndSessionsNameIt() {
         val data = directory.first { it.str("kind") == "mission" }.obj("data")
         val short = entity("mission", data) as EntityData.Mission
@@ -152,6 +185,8 @@ class MissionsTest {
         assertNull(turnedDown.session)
         assertNull(turnedDown.resolvedAt)
 
+        val landing = entity("mission-thread", sent.first().with("state", "landing"))
+        assertEquals(MissionThreadState.LANDING, (landing as EntityData.MissionThread).state)
         val later = sent.first().with("state", "merging").with("origin", "guest").with("later", "x")
         assertEquals(
             (working as EntityData.MissionThread).copy(
@@ -253,6 +288,70 @@ class MissionsTest {
         )
         val method = Missions.resolveThread(id, resolved, true).method
         assertEquals(Unit, method.result(results("missions.changeThread").single()))
+    }
+
+    @Test
+    fun aNewTitleIsSentAloneAndCheckedWhenTheServerCan() {
+        val plain = Missions.rename(id, "Kites")
+        assertEquals("missions.update", plain.method.name)
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("title", "Kites")
+            },
+            plain.params,
+        )
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("title", "Kites")
+                putJsonObject("ifUnchanged") { put("title", "Shop") }
+            },
+            Missions.rename(id, "Kites", expected = "Shop").params,
+        )
+    }
+
+    @Test
+    fun aNewLookIsSentAlone() {
+        val sent = params("missions.update")
+        assertTrue(Missions.look(id, icon = "", color = "").params in sent)
+        assertEquals("missions.update", Missions.look(id, icon = "").method.name)
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("icon", "")
+            },
+            Missions.look(id, icon = "").params,
+        )
+        assertEquals(
+            buildJsonObject {
+                put("id", id)
+                put("color", "red")
+            },
+            Missions.look(id, color = MissionColor.RED.wire).params,
+        )
+        assertThrows(IllegalArgumentException::class.java) { Missions.look(id) }
+    }
+
+    @Test
+    fun aColourIsReadAndAnyOtherValueIsNone() {
+        val data = directory.first { it.str("kind") == "mission" }.obj("data")
+        fun listed(value: JsonObject) = (entity("mission", value) as EntityData.Mission).color
+        fun read(value: JsonObject) = detail(whole.with("mission", value)).mission.color
+        val raw = whole.obj("mission")
+        for (color in MissionColor.entries) {
+            assertEquals(color, listed(data.with("color", color.wire)))
+            assertEquals(color, read(raw.with("color", color.wire)))
+        }
+        val others =
+            listOf("", "light-green", "RED").map(::JsonPrimitive) +
+                listOf(JsonNull, JsonPrimitive(1), JsonArray(emptyList()), JsonObject(emptyMap()))
+        for (other in others) {
+            assertNull(listed(JsonObject(data + ("color" to other))))
+            assertNull(read(JsonObject(raw + ("color" to other))))
+        }
+        assertNull(listed(JsonObject(data - "color")))
+        assertNull(read(JsonObject(raw - "color")))
     }
 
     @Test

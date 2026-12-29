@@ -47,12 +47,36 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.MainScope
 
 @Composable
-internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) {
+internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) =
+    Confirm(message, label, dismiss, problem = null, confirm)
+
+/** While there is a [problem], it is said and [confirm] is off. */
+@Composable
+internal fun Confirm(
+    message: String,
+    label: String,
+    dismiss: () -> Unit,
+    problem: String?,
+    confirm: () -> Unit,
+) {
     CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
-        text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { Action(label, "confirm", look = Look.FILLED, onClick = confirm) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(message)
+                if (problem != null) MessageLine(problem)
+            }
+        },
+        confirmButton = {
+            Action(
+                label,
+                "confirm",
+                enabled = problem == null,
+                look = Look.FILLED,
+                onClick = confirm,
+            )
+        },
         dismissButton = { Action("Cancel", "cancel", onClick = dismiss) },
     )
 }
@@ -170,6 +194,7 @@ internal fun ShellScreen(shell: Shell) {
     var automation by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var fromAutomation by rememberSaveable { mutableStateOf(false) }
+    var fromSearch by rememberSaveable { mutableStateOf<String?>(null) }
     var failedRun by rememberSaveable { mutableStateOf(false) }
     val missions = rememberMissionPlace()
     var threadFrom by
@@ -182,6 +207,7 @@ internal fun ShellScreen(shell: Shell) {
         rememberSaveable(stateSaver = ProjectAutomation.saver) {
             mutableStateOf<ProjectAutomation?>(null)
         }
+    val missionList = rememberMissionListState()
     val homeView = rememberHomeView()
     val sheet = rememberSideSheet()
     val watch = activity?.watch
@@ -299,6 +325,7 @@ internal fun ShellScreen(shell: Shell) {
         keepChatPlace()
         leaveLinks()
         fromAutomation = false
+        fromSearch = null
         pending = null
         over = null
         composing = false
@@ -356,9 +383,23 @@ internal fun ShellScreen(shell: Shell) {
         if (next == place && next == Place.SESSIONS && pages.isEmpty()) homeView.toTop()
         leaveLinks()
         fromAutomation = false
+        fromSearch = null
         pages = emptyList()
         composing = false
         place = next
+    }
+    fun backToSearch() {
+        session = null
+        over = null
+        missions.forget()
+        fromSearch = null
+        place = Place.SESSIONS
+    }
+    val usage = retain { UsageState() }
+    fun openLimits() {
+        usage.machine = null
+        usage.choose(UsageMetric.LIMITS)
+        go(Place.USAGE)
     }
     fun show(vararg next: String, connection: String? = null) {
         pending = null
@@ -390,6 +431,12 @@ internal fun ShellScreen(shell: Shell) {
             val request = opening ?: return@LaunchedEffect
             val all = machines ?: return@LaunchedEffect
             if (!watch.opening.compareAndSet(request, null)) return@LaunchedEffect
+            if (request.limits) {
+                currentMachine?.sessions?.visuals?.closeFull()
+                sheet.open = false
+                openLimits()
+                return@LaunchedEffect
+            }
             val target = request.target
             val machine =
                 target?.machine?.let { id ->
@@ -526,6 +573,7 @@ internal fun ShellScreen(shell: Shell) {
             place == Place.FORGE && subjectMachine?.sessions?.forge?.back() == true -> Unit
             place == Place.AUTOMATIONS && editing != null -> leaveForm()
             place == Place.AUTOMATIONS && automation != null -> automation = null
+            place == Place.MISSIONS && fromSearch != null -> backToSearch()
             place == Place.MISSIONS && missions.back() -> Unit
             place != Place.SESSIONS -> {
                 visited?.links?.visiting = false
@@ -533,7 +581,9 @@ internal fun ShellScreen(shell: Shell) {
             }
             over == TERMINAL_BROWSER -> over = TERMINAL
             over == CHANGE_PROJECT -> over = OVERVIEW
+            over != null && over == fromSearch -> backToSearch()
             over != null -> over = null
+            session != null && fromSearch != null -> backToSearch()
             session != null -> {
                 val left = session.orEmpty()
                 leaveSession(currentMachine, source?.shownDirectory()?.missionOf(left), left)
@@ -549,7 +599,6 @@ internal fun ShellScreen(shell: Shell) {
         }
     }
     val dialogs = retain { ServerDialogs() }
-    val usage = retain { UsageState() }
     LaunchedEffect(machines) {
         machines?.let { all ->
             usage.keepOnly(all.mapNotNull { m -> m.sessions?.let { m.entry.id to it } }.toMap())
@@ -607,6 +656,11 @@ internal fun ShellScreen(shell: Shell) {
                 },
             ),
         LocalOpenAgent provides { machine, agent -> show("agents/$agent", connection = machine) },
+        LocalOpenLimits provides
+            { machine, agent ->
+                if (app?.reading?.places?.contains(Place.USAGE) != false) openLimits()
+                else show("agents/$agent", connection = machine)
+            },
     ) {
         prompts.Show()
         app?.hub?.let { hub ->
@@ -658,7 +712,8 @@ internal fun ShellScreen(shell: Shell) {
                         }
                     LaunchedEffect(left) {
                         if (left == null || session != left.row.id) return@LaunchedEffect
-                        leaveSession(machine, left.row.owner as? MissionOf, left.row.id)
+                        if (fromSearch != null) backToSearch()
+                        else leaveSession(machine, left.row.owner as? MissionOf, left.row.id)
                     }
                     val held = opened ?: sessionPages.lastOrNull()
                     if (sessions != null && held != null) {
@@ -974,6 +1029,9 @@ internal fun ShellScreen(shell: Shell) {
                             }
                         else {
                             fun find(id: String) = all.find { it.entry.id == id }
+                            fun searched(page: String? = null) {
+                                if (homeView.search != null) fromSearch = page.orEmpty()
+                            }
                             HomePane(
                                 homeFrame,
                                 sources,
@@ -987,6 +1045,7 @@ internal fun ShellScreen(shell: Shell) {
                                                 SessionPlace(this.session, item, seq)
                                             }
                                             openSession(it, session)
+                                            searched()
                                         }
                                     },
                                     menu = sessionsMenu,
@@ -1002,6 +1061,12 @@ internal fun ShellScreen(shell: Shell) {
                                             ({ starter.toggle(true) })
                                         else null,
                                     refresh = refreshAll,
+                                    openMission = { id, mission, page ->
+                                        find(id)?.let {
+                                            openMission(it, mission, page)
+                                            searched(page)
+                                        }
+                                    },
                                 ),
                                 opening = pending != null,
                                 notice = {
@@ -1241,6 +1306,7 @@ internal fun ShellScreen(shell: Shell) {
                     }
                     val missionActions =
                         MissionActions(
+                            missionList,
                             retain(missions.makes) {
                                 MissionDraft(
                                     originalComputer = sources.find { it.takesMissions }?.id
@@ -1595,10 +1661,11 @@ internal fun ShellScreen(shell: Shell) {
                                                             frameAt(Place.MISSIONS),
                                                             sources,
                                                             listed,
+                                                            missionList,
                                                             missionActions.refresh,
                                                             { row ->
                                                                 missionActions.open(
-                                                                    row.source.id,
+                                                                    row.connection,
                                                                     row.id,
                                                                 )
                                                             },

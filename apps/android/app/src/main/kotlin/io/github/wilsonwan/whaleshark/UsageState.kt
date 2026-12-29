@@ -231,6 +231,24 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     private val failures = mutableStateMapOf<UsageQuestion, UsageFailure>()
     private val reads = mutableStateMapOf<MachineSessions, Read>()
     private val recent = LinkedHashSet<UsageQuestion>()
+    /** Answers that still count what a changed choice may leave out. */
+    private val outdated = mutableSetOf<UsageQuestion>()
+    private val countedWith = mutableMapOf<MachineSessions, Map<String, Boolean>>()
+
+    /** The computers that the question about outside usage was answered for last. */
+    var answered by mutableStateOf(emptySet<MachineSessions>())
+        private set
+
+    /** Saves an answer for each agent of [given], on its computer. */
+    fun allow(given: Map<MachineSessions, Map<String, Boolean>>, saved: () -> Unit) {
+        answered = given.keys
+        val left = given.keys.toMutableSet()
+        for ((sessions, answers) in given) sessions.outside.answer(answers) {
+            left -= sessions
+            if (left.isEmpty()) saved()
+        }
+    }
+
     private var view: View? = null
     private val asked = mutableMapOf<MachineSessions, Connected>()
 
@@ -283,6 +301,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         val next = View(range, machine)
         if (next != view) asked.clear()
         view = next
+        for (source in sources) forgetOutdated(source.sessions, next.range)
         for (sessions in reads.keys - chosen.map { it.sessions }.toSet()) stop(sessions)
         for (source in chosen) {
             val sessions = source.sessions
@@ -297,6 +316,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                 asked.remove(sessions)
                 continue
             }
+            sessions.outside.read(connection, fresh = refresh)
             val before = asked.put(sessions, connection)
             if (!refresh && (reading || before === connection)) continue
             stop(sessions)
@@ -307,6 +327,24 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                     }
             start(question, connection, refresh || checkBalance)
         }
+    }
+
+    /**
+     * After a change of what may be read, only the page keeps an answer, until it is read again.
+     */
+    private fun forgetOutdated(sessions: MachineSessions, onPage: UsageRange?) {
+        val now = sessions.outside.answers
+        val before = if (now == null) null else countedWith.put(sessions, now)
+        if (before != null && before != now) {
+            outdated += answers.keys.filter { it.sessions === sessions }
+            asked.remove(sessions)
+            stop(sessions)
+        }
+        outdated
+            .filter {
+                it.sessions === sessions && (it.range != onPage || sessions.connection == null)
+            }
+            .forEach(::forget)
     }
 
     fun refreshLimits(source: UsageSource, reset: Long) {
@@ -329,6 +367,8 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         for (sessions in reads.keys - live) stop(sessions)
         recent.filter { it.sessions !in live }.forEach(::forget)
         asked.keys.retainAll(live)
+        countedWith.keys.retainAll(live)
+        answered = answered intersect live
         attempts.keys.removeAll { attempts[it]?.sessions !in live }
         if (machine !in machines) machine = null
     }
@@ -341,6 +381,7 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
         recent.remove(question)
         answers.remove(question)
         failures.remove(question)
+        outdated.remove(question)
     }
 
     private fun start(
@@ -358,11 +399,13 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
                     val range = question.range
                     if (range != null) {
                         val result = readReport(read, range)
+                        question.sessions.outside.settle(connection)
                         if (reads[question.sessions] === read) finish(read, result)
                     } else {
                         while (reads[question.sessions] === read) {
                             val started = clock()
                             val result = readLimits(question.sessions, connection, refresh)
+                            question.sessions.outside.settle(connection)
                             if (reads[question.sessions] !== read) break
                             finish(read, result)
                             if (result !is SessionResult.Success) break
@@ -388,15 +431,18 @@ internal class UsageState(private val clock: () -> Long = System::currentTimeMil
     private fun finish(read: Read, result: SessionResult<UsageAnswer>) {
         val question = read.question
         when (result) {
-            is SessionResult.Failure ->
+            is SessionResult.Failure -> {
+                if (outdated.remove(question)) answers.remove(question)
                 failures[question] =
                     UsageFailure(
                         read.connection,
                         result.reportMessage(),
                         old = result.code == "unknown_method",
                     )
+            }
             is SessionResult.Success -> {
                 failures.remove(question)
+                outdated.remove(question)
                 answers[question] = result.value
                 val limits = result.value as? UsageAnswer.Limits
                 if (limits != null && !limits.waiting)

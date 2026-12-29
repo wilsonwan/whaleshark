@@ -167,6 +167,7 @@ internal fun ConversationDetails(
             LocalSessionFolder provides rememberSessionFolder(id, row, sessions, over),
             LocalServerNow provides now,
             LocalCardDesk provides rememberCardDesk(id, sessions, over),
+            LocalMissionColor provides directory.missionColor(id),
         ) {
             WithSideChat(id, row, sessions, connected) {
                 ConversationBody(

@@ -118,6 +118,7 @@ describe("client connection", () => {
           "git-create-branch",
           "git-folders",
           "git-commits",
+          "git-whitespace-only",
           "git-auto-stage",
           "pull-publish-expected",
           "git-init",
@@ -217,6 +218,7 @@ describe("client connection", () => {
           "mission-usage",
           "mission-thread-edits",
           "mission-thread-items",
+          "mission-thread-names",
           "mission-notices",
           "mcp-apps",
           "mcp-edits",
@@ -229,6 +231,7 @@ describe("client connection", () => {
           "archive-after-merge",
           "reset-id",
           "cli-conversations",
+          "usage-choice",
           ...(preview
             ? [
                 "portForwardStreams",

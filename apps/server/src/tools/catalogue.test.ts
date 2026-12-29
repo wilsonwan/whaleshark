@@ -79,7 +79,7 @@ describe("the catalogue check", () => {
       "show_proof",
     ]);
     expect(catalogue.entries.size).toBe(
-      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 95 : 88,
+      process.platform === "linux" && ["x64", "arm64"].includes(process.arch) ? 99 : 92,
     );
   });
 

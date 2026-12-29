@@ -19,9 +19,12 @@ export {
   sessionDraft,
   uploaded,
   readyFiles,
+  type Chip,
 } from "./drafts";
 export { readUnsent, writeUnsent } from "./unsent-store";
-export { mostSavedCharacters, proofDrafts, savedPlaces } from "./draft-store";
+export { mostSavedCharacters, proofDrafts, savedPlaces, type SavedMessage } from "./draft-store";
+export { firstLine } from "./KeptMessages";
+export { RemovedRow } from "./WaitingRow";
 export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
 export { useAsk } from "./ask";
 export { useAttach } from "./attach";
@@ -50,6 +53,7 @@ export { WaitingForConnection } from "./WaitingForConnection";
 export { OfferedPrompt } from "./PromptForm";
 export { offerPrompt } from "./saved-prompts";
 export { useModifiedReturn, useSendKey } from "./return-key";
+export { useUndoTime } from "./removals";
 export { canDropFiles } from "./attach";
 export { dropFiles } from "./attach";
 export { SelectionArea, SelectionBar, useWordActions } from "./SelectionBar";

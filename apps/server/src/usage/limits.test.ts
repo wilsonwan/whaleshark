@@ -1,5 +1,5 @@
 import { plainText } from "../clean-text.ts";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import type { Limits } from "@whaleshark/protocol";
 import type { AgentAdapter, CheckOptions } from "../adapter.ts";
 import { ClaudeLimits } from "../claude-code-limits.ts";
@@ -19,10 +19,14 @@ const window = {
 const limits: Limits = { plan: "Pro", banked: 2, windows: [window] };
 const minute = 60_000;
 
-function setup(...adapters: AgentAdapter[]) {
+const everyAgent = () => true as boolean | undefined;
+const setup = (...adapters: AgentAdapter[]) => setupWith(everyAgent, ...adapters);
+
+function setupWith(answer: () => boolean | undefined, ...adapters: AgentAdapter[]) {
   const clock = new TestClock();
   const logs: string[] = [];
   const cache = new PlanLimits({
+    answer,
     clock,
     adapters,
     environment: async () => ({ PATH: "/empty" }),
@@ -584,6 +588,7 @@ test("an agent reads its limits with its variables over the inherited ones, and 
     },
   };
   const cache = new PlanLimits({
+    answer: () => true,
     clock: new TestClock(),
     adapters: [reading, failing],
     environment: async () => ({ PATH: "/empty" }),
@@ -870,4 +875,102 @@ test("live percentages do not shorten the retry delay after a failed full readin
   clock.advance(4 * minute);
   await cache.list(true);
   expect(reads).toBe(2);
+});
+
+test.each([
+  [undefined, "open"],
+  [false, "no"],
+] as const)(
+  "with the answer %s no program is started, also with refresh, and a reset is not spent",
+  async (answer, choice) => {
+    const readLimits = vi.fn(async () => limits);
+    const spendReset = vi.fn(async () => {});
+    const { cache } = setupWith(() => answer, {
+      ...fakeAdapterWith({}),
+      readLimits,
+      spendReset,
+    });
+    const entry = {
+      agent: "fake",
+      state: "missing",
+      limits: null,
+      spendReset: false,
+      message: null,
+      readAt: null,
+      choice,
+    };
+    for (const refresh of [false, true]) {
+      const { agents } = await cache.list(refresh);
+      expect(agents).toEqual([entry]);
+      expect(agents[0]).not.toHaveProperty("resetId", expect.anything());
+    }
+    await expect(cache.spend("fake")).rejects.toMatchObject({
+      code: "not_allowed",
+      message: expect.stringContaining("Usage outside Whaleshark"),
+    });
+    expect(readLimits).not.toHaveBeenCalled();
+    expect(spendReset).not.toHaveBeenCalled();
+  },
+);
+
+test("what a running session reports is shown without a yes, and a no leaves only that", async () => {
+  let answer: boolean | undefined;
+  const { cache, clock } = setupWith(() => answer, {
+    ...fakeAdapterWith({}),
+    readLimits: async () => ({
+      ...limits,
+      windows: [window, { ...window, id: "weekly", percentUsed: 30 }],
+    }),
+  });
+  const reported = { ...window, percentUsed: 60 };
+  cache.merge("fake", { plan: null, banked: null, windows: [reported] });
+  const own = { plan: null, banked: null, windows: [reported] };
+  expect((await cache.list()).agents).toMatchObject([{ state: "ok", choice: "open", limits: own }]);
+  expect(cache.latest("fake")).toEqual(own);
+
+  answer = true;
+  clock.advance(5 * minute + 1);
+  const { agents } = await cache.list(true);
+  expect(agents).toMatchObject([{ state: "ok", limits: { plan: "Pro", banked: 2 } }]);
+  expect(agents[0]).not.toHaveProperty("choice");
+
+  answer = false;
+  cache.refuse("fake");
+  expect((await cache.list()).agents).toMatchObject([
+    { state: "ok", choice: "no", spendReset: false, limits: own },
+  ]);
+  cache.merge("fake", { ...own, windows: [{ ...window, percentUsed: 70 }] });
+  expect(cache.latest("fake")?.windows).toMatchObject([{ percentUsed: 70 }]);
+});
+
+test("a no while a request runs stops it and keeps nothing of its answer", async () => {
+  let answer = true;
+  let finish = (_: Limits) => {};
+  let signal: AbortSignal | undefined;
+  const { cache, clock } = setupWith(() => answer, {
+    ...fakeAdapterWith({}),
+    readLimits: (options) => {
+      signal = options.signal;
+      return new Promise<Limits>((resolve) => {
+        finish = resolve;
+      });
+    },
+  });
+  const reading = cache.list();
+  await tick();
+  answer = false;
+  cache.refuse("fake");
+  expect(signal?.aborted).toBe(true);
+  finish(limits);
+  expect((await reading).agents).toMatchObject([{ state: "missing", limits: null, choice: "no" }]);
+  await tick();
+  expect((await cache.list(true)).agents).toMatchObject([{ state: "missing", limits: null }]);
+  expect(cache.latest("fake")).toBeNull();
+
+  answer = true;
+  const again = cache.list();
+  await tick();
+  finish(limits);
+  expect((await again).agents).toMatchObject([{ state: "ok", limits }]);
+  expect(clock.pending).toBe(0);
 });

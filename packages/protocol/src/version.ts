@@ -20,11 +20,14 @@ import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "
 import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
+  missionLibraryFeature,
   missionLooksFeature,
+  missionNamesFeature,
   missionNoticesFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionThreadNamesFeature,
   missionThreadsFeature,
   missionUsageFeature,
 } from "./missions.ts";
@@ -36,6 +39,7 @@ import { fileNamesFeature, fileViewsFeature } from "./files.ts";
 import { goingBackFeature, guardedEditsFeature } from "./going-back.ts";
 import {
   conversationSearchFeature,
+  missionConversationSearchFeature,
   projectConversationSearchFeature,
   sessionSearchFeature,
 } from "./session-search.ts";
@@ -95,6 +99,7 @@ export const cancelUploadFeature = "cancel-upload";
 export const forgeCheckRunFeature = "forge-check-run";
 export const forgeSinceLookFeature = "forge-since-look";
 export const cliConversationsFeature = "cli-conversations";
+export const usageChoiceFeature = "usage-choice";
 export const resetIdFeature = "reset-id";
 export const archiveAfterMergeFeature = "archive-after-merge";
 export const forgeCommentKindFeature = "forge-comment-kind";
@@ -115,6 +120,7 @@ export const gitCommitCheckoutFeature = "git-commit-checkout";
 export const gitPushCheckoutFeature = "git-push-checkout";
 export const gitPushExpectedFeature = "git-push-expected";
 export const gitCommitsFeature = "git-commits";
+export const gitWhitespaceOnlyFeature = "git-whitespace-only";
 export const gitSwitchFeature = "git-switch";
 export const gitCreateBranchFeature = "git-create-branch";
 export const putOnGitHubFeature = "put-on-github";
@@ -182,6 +188,7 @@ export const supportedFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",
   gitInitFeature,
@@ -281,6 +288,7 @@ export const supportedFeatures: readonly string[] = [
   missionUsageFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionThreadNamesFeature,
   missionNoticesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
@@ -293,6 +301,7 @@ export const supportedFeatures: readonly string[] = [
   archiveAfterMergeFeature,
   resetIdFeature,
   cliConversationsFeature,
+  usageChoiceFeature,
 ];
 
 /**
@@ -346,6 +355,7 @@ export const androidAppName = "whaleshark-android";
  * `git-push-checkout`: an ordinary push checks the displayed checkout.
  * `git-push-expected`: it checks the repository, branch and commit before a push.
  * `git-commits`: it lists branch commits and reads their changes.
+ * `git-whitespace-only`: it names the files with only whitespace changes with `git.whitespaceOnly`.
  * `git-create-branch`: it creates and switches to an exact local name with `git.createBranch`.
  * `git-switch`: it lists and switches branches with `git.branches` and `git.switchBranch`.
  * `github-repositories`: it lists the repositories on GitHub with `forge.repositories` and
@@ -394,6 +404,7 @@ export const androidAppName = "whaleshark-android";
  * was shared through the hub, with a notification that names the change.
  * `conversation-search`: it finds words inside conversations with `sessions.search`.
  * `project-conversation-search`: `sessions.search` accepts a project id.
+ * `mission-conversation-search`: `sessions.search` accepts the id of a mission.
  * `dictation-recommend`: it says which speech model suits a person with `dictation.recommend`.
  * `shared-projects`: it tells which projects are the same on several computers, shares their name
  * and how their sessions start, and gets one from another computer with `projects.bring`.
@@ -458,6 +469,16 @@ export const androidAppName = "whaleshark-android";
  * `missions.changeThread`.
  * `mission-thread-items`: the chat of a mission holds items of the kind `threads`. A client that does
  * not announce it gets a `notice` with the same words in place of each.
+ * `mission-thread-names`: a name that a person gives to the session of a thread is also the title of
+ * its part.
+ * `mission-library`: a mission keeps files for all its sessions, with the methods
+ * `missions.library*`, the field `library` of the entity `mission`, the source of a mission's file in
+ * `media.read`, and `asFile` in `attachments.upload`. No client has to announce it.
+ * `mission-names`: `missions.create` needs only a name. In a mission of a client that announces it, or
+ * of one with only a name, the coordinator is silent until the person writes, except in the first one
+ * of the computer.
+ * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
+ * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -516,6 +537,7 @@ export const serverFeatures: readonly string[] = [
   gitCreateBranchFeature,
   gitFoldersFeature,
   gitCommitsFeature,
+  gitWhitespaceOnlyFeature,
   "git-auto-stage",
   "pull-publish-expected",
   gitInitFeature,
@@ -559,6 +581,7 @@ export const serverFeatures: readonly string[] = [
   changeNoticesFeature,
   conversationSearchFeature,
   projectConversationSearchFeature,
+  missionConversationSearchFeature,
   sessionSearchFeature,
   speechRecommendationFeature,
   answerAttachmentsFeature,
@@ -617,7 +640,10 @@ export const serverFeatures: readonly string[] = [
   missionUsageFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionThreadNamesFeature,
   missionNoticesFeature,
+  missionLibraryFeature,
+  missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -626,6 +652,7 @@ export const serverFeatures: readonly string[] = [
   archiveAfterMergeFeature,
   resetIdFeature,
   cliConversationsFeature,
+  usageChoiceFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

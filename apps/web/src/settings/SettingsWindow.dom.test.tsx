@@ -346,14 +346,21 @@ describe("General page", () => {
     expect(readSavedSetting("reader.expandReasoning")).toBe(true);
   });
 
-  test("holds Look, Conversations, Sidebar, Your devices and Ask first, what asks first is kept in this browser, and Look sets the colours, the sizes and the code font on the document root", async () => {
+  test("holds Look, Changes, Conversations, Sidebar, Your devices and Ask first, what asks first is kept in this browser, and Look sets the colours, the sizes and the code font on the document root", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("group", { name: "General" });
     const titles = within(dialog)
       .getAllByRole("heading", { level: 3 })
       .map((heading) => heading.textContent);
-    expect(titles).toEqual(["Look", "Conversations", "Sidebar", "Your devices", "Ask first"]);
+    expect(titles).toEqual([
+      "Look",
+      "Changes",
+      "Conversations",
+      "Sidebar",
+      "Your devices",
+      "Ask first",
+    ]);
     expect(within(dialog).queryByText(/kept on this machine/)).toBeNull();
     const sidebar = within(dialog).getByRole("region", { name: "Sidebar" });
     expect(within(sidebar).queryByRole("combobox")).toBeNull();

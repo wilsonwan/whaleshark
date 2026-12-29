@@ -298,6 +298,7 @@ val connectionWords =
         from(rootDir.resolve("../web/src/connection/words-cases.json"))
         from(rootDir.resolve("../web/src/diff/changed-words-cases.json"))
         from(rootDir.resolve("../web/src/proofs/notes-cases.json"))
+        from(rootDir.resolve("../web/src/files/left-out-cases.json"))
         into(layout.buildDirectory.dir("generated/testResources/connectionWords"))
     }
 

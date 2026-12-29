@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.ThreadGroup.ARCHIVED
 import io.github.wilsonwan.whaleshark.ThreadGroup.IDLE
+import io.github.wilsonwan.whaleshark.ThreadGroup.LANDING
 import io.github.wilsonwan.whaleshark.ThreadGroup.PINNED
 import io.github.wilsonwan.whaleshark.ThreadGroup.RESOLVED
 import io.github.wilsonwan.whaleshark.ThreadGroup.REVIEW
@@ -422,6 +423,7 @@ class MissionThreadsTest {
                 MissionThreadState.SUGGESTED to SUGGESTED,
                 MissionThreadState.WAITING to WAITING,
                 MissionThreadState.WORKING to WORKING,
+                MissionThreadState.LANDING to LANDING,
                 MissionThreadState.REVIEW to REVIEW,
                 MissionThreadState.IDLE to IDLE,
             )
@@ -438,6 +440,48 @@ class MissionThreadsTest {
         val other = listed(MissionThreadState.WAITING, mission = "another")
         assertEquals("of another project", IDLE, thread(part(), rests, other).group)
         assertEquals("Part pay", thread(part(), rests).title)
+    }
+
+    @Test
+    fun aThreadThatMergesByItselfStandsBetweenThoseThatWorkAndThoseAtRest() {
+        val open = works(SessionState.DONE, at = now).copy(pullRequest = pull("open"))
+        val lands = listed(MissionThreadState.LANDING)
+        fun listedAs(part: String, state: MissionThreadState) =
+            part to listed(state, session = "s-$part").second
+        val states =
+            listOf(
+                "rest" to MissionThreadState.IDLE,
+                "land" to MissionThreadState.LANDING,
+                "work" to MissionThreadState.WORKING,
+                "look" to MissionThreadState.REVIEW,
+            )
+        val sessions = states.flatMap { (id, state) ->
+            listOf("s-$id" to open.copy(mission = SessionMission(SHOP, id)), listedAs(id, state))
+        }
+        val sections =
+            sections(
+                states.map { (id) -> part(id, session = "s-$id") },
+                emptyList(),
+                *sessions.toTypedArray(),
+            )
+        assertEquals(listOf(REVIEW, WORKING, LANDING, IDLE), sections.map { it.group })
+        assertTrue(sections.all { it.opens(archived = false) })
+        assertEquals("landing", LANDING.key)
+
+        val thread = thread(part(), own(open), lands)
+        assertEquals("Now, landing, 1 pull request, open, just now", thread.label(now))
+        val pinned = thread(part(), own(open.copy(pinnedAt = 3)), lands)
+        assertEquals(PINNED, pinned.group)
+        assertEquals(ThreadState.LANDING, pinned.state)
+        assertEquals("without a word of the server", REVIEW, thread(part(), own(open)).group)
+
+        val face = ThreadFace("Now", ThreadState.LANDING, stopped = false, OWN)
+        assertEquals("Thread Now, landing", face.heard(""))
+        val look = listOf(ask(look = true, part = "pay"))
+        assertEquals(
+            mapOf(LANDING to listOf(listOf("thread-pay", "ask-ask"))),
+            sections(listOf(part()), look, own(open), lands).names(),
+        )
     }
 
     @Test

@@ -28,6 +28,15 @@ to past token counts. Models with no matching price are unpriced. Estimates use
 standard rates and may differ from a bill, especially for long contexts, cache
 lifetimes and discounts.
 
+With `scope: "all"` the report adds the conversations that agents saved by
+themselves outside Whaleshark. The server opens the files of an agent only while
+its answer in the setting `usageSources` is yes. Without one it also never starts
+the agent's program for `usage.limits`. Limits that a running session reports are
+shown in any case. A no ends a reading on its way and drops what was read. An
+answer is about the files of one computer, so it does not follow the person to
+others. `projects.places` reads the same files to find folders with earlier work,
+unless the answer is no, and nothing it reads goes into a report without a yes.
+
 `missions.usage` gives the same figures for one project by thread. It reads only
 the sessions of that project, with their subagents, and counts them once each for
 the coordinator, a thread or the rest.

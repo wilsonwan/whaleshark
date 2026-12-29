@@ -7,6 +7,7 @@ import { WorktreeNotice } from "../worktrees/SessionWorktree";
 import { CopyNotice } from "../worktrees/CopyNotice";
 import { Composer, composerColumn } from "../composer";
 import { DevicesSession } from "../devices";
+import { ThreadBar } from "../missions";
 import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
@@ -161,6 +162,7 @@ function Conversation({
                       <WorktreeNotice session={session} />
                       <CopyNotice session={session.id} />
                       {conversing ? null : <PlayerBar session={session.id} />}
+                      <ThreadBar session={session} as={as} />
                     </Composer>
                   )}
                 </MoveStatus>

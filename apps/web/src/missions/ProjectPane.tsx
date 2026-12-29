@@ -25,6 +25,8 @@ import { Rules } from "./Rules";
 import { Scheduled } from "./Scheduled";
 import { useHasScheduled } from "./scheduled-reader";
 import type { MissionDetail } from "../sessions";
+import { useThreadDesk } from "./thread-desk";
+import { FloatRoom, NoticeClock, ThreadFloat } from "./ThreadFloat";
 import { ThreadList } from "./ThreadList";
 import { ThreadPane, type DrawThread } from "./ThreadPane";
 import {
@@ -185,7 +187,12 @@ export const ProjectPane = memo(function ProjectPane({
   const sessions = useSessionsOf(view.machine);
   const away = useWaitingAwayOf(view.machine, view.id);
   const hasScheduled = useHasScheduled(shown?.detail, sessions);
-  if (!shown) return null;
+  const desk = useThreadDesk(view.machine, view.id);
+  useLayoutEffect(() => {
+    desk?.change({ hasPane: visible });
+    return () => desk?.change({ hasPane: false });
+  }, [desk, visible]);
+  if (!shown || !desk) return null;
   const isThere = (entry: PaneTab) => entry.isThere(shown, hasScheduled);
   const open = paneTabs.filter(
     (entry) => isThere(entry) || entry.value === tab || added.includes(entry.value),
@@ -282,7 +289,7 @@ export const ProjectPane = memo(function ProjectPane({
     };
   });
   return (
-    <div ref={pane} className="@container flex min-h-0 flex-1 flex-col">
+    <div ref={pane} className="@container relative flex min-h-0 flex-1 flex-col">
       <Tabs
         aria-label="Project"
         tabs={items}
@@ -329,6 +336,8 @@ export const ProjectPane = memo(function ProjectPane({
           ),
         }}
       />
+      <NoticeClock desk={desk} />
+      {!(isOnThreads && hasThread) && <ThreadFloat desk={desk} />}
     </div>
   );
 });
@@ -354,18 +363,12 @@ function Loaded({
   return <Panel {...read} write={write} />;
 }
 
-function Threads({
-  project,
-  shown: { store, row },
-  detail,
-  sessions,
-  away,
-  disabled,
-  write,
-}: Read) {
+function Threads({ shown: { store, row }, detail, sessions, away, disabled, write }: Read) {
   const source = useSource();
   const { machine, whole } = sessions;
   const open = useCallback((session: string) => openById(source, whole(session)), [source, whole]);
+  const threads = useThreads(machine, row.id);
+  const desk = useThreadDesk(machine, row.id);
   return (
     <>
       {hasCard(detail) && <GoalCard mission={detail.mission} data={row.data} write={write} />}
@@ -377,7 +380,12 @@ function Threads({
         disabled={disabled}
         toChat={uncoverChat}
       />
-      <ThreadList project={project} threads={useThreads(detail, machine)} onOpen={open} />
+      {desk && (
+        <>
+          <ThreadList desk={desk} threads={threads} onOpen={open} />
+          <FloatRoom desk={desk} />
+        </>
+      )}
     </>
   );
 }

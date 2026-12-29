@@ -609,6 +609,25 @@ describe("pruning", () => {
     expect(store.get(serial(1))).toBeUndefined();
   });
 
+  test("gives up only a pending attachment that nobody else holds", () => {
+    const { attachments, row, store } = setup();
+    for (const [index, state] of (["pending", "sent", "queued"] as const).entries())
+      row(serial(index), state, 1, 1);
+    const owner = {};
+    const turn = {};
+    attachments.hold(owner, [serial(0)]);
+    attachments.hold(turn, [serial(0)]);
+    expect(attachments.takeOver(serial(0), owner)).toBe(false);
+    attachments.release(turn);
+    expect([0, 1, 2, 3].map((index) => attachments.takeOver(serial(index), owner))).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+    expect(store.all().map(({ state }) => state)).toEqual(["sent", "queued"]);
+  });
+
   test("removes queued attachments whose queue entry is gone, rows whose file is gone, and files of its naming that no row names", async () => {
     const { attachments, upload, client, store, folder, row, db } = setup();
     const uploaded = async (name: string, transfer: number) => {

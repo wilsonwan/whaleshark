@@ -3,6 +3,7 @@ import {
   deliveries,
   maxMachineNameLength,
   maxTitleInputLength,
+  maxMessageLength,
   maxMessageAttachments,
   maxAttachmentNameLength,
   maxQueueEntryIdLength,
@@ -30,13 +31,16 @@ import {
   thinkingLevelIdSchema,
   worktreeBaseSchema,
   errorCode,
+  type ImageMediaType,
   type ParsedParams,
   type Result,
   maxArchivedPageSessions,
   type PermissionMode,
   type PullRequestSummary,
+  type Attachment,
+  type Forwarded,
 } from "@whaleshark/protocol";
-import { takenKinds } from "../adapter.ts";
+import { takenKinds, type AdapterCapabilities } from "../adapter.ts";
 import { z } from "zod";
 import { SettingsError, type Settings, type SettingsResult } from "../settings.ts";
 import { chooseMode } from "../agent-modes.ts";
@@ -44,6 +48,7 @@ import { cutString } from "../item-size.ts";
 import { ScheduleLimitError } from "../schedules/limits.ts";
 import { MethodError } from "../method-error.ts";
 import { missionLink } from "../missions/link.ts";
+import type { Files } from "../files-methods.ts";
 import type { Missions } from "../missions/missions.ts";
 import type { Projects } from "../projects.ts";
 import { CopyError, type Attachments } from "../attachments/attachments.ts";
@@ -82,8 +87,9 @@ export interface ConversationMethods {
     NonNullable<Sessions["schedules"]>,
     "create" | "update" | "visible" | "delete" | "runNow"
   >;
-  attachments: Pick<Attachments, "copy" | "check" | "discard">;
+  attachments: Pick<Attachments, "copy" | "check" | "discard" | "again">;
   missions: Missions;
+  readPieces: Files["readPieces"];
   pin(params: ParsedParams<"sessions.pin"> & SentBy): Result<"sessions.pin">;
   snooze(params: ParsedParams<"sessions.snooze"> & SentBy): Result<"sessions.snooze">;
   archive(params: ParsedParams<"sessions.archive"> & SentBy): Promise<Result<"sessions.archive">>;
@@ -93,7 +99,9 @@ export interface ConversationMethods {
   queue(params: ParsedParams<"sessions.queue"> & SentBy): Result<"sessions.queue">;
   unqueue(params: ParsedParams<"sessions.unqueue"> & SentBy): Result<"sessions.unqueue">;
   stop(params: ParsedParams<"sessions.stop"> & SentBy): Promise<Result<"sessions.stop">>;
-  answer(params: ParsedParams<"sessions.answer"> & SentBy): Result<"sessions.answer">;
+  answer(
+    params: ParsedParams<"sessions.answer"> & SentBy & { mayAnswer?: true },
+  ): Result<"sessions.answer">;
   projects: Pick<Projects, "get" | "list" | "worktreeSettings">;
   agents(): Promise<Result<"agents.list">>;
   models(params: ParsedParams<"agents.models">): Promise<Result<"agents.models">>;
@@ -213,6 +221,15 @@ function toolMessage(name: string, error: MethodError): string {
   }
 }
 
+/** The key of a picture that the agent gets beside a result. */
+export const picture = Symbol("picture");
+
+export interface ShownPicture {
+  /** In base64. */
+  data: string;
+  mediaType: ImageMediaType;
+}
+
 export function tool<Input, Output>(entry: {
   name: string;
   title: string;
@@ -309,7 +326,8 @@ export function tool<Input, Output>(entry: {
           sessions,
         );
         const text = JSON.stringify(atHome ? { ...result, computer: "this one" } : result);
-        return { text };
+        const shown = (result as { [picture]?: ShownPicture } | undefined)?.[picture];
+        return { text, ...(shown && { picture: shown.data, pictureType: shown.mediaType }) };
       } catch (error) {
         if (!(error instanceof MethodError)) {
           server.fail(error);
@@ -562,6 +580,32 @@ async function withFiles<T extends object>(
   }
 }
 
+/** What the coordinator of a project passes on of the person. */
+export interface PassedOn {
+  files: readonly Attachment[];
+  forwarded: Forwarded;
+}
+
+/** Sends stored files once more. A copy that is not on a message in the end goes. */
+export async function withPassedFiles<T>(
+  server: Conversation,
+  from: SentBy,
+  files: readonly Attachment[] | undefined,
+  takes: AdapterCapabilities,
+  copies: boolean,
+  run: (ids: string[] | undefined) => T | Promise<T>,
+): Promise<T> {
+  activeSender(from);
+  if (!files?.length) return run(undefined);
+  const ids = server.attachments.again(files, takes, copies);
+  try {
+    return await run(ids);
+  } finally {
+    const known = new Set(files.map(({ id }) => id));
+    server.attachments.discard(ids.filter((id) => !known.has(id)));
+  }
+}
+
 function refusedStart(code: string) {
   return (
     code === errorCode.limitReached ||
@@ -599,9 +643,26 @@ export async function startSession(
   signal: AbortSignal,
   logDetail: (id: string) => void,
   started: number,
-  { child = false, place }: { child?: boolean; place?: ReturnType<Missions["reserve"]> } = {},
+  {
+    child = false,
+    place,
+    passed,
+    wakeMe,
+  }: {
+    child?: boolean;
+    place?: ReturnType<Missions["reserve"]>;
+    passed?: PassedOn | undefined;
+    wakeMe?: boolean | undefined;
+  } = {},
 ) {
-  const from: SentBy = { [sender]: { session: caller, signal, started: logDetail } };
+  const from: SentBy = {
+    [sender]: {
+      session: caller,
+      signal,
+      started: logDetail,
+      ...(passed && { forwarded: passed.forwarded }),
+    },
+  };
   activeSender(from);
   const { data, mode: ceiling } = server.session(caller);
   const project = input.project ?? data.project;
@@ -609,7 +670,7 @@ export async function startSession(
   const { model, thinkingLevel, baseBranch, branch } = input;
   checkValues(server, caller, [input.project, input.agent, model, thinkingLevel, input.mode]);
   const { settings, worktree, base } = resolveWorktree(server, project, input, child);
-  const text = server.forwarded(caller, input.text);
+  const text = server.forwarded(caller, input.text, passed && maxMessageLength);
   if (
     (branch !== undefined && server.scrub(caller, branch) !== branch) ||
     (baseBranch !== undefined && server.scrub(caller, baseBranch) !== baseBranch)
@@ -644,80 +705,86 @@ export async function startSession(
   };
   let creating = false;
   try {
-    return await withFiles(
-      server,
-      from,
-      agent,
-      input.attachments,
-      started,
-      undefined,
-      async (attachments, sending) => {
-        creating = true;
-        const {
-          session: { id },
-        } = await server.start({
-          project,
-          agent,
-          mode,
-          model,
-          thinkingLevel,
-          ...from,
-          ...(worktree && { worktree: { base, branch, hint: title ?? text } }),
-          ...(place && { [missionLink]: place.link }),
-        });
-        from[sender].check = () => {
-          ticket?.check();
-          server.checkMessage(caller, { session: id }, from[sender].ceiling);
-        };
-        let delivery: { sent: true } | { sent: false; code: string; message: string };
-        try {
-          activeSender(from);
-          if (title !== undefined)
-            server.rename({
-              session: id,
-              title: cutString(server.scrub(caller, title), maxTitleLength),
-            });
-          activeSender(from);
-          sending(id);
-          if (place)
-            from[sender].accepted = () => server.missions.noteThread(caller, id, "started");
-          await server.send({
+    const begin = async (
+      attachments: string[] | undefined,
+      sending: (session: string) => void = () => {},
+    ) => {
+      creating = true;
+      const {
+        session: { id },
+      } = await server.start({
+        project,
+        agent,
+        mode,
+        model,
+        thinkingLevel,
+        ...from,
+        ...(worktree && { worktree: { base, branch, hint: title ?? text } }),
+        ...(place && { [missionLink]: place.link }),
+      });
+      from[sender].check = () => {
+        ticket?.check();
+        server.checkMessage(caller, { session: id }, from[sender].ceiling);
+      };
+      let delivery: { sent: true } | { sent: false; code: string; message: string };
+      try {
+        activeSender(from);
+        if (title !== undefined)
+          server.rename({
             session: id,
-            text,
-            attachments,
-            ...from,
+            title: cutString(server.scrub(caller, title), maxTitleLength),
           });
-          delivery = { sent: true };
-        } catch (error) {
-          if (!(error instanceof MethodError) || signal.aborted) throw error;
-          delivery = { sent: false, ...failure(server, caller, id, "session_start", error) };
-          if (!refusedStart(delivery.code)) ticket?.failed();
-          logDetail(
-            child ? id + " " + delivery.code : id + " " + delivery.code + " " + delivery.message,
-          );
-        }
-        const created = server.session(id).data;
-        const clean = (text: string) => scrub(server, caller, id, text);
-        return {
-          session: {
-            id,
-            title: clean(created.title),
-            project,
-            agent: clean(agent),
-            mode,
-            model: created.model == null ? created.model : clean(created.model),
-            state: created.state,
-            worktree: created.worktree ? clean(created.worktree.branch) : null,
-          },
-          ...delivery,
-          note: child
-            ? "A started turn’s result will arrive without waiting or polling."
-            : place
-              ? "You are woken when it ends or needs something. Do not wait or poll."
-              : startedNote(server, caller, id),
-        };
-      },
-    );
+        activeSender(from);
+        sending(id);
+        if (place)
+          from[sender].accepted = () => server.missions.noteThread(caller, id, "started", wakeMe);
+        await server.send({
+          session: id,
+          text,
+          attachments,
+          ...(passed && attachments && { again: true }),
+          ...from,
+        });
+        delivery = { sent: true };
+      } catch (error) {
+        if (!(error instanceof MethodError) || signal.aborted) throw error;
+        delivery = { sent: false, ...failure(server, caller, id, "session_start", error) };
+        if (!refusedStart(delivery.code)) ticket?.failed();
+        logDetail(
+          child ? id + " " + delivery.code : id + " " + delivery.code + " " + delivery.message,
+        );
+      }
+      const created = server.session(id).data;
+      const clean = (text: string) => scrub(server, caller, id, text);
+      return {
+        session: {
+          id,
+          title: clean(created.title),
+          project,
+          agent: clean(agent),
+          mode,
+          model: created.model == null ? created.model : clean(created.model),
+          state: created.state,
+          worktree: created.worktree ? clean(created.worktree.branch) : null,
+        },
+        ...delivery,
+        note: child
+          ? "A started turn’s result will arrive without waiting or polling."
+          : place
+            ? "You are woken when there is news. Do not wait or poll."
+            : startedNote(server, caller, id),
+      };
+    };
+    if (passed)
+      return await withPassedFiles(
+        server,
+        from,
+        passed.files,
+        takenKinds(server.adapter(agent)),
+        false,
+        begin,
+      );
+    return await withFiles(server, from, agent, input.attachments, started, undefined, begin);
   } catch (error) {
     if (
       creating &&

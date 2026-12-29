@@ -166,7 +166,16 @@ function renderItem(item: TimelineItem, limit: number, scrub: (value: string) =>
   const fields = () => {
     switch (item.kind) {
       case "user":
-        return { text: shorten(item.text), from: item.from };
+        return {
+          text: shorten(item.text),
+          from: item.from,
+          ...(item.forwarded && {
+            passedOn: "The coordinator of the project passed on what the person wrote",
+            ...(item.forwarded.note !== undefined && {
+              coordinatorAdded: shorten(item.forwarded.note),
+            }),
+          }),
+        };
       case "agent":
       case "notice":
         return { text: shorten(item.text) };

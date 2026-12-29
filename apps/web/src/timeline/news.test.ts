@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { TimelineItem } from "./model";
-import { foldEarlier, groupNews, newsWords, threadsWords } from "./news";
+import { foldEarlier, groupNews, mayHaveMore, newsWords, threadCount } from "./news";
 import { readerRows } from "./reader";
 import { groupWork } from "./work";
 
@@ -61,6 +61,25 @@ test("the line counts what there is", () => {
   expect(newsWords({ reported: 0, merged: 0, decided: 0 })).toBe("Update for the coordinator");
 });
 
+test("the line counts the threads that reported, when the news names them", () => {
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, index) => thread(`thread ${index}`));
+  const told = { reported: 4, merged: 2, decided: 1 };
+  expect(newsWords({ ...told, threads: many(3) })).toBe(
+    "3 threads reported · 2 parts merged · 1 decision",
+  );
+  expect(newsWords({ ...told, threads: [] })).toBe(
+    "4 sessions reported · 2 parts merged · 1 decision",
+  );
+  const [row] = rowsOf({
+    ...news(20),
+    news: { reported: 20, merged: 0, decided: 0, threads: many(20) },
+  } as unknown as TimelineItem);
+  if (row?.kind !== "news") throw new Error("No news");
+  expect(newsWords(row.news, mayHaveMore(row))).toBe("20 or more threads reported");
+  expect(threadCount(1)).toBe("1 thread");
+});
+
 test("the days before fold away, without counting news as messages", () => {
   const yesterday = today - day / 2;
   const items = [user(yesterday), said(yesterday), news(1, 0, 0, yesterday), said()];
@@ -111,17 +130,6 @@ test("added-up news has each thread once, as the latest one calls it", () => {
   expect(rowsOf(news(1), news(1))[0]).toEqual(
     expect.objectContaining({ news: { reported: 2, merged: 0, decided: 0 } }),
   );
-});
-
-test("the line about threads says what happened and to which", () => {
-  const words = (act: string, ...titles: string[]) =>
-    threadsWords({ act, threads: titles.map((title) => thread(title)) });
-  expect(words("started", "Basket")).toBe("Started a thread: Basket");
-  expect(words("started", "Basket", "Till")).toBe("Started 2 threads: Basket, Till");
-  expect(words("sent", "Basket")).toBe("Wrote to a thread: Basket");
-  expect(words("sent", "Basket", "Till")).toBe("Wrote to 2 threads: Basket, Till");
-  expect(words("put-aside", "Basket")).toBe("Thread: Basket");
-  expect(words("put-aside", "Basket", "Till")).toBe("Threads: Basket, Till");
 });
 
 test("a line about a thread is no message of the days before", () => {

@@ -59,6 +59,11 @@ export const agentLimitsSchema = z.object({
   message: boundedText(maxLimitMessage).nullable(),
   spendReset: z.boolean(),
   resetId: resetHandleSchema.optional(),
+  /**
+   * Why the server does not ask the agent for its limits: nobody answered in `usageSources`, or the
+   * answer is no. Absent with a yes, for an agent without limits, and from older servers.
+   */
+  choice: z.enum(["open", "no"]).optional(),
 });
 export type AgentLimits = z.output<typeof agentLimitsSchema>;
 

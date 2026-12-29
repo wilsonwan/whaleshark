@@ -117,6 +117,72 @@ test("Original light keeps its GitHub and Ultracode colours alongside a custom d
   expect(value("--ultracode-6")).toMatch(/^light-dark\(#935d00,/);
 });
 
+describe("the colours of changes", () => {
+  const changes = ["add", "del"].flatMap((side) =>
+    ["bg", "fg", "word"].map((part) => `--diff-${side}-${part}`),
+  );
+  const value = (name: string) => root.style.getPropertyValue(name);
+  const element = (colours?: "blue-orange", light = "Original") => {
+    const own = document.createElement("div");
+    applyColours(own, { light, dark: "Original", own: new Map() }, colours);
+    return own.style;
+  };
+
+  test("blue and orange reach the document root at once, and going back leaves nothing", () => {
+    initAppearance();
+    const before = root.style.cssText;
+    expect(changes.map(value)).toEqual(changes.map(() => ""));
+    const listener = vi.fn();
+    const unsubscribe = subscribeAppearance(listener);
+    writeSavedSetting("changes.colours", "blue-orange");
+    unsubscribe();
+    expect(listener).toHaveBeenCalledOnce();
+    expect(changes.map(value)).toEqual([
+      "light-dark(#ecf4ff, #12233f)",
+      "light-dark(#1b4fa8, #8fbcff)",
+      "light-dark(#bcd7ff, #244a80)",
+      "light-dark(#fff3e6, #33200f)",
+      "light-dark(#8f4700, #ffb26b)",
+      "light-dark(#ffd2a3, #6b4115)",
+    ]);
+    expect(value("--status-error")).toBe("");
+    writeSavedSetting("changes.colours", "red-green");
+    expect(root.style.cssText).toBe(before);
+  });
+
+  test("a choice from another window is followed", () => {
+    initAppearance();
+    writeSavedSetting("changes.colours", "blue-orange");
+    const key = Object.keys(localStorage).find((name) => name.endsWith("changes.colours"))!;
+    const chosen = localStorage.getItem(key)!;
+    writeSavedSetting("changes.colours", "red-green");
+    expect(value("--diff-add-bg")).toBe("");
+    localStorage.setItem(key, chosen);
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+    expect(value("--diff-add-bg")).toContain("#ecf4ff");
+  });
+
+  test("the other themes take them too, and keep the colours that are not of changes", () => {
+    const usual = element(undefined, "Paper");
+    const other = element("blue-orange", "Paper");
+    for (const name of changes) {
+      expect(other.getPropertyValue(name)).not.toBe(usual.getPropertyValue(name));
+      expect(other.getPropertyValue(name)).toMatch(/^light-dark\(#[a-f0-9]{6}, #[a-f0-9]{6}\)$/);
+    }
+    for (const name of ["--status-error", "--status-done", "--github-open", "--github-closed"])
+      expect(other.getPropertyValue(name)).toBe(usual.getPropertyValue(name));
+  });
+
+  test("the terminal keeps its colours", () => {
+    writeSavedSetting("theme.light", "Paper");
+    writeSavedSetting("theme", "light");
+    initAppearance();
+    const before = terminalTheme();
+    writeSavedSetting("changes.colours", "blue-orange");
+    expect(terminalTheme()).toEqual(before);
+  });
+});
+
 test("terminal colours travel separately so earlier apps can still read the theme", () => {
   const theme = importTheme(
     JSON.stringify({

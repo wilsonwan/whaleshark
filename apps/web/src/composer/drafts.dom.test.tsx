@@ -1165,6 +1165,59 @@ test("a full list refuses an extra message and can still exchange the oldest", (
   expect(a().read().kept).toHaveLength(20);
 });
 
+test("a kept message is settled by its time, also next to what another window wrote", () => {
+  const here = a();
+  here.update({ text: "first" });
+  const at = here.nextKeptAt;
+  expect(here.exchange(undefined, { at, uncertain: true })).toBe(true);
+  expect(here.read().kept).toMatchObject([{ at, text: "first", uncertainRemoval: true }]);
+  here.update({ text: "writing" });
+  const { revision } = here;
+  expect(here.settleKept(at, { uncertainRemoval: undefined })).toBe(true);
+  expect(here.read().kept[0]).not.toHaveProperty("uncertainRemoval", true);
+  expect(here.revision).toBe(revision);
+  expect(here.settleKept(at, null)).toBe(true);
+  expect(here.settleKept(at, null)).toBe(true);
+  expect(here.settleKept(at, { uncertainRemoval: true })).toBe(false);
+  reload();
+  expect(a().read()).toMatchObject({ text: "writing", kept: [] });
+});
+
+test("removing and restoring a kept message leaves the revision of the box alone, also when it fails", () => {
+  const here = a();
+  here.update({ text: "first" });
+  here.exchange();
+  here.update({ text: "writing" });
+  const { revision } = here;
+  const row = here.read().kept[0]!;
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  expect(here.removeKept(row)).toBe(false);
+  write.mockRestore();
+  expect(here.read()).toMatchObject({ text: "writing", kept: [row], failure: expect.any(String) });
+  expect(here.revision).toBe(revision);
+  expect(here.removeKept(row)).toBe(true);
+  expect(here.read().kept).toEqual([]);
+  expect(here.revision).toBe(revision);
+  expect(here.restoreKept(row)).toBe(true);
+  expect(here.revision).toBe(revision);
+  reload();
+  expect(a().read()).toMatchObject({ text: "writing", kept: [{ text: "first" }] });
+});
+
+test("a message that is settled where nothing can be saved stays as it was", () => {
+  a().update({ text: "first" });
+  a().exchange();
+  const { kept } = a().read();
+  const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("full");
+  });
+  expect(a().settleKept(kept[0]!.at, { uncertainRemoval: true })).toBe(false);
+  write.mockRestore();
+  expect(a().read().kept).toEqual(kept);
+});
+
 test("unfinished uploads and storage failures leave the box intact", () => {
   a().update({
     text: "draft",

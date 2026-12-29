@@ -57,7 +57,7 @@ internal fun List<ConversationRow>.asThread(
     return map { row ->
             val told = row.item.content as? ItemContent.User
             if (row.part != RowPart.ITEM || told?.from == null || told.from != coordinator) row
-            else if (told.automatic != null) row
+            else if (told.automatic != null || told.forwarded != null) row
             else row.copy(words = if (row === first) TASK else TOLD)
         }
         .opened(view)

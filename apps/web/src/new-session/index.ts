@@ -21,6 +21,8 @@ export {
   writingNewSession,
 } from "./memory";
 export { isFavorite, useModelFavorites } from "./favorites";
+export { useUnseenStarts } from "./start-rows";
+export { StartsMark } from "./StartsMark";
 export { askForAutomation, automationRequest, chooseTarget } from "./start";
 export { proposalBlocked, proposeMessage, replacesMessage } from "./propose";
 export { ReplaceMessageDialog } from "./ReplaceMessageDialog";

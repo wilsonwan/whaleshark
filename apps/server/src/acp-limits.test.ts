@@ -7,6 +7,7 @@ import { usageHooks } from "./test-acp-hooks.ts";
 import { acpStandIn, acpVersions } from "./test-setups.ts";
 import { begin, standInSessions } from "./acp-server-support.ts";
 import {
+  allowUsage,
   connect,
   home,
   isRunning,
@@ -83,6 +84,7 @@ test("reads only on demand, drops invalid windows, uses a full window only for f
   const server = await begin("acp-usage", { TMPDIR: home });
   const peer = await connect();
   const { client } = peer;
+  await allowUsage(peer, agent);
   expect((await client.call("agents.list", {})).agents[0]).toMatchObject({
     capabilities: { limits: true, limitStop: true, spendReset: false },
   });
@@ -124,6 +126,7 @@ test("readiness gates the command and a failed refresh retains the previous time
   const clock = new TestClock();
   let ready = false;
   const cache = new PlanLimits({
+    answer: () => true,
     clock,
     adapters: [adapter()],
     environment: async () => ({ HOME: home }),

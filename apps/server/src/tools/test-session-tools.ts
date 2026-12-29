@@ -1,4 +1,4 @@
-import { expect } from "vite-plus/test";
+import { expect, onTestFinished } from "vite-plus/test";
 import type { PermissionMode } from "@whaleshark/protocol";
 import type { DevicePlatform } from "../devices/platform.ts";
 import type { HandlerOptions } from "../methods.ts";
@@ -15,6 +15,7 @@ export function setup(
   options: {
     mode?: PermissionMode;
     dataDir?: string;
+    home?: string;
     maxQueued?: number;
     isFolder?: () => Promise<boolean>;
     worktreeMark?: () => string;
@@ -27,9 +28,16 @@ export function setup(
     devices?: DevicePlatform;
     linkedWork?: HandlerOptions["linkedWork"];
     runGit?: HandlerOptions["runGit"];
+    /** Where the project "API" is. A made-up path unless a test reads its files. */
+    folder?: string;
+    library?: HandlerOptions["library"];
+    /** What the app of `peer` announces. */
+    features?: string[];
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
+  // Node does not count its memory, so a file with many tests would keep every one of them.
+  if (!options.db) onTestFinished(() => db.close());
   const clock = new TestClock();
   const logs: string[] = [];
   const log = (line: string) => logs.push(line);
@@ -46,7 +54,7 @@ export function setup(
   missing.adapter.check = async () => ({ state: "missing", version: null, message: "Install it" });
   if (!options.db) {
     const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
-    add.run(project, "API", "/srv/api", "trusted");
+    add.run(project, "API", options.folder ?? "/srv/api", "trusted");
     add.run("other", "Another", "/srv/other", "ask");
     for (let index = 0; index < (options.projects ?? 0); index++) {
       add.run(String(index), "🐋".repeat(100), "/" + "🐋".repeat(201) + index, "trusted");
@@ -58,9 +66,11 @@ export function setup(
     db,
     sessionClock: clock,
     dataDir: options.dataDir,
+    home: options.home,
     devices: options.devices,
     ...(options.linkedWork && { linkedWork: options.linkedWork }),
     ...(options.runGit && { runGit: options.runGit }),
+    ...(options.library && { library: options.library }),
     maxQueued: options.maxQueued,
     log,
     adapters: [
@@ -126,7 +136,7 @@ export function setup(
     return session;
   };
   const peer = setupConnection({ handlers });
-  peer.hello();
+  peer.hello(options.features);
   return {
     peer,
     handlers,

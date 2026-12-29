@@ -1,11 +1,12 @@
 import { quickReplyDefault } from "@whaleshark/protocol";
 import { SwitchSetting } from "../settings";
+import { connectionId, SourcesSwitch, useUsageSources } from "../usage";
 import { ChevronRight } from "lucide-react";
 import { useMemo } from "react";
 import { canRun } from "../new-session/choose";
 import { listAgents } from "../new-session/agents";
 import { listModels, useModelList } from "../new-session/models";
-import { failed, useSource, useSourceState, type Agent } from "../sessions";
+import { failed, useConnection, useSource, useSourceState, type Agent } from "../sessions";
 import { settingFailure, type SettingState } from "../settings/setting";
 import { AgentModels } from "./AgentModels";
 import {
@@ -71,6 +72,8 @@ export function AgentDetail({
   const secrets = preferences.targets[0]?.source;
   const source = useSource();
   const settings = preferences.targets[0]?.settings;
+  const sources = useUsageSources(source, connectionId(useConnection()), settings)?.sources;
+  const usage = sources?.find((entry) => entry.agent === agent.id);
   function recheck() {
     for (const each of new Set([source, ...preferences.targets.map((target) => target.source)])) {
       listAgents(each, true, true);
@@ -126,6 +129,9 @@ export function AgentDetail({
             }),
           }}
         />
+      )}
+      {usage && settings?.usageSources && (
+        <SourcesSwitch of={usage} answers={settings.usageSources} computer={computer} />
       )}
       {!showModels ? null : agent.capabilities.models ? (
         <AgentModels agent={agent} setup={setup} locked={locked} change={change} />

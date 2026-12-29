@@ -422,6 +422,34 @@ class SameSettingsTest : ShellFixture() {
     }
 
     @Test
+    fun usageOutsideIsAnsweredForTheNamedComputer() = runTest {
+        val computers =
+            listOf("forge", "moon").map { name ->
+                name to
+                    computer("usageSources" to buildJsonObject {}).apply {
+                        features += "usage-choice"
+                        agents = catalogue(capable("fake"))
+                        usage.outside = listOf(usage.outside("fake", "Fixture"))
+                    }
+            }
+        open(*computers.toTypedArray())
+        openSettings("agents")
+        flush()
+        loaded("agent-fake")
+        tap("agent-fake")
+        flush()
+        val label = "Usage outside Whaleshark on Moon"
+        tag("agent-page-list").performScrollToNode(hasText(label))
+        compose.onNodeWithText(label).performClick()
+        flush()
+        assertTrue(computers.first().second.updates().isEmpty())
+        assertEquals(
+            buildJsonObject { put("fake", true) },
+            computers.last().second.updates().single()["usageSources"],
+        )
+    }
+
+    @Test
     fun aSharedModelRefusedOnOneComputerKeepsTheFormForRetry() = runTest {
         val computers =
             listOf("forge", "moon").map { name ->

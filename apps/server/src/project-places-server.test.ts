@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import {
+  allowUsage,
   connect,
   entityData,
   folder,
@@ -86,6 +87,31 @@ test("it gives the folders where agents worked, then those in the usual folder, 
     inUsual: [{ path: api, used: null }],
     complete: true,
   });
+});
+
+test("folders are found before Usage asked and after a yes, but not after a no, and reach no report", async () => {
+  const now = Date.now();
+  const notes = join(home, "notes");
+  make(notes);
+  noteWork(notes, now - 1000);
+  await start("sessions");
+  const client = await connect();
+  const range = { since: now - 60_000, until: now + 60_000, by: "model", scope: "all" } as const;
+  const report = () => client.client.call("usage.report", range);
+  const before = [{ path: notes, used: now - 1000 }];
+  expect((await places(client)).before).toEqual(before);
+  const unanswered = await report();
+  expect(unanswered).toMatchObject({ rows: [], totals: { turns: 0 } });
+  expect(unanswered.scanning).toBeUndefined();
+  expect((await client.client.call("usage.sources", {})).agents).toContainEqual(
+    expect.objectContaining({ agent: "claudecode", history: true }),
+  );
+  await allowUsage(client, "claudecode");
+  await vi.waitFor(async () => expect((await report()).totals.turns).toBe(1));
+  expect((await places(client)).before).toEqual(before);
+  await client.client.call("settings.update", { usageSources: { claudecode: false } });
+  expect((await places(client)).before).toEqual([]);
+  expect((await report()).totals.turns).toBe(0);
 });
 
 test("a removed project is a folder where agents worked before", async () => {

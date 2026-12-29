@@ -571,6 +571,13 @@ export const quoteLinksSchema = z
   .max(maxQuoteLinks);
 export type QuoteLink = z.output<typeof quoteLinksSchema>[number];
 
+export const maxForwardedNoteLength = 20_000;
+export const forwardedSchema = z.object({
+  /** What the coordinator added. */
+  note: z.string().min(1).max(maxForwardedNoteLength).optional(),
+});
+export type Forwarded = z.output<typeof forwardedSchema>;
+
 export const itemContentSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -585,6 +592,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
         .optional(),
       /** Present when the server wrote it to wake the coordinator of a mission. */
       news: missionNewsSchema.optional(),
+      /** On a message that the coordinator passed on: `text` holds the person's words, to the letter. */
+      forwarded: forwardedSchema.optional(),
       text: z.string(),
       /** Present only when the message has at least one. */
       attachments: messageAttachmentsSchema.optional(),

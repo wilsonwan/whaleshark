@@ -9,7 +9,7 @@ import {
 } from "../markdown";
 import { PictureButton } from "./PictureButton";
 import { type NamedPicture, PictureViewer } from "./PictureViewer";
-import { PicturesSession } from "./session";
+import { PicturesSession, ThreadLinks } from "./session";
 
 interface Reply {
   session: string;
@@ -74,6 +74,7 @@ export function ReplyText({
   reveal?: boolean;
 }) {
   const session = useContext(PicturesSession);
+  const threads = useContext(ThreadLinks);
   const [opened, setOpened] = useState<{ pictures: NamedPicture[]; start: number } | null>(null);
   const reply = useMemo(() => {
     if (session === null) return null;
@@ -101,6 +102,8 @@ export function ReplyText({
         reveal={reveal}
         Picture={reply ? ReplyPicture : undefined}
         FileLink={reply && !streaming ? ReplyFile : undefined}
+        ThreadLink={threads?.Link}
+        ThreadEntry={threads?.Entry}
       />
       {opened && <PictureViewer {...opened} close={() => setOpened(null)} />}
     </ReplyContext.Provider>

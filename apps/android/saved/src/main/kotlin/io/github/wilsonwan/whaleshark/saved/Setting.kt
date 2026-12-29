@@ -103,6 +103,7 @@ class ServiceVoice internal constructor(service: String, hasModels: Boolean = tr
 /** The settings of the shared list that this app has a control for. */
 object Settings {
     val rawMarkdown = yesNo("files.markdown", false)
+    val rawHtml = yesNo("files.html", false)
     val rawCsv = yesNo("files.csv", false)
     val rawTsv = yesNo("files.tsv", false)
     val rawSvg = yesNo("files.svg", false)
@@ -125,6 +126,12 @@ object Settings {
     val lightTheme = colour("light")
     val darkTheme = colour("dark")
     val theme = word("theme", "system", "system", "light", "dark")
+
+    /** The colours of added and removed lines and of their counts. */
+    val changesColours = word("changes.colours", "red-green", "red-green", "blue-orange")
+
+    /** Whether the files in Changes start open or folded. */
+    val changesStart = word("changes.start", "auto", "auto", "open", "folded")
     val askArchive = yesNo("ask.archive", true)
     val waitForEnd = yesNo("sessions.waitForEnd", false)
     val fetchFirst = yesNo("newSession.fetchFirst", true)
@@ -242,6 +249,8 @@ object Settings {
                 theme,
                 lightTheme,
                 darkTheme,
+                changesColours,
+                changesStart,
                 askArchive,
                 waitForEnd,
                 issueFilters,
@@ -287,7 +296,9 @@ object SettingNames {
             "sidebar.width",
             "tools.width",
             "changes.wrap",
+            "changes.ignoreWhitespace",
             Settings.rawMarkdown.name,
+            Settings.rawHtml.name,
             Settings.rawCsv.name,
             Settings.rawTsv.name,
             Settings.rawSvg.name,

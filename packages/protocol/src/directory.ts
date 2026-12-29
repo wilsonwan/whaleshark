@@ -191,6 +191,11 @@ export const quickRepliesSchema = z
   .record(agentIdSchema, z.boolean())
   .refine((rows) => Object.keys(rows).length <= 64);
 
+/** Whether usage outside Whaleshark may be read, by agent. One that is not in it was not answered. */
+export const usageSourcesSchema = z
+  .record(agentIdSchema, z.boolean())
+  .refine((rows) => Object.keys(rows).length <= 64);
+
 export const addedModelSchema = z.strictObject({
   id: modelIdSchema,
   /** Absent shows the id. */
@@ -509,6 +514,7 @@ export const missionThreadStates = [
   "suggested",
   "waiting",
   "working",
+  "landing",
   "review",
   "idle",
 ] as const;
@@ -773,6 +779,8 @@ export const entityKinds = {
       agentSettingsAccess: agentSettingsAccessSchema.optional(),
       agentAnswerScope: agentAnswerScopeSchema.optional(),
       quickReplies: quickRepliesSchema.optional(),
+      /** Absent from older servers, which read the usage of every agent. */
+      usageSources: usageSourcesSchema.optional(),
       /** Whether agents that can are asked for a predicted next prompt. Absent from older servers. */
       promptSuggestions: z.boolean().optional(),
       /** Whether the server keeps its computer awake while an agent works. Absent from older servers. */
@@ -828,6 +836,12 @@ export const entityKinds = {
       createdAt: safeCount(),
       updatedAt: safeCount(),
       archivedAt: safeCount().nullable(),
+      /**
+       * How many files the library shows, and when it last changed: 0 before the first change, and
+       * always more after the next. A new value says that `missions.library` returns something else.
+       * It leaves `updatedAt` as it is. Absent from a server without `mission-library`.
+       */
+      library: z.object({ files: safeCount(), changedAt: safeCount() }).optional(),
     }),
   },
   /**

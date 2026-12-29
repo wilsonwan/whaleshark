@@ -22,4 +22,8 @@ test("every command with a shortcut is in one group, and the sheet's search find
       g.shortcuts.map((s) => s.command),
     ),
   ).toEqual([commands.find((command) => command.id === "help.shortcuts")]);
+  for (const words of ["another", "background"])
+    expect(
+      shortcutGroups(commands, words).flatMap((g) => g.shortcuts.map((one) => one.command.id)),
+    ).toContain("session.sendNext");
 });

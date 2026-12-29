@@ -1,5 +1,11 @@
 import { expect, test, vi } from "vite-plus/test";
-import { missionMethods, missionsFeature, type Entity } from "@whaleshark/protocol";
+import {
+  missionMethods,
+  missionNamesFeature,
+  missionSchema,
+  missionsFeature,
+  type Entity,
+} from "@whaleshark/protocol";
 import type { RequestOutcome } from "../desktop";
 import { flush, connectedState } from "../test/server";
 import { friends, missionId } from "../test/missions";
@@ -270,4 +276,83 @@ test("the titles of threads follow the directory", () => {
   store.apply([thread(4, { title: "Back" })]);
   store.apply([], true);
   expect(store.threadTitle("p")).toBeUndefined();
+});
+
+const thread = (seq: number, title: string | null, id = "t1") =>
+  ({
+    kind: "mission-thread",
+    id,
+    seq,
+    data: title === null ? { removed: true } : { mission: missionId, title, state: "idle" },
+  }) as Entity;
+
+test("the threads are kept as the server names them", () => {
+  const { store } = setup();
+  const titles = () => [...store.snapshot().threads.values()].map((one) => one.title);
+  store.sync(live(1));
+  store.apply([row(1, 10), thread(2, "Window"), thread(3, "Door", "t2")]);
+  expect(titles()).toEqual(["Window", "Door"]);
+  store.apply([thread(5, "Wide window")]);
+  store.apply([thread(4, "Old window")]);
+  expect(titles()).toEqual(["Wide window", "Door"]);
+  store.sync({ ...live(1), live: false });
+  expect(titles()).toEqual(["Wide window", "Door"]);
+  store.apply([thread(6, null)]);
+  expect(titles()).toEqual(["Door"]);
+  store.apply([row(9, 20)], true);
+  expect(titles()).toEqual([]);
+});
+
+test("many threads at once are told once, and leave the projects as they were", () => {
+  const { store } = setup();
+  store.sync(live(1));
+  store.apply([row(1, 10)]);
+  const told = vi.fn();
+  store.subscribe(told);
+  const before = store.missions();
+  store.apply([thread(2, "Window"), thread(3, "Door", "t2"), thread(4, "Roof", "t3")]);
+  expect(told).toHaveBeenCalledTimes(1);
+  expect(store.missions()).toBe(before);
+  store.apply([thread(2, "Window")]);
+  expect(told).toHaveBeenCalledTimes(1);
+  store.apply([row(5, 20)]);
+  expect(store.missions()).not.toBe(before);
+});
+
+const agents = { coordinator: { agent: "claudecode", model: null, thinkingLevel: null } };
+const named = { title: "Kites", icon: "", ...agents, worker: agents.coordinator };
+
+test("only a server that takes a name alone is asked for a project without the rest", async () => {
+  const { store, request } = setup();
+  store.sync(live(1));
+  for (const given of [{}, { goal: "Sell kites." }, { folders: ["api"] }])
+    await expect(store.call("missions.create", { ...named, ...given })).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  void store.call("missions.create", { ...named, goal: "Sell kites.", folders: ["api"] });
+  store.sync(live(1, [missionsFeature, missionNamesFeature]));
+  void store.call("missions.create", named);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenLastCalledWith("missions.create", named);
+});
+
+test("the sample answers a name as a server does", async () => {
+  const store = mockMissions();
+  const { mission } = await store.call("missions.create", named);
+  expect(missionSchema.parse(mission)).toMatchObject({
+    goal: "Kites",
+    endless: true,
+    standIn: ["goal", "folder"],
+    opening: "waits",
+  });
+  const { id } = mission;
+  const renamed = await store.call("missions.update", { id, title: "Boats", folders: ["api"] });
+  expect(renamed.mission).toMatchObject({ goal: "Boats", folders: [...mission.folders, "api"] });
+  const given = await store.call("missions.update", { id, goal: "Sell boats." });
+  expect(given.mission).toMatchObject({ goal: "Sell boats.", standIn: ["folder"] });
+  const whole = { ...named, goal: "Sell kites.", folders: ["api"] };
+  const older = await store.call("missions.create", whole);
+  expect(older.mission).not.toHaveProperty("standIn");
+  expect(older.mission).not.toHaveProperty("opening");
+  const first = await mockMissions().call("missions.create", { ...named, goal: "Sell kites." });
+  expect(first.mission).toMatchObject({ standIn: ["folder"], opening: "begins", endless: false });
 });

@@ -3,6 +3,7 @@ import { failed, ok, type Failure, type Outcome } from "../sessions";
 import { countLines, hunksBetween } from "./line-diff";
 import type {
   DiffRequest,
+  DiffSide,
   BaseFiles,
   GitDiff,
   LinkedPullRequest,
@@ -46,6 +47,7 @@ export interface MockUpstream {
 }
 
 export interface MockStatusOverrides {
+  index?: string;
   pushBehind?: number;
   complete?: boolean;
   truncated?: boolean;
@@ -243,6 +245,7 @@ export function statusOf(repository: MockRepository): GitStatus {
       },
       pushBehind: repository.report.pushBehind,
       operation: repository.operation,
+      ...(repository.report.index && { index: repository.report.index }),
       entries: ordered.map(entryOf),
       counts,
       complete: repository.report.complete ?? true,
@@ -326,6 +329,18 @@ export function diffOf(repository: MockRepository, request: DiffRequest): GitDif
     shown: true,
     ...countLines(hunks),
   };
+}
+
+export function whitespaceOnlyOf(repository: MockRepository, side: DiffSide): string[] {
+  if (side === "commit") return [];
+  const lines = (path: string, ignoreWhitespace: boolean) => {
+    const { diff, shown } = diffOf(repository, { path, side, ignoreWhitespace });
+    return shown === true && diff.change === "modified" ? diff.hunks?.length : undefined;
+  };
+  return repository.files
+    .filter((file) => !file.conflict && lines(file.path, false) && lines(file.path, true) === 0)
+    .map((file) => file.path)
+    .sort();
 }
 
 function renamedDiff(path: string, oldPath: string): GitDiff {
