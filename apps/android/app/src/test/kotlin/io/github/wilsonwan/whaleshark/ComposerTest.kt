@@ -80,15 +80,21 @@ class ComposerTest : ConversationFixture() {
         message.performClick().performKeyInput { pressKey(Key.Enter) }
         settle()
         assertTrue(fake.params("sessions.send").isEmpty())
-        val gate = fake.hold("sessions.send")
+        val start = fake.stall("sessions.send")
+        val reply = fake.hold("sessions.send")
         resume.performTouchInput {
             advanceEventTime(1000)
             click()
         }
         settle()
         resume.assertIsNotEnabled().performClick()
+        assertEquals(1, fake.params("sessions.send").size)
+        start.complete(Unit)
+        settle()
+        stop.assertIsEnabled()
+        resume.assertDoesNotExist()
         message.performTextInput("New draft")
-        gate.complete(Unit)
+        reply.complete(Unit)
         settle()
         assertEquals(
             sendMessage("s", "Continue where you stopped.", Delivery.START).params,
