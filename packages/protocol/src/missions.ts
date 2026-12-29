@@ -62,6 +62,7 @@ export const missionMovesFeature = "mission-moves";
 export const missionKeptFilesFeature = "mission-kept-files";
 /** A server that announces it takes, sends and applies `projectMessages`. An app shows and changes it. */
 export const missionMessagesFeature = "mission-messages";
+export const missionRestartFeature = "mission-restart";
 
 /** An app that announces it shows something useful in a mission whose coordinator is silent. */
 export const missionNamesFeature = "mission-names";
@@ -610,6 +611,8 @@ export const missionMethods = {
   },
   /** Tells the coordinator the news that waits, also when the person stopped it. */
   "missions.tellNews": { params: one, result: z.object({}) },
+  /** Ends the agent of the coordinator and lets it go on in the same conversation. */
+  "missions.restartCoordinator": { params: one, result: z.object({}) },
   /** Closes something the coordinator asked, and tells it the answer. Without a text it only closes. */
   "missions.answer": {
     params: one

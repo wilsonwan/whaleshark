@@ -9,6 +9,9 @@ type FailureCode =
   | "untrusted_project"
   | "usage_limit";
 
+/** What stopped a turn when the person did not: the pause of its project, or a new start of its agent. */
+export type StoppedBy = "pause" | "restart";
+
 export type TurnOutcome =
   | { kind: "done" }
   /** It failed, as the adapter reported, or the agent could not start or ended during it. */
@@ -23,7 +26,7 @@ export type TurnOutcome =
       code?: FailureCode;
     }
   /** The user stopped it, unless `by` says what did. */
-  | { kind: "stopped"; by?: "pause" }
+  | { kind: "stopped"; by?: StoppedBy }
   /** The agent ended it after an interrupt the user did not ask for. */
   | { kind: "interrupted" };
 

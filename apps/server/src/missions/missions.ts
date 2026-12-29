@@ -94,6 +94,8 @@ import { fileList, fileNews, type ToldFiles } from "./library-words.ts";
 import { maxUnreadMessages, Messages, takesMessages, unreadMessages } from "./messages.ts";
 import { Moves } from "./moves.ts";
 import { isPaused, Pauses, refusePaused } from "./pause.ts";
+import { noCoordinator, Restarts } from "./restart.ts";
+import { Silence } from "./silence.ts";
 import {
   MissionStore,
   newId,
@@ -234,6 +236,8 @@ export class Missions {
   onRoom?: () => void;
   readonly messages: Messages;
   readonly folderAsks: FolderAsks;
+  /** Which coordinators work and give no sign. */
+  readonly silence: Silence;
   #options: Options;
   #store: MissionStore;
   #threads: Threads;
@@ -255,6 +259,7 @@ export class Missions {
   /** The goal and rules that were handed to a running turn, until its agent took them. */
   #handed = new WeakMap<Member, Pick<Told, "goal" | "rules" | "endless">>();
   #pauses: Pauses;
+  #restarts: Restarts;
   #members = new Members();
   #briefs = new WeakMap<Member, Told>();
   #timers = new Map<string, unknown>();
@@ -471,6 +476,21 @@ export class Missions {
       isCutOff: (session) => this.#pauses.isCutOff(session),
       resolve: (id, parts) => this.#resolveQuiet(id, parts),
     });
+    this.#restarts = new Restarts({
+      sessions: options.sessions,
+      active: (id) => void this.#activeMission(id),
+      coordinator: (id) => this.#coordinator(id)?.session,
+      tellsNews: (session) => this.#telling.carried(session).length > 0,
+      tellNews: async (id) => {
+        if (this.#store.news(id).length) await this.#tellNow(id);
+      },
+      over: (id) => this.#guard(() => this.#restarted(id)),
+    });
+    this.silence = new Silence({
+      clock: options.clock,
+      owesSign: (session) => options.sessions.owesSign(session),
+      changed: (session) => this.#guard(() => this.#publishWaiting(this.#owner(session)!.mission)),
+    });
     for (const member of this.#store.members()) this.#members.set(member.session, member);
     this.#store.sessionsOf = (mission, part) =>
       this.#members.ofPart(mission, part).map(({ session }) => session);
@@ -537,6 +557,7 @@ export class Missions {
     this.#quiet.close();
     this.library.close();
     this.suggestions.close();
+    this.silence.close();
     for (const timer of this.#timers.values()) this.#options.clock.clearTimeout(timer);
     this.#timers.clear();
     await Promise.all(this.#work);
@@ -732,6 +753,7 @@ export class Missions {
     }
     if (owner.session !== current.id) return;
     if (previous?.data.mode !== data.mode) this.#modeChanged(owner, data);
+    if (owner.part === null) this.silence.follow(current.id, runs(data.state));
     this.#pauses.sessionChanged(mission, current.id, previous?.data);
     if (
       previous?.data.state !== data.state ||
@@ -901,11 +923,15 @@ export class Missions {
     this.#arm(mission);
   }
 
-  /** One that a pause cut off is told the news after it, so it acts again. */
+  /**
+   * One that a pause cut off is told the news after it, so it acts again, and so does one that the
+   * person restarts.
+   */
   #canCoordinatorAct(mission: string): boolean {
     const session = this.#coordinator(mission)?.session;
     const data = session && this.#data(session);
     if (!data || isPaused(this.#store.find(mission))) return false;
+    if (this.#restarts.runs(mission)) return data.archivedAt == null;
     if (data.state === "stopped") return data.archivedAt == null && this.#pauses.isCutOff(session);
     return canAct(data);
   }
@@ -1221,6 +1247,23 @@ export class Missions {
       this.#busy.delete(id);
       if (!this.#closed) this.#arm(id);
     }
+  }
+
+  async restartCoordinator({
+    id,
+  }: ParsedParams<"missions.restartCoordinator">): Promise<Result<"missions.restartCoordinator">> {
+    await this.#restarts.restart(id);
+    return {};
+  }
+
+  /** What was left to the person while a restart ran is only theirs if the coordinator still rests. */
+  #restarted(id: string): void {
+    if (!this.#canCoordinatorAct(id)) {
+      this.#refreshFailedThreads(id);
+      this.#noticeQuestions(id);
+    }
+    this.#publishWaiting(id);
+    this.#arm(id);
   }
 
   /** The settings that say what a session does when it reaches a usage limit. */
@@ -2592,10 +2635,12 @@ export class Missions {
 
   /** What stands still in a project until the person says or does something. */
   #waiting(mission: StoredMission) {
+    const coordinator = this.#coordinator(mission.id)?.session;
     return {
       needsYou: this.#needsYou(mission),
       cutOff: this.#pauses.cutOff(mission.id),
       newsWaiting: this.#newsWaiting(mission),
+      silentSince: coordinator === undefined ? null : this.silence.since(coordinator),
     };
   }
 
@@ -2617,6 +2662,7 @@ export class Missions {
     const coordinator = this.#coordinator(id);
     const data = coordinator && this.#data(coordinator.session);
     if (mission.archivedAt !== null || !(isPaused(mission) || data?.state === "stopped")) return 0;
+    if (!isPaused(mission) && this.#restarts.runs(id)) return 0;
     const news = this.#store.news(id);
     if (!isPaused(mission) && coordinator && data?.archivedAt == null)
       if (this.#wakesStopped(coordinator.session, news)) return 0;
@@ -2636,9 +2682,9 @@ export class Missions {
     const mission = this.#store.find(id);
     const shown = this.#options.directory.get("mission", id)?.data;
     if (!mission || !shown) return;
-    const { needsYou, cutOff, newsWaiting } = shown;
-    if (!isDeepStrictEqual({ needsYou, cutOff, newsWaiting }, this.#waiting(mission)))
-      this.#publish(id);
+    const { needsYou, cutOff, newsWaiting, silentSince } = shown;
+    const before = { needsYou, cutOff, newsWaiting, silentSince };
+    if (!isDeepStrictEqual(before, this.#waiting(mission))) this.#publish(id);
   }
 
   /** Starts what waits for room, first the line. */
@@ -2654,7 +2700,7 @@ export class Missions {
     this.#timers.delete(id);
     if (this.#closed || this.#busy.has(id) || this.#archiving.has(id)) return;
     const mission = this.#store.find(id);
-    if (!mission || mission.archivedAt !== null) return;
+    if (!mission || mission.archivedAt !== null || this.#restarts.runs(id)) return;
     this.#look(mission);
     const wait = this.#wait(mission);
     if (wait === undefined) return;
@@ -3300,11 +3346,7 @@ export class Missions {
     )
       text = "Looks good";
     if (allowed || text !== undefined) {
-      if (!coordinator)
-        throw new MethodError(
-          errorCode.notFound,
-          "The project has no coordinator. Make sure it has a folder and try again when the coordinator starts.",
-        );
+      if (!coordinator) throw noCoordinator();
       this.#answering.add(ask);
       try {
         if (allowed) await this.folderAsks.allow(id, open, allowed, coordinator.session);

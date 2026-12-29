@@ -178,6 +178,7 @@ describe("compatibility", () => {
       "mission-moves",
       "mission-kept-files",
       "mission-messages",
+      "mission-restart",
       "mcp-apps",
       "mcp-edits",
       "start-anew",

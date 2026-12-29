@@ -48,6 +48,35 @@ test("what the agent had asked is named as neither allowed nor refused", () => {
     expect(text).toMatch(/then go on\.\n\nWhat you had asked .* nothing was allowed or refused\./);
 });
 
+test("a restart by the person is told as one, and the chat says it in one line", () => {
+  const cut = {
+    works: [command("pnpm test")],
+    turn: "goes-on",
+    asked: true,
+    byPerson: true,
+  } as const;
+  expect(cutOffNotice(cut)).toBe("The coordinator was restarted and goes on.");
+  const prompt = cutOffPrompt(cut, "Two");
+  expect(prompt).toMatch(
+    /The person restarted you in the middle of the last turn\. Look at what is already done .* then go on\./,
+  );
+  expect(prompt).toContain("Ask again if you still need it.");
+  expect(prompt).toContain("the command “pnpm test”");
+  expect(prompt).toMatch(/not have reached you:\n\nTwo$/);
+  expect(prompt).not.toContain("Whaleshark restarted");
+});
+
+test("a turn that a restart of the coordinator ended is no answer, and one that a stop ended is", () => {
+  const message = { kind: "user", text: "Two" };
+  const end = { kind: "turn-end", outcome: "stopped" };
+  expect(lastTurn([message, { ...end, stoppedBy: "restart" }])).toEqual({
+    asked: false,
+    message: { text: "Two", attachments: [] },
+  });
+  for (const stop of [end, { ...end, stoppedBy: "pause" }])
+    expect(lastTurn([message, stop])).toEqual({ asked: false });
+});
+
 test("a message is given again only when the agent did nothing with it", () => {
   const end = { kind: "turn-end", outcome: "interrupted" };
   const first = [{ kind: "user", text: "One" }, { kind: "agent", text: "Yes" }, end];

@@ -900,6 +900,12 @@ export const entityKinds = {
        * `updatedAt` as it is.
        */
       newsWaiting: safeCount().optional(),
+      /**
+       * When the coordinator last gave a sign, while it works and the server takes it for silent.
+       * Null in every other case, and absent from a server without `mission-restart`. A change of it
+       * leaves `updatedAt` as it is.
+       */
+      silentSince: safeCount().nullable().optional(),
     }),
   },
   /**
