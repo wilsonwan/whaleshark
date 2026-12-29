@@ -438,7 +438,7 @@ describe("a window of 600 px", () => {
     const { user } = await open({ width: 420 });
     expect(toggle("Project pane, 2 for you")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Bottom pane" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Change the project" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Project settings" })).toBeNull();
     await user.click(toggle("Project menu"));
     await user.click(await screen.findByRole("menuitem", { name: /^Bottom pane/ }));
     expect(await screen.findByRole("region", { name: "Bottom pane" })).toBeTruthy();
@@ -595,7 +595,7 @@ describe("an archived project", () => {
     expect(within(bar()!).getByText("This project is archived.")).toBeTruthy();
     expect(inPane().queryByText("This project is archived.")).toBeNull();
     expect(screen.getByText(/^Joining works now/)).toBeTruthy();
-    expect(toggle("Change the project").hasAttribute("disabled")).toBe(true);
+    expect(toggle("Project settings").hasAttribute("disabled")).toBe(false);
     await user.click(toggle("Bring back"));
     await waitFor(() => expect(message()).toHaveProperty("value", "Not sent yet"));
     expect(bar()).toBeNull();
@@ -618,7 +618,7 @@ describe("an archived project", () => {
         tooOld: false,
       }),
     );
-    expect(toggle("Bring back").hasAttribute("disabled")).toBe(true);
+    expect(toggle("Bring back").getAttribute("aria-disabled")).toBe("true");
   });
 
   test("whose coordinator never started has the bar and the menu", async () => {
@@ -769,9 +769,8 @@ test("a new line of a thread does not draw the chat again", async () => {
 
 test("the button beside the menu opens the dialog of the project", async () => {
   const { user } = await open();
-  await waitFor(() => expect(toggle("Change the project").hasAttribute("disabled")).toBe(false));
-  await user.click(toggle("Change the project"));
-  expect(await screen.findByRole("dialog", { name: "Change the project" })).toBeTruthy();
+  await user.click(toggle("Project settings"));
+  expect(await screen.findByRole("dialog", { name: "Project settings" })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "Name" })).toHaveProperty("value", title);
 });
 

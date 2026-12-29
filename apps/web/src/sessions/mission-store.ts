@@ -1,6 +1,7 @@
 import {
   missionIdSchema,
   missionEditsFeature,
+  missionKeptFilesFeature,
   missionLibraryFeature,
   missionLimitsFeature,
   missionLooksFeature,
@@ -85,10 +86,13 @@ export function createMissions(request: Request) {
   let takesOnlyNames = false;
   let hasPause = false;
   let hasLimits = false;
+  let keepsFiles = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const made = new Map<string, Mission>();
   const coming = new Set<string>();
+  /** The project as an own change gave it, with the detail that it was read into. */
+  const answered = new Map<string, { from: MissionDetail; detail: MissionDetail }>();
   const failures = new Map<string, string>();
   const reading = new Set<string>();
   const wanted = new Map<string, number>();
@@ -107,6 +111,8 @@ export function createMissions(request: Request) {
     hasLibrary,
     /** Whether a change of the rules can be taken back here, kept in the same way. */
     undoesRules,
+    /** Whether a memory file that is removed is kept, also while the connection is away. */
+    keepsFiles,
   });
   let missions = read();
   let snapshot = { ...missions, threads };
@@ -138,14 +144,14 @@ export function createMissions(request: Request) {
     const names = next === undefined ? takesOnlyNames : hasFeature(status, missionNamesFeature);
     const has =
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
-    const keepsFiles =
-      hasFeature(status, missionLibraryFeature) || (next === undefined && hasLibrary);
+    const library = hasFeature(status, missionLibraryFeature) || (next === undefined && hasLibrary);
     const edits =
       hasFeature(status, missionThreadEditsFeature) || (next === undefined && editsThreads);
     const threadNames =
       hasFeature(status, missionThreadNamesFeature) || (next === undefined && namesThreads);
     const undoes =
       hasFeature(status, missionRuleChangesFeature) || (next === undefined && undoesRules);
+    const keeps = hasFeature(status, missionKeptFilesFeature) || (next === undefined && keepsFiles);
     const isSame =
       next === connection &&
       has === supported &&
@@ -153,8 +159,9 @@ export function createMissions(request: Request) {
       names === takesOnlyNames &&
       edits === editsThreads &&
       threadNames === namesThreads &&
-      keepsFiles === hasLibrary &&
-      undoes === undoesRules;
+      library === hasLibrary &&
+      undoes === undoesRules &&
+      keeps === keepsFiles;
     if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
@@ -163,8 +170,9 @@ export function createMissions(request: Request) {
     takesOnlyNames = names;
     editsThreads = edits;
     namesThreads = threadNames;
-    hasLibrary = keepsFiles;
+    hasLibrary = library;
     undoesRules = undoes;
+    keepsFiles = keeps;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
@@ -212,6 +220,7 @@ export function createMissions(request: Request) {
       changed ??= new Map(rows);
       changed.delete(entity.id);
       details.delete(entity.id);
+      answered.delete(entity.id);
       libraries.delete(entity.id);
     }
     if (changed) {
@@ -247,7 +256,7 @@ export function createMissions(request: Request) {
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {
       const { id, ifUnchanged, ...changes } = params as Params<"missions.update">;
-      const current = details.get(id)?.mission;
+      const current = known(id)?.mission;
       if (current && ifUnchanged) {
         for (const key of Object.keys(ifUnchanged) as (keyof typeof ifUnchanged)[]) {
           if (comparable(current, key) !== comparable(ifUnchanged, key))
@@ -272,7 +281,22 @@ export function createMissions(request: Request) {
       made.set(mission.id, mission);
       if (!rows.has(mission.id)) coming.add(mission.id);
     }
+    if (method !== "missions.get" && "mission" in reply.result) showAnswer(reply.result.mission);
     return reply.result;
+  }
+
+  const known = (id: string) => {
+    const detail = details.get(id);
+    const answer = answered.get(id);
+    return answer && answer.from === detail ? answer.detail : detail;
+  };
+
+  /** Shows what an own change gave at once. The rest of the project is still read again. */
+  function showAnswer(mission: Mission) {
+    const from = details.get(mission.id);
+    if (!from || mission.updatedAt <= known(mission.id)!.mission.updatedAt) return;
+    answered.set(mission.id, { from, detail: { ...from, mission } });
+    publish();
   }
 
   async function load(id: string) {
@@ -283,7 +307,10 @@ export function createMissions(request: Request) {
     try {
       const detail = await call("missions.get", { id });
       if (from !== generation) return;
+      const shown = known(id)?.mission;
       details.set(id, detail);
+      answered.delete(id);
+      if (shown) showAnswer(shown);
       failures.delete(id);
     } catch (problem) {
       failed = true;
@@ -314,9 +341,9 @@ export function createMissions(request: Request) {
     /** The snapshot without the threads: the same object for as long as only threads change. */
     missions: () => missions,
     /** The mission as last read, kept while its connection is away. */
-    known: (id: string) => details.get(id),
+    known,
     /** The mission as last read, or else as it was made in this window. */
-    mission: (id: string) => details.get(id)?.mission ?? made.get(id),
+    mission: (id: string) => known(id)?.mission ?? made.get(id),
     /** Whether the mission was made in this window and is not listed yet. */
     isComing: (id: string) => coming.has(id),
     /** Whether the mission changed since it was read. */

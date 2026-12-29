@@ -3,9 +3,11 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { proofKinds, ProofReview } from "../proofs";
 import { RequestCard } from "../requests";
 import { SourceProvider, useMinuteClock, useSource, type Session } from "../sessions";
+import { LockedLine, useAnswerLock } from "../ui/AnswerLock";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { openById, useCall } from "./act";
+import { PauseLock } from "./PauseLock";
 import { Failure, ItemRow, RowGroup } from "./rows";
 import type { MissionDetail, Missions } from "../sessions";
 import { chatCards } from "./chat-cards";
@@ -91,7 +93,12 @@ export function NeedsYou({ toChat, ...props }: NeedsYouProps) {
   const { sessions, detail } = props;
   const { id, session, archivedAt } = detail.mission;
   const chat = sessions.get(session);
-  if (!chat) return <AnswerHere {...props} />;
+  if (!chat)
+    return (
+      <PauseLock machine={sessions.machine} mission={id}>
+        <AnswerHere {...props} />
+      </PauseLock>
+    );
   if (archivedAt !== null) return null;
   return <WaitingInChat machine={sessions.machine} mission={id} chat={chat} toChat={toChat} />;
 }
@@ -178,7 +185,8 @@ function Ask({
   const state = work && (kept ? proofKinds[work.shows.kind] : "Not kept any more");
   const answer = (text = looks && ask.blocks ? "Looks good" : undefined) =>
     void call("missions.answer", { id: mission, ask: ask.id, ...(text && { text }) });
-  const off = disabled || busy;
+  const isLocked = useAnswerLock() !== null;
+  const off = disabled || busy || isLocked;
   return (
     <ItemRow tone="asks" title={ask.text} detail={[state, detail].filter(Boolean).join(" · ")}>
       {look && (
@@ -217,6 +225,7 @@ function Ask({
           aria-label={looks ? `What to change about ${ask.text}` : `Your answer to ${ask.text}`}
           placeholder={looks ? "What should be different?" : "Your answer"}
           value={words}
+          readOnly={isLocked}
           onChange={(event) => setWords(event.target.value)}
         />
         {words.trim() && (
@@ -225,6 +234,7 @@ function Ask({
           </Button>
         )}
       </form>
+      <LockedLine />
       <Failure>{failure}</Failure>
       {isReviewing && kept && (
         <ProofReview

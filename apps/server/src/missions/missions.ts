@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  type AgentModel,
   defaultMissionRules,
   defaultMissionSessions,
   errorCode,
@@ -51,6 +52,7 @@ import { startMode } from "../tools/session-tools.ts";
 import { longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
 import { LeftThreads } from "./left-threads.ts";
+import { modelLine, type ModelChoice } from "./model-line.ts";
 import { filesNamed, namedNote, namesIn, type SentWords } from "./named.ts";
 import { personMessage } from "./person-message.ts";
 import { RuleChanges, type RuleEdit } from "./rule-changes.ts";
@@ -140,6 +142,8 @@ interface Options {
   project: (
     id: string,
   ) => { id: string; name: string; path: string; withoutFolder?: true } | undefined;
+  /** A folder that was removed from this server. */
+  goneProject: (id: string) => { id: string; name: string; path: string } | undefined;
   check: (params: ParsedParams<"sessions.start">) => Promise<void>;
   start: (
     params: ParsedParams<"sessions.start"> & { [missionLink]: MissionLink },
@@ -379,6 +383,17 @@ export class Missions {
   of(session: string, parent?: string | null): { id: string; part?: string } | undefined {
     const member = this.#members.get(session) ?? (parent ? this.#owner(parent) : undefined);
     return member && { id: member.mission, ...(member.part !== null && { part: member.part }) };
+  }
+
+  /** The line about another model for a thread or a coordinator that already has a message. */
+  modelLine(
+    session: string,
+    before: ModelChoice,
+    now: ModelChoice,
+    offered: AgentModel | undefined,
+  ): string | undefined {
+    if (!this.#members.has(session) || !this.#store.hasMessage(session)) return undefined;
+    return modelLine(before, now, offered);
   }
 
   #owner(session: string): Member | undefined {
@@ -2470,11 +2485,15 @@ export class Missions {
       ...(givenGoal(stored) === undefined ? ["goal"] : []),
       ...(folders[0]?.withoutFolder ? ["folder"] : []),
     ];
+    const goneFolders = stored.folders
+      .flatMap((folder) => this.#options.goneProject(folder) ?? [])
+      .slice(0, missionLimits.folders);
     return {
       ...mission,
       notify: noticeLevel(mission.notify),
       ...(standIn.length && { standIn }),
       folders: folders.map((folder) => folder.id),
+      ...(goneFolders.length && { goneFolders }),
       session,
       ...(data && {
         coordinator: {
@@ -2498,9 +2517,11 @@ export class Missions {
     return [first.id, ...folders];
   }
 
-  /** The folder is no longer where it was, or no longer a private one. */
+  /** The folder is gone, no longer where it was, or no longer a private one. */
   folderChanged(folder: string): void {
-    for (const { id } of this.#store.naming(folder)) this.#touch(id);
+    this.#guard(() => {
+      for (const { id } of this.#store.naming(folder)) this.#touch(id);
+    });
   }
 
   async update({ id, ifUnchanged, ...changes }: ParsedParams<"missions.update">) {
@@ -2519,11 +2540,8 @@ export class Missions {
       else await this.#options.check({ project: folder.id, ...chosen(worker) });
     }
     const coordinator = this.#coordinator(id);
-    if (
-      changes.folders &&
-      coordinator &&
-      changes.folders[0] !== this.#options.sessions.scheduleTarget(coordinator.session).project
-    )
+    const own = coordinator && this.#options.sessions.scheduleTarget(coordinator.session).project;
+    if (changes.folders && own && this.#options.project(own) && changes.folders[0] !== own)
       throw new MethodError(errorCode.notAllowed, "Keep the coordinator’s folder first.");
     const current = this.#store.get(id);
     if (ifUnchanged) {
@@ -2549,7 +2567,7 @@ export class Missions {
         this.#folders(current).map((folder) => folder.id),
       )
     )
-      delete changes.folders;
+      changes.folders = current.folders.filter((folder) => this.#options.project(folder));
     const next = changed(current, changes);
     if (next.endless || givenGoal(next) !== givenGoal(current))
       Object.assign(next, { state: "working", reached: null });

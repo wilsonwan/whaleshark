@@ -49,6 +49,7 @@ export const RulesCard = memo(function RulesCard({
   return (
     <button
       type="button"
+      data-rules-card
       className="flex min-w-0 flex-col gap-0.5 rounded-card border border-line px-3.5 py-2.5 text-left transition-colors hover:bg-hover"
       onClick={onOpen}
     >

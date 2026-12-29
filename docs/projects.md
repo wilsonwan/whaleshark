@@ -19,7 +19,7 @@ until you write. Say what you want to do, one thing or a whole list. The greetin
 the chat and offers three ways to begin:
 
 - **Make a plan** and **Collect ideas** put a message into the box. Change it if you like, and send it.
-- **Add a folder** opens **Change the project**, where you choose what the project may use.
+- **Add a folder** opens the settings of the project, where you choose the folders it may use.
 
 Two things in the form help the coordinator, and both can come later:
 
@@ -63,7 +63,7 @@ it is true:
 
 - **2 for you**, in amber: so many things wait for you.
 - **3 working**: so many threads work or are queued. Only **working** means that the coordinator does.
-- **Goal reached** or **Archived**.
+- **Goal reached**, **Paused** or **Archived**.
 - When something last happened in the project, and its computer when you have several.
 
 The name is bold and has a blue dot while there is something you have not read. Press the pin on a
@@ -83,6 +83,7 @@ the end of a row is the first of these that is true:
 - **An amber number**: so many things wait for you.
 - **A dot that moves softly**: the coordinator or a thread works.
 - **A blue dot**: there is something you have not read. Reading the chat clears it on every device.
+- **Two small bars**: the project is paused.
 
 To put the pinned projects in order, drag a row with the mouse. A project that you drop among them
 is pinned there. With the keyboard, press Alt+Up or Alt+Down on a row, or choose **Move** in its
@@ -104,8 +105,11 @@ at the end of an entry does the same as pressing it.
   changed on another device meanwhile, yours stays in the field with the new one beside it, and Enter
   saves it.
 - **Icon and colour** is described below.
-- **Change the project** (S) opens the name, the goal, the context and the limits.
+- **Project settings** (S) opens everything that can be set, see
+  [The settings of a project](#the-settings-of-a-project).
 - **Notifications** is described in [Choose how much it notifies](#choose-how-much-it-notifies).
+- **Pause** stops everything at once and **Resume** lets it go on, see
+  [Pause a project](#pause-a-project).
 - **Archive the project** (A) puts it away, see [When it is done](#when-it-is-done).
 
 ### Icon and colour
@@ -610,7 +614,7 @@ When several sessions wait for you, **Next request** also leads to the threads o
 
 ### Choose how much it notifies
 
-Open the menu of the project and choose **Notifications**. On your phone the menu is in the
+Open the menu of the project and choose **Notifications**, or that section of its settings. On your phone the menu is in the
 **Overview**, or in the list once you select the project. The choice is saved at once and counts on
 all your devices.
 
@@ -625,11 +629,83 @@ With **Coordinator only** and **Nothing**, a thread can wait for a permission or
 anyone telling you. The marks in the app still show it. A device where notifications are off in its
 settings stays quiet, whatever you choose here.
 
+## The settings of a project
+
+In a browser and on a computer, press the gear above an open project, or choose **Project settings**
+in its menu. Everything is in one dialog with five sections. A small window has them in a row at the
+top.
+
+There is no button that saves it all. A switch or a choice counts at once, also on your other
+devices. A name is saved with Enter or when you leave its field. The goal, the rules and what the
+coordinator remembers are saved when you leave them, or with **Save**. If a text changed on another
+device meanwhile, nothing is lost: both are shown, and you choose one. If something cannot be saved,
+your words stay with the reason, and closing the dialog asks first.
+
+- **General**: the name, the icon and the colour, the rules, the models, how many threads work at
+  once, whether threads go on after a usage limit, and the archive.
+- **Notifications**: how much the project notifies, see
+  [Choose how much it notifies](#choose-how-much-it-notifies).
+- **Memory**: the goal, whether the project has an end, and what the coordinator remembers.
+- **Places to work**: the computer, the folders of the project, and whether each new session in a
+  folder gets a copy of its own. That last one belongs to the folder, so it also counts outside the
+  project.
+- **Advanced**: **Pause**.
+
+To give the project another folder, choose one that the computer has in Whaleshark, or press **Find,
+make or clone one…**. A repository joins the project when its clone is done. If you close the dialog
+before that, the clone goes on, and you add its folder later.
+
+A new model for the coordinator counts from its next answer. After a new model for the threads, the
+app asks whether the open threads change as well. The first answer on a new model uses more of your
+plan, because it reads the whole conversation again. A line in each conversation says that its model
+was changed.
+
+Under **What the coordinator remembers** you can read and change each file and take one away with
+**Remove**. **Undo** brings it back until you leave the section. After that, the text is still kept on
+the computer of the project, but the app cannot show it yet. At the bottom you can ask the
+coordinator in your own words to remember or forget something. That arrives as a message in its chat.
+
+An amber mark on the gear says that a folder of the project was removed from Whaleshark. No thread
+starts there. Under **Places to work** you choose another folder or take it out. Taking a folder out
+of a project never changes the folder itself.
+
+While the project is archived, or its computer is away, you can read everything here but not change
+it. Only how much an archived project notifies can still be chosen. A project that you did not open
+since the app started can be read once its computer is back.
+
+On your phone, **Change the project** in the menu holds the most important of these.
+
+## Pause a project
+
+**Pause** in the menu of a project, or under **Advanced** in its settings, stops all its sessions at
+once. It does not ask, as nothing is lost. Until you press **Resume**:
+
+- No thread starts or goes on, no automation of the project runs, and the coordinator does not
+  answer. Messages that wait for a thread keep waiting.
+- A bar stands in the place of the message box, in the chat and in each thread. What you had written
+  there is back when the project goes on.
+- What waits for you stays, with its number, and with what you typed or marked. It cannot be answered
+  until you press **Resume**, which is also on each card. You can still open the thread, look at
+  finished work and put a card off for later.
+- You can still read everything, change the settings and archive the project.
+
+After that, up to two lines stand above the message box of the chat:
+
+- **The pause stopped 2 threads** names those that were cut off in the middle of an answer. Press a
+  name to open the thread, or **Let them go on** for all of them. The cross puts the line away on this
+  device until the next pause. A thread that was stopped says so in the list until it goes on.
+- **3 reports wait for the coordinator** means that threads ended while it could not hear of it. Press
+  **Go on** to tell it now, or write to it, which takes the reports along. This line also comes when
+  you stopped the coordinator yourself.
+
+On your phone you cannot pause a project yet.
+
 ## When it is done
 
 When the goal is reached, the coordinator says how it checked that, and may suggest what could come
-next. Press a suggestion to go on with it. You can also choose **Change the project** and save a new
-goal or turn on **Has no end**. The coordinator starts again without a message from you.
+next. Press a suggestion to go on with it. You can also save a new goal or turn on **Has no end**
+under **Memory** in the settings of the project, or with **Change the project** on your phone. The
+coordinator starts again without a message from you.
 
 To put a project away, choose **Archive the project** in its menu, or **Archive** on your phone. The
 app asks first. Its sessions stop and go with it, an answer in progress is cut off, and the

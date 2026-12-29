@@ -133,8 +133,9 @@ describe("the tab", () => {
     const card = button(/^Rules/);
     expect(card.textContent).not.toMatch(/[*_`#]/);
     await user.click(card);
-    await vi.waitFor(() => expect(focused()).toBe(tab("Rules")));
-    expect(inPane().getByRole("button", { name: "Change Rules" })).toBeTruthy();
+    await vi.waitFor(() => expect(focused()).toBe(screen.getByRole("textbox", { name: "Rules" })));
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(focused()).toBe(card));
   });
 
   test("a project without rules and files says what belongs here", async () => {
@@ -536,7 +537,7 @@ describe("adding", () => {
     const { user } = await shown();
     const plus = button("Add files");
     await user.click(plus);
-    await clickForDialog(user, /^Folders of the project/, "Change the project", plus);
+    await clickForDialog(user, /^Folders of the project/, "Project settings", plus);
   });
 });
 

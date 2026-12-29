@@ -5,6 +5,7 @@ import { attachmentIdSchema } from "./attachments.ts";
 import {
   entityIdSchema,
   linkWordSchema,
+  maxProjectNameLength,
   missionColorSchema,
   maxMissionCutOff,
   missionIdSchema,
@@ -16,6 +17,7 @@ import {
 } from "./directory.ts";
 import { fileVersionSchema } from "./files.ts";
 import { boundedText, safeCount } from "./messages.ts";
+import { realPathSchema } from "./paths.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { itemIdSchema } from "./timeline.ts";
 import { usageFiguresSchema } from "./usage.ts";
@@ -50,6 +52,8 @@ export const defaultMissionNotices = "coordinator-and-needs-you";
 export const missionLibraryFeature = "mission-library";
 export const missionPauseFeature = "mission-pause";
 export const missionLimitsFeature = "mission-limits";
+/** A server that announces it keeps a memory file that is removed. An older one deletes it for good. */
+export const missionKeptFilesFeature = "mission-kept-files";
 
 /** An app that announces it shows something useful in a mission whose coordinator is silent. */
 export const missionNamesFeature = "mission-names";
@@ -180,6 +184,18 @@ const openWord = z.string().regex(/^[a-z-]{1,32}$/);
 export const missionSchema = definition.extend({
   id: missionIdSchema,
   folders: z.array(entityIdSchema).max(missionLimits.folders),
+  /** Its folders that were removed from the server, which `folders` leaves out. Absent without any. */
+  goneFolders: z
+    .array(
+      z.object({
+        id: entityIdSchema,
+        name: boundedText(maxProjectNameLength),
+        path: realPathSchema,
+      }),
+    )
+    .max(missionLimits.folders)
+    .optional()
+    .catch(undefined),
   state: missionStateSchema,
   /**
    * What the server filled in because the person gave none: `goal`, `folder`. Leave out a word you

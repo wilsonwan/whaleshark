@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Schedules } from "./schedules/schedules.ts";
 import { DeliveryBlockedByMove, scheduled, type Scheduled } from "./schedules/delivery.ts";
 import { linkOf, missionAnswer, newsOf } from "./missions/link.ts";
+import type { ModelChoice } from "./missions/model-line.ts";
 import type { SentWords } from "./missions/named.ts";
 import { markedText } from "./missions/passed-on.ts";
 import { join } from "node:path";
@@ -19,6 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import { randomInt, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
+  type AgentModel,
   errorCode,
   type FolderCommand,
   type SessionMove,
@@ -459,6 +461,13 @@ export interface SessionsOptions {
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
+  /** The line that a session of a mission gets for another model or thinking level, if any. */
+  modelLine?: (
+    id: string,
+    before: ModelChoice,
+    now: ModelChoice,
+    offered: AgentModel | undefined,
+  ) => string | undefined;
   jobSecretGiven?: (session: string) => void;
   archiveJobs?: (session: string) => void;
   quickReplies?: () => QuickReplies | undefined;
@@ -1624,7 +1633,7 @@ export class Sessions implements ToolSessions {
           target: source ? "another model" : modelTarget(model, thinkingLevel),
           run: (opened) => opened.setModel(model, thinkingLevel, ultracode, fast),
           store: () =>
-            this.#storeModel(live, model, thinkingLevel, !!source, ultracode, storedFast),
+            this.#storeModel(live, model, thinkingLevel, !!source, ultracode, storedFast, offered),
           refused: (text) => new MethodError(errorCode.modelUnavailable, text),
         },
         params,
@@ -5438,7 +5447,9 @@ export class Sessions implements ToolSessions {
     byAgent: boolean,
     ultracode?: boolean,
     fast?: boolean,
+    offered?: AgentModel,
   ): void {
+    const before = live.record;
     const next = {
       ...live.record,
       model,
@@ -5450,6 +5461,8 @@ export class Sessions implements ToolSessions {
     live.record = next;
     live.suggestion = undefined;
     this.#put(live);
+    const line = this.#options.modelLine?.(next.id, before, next, offered);
+    if (line) this.#notice(live, line);
     if (byAgent) return this.#options.log(`Changed the model of session ${live.record.id}`);
     this.#options.log(
       `Set the model of session ${live.record.id} to ${model ?? "the agent's default"} and its thinking level to ${thinkingLevel ?? "the model's default"}`,

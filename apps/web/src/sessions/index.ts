@@ -178,7 +178,15 @@ export {
   runningBelow,
   sessionTitle,
 } from "./subagents";
-export { aheadText, agoText, dateTimeText, dayText, sinceText, untilText } from "./time";
+export {
+  aheadText,
+  agoText,
+  dateTimeText,
+  dayText,
+  momentText,
+  sinceText,
+  untilText,
+} from "./time";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";

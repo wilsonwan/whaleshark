@@ -1,5 +1,5 @@
 import { missionLimits } from "@whaleshark/protocol";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, Pause } from "lucide-react";
 import { memo, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Dot, TitleField } from "../sessions";
 import { cx, openInSidebar } from "../ui/classes";
@@ -26,6 +26,7 @@ export interface ProjectRowProps {
   asks: number;
   isWorking: boolean;
   isUnread: boolean;
+  isPaused: boolean;
   /** Whether the page shows it, or a session of it. */
   isOpen: boolean;
   /** Whether Tab stops at it. Only one row of the list does. */
@@ -55,7 +56,11 @@ export function RowSign({ sign, gives }: { sign: Sign | undefined; gives: string
     </span>
   ) : (
     <span aria-hidden className={cx(end, gives)}>
-      <Dot look={sign.kind} />
+      {sign.kind === "paused" ? (
+        <Pause className="size-3.5 stroke-[1.75]" />
+      ) : (
+        <Dot look={sign.kind} />
+      )}
     </span>
   );
 }
@@ -78,10 +83,23 @@ export function endButton(isShown: boolean) {
 }
 
 export const ProjectRow = memo(function ProjectRow(row: ProjectRowProps) {
-  const { id, title, asks, isWorking, isUnread, isOpen, isMenuOpen, isRenaming, isMoving } = row;
+  const {
+    id,
+    title,
+    asks,
+    isWorking,
+    isUnread,
+    isPaused,
+    isOpen,
+    isMenuOpen,
+    isRenaming,
+    isMoving,
+  } = row;
   const icon = <MissionIcon icon={row.icon} color={row.color} />;
-  const sign = signOf({ needsYou: asks, isWorking, unread: isUnread });
-  const words = signWords(sign);
+  const sign = signOf({ needsYou: asks, isWorking, unread: isUnread, isPaused });
+  const words =
+    [signWords(sign), isPaused && sign?.kind !== "paused" && "Paused"].filter(Boolean).join(", ") ||
+    undefined;
   const isHeavy = isUnread || asks > 0;
   const showsDots = isOpen || isMenuOpen;
   return (

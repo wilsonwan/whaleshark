@@ -5,6 +5,8 @@ import { useSessionReference, useSource, type Session } from "../sessions";
 import { PageHeader } from "../shell";
 import { ArchivedBar } from "./ArchivedBar";
 import { tintOf } from "./looks";
+import { PausedBar } from "./PausedBar";
+import { PauseLock } from "./PauseLock";
 import { useMission, useSessionsOf } from "./use";
 
 /** The chat with the coordinator of a project. */
@@ -47,7 +49,13 @@ export function MissionView({
           <p className="min-h-0 flex-1 p-5 text-muted">
             {session === null ? "The coordinator has not started yet." : "Loading the chat…"}
           </p>
-          {archived && <div className={`${composerColumn} pb-2`}>{archived}</div>}
+          <div className={`${composerColumn} pb-2 empty:hidden`}>
+            {archived ?? (
+              <PauseLock machine={machine} mission={id}>
+                <PausedBar />
+              </PauseLock>
+            )}
+          </div>
         </>
       )}
     </section>

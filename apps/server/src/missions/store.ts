@@ -177,7 +177,15 @@ export class MissionStore {
       created INTEGER NOT NULL,
       updated INTEGER NOT NULL,
       PRIMARY KEY (mission, part)
-    ) STRICT;`);
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS mission_files_removed (
+      mission TEXT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      text TEXT NOT NULL,
+      updated INTEGER NOT NULL,
+      removed INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS mission_files_removed_mission ON mission_files_removed (mission);`);
   }
 
   all(): StoredMission[] {
@@ -231,6 +239,15 @@ export class MissionStore {
       .prepare(
         `SELECT 1 FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind') = 'agent'
         AND trim(json_extract(body, '$.text')) <> '' LIMIT 1`,
+      )
+      .get(session);
+  }
+
+  hasMessage(session: string): boolean {
+    return !!this.#db
+      .prepare(
+        `SELECT 1 FROM timeline_items WHERE session_id=? AND json_extract(body, '$.kind') = 'user'
+        LIMIT 1`,
       )
       .get(session);
   }
@@ -609,10 +626,17 @@ export class MissionStore {
     return row && { name, text: String(row.text), updatedAt: Number(row.updated) };
   }
 
+  /** Null removes the file and keeps its text apart. Runs in the transaction of the caller. */
   writeFile(mission: string, name: string, content: string | null, now: number): void {
-    if (content === null)
+    if (content === null) {
+      this.#db
+        .prepare(
+          `INSERT INTO mission_files_removed (mission,name,text,updated,removed)
+          SELECT mission,name,text,updated,? FROM mission_files WHERE mission=? AND name=?`,
+        )
+        .run(now, mission, name);
       this.#db.prepare("DELETE FROM mission_files WHERE mission=? AND name=?").run(mission, name);
-    else
+    } else
       this.#db
         .prepare(
           `INSERT INTO mission_files (mission,name,text,updated) VALUES (?,?,?,?)

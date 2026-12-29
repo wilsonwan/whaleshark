@@ -178,23 +178,30 @@ describe("the ways to begin", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  test("“Add a folder” opens the change of the project with the menu of the context", async () => {
+  test("“Add a folder” opens the settings where a folder is chosen, and says first what that means", async () => {
     const { user, source } = await open(projectWith(nameOnly));
     await words();
     await user.click(start("Add a folder"));
-    const change = within(await screen.findByRole("dialog", { name: "Change the project" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Folder" }));
-    await user.click(await screen.findByRole("button", { name: "Choose" }));
-    const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
-    await user.click(list.getByRole("button", { name: "website" }));
+    const settings = within(await screen.findByRole("dialog", { name: "Project settings" }));
+    const choice = await settings.findByRole("combobox", { name: "Add a folder" });
+    await waitFor(() => expect(document.activeElement).toBe(choice));
     const call = vi.spyOn(source.missions!, "call");
-    await user.click(change.getByRole("button", { name: "Save" }));
-    expect(call).toHaveBeenCalledWith("missions.update", {
-      id: missionId,
-      folders: ["p2"],
-      ifUnchanged: { folders: ["private"] },
-    });
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: /website/ }));
+    const use = within(
+      await screen.findByRole("dialog", { name: "Let this project use a folder?" }),
+    );
+    expect(call).not.toHaveBeenCalledWith("missions.update", expect.anything());
+    await user.click(use.getByRole("button", { name: "Choose" }));
+    await waitFor(() =>
+      expect(call).toHaveBeenCalledWith("missions.update", {
+        id: missionId,
+        folders: ["private", "p2"],
+        ifUnchanged: { folders: ["private"] },
+      }),
+    );
+    expect(await settings.findByRole("button", { name: "Remove website" })).toBeTruthy();
+    await user.click(settings.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(document.activeElement).toBe(start("Add a folder")));
   });
 
@@ -229,68 +236,56 @@ describe("a project without a goal", () => {
     expect(await screen.findByText("There is no goal yet.")).toBeTruthy();
   });
 
-  async function change(source: ReturnType<typeof createMockSource>) {
-    const app = await open(source);
-    await app.user.click(await screen.findByRole("button", { name: "Project menu" }));
-    await app.user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
+  test("the settings leave its goal empty, and it goes on without an end until it has one", async () => {
+    const { user, source } = await open(projectWith(nameOnly));
+    const call = vi.spyOn(source.missions!, "call");
+    await user.click(await screen.findByRole("button", { name: "Project settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Memory" }));
     const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
-    const call = vi.spyOn(app.source.missions!, "call");
-    const save = () => app.user.click(screen.getByRole("button", { name: "Save" }));
-    return { ...app, goal, call, save };
-  }
-
-  test("its goal may stay empty, and is not sent", async () => {
-    const { user, goal, call, save } = await change(projectWith(nameOnly));
+    const end = () => screen.getByRole("switch", { name: "Has no end" });
     expect(goal.value).toBe("");
-    expect(screen.getByRole("switch", { name: "Has no end" }).ariaDisabled).toBe("true");
-    expect(screen.queryByRole("button", { name: /^Take out/ })).toBeNull();
-    const name = screen.getByRole("textbox", { name: "Name" });
-    await user.clear(name);
-    await user.type(name, "Coffee timer");
-    await save();
-    expect(call).toHaveBeenCalledWith("missions.update", {
-      id: missionId,
-      title: "Coffee timer",
-      ifUnchanged: { title: "Tea timer" },
-    });
-  });
-
-  test("a goal that is given is sent beside the one the server had", async () => {
-    const { user, goal, call, save } = await change(projectWith(nameOnly));
+    expect([end().ariaChecked, end().ariaDisabled]).toEqual(["true", "true"]);
     await user.type(goal, "Boil water");
-    await user.click(screen.getByRole("switch", { name: "Has no end" }));
-    await save();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(end().ariaDisabled).not.toBe("true"));
     expect(call).toHaveBeenCalledWith("missions.update", {
       id: missionId,
       goal: "Boil water",
+      ifUnchanged: { goal: "Tea timer" },
+    });
+    await user.click(end());
+    expect(call).toHaveBeenLastCalledWith("missions.update", {
+      id: missionId,
       endless: false,
-      ifUnchanged: { goal: "Tea timer", endless: true },
+      ifUnchanged: { endless: true },
     });
   });
 
-  test("the private folder stays out of the list and of what is sent", async () => {
-    const { user, call, save } = await change(
-      projectWith({ ...nameOnly, folders: ["private", "p1"] }),
-    );
-    const out = screen.getAllByRole("button", { name: /^Take out/ });
-    expect(out.map((one) => one.ariaLabel)).toEqual(["Take out whale"]);
+  test("a folder that is still to be found is asked for after what it means, and gets the focus", async () => {
+    const { user } = await open(projectWith(nameOnly));
+    await words();
+    await user.click(start("Add a folder"));
+    const find = await screen.findByRole("button", { name: "Find, make or clone one…" });
+    await user.click(find);
+    await user.click(await screen.findByRole("button", { name: "Choose" }));
+    const add = within(await screen.findByRole("dialog", { name: "Add folder" }));
+    await waitFor(() => expect(document.activeElement).toBe(add.getByRole("textbox")));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(find));
+  });
+
+  test("its private folder is not in the list and stays with the project", async () => {
+    const { user, source } = await open(projectWith({ ...nameOnly, folders: ["private", "p2"] }));
+    const call = vi.spyOn(source.missions!, "call");
+    await user.click(await screen.findByRole("button", { name: "Project settings" }));
+    await user.click(await screen.findByRole("tab", { name: "Places to work" }));
+    const out = await screen.findAllByRole("button", { name: /^Remove / });
+    expect(out.map((one) => one.ariaLabel)).toEqual(["Remove website"]);
     await user.click(out[0]!);
-    await save();
-    expect(call).toHaveBeenCalledWith("missions.update", {
+    expect(call).toHaveBeenLastCalledWith("missions.update", {
       id: missionId,
       folders: ["private"],
-      ifUnchanged: { folders: ["private", "p1"] },
+      ifUnchanged: { folders: ["private", "p2"] },
     });
-  });
-
-  test("a goal and a folder that were given are still needed", async () => {
-    const { user, goal, call, save } = await change(projectWith({ opening: "waits" }));
-    await user.clear(goal);
-    await user.click(screen.getByRole("button", { name: "Take out whale" }));
-    await save();
-    expect(screen.getByText("Say what the goal is.")).toBeTruthy();
-    expect(screen.getByText("Choose a folder to work in.")).toBeTruthy();
-    expect(document.activeElement).toBe(goal);
-    expect(call).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,8 @@
 import { Check } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { Session } from "../sessions";
 import { Button } from "../ui/Button";
+import { PauseLines } from "./PauseLines";
 import { reopen } from "./thread-acts";
 import {
   canEditThreads,
@@ -15,14 +16,19 @@ import {
 import { ThreadNotices } from "./ThreadFloat";
 
 /**
- * What stands above the message box of a session of a project: that its thread is resolved, and what
- * went wrong with a thread while the pane of the project does not show it.
+ * What stands above the message box of a session of a project: that its thread is resolved, what
+ * went wrong with a thread while the pane of the project does not show it, and in the chat what a
+ * pause left over.
  */
 export function ThreadBar({ session, as }: { session: Session; as: "page" | "chat" | "thread" }) {
   const { machine, mission, parent } = session;
   const desk = useThreadDesk(machine, parent == null ? mission?.id : undefined);
   if (!desk) return null;
-  return <Shown desk={desk} session={session} thread={mission?.part} as={as} />;
+  return (
+    <Shown desk={desk} session={session} thread={mission?.part} as={as}>
+      {as === "chat" && <PauseLines desk={desk} session={session} />}
+    </Shown>
+  );
 }
 
 function Shown({
@@ -30,11 +36,13 @@ function Shown({
   session: { id },
   thread: part,
   as,
+  children,
 }: {
   desk: ThreadDesk;
   session: Session;
   thread: string | undefined;
   as: "page" | "chat" | "thread";
+  children: ReactNode;
 }) {
   const { store, mission } = desk;
   useEffect(() => store.follow(mission), [store, mission]);
@@ -49,6 +57,7 @@ function Shown({
   return (
     <div className="flex min-w-0 flex-col gap-2 has-[>:not(:empty)]:pb-2">
       {(isInPane || !hasPane) && <ThreadNotices desk={desk} onlyTroubles={!isInPane} />}
+      {children}
       {isResolved && (
         <div
           role="group"

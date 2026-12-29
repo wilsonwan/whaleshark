@@ -937,7 +937,7 @@ With `held-messages`, a follow-up with `held: true` may already have reached the
 A session holds the id of its chosen `model`, or `null` for the agent's default, and the id of its chosen `thinkingLevel`, or `null` for the model's default. `thinkingLevel` is `null` whenever `model` is `null`. The agent's own list, from `agents.models`, is the truth: a model or level that is not in it is refused, and never mapped to another.
 
 - `sessions.start` takes the optional `model` and `thinkingLevel`. A `thinkingLevel` without a `model` fails with `invalid_params`. A `model` is checked against the agent's list, which the server reads first when it holds none: the model must be in the list and the level, when given, one of that model's levels. Otherwise the start fails with `model_unavailable` and creates no session. A `model` for an agent that does not declare `models` fails with `unsupported`.
-- `sessions.setModel` takes `session`, `model` and `thinkingLevel`, each an id or `null`, switches them together, and replies with an empty object. It works in any state. The same checks apply as at start, and a `thinkingLevel` with a `null` model fails with `invalid_params`.
+- `sessions.setModel` takes `session`, `model` and `thinkingLevel`, each an id or `null`, switches them together, and replies with an empty object. It works in any state. The same checks apply as at start, and a `thinkingLevel` with a `null` model fails with `invalid_params`. A thread or a coordinator of a mission that has a message already then gets a `notice` with the new model and level in its conversation, whoever changed them.
 - When the session's agent is running, the server asks it to switch, and stores both values only when the agent took the switch. An agent that refuses fails the method with `model_unavailable` and the agent's text. When the running process does not know a model that the agent's list has, such as after a sign-in made since it started, the server stores both values, lets a running turn end with the old model, and opens the agent again for the next turn. A switch that could not be made, because the agent ended or the call failed, fails with `agent_unavailable` and its text. A switch the agent did not answer within 10 seconds fails with `timed_out`. A failed switch leaves the stored values as they were.
 - When the agent is not running, the server stores both values at once, and the next start of the agent uses them.
 - A switch during a turn applies from the agent's next request to its model. Requests already open stay open.
@@ -3361,7 +3361,16 @@ and `endless` for one without an end.
   moves `seenAt`.
 - `missions.readFile` and `missions.writeFile` read and change a file of the
   memory. With an `ifUpdatedAt` that is not the current one, a write gives
-  `conflict`. `index.md` goes to every session at its start.
+  `conflict`. `index.md` goes to every session at its start. A server that
+  announces `mission-kept-files` keeps the last text of a file that is removed;
+  an older one deletes it for good. No method reads what is kept.
+
+The results of `create`, `get`, `update` and `archive` can have `goneFolders`:
+`id`, `name` and `path` of the folders of the mission that were removed from the
+server, at most 20. `folders` leaves them out, and nothing starts in them. An
+update of `folders` stores the list it is given, so they leave the mission with
+it. Absent when there are none, and from an older server. They are not in the
+entity `mission`.
 
 A server that announces `mission-looks` also keeps a `color`: a word of
 lower-case letters and hyphens, at most 32, or empty for none. The apps know

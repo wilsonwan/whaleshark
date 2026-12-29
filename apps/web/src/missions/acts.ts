@@ -193,6 +193,12 @@ export const archive = (project: Project, archived: boolean) =>
     await project.store.call("missions.archive", { id: project.id, archived });
   });
 
+/** Stops all sessions of a project and keeps anything new from starting, or lets it go on. */
+export const pause = (project: Project, paused: boolean) =>
+  act(project, {}, async () => {
+    await project.store.call("missions.pause", { id: project.id, paused });
+  });
+
 export async function chooseNotices({ store, id }: Project, notify: MissionNoticeLevel) {
   try {
     await store.call("missions.update", { id, notify });

@@ -542,19 +542,6 @@ test("a new project survives losing the connection before the first project star
   expect(form().getByDisplayValue("Book a lesson.")).toBeTruthy();
 });
 
-test("changing a project offers only ordinary folders", async () => {
-  const { user, source } = await open();
-  act(() => source.put({ projects: [{ ...project("private"), withoutFolder: true }] }));
-  await user.click(await screen.findByRole("button", { name: "Project menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  await user.click(await screen.findByRole("button", { name: "Add context" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Folder" }));
-  await user.click(await screen.findByRole("button", { name: "Choose" }));
-  const list = within(await screen.findByRole("dialog", { name: "Add a folder" }));
-  expect(list.getByRole("button", { name: "website" })).toBeTruthy();
-  expect(list.queryByRole("button", { name: "private" })).toBeNull();
-});
-
 test("the coordinator's own session shows as its project", async () => {
   const { source } = await open();
   act(() => showView({ kind: "session", id: "mine" }));
@@ -607,85 +594,34 @@ test.each(["Ask about this", "Ask in side chat"])(
   },
 );
 
-test.each(["Create project", "Save"])(
-  "%s prevents edits until the project is saved",
-  async (action) => {
-    const source =
-      action === "Save"
-        ? friendsSource()
-        : createMockSource({ projects: [project("p1")], sessions: [] });
-    const { user } = renderApp({ source });
-    if (action === "Save") {
-      await user.click(sidebar().getByRole("button", { name: title }));
-      await user.click(await screen.findByRole("button", { name: "Project menu" }));
-      await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-    } else {
-      await user.click(sidebar().getByRole("button", { name: "Projects" }));
-      await user.click(await screen.findByRole("button", { name: "New project" }));
-      await user.type(await screen.findByRole("textbox", { name: "Name" }), "Kite school");
-    }
-    const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
-    await user.clear(goal);
-    await user.type(goal, "Book a lesson");
-    vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
-    await user.click(button(action));
-    if (action === "Save") expect(button(action).hasAttribute("disabled")).toBe(true);
-    else expect(button("Creating…").ariaDisabled).toBe("true");
-    await user.type(goal, " later");
-    expect(goal.value).toBe("Book a lesson");
-  },
-);
-
-test("renaming a project keeps the goal saved on another device", async () => {
-  const { user, source } = await open();
-  await user.click(await screen.findByRole("button", { name: "Project menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  const field = await screen.findByRole("textbox", { name: "Name" });
-  await act(async () => {
-    await source.missions!.call("missions.update", { id: missionId, goal: "New goal" });
-  });
-  await user.clear(field);
-  await user.type(field, "New title");
-  const call = vi.spyOn(source.missions!, "call");
-  await user.click(button("Save"));
-  expect(call).toHaveBeenCalledWith("missions.update", {
-    id: missionId,
-    title: "New title",
-    ifUnchanged: { title },
-  });
-  const { mission } = await source.missions!.call("missions.get", { id: missionId });
-  expect(mission).toMatchObject({ title: "New title", goal: "New goal" });
+test("Create project prevents edits until the project is saved", async () => {
+  const source = createMockSource({ projects: [project("p1")], sessions: [] });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: "Projects" }));
+  await user.click(await screen.findByRole("button", { name: "New project" }));
+  await user.type(await screen.findByRole("textbox", { name: "Name" }), "Kite school");
+  const goal = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Goal" });
+  await user.clear(goal);
+  await user.type(goal, "Book a lesson");
+  vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
+  await user.click(button("Create project"));
+  expect(button("Creating…").ariaDisabled).toBe("true");
+  await user.type(goal, " later");
+  expect(goal.value).toBe("Book a lesson");
 });
 
-test("saving an unchanged project closes without writing it", async () => {
+test("a stale edit of the rules stays open and shows a conflict", async () => {
   const { user, source } = await open();
-  await user.click(await screen.findByRole("button", { name: "Project menu" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  const call = vi.spyOn(source.missions!, "call");
-  await user.click(button("Save"));
-  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull());
-  expect(call).not.toHaveBeenCalledWith("missions.update", expect.anything());
-});
-
-test.each(["Goal", "Rules"])("a stale %s edit stays open and shows a conflict", async (name) => {
-  const app = await open();
-  const { user, source } = app;
-  if (name === "Goal") {
-    await user.click(await screen.findByRole("button", { name: "Project menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  } else {
-    await openRules(app.user);
-    await user.click(await screen.findByRole("button", { name: "Change Rules" }));
-  }
-  const field = await screen.findByRole("textbox", { name });
-  const key = name === "Goal" ? "goal" : "rules";
+  await openRules(user);
+  await user.click(await screen.findByRole("button", { name: "Change Rules" }));
+  const field = await screen.findByRole("textbox", { name: "Rules" });
   await act(async () => {
-    await source.missions!.call("missions.update", { id: missionId, [key]: "Phone" });
+    await source.missions!.call("missions.update", { id: missionId, rules: "Phone" });
   });
   await user.clear(field);
   await user.type(field, "Desktop");
   await user.click(button("Save"));
-  expect((await source.missions!.call("missions.get", { id: missionId })).mission[key]).toBe(
+  expect((await source.missions!.call("missions.get", { id: missionId })).mission.rules).toBe(
     "Phone",
   );
   expect(await screen.findByText(/changed elsewhere/)).toBeTruthy();
@@ -707,16 +643,10 @@ test.each([true, false])("approval answers only blocking work, blocks %s", async
   });
 });
 
-test.each(["Goal", "Rules", "Memory"])("the %s stays locked until save finishes", async (name) => {
-  const app = await open();
-  const { user, source } = app;
-  if (name === "Goal") {
-    await user.click(await screen.findByRole("button", { name: "Project menu" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Change the project" }));
-  } else {
-    await openRules(app.user);
-    await user.click(await screen.findByRole("button", { name: "Change " + name }));
-  }
+test.each(["Rules", "Memory"])("the %s stays locked until save finishes", async (name) => {
+  const { user, source } = await open();
+  await openRules(user);
+  await user.click(await screen.findByRole("button", { name: "Change " + name }));
   const field = await screen.findByRole("textbox", { name });
   await user.type(field, " More");
   vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
@@ -1033,7 +963,7 @@ test("a level of a later server is none of the choices", async () => {
 
 test("a server that sends no level has no choice of notices", async () => {
   await noticeMenu();
-  expect(await screen.findByRole("menuitem", { name: "Change the project" })).toBeTruthy();
+  expect(await screen.findByRole("menuitem", { name: "Project settings" })).toBeTruthy();
   expect(screen.queryByRole("menuitem", { name: /^Notifications/ })).toBeNull();
 });
 

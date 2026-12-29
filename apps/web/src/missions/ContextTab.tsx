@@ -52,13 +52,13 @@ import { useLibrary, withEntry, withoutEntry } from "./library-store";
 import { isBelow, libraryView, type LibraryRow, type ShownKind } from "./library-view";
 import { makerOf } from "./library-words";
 import { NewFolder } from "./NewFolder";
-import { ProjectLayer } from "./ProjectLayer";
+import { openProjectSettings } from "./settings/open";
 import { RemovedFiles } from "./RemovedFiles";
 import { RoomLine } from "./RoomLine";
 import { RulesCard } from "./RulesCard";
 import { UndoRemoval } from "./UndoRemoval";
 import { pinsDropped, useFileDrop } from "./use-file-drop";
-import { useProject, type ShownMission, type useSessionsOf } from "./use";
+import { type ShownMission, type useSessionsOf } from "./use";
 
 interface KeyedRow extends LibraryRow {
   key: string;
@@ -111,7 +111,6 @@ export function ContextTab({
     row: LibraryRow;
     gone: readonly MissionLibraryEntry[];
   }>();
-  const [isChangingFolders, changeFolders] = useState(false);
 
   const entries = list?.entries ?? nothing;
   if (removal && entries.some(({ id }) => id === removal.row.entry.id)) setRemoval(undefined);
@@ -430,7 +429,13 @@ export function ContextTab({
                   onFiles={() => files.current?.click()}
                   onFolder={() => folders.current?.click()}
                   onNewFolder={() => setNaming(true)}
-                  onFoldersOfProject={() => changeFolders(true)}
+                  onFoldersOfProject={() =>
+                    openProjectSettings(
+                      { machine: sessions.machine, id },
+                      { section: "places" },
+                      wayBack,
+                    )
+                  }
                 />
               )}
               <FileSearch
@@ -572,14 +577,6 @@ export function ContextTab({
           hasOthers={adding.step.hasOthers}
           opener={wayBack}
           onAnswer={adder.answer}
-        />
-      )}
-      {isChangingFolders && (
-        <FoldersOfProject
-          machine={sessions.machine}
-          id={id}
-          opener={wayBack}
-          onClose={() => changeFolders(false)}
         />
       )}
     </div>
@@ -735,30 +732,5 @@ function FileItems({
         </>
       )}
     </>
-  );
-}
-
-function FoldersOfProject({
-  machine,
-  id,
-  opener,
-  onClose,
-}: {
-  machine: string;
-  id: string;
-  opener: () => HTMLElement | null;
-  onClose: () => void;
-}) {
-  const project = useProject(machine, id);
-  if (!project) return null;
-  return (
-    <ProjectLayer
-      kind="change"
-      project={project}
-      anchor={opener}
-      opener={opener}
-      onArchive={() => {}}
-      onClose={onClose}
-    />
   );
 }

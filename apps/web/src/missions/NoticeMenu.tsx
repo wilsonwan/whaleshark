@@ -16,7 +16,8 @@ const words: Record<MissionNoticeLevel, { label: string; detail: string }> = {
   },
   nothing: { label: "Nothing", detail: "The marks in the app stay" },
 };
-const levels = missionNoticeLevels.map((value) => ({ value, ...words[value] }));
+/** The levels with their words, from the most to the least. */
+export const noticeLevels = missionNoticeLevels.map((value) => ({ value, ...words[value] }));
 
 /** How much a project notifies. A server that does not know of it has no such choice. */
 export function NoticeMenu({
@@ -27,12 +28,12 @@ export function NoticeMenu({
   onChange: (level: MissionNoticeLevel) => void;
 }) {
   if (data.notify === undefined) return null;
-  const chosen = levels.find(({ value }) => value === data.notify);
+  const chosen = noticeLevels.find(({ value }) => value === data.notify);
   return (
     <MenuSubmenu label="Notifications" icon={<Bell />} end={chosen?.label} disabled={isAway}>
       <MenuChoice
         label="Notifications"
-        options={levels}
+        options={noticeLevels}
         value={chosen?.value}
         disabled={isAway}
         onChange={onChange}

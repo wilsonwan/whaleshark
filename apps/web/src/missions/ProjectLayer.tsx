@@ -1,14 +1,11 @@
-import type { Mission } from "@whaleshark/protocol";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { SourceProvider } from "../sessions";
+import { useRef } from "react";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { AnchoredPopover } from "../ui/Popover";
 import type { Project } from "./acts";
-import { EditMission } from "./EditMission";
 import { LookFields } from "./LookFields";
 
-export type LayerKind = "look" | "change" | "archive";
+export type LayerKind = "look" | "archive";
 
 /** What an entry of the menu opens over the page. */
 export function ProjectLayer({
@@ -16,14 +13,11 @@ export function ProjectLayer({
   project,
   anchor,
   opener,
-  addsContext,
   onArchive,
   onClose,
 }: {
   kind: LayerKind;
   project: Project;
-  /** Opens the menu of what can be added to the context with the change of the project. */
-  addsContext?: boolean;
   /** Where the popover for the look stands. */
   anchor: () => Element | null;
   /** What gets the focus back. */
@@ -44,15 +38,6 @@ export function ProjectLayer({
           <LookFields store={project.store} row={project} />
         </AnchoredPopover>
       );
-    case "change":
-      return (
-        <ChangeProject
-          project={project}
-          addsContext={addsContext}
-          finalFocus={finalFocus}
-          onClose={onClose}
-        />
-      );
     case "archive":
       return (
         <ArchiveQuestion
@@ -67,60 +52,7 @@ export function ProjectLayer({
 
 type FinalFocus = () => HTMLElement | true;
 
-function ChangeProject({
-  project: { id, store, source, machine, data },
-  addsContext,
-  finalFocus,
-  onClose,
-}: {
-  project: Project;
-  addsContext: boolean | undefined;
-  finalFocus: FinalFocus;
-  onClose: () => void;
-}) {
-  useSyncExternalStore(store.subscribe, () => store.known(id) ?? store.failure(id));
-  useEffect(() => store.follow(id), [store, id]);
-  const [mission, begin] = useState<Mission>();
-  const known = store.known(id)?.mission;
-  if (!mission && known && known.updatedAt >= data.updatedAt) begin(known);
-  const failure = store.failure(id);
-  if (mission)
-    return (
-      <SourceProvider source={source.forMachine?.(machine) ?? source}>
-        <EditMission
-          store={store}
-          mission={mission}
-          addsContext={addsContext}
-          finalFocus={finalFocus}
-          onClose={onClose}
-        />
-      </SourceProvider>
-    );
-  return (
-    <Dialog
-      open
-      size="large"
-      title="Change the project"
-      finalFocus={finalFocus}
-      onOpenChange={(next) => !next && onClose()}
-    >
-      {failure ? (
-        <div role="alert" className="flex flex-col items-start gap-2">
-          {failure}
-          <Button size="small" onClick={() => store.retry(id)}>
-            Try again
-          </Button>
-        </div>
-      ) : (
-        <p role="status" className="text-muted">
-          Reading the project…
-        </p>
-      )}
-    </Dialog>
-  );
-}
-
-function ArchiveQuestion({
+export function ArchiveQuestion({
   title,
   finalFocus,
   onArchive,
