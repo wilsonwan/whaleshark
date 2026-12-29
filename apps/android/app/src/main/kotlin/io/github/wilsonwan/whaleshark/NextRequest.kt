@@ -108,7 +108,13 @@ private fun HomeSource.waitingSessions(): List<Waiting> {
         directory.entities.values.mapNotNull { entity ->
             val row = entity.data as? EntityData.Session ?: return@mapNotNull null
             val request = row.waiting ?: return@mapNotNull null
-            if (directory.ownerOf(entity.id) != null) return@mapNotNull null
+            val hidden =
+                when (val owner = directory.ownerOf(entity.id)) {
+                    null -> false
+                    is MissionOf -> directory.mission(owner.mission)?.archivedAt != null
+                    is RunOf -> true
+                }
+            if (hidden) return@mapNotNull null
             Waiting(id, owner, connection, epoch, entity.id, request)
         }
     }

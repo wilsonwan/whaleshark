@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -290,56 +291,63 @@ private fun ConversationBody(
             open(DEVICE)
         }
     }
+    val low = LocalWindowInfo.current.containerDpSize.height < lowForWriting
     val box: @Composable (Dp) -> Unit = { room ->
-        Column {
-            val move = row?.session?.move
-            val moving = sessions?.moving
-            if (moving != null && (move != null || moving.busy(id) || moving.failure(id) != null))
-                MoveStatus(moving, id, move, connection, room) { menu = MenuStep.MOVE }
-            if (
-                row != null &&
-                    controls != null &&
-                    !move.blocksWriting &&
-                    row.session.completedMove == null &&
-                    !sessions.moving.starting(id)
-            )
-                key(controls) {
-                    val session = row.session
-                    val name = row.agentName(sessions.agents)
-                    if (summary?.kind == "secret" && request != null)
-                        key(request) { SecretSheet(request, state, name, row.project, machine) }
-                    val store = sessions.timeline.collectAsState().value
-                    val waiting = openRequests(store?.takeIf { it.session == id }?.snapshot)
-                    val answered = controls.files.asking
-                    val files =
-                        if (connection == null || summary == null && answered == null) emptyList()
-                        else controls.files.of(waiting, summary?.id.orEmpty(), connection)
-                    val open = waiting.size - maxOf(files.size - 1, 0)
-                    val asked =
-                        answered != null && connection != null ||
-                            session.state == SessionState.NEEDS_YOU &&
-                                connection != null &&
-                                !loading &&
-                                request?.closed != true &&
-                                (session.request == null || request != null)
-                    Column {
-                        if (controls.answered && !asked && summary == null)
-                            NextPill(controls, nextRequest)
-                        Composer(
-                            controls,
-                            session,
-                            subagents?.children.orEmpty(),
-                            machine,
-                            state,
-                            room,
-                            if (asked) Ask(answered ?: request, connection, name, open, files)
-                            else null,
-                        ) {
-                            store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
+        val inCard = sessions?.cards?.chat?.takeIf { it.chat == id }?.writing != null
+        if (!low || !inCard)
+            Column {
+                val move = row?.session?.move
+                val moving = sessions?.moving
+                if (
+                    moving != null &&
+                        (move != null || moving.busy(id) || moving.failure(id) != null)
+                )
+                    MoveStatus(moving, id, move, connection, room) { menu = MenuStep.MOVE }
+                if (
+                    row != null &&
+                        controls != null &&
+                        !move.blocksWriting &&
+                        row.session.completedMove == null &&
+                        !sessions.moving.starting(id)
+                )
+                    key(controls) {
+                        val session = row.session
+                        val name = row.agentName(sessions.agents)
+                        if (summary?.kind == "secret" && request != null)
+                            key(request) { SecretSheet(request, state, name, row.project, machine) }
+                        val store = sessions.timeline.collectAsState().value
+                        val waiting = openRequests(store?.takeIf { it.session == id }?.snapshot)
+                        val answered = controls.files.asking
+                        val files =
+                            if (connection == null || summary == null && answered == null)
+                                emptyList()
+                            else controls.files.of(waiting, summary?.id.orEmpty(), connection)
+                        val open = waiting.size - maxOf(files.size - 1, 0)
+                        val asked =
+                            answered != null && connection != null ||
+                                session.state == SessionState.NEEDS_YOU &&
+                                    connection != null &&
+                                    !loading &&
+                                    request?.closed != true &&
+                                    (session.request == null || request != null)
+                        Column {
+                            if (controls.answered && !asked && summary == null)
+                                NextPill(controls, nextRequest)
+                            Composer(
+                                controls,
+                                session,
+                                subagents?.children.orEmpty(),
+                                machine,
+                                state,
+                                room,
+                                if (asked) Ask(answered ?: request, connection, name, open, files)
+                                else null,
+                            ) {
+                                store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0
+                            }
                         }
                     }
-                }
-        }
+            }
     }
     val mission = directory.coordinatedBy(row)
     val desk = LocalHub.current?.desk

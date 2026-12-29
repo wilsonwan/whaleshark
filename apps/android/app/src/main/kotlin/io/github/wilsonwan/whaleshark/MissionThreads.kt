@@ -195,6 +195,12 @@ internal fun List<ThreadSession>.works(): Boolean {
         ThreadState.WORKING
 }
 
+/** The id of the thread that each ask is about, by the id of the ask. */
+internal fun MissionDetail.partsAsked(directory: DirectorySnapshot): Map<String, String> {
+    val threads = missionThreads(this, directory).threads
+    return buildMap { for (thread in threads) for (ask in thread.asks) put(ask.id, thread.id) }
+}
+
 /** The threads of a project, with one pass over the sessions of the [directory]. */
 internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot): MissionThreads {
     val mission = detail.mission.id

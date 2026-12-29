@@ -259,9 +259,11 @@ internal fun ShellScreen(shell: Shell) {
         else if (uncovered && currentMachine != null)
             session?.let { NoticeDestination(currentMachine.entry.id, it) }
         else null
-    DisposableEffect(watch, screen) {
-        watch?.screen(screen)
-        onDispose { watch?.screen(null) }
+    val chat = source?.cards?.chat?.takeIf { uncovered && it.chat == session }
+    val screens = setOfNotNull(screen) + chat?.requestsOnScreen().orEmpty()
+    DisposableEffect(watch, screens, chat) {
+        watch?.screen(*screens.toTypedArray()) { chat?.brings(it) == true }
+        onDispose { watch?.screen() }
     }
     fun leaveLinks() = machines?.forEach { it.sessions?.links?.close() }
     fun openLink(machine: Machine, link: LinkVisit) {

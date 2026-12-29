@@ -42,8 +42,8 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalLookColors
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
-private val roomForForm = 204.dp
-private val roomForApproval = 160.dp
+internal val roomForForm = 204.dp
+internal val roomForApproval = 160.dp
 internal val tallestSubject = 220.dp
 internal val requestEdge = 1.5.dp
 
@@ -296,7 +296,7 @@ private fun RequestTop(ask: Ask, color: Color, announce: Boolean, collapse: () -
     }
 }
 
-private val requestTitle
+internal val requestTitle
     @Composable get() = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
 
 /** The line above the message box that a collapsed request leaves. */
@@ -398,7 +398,7 @@ private fun Ask.short(): Pair<String, String> =
             }
         }
 
-private fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawBehind {
+internal fun Modifier.requestScrollBar(scroll: ScrollState, color: Color) = drawBehind {
     val range = scroll.maxValue
     val inset = 12.dp.toPx()
     val track = size.height - 2 * inset
@@ -452,8 +452,9 @@ internal fun Explained(text: String) =
         style = MaterialTheme.typography.bodyMedium,
     )
 
+/** What [details] ask for, in full. Questions are answered in it. */
 @Composable
-private fun RequestBody(details: RequestDetails, request: PendingRequest) {
+internal fun RequestBody(details: RequestDetails, request: PendingRequest) {
     when (details) {
         is RequestDetails.Secret -> {
             ProvideTextStyle(requestTitle) { Revealed(details.label) }
@@ -512,7 +513,7 @@ internal fun ButtonPair(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun RequestButtons(
+internal fun RequestButtons(
     details: RequestDetails,
     request: PendingRequest,
     connection: Connected,
@@ -540,34 +541,40 @@ private fun RequestButtons(
                     submit(Answer.Trust(true))
                 }
             }
-        is RequestDetails.Questions -> {
-            val responses = request.responses
-            val answer = Answer.Questions(responses.map { it.answer() })
-            val disabled =
-                when {
-                    !enabled -> "Sending the answer."
-                    responses.any { it.written.attempted != null } ->
-                        "Correct the answers over the limit."
-                    request.waitingForFiles -> "Wait for uploads or remove failed attachments."
-                    !answer.matches(details) -> "Answer every question."
-                    else -> null
-                }
+        is RequestDetails.Questions ->
             ButtonPair {
                 AnswerButton("Dismiss", "dismiss-request", enabled) { submit(Answer.Dismiss) }
-                AnswerButton(
-                    "Send",
-                    "send-answer",
-                    disabled == null,
-                    main = true,
-                    modifier =
-                        Modifier.semantics {
-                            if (disabled != null) stateDescription = disabled
-                        },
-                ) {
-                    submit(answer)
-                }
+                SendAnswers(details, request, connection, Modifier.fillMaxWidth())
             }
+    }
+}
+
+/** Sends what the person chose and wrote, once every question has an answer. */
+@Composable
+internal fun SendAnswers(
+    details: RequestDetails.Questions,
+    request: PendingRequest,
+    connection: Connected,
+    modifier: Modifier = Modifier,
+) {
+    val responses = request.responses
+    val answer = Answer.Questions(responses.map { it.answer() })
+    val disabled =
+        when {
+            request.busy -> "Sending the answer."
+            responses.any { it.written.attempted != null } -> "Correct the answers over the limit."
+            request.waitingForFiles -> "Wait for uploads or remove failed attachments."
+            !answer.matches(details) -> "Answer every question."
+            else -> null
         }
+    Action(
+        "Send",
+        "send-answer",
+        modifier.semantics { if (disabled != null) stateDescription = disabled },
+        disabled == null,
+        Look.FILLED,
+    ) {
+        request.answer(connection, answer)
     }
 }
 
@@ -590,7 +597,7 @@ internal fun AnswerButton(
     )
 
 /** Keeps the answer where it stands while the person writes, or the keyboard would close. */
-private class FixedPlace {
+internal class FixedPlace {
     private var fixed = false
 
     fun of(fits: Boolean, writing: Boolean): Boolean {
@@ -600,7 +607,7 @@ private class FixedPlace {
 }
 
 @Composable
-private fun ApprovalAnswer(
+internal fun ApprovalAnswer(
     details: RequestDetails.Approval,
     request: PendingRequest,
     connection: Connected,
@@ -792,64 +799,75 @@ private fun QuestionGroup(
         }
         if (question.written) {
             if (question.options.isNotEmpty()) HorizontalDivider()
-            val agent = request.attachmentAgent()
-            if (response.written.chips.isNotEmpty())
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    Arrangement.spacedBy(8.dp),
-                ) {
-                    response.written.chips.forEachIndexed { at, chip ->
-                        key(chip) {
-                            DraftAttachment(
-                                chip,
-                                at,
-                                !enabled,
-                                {},
-                                agent?.let { { request.retryFile(index, chip) } },
-                            ) {
-                                update {
-                                    it.copy(written = it.written.withChips(it.written.chips - chip))
-                                }
-                            }
-                        }
-                    }
-                }
-            WrittenAnswer(
-                response.written,
-                if (question.options.isEmpty()) "Your answer" else "Something else",
-                "written-$index",
-                title.text,
-                enabled,
-                leading = {
-                    when {
-                        agent == null -> Icon(LineIcons.pencil, null, Modifier.size(20.dp))
-                        !enabled -> PlusButton("attach-off", enabled = false) {}
-                        else ->
-                            AttachButton(
-                                agent.images,
-                                agent.files,
-                                request to index,
-                                request.photoDestination(index),
-                                { !request.busy && request.attachmentAgent() == agent },
-                                request.addingTo == index,
-                                { request.addingTo = if (it) index else null },
-                                picking = { active ->
-                                    if (active) request.picking.add(index)
-                                    else request.picking.remove(index)
-                                },
-                            ) { files, errors ->
-                                request.attach(index, files, errors)
-                            }
-                    }
-                },
-            ) { text ->
-                update { it.write(text, question.multiple) }
-            }
-            response.written.warning("Answers", ProtocolLimits.MAX_WRITTEN_LENGTH)?.let {
-                MessageLine(it)
-            }
+            WrittenPart(request, question, index, response, enabled, update = update)
         }
     }
+}
+
+/** The field for an answer to [question] in own words, with its files and what is wrong with it. */
+@Composable
+internal fun WrittenPart(
+    request: PendingRequest,
+    question: Question,
+    index: Int,
+    response: Response,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    update: ((Response) -> Response) -> Unit,
+) {
+    val agent = request.attachmentAgent()
+    if (response.written.chips.isNotEmpty())
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            response.written.chips.forEachIndexed { at, chip ->
+                key(chip) {
+                    DraftAttachment(
+                        chip,
+                        at,
+                        !enabled,
+                        {},
+                        agent?.let { { request.retryFile(index, chip) } },
+                    ) {
+                        update { it.copy(written = it.written.withChips(it.written.chips - chip)) }
+                    }
+                }
+            }
+        }
+    WrittenAnswer(
+        response.written,
+        if (question.options.isEmpty()) "Your answer" else "Something else",
+        "written-$index",
+        remember(question) { revealHidden(question.text) }.text,
+        enabled,
+        modifier,
+        leading = {
+            when {
+                agent == null -> Icon(LineIcons.pencil, null, Modifier.size(20.dp))
+                !enabled -> PlusButton("attach-off", enabled = false) {}
+                else ->
+                    AttachButton(
+                        agent.images,
+                        agent.files,
+                        request to index,
+                        request.photoDestination(index),
+                        { !request.busy && request.attachmentAgent() == agent },
+                        request.addingTo == index,
+                        { request.addingTo = if (it) index else null },
+                        picking = { active ->
+                            if (active) request.picking.add(index)
+                            else request.picking.remove(index)
+                        },
+                    ) { files, errors ->
+                        request.attach(index, files, errors)
+                    }
+            }
+        },
+    ) { text ->
+        update { it.write(text, question.multiple) }
+    }
+    response.written.warning("Answers", ProtocolLimits.MAX_WRITTEN_LENGTH)?.let { MessageLine(it) }
 }
 
 /** An answer in the person's own words, as one more line among the options. */
@@ -860,6 +878,7 @@ internal fun WrittenAnswer(
     tag: String,
     question: String,
     enabled: Boolean,
+    modifier: Modifier = Modifier,
     leading: @Composable () -> Unit = { Icon(LineIcons.pencil, null, Modifier.size(20.dp)) },
     change: (String) -> Unit,
 ) {
@@ -867,7 +886,8 @@ internal fun WrittenAnswer(
         TextField(
             draft.text,
             change,
-            Modifier.fillMaxWidth()
+            modifier
+                .fillMaxWidth()
                 .layout { measurable, constraints ->
                     val inset = fieldInset.roundToPx()
                     val width = constraints.maxWidth + 2 * inset

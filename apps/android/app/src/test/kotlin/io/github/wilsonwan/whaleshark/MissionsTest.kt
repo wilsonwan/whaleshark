@@ -1232,6 +1232,7 @@ class MissionsTest : ShellFixture() {
         go("news")
         compose.onNodeWithText("The cart is done.").assertExists()
         compose.onNodeWithText("Start with the cart").assertDoesNotExist()
+        tag("timeline").performScrollToNode(hasTestTag("earlier"))
         go("earlier")
         tag("timeline").performScrollToNode(hasText("Start with the cart"))
     }
