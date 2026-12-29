@@ -739,7 +739,12 @@ class OverviewBesideTest : MissionCardFixture() {
             back()
             assertBeside()
             compose.openDetails()
-            compose.onNode(hasClickAction() and hasAnyDescendant(hasText("Folder"))).performClick()
+            compose
+                .onNode(
+                    hasClickAction() and hasAnyDescendant(hasText("Folder")),
+                    useUnmergedTree = true,
+                )
+                .performClick()
             settle()
             assertOver("project-page")
             back()
@@ -978,7 +983,7 @@ class OverviewBesideTest : MissionCardFixture() {
         rest()
         assertEquals("$composed", 0, composed["ThreadLine"] ?: 0)
         assertEquals("$composed", 0, composed["MissionOverview"] ?: 0)
-        assertTrue("$composed", composed.isNotEmpty())
+        assertTrue("$composed", (composed["ConversationItem"] ?: 0) > 0)
         composed.clear()
         fake.change(
             member("two", "pay").sessionData {
@@ -990,6 +995,6 @@ class OverviewBesideTest : MissionCardFixture() {
         )
         rest()
         assertTrue("$composed", (composed["ThreadLine"] ?: 0) > 0)
-        for (name in composed.keys) assertFalse("$name of $composed", name.endsWith("Message"))
+        assertEquals("$composed", 0, composed["ConversationItem"] ?: 0)
     }
 }
