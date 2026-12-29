@@ -185,16 +185,25 @@ export class Adder {
     });
   }
 
+  #reportFailedFiles(destination: Destination, files: readonly Sent[], reason: string) {
+    const notAdded = files.map((file) => {
+      const problem = { path: file.path, reason };
+      this.#failed.set(problem, { destination, file });
+      return problem;
+    });
+    this.#report({ notAdded });
+  }
+
   async #run() {
     this.#isRunning = true;
+    let added = 0;
     for (let choice = this.#waiting.shift(); choice; choice = this.#waiting.shift()) {
       this.#stop = new AbortController();
       this.#publish({ step: { kind: "comparing" }, said: "" });
-      const added = await this.#addChoice(choice, this.#stop.signal);
-      this.#publish({ said: added ? `Added ${fileCount(added)}.` : "" });
+      added += await this.#addChoice(choice, this.#stop.signal);
     }
     this.#isRunning = false;
-    this.#publish({ step: { kind: "idle" } });
+    this.#publish({ step: { kind: "idle" }, said: added ? `Added ${fileCount(added)}.` : "" });
   }
 
   /** Shows a step that waits for the person. */
@@ -222,6 +231,10 @@ export class Adder {
     const list = await this.#latest(chosen.length, size, signal);
     if (!list) return 0;
     const plan = planAdding(list, isRetry ? "" : choice.folder, chosen);
+    if (isRetry && plan.refusal) {
+      this.#reportFailedFiles(choice, choice.files, plan.refusal);
+      return 0;
+    }
     if (plan.refusal) {
       this.#report({
         refusals: [`Nothing was added. ${plan.refusal}`],
@@ -303,12 +316,7 @@ export class Adder {
         continue;
       }
       if (typeof end === "object") {
-        const notAdded = (end.all ? waiting : [file!]).map((sent) => {
-          const problem = { path: sent.path, reason: end.reason };
-          this.#failed.set(problem, { destination, file: sent });
-          return problem;
-        });
-        this.#report({ notAdded });
+        this.#reportFailedFiles(destination, end.all ? waiting : [file!], end.reason);
         if (end.all) break;
       }
       waiting.shift();

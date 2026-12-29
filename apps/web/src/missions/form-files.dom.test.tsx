@@ -920,6 +920,21 @@ describe("the line above the message box", () => {
     expect(screen.queryByText("Added 2 files.")).toBeNull();
   });
 
+  test("Try again announces one total for files from separate choices", async () => {
+    const { user, source, add } = await chat();
+    const upload = vi.spyOn(source, "upload");
+    for (const name of ["plan.md", "notes.txt"]) {
+      upload.mockResolvedValueOnce(failed("Busy.", "failed"));
+      await add(text(name));
+    }
+    await says("2 of 2 files were not added.");
+    await user.click(within(await line()).getByRole("button", { name: "Show" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const added = await screen.findByText(/^Added \d+ files?\.$/);
+    expect(added.getAttribute("role")).toBe("status");
+    expect(added.textContent).toBe("Added 2 files.");
+  });
+
   test("the files are made ready first", async () => {
     const { source, add } = await chat();
     const { call } = source.missions!;

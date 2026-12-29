@@ -222,6 +222,38 @@ describe("the limits", () => {
     expect(report(server)).toBeUndefined();
   });
 
+  test("a retry while the project is full keeps the upload until there is room", async () => {
+    const server = limited({ files: 2 });
+    const adder = adderFor(server);
+    const old = server.library.shown[0]!;
+    await add(server, chosen("plan.md"));
+    server.library.put({ path: "other.txt", content: "from a thread" });
+    server.publish();
+    await server.uploads[0]!.end();
+    expect(adder.canRetry).toBe(true);
+
+    adder.retry();
+    await settle();
+    expect(adder.canRetry).toBe(true);
+    expect(report(server)).toMatchObject({
+      total: 1,
+      missing: 1,
+      notAdded: [{ path: "plan.md", reason: expect.stringContaining("There is room for 0 more") }],
+    });
+    expect(server.count("missions.libraryAdd")).toBe(1);
+
+    await server.store.call("missions.libraryRemove", {
+      id: missionId,
+      entry: old.id,
+      removed: true,
+    });
+    adder.retry();
+    await settle();
+    expect(server.paths()).toEqual(["other.txt", "plan.md"]);
+    expect(server.uploads).toHaveLength(1);
+    expect(report(server)).toBeUndefined();
+  });
+
   test("the report counts each choice once, and all of its files when nothing was added", async () => {
     const server = limited({ files: 3 });
     const large = sized("large", server.library.limits.fileBytes + 1);
