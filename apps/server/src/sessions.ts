@@ -182,6 +182,7 @@ import { PointsError } from "./going-back/file-points.ts";
 import { PointStore, type TurnPoint, type WentBack } from "./going-back/store.ts";
 import {
   type CutMessage,
+  compactAgainNotice,
   type CutOff,
   CutOffStore,
   cutOffNotice,
@@ -980,10 +981,10 @@ export class Sessions implements ToolSessions {
           this.#points.setWentBack(record.id, { ...record.wentBack, sent: false });
         const canGoOn = record.reference !== undefined || !!this.#lastTurn(record.id).message;
         const stopping = stops.has(record.id) || this.#cutOff.isStopping(record.id);
-        const compacted = this.#cutOff.endCompaction(record.id);
+        const isManual = compactions.includes("manual");
+        const compacted = this.#cutOff.recoverCompaction(record, { isManual, stopping });
         if (!stopping) this.#interrupted.add(record.id);
-        if (canGoOn && !compacted && !compactions.includes("manual"))
-          this.#cutOff.setTurn(record.id, stopping ? "told" : "goes-on");
+        if (canGoOn && !compacted) this.#cutOff.setTurn(record.id, stopping ? "told" : "goes-on");
         const starter =
           this.#starterTurns.owner(record.id) === "runs" ? this.#starterOf(record) : undefined;
         const isAway = starter !== undefined && readAwaySession(starter) !== undefined;
@@ -1656,9 +1657,10 @@ export class Sessions implements ToolSessions {
   /**
    * Starts a turn in which the agent compacts the session's conversation: the new `lastActivity`
    * and the state `working` commit together, with no `user` item, and the directory changes
-   * before the reply. The turn then runs and ends as any turn does.
+   * before the reply. The turn then runs and ends as any turn does. `again` is there for one that a
+   * restart cut off.
    */
-  compact(params: ParsedParams<"sessions.compact">): TurnStart {
+  compact(params: ParsedParams<"sessions.compact">, again?: { words?: string }): TurnStart {
     this.#refuseClaim(params.session);
     const live = this.#get(params.session);
     this.#options.pause?.refuse(params.session);
@@ -1697,9 +1699,9 @@ export class Sessions implements ToolSessions {
         "The session is archived, so it cannot compact its conversation",
       );
     }
-    const pending = this.#prepareTurnMode(live, () => this.compact(params));
+    const pending = this.#prepareTurnMode(live, () => this.compact(params, again));
     if (pending) return { pending };
-    this.#startTurn(live, adapter, { kind: "compact" }, { lastActivity: this.#clock.now() });
+    this.#startTurn(live, adapter, { kind: "compact", again }, { lastActivity: this.#clock.now() });
     return {};
   }
 
@@ -2494,6 +2496,7 @@ export class Sessions implements ToolSessions {
       if (archived)
         for (const live of affected) {
           this.#store.clearDelay(live.record.id);
+          this.#cutOff.forgetCompaction(live.record.id);
           clearWatches(this.#options.db, live.record.id);
         }
       if (archived) for (const live of affected) this.#options.archiveJobs?.(live.record.id);
@@ -2905,6 +2908,7 @@ export class Sessions implements ToolSessions {
         const turn = live?.turn;
         if (!by && (turn || live?.hold)) this.#options.cancelReopening?.(id);
         this.#cutOff.clearInstead(id);
+        this.#cutOff.stopCompaction(id);
         if (!turn && this.#cutOff.left(id)?.turn) this.#cutOff.staysCut(id);
         else if (!turn?.compact) this.#cutOff.setTurn(id, "stopping");
         const delayed = this.#store.clearDelay(id);
@@ -4216,9 +4220,15 @@ export class Sessions implements ToolSessions {
   goOnAfterRestart(): void {
     for (const id of this.#store.delayedQueues()) this.resumeQueue(id);
     const ids = this.#cutOff.sessions.filter((id) => this.#goesOn(this.#sessions.get(id)?.record));
+    for (const id of this.#cutOff.compactions)
+      if (!ids.includes(id)) this.#cutOff.forgetCompaction(id);
     if (!ids.length) return;
     for (const id of ids) {
-      if (this.#cutOff.left(id)?.turn === undefined && this.#cutOff.instead(id) === undefined)
+      if (
+        this.#cutOff.left(id)?.turn === undefined &&
+        this.#cutOff.instead(id) === undefined &&
+        !this.#cutOff.compactsAgain(id)
+      )
         continue;
       try {
         this.setHold(id, {
@@ -4252,17 +4262,20 @@ export class Sessions implements ToolSessions {
     if (this.#options.pause?.of(id)) return false;
     const left = this.#cutOff.left(id);
     const deferred = this.#cutOff.instead(id) !== undefined;
+    const compacts = this.#cutOff.compactsAgain(id) !== undefined;
+    const adapter = this.#findAdapter(record.agent);
     return (
       (deferred
         ? ["done", "stopped", "error"].includes(record.state)
-        : left?.turn === "goes-on"
+        : left?.turn === "goes-on" || compacts
           ? record.state === "stopped"
           : record.state === "done" && !!left?.works.length) &&
       (deferred || !record.parent) &&
       (!record.worktree || record.worktree.state === "ready") &&
-      this.#findAdapter(record.agent) !== undefined &&
+      adapter !== undefined &&
+      (deferred || !compacts || (adapter.capabilities.compact && record.reference !== undefined)) &&
       !this.#cutOff.isStopping(id) &&
-      (deferred || !this.#cutOff.wentOn(id))
+      (deferred || compacts || !this.#cutOff.wentOn(id))
     );
   }
 
@@ -4285,6 +4298,15 @@ export class Sessions implements ToolSessions {
             const { pending } = this.send({ session: id, text: instead, [deferredDenial]: true });
             if (pending) await pending;
             resumed = true;
+            return false;
+          }
+          const compaction = this.#cutOff.compactsAgain(id);
+          if (compaction) {
+            const { pending } = this.compact({ session: id }, compaction);
+            if (pending) await pending;
+            this.#options.log(
+              `Session ${id} compacts again, because the restart cut off its compaction`,
+            );
             return false;
           }
           const left = this.#leftOff(id);
@@ -4314,6 +4336,7 @@ export class Sessions implements ToolSessions {
       this.#options.log(`Session ${id} did not go on after the restart: ${error.code}`);
     } finally {
       const child = this.#sessions.get(id);
+      if (!child?.turn && !this.#closed) this.#cutOff.forgetCompaction(id);
       if (
         !resumed &&
         !this.#closed &&
@@ -5252,7 +5275,7 @@ export class Sessions implements ToolSessions {
         continueCount: 0,
       };
       if (startAnew && this.#cutOff.has(session))
-        this.#cutOff.turnBegins(session, { goesOn: false, told: true, compact: false });
+        this.#cutOff.turnBegins(session, { goesOn: false, told: true });
       if (latest.unwrittenContext) this.#clock.clearTimeout(latest.unwrittenContext.timer);
       latest.unwrittenContext = undefined;
       latest.suggestion = undefined;
@@ -5719,7 +5742,10 @@ export class Sessions implements ToolSessions {
       }
       if (live.turn !== turn) return;
       if (turn.stop) outcome = { kind: "stopped" };
-      else if (input.kind === "compact") await opened.compact();
+      else if (input.kind === "compact")
+        await (input.again?.words === undefined
+          ? opened.compact()
+          : opened.startTurn(input.again.words, []));
       else {
         const person =
           !input.automatic && !input.origin && !input.forwarded && input.report === undefined;
@@ -7157,7 +7183,11 @@ export class Sessions implements ToolSessions {
       input.kind !== "own"
     )
       this.#place(live.record.parent, live.record.id);
-    if (input.kind !== "message" || input.automatic !== "restart") this.#endCutStarterTurn(live);
+    const goesOn =
+      input.kind === "message"
+        ? input.automatic === "restart"
+        : input.kind === "compact" && input.again !== undefined;
+    if (!goesOn) this.#endCutStarterTurn(live);
     const cancelled = live.record.continueAt !== null;
     const next: SessionRecord = {
       ...live.record,
@@ -7213,7 +7243,6 @@ export class Sessions implements ToolSessions {
       let recoveryPrefix: CutMessage | undefined;
       const replacing = input.kind === "message" && input.replacingDenial === true;
       const left = this.#leftOff(next.id, replacing);
-      const goesOn = input.kind === "message" && input.automatic === "restart";
       const told = left && input.kind === "message" && (goesOn || !input.text.startsWith("/"));
       if (told) {
         const cut = goesOn ? left : { ...left, again: false };
@@ -7235,8 +7264,12 @@ export class Sessions implements ToolSessions {
       this.#cutOff.turnBegins(next.id, {
         goesOn,
         told: !!told || replacing,
-        compact: input.kind === "compact",
+        ...(input.kind === "compact" && { compact: { lastActivity: next.lastActivity } }),
       });
+      if (input.kind === "compact" && goesOn) {
+        const notice = { kind: "notice", text: compactAgainNotice, startsTurn: true } as const;
+        firstSeq = live.timeline.addNow(randomUUID(), notice, now).seq;
+      }
       if (input.kind === "own") {
         const text = live.secrets.scrub(ownTurnText(input.after));
         const notice = { kind: "notice", text, startsTurn: true } as const;

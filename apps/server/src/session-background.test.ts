@@ -500,6 +500,18 @@ test("a turn the agent begins while the session is being stopped is refused", as
   await stopped;
 });
 
+const compacting = (trigger: "manual" | "auto" = "manual"): AdapterEvent => ({
+  type: "item-added",
+  key: "c",
+  content: {
+    kind: "compaction",
+    trigger,
+    status: "running",
+    tokensBefore: null,
+    tokensAfter: null,
+  },
+});
+
 const wentOn = (what: string) =>
   `Whaleshark restarted, and what still ran in the background ended: ${what}. Start it again if you still need it.`;
 const review = { kind: "subagent", text: "Review three pull requests" } as const;
@@ -1219,22 +1231,13 @@ test.each(["done", "interrupted"])(
     h.sessions.compact({ session: id });
     await tick();
     expect(h.agent.last().compactions).toBe(1);
-    h.report({
-      type: "item-added",
-      key: "c",
-      content: {
-        kind: "compaction",
-        trigger: "manual",
-        status: "running",
-        tokensBefore: null,
-        tokensAfter: null,
-      },
-    });
+    h.report(compacting());
     h.clock.advance(batchMs);
     if (outcome === "done") h.done();
     const next = outcome === "done" ? h : await restart(db);
     if (outcome === "interrupted") {
-      expect(next.agent.opened).toHaveLength(0);
+      expect(next.agent.last()).toMatchObject({ compactions: 1, turns: [] });
+      next.done();
       expect(next.items(id).find((item) => item.kind === "compaction")).toMatchObject({
         status: "cancelled",
       });
@@ -1275,4 +1278,285 @@ test("a message sent before it goes on tells the agent and ends the wait", async
   h.clock.advance(goOnAfterMs);
   await tick();
   expect(h.agent.last().turns).toHaveLength(1);
+});
+
+const compactsAgain =
+  "Whaleshark restarted before the conversation was compacted, so it is compacted again.";
+
+/** A session whose agent compacts because the person asked, on a server that then crashes. */
+async function inCompaction(message?: string) {
+  const h = await inTurn();
+  h.done();
+  if (message === undefined) h.sessions.compact({ session: h.id });
+  else h.sessions.send({ session: h.id, text: message });
+  await tick();
+  h.report(compacting());
+  h.clock.advance(batchMs);
+  return h;
+}
+
+const compactionRows = (db: DatabaseSync) =>
+  db.prepare("SELECT value FROM settings WHERE name GLOB 'compact-again:*'").all();
+
+function expectNoCompaction(h: ReturnType<typeof setup>, id: string) {
+  expect(h.data(id).state).toBe("stopped");
+  expect(h.data(id).hold ?? null).toBeNull();
+  expect(h.agent.opened).toHaveLength(0);
+  expect(compactionRows(h.db)).toEqual([]);
+}
+
+test.each(["stop", "crash"])(
+  "a compaction is done again after a %s of the server, and then what waited goes out",
+  async (how) => {
+    const { db, id, sessions } = await inCompaction();
+    for (const text of ["First", "Second"]) sessions.send({ session: id, text, delivery: "queue" });
+    if (how === "stop") await sessions.close();
+    const h = await restart(db, goOnAfterMs - 1);
+    expect(h.data(id)).toMatchObject({
+      state: "working",
+      hold: { reason: "Goes on after a restart" },
+    });
+    expect(h.agent.opened).toHaveLength(0);
+    h.clock.advance(1);
+    await tick();
+    expect(h.agent.opened).toHaveLength(1);
+    expect(h.agent.last()).toMatchObject({
+      options: { reference: "conversation" },
+      compactions: 1,
+      turns: [],
+    });
+    expect(h.data(id).state).toBe("working");
+    expect(h.data(id).hold ?? null).toBeNull();
+    expect(h.items(id).at(-1)).toMatchObject({
+      kind: "notice",
+      text: compactsAgain,
+      startsTurn: true,
+    });
+    expect(h.items(id).filter(({ kind }) => kind === "compaction")).toMatchObject([
+      { status: "cancelled" },
+    ]);
+    h.done();
+    await tick();
+    expect(h.agent.last().turns).toEqual(["First"]);
+    expect(compactionRows(db)).toEqual([]);
+    h.done();
+    await tick();
+    expect(h.agent.last().turns).toEqual(["First", "Second"]);
+    h.done();
+    expect(h.data(id).state).toBe("done");
+    expect(h.agent.last().compactions).toBe(1);
+  },
+);
+
+test("a server that crashes again and again compacts once more, and the queue then waits", async () => {
+  const { db, id, sessions } = await inCompaction();
+  sessions.send({ session: id, text: "Later", delivery: "queue" });
+  for (let crash = 0; crash < 3; crash++) await restart(db, goOnAfterMs - 1);
+  const repeated = await restart(db);
+  expect(repeated.agent.last().compactions).toBe(1);
+  repeated.sessions.send({ session: id, text: "Last", delivery: "queue" });
+  for (let crash = 0; crash < 2; crash++) {
+    const h = await restart(db);
+    expectNoCompaction(h, id);
+    expect(h.sessions.queue({ session: id }).entries).toMatchObject([
+      { text: "Later" },
+      { text: "Last" },
+    ]);
+  }
+});
+
+test.each([undefined, "/compact keep the plan"])(
+  "a compaction is repeated after each stop that the server was told to make, and once after a crash (%s)",
+  async (message) => {
+    const { db, id, sessions } = await inCompaction(message);
+    const words = message === undefined ? [] : [message];
+    await sessions.close();
+    for (let update = 0; update < 3; update++) {
+      await (await restart(db, 1)).sessions.close();
+      const h = await restart(db);
+      expect(h.agent.last()).toMatchObject({ compactions: words.length ? 0 : 1, turns: words });
+      await h.sessions.close();
+    }
+    for (const state of ["working", "working", "stopped"])
+      expect((await restart(db)).data(id).state).toBe(state);
+  },
+);
+
+test("a stop before a compaction is done again holds, also over another restart", async () => {
+  const { db, id } = await inCompaction();
+  const h = await restart(db, 1);
+  await h.sessions.stop({ session: id });
+  h.clock.advance(goOnAfterMs);
+  await tick();
+  expectNoCompaction(h, id);
+  expectNoCompaction(await restart(db), id);
+});
+
+test.each(["crash", "stop"])(
+  "a compaction that the person was stopping at a %s of the server is not done again",
+  async (how) => {
+    for (const isRepeat of [false, true]) {
+      const first = await inCompaction();
+      const { db, id } = first;
+      const h = isRepeat ? await restart(db) : first;
+      void h.sessions.stop({ session: id });
+      expect(h.agent.last().interrupts).toBe(1);
+      if (how === "stop") await h.sessions.close();
+      expectNoCompaction(await restart(db), id);
+      expectNoCompaction(await restart(db), id);
+    }
+  },
+);
+
+test("stopping a compaction keeps what the agent still has to be told", async () => {
+  const { db, id } = await inTurn();
+  const h = await restart(db, 1);
+  await h.sessions.stop({ session: id });
+  h.sessions.compact({ session: id });
+  await tick();
+  void h.sessions.stop({ session: id });
+  const next = await restart(db);
+  expectNoCompaction(next, id);
+  await next.send(id, "Go on");
+  expect(next.agent.last().turns).toEqual([
+    expect.stringMatching(/^\[From Whaleshark.*repeat anything\.\n\nGo on$/),
+  ]);
+});
+
+test("a compaction stopped on a full disk is not done again", async () => {
+  const folder = mkdtempSync(join(dataDir, "compaction-"));
+  const file = join(folder, "server.db");
+  const h = await waitingMessage(file);
+  const { session } = h.params;
+  h.sessions.unqueue(h.params);
+  h.report({ type: "reference", reference: "conversation" });
+  h.done();
+  h.sessions.compact({ session });
+  await tick();
+  h.space(0);
+  void h.sessions.stop({ session });
+  const recovered = join(folder, "recovered.db");
+  copyFileSync(file, recovered);
+  const db = new PatientDatabase(recovered);
+  onTestFinished(() => db.close());
+  db.watchDisk({ free: () => roomFrom, log: () => {}, fail: (error) => failed.push(error) });
+  expectNoCompaction(await restart(db), session);
+  expectNoCompaction(await restart(db), session);
+});
+
+test("a message before the compaction is done again goes at once and takes its place", async () => {
+  const { db, id } = await inCompaction();
+  const h = await restart(db, 1);
+  await h.send(id, "Are you there?");
+  expect(h.agent.last().turns).toEqual(["Are you there?"]);
+  h.report(says("b", "Yes"));
+  h.done();
+  h.clock.advance(goOnAfterMs);
+  await tick();
+  expect(h.agent.last()).toMatchObject({ compactions: 0, turns: ["Are you there?"] });
+  const next = await restart(db);
+  expect(next.data(id).state).toBe("done");
+  expect(next.agent.opened).toHaveLength(0);
+});
+
+test("a compaction is forgotten once the session was archived", async () => {
+  const { db, id } = await inCompaction();
+  const h = await restart(db, 1);
+  h.sessions.setHold(id, undefined);
+  await h.sessions.archive({ session: id, archived: true });
+  await h.sessions.archive({ session: id, archived: false });
+  h.clock.advance(goOnAfterMs);
+  await tick();
+  expectNoCompaction(h, id);
+  expectNoCompaction(await restart(db), id);
+});
+
+test.each([false, true])(
+  "a message that asks to compact is given again word for word (accepted: %s)",
+  async (accepted) => {
+    const message = "/compact keep the plan";
+    const { db, id, report } = await inCompaction(message);
+    if (accepted) report({ type: "turn-accepted" });
+    const h = await restart(db);
+    expect(h.agent.last()).toMatchObject({
+      options: { reference: "conversation" },
+      compactions: 0,
+      turns: [message],
+      messageStarts: [0],
+      turnAttachments: [[]],
+    });
+    expect(h.notices(id)).toEqual([compactsAgain]);
+    expect(h.items(id).flatMap((item) => (item.kind === "user" ? [item.text] : []))).toEqual([
+      "go",
+      message,
+    ]);
+    h.done();
+    expect(h.data(id).state).toBe("done");
+  },
+);
+
+test("a message with a picture that asks to compact is not given again", async () => {
+  const h = await inTurn();
+  h.done();
+  const picture = addPicture(h.db, h.clock.now());
+  h.sessions.send({ session: h.id, text: "/compact", attachments: [picture] });
+  await tick();
+  h.report(compacting());
+  h.clock.advance(batchMs);
+  expectNoCompaction(await restart(h.db), h.id);
+});
+
+test("a turn in which the agent compacted on its own goes on as any other", async () => {
+  const { db, id, report, clock } = await inTurn();
+  report(compacting("auto"));
+  clock.advance(batchMs);
+  const h = await restart(db);
+  expect(h.agent.last()).toMatchObject({
+    compactions: 0,
+    turns: [expect.stringMatching(/then go on\.$/)],
+  });
+  expect(h.notices(id)).toEqual([expect.stringContaining(turnCut)]);
+});
+
+test("a compaction without the reference of its conversation stays stopped", async () => {
+  const first = setup();
+  const id = await first.running();
+  first.done();
+  first.sessions.compact({ session: id });
+  await tick();
+  expectNoCompaction(await restart(first.db), id);
+});
+
+test("a repeated compaction that fails shows its error, and the queue waits", async () => {
+  const { db, id, sessions } = await inCompaction();
+  sessions.send({ session: id, text: "Later", delivery: "queue" });
+  const h = await restart(db);
+  h.report({ type: "turn-ended", outcome: "failed", error: "Nothing to compact" });
+  await tick();
+  expect(h.data(id).state).toBe("error");
+  expect(h.agent.last().turns).toEqual([]);
+  expect(h.sessions.queue({ session: id }).entries).toMatchObject([{ text: "Later" }]);
+  expect(compactionRows(db)).toEqual([]);
+});
+
+test("a compaction of before the session did something else is ignored and removed", async () => {
+  const { db, id } = await inCompaction();
+  await restart(db, 1);
+  expect(compactionRows(db)).toHaveLength(1);
+  db.prepare("UPDATE sessions SET last_activity = last_activity + 1 WHERE id = ?").run(id);
+  expectNoCompaction(await restart(db), id);
+});
+
+test("what an older server left of a repeated compaction does not count for a later one", async () => {
+  const { db, id } = await inTurn();
+  const h = await restart(db);
+  h.done();
+  h.sessions.compact({ session: id });
+  await tick();
+  const left = { lastActivity: 0, words: "/compact keep the plan", turn: 0, afterCrash: true };
+  db.prepare("INSERT INTO settings (name, value) VALUES (?, ?)").run(
+    "compact-again:" + id,
+    JSON.stringify(left),
+  );
+  expect((await restart(db)).agent.last()).toMatchObject({ compactions: 1, turns: [] });
 });

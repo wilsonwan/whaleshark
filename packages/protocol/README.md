@@ -944,7 +944,7 @@ With `held-messages`, a follow-up with `held: true` may already have reached the
 - Before delivering an agent’s queued message or deferred steer, the server checks that the target’s permission mode is no higher than the sender’s mode both now and when it sent the message. If the check fails, the server holds the message back and adds a notice.
 - A held message appears as a `follow-up` and can be removed. The server skips it when draining the queue, even after a restart.
 - After a turn that ends in any other way, stopped, failed or interrupted, the queue waits and nothing is sent. The next turn that ends normally drains it again.
-- After a server restart, the queue waits too: nothing is sent on its own, and a turn that ended normally before the restart is not settled again.
+- After a server restart, the queue waits too: nothing is sent on its own, and a turn that ended normally before the restart is not settled again. A turn that goes on after the restart, or a [compaction](#compaction) that is done again, drains the queue when it ends normally.
 - Draining needs no client.
 - When the next turn cannot start, as when the agent's program is missing, the turn fails and the queue waits.
 
@@ -992,6 +992,12 @@ A conversation is compacted when its agent summarises it to free context. `sessi
 - The turn ends by the rules of a turn, and the queue drains after it when it ends normally.
 
 A compaction, asked for or done by the agent on its own, is a `compaction` item on the timeline, see [Timeline items](#timeline-items). The server adds it as `running` and changes it when the compaction ends. The settling of a turn changes every `compaction` item still `running` to `cancelled`.
+
+A compaction that a person asked for, with `sessions.compact` or with a message that begins with `/compact` and has no attachments, is done again when a restart of the server cut it off:
+
+- The session is held as `working` for about 15 seconds after the start. Then a new turn begins with a `notice` item that has `startsTurn`, and the agent compacts, or gets the same `/compact` message once more without a second `user` item. The queue drains after it as after any turn. The item of the first try stays `cancelled`.
+- After a stop that the server was told to make, as for an update, this happens at each start. After a crash it happens once: when a crash cuts off that repeat too, the session stays `stopped` and the queue waits.
+- Stopping the session, pausing its project, or any other turn that begins ends the wait for good. So does a start after which the compaction cannot be repeated, as when the session is archived. One that a person was stopping when the server ended is not done again.
 
 ### The plan
 
