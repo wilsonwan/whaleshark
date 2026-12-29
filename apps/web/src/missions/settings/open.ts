@@ -9,8 +9,8 @@ export interface ProjectPlace {
 
 export interface ProjectSettingsPlace {
   section?: ProjectSettingsSection;
-  /** The text that is scrolled to and gets the focus. */
-  part?: "rules" | "goal";
+  /** The text, or the choice of a folder, that is scrolled to and gets the focus. */
+  part?: "rules" | "goal" | "folders";
 }
 
 export interface OpenedSettings {

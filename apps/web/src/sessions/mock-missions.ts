@@ -265,6 +265,13 @@ export function mockMissions(
         if (isStale)
           return { outcome: "error", code: "conflict", message: "The project changed elsewhere." };
       }
+      if (method === "missions.writeFile") {
+        const { id, name, ifUpdatedAt } = params as Params<"missions.writeFile">;
+        const one = held.get(id);
+        const there = one?.files?.[name] === undefined ? null : version(one.mission, name);
+        if (ifUpdatedAt !== undefined && ifUpdatedAt !== there)
+          return { outcome: "error", code: "conflict", message: "The file changed elsewhere." };
+      }
       if (method === "missions.changeThread") {
         const edit = params as Params<"missions.changeThread">;
         const one = held.get(edit.id);

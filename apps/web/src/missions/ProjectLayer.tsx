@@ -120,7 +120,7 @@ function ChangeProject({
   );
 }
 
-function ArchiveQuestion({
+export function ArchiveQuestion({
   title,
   finalFocus,
   onArchive,
