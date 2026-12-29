@@ -6,20 +6,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
 import io.github.wilsonwan.whaleshark.protocol.EntityData
@@ -195,41 +190,6 @@ internal fun FollowThreads(input: MessageInput) {
     }
     LaunchedEffect(threads) { threads.changes().collect { input.threadsChanged() } }
 }
-
-/** Gives the names of threads in the box the accent [color], and leaves every place as it is. */
-@Suppress("DEPRECATION") // A field with a TextFieldValue takes no OutputTransformation.
-private class NamedWords(private val names: Set<String>, private val color: Color) :
-    VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val places = text.text.findNames(names)
-        if (places.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
-        val shown = buildAnnotatedString {
-            append(text)
-            for (place in places) addStyle(SpanStyle(color), place.start, place.end)
-        }
-        return TransformedText(shown, OffsetMapping.Identity)
-    }
-
-    override fun equals(other: Any?) =
-        other is NamedWords && other.names == names && other.color == color
-
-    override fun hashCode() = 31 * names.hashCode() + color.hashCode()
-}
-
-/** How the box shows its text, with the threads that the app knows of now. */
-@Composable
-@Suppress("DEPRECATION") // A field with a TextFieldValue takes no OutputTransformation.
-internal fun rememberNamedWords(input: MessageInput, color: Color): VisualTransformation {
-    val threads = input.threads ?: return VisualTransformation.None
-    var names by remember(threads) { mutableStateOf(threads.all().names()) }
-    LaunchedEffect(threads) { threads.changes().collect { names = threads.all().names() } }
-    return remember(names, color) {
-        if (names.isEmpty()) VisualTransformation.None else NamedWords(names, color)
-    }
-}
-
-private fun List<NamedByTitle>.names(): Set<String> =
-    flatMapTo(HashSet()) { (thread) -> listOf(thread.title, thread.nameWithId) }
 
 /**
  * The words of a sent message with the [names] in it marked as links to their threads. One that the

@@ -470,7 +470,6 @@ internal fun DraftField(
                         }
                     }
                 },
-            visualTransformation = rememberNamedWords(input, MaterialTheme.colorScheme.primary),
             colors = clearField(),
         )
     }
