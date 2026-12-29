@@ -24,7 +24,7 @@ export interface SharedScope extends Omit<Scope, "choice"> {
 
 /** How far one yes to all of the requests may reach: only what each of them offers. */
 export function sharedScopes(approvals: readonly ApprovalDetails[]): readonly SharedScope[] {
-  const [first = [], ...rest] = approvals.map(({ choices }) => scopesOf(choices) ?? []);
+  const [first = [], ...rest] = approvals.map((approval) => scopesOf(approval) ?? []);
   return first.flatMap(({ choice, words, button }) => {
     const reach = reachOf(choice);
     const others = rest.map(

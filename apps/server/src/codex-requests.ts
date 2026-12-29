@@ -20,6 +20,7 @@ import {
 import {
   editApproval,
   elicitation,
+  elicitationFields,
   supportedRequests,
   userInput,
   isFields,
@@ -339,7 +340,8 @@ export class CodexRequests {
     const call = this.#pending.get(id);
     if (!call || call.state !== "early") return;
     const { thread, method, fingerprint, secret } = call;
-    const params = JSON.parse(call.json) as Fields;
+    const params =
+      method === elicitation ? elicitationFields(call.json) : (JSON.parse(call.json) as Fields);
     const child = thread !== this.#thread;
     const current = validId(params.turnId) && this.active(thread, params.turnId);
     if (method === elicitation) {

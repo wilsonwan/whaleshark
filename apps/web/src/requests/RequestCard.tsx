@@ -348,7 +348,7 @@ function ApprovalAsk({
   instead: Draft | null;
 }) {
   const { careful, lasting, usual } = carefulFirst(details.choices);
-  const scopes = scopesOf(details.choices);
+  const scopes = scopesOf(details);
   const scope =
     scopes && (scopes.find(({ words }) => words === answering.read().scope) ?? scopes[0]!);
   const writing = isWriting(instead);
@@ -522,6 +522,7 @@ function FileRequest({
   onChange: (allowed: boolean) => void;
 }) {
   const { name, folder } = filesNamed(details);
+  const input = details.subject.kind === "tool" ? details.subject.input : null;
   const tick = { checked: allowed, disabled, onCheckedChange: onChange };
   const one = details.subject.kind === "edit" && details.subject.changes.length === 1;
   return (
@@ -539,6 +540,8 @@ function FileRequest({
           subject={details.subject}
           before={one ? <Checkbox {...tick} aria-label={`Allow ${name}`} /> : undefined}
         />
+      ) : input !== null && input !== JSON.stringify({ file_path: details.reads }) ? (
+        inputSays(input)
       ) : null}
       {reason ? (
         <p className="text-small whitespace-pre-line text-muted wrap-anywhere">

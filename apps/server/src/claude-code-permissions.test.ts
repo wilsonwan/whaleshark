@@ -392,6 +392,33 @@ describe("an answer to an approval", () => {
     ).toMatchObject({ updatedPermissions: [{ ...suggestion, destination: "session" }] });
   });
 
+  test("punctuation in a native rule cannot turn it into several rules on the card", () => {
+    const shown = (...contents: string[]) => {
+      const rules = contents.map((ruleContent) => ({ toolName: "Read", ruleContent }));
+      const described = describe1(
+        "Read",
+        { file_path: "a" },
+        { suggestions: [{ ...rule, rules }] },
+      );
+      const answer = resultOf(described.call, { kind: "approval", choice: allowSessionId });
+      expect(answer.result).toMatchObject({ updatedPermissions: [{ rules }] });
+      return approval(described).choices[1]?.words;
+    };
+    expect(shown("a", "b")).toBe("Read(a), Read(b)");
+    expect(shown("a), Read(b")).toBe('Read("a), Read(b")');
+    expect(shown("a) · Read(b")).toBe('Read("a) · Read(b")');
+    expect(shown('"a), Read(b"')).not.toBe(shown("a), Read(b"));
+  });
+
+  test("native tool names and folder paths cannot stand for other updates", () => {
+    const suggestions: PermissionUpdate[] = [
+      { ...rule, rules: [{ toolName: "Read(a)" }] },
+      { type: "addDirectories", directories: ["src · Add folder test"], destination: "session" },
+    ];
+    const { choices } = approval(describe1("Read", {}, { suggestions }));
+    expect(choices[1]?.words).toBe('"Read(a)" · Add folder "src · Add folder test"');
+  });
+
   test("deny, or an answer that does not fit the call, denies with the message and refuses the call, and never throws", () => {
     const { call } = describe1("Bash", input);
     const answers: Answer[] = [

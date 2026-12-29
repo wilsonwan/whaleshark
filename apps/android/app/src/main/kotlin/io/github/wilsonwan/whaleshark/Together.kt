@@ -34,7 +34,7 @@ internal data class SharedReach(val reach: Reach, val choices: List<String>)
 
 /** Only what each of the requests offers, in the same words. */
 internal fun sharedReaches(all: List<RequestDetails.Approval>): List<SharedReach> {
-    val offered = all.map { it.choices.reaches().orEmpty() }
+    val offered = all.map { it.choices.reaches(it.reason).orEmpty() }
     return offered.firstOrNull().orEmpty().mapNotNull { reach ->
         val choices = offered.mapIndexed { index, reaches ->
             reaches

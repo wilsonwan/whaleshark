@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Brings a row into sight that joins the requests a card already shows. */
 internal class JoinedRows {
@@ -75,6 +77,10 @@ private fun FileAsked(
     ) {
         Checkbox(allowed, null, enabled = enabled)
         NamedFile(named)
+    }
+    (details.subject as? ApprovalSubject.ToolCall)?.input?.let { input ->
+        val pathOnly = buildJsonObject { put("file_path", details.reads) }
+        if (input != pathOnly.toString()) Wrapped(input)
     }
     val edit = details.subject as? Tool.Edit
     if (edit != null)

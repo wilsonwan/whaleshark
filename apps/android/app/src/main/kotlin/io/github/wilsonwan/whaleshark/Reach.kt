@@ -23,6 +23,13 @@ private val olderLabels =
 private fun ApprovalChoice.how() =
     reach ?: olderLabels.find { (label, _) -> label.matches(this.label) }?.second
 
+private fun ApprovalChoice.rule(reason: String?): String? {
+    val prefix = "Session rules: "
+    if (reach != ChoiceReach.SESSION || words != "The rules shown on this card") return words
+    if (reason == null || !reason.startsWith(prefix)) return words
+    return reason.removePrefix(prefix).substringBefore('\n')
+}
+
 private val durationOnly =
     Regex(
         "(?:(?:always )?(?:allow|approve) )?(?:(?:for|in|during) )?" +
@@ -52,14 +59,14 @@ private val ChoiceReach.button
  * The choices that allow, the usual one first, when each says how far it reaches. Null when one
  * does not: it may do something else than allow, so each needs a button of its own.
  */
-internal fun List<ApprovalChoice>.reaches(): List<Reach>? {
+internal fun List<ApprovalChoice>.reaches(reason: String? = null): List<Reach>? {
     val reaches = filter {
         it.allows
     }
         .map { choice ->
             val how = choice.how() ?: return null
             val own =
-                choice.words?.takeUnless {
+                choice.rule(reason)?.takeUnless {
                     it.isEmpty() || (how == ChoiceReach.SESSION && durationOnly.matches(it.trim()))
                 }
             Reach(choice, how, how.words + own?.let { ": $it" }.orEmpty(), how.button)

@@ -400,6 +400,42 @@ describe("how far a yes reaches", () => {
     expect(region.contains(actual)).toBe(true);
   });
 
+  test("a long native rule stays in the picker and selected value outside the scrolling command", async () => {
+    const rule = "Bash(" + "nested/".repeat(20) + "build:*)";
+    const choices = approvalChoices([
+      reaching[0]!,
+      { ...reaching[1]!, words: "The rules shown on this card" },
+      reaching[3]!,
+    ]);
+    const { user, source } = start([
+      asking(
+        approvalRequest("r1", {
+          asks,
+          choices,
+          reason: `Session rules: ${rule}\nBuild the project`,
+          subject: { kind: "command", command: "nested/".repeat(20) + "build" },
+        }),
+      ),
+    ]);
+    const answer = vi.spyOn(source, "answer");
+    await open();
+    const region = card(asks);
+    const line = within(region).getByRole("combobox");
+    expect(line.closest("[data-card-body]")).toBeNull();
+    await user.click(line);
+    const full = "For the rest of this session: " + rule;
+    const option = await screen.findByRole("option", { name: full });
+    expect(option.querySelector(".wrap-anywhere")?.textContent).toBe(full);
+    await user.click(option);
+    expect(line.querySelector(".wrap-anywhere")?.textContent).toBe(full);
+    expect(answer).not.toHaveBeenCalled();
+    await user.click(within(region).getByRole("button", { name: "Allow for now" }));
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "r1", {
+      kind: "approval",
+      choice: "session",
+    });
+  });
+
   test("older labels keep the short default and a duration alone is never repeated", async () => {
     const choices = approvalChoices([
       { id: "old", label: "Allow once", allows: true },

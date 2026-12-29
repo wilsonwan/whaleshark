@@ -137,6 +137,27 @@ class RequestInsteadTest : ConversationFixture() {
     }
 
     @Test
+    fun aLongNativeRuleStaysInThePickerAndTheSelection() = runTest {
+        val rule = "Bash(" + "nested/".repeat(20) + "build:*)"
+        val scope = "For the rest of this session: $rule"
+        val choices = example(371).getValue("details").jsonObject.getValue("choices").jsonArray
+        val machine = ask {
+            put("reason", "Session rules: $rule\nBuild the project")
+            putJsonArray("choices") {
+                add(choices.first())
+                add(choices[2].jsonObject.changed { put("words", "The rules shown on this card") })
+                add(choices.last())
+            }
+        }
+        tag("reach").assert(hasStateDescription("Only this time")).performClick()
+        settle()
+        tag("reach-1").assertTextContains(scope).performClick()
+        settle()
+        tag("reach").assert(hasStateDescription(scope))
+        assertTrue(machine.answers().isEmpty())
+    }
+
+    @Test
     fun wordsTurnTheButtonsIntoSendAndRefuse() = runTest {
         val machine = ask()
         tag("instead").performTextInput("  ")

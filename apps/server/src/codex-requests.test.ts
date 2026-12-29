@@ -6,6 +6,7 @@ import { maxItemBytes, requestDetailsSchema, type Answer } from "@whaleshark/pro
 import type { AdapterEvent } from "./adapter.ts";
 import { CodexMapping, maxEarlyNotifications } from "./codex-mapping.ts";
 import { CodexRequests } from "./codex-requests.ts";
+import { parseExactly } from "./hub/exact-json.ts";
 import {
   CodexRpc,
   commandApproval,
@@ -81,6 +82,7 @@ function setup(early = false, asksPerson?: (tool: string) => boolean, clean = pl
   const prompt = () => requestDetailsSchema.parse(open()[0]?.details);
   const answer = (value: Answer) => requests.answer(open()[0]!.key, value);
   return {
+    rpc,
     state,
     ask,
     notify,
@@ -426,6 +428,37 @@ test.each([
 function external(input: Fields) {
   return { ...toolCall, _meta: { ...toolCall._meta, tool_params: input } };
 }
+
+test.each([
+  ["9007199254740992", "9007199254740993"],
+  ["0.1", "0.10000000000000001"],
+  ["1e400", "null"],
+  ["9007199254740993", '{"rawJSON":"9007199254740993"}'],
+])("tool inputs keep %s distinct from %s through replay", (first, second) => {
+  const h = setup(true);
+  const record = (value: string) => external({ records: [parseExactly(value)] });
+  h.ask(elicitation, record(first));
+  h.start();
+  h.answer(remember);
+  h.ask(elicitation, record(second), 2);
+  h.ask(elicitation, record(first), 3);
+  expect(h.sent.map(({ id }) => id)).toEqual([1, 3]);
+  expect(h.open().map(({ details }) => details)).toMatchObject([
+    { subject: { input: `{"records":[${first}]}` } },
+    { subject: { input: `{"records":[${second}]}` } },
+  ]);
+});
+
+test("an input too deep to read exactly is cancelled without logging the request", () => {
+  const h = setup();
+  const params = { ...scope, ...external({ records: "nested" }) };
+  const line = JSON.stringify({ id: 1, method: elicitation, params });
+  const nested = "[".repeat(20_000) + "9007199254740993" + "]".repeat(20_000);
+  h.rpc.push(line.replace('"nested"', nested) + "\n");
+  expect(h.sent).toEqual([{ id: 1, result: { action: "cancel", content: null, _meta: null } }]);
+  expect(h.raw.join("")).not.toContain("9007199254740993");
+  expect(h.open()).toEqual([]);
+});
 
 test("a session answer accepts only subsequent identical external calls and sends no permission change", () => {
   const h = setup();

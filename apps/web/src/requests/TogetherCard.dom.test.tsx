@@ -5,7 +5,7 @@ import { failed, type Session } from "../sessions";
 import { createMockSource, renderApp, showView, type MockOptions } from "../test/app";
 import { approvalRequest } from "../test/requests";
 import { needing, openItem, project, session } from "../test/sessions";
-import { requestClosedText, type ApprovalDetails } from "./model";
+import { approvalChoices, requestClosedText, type ApprovalDetails } from "./model";
 
 const quietAgent: MockOptions = { agent: { reply: () => [], followUp: () => [] } };
 
@@ -99,6 +99,50 @@ test("files that wait together have one card with a row and a tick each, and one
     "zod.d.ts/home/ada/typesAllowed",
     "next.d.ts/home/ada/typesAllowed",
     "hosts/home/adaDenied",
+  ]);
+});
+
+test("grouped reads keep each full input beside its file and the shared rule in the picker", async () => {
+  const inputs = [
+    { file_path: "/notes/a.txt", offset: 12, limit: 7 },
+    { file_path: "/notes/b.pdf", pages: "4-6" },
+  ];
+  const rule = "Read(/notes/" + "nested/".repeat(16) + "**)";
+  const choices = approvalChoices([
+    { id: "once", label: "Allow once", allows: true, reach: "once" },
+    {
+      id: "session",
+      label: "Allow for this session",
+      allows: true,
+      reach: "session",
+      words: "The rules shown on this card",
+    },
+    { id: "deny", label: "Deny", allows: false },
+  ]);
+  const { user, answer } = await opened(
+    ...inputs.map((input, index) =>
+      reading(`r${index}`, input.file_path, {
+        choices,
+        reason: `Session rules: ${rule}`,
+        subject: { kind: "tool", name: "Read", input: JSON.stringify(input) },
+      }),
+    ),
+  );
+  const region = await card("Read 2 files outside the folder?");
+  const rows = within(region).getAllByRole("listitem");
+  expect(rows.map((row) => row.querySelector("pre")?.textContent)).toEqual(
+    inputs.map((input) => JSON.stringify(input)),
+  );
+  const line = within(region).getByRole("combobox");
+  await user.click(line);
+  const full = "For the rest of this session: " + rule;
+  await user.click(await screen.findByRole("option", { name: full }));
+  expect(line.textContent).toBe(full);
+  expect(answer).not.toHaveBeenCalled();
+  await user.click(button("Allow 2 for now"));
+  expect(answer.mock.calls.map(([, , given]) => given)).toEqual([
+    { kind: "approval", choice: "session" },
+    { kind: "approval", choice: "session" },
   ]);
 });
 

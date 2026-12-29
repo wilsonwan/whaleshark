@@ -16,6 +16,8 @@ import {
   maxRequestReasonLength,
   maxRequestTitleLength,
   maxToolNameLength,
+  sessionRulesOnCard,
+  sessionRulesPrefix,
   type Answer,
   type DiffLine,
   type FileChange,
@@ -237,6 +239,11 @@ function offeredSuggestions(options: CallOptions): PermissionUpdate[] | undefine
   return kept.length === 0 ? undefined : kept.slice(0, maxSuggestions);
 }
 
+function rulePart(value: unknown, clean: TextCleaner) {
+  if (!filled(value) || /\p{Cc}/u.test(value) || !unchanged(value, clean)) return;
+  return /[\s(),·"\\]/u.test(value) ? JSON.stringify(value) : value;
+}
+
 function sessionRules(options: CallOptions, clean: TextCleaner) {
   const suggestions = offeredSuggestions(options);
   if (!suggestions) return;
@@ -247,19 +254,23 @@ function sessionRules(options: CallOptions, clean: TextCleaner) {
       const verb = update.type === "addDirectories" ? "Add" : "Remove";
       if (!Array.isArray(update.directories) || !update.directories.length) return;
       for (const folder of update.directories) {
-        if (!filled(folder)) return;
-        parts.push(`${verb} folder ${folder}`);
+        const path = rulePart(folder, clean);
+        if (!path) return;
+        parts.push(`${verb} folder ${path}`);
       }
       continue;
     }
     if (!Array.isArray(update.rules) || !update.rules.length) return;
     const names: string[] = [];
     for (const rule of update.rules) {
-      if (!filled(rule?.toolName)) return;
-      if (rule.ruleContent !== undefined && !filled(rule.ruleContent)) return;
-      names.push(
-        rule.ruleContent === undefined ? rule.toolName : `${rule.toolName}(${rule.ruleContent})`,
-      );
+      const name = rulePart(rule?.toolName, clean);
+      if (!name) return;
+      if (rule.ruleContent === undefined) names.push(name);
+      else {
+        const content = rulePart(rule.ruleContent, clean);
+        if (!content) return;
+        names.push(`${name}(${content})`);
+      }
     }
     const rules = names.join(", ");
     if (update.type === "addRules" && update.behavior === "allow") parts.push(rules);
@@ -273,9 +284,9 @@ function sessionRules(options: CallOptions, clean: TextCleaner) {
   const words = parts.join(" · ");
   if (/\p{Cc}/u.test(words) || !unchanged(words, clean)) return;
   if (fitsText(words, maxChoiceLabelLength)) return { suggestions, words };
-  const reason = [`Session rules: ${words}`, reasonOf(options, clean)].filter(Boolean).join("\n");
+  const reason = [sessionRulesPrefix + words, reasonOf(options, clean)].filter(Boolean).join("\n");
   if (fitsText(reason, maxRequestReasonLength))
-    return { suggestions, words: "The rules shown on this card", reason };
+    return { suggestions, words: sessionRulesOnCard, reason };
 }
 
 function reasonOf(options: CallOptions, clean: TextCleaner): string | null {

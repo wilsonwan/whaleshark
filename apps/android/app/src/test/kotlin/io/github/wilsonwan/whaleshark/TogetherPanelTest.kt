@@ -134,6 +134,43 @@ class TogetherPanelTest : ConversationFixture() {
     }
 
     @Test
+    fun groupedReadsShowTheRequestedLinesAndPagesWithTheSharedRule() = runTest {
+        val machine = open(0)
+        val inputs =
+            listOf(
+                "/notes/a.txt" to """{"file_path":"/notes/a.txt","offset":12,"limit":7}""",
+                "/notes/b.pdf" to """{"file_path":"/notes/b.pdf","pages":"4-6"}""",
+            )
+        val rule = "Read(/notes/" + "nested/".repeat(16) + "**)"
+        val choices = example(371).getValue("details").jsonObject.getValue("choices").jsonArray
+        for ((index, entry) in inputs.withIndex()) machine.ask(index + 1) {
+            put("reads", entry.first)
+            putJsonObject("subject") {
+                put("kind", "tool")
+                put("name", "Read")
+                put("input", entry.second)
+            }
+            put("reason", "Session rules: $rule")
+            putJsonArray("choices") {
+                add(choices.first())
+                add(choices[2].jsonObject.changed { put("words", "The rules shown on this card") })
+                add(choices.last())
+            }
+        }
+        machine.needs(1)
+        settle()
+        for ((_, input) in inputs) text(input).assertExists()
+        tag("reach").performClick()
+        settle()
+        val scope = "For the rest of this session: $rule"
+        tag("reach-1").assertTextContains(scope).performClick()
+        settle()
+        tag("reach").assert(hasStateDescription(scope))
+        tag("allow-files").assertTextContains("Allow 2 for now")
+        assertTrue(machine.answers().isEmpty())
+    }
+
+    @Test
     fun denyRefusesAllAndNoTickLeavesNothingToAllow() = runTest {
         val machine = reads(2)
         for (row in 0..1) tag("file-$row").performClick()

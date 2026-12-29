@@ -207,6 +207,10 @@ export const approvalSubjectSchema = z.discriminatedUnion("kind", [
 /** What an approval `asks` about a command when the server cannot say safely what it does. */
 export const plainCommandWords = "Run this command?";
 
+/** A session choice with these words gives its full rule after the prefix on the first line of `reason`. */
+export const sessionRulesOnCard = "The rules shown on this card";
+export const sessionRulesPrefix = "Session rules: ";
+
 /** How far a yes reaches: this one time, the running turn, the session, or beyond it. */
 export const choiceReaches = ["once", "turn", "session", "always"] as const;
 export type ChoiceReach = (typeof choiceReaches)[number];

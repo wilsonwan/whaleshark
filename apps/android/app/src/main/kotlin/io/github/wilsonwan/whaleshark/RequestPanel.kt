@@ -672,7 +672,7 @@ internal fun ApprovalAnswer(
     val instead =
         request.instead.takeIf { SAY_INSTEAD in connection.features && !details.installsTools }
     val writing = instead?.writing == true
-    val reaches = remember(details) { details.choices.reaches() }
+    val reaches = remember(details) { details.choices.reaches(details.reason) }
     val reach = reaches?.let { all ->
         all.find { it.choice.id == request.reach } ?: all.first()
     }
