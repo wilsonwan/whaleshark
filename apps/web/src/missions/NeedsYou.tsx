@@ -9,9 +9,9 @@ import { openById, useCall } from "./act";
 import { Failure, ItemRow, RowGroup } from "./rows";
 import type { MissionDetail, Missions } from "../sessions";
 import { useShownWork, waits, type useSessionsOf, type WaitingSession } from "./use";
-import { lasting, partTone, partWords } from "./words";
+import { lasting } from "./words";
 
-interface NowProps {
+interface NeedsYouProps {
   store: Missions;
   detail: MissionDetail;
   sessions: ReturnType<typeof useSessionsOf>;
@@ -22,7 +22,8 @@ interface NowProps {
   toChat: () => void;
 }
 
-export function Now({ store, detail, sessions, away, disabled, toChat }: NowProps) {
+/** Everything in a project that the person can answer, or nothing when there is nothing. */
+export function NeedsYou({ store, detail, sessions, away, disabled, toChat }: NeedsYouProps) {
   const source = useSource();
   const now = useMinuteClock();
   const { mission, parts, asks } = detail;
@@ -30,109 +31,65 @@ export function Now({ store, detail, sessions, away, disabled, toChat }: NowProp
     ...sessions.all.filter(waits).filter((session) => session.mission?.id === mission.id),
     ...away,
   ];
-  const askingParts = new Set(asking.map((session) => session.mission?.part));
   const partOf = (id: string | null | undefined) => parts.find((part) => part.id === id);
   const open = (id: string | null) =>
     id === null ? undefined : () => openById(source, sessions.whole(id));
-  const working = parts.filter(
-    (part) => (part.state === "working" || part.state === "checking") && !askingParts.has(part.id),
-  );
-  const known = new Set(["working", "checking", "done"]);
-  const next = parts.filter(({ state }) => !known.has(state));
   const waitText = (at: number) => {
     const text = lasting(now - at);
     return text === "just now" ? text : `waiting ${text}`;
   };
-  if (!asking.length && !asks.length && !working.length && !next.length)
-    return (
-      <p className="text-small text-muted">
-        {mission.state === "reached" ? "Nothing is left to do." : "Nothing is going on."}
-      </p>
-    );
+  if (!asking.length && !asks.length) return null;
   return (
-    <div className="flex flex-col gap-5">
-      {(asking.length > 0 || asks.length > 0) && (
-        <RowGroup title="Needs you">
-          {asking.map((session) => {
-            const part = partOf(session.mission?.part);
-            if (session.id === sessions.get(mission.session)?.id)
-              return (
-                <ItemRow
-                  key={session.id}
-                  tone="asks"
-                  title="The coordinator asks for something"
-                  detail={waitText(session.request.at)}
-                  onOpen={toChat}
-                />
-              );
-            return (
-              <li key={session.id} className="min-w-0 py-1">
-                <SourceProvider source={source.forMachine?.(session.machine) ?? source}>
-                  <RequestCard
-                    session={session}
-                    request={session.request}
-                    row={{
-                      detail: (
-                        <button
-                          type="button"
-                          className="text-left hover:text-primary hover:underline"
-                          onClick={() => openById(source, session.id)}
-                        >
-                          {part?.title ?? session.title} · {waitText(session.request.at)}
-                        </button>
-                      ),
-                    }}
-                  />
-                </SourceProvider>
-              </li>
-            );
-          })}
-          {asks.map((ask) => (
-            <Ask
-              key={ask.id}
-              ask={ask}
-              store={store}
-              mission={mission.id}
-              disabled={disabled}
-              detail={[partOf(ask.part)?.title, waitText(ask.at)].filter(Boolean).join(" · ")}
-              session={sessions.get(ask.session)}
-              look={open(
-                ask.session ?? (ask.kind === "look" ? partOf(ask.part)?.session : null) ?? null,
-              )}
-            />
-          ))}
-        </RowGroup>
-      )}
-      {working.length > 0 && (
-        <RowGroup title="Working">
-          {working.map((part) => {
-            const session = sessions.get(part.session);
-            return (
-              <ItemRow
-                key={part.id}
-                tone={partTone(part, session)}
-                title={part.title}
-                detail={partWords(part, session, now)}
-                onOpen={open(part.session)}
-              />
-            );
-          })}
-        </RowGroup>
-      )}
-      {next.length > 0 && (
-        <RowGroup title="Next">
-          {next.map((part) => (
+    <RowGroup title="Needs you">
+      {asking.map((session) => {
+        const part = partOf(session.mission?.part);
+        if (session.id === sessions.get(mission.session)?.id)
+          return (
             <ItemRow
-              key={part.id}
-              tone="next"
-              title={part.title}
-              detail={partWords(part, undefined, now)}
-              onOpen={open(part.session)}
+              key={session.id}
+              tone="asks"
+              title="The coordinator asks for something"
+              detail={waitText(session.request.at)}
+              onOpen={toChat}
             />
-          ))}
-        </RowGroup>
-      )}
-    </div>
+          );
+        return (
+          <li key={session.id} className="min-w-0 py-1">
+            <SourceProvider source={source.forMachine?.(session.machine) ?? source}>
+              <RequestCard
+                session={session}
+                request={session.request}
+                row={{
+                  detail: (
+                    <button
+                      type="button"
+                      className="text-left hover:text-primary hover:underline"
+                      onClick={() => openById(source, session.id)}
+                    >
+                      {part?.title ?? session.title} · {waitText(session.request.at)}
+                    </button>
+                  ),
+                }}
+              />
+            </SourceProvider>
+          </li>
+        );
+      })}
+      {asks.map((ask) => (
+        <Ask
+          key={ask.id}
+          ask={ask}
+          store={store}
+          mission={mission.id}
+          disabled={disabled}
+          detail={[partOf(ask.part)?.title, waitText(ask.at)].filter(Boolean).join(" · ")}
+          session={sessions.get(ask.session)}
+          look={open(
+            ask.session ?? (ask.kind === "look" ? partOf(ask.part)?.session : null) ?? null,
+          )}
+        />
+      ))}
+    </RowGroup>
   );
 }
 

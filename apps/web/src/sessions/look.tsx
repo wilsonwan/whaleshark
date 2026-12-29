@@ -73,20 +73,32 @@ export interface Sentence {
   tone: "asks" | "failed" | "quiet";
 }
 
-/** What a session says for itself in one line. */
-export function sentenceOf(session: Session): Sentence {
+/** What a session says in words of its own, or undefined when it has none. */
+export function wordsOf(session: Session): Sentence | undefined {
   if (moving(session)) return { text: stateText(session), tone: "quiet" };
   if (session.move?.step === "failed") return { text: session.move.message, tone: "failed" };
-  const { line } = session;
-  if (session.state === "needs-you")
-    return { text: line?.kind === "request" ? line.text : stateText(session), tone: "asks" };
+  const { line, hold, state } = session;
+  if (state === "needs-you")
+    return line?.kind === "request" ? { text: line.text, tone: "asks" } : undefined;
   const said = line && line.kind !== "request" ? line.text : "";
-  if (session.state === "error") return { text: said || stateText(session), tone: "failed" };
-  return { text: said || session.hold?.reason || stateText(session), tone: "quiet" };
+  const text = said || (state === "error" ? "" : hold?.reason);
+  return text ? { text, tone: state === "error" ? "failed" : "quiet" } : undefined;
 }
 
+const tones: Partial<Record<Session["state"], Sentence["tone"]>> = {
+  "needs-you": "asks",
+  error: "failed",
+};
+
+/** What a session says for itself in one line. */
+export function sentenceOf(session: Session): Sentence {
+  return wordsOf(session) ?? { text: stateText(session), tone: tones[session.state] ?? "quiet" };
+}
+
+/** Whether what a session asks for is only shown where the session is open. */
+export const hidesRequest = (session: Session) =>
+  !!(session.parent || session.startedOn) && session.request?.kind === "secret";
+
 export function rowSentence(session: Session): Sentence {
-  return (session.parent || session.startedOn) && session.request?.kind === "secret"
-    ? { text: stateText(session), tone: "asks" }
-    : sentenceOf(session);
+  return hidesRequest(session) ? { text: stateText(session), tone: "asks" } : sentenceOf(session);
 }

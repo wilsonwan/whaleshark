@@ -1,18 +1,19 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { Revealed } from "../ui/Revealed";
 import { Tabs } from "../ui/Tabs";
 import { beginMessage, openById, useCall } from "./act";
 import { Decisions } from "./Decisions";
-import { Now } from "./Now";
+import { NeedsYou } from "./NeedsYou";
 import { Failure, ItemRow } from "./rows";
 import { Rules } from "./Rules";
 import type { MissionDetail, Missions } from "../sessions";
-import type { ShownMission, useSessionsOf, WaitingSession } from "./use";
-import { partWords, progressWords } from "./words";
+import { ThreadList } from "./ThreadList";
+import { useThreads, type ShownMission, type useSessionsOf, type WaitingSession } from "./use";
+import { progressWords } from "./words";
 
-type Tab = "now" | "decisions" | "done" | "rules";
+type Tab = "threads" | "decisions" | "rules";
 
 export function Pane({
   shown,
@@ -29,7 +30,7 @@ export function Pane({
   toChat: () => void;
 }) {
   const source = useSource();
-  const [tab, setTab] = useState<Tab>("now");
+  const [tab, setTab] = useState<Tab>("threads");
   const { store, row, detail, failure, offline } = shown;
   if (!detail)
     return failure ? (
@@ -61,20 +62,23 @@ export function Pane({
         onValueChange={setTab}
         tabs={[
           {
-            value: "now",
+            value: "threads",
             label: (
-              <>Now{needsYou > 0 && <span className="text-highlight-icon"> {needsYou}</span>}</>
+              <>Threads{needsYou > 0 && <span className="text-highlight-icon"> {needsYou}</span>}</>
             ),
-            name: needsYou ? `Now, ${needsYou} for you` : "Now",
+            name: needsYou ? `Threads, ${needsYou} for you` : "Threads",
             panel: (
-              <Now
-                store={store}
-                detail={detail}
-                sessions={sessions}
-                away={away}
-                disabled={disabled}
-                toChat={toChat}
-              />
+              <div className="flex min-w-0 flex-col gap-5">
+                <NeedsYou
+                  store={store}
+                  detail={detail}
+                  sessions={sessions}
+                  away={away}
+                  disabled={disabled}
+                  toChat={toChat}
+                />
+                <Threads detail={detail} sessions={sessions} />
+              </div>
             ),
           },
           {
@@ -93,11 +97,6 @@ export function Pane({
                 onChange={write && (({ what }) => write(`About your decision “${what}”: `))}
               />
             ),
-          },
-          {
-            value: "done",
-            label: "Done",
-            panel: <Done detail={detail} sessions={sessions} />,
           },
           {
             value: "rules",
@@ -184,33 +183,14 @@ function Goal({
   );
 }
 
-function Done({
-  detail: { parts },
-  sessions,
+function Threads({
+  detail,
+  sessions: { machine, whole },
 }: {
   detail: MissionDetail;
   sessions: ReturnType<typeof useSessionsOf>;
 }) {
   const source = useSource();
-  const done = parts
-    .filter(({ state }) => state === "done")
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  if (!done.length) return <p className="text-small text-muted">No part is done yet.</p>;
-  return (
-    <ul aria-label="Done" className="flex flex-col gap-1.5">
-      {done.map((part) => (
-        <ItemRow
-          key={part.id}
-          tone="done"
-          title={part.title}
-          detail={partWords(part, undefined, 0)}
-          onOpen={
-            part.session === null
-              ? undefined
-              : () => openById(source, sessions.whole(part.session!))
-          }
-        />
-      ))}
-    </ul>
-  );
+  const open = useCallback((session: string) => openById(source, whole(session)), [source, whole]);
+  return <ThreadList threads={useThreads(detail, machine)} onOpen={open} />;
 }

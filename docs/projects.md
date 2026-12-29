@@ -39,16 +39,41 @@ coordinator gets the news automatically.
 Beside the chat you see the goal and how many parts are done. In a small window and on your phone,
 press **Overview** above the chat. On the phone the button also shows how many things need you.
 
-- **Now**: what needs you, what is being worked on, and what comes next. You can answer the
-  permissions and questions of all its sessions here. Press a part to open the session working
-  on it. If none is working, you open the newest session for that part. You can write there too,
-  and **Go back** leads to the project.
+- **Threads**: the work of the project. Each thread is one subject with its own session. You can
+  answer the permissions and questions of all its sessions at the top. Below them stand the
+  [threads by their state](#threads).
 - **Decisions**: what the coordinator decided without you. Those that you may see differently come
   first, with how to undo them. **Change** starts a message about it to the coordinator.
-- **Done**: the finished parts and their pull requests.
 - **Rules**: your rules, and what the coordinator remembers. You can change both.
 
 The sessions of a project stand only inside it, not among your own sessions. Search finds them.
+
+### Threads
+
+On a computer, the threads stand in groups. A thread moves to another group by itself. The groups
+are, in this order:
+
+- **Pinned**: threads whose session you pinned, whatever their state.
+- **Waiting on you**: a session asks for something, the coordinator has a question, or a session
+  failed and the coordinator does nothing more about it.
+- **Ready for review**: there is an open pull request, or a result to look at.
+- **Working**: a session works, has a message queued, or waits for a usage limit. A failed
+  session stays here while the coordinator can still take care of it.
+- **Landing**: the pull request merges by itself once it can.
+- **Idle**: nothing is going on, or you stopped the session.
+- **Suggested**: the coordinator plans it, but no session has begun.
+- **Resolved**: the coordinator finished it.
+- **Archived**: its session is archived.
+
+Groups without a thread are left out. Press a heading to fold or unfold a group. **Resolved** and
+**Archived** are folded at first.
+
+Press a thread to open its session. You can write there too, and **Go back** leads to the project.
+A blue dot means that there is something you have not read.
+
+Type in **Search threads** to find one by its name. With the button beside it you can group the
+threads by date or not at all, sort them by their last activity, and leave out the resolved or
+archived ones. Your choices stay on this device and count for all projects.
 
 ## When it needs you
 
