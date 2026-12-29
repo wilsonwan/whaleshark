@@ -301,6 +301,7 @@ abstract class ShellFixture(
     }
 
     internal var commentStore = KeptComments()
+    internal var foldStore = KeptFolds()
     internal val drawings = ScriptedDrawings()
     internal val decoders = ScriptedDecoders()
     internal val costly = MutableStateFlow(false)
@@ -465,6 +466,7 @@ abstract class ShellFixture(
                     machineId = connection.entry.id,
                     drafts = app.drafts,
                     comments = commentStore,
+                    folds = foldStore,
                     clock = testScheduler.timeSource,
                 )
                 .also {

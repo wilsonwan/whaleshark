@@ -12,8 +12,11 @@ export {
   coverChat,
   projectOnPage,
   resetProjectPanes,
+  toggleFolded,
+  toggleOpened,
   toggleProjectPane,
   uncoverChat,
+  useProjectFolds,
   useProjectPane,
   type ProjectPaneChoice,
 } from "./project-panes";

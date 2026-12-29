@@ -38,6 +38,8 @@ import {
 type Tab = "threads" | "rules" | "scheduled" | "decisions";
 
 interface Read {
+  /** The key under which the choices for the project are kept. */
+  project: string;
   shown: ShownMission;
   detail: MissionDetail;
   sessions: ReturnType<typeof useSessionsOf>;
@@ -197,7 +199,7 @@ export const ProjectPane = memo(function ProjectPane({
       const { session, archivedAt } = detail.mission;
       return (
         <Loaded
-          {...{ shown, detail, sessions, away, Panel }}
+          {...{ project, shown, detail, sessions, away, Panel }}
           disabled={offline || archivedAt !== null}
           session={session}
         />
@@ -317,7 +319,15 @@ function Loaded({
   return <Panel {...read} write={write} />;
 }
 
-function Threads({ shown: { store, row }, detail, sessions, away, disabled, write }: Read) {
+function Threads({
+  project,
+  shown: { store, row },
+  detail,
+  sessions,
+  away,
+  disabled,
+  write,
+}: Read) {
   const source = useSource();
   const { machine, whole } = sessions;
   const open = useCallback((session: string) => openById(source, whole(session)), [source, whole]);
@@ -332,7 +342,7 @@ function Threads({ shown: { store, row }, detail, sessions, away, disabled, writ
         disabled={disabled}
         toChat={uncoverChat}
       />
-      <ThreadList threads={useThreads(detail, machine)} onOpen={open} />
+      <ThreadList project={project} threads={useThreads(detail, machine)} onOpen={open} />
     </>
   );
 }

@@ -832,7 +832,7 @@ test("a stored view that cannot be read counts as the default", async () => {
   );
   const { user } = await open();
   expect((await screen.findByRole("button", { name: /^Idle/ })).getAttribute("aria-expanded")).toBe(
-    "false",
+    "true",
   );
   await user.click(button("View of the threads"));
   expect(await screen.findByRole("menuitem", { name: /^Group by.*State/ })).toBeTruthy();

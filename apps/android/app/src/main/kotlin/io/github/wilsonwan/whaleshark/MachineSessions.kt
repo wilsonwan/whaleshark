@@ -50,6 +50,7 @@ internal class MachineSessions(
     val comments: KeptComments = KeptComments(),
     toBring: ProjectsToBring = ProjectsToBring(),
     val seen: KeptSeen = KeptSeen(),
+    val folds: KeptFolds = KeptFolds(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)

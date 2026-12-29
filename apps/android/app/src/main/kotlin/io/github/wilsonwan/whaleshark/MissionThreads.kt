@@ -9,16 +9,20 @@ import io.github.wilsonwan.whaleshark.protocol.PartState
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 
-/** The groups in the order of the page. */
-internal enum class ThreadGroup(val title: String, val folded: Boolean = false) {
-    PINNED("Pinned"),
-    WAITING("Waiting on you"),
-    REVIEW("Ready for review"),
-    WORKING("Working"),
-    IDLE("Idle"),
-    SUGGESTED("Suggested"),
-    RESOLVED("Resolved", folded = true),
-    ARCHIVED("Archived", folded = true),
+/** The groups in the order of the page. What the person folds is stored by the [key]. */
+internal enum class ThreadGroup(
+    val key: String,
+    val title: String,
+    val folded: Boolean = false,
+) {
+    PINNED("pinned", "Pinned"),
+    WAITING("waiting", "Waiting on you"),
+    REVIEW("review", "Ready for review"),
+    WORKING("working", "Working"),
+    IDLE("idle", "Idle"),
+    SUGGESTED("suggested", "Suggested"),
+    RESOLVED("resolved", "Resolved", folded = true),
+    ARCHIVED("archived", "Archived", folded = true),
 }
 
 internal enum class ThreadState(val group: ThreadGroup) {
