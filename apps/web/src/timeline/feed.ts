@@ -1,6 +1,13 @@
 import type { SessionSource } from "../sessions";
 import { emptyTimeline, mergeTimeline, type HeldTimeline } from "./merge";
-import { outcomeLabel, pageSize, type TimelineItem, type TimelinePage } from "./model";
+import {
+  outcomeLabel,
+  pageSize,
+  type AgentMessage,
+  type TimelineItem,
+  type TimelinePage,
+} from "./model";
+import { replyNameFor, type AgentNames } from "./reply-name";
 
 /*
   It subscribes to the live stream first and then fetches the newest page, unless the source still
@@ -40,6 +47,7 @@ export interface FeedOptions {
   announce?: (text: string) => void;
   /** Whether nothing is announced about the steps of the agent, asked each time. */
   hidesSteps?: () => boolean;
+  agentNames?: () => AgentNames | undefined;
   /** Runs a callback on the next animation frame. Returns a way to cancel it. */
   frame?: (callback: () => void) => () => void;
 }
@@ -62,13 +70,17 @@ function animationFrame(callback: () => void) {
 
 export const commandFailed = "Command failed";
 
-function announcement(item: TimelineItem, previous?: TimelineItem) {
+function announcement(
+  item: TimelineItem,
+  previous?: TimelineItem,
+  nameOf?: (reply: AgentMessage) => string,
+) {
   if (
     item.kind === "agent" &&
     !item.streaming &&
     (!previous || previous.kind !== "agent" || previous.streaming)
   ) {
-    return `${item.author} replied`;
+    return `${nameOf?.(item) ?? item.author} replied`;
   } else if (item.kind === "turn-end" && !previous) {
     return outcomeLabel(item);
   } else if (
@@ -85,6 +97,7 @@ function announcement(item: TimelineItem, previous?: TimelineItem) {
 export function announcements(
   before: ReadonlyMap<string, TimelineItem>,
   received: readonly TimelineItem[],
+  nameOf?: (reply: AgentMessage) => string,
 ): string[] {
   const said = new Set<string>();
   const texts: string[] = [];
@@ -92,7 +105,7 @@ export function announcements(
     if (said.has(item.id)) continue;
     const previous = before.get(item.id);
     if (previous && previous.rev >= item.rev) continue;
-    const text = announcement(item, previous);
+    const text = announcement(item, previous, nameOf);
     if (text) {
       said.add(item.id);
       texts.push(text);
@@ -104,10 +117,11 @@ export function announcements(
 export function openFeed(
   source: Pick<SessionSource, "fetchTimeline" | "subscribeTimeline">,
   session: string,
-  { announce, hidesSteps = () => false, frame = animationFrame }: FeedOptions = {},
+  { announce, hidesSteps = () => false, agentNames, frame = animationFrame }: FeedOptions = {},
 ): Feed {
   let view: FeedView = { timeline: emptyTimeline, loadingOlder: false, reloads: 0 };
   let closed = false;
+  let streamFrom = Infinity;
   const queue = new Map<string, TimelineItem>();
   const notices = new Map<string, TimelineItem>();
   let cancelFrame: (() => void) | null = null;
@@ -127,9 +141,15 @@ export function openFeed(
     const received = [...queue.values()];
     queue.clear();
     const heard = [...notices.values()].filter((item) => item.kind !== "tool" || !hidesSteps());
-    const texts = announcements(view.timeline.versions, heard);
-    notices.clear();
     const timeline = mergeTimeline(view.timeline, received);
+    const history = timeline.loaded ? timeline : { switches: timeline.switches, from: streamFrom };
+    const names = notices.size ? agentNames?.() : undefined;
+    const texts = announcements(
+      view.timeline.versions,
+      heard,
+      names && replyNameFor(history, names),
+    );
+    notices.clear();
     if (timeline !== view.timeline) set({ ...view, timeline });
     if (announce) for (const text of texts) announce(text);
   }
@@ -142,6 +162,7 @@ export function openFeed(
   const unsubscribe = source.subscribeTimeline(session, {
     item(item) {
       if (closed) return;
+      if (!view.timeline.loaded) streamFrom = Math.min(streamFrom, item.rev);
       const pending = queue.get(item.id);
       if (!pending || pending.rev < item.rev) queue.set(item.id, item);
       if (announce && announcement(item)) {
@@ -214,7 +235,8 @@ export function openFeed(
           set({ ...view, timeline: next, loadingOlder: false });
           return;
         }
-        const base = { ...emptyTimeline, versions: view.timeline.versions };
+        const { versions, switches } = view.timeline;
+        const base = { ...emptyTimeline, versions, switches };
         const gap = seq + 1 < tail ? { before: seq + 1, tail } : null;
         set({ ...view, loadingOlder: false, timeline: mergeTimeline(base, page.items, page, gap) });
       },

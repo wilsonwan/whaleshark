@@ -145,6 +145,24 @@ test("a question is answered in the panel, which keeps the chat while another se
   expect(await screen.findByText(sideReply)).toBeTruthy();
 });
 
+test("a side reply uses the session agent's chosen name for its article and announcement", async () => {
+  const { user, source } = await start();
+  await shortcut();
+  await act(
+    async () =>
+      void source.updateSettings({ agentDetails: { "sample-ready": { name: "Gardener" } } }),
+  );
+  await user.type(await box(), "Which port?{Enter}");
+  const side = within(await panel());
+  const article = await side.findByRole("article", { name: "Gardener" });
+  expect(article.textContent).toContain(sideReply);
+  const notice = side.getByText("Gardener replied");
+  expect(notice.closest('[aria-live="polite"]')).toBeTruthy();
+  await act(async () => void source.updateSettings({ agentDetails: {} }));
+  expect(side.getByRole("article", { name: "Mock agent" })).toBe(article);
+  expect(side.getByText("Gardener replied")).toBe(notice);
+});
+
 test("a chat that finishes while reopening accepts another question", async () => {
   const { user, source } = await start();
   const first = await source.openSideChat("a");

@@ -34,11 +34,7 @@ export function AddAgent({ computers }: { computers: SettingsTarget[] }) {
         if (next) choose(target.machine!);
         setOpen(next);
       }}
-      trigger={
-        <Button className="mb-5 w-full" variant="quiet">
-          Add agent
-        </Button>
-      }
+      trigger={<Button className="mb-5 self-start">Add agent</Button>}
     >
       {!available && <p>Reconnect to {target.name} to add an agent.</p>}
       {available && supported.length > 1 && (

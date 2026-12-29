@@ -1756,6 +1756,47 @@ describe("the timeline in the app", () => {
   });
 
   describe("the live region", () => {
+    test("renaming a streaming reply's agent changes its article and its one announcement", async () => {
+      const { source } = setUp({ items: [userDraft("u1")] });
+      const region = await open();
+      const live = region.parentElement!.querySelector('[aria-live="polite"]')!;
+      const reply = (name: string) => within(region).getByRole("article", { name });
+      const draft = agentDraft("a1", "The bulbs", { author: "Original", streaming: true });
+      source.write("a", draft);
+      await nextFrame();
+      const article = reply("Original");
+      const subscribe = vi.spyOn(source, "subscribeTimeline");
+      const fetch = vi.spyOn(source, "fetchTimeline");
+      await act(
+        async () =>
+          void source.updateSettings({ agentDetails: { "sample-ready": { name: "Gardener" } } }),
+      );
+      expect(reply("Gardener")).toBe(article);
+      expect(live.textContent).toBe("");
+      const done = agentDraft("a1", "The bulbs are planted.", { author: "Original" });
+      const stored = source.write("a", done);
+      await nextFrame();
+      expect(messageText(reply("Gardener"))).toBe("The bulbs are planted.");
+      expect(stored).toMatchObject(done);
+      expect(live.textContent).toBe("Gardener replied");
+      const notice = live.firstElementChild;
+      source.write("a", done);
+      await nextFrame();
+      await act(async () => void source.updateSettings({ agentDetails: {} }));
+      expect(reply("Original")).toBe(article);
+      expect(live.firstElementChild).toBe(notice);
+      expect(live.textContent).toBe("Gardener replied");
+      source.write("a", agentDraft("a2", "All done.", { author: "Usual name" }));
+      await nextFrame();
+      expect(messageText(reply("Usual name"))).toBe("All done.");
+      expect(Array.from(live.children, (entry) => entry.textContent)).toEqual([
+        "Gardener replied",
+        "Usual name replied",
+      ]);
+      expect(subscribe).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
     test('says nothing for items present on open or for thinking, "<author> replied" once a message stops streaming, and the outcome of a turn end', async () => {
       const { source } = setUp({
         items: [
@@ -2106,6 +2147,51 @@ describe("the timeline in the app", () => {
   });
 
   describe("older items", () => {
+    test("an earlier reply keeps its author until its switch loads, then follows that agent's name", async () => {
+      const { source } = setUp({
+        items: [
+          agentDraft("earlier", "First reply", { author: "Original" }),
+          {
+            id: "switch",
+            kind: "agent-switch",
+            from: { id: "sample-careful", name: "First" },
+            to: { id: "sample-ready", name: "Second" },
+            time: T0,
+            handover: "Keep going",
+            leftOut: 0,
+          },
+          ...Array.from({ length: 50 }, (_, i) => userDraft("u" + i)),
+          agentDraft("latest", "Second reply", { author: "Original" }),
+        ],
+      });
+      const region = await open();
+      const live = region.parentElement!.querySelector('[aria-live="polite"]')!;
+      const reply = (name: string) => within(region).getByRole("article", { name });
+      const current = { "sample-ready": { name: "Gardener" } };
+      await act(
+        async () =>
+          void source.updateSettings({
+            agentDetails: { ...current, "sample-careful": { name: "Keeper" } },
+          }),
+      );
+      expect(messageText(reply("Gardener"))).toBe("Second reply");
+      expect(within(region).queryByText("First reply")).toBeNull();
+      act(() => openSessionAt(source, session("a"), 1));
+      fakeScroll(region, { scrollHeight: 500, clientHeight: 500 });
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      const earlier = reply("Original");
+      expect(messageText(earlier)).toBe("First reply");
+      await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+      expect(reply("Keeper")).toBe(earlier);
+      expect(messageText(reply("Gardener"))).toBe("Second reply");
+      const handover = within(region).getByRole("button", { name: "Show handover for Second" });
+      expect(handover.textContent).toBe("Switched from First to Second");
+      await act(async () => void source.updateSettings({ agentDetails: current }));
+      expect(reply("Original")).toBe(earlier);
+      expect(messageText(reply("Gardener"))).toBe("Second reply");
+      expect(live.textContent).toBe("");
+    });
+
     test.each(["answer", "gone"])(
       "a quote loads its place and only marks the same answer (%s)",
       async (item) => {

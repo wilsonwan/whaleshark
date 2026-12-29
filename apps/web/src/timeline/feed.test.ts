@@ -4,7 +4,7 @@ import { createMockSource } from "../sessions/mock";
 import { session } from "../test/sessions";
 import { agentItem, turnEndItem, userItem, version } from "../test/timeline";
 import { announcements, openFeed } from "./feed";
-import { pageSize, type TimelineItem, type TimelinePage } from "./model";
+import { pageSize, type AgentSwitch, type TimelineItem, type TimelinePage } from "./model";
 
 function manualFrames() {
   const pending: Array<() => void> = [];
@@ -359,6 +359,119 @@ describe("loading every older item", () => {
 describe("announcements", () => {
   const streaming = agentItem(2, "Hel", { streaming: true, author: "Codex" });
   const before = new Map<string, TimelineItem>([["i2", streaming]]);
+
+  const switched = (seq: number, from: string, to: string): AgentSwitch => ({
+    kind: "agent-switch",
+    id: "switch" + seq,
+    seq,
+    rev: seq,
+    time: 0,
+    from: { id: from, name: "Same name" },
+    to: { id: to, name: "Same name" },
+    handover: "Continue",
+    leftOut: 0,
+  });
+
+  function speakingFeed() {
+    const { source, listener, pages } = heldSource();
+    const frames = manualFrames();
+    const announce = vi.fn();
+    const names = new Map([
+      ["first", "Gardener"],
+      ["second", "Keeper"],
+    ]);
+    const feed = openFeed(source, "a", {
+      frame: frames.frame,
+      announce,
+      agentNames: () => ({ current: "second", look: (id) => ({ name: names.get(id) }) }),
+    });
+    return { feed, listener: listener(), pages, frames, announce };
+  }
+
+  test("use the original positions of replies and switches even when they arrive together", () => {
+    const { feed, listener, frames, announce } = speakingFeed();
+    listener.reload({ items: [streaming], hasOlder: false });
+    const done = version(streaming, 7, { streaming: false });
+    listener.item(done);
+    listener.item(agentItem(4, "Next", { author: streaming.author }));
+    listener.item(agentItem(6, "Last", { author: "Stored author" }));
+    listener.item(switched(5, "second", "third"));
+    listener.item(switched(3, "first", "second"));
+    expect(announce).not.toHaveBeenCalled();
+    frames.run();
+    expect(announce.mock.calls).toEqual([
+      ["Gardener replied"],
+      ["Keeper replied"],
+      ["Stored author replied"],
+    ]);
+    listener.item(done);
+    listener.item(version(done, 8));
+    frames.run();
+    expect(announce).toHaveBeenCalledTimes(3);
+    feed.close();
+  });
+
+  test("identify replies connected to the stream while the first page is still on its way", async () => {
+    const { feed, listener, pages, frames, announce } = speakingFeed();
+    const justBefore = agentItem(6, "Just before the stream", { streaming: true });
+    listener.item(agentItem(7));
+    listener.item(switched(8, "first", "second"));
+    listener.item(agentItem(9));
+    listener.item(version(streaming, 10, { streaming: false }));
+    listener.item(version(justBefore, 11, { streaming: false }));
+    frames.run();
+    expect(announce.mock.calls).toEqual([
+      ["Gardener replied"],
+      ["Keeper replied"],
+      [`${streaming.author} replied`],
+      ["Gardener replied"],
+    ]);
+    pages[0]!.resolve({ items: [streaming, justBefore], hasOlder: false });
+    await settle();
+    expect(announce).toHaveBeenCalledTimes(4);
+    feed.close();
+  });
+
+  test("use the stored author across a gap and still identify live replies on its far side", async () => {
+    const { feed, listener, pages, frames, announce } = speakingFeed();
+    listener.reload({ items: [switched(100, "second", "first")], hasOlder: true });
+    feed.loadTo(2);
+    pages[1]!.resolve({ items: [streaming], hasOlder: false });
+    await settle();
+    expect(announce).not.toHaveBeenCalled();
+    listener.item(version(streaming, 101, { streaming: false }));
+    listener.item(agentItem(50, "Held", { author: "Unknown", rev: 102 }));
+    listener.item(agentItem(103));
+    frames.run();
+    expect(announce.mock.calls).toEqual([
+      [`${streaming.author} replied`],
+      ["Unknown replied"],
+      ["Gardener replied"],
+    ]);
+    feed.close();
+  });
+
+  test("use a switch within an older page without carrying it across the gap", async () => {
+    const { feed, listener, pages, frames, announce } = speakingFeed();
+    listener.reload({ items: [userItem(100)], hasOlder: true });
+    feed.loadTo(4);
+    const later = agentItem(4, "Starting", { streaming: true });
+    pages[1]!.resolve({
+      items: [streaming, switched(3, "second", "first"), later],
+      hasOlder: false,
+    });
+    await settle();
+    listener.item(version(streaming, 101, { streaming: false }));
+    listener.item(version(later, 102, { streaming: false }));
+    listener.item(agentItem(103));
+    frames.run();
+    expect(announce.mock.calls).toEqual([
+      ["Keeper replied"],
+      ["Gardener replied"],
+      ["Keeper replied"],
+    ]);
+    feed.close();
+  });
 
   test("say once that an agent replied when its message stops streaming", () => {
     expect(announcements(before, [version(streaming, 3, { text: "Hello" })])).toEqual([]);
