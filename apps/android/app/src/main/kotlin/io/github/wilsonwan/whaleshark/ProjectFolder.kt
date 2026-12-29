@@ -16,14 +16,6 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.launch
 
-private fun meaning(computer: String) =
-    "Let this project use a folder?\n\n" +
-        "Threads may read and change files there and run commands, as far as the permissions of " +
-        "the project allow. They may do so on $computer also while you are away and the app is " +
-        "closed, until you take the folder out of the project or archive the project.\n\n" +
-        "A folder is a place to work in, not a wall. What else an agent can reach depends on the " +
-        "agent and its permissions."
-
 /** Gives the whole project [mission] a folder from the message box of its chat. */
 internal class ProjectFolder(
     private val controls: ComposerState,
@@ -144,7 +136,7 @@ internal fun ProjectFolderRow(folder: ProjectFolder, close: () -> Unit) {
 @Composable
 internal fun ProjectFolderSheets(folder: ProjectFolder, machine: MachineSessions) {
     if (folder.asks)
-        Confirm(meaning(folder.name), "Choose", { folder.asks = false }) {
+        FolderQuestion(folder.name, "Choose", { folder.asks = false }) {
             folder.asks = false
             folder.chooses = true
         }

@@ -155,9 +155,9 @@ internal fun MissionContext(
     }
 }
 
-/** Says once in a form what it means to give a project a folder. Leaving is "Not now". */
+/** Says what it means to give a project a folder, before one is chosen. Leaving is "Not now". */
 @Composable
-private fun FolderQuestion(
+internal fun FolderQuestion(
     computer: String,
     agrees: String,
     leave: () -> Unit,
