@@ -4,6 +4,7 @@ import type { Session } from "../sessions";
 import { Button } from "../ui/Button";
 import { AddingInChat } from "./AddingInChat";
 import { PauseLines } from "./PauseLines";
+import { SilentBar } from "./SilentBar";
 import { reopen } from "./thread-acts";
 import {
   canEditThreads,
@@ -17,9 +18,8 @@ import {
 import { ThreadNotices } from "./ThreadFloat";
 
 /**
- * What stands above the message box of a session of a project: that its thread is resolved, what
- * went wrong with a thread while the pane of the project does not show it, and in the chat how far
- * the adding of files is and what a pause left over.
+ * Shows resolved threads and problems outside the project pane. In the project chat it also shows
+ * when the coordinator goes silent, progress adding files and what a pause left unfinished.
  */
 export function ThreadBar({ session, as }: { session: Session; as: "page" | "chat" | "thread" }) {
   const { machine, mission, parent } = session;
@@ -39,7 +39,7 @@ export function ThreadBar({ session, as }: { session: Session; as: "page" | "cha
 
 function Shown({
   desk,
-  session: { id },
+  session: { id, machine },
   thread: part,
   as,
   children,
@@ -62,6 +62,7 @@ function Shown({
   const isInPane = as === "thread";
   return (
     <div className="flex min-w-0 flex-col gap-2 has-[>:not(:empty,.sr-only)]:pb-2">
+      {as === "chat" && <SilentBar session={id} machine={machine} mission={mission} />}
       {(isInPane || !hasPane) && <ThreadNotices desk={desk} onlyTroubles={!isInPane} />}
       {children}
       {isResolved && (

@@ -586,7 +586,10 @@ internal fun ToggleChip(
     }
 }
 
-/** One line that says what is wrong or offered, with the action for it. */
+/**
+ * One line that says what is wrong or offered, with the action for it. With more than two
+ * [maxLines] the action stands below large text.
+ */
 @Composable
 internal fun SlimLine(
     text: String,
@@ -601,9 +604,12 @@ internal fun SlimLine(
     above: Dp = 8.dp,
     /** Stands below the [text] and is never cut. */
     under: String? = null,
+    maxLines: Int = 2,
     onClick: () -> Unit,
 ) {
     val spoken = Modifier.semantics { if (announced) liveRegion = LiveRegionMode.Polite }
+    val isBelow = maxLines > 2 && LocalDensity.current.fontScale > LARGE_TEXT
+    val chip = @Composable { Chip(action, tag, enabled = enabled, onClick = onClick) }
     Row(
         Modifier.fillMaxWidth()
             .padding(start = 16.dp, top = above, end = if (dismiss == null) 16.dp else 4.dp),
@@ -615,7 +621,7 @@ internal fun SlimLine(
             Text(
                 text,
                 spoken,
-                maxLines = 2,
+                maxLines = maxLines,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -626,8 +632,9 @@ internal fun SlimLine(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            if (isBelow) chip()
         }
-        Chip(action, tag, enabled = enabled, onClick = onClick)
+        if (!isBelow) chip()
         if (dismiss != null) IconAction(LineIcons.x, "Dismiss", dismissTag, onClick = dismiss)
     }
 }

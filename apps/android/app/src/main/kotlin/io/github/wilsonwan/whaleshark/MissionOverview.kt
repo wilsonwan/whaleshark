@@ -218,6 +218,7 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
                 .mapTo(HashSet()) { it.group }
         val shown = remember(found, open) { found.shown(open) }
         if (tab == MissionTab.THREADS) KeepPlace(threads, shown)
+        RestartNote(sessions.missions.changes.restarts, id)
         val scheduled = if (tab == MissionTab.SCHEDULED) rememberScheduled(view, list) else null
         val acts = sessions.missions.threads
         ThreadFailure(acts)
@@ -325,6 +326,7 @@ private fun missionMenu(
                 act = doors.change ?: {},
             ),
             level,
+            own.restart,
             own.archive,
         )
 }

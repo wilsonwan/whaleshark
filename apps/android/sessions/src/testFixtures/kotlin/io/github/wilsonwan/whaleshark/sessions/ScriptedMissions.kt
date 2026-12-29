@@ -356,6 +356,7 @@ class ScriptedMissions {
                 )
                 mission(id) to entity(id)
             }
+            "missions.restartCoordinator" -> nothing to null
             "missions.answer" -> {
                 drop(id, "asks", params["ask"])
                 counts[id] =

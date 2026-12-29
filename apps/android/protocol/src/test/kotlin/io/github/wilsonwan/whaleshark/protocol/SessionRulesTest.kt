@@ -98,12 +98,13 @@ class SessionRulesTest {
     }
 
     @Test
-    fun aStoppedTurnEndMaySayThatAPauseStoppedIt() {
+    fun aStoppedTurnEndMaySayWhatStoppedIt() {
         val end = itemExamples.first { "stoppedBy" in it }
-        fun read(item: JsonObject) = (item.item().content as ItemContent.TurnEnd).byPause
-        assertTrue(read(end))
-        assertFalse(read(end.without("stoppedBy")))
-        assertFalse(read(end.with("stoppedBy", "something-new")))
+        fun read(item: JsonObject) = (item.item().content as ItemContent.TurnEnd).stoppedBy
+        assertEquals(ItemContent.StoppedBy.PAUSE, read(end.with("stoppedBy", "pause")))
+        assertEquals(ItemContent.StoppedBy.RESTART, read(end.with("stoppedBy", "restart")))
+        assertNull(read(end.without("stoppedBy")))
+        assertNull(read(end.with("stoppedBy", "something-new")))
         unknown(end.with("stoppedBy", JsonPrimitive(1)))
         unknown(end.with("outcome", "interrupted"))
     }

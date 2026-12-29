@@ -1636,11 +1636,14 @@ describe("the timeline in the app", () => {
       expect(second.getByText(thinking.text)).toBeTruthy();
     });
 
-    test("a turn that a pause stopped says so, also to a screen reader", async () => {
-      const paused = { kind: "turn-end", outcome: "stopped", stoppedBy: "pause" } as const;
-      setUp({ items: [userDraft("u1", "Go"), { id: "t1", ...paused, time: T0 - 8 * minute }] });
-      const end = within(await open()).getByRole("article", { name: "Stopped by the pause" });
-      expect(end.textContent).toBe("Stopped by the pause");
+    test.each([
+      ["pause", "Stopped by the pause"],
+      ["restart", "Cut off by the restart"],
+    ] as const)("a turn that a %s stopped says so, also to a screen reader", async (by, words) => {
+      const stopped = { kind: "turn-end", outcome: "stopped", stoppedBy: by } as const;
+      setUp({ items: [userDraft("u1", "Go"), { id: "t1", ...stopped, time: T0 - 8 * minute }] });
+      const end = within(await open()).getByRole("article", { name: words });
+      expect(end.textContent).toBe(words);
       expect(end.querySelector("svg")).not.toBeNull();
     });
 

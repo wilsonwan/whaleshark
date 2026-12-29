@@ -285,6 +285,11 @@ sealed interface EntityData {
         val newsWaiting: Long = 0,
         /** Null from a server without [MISSION_LIBRARY]. */
         val library: MissionLibraryState? = null,
+        /**
+         * When the coordinator last gave a sign, while the server takes it for silent. Null in
+         * every other case, also from an older server. A change of it leaves [updatedAt] as it is.
+         */
+        val silentSince: Long? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission"

@@ -31,10 +31,12 @@ export interface Project {
   isAway: boolean;
   /** Whether something that the person asked for still runs. */
   isBusy: boolean;
+  /** Whether that is a restart of the coordinator. */
+  isRestarting: boolean;
 }
 
 /** What shows before the server has said it. */
-type Early = Partial<Pick<Project, "pinnedAt" | "unread">>;
+type Early = Partial<Pick<Project, "pinnedAt" | "unread" | "isRestarting">>;
 
 const running = new WeakMap<Missions, Map<string, Early>>();
 const listeners = new Set<() => void>();
@@ -88,6 +90,7 @@ export function projectOf({
     coordinator,
     pinnedAt: live?.pinnedAt ?? null,
     unread: live?.unread ?? false,
+    isRestarting: false,
     ...early,
     isAway: store.snapshot().connection === undefined,
     isBusy: early !== undefined,
@@ -208,6 +211,14 @@ export const archive = (project: Project, archived: boolean) =>
 export const pause = (project: Project, paused: boolean) =>
   act(project, {}, async () => {
     await project.store.call("missions.pause", { id: project.id, paused });
+  });
+
+/** Starts the agent of the coordinator again, which goes on with what that cuts off. */
+export const restart = (project: Project) =>
+  act(project, { isRestarting: true }, async () => {
+    const { store, id, source } = project;
+    await store.call("missions.restartCoordinator", { id });
+    await whenListed(source, () => !store.snapshot().rows.get(id)?.data.silentSince, store);
   });
 
 export async function chooseNotices({ store, id }: Project, notify: MissionNoticeLevel) {

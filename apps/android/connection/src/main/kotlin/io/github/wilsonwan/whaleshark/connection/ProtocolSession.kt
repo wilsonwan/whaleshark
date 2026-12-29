@@ -91,6 +91,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_MESSAGES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.MISSION_RULE_CHANGES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
@@ -250,6 +251,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_NOTICES,
         MISSION_PAUSE,
         MISSION_MESSAGES,
+        MISSION_RESTART,
         MISSION_SUGGESTIONS,
         MISSION_NAMES,
         MISSION_FOLDER_ASKS,

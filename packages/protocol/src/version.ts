@@ -323,6 +323,7 @@ export const supportedFeatures: readonly string[] = [
   missionLimitsFeature,
   missionKeptFilesFeature,
   missionMessagesFeature,
+  missionRestartFeature,
   missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,

@@ -226,6 +226,7 @@ describe("the UI's items for the server's", () => {
 
   test.each([
     [{ outcome: "stopped", stoppedBy: "pause" }, "pause"],
+    [{ outcome: "stopped", stoppedBy: "restart" }, "restart"],
     [{ outcome: "stopped", stoppedBy: "something-new" }, undefined],
     [{ outcome: "stopped" }, undefined],
     [{ outcome: "interrupted" }, undefined],

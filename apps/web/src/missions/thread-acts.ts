@@ -116,7 +116,7 @@ const tell = (desk: ThreadDesk, notice: Told<ThreadNotice>) => {
 };
 
 /** Whether the person left the focus at `from`, or it was lost with what had it. */
-function isUnmoved(from: Element | null) {
+export function isUnmoved(from: Element | null) {
   const now = document.activeElement;
   return !now || now === document.body || now === from || !!now.closest('[role="menu"]');
 }

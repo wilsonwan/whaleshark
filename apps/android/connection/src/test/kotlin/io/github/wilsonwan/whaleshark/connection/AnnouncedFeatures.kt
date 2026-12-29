@@ -43,6 +43,7 @@ internal val announcedFeatures =
         "mission-notices",
         "mission-pause",
         "mission-messages",
+        "mission-restart",
         "mission-suggestions",
         "mission-names",
         "mission-folder-asks",

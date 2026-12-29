@@ -38,6 +38,7 @@ export const sections: readonly Section[] = [
     label: "Advanced",
     Icon: Wrench,
     Panel: Advanced,
+    isKept: true,
     isApart: true,
     isThere: ({ pausedAt }) => pausedAt !== undefined,
   },

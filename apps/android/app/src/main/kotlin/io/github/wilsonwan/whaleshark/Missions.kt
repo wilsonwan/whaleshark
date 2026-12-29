@@ -11,6 +11,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityKey
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_RESTART
 import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.Mission
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
@@ -259,6 +260,10 @@ internal class MissionBook(private val machine: MachineSessions) {
                     (it.data as? EntityData.Mission)?.library != null
                 }
 
+    /** Whether the server restarts coordinators, which is known until the next connection. */
+    var canRestart by mutableStateOf(false)
+        private set
+
     private var asks by mutableStateOf(false)
 
     /** The project that was made last, until it is [taken]. */
@@ -295,8 +300,9 @@ internal class MissionBook(private val machine: MachineSessions) {
         val connection = machine.connection ?: return
         old = MISSIONS !in connection.features
         names = MISSION_NAMES in connection.features
-        looks = connection.missionLooks
         saidFiles = connection.missionLibrary
+        looks = connection.missionLooks
+        canRestart = MISSION_RESTART in connection.features
         if (!old)
             for (id in viewers.keys.toList()) desk(id).observe(snapshot.sequence(id), connection)
     }
