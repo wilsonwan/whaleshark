@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { failed, useSource } from "../sessions";
 import { limitRefreshDelay, reportOffset, type Reading } from "./dashboard";
-import { readAhead, reportQuery } from "./read-ahead";
+import { readAhead, reportDelay, reportQueries } from "./read-ahead";
 import { readReport } from "./report-requests";
 import type { Report } from "./report";
 import {
@@ -30,11 +30,16 @@ function reading({ id, name }: Machine, entry: Reading["entry"], previous = fals
   return { machine: id, name, entry, previous };
 }
 
+interface ReadCycle {
+  period: Period | null;
+  refresh: number;
+  queryFor: ReturnType<typeof reportQueries>;
+}
+
 function watch(
   memory: UsageMemory,
   initial: Part,
-  period: Period | null,
-  refresh: number,
+  { period, refresh, queryFor }: ReadCycle,
   show: (part: Part) => void,
 ) {
   const { machine } = initial;
@@ -52,7 +57,7 @@ function watch(
     const prior = current;
     if (!prior.pending) publish({ ...prior, pending: true });
     if (period) {
-      const query = reportQuery(period);
+      const query = queryFor(period);
       const previous = prior.report;
       const reusable =
         previous && reportOffset(previous, prior.dates!, query.buckets) !== undefined;
@@ -85,7 +90,7 @@ function watch(
           const answer = report && { report, dates, truncated, previousRows };
           if (answer && !error) memory.keep(machine, period, answer);
           publish({ machine, ...answer, pending: more, error, unsupported });
-          if (!more) timer = setTimeout(read, report?.scanning ? 1500 : 300_000);
+          if (!more) timer = setTimeout(read, report?.scanning ? 1500 : reportDelay);
         },
         valid,
       );
@@ -191,6 +196,7 @@ export function useDashboard(
   const [data, show] = useState(() => start(view));
   if (data.view !== view) show(start(view, data));
   const { requests, parts, previous } = data;
+  const cycle = useMemo(() => ({ period, refresh, queryFor: reportQueries() }), [period, refresh]);
   const running = useRef(new Map<Part, () => void>());
   useEffect(() => {
     const readers = running.current;
@@ -208,7 +214,7 @@ export function useDashboard(
     }
     for (const request of requests) {
       if (readers.has(request)) continue;
-      const stop = watch(memory, request, period, refresh, (part) => {
+      const stop = watch(memory, request, cycle, (part) => {
         show((state) => {
           const index = state.requests.indexOf(request);
           if (index < 0) return state;
@@ -217,7 +223,7 @@ export function useDashboard(
       });
       readers.set(request, stop);
     }
-  }, [memory, requests, period, refresh]);
+  }, [memory, requests, cycle]);
 
   useEffect(() => {
     if (!idle || !period || parts.some((p) => p.pending || p.report?.scanning)) return;

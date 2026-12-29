@@ -165,11 +165,13 @@ const BreakdownHeading = memo(function BreakdownHeading({ by, group }: Grouping)
 const Breakdown = memo(function Breakdown({
   reports,
   showTokens,
+  waiting,
   by,
   group,
 }: Grouping & {
   reports: Report[];
   showTokens: boolean;
+  waiting: boolean;
 }) {
   const shares = useMemo(() => agentShares(reports), [reports]);
   const nameOf = useAgentNames();
@@ -185,6 +187,7 @@ const Breakdown = memo(function Breakdown({
         key={by}
         rows={showTokens ? rows.tokens : rows.cost}
         showTokens={showTokens}
+        waiting={waiting}
         value={value}
         nameOf={nameOf}
         agent={shares.length === 1 ? shares[0]!.id : undefined}
@@ -195,6 +198,8 @@ const Breakdown = memo(function Breakdown({
 
 export const UsageCharts = memo(function UsageCharts({
   partial = false,
+  waiting = false,
+  breakdownKey,
   reports,
   dates,
   showTokens,
@@ -202,6 +207,8 @@ export const UsageCharts = memo(function UsageCharts({
   group,
 }: Grouping & {
   partial?: boolean;
+  waiting?: boolean;
+  breakdownKey?: string;
   reports: Report[];
   dates: number[];
   showTokens: boolean;
@@ -273,7 +280,14 @@ export const UsageCharts = memo(function UsageCharts({
       </article>
       <Totals total={total} partial={partial} />
       <TokenMix total={total} />
-      <Breakdown reports={reports} showTokens={showTokens} by={by} group={group} />
+      <Breakdown
+        key={breakdownKey}
+        reports={reports}
+        showTokens={showTokens}
+        waiting={waiting}
+        by={by}
+        group={group}
+      />
     </div>
   );
 });

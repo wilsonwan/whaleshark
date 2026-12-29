@@ -117,16 +117,19 @@ export function windowName(agent: string, w: LimitWindow) {
 
 /** Returns the number of leading buckets to skip, or undefined if that could change the totals or rows. */
 export function reportOffset(report: Report, from: number[], dates: number[]) {
-  const offset =
-    dates.length === 24 ? Math.round((dates[0]! - from[0]!) / hour) : from.indexOf(dates[0]!);
+  const offset = dates.length === 24 ? (dates[0]! - from[0]!) / hour : from.indexOf(dates[0]!);
   if (offset === 0) return 0;
   if (offset < 0 || offset >= dates.length || !report.trend?.length) return;
   for (const { values } of report.trend) {
     if (values.length !== from.length) return;
-    if (values.slice(0, offset).some(([tokens, cost]) => Number(tokens) > 0 || Number(cost) > 0))
+    if (
+      values
+        .slice(0, Math.ceil(offset))
+        .some(([tokens, cost]) => Number(tokens) > 0 || Number(cost) > 0)
+    )
       return;
   }
-  return offset;
+  return Math.round(offset);
 }
 
 interface DatedReport {

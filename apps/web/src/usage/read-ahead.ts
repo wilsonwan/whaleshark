@@ -9,12 +9,22 @@ export const periods = [
   { value: "90", label: "90d" },
 ] as const;
 
-export const reportQuery = ({ days, agent, by }: Period) => ({
-  ...range(days),
-  by,
-  scope: "all" as const,
-  ...(agent && { agent }),
-});
+export const reportDelay = 300_000;
+
+/** All computers in one refresh use the same rolling 24-hour window. */
+export function reportQueries() {
+  let rolling: number | undefined;
+  return ({ days, agent, by }: Period) => {
+    const now = Date.now();
+    if (rolling === undefined || now < rolling || now - rolling >= reportDelay) rolling = now;
+    return {
+      ...range(days, days === 1 ? rolling : now),
+      by,
+      scope: "all" as const,
+      ...(agent && { agent }),
+    };
+  };
+}
 
 interface Network extends EventTarget {
   saveData?: boolean;
@@ -41,6 +51,7 @@ function available(network?: Network) {
 
 export function readAhead(memory: UsageMemory, machines: Machine[], shown: Period) {
   const network = (navigator as Navigator & { connection?: Network }).connection;
+  const queryFor = reportQueries();
   const remaining = periods
     .map(({ value }) => Number(value))
     .filter((days) => days !== shown.days)
@@ -72,7 +83,7 @@ export function readAhead(memory: UsageMemory, machines: Machine[], shown: Perio
       rest();
       return;
     }
-    const query = reportQuery(period);
+    const query = queryFor(period);
     cancel = readReport(
       machine.source,
       query,

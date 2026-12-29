@@ -93,30 +93,65 @@ test.each([
   },
 );
 
+test("computers share a rolling day across a refresh even if one keeps reading history", async () => {
+  vi.useFakeTimers({ now: T0 });
+  const coast = computer(),
+    bay = computer();
+  const steady = vi.spyOn(coast, "usageReport").mockImplementation(async ({ buckets }) => {
+    if (buckets?.length === 24) vi.setSystemTime(Date.now() + 1);
+    return ok(reportAt("Coast", 2, buckets?.length, 0));
+  });
+  const scan = vi.spyOn(bay, "usageReport").mockResolvedValue(ok(summary("Week")));
+  const { source } = together({ Coast: coast, Bay: bay });
+  openUsage(source);
+  await pass(0);
+  scan
+    .mockResolvedValueOnce(ok({ ...reportAt("Bay", 1, 24), scanning: true }))
+    .mockResolvedValue(ok(reportAt("Bay", 4, 24)));
+  click("24h");
+  await pass(0);
+  const cost = () => screen.getByText("Reported cost").nextElementSibling?.textContent;
+  expect(cost()).toBe("$3.00");
+  await pass(1500);
+  expect(cost()).toBe("$6.00");
+  expect(screen.getByRole("article", { name: "Totals" })).toBeTruthy();
+  expect(steady).toHaveBeenCalledTimes(2);
+  const first = steady.mock.calls[1]![0];
+  await pass(5 * minute);
+  const latest = steady.mock.calls.at(-1)![0];
+  expect(latest.since).toBeGreaterThan(first.since);
+  expect(scan.mock.calls.at(-1)![0].buckets).toEqual(latest.buckets);
+  expect(cost()).toBe("$6.00");
+});
+
 test.each([
   ["the next day", day, reportAt("Expired", 2, 7, 0)],
   ["a week later", 7 * day, reportAt("Expired", 2)],
   ["without dated history", day, summary("Expired", 2)],
+  ["partway through the first hour", 20 * minute, reportAt("Expired", 2, 24, 0)],
+  ["partway through the second hour", hour + 20 * minute, reportAt("Expired", 2, 24, 1)],
 ] as const)(
   "expired usage leaves the chart, totals and breakdown together %s",
   async (_, elapsed, saved) => {
     vi.useFakeTimers({ now: T0 });
     const bay = computer(),
       coast = computer();
-    const late = answer();
-    vi.spyOn(coast, "usageReport")
-      .mockResolvedValueOnce(ok(saved))
-      .mockReturnValueOnce(late.promise)
-      .mockResolvedValueOnce(ok(reportAt("Complete", 3)));
-    vi.spyOn(bay, "usageReport")
-      .mockResolvedValueOnce(ok(reportAt("Bay", 1)))
-      .mockResolvedValueOnce(ok(reportAt("Bay", 4)));
+    const size = saved.trend?.[0]?.values.length ?? 7;
+    const slow = vi.spyOn(coast, "usageReport").mockResolvedValue(ok(saved));
+    const fast = vi.spyOn(bay, "usageReport").mockResolvedValue(ok(reportAt("Bay", 1, size)));
     const { source } = together({ Coast: coast, Bay: bay });
     const first = openUsage(source);
+    if (size === 24) click("24h");
     await pass(0);
-    first.unmount();
+    const late = answer();
+    slow.mockReturnValueOnce(late.promise).mockResolvedValue(ok(reportAt("Complete", 3, size)));
+    fast.mockResolvedValue(ok(reportAt("Bay", 4, size)));
     vi.setSystemTime(T0 + elapsed);
-    openUsage(source);
+    if (size === 24) refresh();
+    else {
+      first.unmount();
+      openUsage(source);
+    }
     const cost = () => screen.getByText("Reported cost").nextElementSibling?.textContent;
     expect(cost()).toBe("$3.00");
     await pass(0);
@@ -126,8 +161,13 @@ test.each([
     expect(screen.getByText(/Reading usage on Coast/)).toBeTruthy();
     click("Tokens");
     expect(screen.getByText("Tokens processed").nextElementSibling?.textContent).toBe("50");
-    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toMatch(/Codex 50$/);
-    await act(async () => late.resolve(ok({ ...reportAt("New", 3), scanning: true, next: 200 })));
+    const chart = screen.getByRole("slider");
+    expect(chart.getAttribute("aria-valuetext")).toMatch(/Codex 50$/);
+    fireEvent.keyDown(chart, { key: "Home" });
+    expect(chart.getAttribute("aria-valuetext")).toMatch(/Codex 0$/);
+    await act(async () =>
+      late.resolve(ok({ ...reportAt("New", 3, size), scanning: true, next: 200 })),
+    );
     expect(screen.queryByText("Expired")).toBeNull();
     expect(screen.getByText("New")).toBeTruthy();
     expect(screen.getByText("Tokens processed").nextElementSibling?.textContent).toBe("100");

@@ -159,6 +159,8 @@ export const UsagePanel = memo(function UsagePanel({
               showTokens={metric === "Tokens"}
               by={by}
               group={group}
+              breakdownKey={JSON.stringify([days, agent])}
+              waiting={waiting}
               partial={waiting || missing || errors.some((part) => part.error)}
             />
           )}

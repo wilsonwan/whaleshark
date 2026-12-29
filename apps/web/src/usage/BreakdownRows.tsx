@@ -69,17 +69,19 @@ const FigureRow = memo(function FigureRow({
 interface Props {
   rows: BreakdownRow[];
   showTokens: boolean;
+  waiting: boolean;
   value: (row: Figures, showTokens: boolean) => string;
   nameOf: (agent: string) => string;
   agent?: string;
 }
 
-export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props) {
+export function BreakdownRows({ rows, showTokens, waiting, value, agent, nameOf }: Props) {
   const id = useId();
   const grid = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
   const [start, scroll] = useState(0);
+  const [reserved, reserve] = useState(0);
   const [cursor, move] = useState<string>();
   const anchor = useRef<{ key: string; offset: number } | undefined>(undefined);
   const term = search.trim().toLocaleLowerCase();
@@ -96,31 +98,35 @@ export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props)
   );
   const metric = showTokens ? "tokens" : "cost";
   const max = Math.max(1, rows[0]?.[metric] ?? 0);
-  const first = Math.max(0, Math.min(start, found.length - 1));
-  const long = found.length > fullList;
+  const count = waiting ? Math.max(reserved, found.length) : found.length;
+  const first = Math.max(0, Math.min(start, count - 1));
+  const long = count > fullList;
   const from = long ? Math.max(0, first - margin) : 0;
-  const end = long ? Math.min(found.length, first + page + margin) : found.length;
+  const end = long ? Math.min(count, first + page + margin) : count;
   const visible = found.slice(from, end);
+  const blanks = end - from - visible.length;
   const chosen = visible.findIndex((item) => item.key === cursor);
   const active = from + chosen >= first && from + chosen < first + page ? from + chosen : first;
 
   const position = useCallback(
-    (box: HTMLDivElement) => {
+    (box: HTMLDivElement, selected = cursor) => {
       const height = stride(box);
-      const top = Math.max(0, Math.min(found.length - 1, Math.floor(box.scrollTop / height)));
+      const top = Math.max(0, Math.min(count - 1, Math.floor(box.scrollTop / height)));
+      scroll(top);
+      if (top >= found.length && waiting) return;
       const focused = document.activeElement === box;
       let index = top;
-      if (focused && cursor) {
-        for (let i = top; i < top + page; i++) if (found[i]?.key === cursor) index = i;
+      if (focused && selected) {
+        for (let i = top; i < top + page; i++) if (found[i]?.key === selected) index = i;
       }
       const row = found[index];
       anchor.current =
         row && (box.scrollTop || focused)
           ? { key: row.key, offset: index * height - box.scrollTop }
           : undefined;
-      scroll(top);
+      reserve(anchor.current ? found.length : 0);
     },
-    [found, cursor],
+    [found, cursor, count, waiting],
   );
   useLayoutEffect(() => {
     const box = grid.current;
@@ -128,10 +134,16 @@ export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props)
     const before = anchor.current;
     if (before) {
       const index = found.findIndex((row) => row.key === before.key);
+      if (index < 0 && waiting) return;
       if (index >= 0) box.scrollTop = Math.max(0, index * stride(box) - before.offset);
     }
     position(box);
-  }, [found, position]);
+  }, [found, position, waiting]);
+
+  function choose(key: string) {
+    if (grid.current) position(grid.current, key);
+    move(key);
+  }
 
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
     const next = destination(event.key, active, found.length);
@@ -143,13 +155,12 @@ export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props)
     const top = index * height;
     const bottom = top + height - (box.clientHeight || 320);
     box.scrollTop = Math.max(bottom, Math.min(top, box.scrollTop));
-    position(box);
-    move(found[index]!.key);
+    choose(found[index]!.key);
   }
 
   return (
     <>
-      {(rows.length > fullList || search || searching) && (
+      {(rows.length > fullList || long || search || searching) && (
         <div className="mt-2 flex items-center gap-2">
           <Input
             type="search"
@@ -163,6 +174,7 @@ export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props)
               if (grid.current) grid.current.scrollTop = 0;
               move(undefined);
               scroll(0);
+              reserve(0);
               setSearch(event.currentTarget.value);
             }}
           />
@@ -176,18 +188,15 @@ export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props)
         ref={grid}
         aria-label="Usage breakdown"
         aria-readonly
-        aria-rowcount={found.length}
+        aria-rowcount={count === found.length ? found.length : -1}
         aria-colcount={1}
-        aria-activedescendant={found.length ? id + active : undefined}
+        aria-activedescendant={found[active] ? id + active : undefined}
         tabIndex={found.length ? 0 : -1}
         onKeyDown={keyDown}
         onScroll={(event) => position(event.currentTarget)}
         className="group mt-2 max-h-80 overflow-auto rounded-row [overflow-anchor:none]"
       >
-        <div
-          role="rowgroup"
-          style={{ paddingTop: space(from), paddingBottom: space(found.length - end) }}
-        >
+        <div role="rowgroup" style={{ paddingTop: space(from), paddingBottom: space(count - end) }}>
           {visible.map((item, i) => {
             const index = from + i;
             const amount = value(item.row, showTokens);
@@ -197,13 +206,13 @@ export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props)
                 key={item.key}
                 role="row"
                 aria-rowindex={index + 1}
-                className={index + 1 === found.length ? "h-8" : "h-12"}
+                className={index + 1 === count ? "h-8" : "h-12"}
               >
                 <div
                   role="gridcell"
                   id={id + index}
                   aria-label={prefix + item.name + " " + amount + (showTokens ? " tokens" : "")}
-                  onClick={() => move(item.key)}
+                  onClick={() => choose(item.key)}
                   className={cx("rounded-row", index === active && "group-focus-visible:bg-hover")}
                 >
                   <FigureRow item={item} amount={amount} share={item[metric] / max} agent={agent} />
@@ -211,6 +220,9 @@ export function BreakdownRows({ rows, showTokens, value, agent, nameOf }: Props)
               </div>
             );
           })}
+          {blanks > 0 && (
+            <div aria-hidden className="rounded-row bg-fill" style={{ height: space(blanks) }} />
+          )}
         </div>
       </div>
     </>
