@@ -1,6 +1,6 @@
 import type { SessionPort, Terminal } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vite-plus/test";
 import { readDesktop, type DesktopServer, type RequestOutcome } from "../desktop";
 import { showView } from "../history";
 import { getLayout } from "../layout";
@@ -14,6 +14,7 @@ import { deferred } from "../test/agents";
 import { restoreRealTimers } from "../test/timers";
 import type { View } from "./desktop";
 
+beforeAll(() => import("../terminals/Screen"));
 beforeEach(useFastClock);
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({
