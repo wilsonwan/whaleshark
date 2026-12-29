@@ -9,7 +9,7 @@ import {
 } from "react";
 import { canDropFiles, dropFiles, folderBoxAt, HasDropSignAround, takesFiles } from "../composer";
 import { useDesktop } from "../connection";
-import { dropOwner, includesFolder } from "../projects/folder-drop";
+import { dropOwner, includesFolder } from "../projects";
 import { missionsOf, type Session, useSource } from "../sessions";
 import { useAnswerLock } from "../ui/AnswerLock";
 
