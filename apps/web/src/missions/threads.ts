@@ -1,5 +1,5 @@
 import type { Mission, MissionAsk, MissionPart } from "@whaleshark/protocol";
-import { plainText } from "../git/paths";
+import { plainText } from "../git";
 import { families, hidesRequest, ownerOf, requestLabels, type Session, wordsOf } from "../sessions";
 
 export const threadStates = [
