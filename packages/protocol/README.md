@@ -3699,7 +3699,8 @@ With `resolvedBy` `quiet`, nothing happened in the thread for seven days. The
 server resolves one by itself when its mission is `endless`, neither archived nor
 paused, and the thread is `idle`. Its session is then not pinned, no pull request
 of it is a draft, no pause cut it off, no message is in its queue and no
-automation that is on writes into it. The seven days count from the last activity
+automation that is on will write into it. One without a `nextDueAt` does so only
+while a run of it goes on. The seven days count from the last activity
 or change of the thread, and begin anew when the mission is resumed, brought back
 or made `endless`. The session gets an item of the kind `notice` that says so. No
 turn starts and nobody is notified.

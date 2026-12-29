@@ -151,7 +151,7 @@ export class QuietWeeks {
     return new Set(due.map((part) => part.id));
   }
 
-  /** Those of the sessions that have a message in their queue, or that an automation writes to. */
+  /** Those of the sessions that have a message in their queue, or that an automation will write to. */
   #written(sessions: readonly PartSession[]) {
     const { db } = this.#options;
     const ids = JSON.stringify(sessions.map(({ session }) => session));
@@ -169,7 +169,9 @@ export class QuietWeeks {
       ),
       automated: read(
         `SELECT json_extract(definition, '$.target.session') AS session FROM schedules
-        WHERE enabled=1 AND json_extract(definition, '$.target.kind')='self'
+        WHERE enabled=1 AND (next_due_at IS NOT NULL OR EXISTS
+          (SELECT 1 FROM schedule_runs WHERE schedule=schedules.id AND ended_at IS NULL))
+          AND json_extract(definition, '$.target.kind')='self'
           AND json_extract(definition, '$.target.session') IN (SELECT value FROM json_each(?))`,
       ),
     };

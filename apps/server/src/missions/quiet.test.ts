@@ -219,6 +219,18 @@ test("opened again without a message it has another week", async () => {
   expect(await stateOf(h, id, part)).toBe("resolved");
 });
 
+/** Makes an automation that writes to the session once, so long from now. */
+async function automate(h: Harness, session: string, after: number) {
+  const { schedule } = await h.ask("schedules.create", {
+    name: "Look again",
+    prompt: "Look",
+    enabled: true,
+    trigger: { kind: "time", time: { kind: "once", at: h.clock.now() + after } },
+    target: { kind: "self", session },
+  });
+  return schedule.id;
+}
+
 const keeps: Record<
   string,
   (h: Harness, session: string) => (() => unknown) | Promise<() => unknown>
@@ -240,26 +252,47 @@ const keeps: Record<
       .run(session, "queued");
     return () => h.db.exec("DELETE FROM queue_entries");
   },
-  "an automation": async (h, session) => {
-    const { schedule } = await h.ask("schedules.create", {
-      name: "Look again",
-      prompt: "Look",
-      enabled: true,
-      trigger: { kind: "time", time: { kind: "once", at: h.clock.now() + 300 * day } },
-      target: { kind: "self", session },
-    });
-    return () => h.ask("schedules.update", { id: schedule.id, enabled: false });
+  "a one-time automation that is still to come": async (h, session) => {
+    const id = await automate(h, session, 300 * day);
+    return () => h.ask("schedules.update", { id, enabled: false });
+  },
+  "the last run of an automation": async (h, session) => {
+    const id = await automate(h, session, 300 * day);
+    h.db.prepare("UPDATE schedules SET next_due_at=NULL WHERE id=?").run(id);
+    h.db
+      .prepare(
+        "INSERT INTO schedule_runs(id,schedule,due_at,started_at,outcome,manual) VALUES('run',?,1,1,'starting',0)",
+      )
+      .run(id);
+    return () => h.db.exec("UPDATE schedule_runs SET ended_at=2, outcome='skipped'");
   },
 };
 
 test.each(Object.entries(keeps))("%s keeps it open until it is gone", async (_, keep) => {
   const h = setup();
   const { id, part, session } = await idle(h);
+  await h.wake(quietWeekMs - 2 * hour);
   const end = await keep(h, session);
-  await h.wake(2 * quietWeekMs);
+  await h.wake(4 * hour);
   expect(await stateOf(h, id, part)).toBe("idle");
   await end();
   await h.wake(quietLookMs);
+  expect(await stateOf(h, id, part)).toBe("resolved");
+});
+
+test("a one-time automation that ran does not keep it open", async () => {
+  const h = setup();
+  const { id, part, session } = await idle(h);
+  const automation = await automate(h, session, hour);
+  await h.wake(hour);
+  expect(h.agentOf(session).turns.at(-1)).toContain("Look");
+  await h.end(session, "Nothing new.");
+  const schedules = h.sessions.schedules!;
+  expect(schedules.runs({ id: automation }).runs).toMatchObject([{ outcome: "sent" }]);
+  expect(schedules.get(automation).schedule).toMatchObject({ enabled: true, nextDueAt: null });
+  await h.wake(quietWeekMs - 2 * hour);
+  expect(await stateOf(h, id, part)).toBe("idle");
+  await h.wake(3 * hour);
   expect(await stateOf(h, id, part)).toBe("resolved");
 });
 

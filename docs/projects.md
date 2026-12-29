@@ -445,9 +445,10 @@ session or an automation writes it. If the project had reached its goal, it is a
 
 In a project without an end, an idle thread in which nothing happens for a week is resolved by itself.
 It then says "This thread was resolved after a week in which nothing happened." It stays open while
-it is pinned, has a draft pull request or a message in its queue, while an automation writes into it,
-or when a pause of the project stopped it. A message opens it again. The week begins anew when you
-resume the project, bring it back from the archive or take away its end.
+it is pinned, has a draft pull request or a message in its queue, while an automation is on that will
+write into it, or when a pause of the project stopped it. A one-time automation that already ran does
+not keep it open. A message opens it again. The week begins anew when you resume the project, bring it
+back from the archive or take away its end.
 
 In a project with very many threads, the list leaves out those that were finished longest ago. You
 still reach them from the chat and the search.
