@@ -312,7 +312,7 @@ class UsagePerformanceTest {
         val current = { checkNotNull(page(sources)?.summary).cost.rows.map { it.amount } }
         assertEquals(old(), current())
         fun median(read: () -> List<String>): Long {
-            repeat(3) { read() }
+            repeat(3) { check(read().size == 100) }
             return List(15) { measureTime { check(read().size == 100) }.inWholeNanoseconds }
                 .sorted()[7]
         }
