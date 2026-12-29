@@ -53,6 +53,27 @@ test("compatible discovery has one generation and excludes credentials, child st
   expect(cache.save(changed, 4, initialize, discovery.pages)).toBeUndefined();
 });
 
+test("environment order does not affect catalogue reuse, but a changed value does", () => {
+  const cache = new CommandCatalogues();
+  const key = (variables: Command["env"], language = "C") =>
+    cache.key(
+      "id",
+      { ...command, env: variables },
+      "/a",
+      { ...variables, ...env, LANG: language },
+      "agent",
+      request("first"),
+    );
+  const first = { ZONE: "west", MODE: "watch" };
+  const reordered = { MODE: "watch", ZONE: "west" };
+  const saved = cache.save(key(first), 0, negotiation(reply), ["[]"]);
+  expect(saved).toBeDefined();
+  expect(cache.get(key(reordered))).toBe(saved);
+  expect(cache.get(key(reordered, "C.UTF-8"))).toBeUndefined();
+  expect(cache.get(key({ ...first, MODE: "once" }))).toBeUndefined();
+  expect(cache.get(key(first))).toBeUndefined();
+});
+
 test("the catalogue evicts older contexts by entry count and by total bytes", () => {
   const cache = new CommandCatalogues();
   const key = (i: number) => cache.key("id", command, "/" + i, env, "agent", request("a"));

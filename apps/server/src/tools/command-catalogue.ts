@@ -13,8 +13,12 @@ function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("base64url");
 }
 
+function orderedEnvironment(env: AgentEnvironment) {
+  return Object.entries(env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 function configuration({ command, args, env, secretEnv }: Command) {
-  return digest([command, args, Object.entries(env).sort(), secretEnv]);
+  return digest([command, args, orderedEnvironment(env), secretEnv]);
 }
 
 interface Revision {
@@ -61,7 +65,7 @@ export class CommandCatalogues {
     const { id: _id, ...request } = parseExactly(initialize) as Record<string, unknown>;
     return {
       revision,
-      context: digest([server, folder, Object.entries(env).sort(), agent, request]),
+      context: digest([server, folder, orderedEnvironment(env), agent, request]),
     };
   }
 

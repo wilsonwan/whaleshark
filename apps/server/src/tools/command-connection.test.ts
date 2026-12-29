@@ -189,7 +189,7 @@ beforeEach(({ onTestFinished }) => {
 
 afterEach(async () => {
   await relay.stop();
-  expect(stopped.toSorted()).toEqual(started.toSorted());
+  expect(stopped.toSorted((a, b) => a - b)).toEqual(started.toSorted((a, b) => a - b));
   expect(clock.pending).toBe(0);
   expect(relay.budget.take(maxPending)).toBe(true);
   for (const value of [folder, script, tool.arguments.file, "Found"])
