@@ -564,7 +564,7 @@ describe("after the app starts again", () => {
       text: "Look at @src/a.ts",
       excerpts: [
         { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
-        { kind: "cited", source: "notes.md:4", text: "Earlier" },
+        { kind: "cited", source: "notes.md:4", text: "Earlier", comment: "Still true?" },
       ],
       chips: [{ state: "ready", file, since: Date.now() }],
     });
@@ -578,7 +578,7 @@ describe("after the app starts again", () => {
       text: "Look at @src/a.ts",
       excerpts: [
         { kind: "quote", source: "Agent", text: "Said before", place: { item: "a2", seq: 2 } },
-        { kind: "cited", source: "notes.md:4", text: "Earlier" },
+        { kind: "cited", source: "notes.md:4", text: "Earlier", comment: "Still true?" },
       ],
       chips: [{ state: "ready", file }],
       failure: null,
@@ -691,6 +691,33 @@ describe("after the app starts again", () => {
     expect(a().read()).toMatchObject({
       text: "And now?",
       excerpts: [{ kind: "quote", text: "Before" }],
+    });
+  });
+
+  test("a label saved without a comment reads as before, and only quoted words can have one", () => {
+    const quote = { kind: "quote", source: "You", text: "Before" };
+    const lines = { kind: "terminal", source: "Terminal 1", text: "$ ls" };
+    localStorage.setItem(
+      storageKey(),
+      JSON.stringify({
+        at: 1,
+        text: "",
+        excerpts: [quote, { ...quote, text: "After", comment: 5 }, { ...lines, comment: "Why?" }],
+      }),
+    );
+    expect(a().read().excerpts).toEqual([quote, { ...quote, text: "After" }, lines]);
+  });
+
+  test("a key in a comment is masked in what is stored, and the person is told", () => {
+    const key = "ghp_" + "a1B2".repeat(9);
+    a().update({
+      excerpts: [{ kind: "quote", source: "You", text: "Which key?", comment: `Use ${key}` }],
+    });
+    expect(JSON.stringify(localStorage)).not.toContain(key);
+    reload();
+    expect(a().read()).toMatchObject({
+      excerpts: [{ text: "Which key?", comment: "Use ghp_••••••••a1B2" }],
+      failure: hiddenKeyText,
     });
   });
 

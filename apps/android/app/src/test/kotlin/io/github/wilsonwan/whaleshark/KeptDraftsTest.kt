@@ -719,6 +719,35 @@ class KeptDraftsTest {
     }
 
     @Test
+    fun aCommentIsKeptWithItsWordsAndAKeyInItIsNotWritten() {
+        val key = "ghp_" + "a1B2".repeat(9)
+        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before", AnswerPlace("a", 2), "Why?")
+        val secret = quote.copy(text = "after", comment = "Is it $key?")
+        val drafts = load()
+        drafts[inSession] = Draft().withExcerpts(listOf(quote, secret))
+        saveUntil(drafts) { kept().isNotEmpty() }
+        assertFalse(key in kept().single())
+        val again = load()
+        assertEquals(
+            listOf(quote, secret.copy(comment = "Is it ghp_••••••••a1B2?")),
+            again[inSession].excerpts,
+        )
+        assertTrue(again[inSession].sendable)
+        assertTrue(again.warnings.getValue(inSession).contains("was not kept"))
+    }
+
+    @Test
+    fun wordsThatWereSavedWithoutACommentStillRead() {
+        val quote = Excerpt(ExcerptKind.QUOTE, "Agent", "before", AnswerPlace("a", 2), "Why?")
+        DraftFiles { phone.root }.write(SavedDraft(inSession, "mine", excerpts = listOf(quote)))
+        val saved = folder.listFiles().orEmpty().single { "before" in it.readText() }
+        val older = saved.readText().replace(",\"comment\":\"Why?\"", "")
+        assertFalse("Why?" in older)
+        saved.writeText(older)
+        assertEquals(listOf(quote.copy(comment = null)), load()[inSession].excerpts)
+    }
+
+    @Test
     fun aWaitingImageSurvivesOnItsOwnAndWhenSetAsideForAnEdit() = runTest {
         val drafts = load()
         val image = PickedFile("sample.png", 12, true) { error("not opened") }

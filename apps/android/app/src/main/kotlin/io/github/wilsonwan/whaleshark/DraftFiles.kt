@@ -83,7 +83,10 @@ internal data class SavedText(
             text = hideKeys(text),
             pending = pending.map(::hideKeys),
             files = files.map { it.copy(pasted = it.pasted?.let(::hideKeys)) },
-            excerpts = excerpts.map { it.copy(text = hideKeys(it.text)) },
+            excerpts =
+                excerpts.map {
+                    it.copy(text = hideKeys(it.text), comment = it.comment?.let(::hideKeys))
+                },
         )
 }
 
@@ -345,6 +348,7 @@ private fun encodeExcerpts(excerpts: List<Excerpt>) = buildJsonArray {
             put("item", it.item)
             put("seq", it.seq)
         }
+        excerpt.comment?.let { put("comment", it) }
     }
 }
 
@@ -396,6 +400,7 @@ private fun excerpts(row: JsonObject) =
             excerpt["item"]?.jsonPrimitive?.contentOrNull?.let { id ->
                 excerpt["seq"]?.jsonPrimitive?.longOrNull?.let { AnswerPlace(id, it) }
             },
+            excerpt.text("comment"),
         )
     }
 

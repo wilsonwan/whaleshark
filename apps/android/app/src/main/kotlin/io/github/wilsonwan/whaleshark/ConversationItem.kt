@@ -170,15 +170,18 @@ private fun Answer(
 ) {
     val parsed = rememberMarkdown(source, cache, onParsed)
     val context = LocalContext.current
+    val choose = LocalQuoteParts.current?.takeIf { parsed.blocks.hasParts() }
+    val quote = remember(choose, parsed) { choose?.let { { it(parsed.blocks) } } }
     Selectable(
-        remember(context, source.text, speech) {
-            Modifier.answerActions(context, source.text, speech)
+        remember(context, source.text, speech, quote) {
+            Modifier.answerActions(context, source.text, speech, quote)
         }
     ) {
         Markdown(parsed)
     }
     below()
-    if (last && parsed.blocks.isNotEmpty() && !source.streaming) AnswerActions(source.text, speech)
+    if (last && parsed.blocks.isNotEmpty() && !source.streaming)
+        AnswerActions(source.text, speech, quote)
 }
 
 /** One step with what came out of it. */
@@ -292,7 +295,7 @@ internal fun UserText(
         }
     val notes =
         remember(message.text, author) { if (author == null) notesIn(message.text) else null }
-    val (quotes, text, links, before) =
+    val words =
         remember(message, watch == null, author == null) {
             when {
                 watch != null -> SentText(emptyList(), revealHidden(message.text.forgePlain()).text)
@@ -302,6 +305,7 @@ internal fun UserText(
                 else -> message.text.sentText(message.quotes)
             }
         }
+    val (quotes, text) = words
     val pictures = LocalSessionPictures.current
     val (sent, files) =
         remember(message, pictures, id) {
@@ -382,19 +386,16 @@ internal fun UserText(
                 if (machine != null && isMediaName(file.name))
                     MediaFile(machine, MediaSource.Upload(file.id), file.name)
             }
-            quotes.forEachIndexed { index, quote ->
-                before[index]?.let { SentWords(it, message.names) }
-                val go = links[index]?.let(LocalQuoteAction.current)
-                SentQuote(quote, index, expanded, go) { quoteOverflow = true }
-            }
+            val lines = if (expanded) Int.MAX_VALUE else limit.coerceAtLeast(1)
+            SentQuotes(words, message.names, expanded, lines) { quoteOverflow = true }
             val empty = message.attachments.isEmpty() && quotes.isEmpty() && notes == null
             if (text.isNotEmpty() || empty)
                 SentWords(
                     text,
                     message.names,
-                    Modifier.semantics { contentDescription = label },
+                    Modifier.belowQuotes(quotes).semantics { contentDescription = label },
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = if (expanded) Int.MAX_VALUE else limit.coerceAtLeast(1),
+                    maxLines = lines,
                     onTextLayout = {
                         overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
                     },

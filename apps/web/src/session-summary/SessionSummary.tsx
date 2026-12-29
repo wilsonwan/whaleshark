@@ -407,7 +407,7 @@ export function SessionSummary({
     "aria-description": warns ? low.join(", ") : undefined,
   };
   const content = (
-    <SelectionArea session={session} close={() => setOver(false)}>
+    <SelectionArea session={session} close={beside ? undefined : () => setOver(false)}>
       <Content session={session} facts={facts} close={() => setOver(false)} />
     </SelectionArea>
   );

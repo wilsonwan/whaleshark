@@ -20,7 +20,7 @@ internal fun KeptSheet(input: MessageInput, close: () -> Unit, pick: (KeptMessag
         body.text
             .trim()
             .ifEmpty {
-                body.excerpts.firstOrNull()?.text
+                body.excerpts.name()
                     ?: body.files.firstOrNull()?.attachment?.name
                     ?: "Message"
             }

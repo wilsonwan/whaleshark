@@ -30,7 +30,14 @@ internal fun DraftAttachments(input: MessageInput, draft: Draft, busy: Boolean) 
         Arrangement.spacedBy(8.dp),
     ) {
         for ((index, excerpt) in draft.excerpts.withIndex()) key(excerpt) {
-            ExcerptChip(excerpt, index, !busy) { input.remove(draft, excerpt) }
+            ExcerptChip(
+                excerpt,
+                index,
+                !busy,
+                { input.opened = OpenedExcerpt(index, excerpt) },
+            ) {
+                input.remove(draft, excerpt)
+            }
         }
         for ((index, chip) in draft.chips.withIndex()) key(chip) {
             val target = input.attachmentTarget()

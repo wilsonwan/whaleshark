@@ -1,8 +1,9 @@
 import { useFollowUpDelivery } from "../delivery";
 import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
-import { withNotes, joinExcerpts } from "./excerpts";
-import { HeldMessages, heldRows } from "./HeldMessages";
+import { withNotes, joinExcerpts, hasComment } from "./excerpts";
+import { useBoxSend } from "./comment";
+import { HeldMessages, heldRows, nameOfHeld } from "./HeldMessages";
 import { tooLong } from "./length";
 import { answerFromBox, type BoxAnswer } from "./box-answer";
 import { arrivedAs, useUnsent } from "./unsent";
@@ -192,6 +193,7 @@ export function Composer({
     (state) => runningBelow(families(state?.sessions), id).length > 0,
   );
   const message = messageText(text);
+  const commented = hasComment(excerpts);
   const blocked = worktreeBlock(session);
   const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
@@ -206,7 +208,9 @@ export function Composer({
     blocked ??
     blockedBy(sending ? [] : chips, capabilities) ??
     (answers?.isBusy && !taking ? "An answer is on its way" : undefined) ??
-    (!speaking && !message && !usableChips(chips).length ? "Write a message" : undefined);
+    (!speaking && !message && !commented && !usableChips(chips).length
+      ? "Write a message"
+      : undefined);
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const queue = useQueue(session);
   const { entries } = queue;
@@ -402,8 +406,8 @@ export function Composer({
   const send = (delivery: Delivery, next: boolean) => {
     const { text, command, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
-    if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
-      return;
+    const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
+    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
     const failure = tooLong(current, withNotes(excerpts, files), command);
     if (failure) {
@@ -425,10 +429,10 @@ export function Composer({
   };
 
   const sendAnswer = (to: BoxAnswer, next: boolean) => {
-    const { text, chips } = draft.read();
+    const { text, chips, excerpts } = draft.read();
     const current = messageText(text);
-    if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
-      return;
+    const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
+    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
     if (!to.takes(chips)) {
       draft.update({ failure: "This recording cannot go with an answer." });
       return;
@@ -500,7 +504,7 @@ export function Composer({
     });
   };
 
-  const sendable = !!message || chips.length > 0 || speaking;
+  const sendable = !!message || commented || chips.length > 0 || speaking;
   const isAnswering = taking === "send" && sendable;
   const stoppable = ready(connection) && (running || hasRunningBelow);
   const stopLabel = hasRunningBelow ? "Stop the agent and running subagents" : "Stop";
@@ -547,6 +551,10 @@ export function Composer({
     if (dictation && !micBusy(dictation)) draft.update({ dictation: undefined });
     startConversation?.();
   };
+  useBoxSend(draft, () => {
+    field.current?.focus();
+    submit(enterDelivery);
+  });
   const [queueBusy, setQueueBusy] = useState(false);
   const [heldBusy, setHeldBusy] = useState(false);
   const [expanded, setExpanded] = useState<string>();
@@ -588,7 +596,7 @@ export function Composer({
             {total} waiting for the {waits} ·
           </span>
           <span className="min-w-0 truncate">
-            <Revealed text={first.text || "Attachment"} />
+            <Revealed text={first.text || nameOfHeld(local[0]) || "Attachment"} />
           </span>
         </button>
       )}

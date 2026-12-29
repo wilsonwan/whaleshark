@@ -50,12 +50,13 @@ internal class Draft(
             uncertainRemoval = uncertainRemoval,
         )
 
-    fun withExcerpts(next: List<Excerpt>) =
+    /** Without [joined], the same words stay twice while the person writes a comment on them. */
+    fun withExcerpts(next: List<Excerpt>, joined: Boolean = true) =
         Draft(
             text,
             attempted,
             chips = chips,
-            excerpts = next.distinctExcerpts(),
+            excerpts = if (joined) next.distinctExcerpts() else next,
             command = command,
             returned = returned,
             uncertainRemoval = uncertainRemoval,
@@ -124,7 +125,10 @@ internal class Draft(
             attempted == null &&
                 !overfull &&
                 chips.all { it.ready != null || it.gone } &&
-                validMessage(text, attachments.isNotEmpty()) &&
+                validMessage(
+                    text,
+                    attachments.isNotEmpty() || excerpts.any { it.comment != null },
+                ) &&
                 validAttachments(attachments)
 
     fun attachmentProblem(agent: Agent?): String? =
@@ -621,7 +625,8 @@ internal class Drafts(
             if (before.text.isEmpty() && before.excerpts.isEmpty()) continue
             if (
                 destination.text.endsWith(before.text) &&
-                    destination.excerpts.containsAll(before.excerpts)
+                    (destination.excerpts + before.excerpts).distinctExcerpts() ==
+                        destination.excerpts
             ) {
                 this[from] = Draft(chips = before.chips)
                 saveCurrent(from)

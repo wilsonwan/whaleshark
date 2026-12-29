@@ -26,8 +26,16 @@ export { readUnsent, writeUnsent } from "./unsent-store";
 export { mostSavedCharacters, proofDrafts, savedPlaces, type SavedMessage } from "./draft-store";
 export { firstLine } from "./KeptMessages";
 export { RemovedRow } from "./WaitingRow";
-export { fencedText, joinExcerpts, quoteLinks, withExcerpts, type Excerpt } from "./excerpts";
-export { useAsk } from "./ask";
+export {
+  fencedText,
+  hasComment,
+  joinExcerpts,
+  quoteLinks,
+  withExcerpts,
+  type Excerpt,
+} from "./excerpts";
+export { useAsk, type Ask } from "./ask";
+export { putInBox, useBoxSend } from "./comment";
 export { useAttach } from "./attach";
 export { composerOf, focusComposer, isMessageBox } from "./focus";
 export { folderBoxAt } from "./named-folder";

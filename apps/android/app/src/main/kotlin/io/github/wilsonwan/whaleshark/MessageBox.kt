@@ -158,6 +158,7 @@ internal fun MessageBox(
                 FollowThreads(input)
                 SuggestionList(input, minOf(SUGGESTIONS_HEIGHT, room * PANE_SHARE))
                 DraftAttachments(input, input.draft, busy || recording)
+                QuoteSheets(input, !busy && !recording, enabled && !busy, focus)
                 Layout({
                     DraftField(
                         input,
