@@ -54,10 +54,11 @@ export class UsageFiles {
         entries = this.#run(signal, () => readdir(root, { withFileTypes: true }).catch(() => []));
         directories.set(root, entries);
       }
-      const paths: (string | Promise<string[]>)[] = [];
+      const paths: Promise<string | string[]>[] = [];
       for (const entry of (await entries) ?? []) {
         if (entry.isDirectory() && depth < 6) paths.push(files(join(root, entry.name), depth + 1));
-        if (entry.isFile() && matches(agent, entry.name)) paths.push(join(root, entry.name));
+        if (entry.isFile() && matches(agent, entry.name))
+          paths.push(Promise.resolve(join(root, entry.name)));
       }
       return (await Promise.all(paths)).flat();
     };

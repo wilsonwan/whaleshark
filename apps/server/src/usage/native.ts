@@ -54,7 +54,7 @@ class Reading {
   readonly data = new AgentRows();
   loaded = false;
   persist = false;
-  checked?: Promise<void>;
+  checked = Promise.resolve();
   updated = 0;
   active?: Promise<void>;
 
@@ -124,7 +124,7 @@ export class NativeHistory {
         !isWithin(systemSessionClock, updated, 3000) || (use === "usage" && data.changes.size > 0),
     );
     if (old.length) {
-      const underway = allowed.some(({ active }) => active);
+      const underway = allowed.some(({ active }) => active !== undefined);
       const all = Promise.all(old.map((reading) => this.#refresh(reading, use)));
       const hasRows = () => this.#allowed(use).some(({ data }) => data.rows.length);
       if (!underway || !hasRows()) {
