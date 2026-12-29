@@ -92,7 +92,8 @@ internal class WatchOwner(
     private val lock = app.lock
     private val links = mutableMapOf<String, Link>()
     private var visible = false
-    private var onScreen: NoticeDestination? = null
+    private var onScreen = emptySet<NoticeDestination>()
+    private var comes: (NoticeDestination) -> Boolean = { false }
     private var paused = false
     private var starting = false
     private var stopService: (() -> Unit)? = null
@@ -241,7 +242,8 @@ internal class WatchOwner(
                 own.launch {
                     book.learnName(n.subject.id)?.let { notices.named(id, n.subject.id, it) }
                 }
-            return notices.show(id, shownName(connection.name), directory, n, mode, onScreen, name)
+            val shown = NoticeDestination(id, n.subject).takeIf(::isOnScreen)
+            return notices.show(id, shownName(connection.name), directory, n, mode, shown, name)
         }
 
         fun observe() {
@@ -347,7 +349,7 @@ internal class WatchOwner(
         }
     }
 
-    fun isOnScreen(target: NoticeDestination) = target == onScreen
+    fun isOnScreen(target: NoticeDestination) = target in onScreen || comes(target)
 
     /** What the phone last heard from [machine] itself, while it is connected there. */
     fun heard(machine: String) =
@@ -379,13 +381,20 @@ internal class WatchOwner(
 
     fun visibility(shown: Boolean) {
         visible = shown
-        if (shown) paused = false else onScreen = null
+        if (shown) paused = false else screen()
         refresh()
     }
 
-    fun screen(key: NoticeDestination?) {
-        onScreen = key
-        if (key != null) notices.opened(key)
+    /** What the page shows now, and whether something [comes] onto it in a moment. */
+    fun screen(
+        vararg places: NoticeDestination,
+        comes: (NoticeDestination) -> Boolean = { false },
+    ) {
+        val shown = places.toSet()
+        val new = shown - onScreen
+        onScreen = shown
+        this.comes = comes
+        new.forEach(notices::opened)
     }
 
     fun tap(value: Opening) {

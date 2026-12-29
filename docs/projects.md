@@ -220,6 +220,11 @@ message at the end is enough". This holds until you say otherwise.
 When a refresh shows that pending or failed checks have passed on a part’s pull request, the
 coordinator gets the news automatically.
 
+On your phone, a card stands in the chat for everything in the project that waits for you, so that you
+can [answer it right there](#answer-in-the-chat-on-your-phone). It stands at the news about its thread,
+or at the end when there is no news yet. The chat goes on below it, and the card still works when you
+scroll back to it.
+
 On a computer, the [project pane](#the-project-pane) beside the chat shows how the work stands. On
 your phone, press **Overview** above the chat. That button also shows how many things need you.
 
@@ -246,12 +251,12 @@ your phone, press **Overview** above the chat. That button also shows how many t
   first, with how to undo them. **Change** starts a message about it to the coordinator. On a
   computer, this tab comes with the first decision. Before that, open it with **+**.
 
-On your phone, the permissions and questions stand in the list of **Threads** itself. A thread is one
+On your phone, the permissions and questions also stand in the list of **Threads** itself. A thread is one
 part with the session that works on it. The threads stand in groups, by what each one needs:
 
 - **Pinned**: the threads whose session you pinned, until they are done.
 - **Waiting on you**: a session asks for something or stopped with an error, or the coordinator has a
-  question. Answer right below the row.
+  question. Answer right below the row, or in the chat: both are the same.
 - **Ready for review**: an open pull request still needs somebody, or the coordinator has a result to
   show you.
 - **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
@@ -509,6 +514,30 @@ those sessions, but you cannot restart them. Their pull request watches stop too
 
 The coordinator cannot answer a permission for you, change your rules, or start more sessions at once
 than you allowed.
+
+### Answer in the chat on your phone
+
+A card in the chat shows what a thread, another session of the project or the coordinator wants from
+you: a question, a permission, trust in a folder, a secret, or something to look at. Its name leads to
+the thread.
+
+- For a single question, one press on a choice is the answer. **Write another answer** opens a field
+  for your own words and files, with **Send** below it. Several questions are sent together.
+- A card that has just come or moved takes a press after a short moment, so that you do not answer
+  something that you have not seen.
+- **Later** folds the card into one line. Nothing is sent, the thread still waits, and the numbers stay
+  as they are. The line is only on this phone. Press it to see the card again. A new question of the
+  same thread comes as a new card.
+- A question that was answered stays as two lines, the question and the answer, also when you answered
+  it on another device. **Closed** means that it ended without an answer. Press it to see all choices
+  and words. This phone keeps up to 50 cards for each chat.
+- An answered permission, folder, secret or question of the coordinator leaves the chat. You find
+  permissions, folders and secrets in the thread.
+
+While the computer is away, a card shows what waits, and you can answer when it is back. The cards of
+an archived project take no answers.
+
+When several sessions wait for you, **Next request** also leads to the threads of your projects.
 
 ### Choose how much it notifies
 

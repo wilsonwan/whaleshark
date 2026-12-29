@@ -61,6 +61,13 @@ private val lineSign = 16.dp
 
 private const val MOST_LINES = 4
 
+/** Whether no line below the sentence is folded away. */
+internal val ConversationRow.showsAllLines
+    get() =
+        opened ||
+            (if (part == RowPart.ITEM && threads != null) threadLines() else lines).size <=
+                MOST_LINES
+
 /** What a screen reader hears for a line, such as "Started the thread Pair a phone, working". */
 internal fun ThreadFace.heard(act: String): String {
     val name = revealHidden(title.oneLine()).text
@@ -94,6 +101,7 @@ internal fun ThreadLineRow(
     threads: ChatThreads,
     lead: ThreadLead,
     modifier: Modifier = Modifier,
+    tag: String = "thread-line-${line.thread.id}",
 ) {
     val face = rememberFace(threads, line.thread)
     val session = face.session
@@ -105,7 +113,7 @@ internal fun ThreadLineRow(
                 if (session == null) Modifier
                 else Modifier.clickable(role = Role.Button) { threads.open(session) }
             )
-            .testTag("thread-line-${line.thread.id}")
+            .testTag(tag)
             .clearAndSetSemantics { contentDescription = label }
             .heightIn(min = touchTarget)
             .height(IntrinsicSize.Min),
@@ -132,6 +140,35 @@ internal fun ThreadLineRow(
                 Modifier.testTag("thread-sign-${line.thread.id}"),
                 lineSign,
             )
+    }
+}
+
+/** The name of a session that belongs to no thread and waits, like the line of a thread. */
+@Composable
+internal fun SessionLineRow(id: String, title: String, open: () -> Unit) {
+    val name = remember(title) { revealHidden(title.oneLine()) }
+    Row(
+        Modifier.clip(MaterialTheme.shapes.small)
+            .clickable(role = Role.Button, onClick = open)
+            .testTag("session-line-$id")
+            .clearAndSetSemantics {
+                contentDescription = "Session ${name.text}, ${ThreadState.WAITING.words}"
+            }
+            .heightIn(min = touchTarget)
+            .height(IntrinsicSize.Min),
+        Arrangement.spacedBy(lineGap),
+        Alignment.CenterVertically,
+    ) {
+        Lead(ThreadLead.ALONE)
+        Text(
+            name,
+            Modifier.weight(1f, fill = false),
+            inlineContent = marks,
+            maxLines = rowLines(),
+            overflow = TextOverflow.Ellipsis,
+            style = quietText,
+        )
+        ThreadSign(ThreadState.WAITING, still = true, Modifier, lineSign)
     }
 }
 

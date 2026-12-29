@@ -61,7 +61,7 @@ private val places: Map<String, (Around) -> Stand?> =
             },
     )
 
-private val ConversationRow.endsTurn
+internal val ConversationRow.endsTurn
     get() =
         part == RowPart.ITEM &&
             when (item.content) {
@@ -84,7 +84,7 @@ private val ConversationRow.opensTurn
  * The turn of each row by a number, or null outside of one. What comes before the first beginning
  * is of a turn that began earlier. Items before the [boundary] are not next to those after it.
  */
-private fun List<ConversationRow>.turns(boundary: Long?): Array<Int?> {
+internal fun List<ConversationRow>.turns(boundary: Long?): Array<Int?> {
     var turn: Int? = 0
     var count = 0
     return Array(size) { index ->

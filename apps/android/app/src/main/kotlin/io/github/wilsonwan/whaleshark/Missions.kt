@@ -77,7 +77,7 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
             when (val result = machine.actions.missions(connection, Missions.get(id))) {
                 is SessionResult.Success -> {
                     detail = result.value
-                    threads.words.keys.retainAll(result.value.asks.mapTo(HashSet()) { it.id })
+                    drop(result.value.asks.mapTo(HashSet()) { it.id })
                 }
                 is SessionResult.Failure ->
                     if (machine.connection === connection) failure = result.missionMessage()
@@ -100,7 +100,45 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         act(edit) { saved() }
     }
 
-    fun <T> act(call: SessionCall<T>, done: (T) -> Unit = {}) {
+    private val said = mutableMapOf<String, String>()
+    private val unsent = mutableMapOf<String, String>()
+
+    private fun drop(asks: Set<String>) {
+        for (id in threads.words.keys - asks) unsentFor(id)?.let { unsent[id] = it }
+    }
+
+    /** Takes what was written for an ask that ended and was not what answered it. */
+    fun unsentFor(ask: String): String? =
+        (threads.words.remove(ask) ?: unsent.remove(ask))?.takeIf {
+            it.isNotBlank() && it.trim() != said[ask]
+        }
+
+    /** Answers an ask of the coordinator with [text], or only closes it without one. */
+    fun answer(
+        ask: String,
+        text: String?,
+        failed: ((String) -> Unit)? = null,
+        done: () -> Unit = {},
+    ) {
+        if (machine.connection == null || busy) return
+        if (text != null) said[ask] = text
+        act(
+            Missions.answer(id, ask, text),
+            {
+                said.remove(ask)
+                failed?.invoke(it) ?: run { problem = it }
+            },
+        ) {
+            done()
+        }
+    }
+
+    /** Why it had no effect goes to [failed], or without it to [problem]. */
+    fun <T> act(
+        call: SessionCall<T>,
+        failed: ((String) -> Unit)? = null,
+        done: (T) -> Unit = {},
+    ) {
         val connection = machine.connection
         if (connection == null || busy) return
         busy = true
@@ -108,7 +146,8 @@ internal class MissionDesk(private val machine: MachineSessions, val id: String)
         machine.scope.launch {
             when (val result = machine.actions.missions(connection, call)) {
                 is SessionResult.Success -> done(result.value)
-                is SessionResult.Failure -> problem = result.missionMessage()
+                is SessionResult.Failure ->
+                    result.missionMessage().let { failed?.invoke(it) ?: run { problem = it } }
             }
             busy = false
         }

@@ -26,11 +26,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,14 +50,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.MissionAsk
 import io.github.wilsonwan.whaleshark.protocol.MissionLimits
-import io.github.wilsonwan.whaleshark.protocol.Missions
+import io.github.wilsonwan.whaleshark.protocol.SessionRequest
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.rowCorner
 
-private const val ROOM_FOR_REQUEST = 0.7f
+internal const val ROOM_FOR_REQUEST = 0.7f
 
 /** How the person left the list of threads of one [project] of a [machine]. */
 @Stable
@@ -65,8 +69,8 @@ internal class ThreadsPlace(private val machine: MachineSessions, private val pr
     /** What [list] showed last. */
     var shown = emptyList<ShownThread>()
 
-    /** What was written for each ask of the coordinator and not sent. */
-    val words = mutableMapOf<String, String>()
+    /** What was written for each ask of the coordinator and not sent, also in the chat. */
+    val words = mutableStateMapOf<String, String>()
 
     fun open(section: ThreadSection, archived: Boolean) =
         machine.folds.opened(machine.machineId, project, section.group) ?: section.opens(archived)
@@ -292,18 +296,8 @@ private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
     else if (asking.id != item.thread.own) AskedBy(title, asking.id, view.opens(asking.id))
     if (epoch == null || summary == null || row == null) return
     val controls = remember(sessions, asking.id, epoch) { sessions.composerFor(asking.id, epoch) }
-    val request = controls.request?.takeIf { it.summary == summary }
-    DisposableEffect(controls) {
-        controls.onOverview = true
-        onDispose {
-            controls.onOverview = false
-            if (sessions.composer !== controls) controls.request?.leave()
-        }
-    }
-    LaunchedEffect(controls, summary, request, connection) {
-        val shown = request ?: PendingRequest(controls, summary).also { controls.request = it }
-        shown.connect(connection)
-    }
+    DisposableEffect(controls) { onDispose(controls.showBeside()) }
+    val request = requestBeside(controls, summary, connection)
     if (request == null || connection == null || request.closed) return
     val agent = row.agentName(sessions.agents)
     val ask = Ask(request, connection, agent)
@@ -318,9 +312,29 @@ private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
     }
 }
 
+/** The request that waits in a session which need not be the open one, as it is read. */
+@Composable
+internal fun requestBeside(
+    controls: ComposerState,
+    summary: SessionRequest,
+    connection: Connected?,
+): PendingRequest? {
+    val request = controls.request?.takeIf { it.summary == summary }
+    LaunchedEffect(controls, summary, request, connection) {
+        val shown = request ?: PendingRequest(controls, summary).also { controls.request = it }
+        shown.connect(connection)
+    }
+    return request
+}
+
 /** Whose request stands below, when it is not of the thread's own session. */
 @Composable
-private fun AskedBy(title: String, session: String, open: (() -> Unit)?) =
+internal fun AskedBy(
+    title: String,
+    session: String,
+    open: (() -> Unit)?,
+    side: Modifier = missionSide.padding(start = signSize + signGap),
+) =
     Row(
         Modifier.fillMaxWidth()
             .then(
@@ -329,8 +343,7 @@ private fun AskedBy(title: String, session: String, open: (() -> Unit)?) =
             )
             .testTag("asked-by-$session")
             .heightIn(min = touchTarget)
-            .then(missionSide)
-            .padding(start = signSize + signGap),
+            .then(side),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OneLine(
@@ -344,12 +357,9 @@ private fun AskedBy(title: String, session: String, open: (() -> Unit)?) =
 @Composable
 private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
     val ask = item.ask
-    val kept = view.threads.words
-    var words by rememberSaveable(ask.id) { mutableStateOf(kept[ask.id].orEmpty()) }
-    SideEffect { kept[ask.id] = words }
     val look = view.opens(ask.session ?: item.thread?.own.takeIf { ask.look })
     val canAnswer = view.able && view.row.archivedAt == null
-    fun answer(text: String?) = view.desk.act(Missions.answer(view.id, ask.id, text))
+    fun answer(text: String?) = view.desk.answer(ask.id, text)
     ItemRow(
         ask.text,
         "ask-${ask.id}",
@@ -386,36 +396,58 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
                     enabled = canAnswer,
                     look = Look.TONAL,
                 ) {
-                    answer(if (ask.blocks) "Looks good" else null)
+                    answer(ask.approval)
                 }
         }
-        val hint = if (ask.look) "What should be different?" else "Your answer"
-        val written = words.trim()
-        val fits = written.codePointCount(0, written.length) <= MissionLimits.ANSWER
-        OutlinedTextField(
-            words,
-            { words = it },
-            Modifier.fillMaxWidth().padding(top = 4.dp).testTag("ask-words-${ask.id}").semantics {
-                contentDescription = "$hint ${ask.text}"
-            },
-            placeholder = { Text(hint) },
-            trailingIcon =
-                if (written.isEmpty()) null
-                else
-                    ({
-                        IconAction(
-                            LineIcons.arrowUp,
-                            "Send",
-                            "ask-send-${ask.id}",
-                            enabled = canAnswer && fits,
-                        ) {
-                            answer(written)
-                        }
-                    }),
-            supportingText = if (fits) null else ({ Text("The answer is too long.") }),
-            isError = !fits,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            maxLines = 6,
-        )
+        AskWords(ask, view.threads.words, canAnswer, Modifier.padding(top = 4.dp), ::answer)
     }
+}
+
+/** What approving the result sends, or null when that only closes the ask. */
+internal val MissionAsk.approval
+    get() = if (blocks) "Looks good" else null
+
+/** The field for an answer in own words. What is written stays in [kept] until it is sent. */
+@Composable
+internal fun AskWords(
+    ask: MissionAsk,
+    kept: SnapshotStateMap<String, String>,
+    canAnswer: Boolean,
+    modifier: Modifier = Modifier,
+    answer: (String) -> Unit,
+) {
+    var saved by rememberSaveable(ask.id) { mutableStateOf(kept[ask.id].orEmpty()) }
+    LaunchedEffect(ask.id) { if (saved.isNotEmpty()) kept.putIfAbsent(ask.id, saved) }
+    val words = kept[ask.id].orEmpty()
+    val hint = if (ask.look) "What should be different?" else "Your answer"
+    val written = words.trim()
+    val fits = written.codePointCount(0, written.length) <= MissionLimits.ANSWER
+    OutlinedTextField(
+        words,
+        {
+            saved = it
+            kept[ask.id] = it
+        },
+        modifier.fillMaxWidth().testTag("ask-words-${ask.id}").semantics {
+            contentDescription = "$hint ${ask.text}"
+        },
+        placeholder = { Text(hint) },
+        trailingIcon =
+            if (written.isEmpty()) null
+            else
+                ({
+                    IconAction(
+                        LineIcons.arrowUp,
+                        "Send",
+                        "ask-send-${ask.id}",
+                        enabled = canAnswer && fits,
+                    ) {
+                        answer(written)
+                    }
+                }),
+        supportingText = if (fits) null else ({ Text("The answer is too long.") }),
+        isError = !fits,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        maxLines = 6,
+    )
 }

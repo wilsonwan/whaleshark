@@ -196,7 +196,15 @@ internal fun Conversation(
     var showsEarlier by rememberSaveable { mutableStateOf(chat != ChatKind.COORDINATOR) }
     val seenBefore = machine.unseen.before(store.session)
     val arrangement = remember(store) { ShownRows() }
-    fun rowsOf(next: Page): List<ConversationRow> {
+    val withCards = remember(store) { ShownRows() }
+    val cards =
+        rememberChatCards(
+            machine,
+            store.session,
+            session.mission?.id.takeIf { chat == ChatKind.COORDINATOR },
+            subagents.openSession,
+        )
+    fun messagesOf(next: Page): MadeRows {
         val works = showsWork(next)
         val zone = ZoneId.systemDefault()
         val view =
@@ -215,12 +223,26 @@ internal fun Conversation(
                 next.rows
                     .shown(connected, works, next.working?.stepId)
                     .withLinks(if (until == null) pulls else pulls.filter { it.linkedAt <= until })
-            when (chat) {
-                null -> all
-                ChatKind.COORDINATOR -> all.asChat(view, next.keys)
-                ChatKind.THREAD -> all.asThread(view, coordinator)
-            }
+            val rows =
+                when (chat) {
+                    null -> all
+                    ChatKind.COORDINATOR -> all.asChat(view, next.keys)
+                    ChatKind.THREAD -> all.asThread(view, coordinator)
+                }
+            MadeRows(rows, all, view)
         }
+    }
+    fun rowsOf(next: Page): List<ConversationRow> {
+        val made = messagesOf(next)
+        val places = cards?.places.orEmpty()
+        if (places.isEmpty() || next.snapshot.cursor == null) return made.rows
+        return withCards
+            .of(made, places, next.snapshot.detached) {
+                made.copy(
+                    rows = made.rows.withCards(places, made.all, made.view, next.snapshot.detached)
+                )
+            }
+            .rows
     }
     val counted by rememberUpdatedState { next: Page ->
         rowsOf(next).size + if (showsWork(next)) 1 else 0
@@ -260,7 +282,7 @@ internal fun Conversation(
     val displayed = page
     val replies = key(store) { store.quickReplies.collectAsState() }
     val state = displayed.snapshot
-    val rows =
+    val messages =
         remember(
             displayed,
             connected,
@@ -272,8 +294,9 @@ internal fun Conversation(
             showsEarlier,
             seenBefore,
         ) {
-            rowsOf(displayed)
+            messagesOf(displayed).rows
         }
+    val rows = remember(messages, cards?.places) { rowsOf(displayed) }
     DisposableEffect(toEnd) {
         if (toEnd) {
             list.requestScrollToItem(counted(page))
@@ -348,6 +371,17 @@ internal fun Conversation(
     }
     DisposableEffect(pulls, roomBelow, replies.value) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
+        onDispose {}
+    }
+    val shownCards = remember(rows) { rows.mapNotNull { it.card?.key } }
+    fun showEnd() {
+        val last = rows.indexOfLast { it.part == RowPart.CARD }
+        val height = list.layoutInfo.visibleItemsInfo.find { it.index == last }?.size ?: 0
+        val higher = last == rows.lastIndex && height > list.layoutInfo.viewportSize.height
+        list.requestScrollToItem(if (higher) last else counted(page))
+    }
+    DisposableEffect(shownCards) {
+        if (shownCards.isNotEmpty() && near && !going && !page.snapshot.detached) showEnd()
         onDispose {}
     }
     val end = rows.size + if (works) 1 else 0
@@ -530,6 +564,8 @@ internal fun Conversation(
         if (resting && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         else if (from < top.floatValue) list.dispatchRawDelta(grown)
     }
+    if (cards != null)
+        FollowCards(cards, list, rows, resting && !page.snapshot.detached, ::showEnd, keepPlace)
     val newest = onTheirWay.lastOrNull()
     LaunchedEffect(newest?.key) {
         if (newest == null || !resting || page.snapshot.detached) return@LaunchedEffect
@@ -539,7 +575,7 @@ internal fun Conversation(
     ShowVisuals(visuals)
     if (visuals != null) visuals.appSlots.Run(visuals.connection()?.connectionNumber)
     val running = works || session.state == SessionState.NEEDS_YOU
-    val closing = remember(rows, running) { rows.closingAnswers(running) }
+    val closing = remember(messages, running) { messages.closingAnswers(running) }
     val ask = controls?.takeIf { !archived }
     val quotes = machine.quoteActions(store.session)
     val goingBack = machine.goingBack(store.session)
@@ -557,8 +593,8 @@ internal fun Conversation(
             controls,
             session,
             source.takeIf { connected },
-            remember(rows, switched) {
-                val last = rows.ownMessages().lastOrNull()?.let { rows[it].item }
+            remember(messages, switched) {
+                val last = messages.ownMessages().lastOrNull()?.let { messages[it].item }
                 last?.takeIf { switched == null || it.seq > switched.seq }?.id
             },
             switched?.id,
@@ -578,7 +614,7 @@ internal fun Conversation(
                 session.mission?.id.takeIf { chat == ChatKind.COORDINATOR },
                 subagents.openSession,
             )
-        ChatText(threads) {
+        ChatText(threads, cards) {
             LazyColumn(
                 Modifier.fillMaxSize().lifts(side).testTag("timeline").onGloballyPositioned {
                     top.floatValue = it.positionInWindow().y
@@ -591,6 +627,7 @@ internal fun Conversation(
                     key = { it.key },
                     contentType = { it.kind },
                 ) { row ->
+                    if (row.part == RowPart.CARD) return@items MissionCard(row)
                     Box(
                         if (row.key != arriving) Modifier.answerMark(row, marked)
                         else Modifier.arrives(list, row.key) { controls?.sent = null }
@@ -727,11 +764,12 @@ internal fun Conversation(
         if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
         val toOwn =
             rememberWayToOwnMessage(list, rows, store, state, canFetch) { showsEarlier = true }
+        val endsWithCard = near && !state.detached && rows.lastOrNull()?.card?.open == true
         Row(
             Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            if (toOwn != null) OwnMessageButton(toOwn)
+            if (toOwn != null && !endsWithCard) OwnMessageButton(toOwn)
             if (state.detached || !near && !returning) {
                 val fresh = if (state.detached) 0L else (state.appended - seen).coerceAtLeast(0)
                 JumpButton(fresh, enabled = !state.detached || connected) { jumpToLatest() }
@@ -782,23 +820,32 @@ internal fun Conversation(
 }
 
 @Composable
-private fun ChatText(threads: ChatThreads?, content: @Composable () -> Unit) =
-    CompositionLocalProvider(LocalChatThreads provides threads) { MessageText(content) }
+private fun ChatText(threads: ChatThreads?, cards: ChatCards?, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalChatThreads provides threads, LocalChatCards provides cards) {
+        MessageText(content)
+    }
 
 private const val WORKING = "working"
+
+/** The [rows] of the page, with [all] rows of the conversation that they were made of. */
+private data class MadeRows(
+    val rows: List<ConversationRow>,
+    val all: List<ConversationRow>,
+    val view: ChatView,
+)
 
 /** The rows as they were made last, as long as nothing changes that they are made of. */
 private class ShownRows {
     private var parts: List<Any?>? = null
-    private var rows = emptyList<ConversationRow>()
+    private lateinit var made: MadeRows
 
-    fun of(vararg of: Any?, make: () -> List<ConversationRow>): List<ConversationRow> {
+    fun of(vararg of: Any?, make: () -> MadeRows): MadeRows {
         val next = of.asList()
         if (next != parts) {
-            rows = make()
+            made = make()
             parts = next
         }
-        return rows
+        return made
     }
 }
 
