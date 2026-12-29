@@ -269,7 +269,6 @@ export class Missions {
   #tellingNow = new Map<string, Promise<void>>();
   /** Those whose coordinator is told the news without a wait for an earlier failure. */
   #resumed = new Set<string>();
-  #idleRestarts = new Set<string>();
   #starting = new Map<string, Map<string, Start>>();
   #answering = new Set<string>();
   #failures = new Map<string, number>();
@@ -483,8 +482,9 @@ export class Missions {
       coordinator: (id) => this.#coordinator(id)?.session,
       tellsNews: (session) => this.#telling.carried(session).length > 0,
       tellNews: async (id, isOver) => {
-        if (this.#store.news(id).length) await this.#tellNow(id, isOver);
-        else this.#idleRestarts.add(id);
+        if (this.#store.news(id).length) return this.#tellNow(id, isOver);
+        const coordinator = this.#coordinator(id);
+        if (coordinator) this.#remember(coordinator, "idle");
       },
       over: (id) => this.#guard(() => this.#restarted(id)),
     });
@@ -520,6 +520,7 @@ export class Missions {
     for (const member of this.#members.values()) {
       const data = this.#data(member.session);
       if (!data || data.state === member.state) continue;
+      if (member.part === null && member.state === "idle" && data.state === "done") continue;
       if (member.part !== null && runs(member.state) && !runs(data.state))
         this.#ended(member, data);
       this.#remember(member, data.state);
@@ -764,10 +765,7 @@ export class Missions {
       this.#publishWaiting(mission);
     if (data.archivedAt != null) return;
     if (owner.part === null) {
-      if (runs(data.state)) {
-        this.#resumed.delete(mission);
-        this.#idleRestarts.delete(mission);
-      }
+      if (runs(data.state)) this.#resumed.delete(mission);
       if (previous && runs(previous.data.state) && !runs(data.state)) this.#rested(owner, data);
       else if (previous?.data.queue?.count && !data.queue?.count) this.#arm(mission);
       return;
@@ -2786,7 +2784,7 @@ export class Missions {
       if (isHeld || !news.length) return undefined;
     }
     if (!news.length)
-      return this.#shouldStartAfresh(mission.id, data) ? Math.max(quietMs, again) : undefined;
+      return this.#shouldStartAfresh(coordinator, data) ? Math.max(quietMs, again) : undefined;
     const times = [...since.values()];
     const latest = Math.max(...times) + newsQuietMs;
     const quiet = Math.min(latest, Math.min(...times) + longestNewsQuietMs) - now;
@@ -2826,8 +2824,8 @@ export class Missions {
     }
   }
 
-  #shouldStartAfresh(id: string, { context }: Session): boolean {
-    return !this.#idleRestarts.has(id) && !!context && context.used >= context.limit * fullContext;
+  #shouldStartAfresh(coordinator: Member, { context }: Session): boolean {
+    return coordinator.state !== "idle" && !!context && context.used >= context.limit * fullContext;
   }
 
   async #tryWake(id: string): Promise<void> {
@@ -2859,7 +2857,7 @@ export class Missions {
     if (
       !restartOver &&
       data &&
-      this.#shouldStartAfresh(id, data) &&
+      this.#shouldStartAfresh(coordinator, data) &&
       (await sessions.startAfresh(session))
     )
       log(`Gave the coordinator ${session} a fresh conversation`);

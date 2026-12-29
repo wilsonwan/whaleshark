@@ -358,6 +358,37 @@ test.each(["message", "report"])("idle restart keeps a full chat for the next %s
   expect(h.agentOf(chief).options.reference).toBeUndefined();
 });
 
+test.each(["stopped", "done"])(
+  "the server keeps the full chat for one turn after restarting a coordinator that was %s",
+  async (state) => {
+    const db = sharedDatabase();
+    const before = await setup({ db });
+    const { id, chief } = await before.begin([]);
+    before.report(chief, { type: "reference", reference: "conversation" });
+    before.report(chief, { type: "context", used: 70, limit: 100 });
+    if (state === "stopped") {
+      const stopping = await before.send("sessions.stop", { session: chief });
+      await before.interrupted(chief);
+      await stopping();
+    } else await before.end(chief, "The plan is made.");
+    expect(before.data(chief).state).toBe(state);
+    await before.ask("missions.restartCoordinator", { id });
+
+    const after = await setup({ db });
+    await after.wake();
+    expect(after.agent.opened).toEqual([]);
+    expect(after.data(chief)).toMatchObject({ state: "done", context: { used: 70, limit: 100 } });
+    await after.ask("sessions.send", { session: chief, text: "And the total?" });
+    expect(after.agentOf(chief).options.reference).toBe("conversation");
+    await after.end(chief, "The total is twelve.");
+
+    const later = await setup({ db });
+    await later.wake();
+    await later.ask("sessions.send", { session: chief, text: "Thanks" });
+    expect(later.agentOf(chief).options.reference).toBeUndefined();
+  },
+);
+
 test("the news is told at once after a restart, also in the wait after a failure", async () => {
   const { h, id, chief, threads } = await atWork(["Basket"]);
   await h.end(threads[0]!, "The basket works.");
