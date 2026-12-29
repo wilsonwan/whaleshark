@@ -26,6 +26,7 @@ import {
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { useAnswerLock } from "../ui/AnswerLock";
+import { ConversationDrop, DropRefusal } from "./ConversationDrop";
 import { ToolsPaneBeside } from "./tools-tab";
 
 const announcementsKept = 3;
@@ -76,21 +77,21 @@ export const SessionView = memo(function SessionView({
           <QuickReplies key={id} session={id}>
             <ConversationSession.Provider value={id}>
               <ToolsPaneBeside.Provider value={as === "page"}>
-                <div
-                  data-conversation={id}
-                  className="contents"
-                  onFocusCapture={use}
-                  onPointerDownCapture={use}
-                >
-                  <SessionPauseLock session={session}>
+                <SessionPauseLock session={session}>
+                  <ConversationDrop
+                    session={session}
+                    hasBox={!inPlaceOfComposer}
+                    onFocusCapture={use}
+                    onPointerDownCapture={use}
+                  >
                     <Conversation
                       session={session}
                       as={as}
                       visible={visible}
                       inPlaceOfComposer={inPlaceOfComposer}
                     />
-                  </SessionPauseLock>
-                </div>
+                  </ConversationDrop>
+                </SessionPauseLock>
               </ToolsPaneBeside.Provider>
             </ConversationSession.Provider>
           </QuickReplies>
@@ -153,6 +154,7 @@ function Conversation({
             {inPlaceOfComposer ? (
               <>
                 {conversing ? null : <PlayerBar session={session.id} />}
+                <DropRefusal />
                 {inPlaceOfComposer}
               </>
             ) : (

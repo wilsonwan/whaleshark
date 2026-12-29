@@ -67,6 +67,7 @@ import {
   useDraft,
 } from "./drafts";
 import { blockedBy } from "./attachments";
+import { isBusyReason } from "./busy";
 import { worktreeBlock } from "./worktree-block";
 import { DictationControls } from "./DictationControls";
 import { useEarlierMessages } from "./earlier-messages";
@@ -363,7 +364,7 @@ export function Composer({
         text: "",
         excerpts: [],
         chips: [],
-        failure: null,
+        ...(!isBusyReason(draft.read().failure) && { failure: null }),
         replaces: undefined,
         restored: undefined,
       });
@@ -420,6 +421,7 @@ export function Composer({
   const submit = (delivery: Delivery, next = false) => {
     const current = draft.read();
     if (blocked || blockedBy(current.chips, capabilities)) return;
+    if (isBusyReason(current.failure)) draft.update({ failure: null });
     if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
       draft.update({ dictation: undefined });
     finishBeforeSend(draft, session.agent, () => send(delivery, next));
