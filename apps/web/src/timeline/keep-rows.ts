@@ -1,4 +1,4 @@
-import type { ThreadNote } from "../missions";
+import type { MadeFile, ThreadNote } from "../missions";
 import type { PlacedRow } from "./card-places";
 import type { RowMark } from "./marks";
 import { pullKey } from "./opened-pulls";
@@ -11,6 +11,8 @@ const sameList = <Entry>(
 ) => a.length === b.length && a.every((entry, index) => same(entry, b[index]!));
 
 const sameNotes = (a: readonly ThreadNote[] = [], b: readonly ThreadNote[] = []) => sameList(a, b);
+
+const sameFile = (a: MadeFile, b: MadeFile) => a.file === b.file && a.title === b.title;
 
 const sameMark = (a: RowMark | undefined, b: RowMark | undefined) =>
   a?.time === b?.time && a?.isNew === b?.isNew;
@@ -47,6 +49,8 @@ function sameRow(a: TimelineRow, b: TimelineRow): boolean {
     return (
       a.seq === b.seq && sameList(a.pulls, b.pulls, (one, other) => pullKey(one) === pullKey(other))
     );
+  if (a.kind === "made" && b.kind === "made")
+    return a.message === b.message && a.more === b.more && sameList(a.files, b.files, sameFile);
   return a.kind === "request" && b.kind === "request" && a.seq === b.seq && a.item === b.item;
 }
 
@@ -67,6 +71,8 @@ export function rowKey(row: PlacedRow): string {
       return "request:" + row.seq;
     case "pulls":
       return "pulls:" + row.seq;
+    case "made":
+      return "made:" + row.message;
     case "card":
       return "card:" + row.card.key;
   }

@@ -1,9 +1,8 @@
-import type { MissionLibraryEntry } from "@whaleshark/protocol";
 import { File, FileText, Film, Folder, Globe, Image, Music, type LucideIcon } from "lucide-react";
 import { createElement, useEffect, useState } from "react";
 import { useNear } from "../ui/use-near";
 import { hasSmallPicture, type FileOfProject } from "./library-read";
-import { kindOf } from "./library-view";
+import { kindOf, type KindFacts } from "./library-view";
 import { keptPicture, smallPicture } from "./small-pictures";
 
 const signs: Readonly<Record<ReturnType<typeof kindOf>, LucideIcon>> = {
@@ -14,14 +13,14 @@ const signs: Readonly<Record<ReturnType<typeof kindOf>, LucideIcon>> = {
   other: File,
 };
 
-function signOf(entry: MissionLibraryEntry): LucideIcon {
+function signOf(entry: KindFacts): LucideIcon {
   if (entry.kind === "folder") return Folder;
   if (entry.mediaType?.startsWith("video/")) return Film;
   return signs[kindOf(entry)];
 }
 
 /** The sign for the kind of a file or a folder. */
-export function KindSign({ entry }: { entry: MissionLibraryEntry }) {
+export function KindSign({ entry }: { entry: KindFacts }) {
   return createElement(signOf(entry), { "aria-hidden": true });
 }
 

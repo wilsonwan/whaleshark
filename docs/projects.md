@@ -293,6 +293,11 @@ one message about all of them. It tells you about a failure at once, and brings 
 needs from you. A question that a thread ends its turn with counts as such too: it comes to you at
 once, also while other threads work.
 
+Under that message stands a card for each file that these threads made or changed since you last
+heard of them. Press a card to open the file over the chat, as it is now. From there you can also open
+the thread that made it. Closing it leads back to the same place in the chat. Files that only a
+command wrote, such as the result of a build, are not among the cards.
+
 To change this, ask for it in the chat: "tell me about each one as soon as it is done", and later "one
 message at the end is enough". With "only tell me when something is finished", the chat says nothing
 in between, not even that threads have started. This holds until you say otherwise.

@@ -1,5 +1,5 @@
 import type { MissionLibraryEntry } from "@whaleshark/protocol";
-import { kindOf, nameOf } from "./library-view";
+import { kindOf, type KindFacts, nameOf } from "./library-view";
 
 const units = ["KiB", "MiB", "GiB"] as const;
 
@@ -27,7 +27,7 @@ const kindNames = {
 } as const;
 
 /** What a file is, in one or two words, such as "PDF". */
-export function kindName(entry: MissionLibraryEntry): string {
+export function kindName(entry: KindFacts): string {
   if (entry.kind === "folder") return "Folder";
   const kind = kindOf(entry);
   if (entry.mediaType === "application/pdf") return "PDF";

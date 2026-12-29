@@ -24,6 +24,7 @@ export function placeOf(row: PlacedRow): number | null {
     case "changes":
     case "pulls":
     case "card":
+    case "made":
       return null;
   }
 }
