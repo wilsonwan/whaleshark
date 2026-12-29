@@ -237,6 +237,15 @@ internal fun readQuestionAnswer(f: Fields): QuestionAnswer {
     )
 }
 
+private fun Fields.answeredBy(): AnsweredBy? {
+    if ("answeredBy" !in json) return null
+    return try {
+        AnsweredBy(fields("answeredBy").text("session", Limits.MAX_ENTITY_ID_LENGTH))
+    } catch (_: JsonReadException) {
+        AnsweredBy(null)
+    }
+}
+
 internal fun readRequestItem(f: Fields): ItemContent.Request {
     val id = f.string("request")
     if (!requestId.matches(id)) invalid(f.at("request"), "invalid request id")
@@ -273,7 +282,23 @@ internal fun readRequestItem(f: Fields): ItemContent.Request {
     val instead =
         f.optional("instead") { value, path -> readText(value, path, Limits.MAX_WRITTEN_LENGTH) }
     val background = f.optional("background", ::readBoolean)
-    return ItemContent.Request(id, details, outcome, choice, answers, trusted, instead, background)
+    val answeredBy =
+        if (
+            details is RequestDetails.Questions && (answered || outcome == RequestOutcome.DISMISSED)
+        )
+            f.answeredBy()
+        else null
+    return ItemContent.Request(
+        id,
+        details,
+        outcome,
+        choice,
+        answers,
+        trusted,
+        instead,
+        background,
+        answeredBy,
+    )
 }
 
 sealed interface Answer {

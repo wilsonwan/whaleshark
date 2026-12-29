@@ -243,7 +243,7 @@ internal fun ItemContent.User.watchAuthor(): String? {
     else "From watching a pull request"
 }
 
-private class Sender(val name: String, val open: (() -> Unit)?)
+internal class Sender(val name: String, val open: (() -> Unit)?)
 
 @Composable
 private fun senderOf(from: String, sessions: SubagentLinks): Sender {
@@ -253,12 +253,17 @@ private fun senderOf(from: String, sessions: SubagentLinks): Sender {
             sessions.sessionTitle(from) ?: "another session",
             sessions.openSession?.let { { it(from) } },
         )
-    val known = knownComputer(SubagentPlace(away.computer, "", away.session))
+    return away.sender("a session on another computer")
+}
+
+@Composable
+internal fun AwaySession.sender(unknown: String): Sender {
+    val known = knownComputer(SubagentPlace(computer, "", session))
     val doors = LocalProjectDoors.current
     return Sender(
-        known?.sessionTitle ?: "a session on another computer",
+        known?.sessionTitle ?: unknown,
         if (known?.hasSession != true || doors == null) null
-        else ({ doors.session(known.connection, away.session) }),
+        else ({ doors.session(known.connection, session) }),
     )
 }
 
@@ -641,7 +646,7 @@ internal fun RequestDetails.heading() =
         is RequestDetails.Questions -> "The agent asked"
     }
 
-internal fun ItemContent.Request.words(): String {
+private fun ItemContent.Request.words(): String {
     val result =
         when (outcome) {
             RequestOutcome.CANCELLED -> "Cancelled"
@@ -668,15 +673,7 @@ internal fun ItemContent.Request.words(): String {
         }
     return buildList {
             add(details.heading())
-            val questions = details as? RequestDetails.Questions
-            questions?.questions?.forEachIndexed { i, question ->
-                add(question.text)
-                answers?.get(i)?.let { answer ->
-                    addAll(answer.chosen)
-                    answer.written?.let { add(it) }
-                    answer.attachments.forEach { add(it.description()) }
-                }
-            }
+            (details as? RequestDetails.Questions)?.questions?.forEach { add(it.text) }
             result?.let { add(it) }
         }
         .joinToString("\n")
@@ -727,12 +724,13 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
             refused -> LineIcons.x
             else -> LineIcons.check
         }
+    val result = record.questionResult()?.words ?: record.result()
     val line =
-        remember(record) {
+        remember(record, result) {
             val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
             record.choice?.takeIf { record.details.installsTools }?.let { toolsAnswer(it.allows) }
                 ?: record.messageAnswer()
-                ?: "${record.result()} · $about"
+                ?: "$result · $about"
         }
     QuietLine(
         line,
@@ -747,11 +745,14 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
 @Composable
 internal fun RecordSheet(
     record: ItemContent.Request,
+    item: String? = null,
+    pictures: SessionPictures? = null,
     actions: @Composable () -> Unit = {},
     close: () -> Unit,
 ) {
     val details = record.details
-    Sheet(record.result(), close) {
+    val result = record.questionResult()
+    Sheet(if (result == null) record.result() else details.heading(), close) {
         Column(
             Modifier.weight(1f, fill = false)
                 .testTag("record-sheet")
@@ -759,11 +760,21 @@ internal fun RecordSheet(
                 .padding(20.dp),
             Arrangement.spacedBy(12.dp),
         ) {
-            Mark(
-                requestIcon(details),
-                record.words(),
-                hidden = details !is RequestDetails.Questions,
-            )
+            if (details is RequestDetails.Questions && result != null) {
+                for ((index, question) in details.questions.withIndex()) QuestionRecord(
+                    index,
+                    question,
+                    record.answers?.get(index),
+                    item,
+                    pictures,
+                )
+                QuestionAttribution(result, close)
+            } else
+                Mark(
+                    requestIcon(details),
+                    record.words(),
+                    hidden = details !is RequestDetails.Questions,
+                )
             if (details is RequestDetails.Approval) {
                 if (details.message != null) MessageWords(details)
                 else if (!details.installsTools) RequestSubject(details.subject)

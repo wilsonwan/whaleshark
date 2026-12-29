@@ -33,7 +33,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
-import io.github.wilsonwan.whaleshark.protocol.AttachmentKind
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.ItemContent
 import io.github.wilsonwan.whaleshark.protocol.LimitAction
@@ -863,28 +862,18 @@ internal fun Conversation(
                 RowPart.CHANGES -> ChangesSheet(shown.steps, close)
                 RowPart.TOGETHER -> FilesSheet(shown.steps, close)
                 else ->
-                    (shown.item.content as? ItemContent.Request)?.let {
+                    (shown.item.content as? ItemContent.Request)?.let { record ->
+                        val pictures =
+                            remember(offered, store) {
+                                if (offered)
+                                    SessionPictures(machine.pictures, store.session) { _, _ -> }
+                                else null
+                            }
                         RecordSheet(
-                            it,
-                            {
-                                if (offered) {
-                                    val pictures =
-                                        remember(store) {
-                                            SessionPictures(machine.pictures, store.session) { _, _
-                                                ->
-                                            }
-                                        }
-                                    val images =
-                                        it.answers.orEmpty().flatMap { answer ->
-                                            answer.attachments.filter { file ->
-                                                file.kind == AttachmentKind.IMAGE
-                                            }
-                                        }
-                                    if (images.isNotEmpty())
-                                        SentPictures(pictures, shown.item.id, images)
-                                }
-                                TrustLater(machine, session.project, it, connected)
-                            },
+                            record,
+                            shown.item.id,
+                            pictures,
+                            { TrustLater(machine, session.project, record, connected) },
                             close,
                         )
                     }

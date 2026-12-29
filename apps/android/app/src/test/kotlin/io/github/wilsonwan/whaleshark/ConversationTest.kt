@@ -8,8 +8,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.*
@@ -19,10 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -37,15 +36,16 @@ internal val exampleItems by lazy {
 internal fun example(seq: Int) =
     exampleItems.first { it.jsonObject.getValue("seq").jsonPrimitive.int == seq }.jsonObject
 
-@RunWith(RobolectricTestRunner::class)
-@Config(
-    application = ScriptedApp::class,
-    qualifiers = "w400dp-h900dp",
-    shadows = [ConversationClock::class],
-)
-class ConversationTest {
-    @get:Rule val compose = ConversationClock.rule()
+internal fun questionRecord(sample: Int, seq: Int, session: String?) =
+    JsonObject(example(sample) - "answeredBy").changed {
+        put("id", "question-$seq")
+        put("request", "request-$seq")
+        put("seq", seq)
+        put("rev", seq)
+        if (session != null) putJsonObject("answeredBy") { put("session", session) }
+    }
 
+class ConversationTest : ConversationFixture() {
     private fun show(content: @Composable () -> Unit) {
         val activity = compose.activity
         compose.runOnUiThread {
@@ -71,10 +71,6 @@ class ConversationTest {
 
     private fun tag(name: String) = compose.onNodeWithTag(name)
 
-    private fun text(value: String) = compose.onNodeWithText(value)
-
-    private fun await(matcher: SemanticsMatcher) = compose.awaitNodes(matcher)
-
     private fun copied() =
         compose.activity
             .getSystemService(ClipboardManager::class.java)
@@ -86,6 +82,12 @@ class ConversationTest {
     private fun render(item: TimelineItem) {
         show { Shown(item) }
     }
+
+    private fun spokenIn(tag: String) =
+        compose.onAllNodes(hasAnyAncestor(hasTestTag(tag))).fetchSemanticsNodes().flatMap { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+        }
 
     /** An item where it shows in full: a step in the list of steps, and a request in its sheet. */
     @Composable
@@ -281,13 +283,7 @@ class ConversationTest {
                 95 to "Deploy key passphrase\nCancelled",
             )
         val agents = mapOf(3 to "I will add a test.", 5 to "Running")
-        val questions =
-            mapOf(
-                44 to "Waiting for you",
-                45 to "Unit\nEnd to end\nAlso the smoke check",
-                47 to "Dismissed",
-                49 to "Cancelled",
-            )
+        val questions = mapOf(44 to "Waiting for you", 49 to "Cancelled")
         show { key(index.intValue) { Shown(examples[index.intValue]) } }
         for ((i, item) in examples.withIndex()) {
             compose.runOnIdle { index.intValue = i }
@@ -304,6 +300,26 @@ class ConversationTest {
             val id = item.seq.toInt()
             if (item.content is ItemContent.Agent) {
                 await(hasText(agents.getValue(id), substring = true))
+                continue
+            }
+            if (id == 45 || id == 47) {
+                val expected = buildList {
+                    add("Runner")
+                    add("Which test runner should the package use?")
+                    if (id == 45) {
+                        add("Answer")
+                        add("Vitest")
+                    }
+                    add("Which kinds of test should it add?")
+                    if (id == 45) {
+                        add("Answer")
+                        add("Unit")
+                        add("End to end")
+                        add("Also the smoke check")
+                        add("Answered by an agent")
+                    } else add("You dismissed")
+                }
+                assertEquals(expected, spokenIn("record-sheet"))
                 continue
             }
             val question = questions[id]
@@ -324,10 +340,195 @@ class ConversationTest {
             if (question != null) {
                 assertTrue(name.contains("Which test runner"))
                 assertTrue(name.endsWith(question))
-                if (id == 45) assertTrue(name.contains("Vitest"))
             }
             if (id == 61) await(hasText("The build finished with 2 warnings."))
         }
+    }
+
+    @Test
+    fun answeredQuestionsShowWhoAnsweredAndOpenOnlyKnownSessions() = runTest {
+        checkQuestionRecords(
+            45,
+            "You answered",
+            "Answered by the coordinator",
+            "Answered by Design review",
+            "Answered by an agent",
+        )
+    }
+
+    @Test
+    fun dismissedQuestionsShowWhoDismissedAndOpenOnlyKnownSessions() = runTest {
+        checkQuestionRecords(
+            47,
+            "You dismissed",
+            "Dismissed by the coordinator",
+            "Dismissed by Design review",
+            "Dismissed by an agent",
+        )
+    }
+
+    private suspend fun FakeMachine.projectThread() {
+        change(missions.add("shop", session = "chat-id"))
+        change(ScriptedMissions.thread("cart", "The cart", "idle", "s"))
+        change(
+            FakeMachine.session("s").sessionData {
+                putJsonObject("mission") {
+                    put("id", ScriptedMissions.id("shop"))
+                    put("part", ScriptedMissions.id("cart"))
+                }
+            }
+        )
+        change(FakeMachine.session("chat-id").sessionData { put("title", "Shop planning") })
+        change(FakeMachine.session("review-id").sessionData { put("title", "Design review") })
+    }
+
+    private suspend fun TestScope.checkQuestionRecords(
+        sample: Int,
+        person: String,
+        coordinator: String,
+        named: String,
+        unavailable: String,
+    ) {
+        val cases =
+            listOf(
+                null to person,
+                "chat-id" to coordinator,
+                "review-id" to named,
+                "missing-id" to unavailable,
+            )
+        open(cases.size, { questionRecord(sample, it, cases[it - 1].first) }) { projectThread() }
+        settle()
+        val opened = mutableListOf<String>()
+        for ((session, who) in cases) {
+            val line = "$who · Which test runner should the package use?"
+            await(hasContentDescription(line))
+            compose
+                .onNodeWithContentDescription(line)
+                .assert(hasTestTag("record"))
+                .assertTextEquals(line)
+                .assertHasClickAction()
+                .performClick()
+            tag("record-sheet").assertIsDisplayed()
+            assertEquals(who, spokenIn("record-sheet").last())
+            val attribution = text(who).performScrollTo().assertIsDisplayed()
+            if (sample == 47) {
+                text("Answer").assertDoesNotExist()
+                tag("record-answer-0").assertDoesNotExist()
+                tag("record-answer-1").assertDoesNotExist()
+            }
+            if (session == null || session == "missing-id") {
+                attribution.assertHasNoClickAction()
+                compose
+                    .onNode(hasAnyAncestor(hasTestTag("record-sheet")) and hasClickAction())
+                    .assertDoesNotExist()
+                compose.dismissSheet()
+            } else {
+                val config = attribution.fetchSemanticsNode().config
+                assertEquals(Role.Button, config[SemanticsProperties.Role])
+                assertEquals("Open session", config[SemanticsActions.OnClick].label)
+                attribution.assertHeightIsAtLeast(48.dp).performClick()
+                opened += session
+            }
+            tag("record-sheet").assertDoesNotExist()
+            assertEquals(opened, openedSessions)
+        }
+    }
+
+    @Test
+    fun theOpenSheetAndItsLineFollowTheDirectoryWithoutANewRequest() = runTest {
+        val machine = open(1, { questionRecord(45, it, "later-id") }) { projectThread() }
+        settle()
+        await(hasTestTag("record"))
+        tag("record").performClick()
+        fun checkActor(name: String, available: Boolean) {
+            val who = "Answered by $name"
+            val line = "$who · Which test runner should the package use?"
+            tag("record").assertTextEquals(line).assertContentDescriptionEquals(line)
+            val actor = text(who).assertIsDisplayed()
+            if (available) actor.assertHasClickAction() else actor.assertHasNoClickAction()
+            assertEquals(who, spokenIn("record-sheet").last())
+            compose.onNodeWithText("later-id", substring = true).assertDoesNotExist()
+        }
+        checkActor("an agent", false)
+        val later = FakeMachine.session("later-id")
+        machine.change(later.sessionData { put("title", "later-id") })
+        settle()
+        checkActor("an agent", true)
+        machine.change(later.sessionData { put("title", "Cart layout") })
+        settle()
+        checkActor("Cart layout", true)
+        machine.change(later.sessionData { put("title", "Basket layout") })
+        settle()
+        checkActor("Basket layout", true)
+        machine.change(machine.missions.add("shop", session = "later-id"))
+        settle()
+        checkActor("the coordinator", true)
+        machine.removeSession("later-id")
+        settle()
+        checkActor("an agent", false)
+        assertTrue(openedSessions.isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp", fontScale = 1.5f)
+    fun theSheetReadsEachQuestionWithItsOwnChoicesWordsAndFilesThenTheAgent() {
+        val days = "Which days?\nChoose all that work."
+        val time = "When should we start?"
+        val map = "Can you share the map?"
+        val options = listOf("Monday", "Tuesday", "Wednesday").map { QuestionOption(it, null) }
+        val questions =
+            listOf(
+                Question(days, null, options, true, true),
+                Question(time, null, emptyList(), false, true),
+                Question(map, null, emptyList(), false, true),
+            )
+        val plan = Attachment("plan", AttachmentKind.FILE, "plan.txt", 120, null)
+        val notes = Attachment("notes", AttachmentKind.FILE, "notes.txt", 42, null)
+        val image = Attachment("map", AttachmentKind.IMAGE, "map.png", 213, "image/png")
+        val written = "After lunch\nexcept on Wednesday."
+        val answers =
+            listOf(
+                QuestionAnswer(listOf("Monday", "Wednesday"), written, listOf(plan, notes)),
+                QuestionAnswer(emptyList(), "At two."),
+                QuestionAnswer(emptyList(), null, listOf(image)),
+            )
+        val request =
+            ItemContent.Request(
+                "r",
+                RequestDetails.Questions(questions),
+                RequestOutcome.ANSWERED,
+                null,
+                answers,
+                null,
+                answeredBy = AnsweredBy(null),
+            )
+        render(examples.first().copy(content = request))
+        val groups =
+            listOf(
+                listOf(
+                    days,
+                    "Answer",
+                    "Monday",
+                    "Wednesday",
+                    written,
+                    "File · plan.txt · 120 bytes",
+                    "File · notes.txt · 42 bytes",
+                ),
+                listOf(time, "Answer", "At two."),
+                listOf(map, "Answer", "Image · map.png · 213 bytes"),
+            )
+        for ((index, group) in groups.withIndex()) {
+            val question = "record-question-$index"
+            tag(question)
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.IsTraversalGroup, true))
+            assertEquals(group, spokenIn(question))
+            assertEquals(group.drop(1), spokenIn("record-answer-$index"))
+            text(group.first()).assert(isHeading())
+        }
+        val who = "Answered by an agent"
+        assertEquals(groups.flatten() + who, spokenIn("record-sheet"))
+        tag("record-sheet").assert(hasScrollAction())
+        text(who).assertHasNoClickAction().performScrollTo().assertIsDisplayed()
     }
 
     @Test
