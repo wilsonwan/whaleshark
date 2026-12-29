@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { openNewProject } from "./new-project";
 import { closeSettings, openSettings } from "./overlays";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { setInDesktopApp } from "../commands";
 import { useFastClock } from "../test/fast-clock";
 import { goBack } from "../history/history";
 import { getLayout, setToolsWidth } from "../layout/layout";
@@ -15,16 +16,18 @@ import { flush, liveSource, result, sessionEntity, type FakeServer } from "../te
 import { agentItem } from "../test/timeline";
 import { friendsSource, missionId } from "../test/missions";
 import { project, session } from "../test/sessions";
+import { stubTerminalScreen, typingInTerminal } from "../test/terminal-screen";
 import { layerVisible } from "../ui/dialog-open";
 import {
   arrangementFor,
   closeToolTab,
   moveToolTab,
   openToolTab,
+  reopenToolTab,
   resetToolTabs,
   setToolsWidthFor,
 } from "./tool-tabs";
-import { showToolsTab } from "./tools-tab";
+import { hideToolsPane, showToolsTab } from "./tools-tab";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -998,7 +1001,16 @@ describe("tool tabs", () => {
       within(list()!)
         .getAllByRole("button")
         .map((entry) => entry.textContent),
-    ).toEqual(["ChangesC", "GitG", "PRsP", "FilesF", "BrowserB", "SubagentsS", "Side chatA"]);
+    ).toEqual([
+      "ChangesC",
+      "GitG",
+      "PRsP",
+      "FilesF",
+      "BrowserB",
+      "SubagentsS",
+      "Side chatA",
+      "TerminalT",
+    ]);
     expect(screen.queryByRole("button", { name: "Open a tab" })).toBeNull();
     await user.keyboard("f");
     expect(tabs()).toEqual(["Files"]);
@@ -1007,6 +1019,193 @@ describe("tool tabs", () => {
     expect(list()).toBeTruthy();
     await act(async () => showToolsTab("changes"));
     expect(tabs()).toEqual(["Changes"]);
+  });
+
+  test("Terminal is the last entry of the list and of +, opens the pane at the bottom ready to type in, and is no tab", async () => {
+    stubTerminalScreen();
+    onTestFinished(() => void vi.restoreAllMocks());
+    const { user } = startGit();
+    await openSession("s1");
+    await user.click(screen.getByRole("button", { name: "Tools pane" }));
+    await user.keyboard("t");
+    await typingInTerminal();
+    expect(getLayout().state).toMatchObject({ bottom: true, tools: true });
+    expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
+    screen.getByRole("button", { name: /^Changes/ }).focus();
+    await user.keyboard("b");
+    expect(tabs()).toEqual(["Browser"]);
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    expect((await screen.findAllByRole("menuitem")).at(-1)!.textContent).toBe("TerminalT");
+    await user.keyboard("t");
+    await typingInTerminal();
+    expect(getLayout().state.bottom).toBe(true);
+    expect(tabs()).toEqual(["Browser"]);
+  });
+
+  const nothingLeft = () => screen.queryByText("No closed tab to bring back");
+
+  async function startWith(...open: Parameters<typeof showToolsTab>[0][]) {
+    const app = startGit();
+    setInDesktopApp({ platform: "linux" });
+    onTestFinished(() => setInDesktopApp({}));
+    await openSession("s1");
+    for (const tab of open) await act(async () => showToolsTab(tab));
+    const bringBack = () => app.user.keyboard("{Control>}{Shift>}t{/Shift}{/Control}");
+    return { ...app, bringBack };
+  }
+
+  test("a key brings back the closed tabs where they were, the last one first, and says when none is left", async () => {
+    const { user, bringBack } = await startWith("git", "changes", "files", "subagents");
+    await user.click(screen.getByRole("button", { name: "Close Changes" }));
+    await user.click(screen.getByRole("button", { name: "Close Git" }));
+    expect(tabs()).toEqual(["Files", "Subagents"]);
+    const box = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    await user.type(box, "Draft");
+    await bringBack();
+    expect(tabs()).toEqual(["Git", "Files", "Subagents"]);
+    expect(selected()).toBe("Git");
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Git"));
+    resetToolTabs();
+    await act(async () => hideToolsPane());
+    await user.click(box);
+    await bringBack();
+    expect(getLayout().state.tools).toBe(true);
+    expect(tabs()).toEqual(["Git", "Changes", "Files", "Subagents"]);
+    expect(selected()).toBe("Changes");
+    expect(nothingLeft()).toBeNull();
+    await act(async () => hideToolsPane());
+    await user.click(box);
+    await bringBack();
+    expect(getLayout().state.tools).toBe(true);
+    expect(nothingLeft()?.getAttribute("role")).toBe("status");
+    expect(document.activeElement).toBe(box);
+    expect(box.value).toBe("Draft");
+    expect(tabs()).toEqual(["Git", "Changes", "Files", "Subagents"]);
+    await act(() => vi.advanceTimersByTimeAsync(4100));
+    expect(nothingLeft()).toBeNull();
+    await bringBack();
+    expect(nothingLeft()).toBeTruthy();
+    await act(async () => showToolsTab("browser"));
+    expect(nothingLeft()).toBeNull();
+    await bringBack();
+    await openSession("s2");
+    expect(nothingLeft()).toBeNull();
+  });
+
+  test("each session has its own closed tabs, and one that was opened again from + does not come back twice", async () => {
+    const { user, bringBack } = await startWith("git", "files");
+    await user.click(screen.getByRole("button", { name: "Close Files" }));
+    await openSession("s2");
+    await bringBack();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(nothingLeft()).toBeTruthy();
+    await openSession("s1");
+    await user.click(screen.getByRole("button", { name: "Open a tab" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^Files/ }));
+    await bringBack();
+    expect(tabs()).toEqual(["Git", "Files"]);
+    expect(nothingLeft()).toBeTruthy();
+  });
+
+  test("a closed tab that cannot be offered now is passed over", async () => {
+    const app = startGit({ repositories: { s1: null as never }, sessions: [session("s1")] });
+    setInDesktopApp({ platform: "linux" });
+    onTestFinished(() => setInDesktopApp({}));
+    await openSession("s1");
+    for (const tab of ["files", "git"] as const) await act(async () => showToolsTab(tab));
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: "Git" }).hasAttribute("data-disabled")).toBe(true),
+    );
+    await app.user.click(screen.getByRole("button", { name: "Close Files" }));
+    await app.user.click(screen.getByRole("button", { name: "Close Git" }));
+    await app.user.keyboard("{Control>}{Shift>}t{/Shift}{/Control}");
+    expect(tabs()).toEqual(["Files"]);
+  });
+
+  const four = ["git", "changes", "files", "subagents"] as const;
+  const tabNamed = (name: string) => screen.getByRole("tab", { name });
+  const items = () =>
+    screen
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent + (item.hasAttribute("data-disabled") ? " (grey)" : ""));
+
+  test("a right click on a tab closes it, the others, those to the right or all, and the key brings them back in order", async () => {
+    const { user, bringBack } = await startWith(...four);
+    const choose = async (tab: string, entry: string) => {
+      fireEvent.contextMenu(tabNamed(tab), { clientX: 40, clientY: 20 });
+      await user.click(await screen.findByRole("menuitem", { name: entry }));
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    };
+    const isFocused = (name: string) =>
+      waitFor(() => expect(document.activeElement?.textContent).toContain(name));
+    fireEvent.contextMenu(tabNamed("Changes"));
+    await screen.findByRole("menu");
+    expect(items()).toEqual(["Close", "Close others", "Close tabs to the right", "Close all"]);
+    expect(selected()).toBe("Subagents");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(tabNamed("Changes")));
+
+    await choose("Changes", "Close tabs to the right");
+    expect(tabs()).toEqual(["Git", "Changes"]);
+    expect(selected()).toBe("Changes");
+    await isFocused("Changes");
+    await bringBack();
+    await bringBack();
+    expect(tabs()).toEqual(["Git", "Changes", "Files", "Subagents"]);
+    expect(selected()).toBe("Files");
+
+    await choose("Subagents", "Close");
+    expect(tabs()).toEqual(["Git", "Changes", "Files"]);
+    expect(selected()).toBe("Files");
+    await isFocused("Files");
+    await bringBack();
+
+    await choose("Changes", "Close others");
+    expect(tabs()).toEqual(["Changes"]);
+    expect(selected()).toBe("Changes");
+    await isFocused("Changes");
+    fireEvent.contextMenu(tabNamed("Changes"));
+    await screen.findByRole("menu");
+    expect(items()).toEqual([
+      "Close",
+      "Close others (grey)",
+      "Close tabs to the right (grey)",
+      "Close all",
+    ]);
+    await user.keyboard("{Escape}");
+    for (let count = 0; count < 3; count++) await bringBack();
+    expect(tabs()).toEqual(["Git", "Changes", "Files", "Subagents"]);
+
+    await choose("Files", "Close all");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(getLayout().state.tools).toBe(true);
+    expect(screen.getByRole("group", { name: "Open beside the session" })).toBeTruthy();
+    await isFocused("Changes");
+    for (let count = 0; count < 4; count++) await bringBack();
+    expect(tabs()).toEqual(["Git", "Changes", "Files", "Subagents"]);
+  });
+
+  test("Shift+F10 and the menu key open the menu of the tab that has the focus, and Escape gives it back", async () => {
+    const { user } = await startWith(...four);
+    tabNamed("Files").focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await screen.findByRole("menu");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    expect(document.activeElement).toBe(tabNamed("Files"));
+    await user.keyboard("{ContextMenu}");
+    const others = await screen.findByRole("menuitem", { name: "Close others" });
+    await waitFor(() =>
+      expect(screen.getByRole("menu").contains(document.activeElement)).toBe(true),
+    );
+    for (let count = 0; count < 2 && document.activeElement !== others; count++)
+      await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(others);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(tabs()).toHaveLength(1));
+    expect(tabs()).toEqual(["Files"]);
+    expect(selected()).toBe("Files");
+    await waitFor(() => expect(document.activeElement).toBe(tabNamed("Files")));
   });
 
   test("Git and PRs are greyed out with the reason where there is no repository", async () => {
@@ -1103,7 +1302,11 @@ describe("tool tabs", () => {
     closeToolTab("a", "files");
     setToolsWidthFor("a", 512.4);
     resetToolTabs();
-    expect(arrangementFor("a")).toEqual({ open: ["git"], width: 512 });
+    expect(arrangementFor("a")).toEqual({
+      open: ["git"],
+      width: 512,
+      closed: [{ tab: "files", place: 1 }],
+    });
     openToolTab("a", "browser");
     resetToolTabs();
     expect(arrangementFor("a").selected).toBe("browser");
@@ -1115,11 +1318,27 @@ describe("tool tabs", () => {
       JSON.stringify({
         a: { tabs: ["git", "nope", "git"], selected: "files" },
         b: { open: ["git", "files"], width: 400 },
+        c: {
+          tabs: ["git"],
+          closed: [
+            { tab: "files", place: 0 },
+            { tab: "nope", place: 0 },
+            { tab: "browser", place: -1 },
+            { tab: "git", place: 1 },
+            null,
+            { tab: "files", place: 7 },
+          ],
+        },
+        d: { tabs: ["git"], closed: "files" },
       }),
     );
     resetToolTabs();
     expect(arrangementFor("a")).toEqual({ open: ["git"] });
     expect(arrangementFor("b")).toEqual({ open: [], width: 400 });
+    expect(arrangementFor("c")).toEqual({ open: ["git"], closed: [{ tab: "files", place: 7 }] });
+    expect(arrangementFor("d")).toEqual({ open: ["git"] });
+    reopenToolTab("c", "files");
+    expect(arrangementFor("c")).toEqual({ open: ["git", "files"], selected: "files" });
   });
 });
 

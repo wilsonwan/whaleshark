@@ -108,13 +108,17 @@ import {
   openPalette,
   openSettings,
   openSettingsOnce,
+  reopenedFocus,
+  reopenTab,
 } from "../shell";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
 import { hasOpenThread, switchChatAndThread } from "./chat-or-thread";
 import { acceptsFocus, overlap, placeIds } from "./choices";
 import { differentKeys, keysInPlace, sameKeys, type KeyChoices } from "./chosen-keys";
+import { isCovered } from "./covered";
 import { isInDesktopApp } from "./in-desktop";
+import { goToPart } from "./window-parts";
 import { eventKey, matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
 export interface Command {
@@ -130,6 +134,8 @@ export interface Command {
   press?: (event: KeyEventLike) => void;
   /** In place of `run` when Ctrl or Alt is held with its key and their release will be seen. */
   hold?: (event: KeyEventLike) => void;
+  /** Whether a web page gives the keyboard back to the window when the keys are pressed in it. */
+  release?: true;
   /** Whether Ctrl+K leaves it out. */
   unlisted?: true;
   focusAfter?: () => HTMLElement | null;
@@ -220,6 +226,20 @@ const besideCommand = (id: string, title: string, step: 1 | -1, keys: string): C
   available: hasListedRows,
   run: () => goToSession(rowBeside(step)),
   focusAfter: shownComposer,
+});
+
+/** A browser keeps F6 to reach its own address bar. */
+const partCommand = (id: string, title: string, step: 1 | -1, keys: string): Command => ({
+  id,
+  title,
+  words: ["focus", "sidebar", "conversation", "message box", "side panel", "move"],
+  get shortcut() {
+    return isInDesktopApp() ? keys : undefined;
+  },
+  available: () => !isCovered(),
+  run: () => goToPart(step, shownComposer()),
+  release: true,
+  unlisted: true,
 });
 
 const definitions: readonly Command[] = [
@@ -453,6 +473,20 @@ const definitions: readonly Command[] = [
     available: () => projectOnPage() !== null || toolsPaneFits(currentView(getHistory())),
     run: () => (projectOnPage() === null ? toggleTools() : toggleProjectPane()),
   },
+  {
+    id: "tools.reopen",
+    title: "Bring back the closed tab",
+    words: ["reopen", "undo", "side", "panel", "tools"],
+    get shortcut() {
+      return isInDesktopApp() ? "Ctrl+Shift+T" : undefined;
+    },
+    available: () => openedSession() !== null && toolsPaneFits(currentView(getHistory())),
+    run: reopenTab,
+    focusAfter: reopenedFocus,
+    release: true,
+  },
+  partCommand("focus.next", "Next part of the window", 1, "F6"),
+  partCommand("focus.previous", "Previous part of the window", -1, "Shift+F6"),
   {
     id: "layout.thread",
     title: "Switch between the chat and the thread",

@@ -173,7 +173,10 @@ function Conversation({
           {...(as === "thread" &&
             session.state === "working" && { emptyText: "Getting the thread ready…" })}
         />
-        <div className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+        <div
+          data-message-box=""
+          className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]"
+        >
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
             <NextPill session={session} sight={sight} />
             {inPlaceOfComposer ? (

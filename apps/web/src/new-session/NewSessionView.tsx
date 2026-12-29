@@ -480,7 +480,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         <h1 className="text-center text-heading">
           {automation ? "What should run automatically?" : "What should your agent do?"}
         </h1>
-        <div className="flex flex-col">
+        <div data-message-box="" className="flex flex-col">
           {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
           {conversing && (
             <NewConversationPanel

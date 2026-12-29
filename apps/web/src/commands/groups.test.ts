@@ -78,6 +78,16 @@ test("the ways to a session are together in the group Session, also those withou
   expect(names("ctrl+tab")).toEqual([]);
 });
 
+test("the closed tab and the parts of the window are in the group Window, also without a key", () => {
+  const shown = shortcutGroups(commands, "", "all").find(({ name }) => name === "Window")!;
+  const of = (id: string) => shown.shortcuts.find(({ command }) => command.id === id);
+  expect(of("tools.reopen")).toMatchObject({ name: "Bring back the closed tab", keys: "" });
+  expect(of("focus.next")).toMatchObject({ name: "Next part of the window", keys: "" });
+  expect(of("focus.previous")).toMatchObject({ name: "Previous part of the window", keys: "" });
+  expect(of("tools.reopen")?.command.unlisted).toBeUndefined();
+  expect(of("focus.next")?.command.unlisted).toBe(true);
+});
+
 test("the search finds a command by its words and by any of its keys, as written and as on the caps", () => {
   expect(names("ctrl+k")).toEqual(["Search sessions and commands"]);
   expect(names("CTRL+P")).toEqual(["Go to a file"]);

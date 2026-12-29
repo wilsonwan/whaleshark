@@ -5,7 +5,7 @@ import { DeviceTab, useShowsDevices, useSessionDesktop, chooseDesktopHere } from
 import { FilesView } from "../files";
 import { SelectionArea } from "../composer";
 import { FilePicture } from "../pictures";
-import { Maximize2, Minimize2, Plus } from "lucide-react";
+import { Maximize2, Minimize2, Plus, SquareTerminal } from "lucide-react";
 import { plainText } from "../git/paths";
 import { useVisuals } from "../pages/context";
 import { VisualPanel } from "../pages/VisualPanel";
@@ -28,7 +28,7 @@ import { gitStoreFor, retireGitStore, setGitCommandSource, useGitDirectory } fro
 import { useGitSource } from "../git/source";
 import { useCapabilities } from "../new-session";
 import { useSource, useSourceState, isWithoutFolder, folderOwner, type Session } from "../sessions";
-import { canHaveSideChat, openSideChat } from "../side-chat";
+import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
 import { SideChatView } from "../side-chat-panel";
 import { SubagentsView } from "../subagents";
 import { Tabs, type TabItem } from "../ui/Tabs";
@@ -39,7 +39,7 @@ import {
   isToolTab,
   moveToolTab,
   openToolTab,
-  tabForKey,
+  reopenToolTab,
   toolTabIcons,
   toolTabKeys,
   toolTabLabels,
@@ -55,7 +55,11 @@ import {
   useToolsTab,
   type ToolsTab,
 } from "./tools-tab";
-import { setToolsWide, useToolsWide } from "../layout";
+import { setToolsWide, updateLayout, useToolsWide, withTools } from "../layout";
+import { settleFocus } from "../commands";
+import { openTerminals, terminalFocus } from "../terminals";
+import { opensTabMenu, TabMenu, type TabMenuPlace } from "./TabMenu";
+import { chosenTab, useReopener } from "./reopen-tab";
 import { RelocateFolder } from "../projects";
 import { goneWorktree, goneWorktreeText } from "../worktrees/gone";
 
@@ -157,8 +161,15 @@ const toolsTabs: readonly ToolsTabEntry[] = [
 const skip = () => () => {};
 const noSnapshot = () => null;
 
+/** What the list of tabs also offers. It opens the pane at the bottom and is no tab. */
+const terminal = "terminal";
+type Openable = ToolTab | typeof terminal;
+
+const openableKeys: Record<Openable, string> = { ...toolTabKeys, terminal: "T" };
+const openableIcons = { ...toolTabIcons, terminal: SquareTerminal };
+
 interface OpenableTab {
-  tab: ToolTab;
+  tab: Openable;
   label: string;
   /** Why it cannot be opened now. */
   unavailable: string | undefined;
@@ -166,17 +177,17 @@ interface OpenableTab {
 
 interface OpenableTabs {
   tabs: readonly OpenableTab[];
-  open: (tab: ToolTab) => void;
+  open: (tab: Openable) => void;
 }
 
 function openedByKey(event: KeyboardEvent | ReactKeyboardEvent, tabs: readonly OpenableTab[]) {
   if (event.ctrlKey || event.metaKey || event.altKey) return undefined;
-  const chosen = tabForKey(event.key);
-  return tabs.find(({ tab, unavailable }) => tab === chosen && !unavailable)?.tab;
+  const key = event.key.toUpperCase();
+  return tabs.find(({ tab, unavailable }) => openableKeys[tab] === key && !unavailable)?.tab;
 }
 
-function TabIcon({ tab }: { tab: ToolTab }) {
-  const Icon = toolTabIcons[tab];
+function TabIcon({ tab }: { tab: Openable }) {
+  const Icon = openableIcons[tab];
   return <Icon aria-hidden />;
 }
 
@@ -208,7 +219,7 @@ function TabList({ tabs, open }: OpenableTabs) {
         >
           <TabIcon tab={tab} />
           <span className="min-w-0 flex-1 truncate">{label}</span>
-          <KeyHint>{toolTabKeys[tab]}</KeyHint>
+          <KeyHint>{openableKeys[tab]}</KeyHint>
         </Button>
       ))}
     </div>
@@ -235,7 +246,7 @@ function AddTab({ tabs, open }: OpenableTabs) {
     return () => document.removeEventListener("keydown", press, true);
   }, [shown]);
   if (tabs.length === 0) return null;
-  const choose = (tab: ToolTab) => {
+  const choose = (tab: Openable) => {
     setShown(false);
     open(tab);
   };
@@ -250,7 +261,7 @@ function AddTab({ tabs, open }: OpenableTabs) {
         <MenuItem
           key={tab}
           icon={<TabIcon tab={tab} />}
-          hint={toolTabKeys[tab]}
+          hint={openableKeys[tab]}
           disabled={!!unavailable}
           title={unavailable}
           onClick={() => choose(tab)}
@@ -261,6 +272,18 @@ function AddTab({ tabs, open }: OpenableTabs) {
     </Menu>
   );
 }
+
+const showPane = () => updateLayout((state) => withTools(state, true));
+
+const focusChosenTab = () => requestAnimationFrame(() => chosenTab()?.focus());
+
+function showTerminal() {
+  openTerminals();
+  settleFocus({ focusAfter: terminalFocus });
+}
+
+/** In milliseconds. */
+const nothingClosedFor = 4000;
 
 const noRepositoryReason = "No Git repository in this folder";
 
@@ -353,14 +376,34 @@ export function ToolsPane({
   const values: ToolsTab[] = [...openTabs, ...beside.map((visual) => visual.value)];
   const visual = beside.find((entry) => entry.value === tab);
   const selected = visual?.value ?? lastSelected ?? values[0];
+  const remove = (entry: ToolsTab) => {
+    const visual = beside.find(({ value }) => value === entry);
+    if (visual) return visuals?.bringBack(visual);
+    if (!isToolTab(entry)) return;
+    if (entry === "browser") browser.close();
+    closeToolTab(key, entry);
+  };
   const closeTab = (entry: ToolTab) => {
     if (entry === selected) {
       const index = values.indexOf(entry);
       const next = values[index + 1] ?? values[index - 1];
       if (next) showToolsTab(next);
     }
-    if (entry === "browser") browser.close();
-    closeToolTab(key, entry);
+    remove(entry);
+  };
+  const [menu, setMenu] = useState<TabMenuPlace | null>(null);
+  const closeFromMenu = {
+    one: (entry: ToolsTab) => {
+      if (isToolTab(entry)) closeTab(entry);
+      else remove(entry);
+      focusChosenTab();
+    },
+    several: (entries: readonly ToolsTab[], next?: ToolsTab) => {
+      if (next && selected && entries.includes(selected)) showToolsTab(next);
+      for (const entry of entries) remove(entry);
+      showPane();
+      focusChosenTab();
+    },
   };
   const leave = (entry: ToolTab) => {
     closeTab(entry);
@@ -370,15 +413,34 @@ export function ToolsPane({
     if (entry === "device" && desktopReady && session) chooseDesktopHere(session);
     showToolsTab(entry);
   };
-  const openTab = (entry: ToolTab) => {
+  const openTab = (entry: Openable) => {
+    if (entry === terminal) return showTerminal();
     if (entry === "side-chat") return openSideChat();
     selectTab(entry);
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>('[aria-label="Tool tabs"] [aria-selected="true"]')
-        ?.focus(),
-    );
+    focusChosenTab();
   };
+  const openable: OpenableTab[] = session
+    ? [...closedTabs, { tab: terminal, label: "Terminal", unavailable: undefined }]
+    : closedTabs;
+  const [nothingClosed, setNothingClosed] = useState<{ key: string; shows: number }>();
+  useEffect(() => {
+    if (!nothingClosed) return;
+    const timer = setTimeout(() => setNothingClosed(undefined), nothingClosedFor);
+    return () => clearTimeout(timer);
+  }, [nothingClosed]);
+  useReopener(() => {
+    const last = arrangement.closed?.findLast(({ tab }) =>
+      closedTabs.some((entry) => entry.tab === tab && !entry.unavailable),
+    );
+    if (!last) {
+      setNothingClosed({ key, shows });
+      showPane();
+      return null;
+    }
+    reopenToolTab(key, last.tab);
+    openTab(last.tab);
+    return last.tab === "side-chat" ? sideChatField : chosenTab;
+  });
   const items: TabItem<ToolsTab>[] = openTabs.map((value) => {
     const entry = toolsTabs.find((candidate) => candidate.value === value)!;
     const reason = unavailable(value);
@@ -406,6 +468,7 @@ export function ToolsPane({
           dragged.current = null;
         },
       },
+      menu: opensTabMenu(value, setMenu),
       close: { label: "Close " + toolTabLabels[value], onClose: () => closeTab(value) },
       panel:
         shown && selected === value ? entry.panel(session, branch, gone, () => leave(value)) : null,
@@ -422,6 +485,7 @@ export function ToolsPane({
             Visual: <Revealed text={visual.title} />
           </>
         ),
+        menu: opensTabMenu(visual.value, setMenu),
         close: { label: "Close visual " + title, onClose: () => visuals.bringBack(visual) },
         panel:
           shown && selected === visual.value ? (
@@ -445,7 +509,7 @@ export function ToolsPane({
     <div
       className="@container flex min-h-0 flex-1 flex-col"
       onKeyDown={(event) => {
-        const chosen = items.length === 0 && openedByKey(event, closedTabs);
+        const chosen = items.length === 0 && openedByKey(event, openable);
         if (!chosen || event.defaultPrevented) return;
         event.preventDefault();
         openTab(chosen);
@@ -459,7 +523,7 @@ export function ToolsPane({
         bar={{
           drags: desktop,
           className: barWithTabsOnTheirOwnLineWhenNarrow,
-          beside: items.length > 0 && <AddTab tabs={closedTabs} open={openTab} />,
+          beside: items.length > 0 && <AddTab tabs={openable} open={openTab} />,
           end: <div className="flex shrink-0 items-center gap-1">{end}</div>,
         }}
         className={[
@@ -473,7 +537,18 @@ export function ToolsPane({
           {plainText(problem.message)}
         </p>
       )}
-      {items.length === 0 ? <TabList tabs={closedTabs} open={openTab} /> : null}
+      {nothingClosed?.key === key && nothingClosed.shows === shows && (
+        <p role="status" className="px-4 py-2 text-center text-small text-muted">
+          No closed tab to bring back
+        </p>
+      )}
+      {items.length === 0 ? <TabList tabs={openable} open={openTab} /> : null}
+      <TabMenu
+        place={menu}
+        tabs={values}
+        onLeave={() => setMenu((now) => now && { ...now, isOpen: false })}
+        close={closeFromMenu}
+      />
     </div>
   );
 }

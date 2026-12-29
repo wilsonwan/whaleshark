@@ -525,7 +525,7 @@ export class Visuals {
             else this.#focusControls(visual);
           } else {
             const combo = registered[event.shortcut];
-            if (combo) nativeCommand(combo);
+            if (combo) nativeCommand(combo, visual.surface?.element);
           }
           return;
         case "attach":
