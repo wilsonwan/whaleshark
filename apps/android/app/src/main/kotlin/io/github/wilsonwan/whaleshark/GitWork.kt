@@ -136,6 +136,10 @@ internal class PullDraft(base: String, message: String, var branch: String?) {
 }
 
 private const val NOT_CONNECTED = "Not connected"
+private const val BUSY = "Another Git action is running"
+private const val NO_REMOTE = "This repository has no remote"
+private const val NO_COMMIT = "Make a commit first"
+private const val DETACHED = "HEAD is detached"
 private const val OLD_SERVER =
     "The server is too old to commit, push and open pull requests from here."
 private const val NO_WRITER = "This agent cannot suggest pull request text."
@@ -527,15 +531,31 @@ internal class GitWork(
             return GitStep.PUBLISH.takeIf { ahead != null && offersPull }
         }
 
+    private fun busyRefusal() =
+        when {
+            repository == null || machine.connection == null -> NOT_CONNECTED
+            running != null -> BUSY
+            else -> null
+        }
+
+    private fun blockedRefusal(repository: GitRepository) =
+        if (repository.counts.conflicted > 0) "Resolve the conflicts first"
+        else repository.operation?.let { "${operationName(it)} is in progress" }
+
+    private fun remoteRefusal(repository: GitRepository) = NO_REMOTE.takeIf {
+        repository.noRemote == true && !offersGitHub
+    }
+
     /** Why [step] cannot be done now. */
     fun refusal(step: GitStep): String? {
+        busyRefusal()?.let {
+            return it
+        }
         val repository = repository ?: return NOT_CONNECTED
-        if (machine.connection == null) return NOT_CONNECTED
-        if (step == GitStep.FETCH) return null
+        if (step == GitStep.FETCH) return NO_REMOTE.takeIf { repository.noRemote == true }
         if (untrusted) return "Trust this folder first"
-        if (repository.counts.conflicted > 0) return "Resolve the conflicts first"
-        repository.operation?.let {
-            return "${operationName(it)} is in progress"
+        blockedRefusal(repository)?.let {
+            return it
         }
         if (
             (step == GitStep.COMMIT || step == GitStep.PUBLISH) &&
@@ -552,10 +572,48 @@ internal class GitWork(
                 else -> null
             }
         if (step == GitStep.SWITCH) return null
-        if (repository.branch == null) return "HEAD is detached"
+        if (repository.branch == null) return DETACHED
         return when (step) {
-            GitStep.PULL -> "This branch has no upstream".takeIf { repository.upstream == null }
+            GitStep.PULL ->
+                when {
+                    repository.noRemote == true -> NO_REMOTE
+                    repository.upstream == null -> "This branch has no upstream"
+                    else -> null
+                }
+            GitStep.PUSH ->
+                remoteRefusal(repository) ?: NO_COMMIT.takeIf { repository.head == null }
             GitStep.PUBLISH -> draft?.problem()
+            else -> null
+        }
+    }
+
+    /** Whether it is known if the branch can get a pull request, and why not when it cannot. */
+    val showsPull
+        get() = reading != null && (offersPull || pullRefusal != null)
+
+    /** Why no pull request can be opened now. An untrusted folder is trusted in the form. */
+    val pullRefusal: String?
+        get() {
+            busyRefusal()?.let {
+                return it
+            }
+            val repository = repository ?: return NOT_CONNECTED
+            blockedRefusal(repository)?.let {
+                return it
+            }
+            if (repository.branch == null) return DETACHED
+            return if (offersPull) null else reading?.let { pullObstacle(repository, it) }
+        }
+
+    private fun pullObstacle(repository: GitRepository, read: PullReading): String? {
+        val link = read.pullRequest?.takeIf { it.head == repository.branch }
+        return when {
+            read.repository == null -> "This repository is not on GitHub"
+            (repository.pushBehind ?: 0) > 0 -> "Bring the remote commits into this branch first"
+            mainBranch != null -> "This is the main branch. Start a branch first"
+            link?.state == "open" || link?.state == "draft" -> "#${link.number} is already open"
+            link?.state == "merged" -> "The PR of this branch is merged. Start a new branch"
+            chosen.isEmpty() && ahead == false -> "This branch has nothing to open a PR for"
             else -> null
         }
     }

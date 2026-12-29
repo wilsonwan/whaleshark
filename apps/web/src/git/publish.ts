@@ -7,7 +7,7 @@ import {
   nothingToCommit,
   commitCount,
   commitsToPush,
-  pushAvailability,
+  branchAvailability,
   type Availability,
   type Moment,
 } from "./model";
@@ -107,8 +107,8 @@ export function publishAvailability(
   form?: SavedDraft,
 ): Availability {
   const refuse = (reason: string) => ({ enabled: false as const, reason });
-  const canPush = pushAvailability(repo, moment);
-  if (!canPush.enabled) return canPush;
+  const on = branchAvailability(repo, moment);
+  if (!on.enabled) return on;
   if (repo.pushBehind) return refuse("Bring the remote commits into this branch first");
   if (repo.counts.conflicted) return refuse("Resolve the conflicts first");
   const { reading, account } = state;

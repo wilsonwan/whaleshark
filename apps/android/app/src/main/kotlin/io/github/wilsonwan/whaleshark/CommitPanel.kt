@@ -42,7 +42,7 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 
 /** What one press does with the changes: the text, the button and the other ways beside it. */
 @Composable
-internal fun CommitPanel(changes: SessionChanges) {
+internal fun CommitPanel(machine: MachineSessions, changes: SessionChanges) {
     val work = changes.work
     MessageField(work)
     if (work.replaced != null)
@@ -60,7 +60,7 @@ internal fun CommitPanel(changes: SessionChanges) {
         StepButton(GitStep.COMMIT, work, Modifier.weight(1f)) {
             work.start(GitStep.COMMIT, thenPush = work.pushes)
         }
-        OtherWays(changes)
+        OtherWays(machine, changes)
     }
     if (work.mainBranch != null && work.writesMessage)
         Action(
@@ -103,21 +103,24 @@ internal fun StepButton(step: GitStep, work: GitWork, modifier: Modifier, act: (
 }
 
 @Composable
-private fun OtherWays(changes: SessionChanges) {
+private fun OtherWays(machine: MachineSessions, changes: SessionChanges) {
+    FollowRefusals(machine)
     val work = changes.work
+    val refusal = work.refusal(GitStep.COMMIT)
     val choosing = changes.showsChoice
     var open by remember { mutableStateOf(false) }
     val entries =
         listOfNotNull(
-            MenuEntry("Commit only", LineIcons.check, tag = "commit-only") {
+            reasonedEntry("Commit only", LineIcons.check, "commit-only", refusal) {
                     work.start(GitStep.COMMIT)
                 }
                 .takeIf { work.pushes },
-            MenuEntry(
+            reasonedEntry(
                     "Commit, push and open a PR",
                     LineIcons.gitPullRequest,
-                    tag = "commit-publish",
-                    act = work::publishNow,
+                    "commit-publish",
+                    refusal,
+                    work::publishNow,
                 )
                 .takeIf { work.offersPull },
             MenuEntry(
@@ -140,7 +143,7 @@ private fun OtherWays(changes: SessionChanges) {
         }
         RoundMenu(open, { open = false }) {
             for (entry in entries) key(entry.tag) {
-                MenuItem(entry.label, entry.icon, entry.tag) {
+                MenuItem(entry.label, entry.icon, entry.tag, entry.detail, entry.enabled) {
                     open = false
                     entry.act()
                 }

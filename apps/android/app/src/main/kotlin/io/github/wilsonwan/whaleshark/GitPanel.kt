@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -72,45 +74,57 @@ private fun GitRepository.trouble(): Pair<String, String>? {
     }
 }
 
+/** Draws the caller again when what [GitWork.refusal] reads of the machine changes. */
+@Composable
+@NonRestartableComposable
+internal fun FollowRefusals(machine: MachineSessions) {
+    machine.link.state.collectAsState().value
+    machine.link.directory.snapshot.collectAsState().value
+}
+
+/** An entry that is off for as long as there is a [refusal], and says it. */
+internal fun reasonedEntry(
+    label: String,
+    icon: ImageVector,
+    tag: String,
+    refusal: String?,
+    act: () -> Unit,
+) = MenuEntry(label, icon, enabled = refusal == null, tag = tag, detail = refusal, act = act)
+
 /** The menu of the changes, for what is not the next step. */
 @Composable
-internal fun gitMenu(changes: SessionChanges): List<MenuEntry> {
+internal fun gitMenu(machine: MachineSessions, changes: SessionChanges): List<MenuEntry> {
+    FollowRefusals(machine)
     val work = changes.work
-    val repository = changes.status?.repository ?: return emptyList()
-    val free = work.running == null
-    fun entry(step: GitStep, icon: androidx.compose.ui.graphics.vector.ImageVector) =
-        MenuEntry(
-            if (work.canStop && work.running == step) "Stop" else step.label,
-            icon,
-            enabled = free && work.refusal(step) == null || work.canStop && work.running == step,
-            tag = "git-${step.name.lowercase()}",
-        ) {
-            if (work.running == step) work.stop() else work.start(step)
-        }
+    if (changes.status?.repository == null) return emptyList()
+    fun entry(step: GitStep, icon: ImageVector): MenuEntry {
+        val tag = "git-${step.name.lowercase()}"
+        return if (work.canStop && work.running == step)
+            MenuEntry("Stop", icon, tag = tag, act = work::stop)
+        else reasonedEntry(step.label, icon, tag, work.refusal(step)) { work.start(step) }
+    }
     return listOfNotNull(
-        MenuEntry(
+        if (work.showsPull)
+            reasonedEntry(
                 GitStep.PUBLISH.label,
                 LineIcons.gitPullRequest,
-                enabled = free && !repository.blocked,
-                tag = "git-publish",
-                act = work::compose,
+                "git-publish",
+                work.pullRefusal,
+                work::compose,
             )
-            .takeIf { work.offersPull },
+        else null,
         entry(GitStep.FETCH, LineIcons.cloud),
-        entry(GitStep.PULL, LineIcons.arrowDown).takeIf { repository.upstream != null },
+        entry(GitStep.PULL, LineIcons.arrowDown),
         if (work.offersGitHub)
-            MenuEntry(
+            reasonedEntry(
                 "Put on GitHub",
                 LineIcons.arrowUp,
-                enabled =
-                    free &&
-                        work.creation == null &&
-                        repository.head != null &&
-                        work.refusal(GitStep.PUSH) == null,
-                tag = "git-github",
-                act = work::openGitHub,
+                "git-github",
+                work.refusal(GitStep.PUSH)
+                    ?: "The form is open below".takeIf { work.creation != null },
+                work::openGitHub,
             )
-        else entry(GitStep.PUSH, LineIcons.arrowUp).takeIf { repository.branch != null },
+        else entry(GitStep.PUSH, LineIcons.arrowUp),
         MenuEntry("Refresh", LineIcons.refreshCw, divided = true, tag = "git-refresh") {
             changes.load()
         },
@@ -186,7 +200,7 @@ internal fun GitPanel(
                     "Bring this branch and its upstream together, then push it.",
                     askAgent,
                 )
-            next == GitStep.COMMIT || running == GitStep.COMMIT -> CommitPanel(changes)
+            next == GitStep.COMMIT || running == GitStep.COMMIT -> CommitPanel(machine, changes)
             step != null ->
                 StepButton(step, work, Modifier.fillMaxWidth()) {
                     if (step == GitStep.PUBLISH) work.compose() else work.start(step)

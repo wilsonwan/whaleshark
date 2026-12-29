@@ -1,14 +1,18 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedForge
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.robolectric.annotation.Config
 
 class SessionCommitTest : ShellFixture() {
     private fun TestScope.settle() =
@@ -42,17 +46,47 @@ class SessionCommitTest : ShellFixture() {
         press(name)
     }
 
+    private suspend fun TestScope.reconnect(fake: FakeMachine) {
+        fake.drop()
+        settle()
+        fake.connect()
+        settle()
+    }
+
+    private fun assertOff(name: String, reason: String) {
+        tag(name).assertIsNotEnabled().assertTextContains(reason)
+        assertEquals(2, tag(name).fetchSemanticsNode().config[SemanticsProperties.Text].size)
+    }
+
+    private fun assertOn(name: String) {
+        tag(name).assertIsEnabled()
+        assertEquals(1, tag(name).fetchSemanticsNode().config[SemanticsProperties.Text].size)
+    }
+
     private fun exists(name: String) =
         compose.onAllNodesWithTag(name).fetchSemanticsNodes().isNotEmpty()
 
     private val reading = ScriptedForge().answer("pullRequests.get", JsonObject(emptyMap()))
 
-    private fun FakeMachine.pull(linked: JsonElement = JsonNull, base: String = "main") =
+    private fun FakeMachine.pull(
+        linked: JsonElement = JsonNull,
+        base: String = "main",
+        on: String? = null,
+        repository: Boolean = true,
+    ) =
         answers("pullRequests.get") {
             JsonObject(
-                reading + mapOf("pullRequest" to linked, "suggestedBase" to JsonPrimitive(base))
+                reading +
+                    mapOf("pullRequest" to linked, "suggestedBase" to JsonPrimitive(base)) +
+                    listOfNotNull(
+                        on?.let { "branch" to JsonPrimitive(it) },
+                        ("repository" to JsonNull).takeIf { !repository },
+                    )
             )
         }
+
+    private fun JsonObject.state(state: String) =
+        JsonObject(this + ("state" to JsonPrimitive(state)))
 
     private fun linked(branch: String) = buildJsonObject {
         put("number", 42)
@@ -194,7 +228,7 @@ class SessionCommitTest : ShellFixture() {
         openChanges()
         tag("git-next").assertTextEquals("Pull")
         openMenu()
-        assertFalse(exists("git-publish"))
+        assertOff("git-publish", "Bring the remote commits into this branch first")
     }
 
     @Test
@@ -1876,7 +1910,6 @@ class SessionCommitTest : ShellFixture() {
     fun aCommitMadeWhileTheConnectionWasLostTakesItsMessageAlong() = runTest {
         val fake = openList()
         val files = fake.files
-        val newHead = "head" to JsonPrimitive("b".repeat(40))
         files.status = files.status(files.changed("a.kt"))
         files.after["git.commit"] = files.status().with(newHead)
         openChanges()
@@ -1916,7 +1949,6 @@ class SessionCommitTest : ShellFixture() {
     fun aPullRequestOpenedWhileTheConnectionWasLostTakesTheMessageAlong() = runTest {
         val fake = openList()
         val files = fake.files
-        val newHead = "head" to JsonPrimitive("b".repeat(40))
         fake.pull()
         files.status = files.status(files.changed("a.kt"), branch = "topic")
         openChanges()
@@ -2030,7 +2062,6 @@ class SessionCommitTest : ShellFixture() {
     fun wordsTypedAfterTheConnectionWasLostStay() = runTest {
         val fake = openList()
         val files = fake.files
-        val newHead = "head" to JsonPrimitive("b".repeat(40))
         files.status = files.status(files.changed("a.kt"))
         files.after["git.commit"] = files.status().with(newHead)
         openChanges()
@@ -2174,8 +2205,186 @@ class SessionCommitTest : ShellFixture() {
         openChanges()
         assertFalse(exists("git-next"))
         openMenu()
-        assertFalse(exists("git-publish"))
+        assertOff("git-publish", "This branch has nothing to open a PR for")
         tag("git-fetch").assertExists()
+    }
+
+    @Test
+    fun withoutARemoteEveryEntryStaysAndSaysWhyItIsOff() = runTest {
+        val fake = openList()
+        fake.pull(repository = false)
+        val files = fake.files
+        files.status = files.status(noRemote = true)
+        openChanges()
+        openMenu()
+        for (name in listOf("git-fetch", "git-pull", "git-push")) {
+            assertOff(name, "This repository has no remote")
+            tag(name).performClick()
+            settle()
+            tag(name).assertIsDisplayed()
+        }
+        assertOff("git-publish", "This repository is not on GitHub")
+        assertTrue(fake.params("git.fetch").isEmpty())
+        assertTrue(fake.params("git.push").isEmpty())
+
+        files.status = files.status()
+        reconnect(fake)
+        assertOn("git-fetch")
+        assertOff("git-pull", "This branch has no upstream")
+        assertOn("git-push")
+        fake.drop()
+        settle()
+        for (name in listOf("git-fetch", "git-pull", "git-push", "git-publish")) assertOff(
+            name,
+            "Not connected",
+        )
+    }
+
+    @Test
+    fun theFirstReasonOfTheRepositoryStandsAtEachEntry() = runTest {
+        val fake = openList()
+        fake.pull()
+        val files = fake.files
+        openChanges()
+        openMenu()
+        suspend fun show(status: JsonObject) {
+            files.status = status
+            reconnect(fake)
+        }
+        val exchanging = listOf("git-pull", "git-push", "git-publish")
+        show(files.status(files.conflicted("a.kt"), operation = "merge", noRemote = true))
+        for (name in exchanging) assertOff(name, "Resolve the conflicts first")
+        show(files.status(operation = "merge", noRemote = true))
+        for (name in exchanging) assertOff(name, "A merge is in progress")
+        show(files.status(noRemote = true).with("branch" to JsonNull))
+        for (name in exchanging) assertOff(name, "HEAD is detached")
+        assertOff("git-fetch", "This repository has no remote")
+        show(files.status().with("head" to JsonNull))
+        assertOff("git-push", "Make a commit first")
+        show(files.status(upstream = files.upstream(ahead = 0)))
+        for (name in listOf("git-fetch", "git-pull", "git-push")) assertOn(name)
+        show(files.status(upstream = files.upstream(ahead = 0, behind = 1)))
+        assertOn("git-push")
+    }
+
+    @Test
+    fun openAPrSaysWhyItCannotBeOpened() = runTest {
+        val fake = openList()
+        val files = fake.files
+        fake.account("signed-in")
+        fake.failNext("pullRequests.get", "unknown_method", "Unknown method")
+        openChanges()
+        openMenu()
+        assertFalse(exists("git-publish"))
+        suspend fun read(linked: JsonElement, branch: String = "topic") {
+            fake.pull(linked)
+            files.status = files.status(branch = branch)
+            reconnect(fake)
+        }
+        read(linked("topic"))
+        assertOff("git-publish", "#42 is already open")
+        read(linked("topic").state("draft"))
+        assertOff("git-publish", "#42 is already open")
+        read(linked("topic").state("merged"))
+        assertOff("git-publish", "The PR of this branch is merged. Start a new branch")
+        fake.pull(on = "main")
+        files.status = files.status(files.changed("a.kt"))
+        reconnect(fake)
+        assertOff("git-publish", "This is the main branch. Start a branch first")
+        read(linked("topic").state("closed"))
+        assertOff("git-publish", "This branch has nothing to open a PR for")
+        files.ahead = true
+        read(JsonNull)
+        assertOn("git-publish")
+        press("git-publish")
+        tag("pull-form").assertExists()
+    }
+
+    @Test
+    fun anUntrustedFolderKeepsFetchAndOpenAPrOn() = runTest {
+        val fake =
+            FakeMachine(
+                backgroundScope,
+                listOf(FakeMachine.project(trust = "untrusted"), FakeMachine.session("s1")),
+            )
+        openList(fake)
+        fake.pull()
+        val files = fake.files
+        files.ahead = true
+        files.status = files.status(branch = "topic", upstream = files.upstream(ahead = 0))
+        openChanges()
+        openMenu()
+        assertOn("git-fetch")
+        assertOn("git-publish")
+        for (name in listOf("git-pull", "git-push")) assertOff(name, "Trust this folder first")
+    }
+
+    @Test
+    fun aRunningActionKeepsTheOthersOff() = runTest {
+        val fake =
+            FakeMachine(backgroundScope, listOf(FakeMachine.project(), FakeMachine.session("s1")))
+        fake.features = listOf("git-stop")
+        openList(fake)
+        fake.pull()
+        val files = fake.files
+        files.ahead = true
+        files.status = files.status(branch = "topic", upstream = files.upstream(ahead = 0))
+        val gate = fake.hold("git.fetch")
+        openChanges()
+        openMenu()
+        press("git-fetch")
+        openMenu()
+        assertOn("git-fetch")
+        tag("git-fetch").assertTextEquals("Stop")
+        for (name in listOf("git-pull", "git-push", "git-publish")) assertOff(
+            name,
+            "Another Git action is running",
+        )
+        gate.complete(Unit)
+        settle()
+        for (name in listOf("git-fetch", "git-pull", "git-push", "git-publish")) assertOn(name)
+    }
+
+    @Test
+    fun theEntriesUnderTheArrowSayWhyTheyAreOff() = runTest {
+        val fake = openWithEdit()
+        press("commit-ways")
+        assertOn("commit-only")
+        assertOn("commit-publish")
+        fake.drop()
+        settle()
+        assertOff("commit-only", "Not connected")
+        assertOff("commit-publish", "Not connected")
+        tag("commit-only").performClick()
+        settle()
+        tag("commit-only").assertIsDisplayed()
+        assertTrue(fake.params("git.commit").isEmpty())
+        fake.connect()
+        settle()
+        assertOn("commit-only")
+        assertOn("commit-publish")
+    }
+
+    private val newHead = "head" to JsonPrimitive("b".repeat(40))
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-mdpi", fontScale = 2f)
+    fun aLongReasonWrapsAndIsWhole() = runTest {
+        val fake = openList()
+        fake.pull(linked("topic").state("merged"))
+        fake.files.status = fake.files.status(branch = "topic")
+        openChanges()
+        openMenu()
+        val reason = "The PR of this branch is merged. Start a new branch"
+        tag("git-publish").assertHeightIsAtLeast(48.dp)
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(reason, useUnmergedTree = true).performSemanticsAction(
+            SemanticsActions.GetTextLayoutResult
+        ) {
+            assertTrue(it(layouts))
+        }
+        assertTrue(layouts.single().lineCount > 1)
+        assertFalse(layouts.single().hasVisualOverflow)
     }
 
     @Test
@@ -2184,7 +2393,7 @@ class SessionCommitTest : ShellFixture() {
         fake.files.status = fake.files.status(noRemote = true)
         openChanges()
         openMenu()
-        tag("git-push").assertExists()
+        assertOff("git-push", "This repository has no remote")
         tag("git-github").assertDoesNotExist()
         press("git-refresh")
         fake.features = fake.features + "put-on-github"
@@ -2221,7 +2430,7 @@ class SessionCommitTest : ShellFixture() {
         settle()
         compose.onNodeWithText("Everyone can read all files and their history.").assertExists()
         openMenu()
-        tag("git-github").assertIsNotEnabled()
+        assertOff("git-github", "The form is open below")
         press("git-refresh")
         compose.activityRule.scenario.recreate()
         settle()

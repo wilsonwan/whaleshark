@@ -179,6 +179,33 @@ test("the arrow has the other ways: only commit, all in one, and choose files", 
   expect(git.pending()).toEqual([]);
 });
 
+test("the entries that commit say why they are off, and one that can be used says nothing", async () => {
+  const { calls, user } = await start({}, { commitText: () => "" });
+  const reasons = async () => {
+    await user.click(button("Other ways to commit"));
+    const items = await screen.findAllByRole("menuitem");
+    const found = items.map((item) => ({
+      name: item.textContent,
+      off: item.getAttribute("aria-disabled") === "true",
+    }));
+    await user.click(items[0]!);
+    await user.keyboard("{Escape}");
+    return found;
+  };
+  const why = "Write a commit message";
+  expect(await reasons()).toEqual([
+    { name: `Commit only${why}Ctrl+Enter`, off: true },
+    { name: `Commit, push and open a PR${why}`, off: true },
+    { name: "Choose files", off: false },
+  ]);
+  expect(calls("commit", "publish")).toEqual([]);
+  await user.type(field(), "Mine");
+  await user.click(button("Other ways to commit"));
+  const only = await screen.findByRole("menuitem", { name: /^Commit only/ });
+  expect(only.textContent).toBe("Commit onlyCtrl+Enter");
+  expect(only.getAttribute("aria-disabled")).toBeNull();
+});
+
 test("a pull request of another branch is not shown as the one of this branch", async () => {
   const link = { ...sampleLink(7, "1".repeat(40)), title: "Another change", head: "other" };
   await start({ pullRequest: link });

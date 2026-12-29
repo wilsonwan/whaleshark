@@ -102,7 +102,7 @@ export function PutOnGitHub({
           )}
           <Button
             variant="primary"
-            disabled={!valid || !owner || !pushAvailability(repository, moment).enabled}
+            disabled={!valid || !owner || !pushAvailability(repository, moment, true).enabled}
             onClick={() =>
               void store.putOnGitHub({ owner, name, private: visibility === "private" })
             }

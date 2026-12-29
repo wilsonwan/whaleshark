@@ -1102,9 +1102,10 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       if (outcome?.ok) reads.request("directory");
     },
     fetch: async () => {
+      const current = repository();
       await write(
         "fetch",
-        repository() !== null && fetchAvailability(moment()).enabled,
+        current !== null && fetchAvailability(current, moment()).enabled,
         (run) => source.fetch(session, run),
         () => fetchedText,
       );
@@ -1127,8 +1128,8 @@ export function createGitStore(source: GitSource, session: string): GitStore {
       const current = repository();
       const result = await write(
         "putOnGitHub",
-        !!current?.head &&
-          pushAvailability(current, moment()).enabled &&
+        !!current &&
+          pushAvailability(current, moment(), true).enabled &&
           source.supportsGitHubCreation(),
         () => source.putOnGitHub(session, { ...fields, checkout }),
         () => null,
@@ -1142,7 +1143,7 @@ export function createGitStore(source: GitSource, session: string): GitStore {
           ? { root: current.root, branch: current.branch, head: current.head }
           : undefined;
       if (current?.noRemote && source.supportsGitHubCreation()) {
-        if (checkout && pushAvailability(current, moment()).enabled)
+        if (checkout && pushAvailability(current, moment(), true).enabled)
           set({ creating: checkout, notice: null });
         return;
       }

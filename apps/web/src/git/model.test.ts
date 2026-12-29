@@ -242,25 +242,35 @@ describe("what can be done", () => {
     expect(pull({ upstream: null })).toBe("This branch has no upstream");
     expect(pull({ branch: null, upstream: null })).toBe("HEAD is detached");
     expect(pull({ operation: "rebase" })).toBe("A rebase is in progress");
+    expect(pull({ upstream: null, noRemote: true })).toBe("This repository has no remote");
+    expect(pull({ branch: null, noRemote: true })).toBe("HEAD is detached");
     expect(pull({}, { connected: true, running: true })).toBe("Another Git action is running");
     expect(pull({}, { connected: false, running: false })).toBe("Not connected");
   });
 
-  test("push needs a branch and no operation, and not an upstream", () => {
-    const push = (change: Partial<GitRepository>, moment: Moment = idle) =>
-      reason(pushAvailability(repository(change), moment));
+  test("push needs a branch, no operation, a remote and a commit, and not an upstream", () => {
+    const push = (change: Partial<GitRepository>, moment: Moment = idle, creates = false) =>
+      reason(pushAvailability(repository(change), moment, creates));
     expect(push({ upstream: null })).toBe("enabled");
     expect(push({ branch: null })).toBe("HEAD is detached");
     expect(push({ operation: "merge" })).toBe("A merge is in progress");
+    expect(push({ head: null })).toBe("Make a commit first");
+    expect(push({ noRemote: true, head: null })).toBe("This repository has no remote");
+    expect(push({ noRemote: true }, idle, true)).toBe("enabled");
+    expect(push({ noRemote: true, head: null }, idle, true)).toBe("Make a commit first");
+    expect(push({ noRemote: true, operation: "merge" })).toBe("A merge is in progress");
     expect(push({}, { connected: true, running: true })).toBe("Another Git action is running");
   });
 
-  test("fetch is off only while an action runs or when not connected", () => {
-    expect(reason(fetchAvailability(idle))).toBe("enabled");
-    expect(reason(fetchAvailability({ connected: true, running: true }))).toBe(
+  test("fetch needs only a connection, no other action and a remote", () => {
+    const fetch = (change: Partial<GitRepository>, moment: Moment = idle) =>
+      reason(fetchAvailability(repository(change), moment));
+    expect(fetch({ branch: null, operation: "merge", upstream: null })).toBe("enabled");
+    expect(fetch({ noRemote: true })).toBe("This repository has no remote");
+    expect(fetch({ noRemote: true }, { connected: true, running: true })).toBe(
       "Another Git action is running",
     );
-    expect(reason(fetchAvailability({ connected: false, running: false }))).toBe("Not connected");
+    expect(fetch({ noRemote: true }, { connected: false, running: true })).toBe("Not connected");
   });
 });
 
