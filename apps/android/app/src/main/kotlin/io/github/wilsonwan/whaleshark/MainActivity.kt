@@ -3,7 +3,6 @@ package io.github.wilsonwan.whaleshark
 import android.content.Intent
 import android.os.Bundle
 import android.os.PowerManager
-import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
@@ -26,9 +25,6 @@ internal fun CoverConversation() {
 class MainActivity : ComponentActivity() {
     internal var covers by mutableIntStateOf(0)
     internal val placeKeys = PlaceKeys()
-
-    override fun dispatchKeyEvent(event: KeyEvent) =
-        placeKeys.take(event) || super.dispatchKeyEvent(event)
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -90,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        window.callback = KeysFirst(window.callback, placeKeys::take)
         val drafts = (application as WhalesharkApp).drafts
         savedInstanceState?.getString(HALF_ANSWERS)?.let(drafts.answers::restore)
         savedInstanceState?.getString(HALF_WORK)?.let(drafts.work::restore)

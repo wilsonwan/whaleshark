@@ -59,15 +59,20 @@ internal class MissionFocus(private val draft: MissionDraft) {
             FocusRequester()
         }
 
-    fun field(field: MissionField): Modifier =
-        Modifier.focusRequester(fields.getValue(field)).onFocusChanged {
-            if (it.isFocused) draft.writes = field
-        }
+    fun of(field: MissionField): FocusRequester = fields.getValue(field)
+
+    fun entered(field: MissionField) {
+        draft.writes = field
+    }
 
     fun go() {
         draft.writes?.let(fields::get)?.requestFocus()
     }
 }
+
+/** Makes this the place where [focus] finds [field]. */
+private fun Modifier.found(focus: MissionFocus, field: MissionField): Modifier =
+    focusRequester(focus.of(field)).onFocusChanged { if (it.isFocused) focus.entered(field) }
 
 /**
  * Brings the keyboard back to the page when it opens again and when [covered] ends, unless the
@@ -124,7 +129,7 @@ internal fun NameField(
         { draft.title = it.oneLine() },
         missionSide
             .fillMaxWidth()
-            .then(focus.field(MissionField.TITLE))
+            .found(focus, MissionField.TITLE)
             .testTag("project-title")
             .semantics { contentDescription = "Name" },
         enabled = enabled,
@@ -173,7 +178,7 @@ internal fun GoalField(
         },
         missionSide
             .fillMaxWidth()
-            .then(focus.field(MissionField.GOAL))
+            .found(focus, MissionField.GOAL)
             .testTag("project-goal")
             .semantics { contentDescription = spoken("Goal", optional) },
         enabled = enabled,
