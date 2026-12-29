@@ -66,11 +66,14 @@ export class Searcher {
     }
   }
 
-  find(query: string, project?: string): Found {
+  find(query: string, project?: string, mission?: string): Found {
     const complete = this.#catchUp();
     const phrases = phrasesOf(query);
     if (phrases.length === 0) return { places: [], complete };
-    const allowed = project === undefined ? undefined : this.#conversations.sessionsIn(project);
+    const limits = [
+      ...(project === undefined ? [] : [this.#conversations.sessionsIn(project)]),
+      ...(mission === undefined ? [] : [this.#conversations.sessionsOfMission(mission)]),
+    ];
     const places = new Map<string, FoundPlace>();
     const mayCollide = phrases.some(({ exact, keys }) =>
       keys.some(
@@ -84,7 +87,7 @@ export class Searcher {
     let remaining = maxTextsRead;
     for (const { session, seq } of this.#index.find(phrases)) {
       if (remaining === 0 || performance.now() > until) break;
-      if (allowed && !allowed.has(session)) continue;
+      if (!limits.every((allowed) => allowed.has(session))) continue;
       remaining--;
       if (places.has(session)) continue;
       const tried = tries.get(session) ?? 0;

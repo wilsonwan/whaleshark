@@ -910,7 +910,12 @@ class SessionExamplesTest {
                 )
             "sessions.get" ->
                 getSessions(p.getValue("sessions").jsonArray.map { it.jsonPrimitive.content })
-            "sessions.search" -> searchConversations(p.str("query"))
+            "sessions.search" ->
+                searchConversations(
+                    p.str("query"),
+                    p["project"]?.jsonPrimitive?.content,
+                    p["mission"]?.jsonPrimitive?.content,
+                )
             "sessions.snooze" -> snoozeSession(session(), p["until"]?.jsonPrimitive?.longOrNull)
             "sessions.goOn" -> goOnAfterLimit(session(), p.flag("on"))
             "sessions.markRead" -> markRead(session(), p["seq"]?.jsonPrimitive?.long)

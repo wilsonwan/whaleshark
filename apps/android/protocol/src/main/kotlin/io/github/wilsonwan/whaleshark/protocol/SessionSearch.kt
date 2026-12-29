@@ -67,12 +67,13 @@ internal fun readFoundPlaces(f: Fields) =
     )
 
 /** Fails on a [query] that is blank or that [fitsArchiveQuery] refuses. */
-fun searchConversations(query: String, project: String? = null) =
+fun searchConversations(query: String, project: String? = null, mission: String? = null) =
     SessionCall(
         SessionMethods.search,
         buildJsonObject {
             require(fitsArchiveQuery(query) && archiveQuery(query) != null)
             put("query", query)
             if (project != null) put("project", project)
+            if (mission != null) put("mission", mission)
         },
     )

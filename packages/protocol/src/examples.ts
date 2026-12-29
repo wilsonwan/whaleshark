@@ -3904,7 +3904,7 @@ const goingBackExamples = {
 };
 
 const sessionsSearch = {
-  params: [{ query: "failing test" }, { query: "天気" }],
+  params: [{ query: "failing test" }, { query: "天気" }, { query: "price", mission: missionId }],
   result: [
     {
       epoch,

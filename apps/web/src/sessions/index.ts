@@ -62,7 +62,12 @@ export {
   type WorktreeDefaults,
   type WorktreeDetails,
 } from "./data";
-export { type FoundInside, type InsideAnswer, placesOf } from "./conversation-search";
+export {
+  type FoundInside,
+  type InsideAnswer,
+  placesOf,
+  type SearchedMission,
+} from "./conversation-search";
 export { mockNetwork } from "./mock-network";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
