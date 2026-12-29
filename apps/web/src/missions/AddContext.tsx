@@ -1,6 +1,6 @@
 import { missionLimits } from "@whaleshark/protocol";
 import { Folder, Plus, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { AddFolderDialog, ProjectIcon, useOffersRepositories } from "../projects";
 import { FieldError } from "../schedules";
 import { useSource, type Project } from "../sessions";
@@ -50,7 +50,6 @@ export function AddContext({
   error,
   cloneError,
   isOptional = true,
-  beginsOpen = false,
   onChange,
 }: {
   value: Context;
@@ -60,8 +59,6 @@ export function AddContext({
   /** Stands at each repository that is not there yet. */
   cloneError: string | undefined;
   isOptional?: boolean;
-  /** Opens the menu of what can be added with the form. */
-  beginsOpen?: boolean;
   onChange: (change: (before: Context) => Context) => void;
 }) {
   const source = useSource();
@@ -77,12 +74,6 @@ export function AddContext({
   const left = projects.filter(({ id }) => !folders.includes(id));
   const toPlus = () => plus.current ?? true;
   const toPlusUnlessLeaving = () => (isLeaving.current ? false : toPlus());
-
-  useEffect(() => {
-    if (!beginsOpen) return;
-    const frame = requestAnimationFrame(() => setOpen(true));
-    return () => cancelAnimationFrame(frame);
-  }, [beginsOpen]);
 
   function choose(kind: Kind) {
     isLeaving.current = true;

@@ -12,6 +12,7 @@ import { AnchoredMenu } from "../ui/Menu";
 import { archive, chooseNotices, markUnread, pin, rename } from "./acts";
 import { ProjectItems } from "./ProjectItems";
 import { ProjectLayer, type LayerKind } from "./ProjectLayer";
+import { openProjectSettings } from "./settings/open";
 import type { ListedProject } from "./use";
 
 /** The controls of a card or a row, each marked with `data-control`. */
@@ -212,7 +213,10 @@ export function useListActs({
                 run(shown.key, chooseNotices(shown, level), () =>
                   setMenu((now) => (now?.key === shown.key ? undefined : now)),
                 ),
-              change: begin("change"),
+              settings: leaveTo(() => {
+                const { key, control } = menu!;
+                openProjectSettings(shown, {}, () => target(key, control));
+              }),
               archive: begin("archive"),
               bringBack: () => run(shown.key, archive(shown, false)),
             }}

@@ -49,7 +49,7 @@ test("the menu has the items of the chat first, and an archived project only two
     "Mark as unread",
     "Rename",
     "Icon and colour",
-    "Change the project",
+    "Project settings",
     "Notifications",
     "Archive the project",
   ]);
@@ -59,7 +59,7 @@ test("the menu has the items of the chat first, and an archived project only two
   await user.click(await screen.findByRole("button", { name: "Archive" }));
   await screen.findByText("This project is archived.");
   await menu();
-  expect(names()).toEqual(["Your messages", "Notifications", "Bring back"]);
+  expect(names()).toEqual(["Your messages", "Project settings", "Notifications", "Bring back"]);
   await user.keyboard("p");
   expect(screen.getByRole("menu")).toBeTruthy();
   await user.keyboard("a");
@@ -152,7 +152,7 @@ test("a name that changed elsewhere keeps what was typed and shows the new one",
 test("the dialog and the look open from the menu and give the focus back", async () => {
   const { user, key, menu } = await open();
   await key("s");
-  expect(await screen.findByRole("dialog", { name: "Change the project" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "Project settings" })).toBeTruthy();
   await user.keyboard("{Escape}");
   await vi.waitFor(() => expect(document.activeElement).toBe(button("Project menu")));
   await menu();
@@ -180,7 +180,9 @@ test("while the computer is away the entries are off and the name is only text",
   expect(header().getByText(title)).toBeTruthy();
   await menu();
   for (const item of screen.getAllByRole("menuitem").slice(1))
-    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.getAttribute("aria-disabled") === "true").toBe(
+      !item.textContent.startsWith("Project settings"),
+    );
   await user.keyboard("a");
   expect(screen.queryByRole("dialog")).toBeNull();
 });

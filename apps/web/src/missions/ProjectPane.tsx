@@ -25,6 +25,7 @@ import { GoalCard, GoalOf } from "./Goal";
 import { NeedsYou } from "./NeedsYou";
 import { showCard } from "../requests";
 import { Rules } from "./Rules";
+import { openProjectSettings } from "./settings";
 import { Scheduled } from "./Scheduled";
 import { useHasScheduled } from "./scheduled-reader";
 import type { MissionDetail } from "../sessions";
@@ -225,7 +226,12 @@ export const ProjectPane = memo(function ProjectPane({
   };
   const openTab = (value: Tab) =>
     chooseWithFocus({ tab: value, added: [...new Set([...added, value])] });
-  const openRules = () => openTab("rules");
+  const openRules = () =>
+    openProjectSettings(
+      { machine: view.machine, id: view.id },
+      { section: "general", part: "rules" },
+      () => pane.current?.querySelector<HTMLElement>("[data-rules-card]") ?? null,
+    );
   const body = (Panel: PaneTab["Panel"]) => {
     const { detail, store, row, failure, offline } = shown;
     if (detail) {

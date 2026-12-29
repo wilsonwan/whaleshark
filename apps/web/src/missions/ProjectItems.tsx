@@ -7,9 +7,9 @@ import {
   MailOpen,
   Palette,
   Pencil,
-  PencilLine,
   Pin,
   PinOff,
+  Settings,
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { MenuItem, MenuSeparator } from "../ui/Menu";
@@ -24,7 +24,7 @@ export interface ProjectDoing {
   look: () => void;
   /** Absent where the project has no place of its own. */
   move?: (() => void) | undefined;
-  change: () => void;
+  settings: () => void;
   /** The menu stays open after it, until that fails. */
   notices: (level: MissionNoticeLevel) => void;
   /** Asks first. */
@@ -45,8 +45,16 @@ interface Entry {
 function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
   const { data, coordinator, isAway, isBusy } = project;
   const off = isAway || isBusy;
+  const settings = {
+    name: "Project settings",
+    icon: <Settings />,
+    letter: "S",
+    off: false,
+    run: doing.settings,
+  };
   if (data.archivedAt !== null)
     return [
+      settings,
       { name: "Bring back", icon: <ArchiveRestore />, letter: "A", off, run: doing.bringBack },
     ];
   const isPinned = project.pinnedAt !== null;
@@ -70,7 +78,7 @@ function entriesOf(project: Project, doing: ProjectDoing): Entry[] {
     { name: "Rename", icon: <Pencil />, letter: "R", off, run: doing.rename, apart: true },
     { name: "Icon and colour", icon: <Palette />, off, run: doing.look },
     ...(move ? [{ name: "Move", icon: <ArrowUpDown />, letter: "M", off: false, run: move }] : []),
-    { name: "Change the project", icon: <PencilLine />, letter: "S", off, run: doing.change },
+    settings,
     {
       name: "Archive the project",
       icon: <Archive />,

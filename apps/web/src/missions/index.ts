@@ -17,6 +17,7 @@ export { MissionTitle } from "./MissionTitle";
 export { SidebarMissions, useMissionsNeedPerson } from "./SidebarMissions";
 export { MissionsPage } from "./MissionsPage";
 export { NewProject } from "./NewProject";
+export { openProjectSettings, ProjectSettings } from "./settings";
 export { MissionView } from "./MissionView";
 export { ProjectPane } from "./ProjectPane";
 export type { DrawThread } from "./ThreadPane";

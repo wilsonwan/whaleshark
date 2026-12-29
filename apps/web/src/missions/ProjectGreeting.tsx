@@ -1,12 +1,12 @@
 import type { Mission } from "@whaleshark/protocol";
 import { FolderPlus, Lightbulb, ListTodo } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { focusComposer, sessionDraft } from "../composer";
 import { missionsOf } from "../sessions";
 import { Button } from "../ui/Button";
 import { beginMessage } from "./act";
 import type { ChatThreads } from "./chat-threads";
-import { ProjectLayer } from "./ProjectLayer";
+import { openProjectSettings } from "./settings/open";
 import { useProject } from "./use";
 
 const nothing = () => () => {};
@@ -66,7 +66,6 @@ export function ProjectGreeting({
   session: string;
 }) {
   const project = useProject(machine, id);
-  const [isAdding, setAdding] = useState(false);
   const adds = useRef<HTMLButtonElement>(null);
   const title = project?.data.title ?? greeting.title;
   const isArchived = (project ? project.data.archivedAt : greeting.archivedAt) !== null;
@@ -96,7 +95,13 @@ export function ProjectGreeting({
             size="small"
             icon={<FolderPlus aria-hidden />}
             disabled={!project || project.isAway}
-            onClick={() => setAdding(true)}
+            onClick={() =>
+              openProjectSettings(
+                { machine, id },
+                { section: "places", part: "folders" },
+                () => adds.current,
+              )
+            }
           >
             Add a folder
           </Button>
@@ -109,28 +114,6 @@ export function ProjectGreeting({
           </Button>
         </div>
       )}
-      {isAdding && project && (
-        <AddFolder project={project} opener={() => adds.current} onClose={() => setAdding(false)} />
-      )}
     </section>
-  );
-}
-
-/** Opens the place where a project gets a folder. */
-function AddFolder({
-  project,
-  opener,
-  onClose,
-}: Pick<Parameters<typeof ProjectLayer>[0], "project" | "opener" | "onClose">) {
-  return (
-    <ProjectLayer
-      kind="change"
-      addsContext
-      project={project}
-      anchor={opener}
-      opener={opener}
-      onArchive={() => {}}
-      onClose={onClose}
-    />
   );
 }

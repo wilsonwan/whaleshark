@@ -25,6 +25,7 @@ import {
   MissionTitle,
   NewProject,
   ProjectPane,
+  ProjectSettings,
   SidebarMissions,
   ThreadPageItem,
   useHasMission,
@@ -1167,6 +1168,7 @@ export function Shell({
       <HelpDialogs />
       <SourceProvider source={directory ?? scope}>
         <NewProject />
+        <ProjectSettings />
       </SourceProvider>
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
