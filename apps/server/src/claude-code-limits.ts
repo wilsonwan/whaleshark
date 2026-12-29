@@ -155,7 +155,9 @@ export class ClaudeLimits {
   #clock: SessionClock;
   #publish: (limits: ReportedLimits) => void;
   #latest?: () => Limits | null | undefined;
-  #blocked?: "assistant" | "rejected";
+  #assistantBlocked = false;
+  #rejection?: { window: string; resetsAt: number | null };
+  #retryResets = new Map<string, number>();
   #reset: number | null = null;
   #fiveHourReset: number | null = null;
   #next = 0;
@@ -174,12 +176,12 @@ export class ClaudeLimits {
 
   message(message: Readonly<Record<string, unknown>>) {
     if (message.type === "assistant") {
-      if (message.error === "rate_limit") this.#blocked ??= "assistant";
+      if (message.error === "rate_limit") this.#assistantBlocked = true;
       return;
     }
     if (message.subtype === "api_retry") {
       const limit = message.usage_limit;
-      if (!limit || typeof limit !== "object" || this.#blocked === "rejected") return;
+      if (!limit || typeof limit !== "object") return;
       const { resets_at, rate_limit_type } = limit as Record<string, unknown>;
       if (
         typeof resets_at !== "number" ||
@@ -189,6 +191,7 @@ export class ClaudeLimits {
         return;
       const reset = milliseconds(resets_at * 1000);
       if (reset === null) return;
+      if (rate_limit_type) this.#retryResets.set(rate_limit_type, reset);
       this.#reset = reset;
       if (!rate_limit_type || rate_limit_type === "five_hour") this.#fiveHourReset = reset;
       return;
@@ -198,13 +201,10 @@ export class ClaudeLimits {
     const { status, resetsAt, rateLimitType } = info as Record<string, unknown>;
     if (typeof rateLimitType !== "string" || !Object.hasOwn(windows, rateLimitType)) return;
     const reset = typeof resetsAt === "number" ? milliseconds(resetsAt * 1000) : null;
-    if (rateLimitType === "five_hour") this.#fiveHourReset = reset;
-    if (status === "rejected") {
-      this.#blocked = "rejected";
-      this.#reset = reset;
-    }
+    if (status === "rejected") this.#rejection = { window: rateLimitType, resetsAt: reset };
     if (reset === null) return;
-    if (this.#blocked !== "rejected") this.#reset = reset;
+    this.#reset = reset;
+    if (rateLimitType === "five_hour") this.#fiveHourReset = reset;
     const window = windows[rateLimitType as keyof typeof windows];
     // The SDK gives no unit for event utilisation.
     this.#pending.set(window.id, {
@@ -233,12 +233,18 @@ export class ClaudeLimits {
   }
 
   stop(fiveHourReached = false) {
-    if (fiveHourReached && this.#blocked !== "rejected") return { resetsAt: this.#fiveHourReset };
-    return this.#blocked ? { resetsAt: this.#reset } : undefined;
+    if (this.#rejection) {
+      const { window, resetsAt } = this.#rejection;
+      return { resetsAt: resetsAt ?? this.#retryResets.get(window) ?? null };
+    }
+    if (fiveHourReached) return { resetsAt: this.#fiveHourReset };
+    return this.#assistantBlocked ? { resetsAt: this.#reset } : undefined;
   }
 
   clearTurn() {
-    this.#blocked = undefined;
+    this.#assistantBlocked = false;
+    this.#rejection = undefined;
+    this.#retryResets.clear();
     this.#reset = null;
     this.#fiveHourReset = null;
   }

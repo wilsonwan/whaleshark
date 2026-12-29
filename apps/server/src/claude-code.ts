@@ -452,6 +452,7 @@ class ClaudeCodeSession implements AdapterSession {
   #conversation: string;
   #point: string | undefined;
   #referenceReported = false;
+  #missingOnStderr = false;
   #gone = false;
   #exitReported = false;
   #exitNotice?: string;
@@ -1037,8 +1038,6 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #startupFailed(reason: string, text: string): void {
-    if (reason === "resume_target_not_found" && (this.#open.reference || this.#open.copyOf))
-      return this.#conversationGone();
     if (reason !== bypassRootReason || this.#mode !== "full-access") return;
     this.#report({ type: "mode-refused", mode: "full-access", text });
   }
@@ -1145,7 +1144,7 @@ class ClaudeCodeSession implements AdapterSession {
   }
 
   #stderrLine(line: string): void {
-    if (line.startsWith(conversationGoneLine)) this.#conversationGone();
+    if (line.startsWith(conversationGoneLine)) this.#missingOnStderr = true;
   }
 
   #conversationGone(): void {
@@ -1265,6 +1264,8 @@ class ClaudeCodeSession implements AdapterSession {
     this.#exitReported = true;
     this.#mapping.background.close();
     this.#mapping.tasks.close();
+    // A structured resume_target_not_found can also mean an unreadable or duplicate transcript.
+    if (this.#turnRunning && this.#missingOnStderr) this.#conversationGone();
     if (this.#turnRunning && this.#turnEndAtExit) this.#report(this.#turnEndAtExit);
     const exit = this.#exit ?? { code: null, signal: null };
     this.#output.report({

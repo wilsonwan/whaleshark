@@ -89,6 +89,32 @@ test("the last total replaces earlier reports and covers calls on child sessions
   expect(finish()).toMatchObject([{ model: "actual", input: 2, output: 0 }]);
 });
 
+test("the next total excludes calls already counted between readings, even after resume", () => {
+  const run = track();
+  run.usage.cumulative({ ...one, models: [{ model: "actual", usage: one }] });
+  expect(run.finish()).toMatchObject([{ model: "actual", input: 14, output: 6 }]);
+  run.usage.modelCall("actual", { totalTokens: 10, outputTokens: 2 });
+  const calls = run.finish();
+  expect(calls).toMatchObject([{ model: "actual", input: 8, output: 2 }]);
+  const latest = { totalTokens: 40, outputTokens: 10 };
+  for (const next of [run, track(calls[0]!.totals!)]) {
+    next.usage.cumulative({ ...latest, models: [{ model: "actual", usage: latest }] });
+    expect(next.finish().at(-1)).toMatchObject({ model: "actual", input: 8, output: 2 });
+  }
+});
+
+test("a repeated total does not count earlier calls twice or mark a reset", () => {
+  const { usage, finish } = track();
+  usage.cumulative(one);
+  finish();
+  usage.modelCall("actual", { totalTokens: 10, outputTokens: 2 });
+  finish();
+  usage.cumulative(one);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+  usage.cumulative(two);
+  expect(finish()).toMatchObject([{ totalsOnly: true }]);
+});
+
 test("a total can omit a breakdown, reset or be explicitly cleared", () => {
   const { usage, finish } = track();
   usage.cumulative(two);
@@ -123,6 +149,69 @@ test("a complete model split can supply the counts and label for a reported cost
     { model: "actual", input: 10, output: 6, cacheRead: 3, cacheWrite: 1, cost: 1_000_000 },
   ]);
 });
+
+test("a complete model breakdown identifies an unnamed call", () => {
+  const { usage, finish } = track();
+  usage.modelCall(undefined, one);
+  usage.cumulative({ ...one, models: [{ model: "actual", usage: one }] });
+  expect(finish()).toMatchObject([{ model: "actual", input: 14, output: 6 }]);
+});
+
+test("a sole model can identify the new calls after a total without a model breakdown", () => {
+  const { usage, finish } = track();
+  usage.cumulative(one);
+  finish();
+  usage.modelCall(null, { totalTokens: 10, outputTokens: 2 });
+  usage.cumulative({ ...two, models: [{ model: "actual", usage: two }] });
+  expect(finish()).toMatchObject([{ model: "actual", input: 8, output: 2 }]);
+});
+
+test("matching model totals can supply reasoning that individual calls omit", () => {
+  const { usage, finish } = track();
+  const models = ["first", "second"].map((model) => ({
+    model,
+    usage: { ...one, thoughtTokens: 2 },
+  }));
+  for (const { model } of models) usage.modelCall(model, one);
+  usage.cumulative({ totalTokens: 40, models });
+  expect(finish()).toMatchObject([
+    { model: "first", reasoning: 2 },
+    { model: "second", reasoning: 2 },
+  ]);
+});
+
+test("an explicit zero in the session cache counts takes precedence over a call", () => {
+  const { usage, finish } = track();
+  usage.modelCall("actual", full);
+  usage.cumulative({ ...one, cachedReadTokens: 0, cachedWriteTokens: 0 });
+  expect(finish()).toMatchObject([{ model: "actual", input: 14, cacheRead: 0, cacheWrite: 0 }]);
+});
+
+test.each([
+  ["a named call", "actual", full, one],
+  ["the session total", "actual", one, full],
+  ["an unnamed call", null, full, { ...one, models: [{ model: "actual", usage: one }] }],
+  [
+    "a total with a model breakdown",
+    null,
+    one,
+    { ...full, models: [{ model: "actual", usage: one }] },
+  ],
+] as const)(
+  "matching reports keep the model and count cache usage from %s once",
+  (_, model, call, cumulative) => {
+    const { usage, finish } = track();
+    usage.modelCall(model, call);
+    usage.cumulative(cumulative);
+    expect(finish()).toMatchObject([
+      { model: "actual", input: 10, output: 6, cacheRead: 3, cacheWrite: 1, reasoning: 2 },
+    ]);
+    usage.cumulative({ ...full, ...two, cachedReadTokens: 4, thoughtTokens: 3 });
+    expect(finish()).toMatchObject([
+      { input: 7, output: 2, cacheRead: 1, cacheWrite: 0, reasoning: 1 },
+    ]);
+  },
+);
 
 test("a complete model split keeps cache and reasoning counts omitted from the total", () => {
   const { usage, finish } = track();

@@ -186,24 +186,46 @@ test("the five-hour limit cannot take a weekly reset time", async () => {
   );
 });
 
-test.each(["ready", "pending"] as const)(
-  "an absent resume target with initialization %s is reported once",
-  async (state) => {
-    const { events, launch, send } = await open({ reference: sessionId }, state);
+test.each([
+  ["ready", "Could not read the conversation folder."],
+  ["pending", "Found two copies of the conversation."],
+] as const)(
+  "an ambiguous resume failure with initialization %s leaves the conversation available",
+  async (state, error) => {
+    const { events, launch, send, exit } = await open({ reference: sessionId }, state);
     expect(launch.env.CLAUDE_CODE_STARTUP_FAILURE_RESULTS).toBe("1");
     expect(launch.args).toContain("--resume=" + sessionId);
+    if (state === "pending")
+      launch.onStderr?.("No conversation found with session ID: " + sessionId);
     send({
       type: "result",
       subtype: "error_during_execution",
       is_error: true,
       startup_failure_reason: "resume_target_not_found",
-      errors: ["Could not load this session."],
+      errors: [error],
     });
-    await vi.waitFor(() => expect(events).toEqual([{ type: "conversation-gone" }]));
-    launch.onStderr?.("No conversation found with session ID: " + sessionId);
-    expect(events).toHaveLength(1);
+    exit(1);
+    await vi.waitFor(() =>
+      expect(events).toEqual([
+        { type: "turn-ended", outcome: "failed", error },
+        { type: "exited", code: 1, signal: null },
+      ]),
+    );
   },
 );
+
+test("an older agent reporting a missing conversation on stderr reports it once", async () => {
+  const { events, launch, exit } = await open({ reference: sessionId }, "pending");
+  launch.onStderr?.("No conversation found with session ID: " + sessionId);
+  launch.onStderr?.("No conversation found with session ID: " + sessionId);
+  exit(1);
+  await vi.waitFor(() =>
+    expect(events).toEqual([
+      { type: "conversation-gone" },
+      { type: "exited", code: 1, signal: null },
+    ]),
+  );
+});
 
 test("a busy conversation remains available for a later resume", async () => {
   const { events, send, exit } = await open({ reference: sessionId }, "pending");
