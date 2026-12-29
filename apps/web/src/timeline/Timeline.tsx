@@ -961,7 +961,7 @@ export function Timeline({
   return (
     <>
       <PageError retry={retryArrival} retryNewer={view.retryNewer} />
-      <div className="group relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
           <MessageList
             open={messagesOpen}

@@ -42,7 +42,7 @@ export function CoordinatorMessage({
   return (
     <article
       aria-label={words}
-      className="group flex min-w-0 flex-col items-start gap-1 text-small text-muted"
+      className="flex min-w-0 flex-col items-start gap-1 text-small text-muted"
     >
       <button
         type="button"
