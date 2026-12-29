@@ -20,7 +20,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -529,18 +528,14 @@ internal fun RowFailure(actions: RowActions?) {
     }
 }
 
-private const val UNDO_MS = 8000L
+/** How long the line about a session or a thread stands, in milliseconds. */
+internal const val LINE_MS = 8000L
 
 @Composable
 internal fun UndoLine(machine: MachineSessions) {
     val actions = machine.rowActions
     val done = actions.done ?: return
-    val shown =
-        LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
-            UNDO_MS,
-            containsText = true,
-            containsControls = true,
-        ) ?: UNDO_MS
+    val shown = undoTime(LINE_MS)
     LaunchedEffect(done, shown) {
         delay(shown)
         actions.dismissDone()

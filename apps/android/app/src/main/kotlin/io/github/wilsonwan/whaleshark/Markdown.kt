@@ -26,7 +26,10 @@ internal sealed interface MarkdownBlock {
 
     data class Table(val rows: List<List<AnnotatedString>>) : MarkdownBlock
 
-    data class Indented(val marker: String, val body: List<MarkdownBlock>) : MarkdownBlock
+    data class Indented(val marker: String, val body: List<MarkdownBlock>) : MarkdownBlock {
+        val isQuote
+            get() = marker == QUOTED
+    }
 
     data object Rule : MarkdownBlock
 

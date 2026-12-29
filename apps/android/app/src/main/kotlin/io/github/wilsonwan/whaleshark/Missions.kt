@@ -255,6 +255,7 @@ internal class MissionBook(private val machine: MachineSessions) {
         private set
 
     val changes = MissionChanges(machine)
+    val threads = ThreadActs(machine)
 
     /** The chat that is about to open because its project was just made. */
     var chatStart by mutableStateOf<ChatStart?>(null)
@@ -271,6 +272,7 @@ internal class MissionBook(private val machine: MachineSessions) {
     }
 
     fun observe() {
+        threads.observe()
         val snapshot = machine.link.directory.snapshot.value
         val connection = machine.connection ?: return
         old = MISSIONS !in connection.features

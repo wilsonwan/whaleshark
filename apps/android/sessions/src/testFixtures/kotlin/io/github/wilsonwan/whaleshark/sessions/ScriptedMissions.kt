@@ -251,6 +251,20 @@ class ScriptedMissions {
     /** The rules before each change that the coordinator made to them. */
     val rulesBefore = mutableMapOf<String, String>()
 
+    /** Resolves the part [thread], or opens it again. False when there is no such part. */
+    internal fun changeThread(id: String, thread: String, resolved: Boolean): Boolean {
+        val detail = details[id] ?: return false
+        val parts = detail.getValue("parts").jsonArray.map { it.jsonObject }
+        if (parts.none { it["id"] == JsonPrimitive(thread) }) return false
+        val state = JsonPrimitive(if (resolved) "done" else "working")
+        val next = parts.map {
+            if (it["id"] != JsonPrimitive(thread)) it else JsonObject(it + ("state" to state))
+        }
+        details[id] = JsonObject(detail + ("parts" to JsonArray(next)))
+        change(id, emptyMap())
+        return true
+    }
+
     /**
      * What a call answers, with the entity it changes. Null when the mission is gone. A server with
      * [names] says how a mission began and what it filled in.

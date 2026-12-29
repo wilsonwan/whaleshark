@@ -50,6 +50,8 @@ internal class LibraryGone(
     /** Why it did not come back, or null. */
     val failure: String? = null,
 ) {
+    val order = nextDone()
+
     val text: String
         get() {
             val name = "“${nameOf(entry.path)}”"

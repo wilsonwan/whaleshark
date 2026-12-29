@@ -35,14 +35,14 @@ private val listShape = RoundedCornerShape(20.dp)
 
 internal fun waitingHeight(room: Dp) = minOf(listHeight, room * LIST_SHARE)
 
-/** How long a removed message can come back, in milliseconds. */
+/** How long something can be taken back, in milliseconds. It is longer where the person asks so. */
 @Composable
-internal fun undoTime() =
+internal fun undoTime(usual: Long = UNDO_MS) =
     LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
-        UNDO_MS,
+        usual,
         containsText = true,
         containsControls = true,
-    ) ?: UNDO_MS
+    ) ?: usual
 
 /** What all the rows below it wait for. */
 @Composable

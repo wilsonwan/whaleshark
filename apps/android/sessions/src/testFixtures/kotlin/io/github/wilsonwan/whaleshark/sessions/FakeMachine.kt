@@ -20,6 +20,7 @@ import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
@@ -1142,6 +1143,14 @@ class FakeMachine(
             if (changed != null) change(changed)
             return ok(result)
         }
+        if (call.method == "missions.changeThread") {
+            val mission = params.getValue("id").jsonPrimitive.content
+            val thread = params.getValue("thread").jsonPrimitive.content
+            val resolved = params.getValue("resolved").jsonPrimitive.boolean
+            if (!missions.changeThread(mission, thread, resolved)) return refused("not_found")
+            resolveThread(thread, resolved)
+            return ok()
+        }
         if (call.method.startsWith("missions.")) {
             val (result, changed) =
                 try {
@@ -1720,8 +1729,10 @@ class FakeMachine(
                 archive(id, value)
             }
             "sessions.rename" -> {
-                if (params["title"] != data(id)["title"])
+                if (params["title"] != data(id)["title"]) {
                     update(id) { put("title", params.getValue("title")) }
+                    nameThread(id, params.getValue("title"))
+                }
             }
             "sessions.keep" ->
                 update(id) { put("kept", params.getValue("kept").jsonPrimitive.boolean) }
@@ -2010,6 +2021,49 @@ class FakeMachine(
                     put("entities", JsonArray(listOf(next)))
                 },
             )
+        )
+    }
+
+    /** Resolves the listed thread [id] as the server does, or opens it again. */
+    suspend fun resolveThread(id: String, resolved: Boolean) {
+        val thread = entries[EntityKey("mission-thread", id)] ?: return
+        val own =
+            thread
+                .getValue("data")
+                .jsonObject["session"]
+                ?.jsonPrimitive
+                ?.takeIf { it != JsonNull }
+                ?.content
+        val works = own != null && data(own).string("state") == "working"
+        change(
+            thread.updated {
+                put(
+                    "data",
+                    thread.getValue("data").jsonObject.updated {
+                        put(
+                            "state",
+                            if (resolved) "resolved" else if (works) "working" else "idle",
+                        )
+                        put("resolvedAt", if (resolved) directorySeq + 1 else null)
+                        put("resolvedBy", if (resolved) "user" else null)
+                    },
+                )
+            }
+        )
+    }
+
+    /** Gives the listed thread of the session [own] its new name too. */
+    private suspend fun nameThread(own: String, title: JsonElement) {
+        if (MISSION_THREAD_NAMES !in features) return
+        val thread =
+            entries.values.find {
+                it.string("kind") == "mission-thread" &&
+                    it.getValue("data").jsonObject["session"] == JsonPrimitive(own)
+            } ?: return
+        change(
+            thread.updated {
+                put("data", thread.getValue("data").jsonObject.updated { put("title", title) })
+            }
         )
     }
 

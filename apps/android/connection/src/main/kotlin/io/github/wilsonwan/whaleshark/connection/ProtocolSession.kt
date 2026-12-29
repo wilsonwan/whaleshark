@@ -92,6 +92,7 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_ITEMS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER_COMMIT
@@ -239,6 +240,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_THREAD_EDITS,
         MISSION_RULE_CHANGES,
         MISSION_THREAD_ITEMS,
+        MISSION_THREAD_NAMES,
         MISSION_NOTICES,
         MISSION_PAUSE,
         MISSION_SUGGESTIONS,

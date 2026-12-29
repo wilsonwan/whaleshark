@@ -39,6 +39,7 @@ internal val announcedFeatures =
         "mission-thread-edits",
         "mission-rule-changes",
         "mission-thread-items",
+        "mission-thread-names",
         "mission-notices",
         "mission-pause",
         "mission-suggestions",

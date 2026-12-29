@@ -40,7 +40,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -138,7 +137,7 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
                     else ({ view.threads.toggle(item) }),
                 )
             is ThreadItem.Thread -> {
-                ThreadLine(view, item.thread)
+                ThreadLine(view.facts(item.thread), view.rows)
                 ThreadFiles(view.files, item.thread, signSize + signGap)
             }
             is ThreadItem.Request -> SessionAsks(view, item)
@@ -196,54 +195,49 @@ private fun ThreadHeading(group: ThreadItem.Heading, toggle: (() -> Unit)?) {
 private val signGap = 12.dp
 
 @Composable
-private fun ThreadLine(view: MissionView, thread: MissionThread) {
-    val open = view.opens(thread.own)
-    val line = thread.line()
-    val label = thread.label(view.now)
-    val colors = LocalWhalesharkColors.current
-    Row(
-        Modifier.fillMaxWidth()
-            .then(
-                if (open == null) Modifier
-                else Modifier.clickable(role = Role.Button, onClick = open)
-            )
-            .testTag("thread-${thread.id}")
-            .clearAndSetSemantics { contentDescription = label }
-            .heightIn(min = touchTarget)
-            .then(missionSide)
-            .padding(vertical = 8.dp),
-        Arrangement.spacedBy(signGap),
-        if (line == null) Alignment.CenterVertically else Alignment.Top,
-    ) {
-        ThreadSign(
-            thread.state,
-            still = view.source.connected == null,
-            Modifier.padding(vertical = 2.dp),
-        )
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OneLine(
-                    thread.title,
-                    MaterialTheme.typography.bodyLarge,
-                    Modifier.weight(1f),
-                    weight = if (thread.unread) FontWeight.Medium else FontWeight.Normal,
-                )
-                thread.linked?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
-                val end = Modifier.padding(start = 12.dp)
-                if (thread.unread) Dot(colors[ColorTokens.statusWorking], end.testTag("thread-new"))
-                else if (thread.state != ThreadState.SUGGESTED)
-                    Text(
-                        ago(thread.since, view.now),
-                        end,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
+private fun ThreadLine(thread: ThreadFacts, acts: ThreadRowActs) =
+    ThreadSwipe(thread, acts) { presses ->
+        val line = thread.line
+        val colors = LocalWhalesharkColors.current
+        Row(
+            Modifier.fillMaxWidth()
+                .then(presses)
+                .heightIn(min = touchTarget)
+                .then(missionSide)
+                .padding(vertical = 8.dp),
+            Arrangement.spacedBy(signGap),
+            if (line == null) Alignment.CenterVertically else Alignment.Top,
+        ) {
+            ThreadSign(thread.state, !thread.connected, Modifier.padding(vertical = 2.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OneLine(
+                        thread.title,
+                        MaterialTheme.typography.bodyLarge,
+                        Modifier.weight(1f),
+                        weight = if (thread.unread) FontWeight.Medium else FontWeight.Normal,
+                    )
+                    thread.linked?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
+                    val end = Modifier.padding(start = 12.dp)
+                    if (thread.unread)
+                        Dot(colors[ColorTokens.statusWorking], end.testTag("thread-new"))
+                    else if (thread.age != null)
+                        Text(
+                            thread.age,
+                            end,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                }
+                if (line != null)
+                    OneLine(
+                        line.words,
+                        MaterialTheme.typography.bodyMedium,
+                        color = colors[line.color],
                     )
             }
-            if (line != null)
-                OneLine(line.words, MaterialTheme.typography.bodyMedium, color = colors[line.color])
         }
     }
-}
 
 /** A text of an agent in a row, which large text may need more lines for. */
 @Composable

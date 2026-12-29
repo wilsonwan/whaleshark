@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -47,6 +48,7 @@ private val pinAt = 88.dp
 private val fling = 400.dp
 private val narrowest = 76.dp
 private const val ARCHIVE_SHARE = 0.6f
+private const val OFF_ALPHA = 0.38f
 private const val RESISTANCE = 0.25f
 
 /** After this, a row that still stands in the list, as in a search, comes back into it. */
@@ -59,11 +61,15 @@ internal interface SwipeChoice {
     val icon: ImageVector
 }
 
-/** What a swipe of a row does. [far] is what a swipe all the way to the end does. */
+/**
+ * What a swipe of a row does. [far] is what a swipe all the way to the end does, and [off] what
+ * looks as if it were off, which says why when it is pressed.
+ */
 internal class SwipeSides<A : SwipeChoice>(
     val start: A?,
     val end: List<A>,
     val far: A?,
+    val off: Set<A> = emptySet(),
 ) {
     val any
         get() = start != null || end.isNotEmpty()
@@ -85,6 +91,9 @@ internal fun swipeSides(choices: List<RowAction>, running: Boolean): SwipeSides<
 @Stable
 internal class Swipes {
     var open by mutableStateOf<Any?>(null)
+
+    /** The row that the finger came down on last. */
+    var touched: Any? = null
 }
 
 @Composable
@@ -215,6 +224,7 @@ internal fun <A : SwipeChoice> SwipeRow(
             .pointerInput(state, side) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    swipes.touched = key
                     if (!current.any) return@awaitEachGesture
                     val opened = state.isOpen
                     var over = 0f
@@ -277,7 +287,7 @@ internal fun <A : SwipeChoice> SwipeRow(
                     Modifier.matchParentSize().beside(state, end = false),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    SwipeAction(action, armed, Modifier.weight(1f)) {}
+                    SwipeAction(action, armed, off = false, Modifier.weight(1f)) {}
                 }
             }
             if (sides.end.isNotEmpty())
@@ -287,6 +297,7 @@ internal fun <A : SwipeChoice> SwipeRow(
                         SwipeAction(
                             action,
                             armed && action == sides.far,
+                            action in sides.off,
                             if (last) Modifier.weight(1f) else Modifier,
                         ) {
                             if (action == sides.far) far(action)
@@ -322,6 +333,7 @@ private fun Modifier.beside(state: SwipeState, end: Boolean) = layout { actions,
 private fun SwipeAction(
     action: SwipeChoice,
     armed: Boolean,
+    off: Boolean,
     modifier: Modifier,
     click: () -> Unit,
 ) {
@@ -336,7 +348,8 @@ private fun SwipeAction(
             .clickable(role = Role.Button, onClick = click)
             .testTag("swipe-${action.name}")
             .widthIn(min = narrowest)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = if (LocalDensity.current.fontScale > LARGE_TEXT) 4.dp else 10.dp)
+            .alpha(if (off) OFF_ALPHA else 1f),
         Arrangement.Center,
         Alignment.CenterHorizontally,
     ) {

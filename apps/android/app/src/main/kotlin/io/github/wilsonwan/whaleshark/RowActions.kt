@@ -85,20 +85,8 @@ internal class RowTarget(
     val keeps = KEEP_RUNS in connection.features
     var apiReady by mutableStateOf(false)
 
-    val suggests: Boolean
-        get() {
-            if (SUGGEST_NAME !in connection.features || sessionTitle(row.session.title) == null)
-                return false
-            val agent =
-                when (val writer = machine.serverSettings.current?.titleWriter) {
-                    TitleWriter.Api -> return apiReady
-                    is TitleWriter.Chosen -> writer.agent
-                    TitleWriter.Session -> row.session.agent
-                    TitleWriter.Unknown,
-                    null -> return false
-                }
-            return titleAgentProblem(machine.agents.agent(connection, agent)) == null
-        }
+    val suggests
+        get() = machine.canSuggest(connection, row.session, apiReady)
 
     var used = false
     var renameConflict = false
@@ -113,7 +101,9 @@ internal class JustDone(
     val suggested: String?,
     val snoozed: List<SessionRow>,
     val until: Long?,
-)
+) {
+    val order = nextDone()
+}
 
 /** What takes this action back, for the actions that offer it. */
 internal val RowAction.undo

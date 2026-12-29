@@ -599,8 +599,11 @@ internal fun SlimLine(
     announced: Boolean = false,
     enabled: Boolean = true,
     above: Dp = 8.dp,
+    /** Stands below the [text] and is never cut. */
+    under: String? = null,
     onClick: () -> Unit,
 ) {
+    val spoken = Modifier.semantics { if (announced) liveRegion = LiveRegionMode.Polite }
     Row(
         Modifier.fillMaxWidth()
             .padding(start = 16.dp, top = above, end = if (dismiss == null) 16.dp else 4.dp),
@@ -608,13 +611,22 @@ internal fun SlimLine(
         Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = color)
-        Text(
-            text,
-            Modifier.weight(1f).semantics { if (announced) liveRegion = LiveRegionMode.Polite },
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text,
+                spoken,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (under != null)
+                Text(
+                    under,
+                    spoken,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+        }
         Chip(action, tag, enabled = enabled, onClick = onClick)
         if (dismiss != null) IconAction(LineIcons.x, "Dismiss", dismissTag, onClick = dismiss)
     }

@@ -299,6 +299,15 @@ private fun ConversationBody(
             open(DEVICE)
         }
     }
+    val thread = rememberOwnThread(sessions, row)
+    thread?.now?.id?.let { shown ->
+        DisposableEffect(sessions, shown) {
+            val leave = sessions?.missions?.threads?.shows(shown)
+            onDispose { leave?.invoke() }
+        }
+    }
+    val steps = directory.steps(row)
+    var stepsOpen by rememberSaveable { mutableStateOf(false) }
     val low = LocalWindowInfo.current.containerDpSize.height < lowForWriting
     val archivedProject = directory.archivedProjectOf(id)
     val box: @Composable (Dp) -> Unit = { room ->
@@ -345,6 +354,7 @@ private fun ConversationBody(
                         Column {
                             if (controls.answered && !asked && summary == null)
                                 NextPill(controls, nextRequest)
+                            thread?.let { ThreadBar(sessions.missions.threads, it) }
                             Composer(
                                 controls,
                                 session,
@@ -405,13 +415,20 @@ private fun ConversationBody(
         detail =
             row?.let {
                 {
-                    Place(row, machine.takeIf { several }, sessions, directory)
+                    Place(row, machine.takeIf { several }, sessions, directory) {
+                        stepsOpen = true
+                    }
                 }
             },
         bottom = box,
         mark = mission?.let(::headerMark),
     ) {
+        if (stepsOpen)
+            StepsCard(thread?.now?.title ?: row?.title.orEmpty(), steps, !connected) {
+                stepsOpen = false
+            }
         if (sessions != null) RowFailure(sessions.rowActions)
+        if (row?.session?.mission != null) ThreadFailure(sessions?.missions?.threads)
         val step = menu
         if (step != null && row != null)
             SessionMenu(
@@ -670,6 +687,7 @@ private fun Place(
     machine: String?,
     sessions: MachineSessions?,
     directory: DirectorySnapshot,
+    showSteps: (() -> Unit)? = null,
 ) {
     val run = row.owner as? RunOf
     val owner = row.owner as? MissionOf
@@ -698,11 +716,14 @@ private fun Place(
                     folder,
                 )
                 .joinToString(" · "),
+            Modifier.weight(1f, fill = false),
             color = colors.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall,
         )
+        val steps = directory.steps(row)
+        if (steps.isNotEmpty()) StepsCount(steps, showSteps)
     }
 }
 
@@ -741,6 +762,8 @@ private fun ColumnScope.ConversationHistory(
     addFolder: (() -> Unit)?,
 ) {
     val store = sessions?.timeline?.collectAsState()?.value?.takeIf { it.session == id }
+    // The same object while only its steps change, which the messages do not show.
+    val session = row?.session?.copy(plan = emptyList()).let { remember(it) { it } }
     val coordinates = (row?.owner as? MissionOf)?.takeIf { it.part == null && it.session == id }
     val beginning =
         if (sessions == null || coordinates == null) null
@@ -775,12 +798,12 @@ private fun ColumnScope.ConversationHistory(
                     }
                     connected && showLoading -> Quiet(LineIcons.clock, "Loading session…")
                 }
-            } else if (sessions != null) {
+            } else if (sessions != null && session != null) {
                 if (store != null)
                     key(store) {
                         Conversation(
                             store,
-                            row.session,
+                            session,
                             row.agentName(sessions.agents),
                             connected,
                             directory.cursor?.epoch,
