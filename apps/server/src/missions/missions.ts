@@ -25,6 +25,7 @@ import {
   type ThreadMention,
   type TimelineItem,
 } from "@whaleshark/protocol";
+import { takenKinds } from "../adapter.ts";
 import type { Directory } from "../directory.ts";
 import { osReason } from "../exit.ts";
 import type { PullDetails } from "../forge.ts";
@@ -48,7 +49,7 @@ import type { SessionClock } from "../timeline.ts";
 import type { LimitSettings } from "../usage/continuations.ts";
 import { missionUsageReport } from "../usage/mission-report.ts";
 import { activeWatches, saveWatch } from "../watch-state.ts";
-import { startMode } from "../tools/session-tools.ts";
+import { startMode, withPassedFiles, type StoredFiles } from "../tools/session-tools.ts";
 import { longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
 import { LeftThreads } from "./left-threads.ts";
@@ -81,7 +82,7 @@ import {
   type MissionLink,
   type NewsDelivery,
 } from "./link.ts";
-import { isSuggested } from "./suggestion-store.ts";
+import { isSuggested, type StoredStart } from "./suggestion-store.ts";
 import { ScheduledThreads } from "./scheduled.ts";
 import { Suggestions } from "./suggestions.ts";
 import { Library, type LibraryOptions } from "./library.ts";
@@ -170,6 +171,7 @@ interface Options {
   quieted: (mission: string) => void;
   library: LibraryOptions;
   projects: ConstructorParameters<typeof Suggestions>[0]["projects"];
+  attachments: StoredFiles;
   undoStart: (session: string) => Promise<void>;
 }
 
@@ -189,7 +191,7 @@ type Actor = "person" | "coordinator" | "message" | "thread" | "quiet";
 interface Wanted {
   part?: string | undefined;
   title?: string | undefined;
-  /** The task, for the plan when there is no room. */
+  /** The task, for the plan while the thread waits for room. */
   task: string;
   folder?: string | undefined;
   agent?: string | undefined;
@@ -331,6 +333,7 @@ export class Missions {
       },
       states: (id, parts) => this.#threads.standing(id, parts),
       noteStarted: (coordinator, session) => this.noteThread(coordinator, session, "started"),
+      wake: (id, part) => this.#telling.wake(id, part),
       background: (work) => this.#background(work),
     });
     this.#rules = new RuleChanges({ ...options, store: this.#store });
@@ -1188,15 +1191,19 @@ export class Missions {
       );
   }
 
+  #hasRoom(id: string): boolean {
+    this.#activeMission(id);
+    return this.#freePlaces(id) > this.suggestions.waiting(id);
+  }
+
   #checkRoom(id: string, isForCoordinator: boolean): void {
-    const { maxSessions } = this.#activeMission(id);
-    const running = this.#running(id);
-    if (running + this.suggestions.waiting(id) < maxSessions) return;
+    if (this.#hasRoom(id)) return;
+    const { maxSessions } = this.#store.get(id);
     if (isForCoordinator) this.#telling.refuse(id);
     throw new SessionLimitError(
       errorCode.limitReached,
-      running < maxSessions
-        ? "The person started threads that wait for room, and those come first. You are woken when one ends"
+      this.#freePlaces(id) > 0
+        ? "Other threads wait for room, and those come first. You are woken when one ends"
         : `${maxSessions} sessions of this project run already, the most that the person set. You are woken when one ends`,
     );
   }
@@ -1280,7 +1287,7 @@ export class Missions {
     if (this.#store.thread(mission.id, part.id)?.waitsSince != null)
       throw new ActionError(
         errorCode.notAllowed,
-        "The person has started this thread already. It begins when there is room",
+        "This thread is started already. It begins when there is room",
       );
     this.#checkPart(mission.id, part.id);
     this.#room.check(mission.id, { back: [part.id] });
@@ -1325,23 +1332,45 @@ export class Missions {
     const part = this.#partToStart(mission, wanted);
     const at = this.#folder(mission, wanted.folder);
     if (!at) throw new ActionError(errorCode.notFound, "The project has no folder with that id");
-    try {
-      this.#checkRoom(mission.id, true);
-    } catch (error) {
-      if (!isNew || !(error instanceof SessionLimitError)) throw error;
-      const detail = cutString(wanted.task, missionLimits.detail);
-      this.changeParts(mission.id, (parts) => parts.set(part.id, { ...part, detail }));
-      throw new SessionLimitError(
-        errorCode.limitReached,
-        `${error.message}. The task is kept in the plan as part ${part.id}. When you are woken, start it with this id as part, and not with a title`,
-      );
-    }
+    this.#checkRoom(mission.id, true);
     return {
       part,
       folder: at.id,
       worker: this.#worker(mission, wanted),
       ...this.#hold(mission.id, part.id, isNew ? part : undefined),
     };
+  }
+
+  /** Whether a thread is in the line, also while its session is being made. */
+  isInLine(session: string, part: string): boolean {
+    const { id } = this.coordinated(session);
+    return this.#store.hasPart(id, part) && this.#store.thread(id, part)?.waitsSince != null;
+  }
+
+  /** Whether a start has to wait in line. A part that had a session cannot, so it is refused. */
+  mustWait(session: string, part: string | undefined): boolean {
+    const { id } = this.coordinated(session);
+    const hadSession = part !== undefined && !!this.#part(id, part)?.session;
+    return !hadSession && !this.#hasRoom(id);
+  }
+
+  /** Puts a thread at the end of the line and gives its id. Refuses what could never start. */
+  async putInLine(session: string, wanted: Wanted, start: StoredStart, signal: AbortSignal) {
+    const mission = this.coordinated(session);
+    const find = () => this.#partToStart(this.#activeMission(mission.id), wanted);
+    find();
+    this.#conversation.checkMessage(session, { session });
+    const checked = await this.suggestions.check(mission.id, session, start);
+    const takes = takenKinds(this.#conversation.adapter(this.#worker(mission, wanted).agent));
+    const from: SentBy = { [sender]: { session, signal } };
+    await withPassedFiles(this.#options, from, start.message?.files, takes, false, () => {});
+    if (wanted.part !== undefined && this.isInLine(session, wanted.part)) return wanted.part;
+    const part = find();
+    const detail = part.detail || cutString(wanted.task, missionLimits.detail);
+    const state = part.state === "done" ? "next" : part.state;
+    const isNew = wanted.title !== undefined;
+    this.suggestions.enter(mission.id, session, { ...part, detail, state }, checked, isNew);
+    return part.id;
   }
 
   /**
@@ -1375,7 +1404,7 @@ export class Missions {
           });
         else if (isThere) this.#touch(mission);
         if (isThere) this.#refreshThreads(mission, new Set([part]), new Set([part]));
-        this.#fill(mission);
+        this.#arm(mission);
       },
     };
   }
@@ -1401,7 +1430,7 @@ export class Missions {
       throw new ActionError(
         errorCode.notAllowed,
         row?.waitsSince != null
-          ? "The person has started this thread, and it begins when there is room. Write to it then"
+          ? "This thread waits in line, and it begins when there is room. Write to it then"
           : isSuggested(row)
             ? "This is a suggestion that waits for the person. mission_suggest with its id changes it"
             : "This thread never started. Start it with mission_start_session and its id as part",
@@ -1871,6 +1900,8 @@ export class Missions {
       }
       this.#room.make(id, size);
       const saved = [...parts.values()].filter((part) => changed.has(part.id));
+      for (const { id: key, detail } of saved)
+        if (detail !== before.get(key)?.detail) this.suggestions.forgetMessage(id, key);
       const settled = saved.map((part) =>
         this.#savePart(id, before.get(part.id), part, "coordinator"),
       );
@@ -2336,7 +2367,7 @@ export class Missions {
     if (!isDeepStrictEqual({ cutOff, newsWaiting }, this.#waiting(mission))) this.#publish(id);
   }
 
-  /** Starts what waits for room, first what the person started. */
+  /** Starts what waits for room, first the line. */
   #fill(id: string): void {
     this.suggestions.next(id);
     if (!this.#closed) this.onRoom?.();
@@ -2381,7 +2412,10 @@ export class Missions {
     const parts = this.#store.parts(id);
     const dismissed = this.#store.dismissed(id);
     const rows = this.#store.threads(id);
-    const waits = (id: string) => isSuggested(rows.get(id)) || rows.get(id)?.waitsSince != null;
+    const waits = (id: string) => {
+      const { waitsSince = null, problem = null } = rows.get(id) ?? {};
+      return isSuggested(rows.get(id)) || waitsSince !== null || problem !== null;
+    };
     const free = tellable({
       news,
       works: [...this.#threads.goingOn(id)].some((part) => this.#store.hasPart(id, part)),

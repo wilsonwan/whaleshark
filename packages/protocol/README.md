@@ -3529,7 +3529,7 @@ The first of these states that fits is the one it has:
 | `archived`  | Its session was archived alone, not with the mission.                                                                                                                  | When it was archived.                                      |
 | `resolved`  | The part is done and nothing runs.                                                                                                                                     | `resolvedAt`.                                              |
 | `archived`  | It was turned down before it started. Its `session` is `null`, and this holds in an archived mission too.                                                              | When it was turned down.                                   |
-| `queued`    | A person asked to start it, and there was no room.                                                                                                                     | When they asked.                                           |
+| `queued`    | A person or the coordinator started it, and there was no room.                                                                                                         | When that was.                                             |
 | `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
 | `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
 | `working`   | A turn or a subagent runs, a queued message will go out by itself, it waits for a usage limit, or the coordinator still deals with a failure.                          | `workingSince` of its session, or else its `lastActivity`. |
@@ -3686,8 +3686,9 @@ part works while a session of it has a turn that waits for nobody, a subagent
 that runs, or a queued message that goes out by itself, and while it is `queued`. An end is told without
 waiting for the others when the person asked the coordinator for each one, when
 the coordinator said that it goes on after this part, when the plan has a part
-that can begin and is neither a suggestion nor `queued`, and when a start or a message of the coordinator was refused for
-lack of room since its last news. A question, a failure, a word to the
+that can begin and is neither a suggestion nor `queued`, and when a message of
+the coordinator was refused for lack of room since its last news. A start without
+room is not refused: the thread is `queued`. A question, a failure, a word to the
 coordinator and news of a pull request never wait for that. The coordinator is
 woken two seconds after the latest news that can be told, ten seconds after the
 first at most, and never during its turn.
@@ -3708,7 +3709,9 @@ turn starts and nobody is notified.
 When a session is started for a thread, or when the coordinator writes to one or
 suggests some, the timeline of the coordinator gets an item of the kind `threads`. Like the ones in `news`, its threads
 are called what they were called at that moment, and the item never changes. It
-starts no turn and wakes nobody. A client that does not announce
+starts no turn and wakes nobody. A thread that the coordinator started and that
+waits for room has `session` `null` there, and no second item comes when it
+starts. A client that does not announce
 `mission-thread-items` gets a `notice` in its place, with the same words as the
 line of the item, such as `Started a thread: Pair a phone`.
 
@@ -3746,8 +3749,9 @@ A card never changes. How its rows stand comes from the entities:
 them into a line and answers before any session is made, with the `state` of each
 in the order asked. As many as there is room for start at once, and the others
 when a thread ends its turn or `maxSessions` rises. The one that waits longest
-comes first, and all of them come before what the coordinator starts. The line is
-kept over a restart. It costs the coordinator no turn. A thread that started or
+comes first. What the coordinator starts without room waits in the same line, and
+until it is empty nothing else starts. The line is kept over a restart. It costs
+the coordinator no turn. A thread that started or
 waits already is returned as it stands, so the call can be repeated. It also
 starts a part that the coordinator only planned, and one that was turned down.
 

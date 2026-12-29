@@ -7,7 +7,6 @@ import {
   type ParsedParams,
   type PermissionMode,
   type Result,
-  type StartedSuggestion,
   type ThreadMention,
 } from "@whaleshark/protocol";
 import { requireDurableWrite } from "../full-disk.ts";
@@ -15,11 +14,14 @@ import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 import { ActionError, sender, type SentBy, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
+import { takenKinds } from "../adapter.ts";
 import {
   checkValues,
   resolveWorktree,
   startMode,
+  withPassedFiles,
   type Conversation,
+  type StoredFiles,
 } from "../tools/session-tools.ts";
 import { missionLink, type MissionLink } from "./link.ts";
 import type { PlanRoom } from "./old-parts.ts";
@@ -32,6 +34,7 @@ import {
 } from "./store.ts";
 import { isSuggested, readStart, SuggestionStore, type StoredStart } from "./suggestion-store.ts";
 import type { ThreadAct } from "./untold.ts";
+import { couldNotStart, marksOf, onlyChoices, withoutMessage } from "./waiting-starts.ts";
 
 /** How long the line rests after a start for which the computer had no room. */
 export const roomRetryMs = 30_000;
@@ -49,6 +52,7 @@ interface Host {
   sessions: Sessions;
   store: MissionStore;
   projects: Conversation["projects"];
+  attachments: StoredFiles;
   check: (params: ParsedParams<"sessions.start">) => Promise<void>;
   start: (
     params: ParsedParams<"sessions.start"> & SentBy & { [missionLink]: MissionLink },
@@ -78,6 +82,8 @@ interface Host {
   changed: (mission: string, parts: Iterable<string>, added?: Iterable<string>) => void;
   states: (mission: string, parts: ReadonlySet<string>) => { id: string; state: string }[];
   noteStarted: (coordinator: string, session: string) => void;
+  /** Tells the coordinator the next end of the thread at once. */
+  wake: (mission: string, part: string) => void;
   background: (work: Promise<void>) => void;
 }
 
@@ -106,26 +112,16 @@ const refusal = (code: string, { id, title }: SavedPart, text: string) =>
 
 /** What was kept with what is given now. What depends on a choice goes with that choice. */
 export function chooseAnew(kept: StoredStart, given: StoredStart): StoredStart {
-  const {
-    model,
-    thinkingLevel,
-    baseBranch,
-    branch,
-    worktree,
-    changed: _,
-    planned: __,
-    ...rest
-  } = kept;
+  const { model, thinkingLevel, baseBranch, branch, worktree, ...rest } = onlyChoices(kept);
   const isOther = (key: "agent" | "model" | "folder") =>
     given[key] !== undefined && given[key] !== kept[key];
   const keepsBranch = !isOther("folder") && given.worktree !== false;
-  const { changed: ___, planned: ____, ...chosen } = given;
   return withoutOpen({
     ...rest,
     ...(!isOther("agent") && !isOther("model") && { model, thinkingLevel }),
     ...(!isOther("folder") && { worktree }),
     ...(keepsBranch && { baseBranch, branch }),
-    ...withoutOpen(chosen),
+    ...withoutOpen(onlyChoices(given)),
   });
 }
 
@@ -134,7 +130,7 @@ const withoutOpen = (start: StoredStart): StoredStart =>
 
 /**
  * The threads that the coordinator suggests, the card in its chat that shows them, and the line of
- * those that a person started. No other thread of the project starts before the line is empty.
+ * those that wait for room. No other thread of the project starts before the line is empty.
  */
 export class Suggestions {
   readonly #host: Host;
@@ -177,7 +173,7 @@ export class Suggestions {
     };
   }
 
-  /** The parts that a person started and that wait for room. */
+  /** The parts that were started and wait for room. */
   line(mission: string): string[] {
     return this.#store.line(mission);
   }
@@ -225,7 +221,7 @@ export class Suggestions {
     const checked: SuggestedThread[] = [];
     for (const { thread, ...one } of threads) {
       const { start } = this.#planned(mission, { thread, ...one });
-      checked.push({ thread, ...one, start: await this.#check(mission, coordinator, start) });
+      checked.push({ thread, ...one, start: await this.check(mission, coordinator, start) });
     }
     const made = checked.map((one) => ({ ...this.#planned(mission, one), isNew: !one.thread }));
     const added = made.filter(({ isNew }) => isNew).map(({ part }) => part.id);
@@ -309,7 +305,7 @@ export class Suggestions {
   }
 
   /** Refuses what a start would refuse for good. Gives the choices as they are to be kept. */
-  async #check(id: string, coordinator: string, start: StoredStart): Promise<StoredStart> {
+  async check(id: string, coordinator: string, start: StoredStart): Promise<StoredStart> {
     const mission = this.#host.active(id);
     const conversation = this.#host.sessions.conversation();
     const { agent, model, thinkingLevel, baseBranch, branch } = start;
@@ -344,6 +340,37 @@ export class Suggestions {
     return this.#host.sessions.conversation().session(coordinator).mode;
   }
 
+  /** Puts a thread that the coordinator starts into the line, and its line into the chat. */
+  enter(id: string, coordinator: string, part: SavedPart, start: StoredStart, isNew: boolean) {
+    const { store, sessions, clock, db } = this.#host;
+    requireDurableWrite(db);
+    const now = clock.now();
+    const line = [this.#host.mention(coordinator, { ...part, session: null }, null)];
+    let settle = () => {};
+    const change = { adds: isNew ? 1 : 0, back: [part.id], named: [part.id] };
+    const isWritten = sessions.addThreads(coordinator, "started", line, () => {
+      this.#host.room.make(id, change);
+      store.savePart(id, part);
+      store.keepThread(id, part, now);
+      store.reopenThread(id, part.id, now);
+      this.#store.setStart(id, part.id, { ...start, fromCoordinator: true }, now);
+      this.#store.enter(id, part.id, now);
+      settle = this.#host.noteEdit(id, part.id, "suggested");
+      this.#host.save(store.get(id), true);
+    });
+    if (!isWritten)
+      throw new ActionError(errorCode.sessionBusy, "This chat is being moved. Try again later");
+    settle();
+    this.#host.changed(id, [part.id], isNew ? [part.id] : []);
+  }
+
+  /** Forgets the message that a thread was to begin with, as its task in the plan is new. */
+  forgetMessage(id: string, part: string): void {
+    const start = readStart(this.#host.store.thread(id, part)?.start);
+    if (start?.message)
+      this.#store.setStart(id, part, withoutMessage(start), this.#host.clock.now());
+  }
+
   /** Puts threads into the line, as a person's wish. It never waits for a session. */
   startThreads({
     id,
@@ -367,6 +394,8 @@ export class Suggestions {
         this.#host.room.make(id, { back: wanted.map(idOf), named: threads });
         const settled = wanted.map((part) => {
           store.keepThread(id, part, now);
+          const { fromCoordinator, ...start } = readStart(rows.get(part.id)?.start) ?? {};
+          if (fromCoordinator) this.#store.setStart(id, part.id, start, now);
           this.#store.enter(id, part.id, now);
           return this.#host.noteEdit(id, part.id, "started");
         });
@@ -413,7 +442,7 @@ export class Suggestions {
       store.savePart(id, { ...part, detail: task, updatedAt: now });
       store.keepThread(id, part, now);
       const start = readStart(row?.start) ?? { planned: true as const };
-      this.#store.setStart(id, thread, { ...start, changed: true }, now);
+      this.#store.setStart(id, thread, { ...withoutMessage(start), changed: true }, now);
       this.#host.save(mission, false);
       return this.#host.noteEdit(id, thread, "changed");
     });
@@ -481,13 +510,11 @@ export class Suggestions {
       const mode = startMode(conversation, worker.agent, ceiling);
       const { worktree, base } = resolveWorktree(this.#host, folder.id, start);
       const title = cutString(conversation.scrub(coordinator, part.title), maxTitleLength);
-      const suggestion: StartedSuggestion = start.changed ? { changed: true } : {};
       const from: SentBy = {
         [sender]: {
           session: coordinator,
           signal,
-          suggestion,
-          isPersonsWish: true,
+          ...marksOf(start),
           check: () => void this.#host.active(id),
         },
       };
@@ -501,8 +528,20 @@ export class Suggestions {
       });
       session = made.session.id;
       this.#host.sessions.rename({ session, title });
-      from[sender].accepted = () => this.#host.noteStarted(coordinator, made.session.id);
-      await this.#host.send({ session, text: part.detail || part.title, ...from });
+      from[sender].accepted = () => {
+        if (start.wakeMe) this.#host.wake(id, key);
+        if (!start.fromCoordinator) this.#host.noteStarted(coordinator, made.session.id);
+      };
+      const { text = part.detail || part.title, files } = start.message ?? {};
+      const takes = takenKinds(conversation.adapter(worker.agent));
+      await withPassedFiles(this.#host, from, files, takes, false, (attachments) =>
+        this.#host.send({
+          session: made.session.id,
+          text,
+          ...(attachments && { attachments, again: true }),
+          ...from,
+        }),
+      );
     } catch (error) {
       try {
         const isOtherMode = ceiling !== undefined && this.#modeOf(id) !== ceiling;
@@ -539,11 +578,20 @@ export class Suggestions {
     if (noRoom.has(code)) return this.#rest(id);
     const problem = this.#host.sessions.hideGiven(problemWords(error));
     try {
-      this.#host.durable(() => this.#store.fail(id, part, problem, this.#host.clock.now()));
+      this.#host.durable(() => this.#leave(id, part, problem));
     } catch (error) {
       if (!(error instanceof MethodError)) throw error;
       this.#rest(id);
     }
+  }
+
+  #leave(id: string, key: string, problem: string): void {
+    const { store, clock } = this.#host;
+    const at = clock.now();
+    this.#store.fail(id, key, problem, at);
+    const part = store.parts(id).find((one) => one.id === key);
+    if (part && readStart(store.thread(id, key)?.start)?.fromCoordinator)
+      store.addNews(id, { kind: "failed", session: null, text: couldNotStart(part, problem), at });
   }
 
   async #undo(session: string): Promise<void> {

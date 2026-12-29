@@ -10,9 +10,11 @@ import {
 import { z } from "zod";
 import { takenKinds } from "../adapter.ts";
 import { cutString } from "../item-size.ts";
+import type { StoredStart } from "../missions/suggestion-store.ts";
 import { chooseAnew } from "../missions/suggestions.ts";
 import { quietWords } from "../missions/quiet-words.ts";
 import { threadLink } from "../missions/thread-link.ts";
+import { waiting } from "../missions/waiting-starts.ts";
 import { ActionError, maxForwardedMessageLength, sender, type SentBy } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import {
@@ -113,9 +115,11 @@ async function start(
   started: number,
 ) {
   server.missions.checkMayStart(caller);
-  const { part, title, text, personsWords, begins, wakeMe, ...wanted } = given;
+  if (given.part !== undefined && server.missions.isInLine(caller, given.part))
+    return waiting(given.part);
+  const { part, title, text, personsWords, begins, wakeMe, ...chosen } = given;
   const project = server.missions.coordinated(caller).id;
-  const choices = { ...wanted, folder: server.missions.folderNamed(project, wanted.folder) };
+  const choices = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder) };
   const kept = part === undefined ? undefined : server.missions.keptSuggestion(caller, part);
   const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
     ? chooseAnew(kept.start, choices)
@@ -135,7 +139,7 @@ async function start(
         );
       });
   const note = message.passed?.forwarded.note;
-  const place = server.missions.reserve(caller, {
+  const wanted = {
     part,
     title:
       title && cutString(server.scrub(caller, withThreadTitles(title)), missionLimits.partTitle),
@@ -144,7 +148,18 @@ async function start(
     agent,
     model,
     thinkingLevel,
-  });
+  };
+  if (server.missions.mustWait(caller, part)) {
+    const start: StoredStart = {
+      ...(kept ? chooseAnew(kept.start, choices) : { ...choices, planned: true }),
+      ...(usesTask && kept!.start.changed && { changed: true }),
+      ...(!usesTask && { message: { text: message.text, ...message.passed } }),
+      ...(wakeMe && { wakeMe }),
+    };
+    const thread = await server.missions.putInLine(caller, wanted, start, signal);
+    return { ...waiting(thread), ...passedOn(message) };
+  }
+  const place = server.missions.reserve(caller, wanted);
   let sent = false;
   try {
     const result = await startSession(
@@ -271,7 +286,7 @@ export const threadTools = [
   tool({
     name: "mission_start_session",
     title: "Start a thread",
-    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. When the person's message has one subject, begin the thread with personsWords, also when it says things like “in a new thread”: it gets their latest message with its files, word for word, or with begins, its first words, an earlier one. text is then a note of what else it has to know: what “the first of them” means, how to commit, which files belong to others. Write the task yourself only when the message has several subjects or the work does not come from one. For a suggestion that the person said yes to, its id as part is enough. The thread gets the goal, rules and memory by itself, and at most your permissions. Give another agent or model only when the person wants it for this task. folder takes the name or the id of a folder. ${wakeMeHelp} Refused without room: a task with a title is then kept in the plan. You are woken when there is news.`,
+    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. When the person's message has one subject, begin the thread with personsWords, also when it says things like “in a new thread”: it gets their latest message with its files, word for word, or with begins, its first words, an earlier one. text is then a note of what else it has to know: what “the first of them” means, how to commit, which files belong to others. Write the task yourself only when the message has several subjects or the work does not come from one. For a suggestion that the person said yes to, its id as part is enough. The thread gets the goal, rules and memory by itself, and at most your permissions. Give another agent or model only when the person wants it for this task. folder takes the name or id of a folder. ${wakeMeHelp} Without room it waits in line and starts by itself. You are woken when there is news.`,
     input: startInput,
     askFirst: true,
     run: start,

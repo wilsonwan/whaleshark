@@ -526,9 +526,10 @@ test("while its session is made a thread is queued, starting, and cannot be take
       parts.delete(thread);
     }),
   ).toThrow(/works on this part/);
-  expect(await refused(h, chief, "mission_start_session", { part: thread })).toMatch(
-    /started this thread already|works on this part/,
-  );
+  expect(await h.result("mission_start_session", { part: thread }, chief)).toMatchObject({
+    thread,
+    waits: true,
+  });
   go();
   await settle();
   expect((await threadOf(h, id, thread)).state).toBe("working");
@@ -609,17 +610,17 @@ test("a raised limit moves the line, and the coordinator waits behind it", async
   const missions = h.optionsForTools.conversation!().missions;
   const free = vi.spyOn(missions.suggestions, "next").mockImplementation(() => {});
   await h.ask("missions.update", { id, maxSessions: 2 });
-  const first = /The person started threads that wait for room/;
-  expect(await refused(h, chief, "mission_start_session", { title: "Mine", text: "Go" })).toMatch(
-    first,
-  );
+  const input = { title: "Mine", text: "Go" };
+  const mine = await h.result<{ thread: string }>("mission_start_session", input, chief);
+  expect(mine).toMatchObject({ waits: true });
   expect(await refused(h, chief, "mission_follow_up", { thread: rested, text: "Go on" })).toMatch(
-    first,
+    /Other threads wait for room/,
   );
   free.mockRestore();
   await h.ask("missions.update", { id, maxSessions: 3 });
   await settle();
-  expect(await statesOf(h, id, one, two)).toEqual(["working", "working"]);
+  expect(await statesOf(h, id, one, two, mine.thread)).toEqual(["working", "working", "working"]);
+  await h.ask("missions.update", { id, maxSessions: 4 });
   await h.result("mission_follow_up", { thread: rested, text: "Go on" }, chief);
   await settle();
   expect(h.data(old).state).toBe("working");
@@ -951,9 +952,10 @@ test("a yes in the chat starts a suggestion with what it was suggested with", as
   expect(h.chat(second)[0]!.suggestion).toEqual({});
   await h.ask("missions.update", { id, maxSessions: 2 });
   await start(h, id, three);
-  expect(await refused(h, chief, "mission_start_session", { part: three })).toMatch(
-    /started this thread already/,
-  );
+  expect(await h.result("mission_start_session", { part: three }, chief)).toMatchObject({
+    thread: three,
+    waits: true,
+  });
   expect(await refused(h, chief, "mission_follow_up", { thread: three, text: "Go" })).toMatch(
     /begins when there is room/,
   );

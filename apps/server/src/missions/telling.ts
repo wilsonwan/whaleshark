@@ -41,7 +41,7 @@ export class Telling {
     this.#db.prepare("DELETE FROM settings WHERE name=? AND value=?").run(name, value);
   }
 
-  /** A start or a message of the coordinator was refused for lack of room. */
+  /** A message of the coordinator, or the start of a part that had a session, found no room. */
   refuse(mission: string): void {
     this.#set(roomKey(mission), newId());
   }

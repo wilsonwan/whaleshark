@@ -191,14 +191,13 @@ test("a move does not change the time of the project a second time", async () =>
   expect(new Set(times)).toEqual(new Set([h.clock.now()]));
 });
 
-test("a task that is kept because nothing more may work makes room too", async () => {
+test("a thread that waits in line because nothing more may work makes room too", async () => {
   const h = setup();
   const { id, chief, first } = await full(h, { maxSessions: 1 });
   const [other] = await addParts(h, chief, "Works");
   await launchPart(h, chief, other!);
-  expect(await refused(h, chief, "mission_start_session", { title: "Kept", text: "Go" })).toMatch(
-    /The task is kept in the plan/,
-  );
+  const input = { title: "Kept", text: "Go" };
+  expect(await h.result("mission_start_session", input, chief)).toMatchObject({ waits: true });
   const parts = await planOf(h, id);
   expect(parts).toHaveLength(fullPlan);
   expect(parts.at(-1)).toMatchObject({ title: "Kept", detail: "Go" });

@@ -471,10 +471,10 @@ back from the archive or take away its end.
 In a project with very many threads, the list leaves out those that were finished longest ago. You
 still reach them from the chat and the search.
 
-A thread that you started from a suggestion waits in line when as many threads work as the project may
-have at once. It then says "Starts when there is room". The threads in line start by themselves, in
-their order, also when the server was restarted in between. Runs of [automations](#follow-it) that
-wait for room come after them.
+A thread waits in line when as many threads work as the project may have at once, whether you started
+it from a suggestion or the coordinator started it. It then says "Starts when there is room". The
+threads in line start by themselves, in their order, also when the server was restarted in between.
+Runs of [automations](#follow-it) that wait for room come after them.
 
 A blue dot means that there is something you have not read.
 

@@ -26,7 +26,7 @@ export interface ThreadFacts {
   createdAt: number;
   /** When the person turned it down, which counts only before it has started. */
   dismissedAt: number | null;
-  /** When a person asked to start it and there was no room. */
+  /** When it was started and there was no room. */
   waitsSince: number | null;
   /** Null before it has started. */
   session: ThreadSession | null;
