@@ -3889,14 +3889,16 @@ optional `delivery`:
   when the agent has no `steer`, and while a question or a permission is
   open. A message that waited for this reason goes out after the turn, not
   after the answer.
-- `fresh`: the message waits until nothing works in the session. Then the
-  server starts the agent anew without a summary, as `sessions.switchAgent`
-  with `giveSummary: false` does, and gives it the message. It leaves the
-  new start out when the agent has had no message since the last one. A
-  person who edits the waiting message or sends it at once makes it their
-  own, for the agent that is there. When a new agent cannot be started, for
-  example because its program is gone or it is turned off, the message is
-  `held` in the queue and a notice says why.
+- `fresh`: the message waits until nothing works in the session. While it
+  waits for something other than a turn, such as a background command, the
+  messages behind it in the queue go out first. Then the server starts the
+  agent anew without a summary, as `sessions.switchAgent` with `giveSummary:
+  false` does, and gives it the message. It leaves the new start out when
+  the agent has had no message since the last one. A person who edits the
+  waiting message or sends it at once makes it their own, for the agent that
+  is there. When a new agent cannot be started, for example because its
+  program is gone or it is turned off, the message is `held` in the queue
+  and a notice says why.
 
 The server never stores or returns `queue`: the field is then absent. An
 update with a `self` target of the same session and without `delivery` keeps

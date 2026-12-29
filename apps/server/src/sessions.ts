@@ -534,7 +534,7 @@ export class Sessions implements ToolSessions {
   readonly #cutOff: CutOffStore;
   readonly #starterTurns: StarterTurns;
   #goOnTimer: unknown;
-  #waitingDrains = new Map<Live, unknown>();
+  #waitingDrains = new Map<Live, { timer: unknown; ms: number; version: number }>();
   /** The holds that show the sessions as working until they go on after a restart. */
   #goOnHolds = new Map<string, Live["hold"]>();
   readonly usage: UsageHistory;
@@ -4033,7 +4033,7 @@ export class Sessions implements ToolSessions {
     const scheduledWork = this.#schedules?.close();
     this.#clock.clearTimeout(this.#wakeTimer);
     this.#clock.clearTimeout(this.#goOnTimer);
-    for (const timer of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
+    for (const { timer } of this.#waitingDrains.values()) this.#clock.clearTimeout(timer);
     this.#waitingDrains.clear();
     const closing: Promise<void>[] = [this.#titles.close()];
     for (const live of [...this.#sessions.values(), ...this.#heldArchived.values()]) {
@@ -7417,8 +7417,10 @@ export class Sessions implements ToolSessions {
   }
 
   #drainLater(live: Live, ms: number): void {
-    if (this.#closed || this.#waitingDrains.has(live)) return;
     const version = live.stopVersion;
+    const waiting = this.#waitingDrains.get(live);
+    if (this.#closed || (waiting?.version === version && waiting.ms <= ms)) return;
+    if (waiting) this.#clock.clearTimeout(waiting.timer);
     const timer = this.#clock.setTimeout(
       () =>
         this.#guard(() => {
@@ -7430,12 +7432,14 @@ export class Sessions implements ToolSessions {
             this.#sendsWaiting(live) &&
             !live.turn &&
             live.record.archivedAt === null
-          )
-            this.#drain(live);
+          ) {
+            if (ms === lookAgainMs && this.#keepsFresh(live)) this.#drainLater(live, ms);
+            else this.#drain(live);
+          }
         }),
       ms,
     );
-    this.#waitingDrains.set(live, timer);
+    this.#waitingDrains.set(live, { timer, ms, version });
   }
 
   #drain(live: Live): void {
@@ -7483,6 +7487,7 @@ export class Sessions implements ToolSessions {
       const next = this.#nextToSend(live);
       if (next?.fresh) return this.#freshFailed(live, next, error);
       if (error.code === errorCode.storageFull) this.#drainLater(live, storageRetryMs);
+      else if (this.#keepsFresh(live)) this.#drainLater(live, lookAgainMs);
       this.#options.log(`Deferred queue drain for session ${live.record.id}: ${error.code}`);
     };
     try {
@@ -7503,22 +7508,32 @@ export class Sessions implements ToolSessions {
   }
 
   #nextToSend(live: Live): QueuedEntry | undefined {
-    return live.queue.find((entry) => this.#goesOut(live, entry));
+    const keepsFresh = this.#keepsFresh(live);
+    return live.queue.find((entry) => this.#goesOut(live, entry) && !(keepsFresh && entry.fresh));
+  }
+
+  /** Whether a message waits for a fresh agent until nothing works in the session any more. */
+  #keepsFresh(live: Live): boolean {
+    return live.queue.some(waitsFresh) && this.#worksStill(live);
   }
 
   #deliverNext(
     live: Live,
     goesOut = ({ kind }: QueuedEntry): boolean => kind === "follow-up",
   ): void {
-    const entry = live.queue.find((queued) => goesOut(queued) && this.#canDeliver(live, queued));
+    const keepsFresh = this.#keepsFresh(live);
+    if (keepsFresh) this.#drainLater(live, lookAgainMs);
+    const entry = live.queue.find(
+      (queued) =>
+        goesOut(queued) && !(keepsFresh && queued.fresh) && this.#canDeliver(live, queued),
+    );
     if (entry === undefined) return;
     if (entry.fresh) this.#deliverFresh(live, entry).catch(this.#escalate);
     else this.#deliverEntry(live, entry);
   }
 
-  /** Starts the agent anew and sends it the message, once nothing works in the session any more. */
+  /** Starts the agent anew and sends it the message. */
   async #deliverFresh(live: Live, entry: QueuedEntry): Promise<void> {
-    if (this.#worksStill(live)) return this.#drainLater(live, lookAgainMs);
     const { id, agent } = live.record;
     const version = live.stopVersion;
     try {

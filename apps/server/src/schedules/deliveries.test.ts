@@ -1,12 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, onTestFinished, test } from "vite-plus/test";
-import type { ParsedParams, Schedule } from "@whaleshark/protocol";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { errorCode, type ParsedParams, type Schedule } from "@whaleshark/protocol";
 import type { AdapterEvent, AgentCheck } from "../adapter.ts";
+import { Attachments } from "../attachments/attachments.ts";
 import { Directory } from "../directory.ts";
+import { MethodError } from "../method-error.ts";
+import { storageFull } from "../full-disk.ts";
 import type { Call } from "../methods.ts";
 import { Sessions } from "../sessions.ts";
+import { Timeline } from "../timeline.ts";
 import { memoryDatabase, setupHandlers } from "../test-connection.ts";
 import { TestClock, testAdapter } from "../test-sessions.ts";
 
@@ -337,6 +341,111 @@ test("fresh waits for the turn, a subagent and the background, and ends none of 
   h.clock.advance(5 * minute);
   await h.settle();
   expect(h.kinds(session)).toEqual(["First", "agent-switch", prompt]);
+});
+
+test("a fresh message that waits for the background lets the messages behind it go out", async () => {
+  const h = setup();
+  const session = h.start();
+  const id = await h.create(into(session, "fresh"));
+  await h.send(session);
+  await h.report(command);
+  await h.report(done);
+  await h.run(id);
+  await h.send(session, "Second");
+  h.sessions.send({ session, text: "Third", delivery: "queue" });
+  h.sessions.send({ session, text: "Fourth", delivery: "queue" });
+  await h.report(done);
+  expect(h.turns()).toEqual([["First", "Second", "Third"]]);
+  await h.report(done);
+  expect(h.turns()).toEqual([["First", "Second", "Third", "Fourth"]]);
+  await h.report(done);
+  h.clock.advance(minute);
+  await h.settle();
+  expect(h.queue(session)).toMatchObject([{ kind: "follow-up", text: prompt }]);
+  expect(h.opened[0]).toMatchObject({ closes: 0, interrupts: 0 });
+  await h.report({ type: "background", works: [] });
+  h.clock.advance(minute);
+  await h.settle();
+  expect(h.turns()).toEqual([["First", "Second", "Third", "Fourth"], [prompt]]);
+  expect(h.queue(session)).toEqual([]);
+});
+
+test("behind a waiting fresh message, one that met a full disk is sent a second later", async () => {
+  const h = setup();
+  const session = h.start();
+  const id = await h.create(into(session, "fresh"));
+  await h.send(session);
+  await h.report(command);
+  await h.report(done);
+  await h.run(id);
+  await h.send(session, "Second");
+  h.sessions.send({ session, text: "Third", delivery: "queue" });
+  const begin = vi.spyOn(Timeline.prototype, "beginTurn").mockImplementationOnce(() => {
+    throw storageFull();
+  });
+  onTestFinished(() => begin.mockRestore());
+  await h.report(done);
+  expect(h.turns()).toEqual([["First", "Second"]]);
+  h.clock.advance(1000);
+  await h.settle();
+  expect(h.turns()).toEqual([["First", "Second", "Third"]]);
+  expect(h.queue(session)).toMatchObject([{ kind: "follow-up", text: prompt }]);
+});
+
+test("a message that cannot be sent is reported once while a fresh one waits", async () => {
+  const h = setup();
+  const session = h.start();
+  const id = await h.create(into(session, "fresh"));
+  await h.send(session);
+  await h.report(command);
+  await h.report(done);
+  await h.run(id);
+  await h.send(session, "Second");
+  h.sessions.send({ session, text: "Third", delivery: "queue" });
+  const files = vi.spyOn(Attachments.prototype, "requireFiles").mockImplementation(() => {
+    throw new MethodError(errorCode.notFound, "It is gone");
+  });
+  onTestFinished(() => files.mockRestore());
+  await h.report(done);
+  for (let i = 0; i < 3; i++) {
+    h.clock.advance(minute);
+    await h.settle();
+  }
+  expect(h.items(session).filter(({ kind }) => kind === "notice")).toHaveLength(1);
+  expect(h.queue(session)).toMatchObject([{ text: prompt }, { text: "Third" }]);
+  files.mockRestore();
+  await h.report({ type: "background", works: [] });
+  h.clock.advance(minute);
+  await h.settle();
+  await h.report(done);
+  expect(h.turns()).toEqual([
+    ["First", "Second"],
+    [prompt, "Third"],
+  ]);
+});
+
+test("a stop does not keep a later look at the waiting fresh message from being made", async () => {
+  const h = setup();
+  const session = h.start();
+  const id = await h.create(into(session, "fresh"));
+  await h.send(session);
+  await h.report(command);
+  await h.report(done);
+  await h.run(id);
+  await h.send(session, "Second");
+  const stopping = h.sessions.stop({ session });
+  await h.report({ type: "turn-ended", outcome: "interrupted" });
+  await stopping;
+  await h.send(session, "Third");
+  await h.report(command);
+  await h.report(done);
+  await h.report({ type: "background", works: [] });
+  for (let i = 0; i < 2; i++) {
+    h.clock.advance(minute);
+    await h.settle();
+  }
+  expect(h.turns().at(-1)).toEqual([prompt]);
+  expect(h.queue(session)).toEqual([]);
 });
 
 test("a run that failed or was stopped does not hold the next fresh one", async () => {
