@@ -308,6 +308,47 @@ test("timeline and queue writes leave a session report warm while a rename chang
   expect(times).toEqual([]);
 });
 
+test("starting an empty conversation reuses a report until the conversation owns agent history", async () => {
+  const times = traceReads();
+  history.record(session, { seq: 1, at: 1 }, answer);
+  const rows = [example(span)];
+  native.snapshot = async () => ({ rows, scanning: false });
+  const question = { ...range, since: 1 };
+  const first = await usageReport(history, question);
+  expect(first.totals.turns).toBe(2);
+  expect(times.splice(0)).toEqual([1]);
+
+  db.exec(`INSERT INTO sessions(id,project_id,agent,title,state,created,last_activity,seq)
+    VALUES ('new','p','pi','New','done',2,2,0)`);
+  expect(await usageReport(history, question)).toEqual(first);
+  expect(times).toEqual([]);
+  db.exec("UPDATE sessions SET agent_reference='outside' WHERE id='new'");
+  expect(await usageReport(history, question)).toEqual(first);
+  expect(times).toEqual([]);
+
+  history.takeOver("pi", "outside", span);
+  expect((await usageReport(history, question)).totals.turns).toBe(1);
+  db.exec("UPDATE sessions SET agent_reference=NULL WHERE id='new'");
+  expect(await usageReport(history, question)).toEqual(first);
+});
+
+test("a removed conversation only claims agent history while its reference is present", async () => {
+  const rows = [example(0), watch(example(1))];
+  native.snapshot = async () => ({ rows, scanning: false });
+  const question = { ...range, since: 1 };
+  const first = await usageReport(history, question);
+  expect(first.totals.turns).toBe(1);
+  watched.clear();
+  const save = db.prepare("INSERT OR REPLACE INTO removed_sessions VALUES ('old','pi',?,'Old')");
+  save.run(null);
+  expect(await usageReport(history, question)).toEqual(first);
+  expect(watched.size).toBe(0);
+  save.run("outside");
+  expect((await usageReport(history, question)).totals.turns).toBe(0);
+  save.run(null);
+  expect(await usageReport(history, question)).toEqual(first);
+});
+
 test("reading the first 2,000 of 2,100 sessions again reuses all ten pages", async () => {
   const times = traceReads();
   history.record(session, { seq: 1, at: 1 }, answer);

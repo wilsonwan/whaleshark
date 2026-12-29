@@ -2,6 +2,7 @@ import { hash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { NativeUsage } from "./native-log.ts";
 import { addNative, nativeBlocks, type Source } from "./native-blocks.ts";
+import { ownsHistory } from "./report-server.ts";
 import { type Question, Share } from "./report-sums.ts";
 
 type Rows = NativeUsage[];
@@ -20,9 +21,7 @@ function lowerBound(rows: Rows, at: number) {
 function managed(db: DatabaseSync) {
   const rows =
     db.prepare(`SELECT agent,agent_reference,coalesce(cli_usage.created,0) AS created FROM (
-    SELECT s.agent,s.agent_reference FROM sessions s WHERE s.agent_reference IS NOT NULL
-      AND EXISTS (SELECT 1 FROM usage u WHERE u.session_id=s.id AND u.agent=s.agent)
-    UNION ALL SELECT s.agent,s.agent_reference FROM sessions s JOIN cli_usage USING(agent,agent_reference)
+    SELECT s.agent,s.agent_reference FROM sessions s WHERE ${ownsHistory("s")}
     UNION ALL SELECT agent,agent_reference FROM removed_sessions WHERE agent_reference IS NOT NULL
     UNION ALL SELECT agent,agent_reference FROM side_chat_copies) refs LEFT JOIN cli_usage USING(agent,agent_reference)`);
   const owned = new Map<string, number>();

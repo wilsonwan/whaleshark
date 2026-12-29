@@ -49,6 +49,12 @@ interface Stored {
 
 const empty: Stored = { shares: [], first: Infinity, last: -Infinity, bytes: 64 };
 
+export function ownsHistory(row: "s" | "old" | "new") {
+  return `${row}.agent_reference IS NOT NULL AND (
+    EXISTS (SELECT 1 FROM usage u WHERE u.session_id=${row}.id AND u.agent=${row}.agent)
+    OR EXISTS (SELECT 1 FROM cli_usage c WHERE c.agent=${row}.agent AND c.agent_reference=${row}.agent_reference))`;
+}
+
 export class StoredUsage {
   #version = 0;
   #ownership = 0;
@@ -109,10 +115,20 @@ export class StoredUsage {
     })) {
       const changed = fields.map((field) => `old.${field} IS NOT new.${field}`).join(" OR ");
       const notify = `BEGIN SELECT usage_links_changed('${table}'); END;`;
-      db.exec(`CREATE TEMP TRIGGER usage_${table}_inserted AFTER INSERT ON ${table} ${notify}
-        CREATE TEMP TRIGGER usage_${table}_deleted AFTER DELETE ON ${table} ${notify}
+      const session = table === "sessions" || table === "removed_sessions";
+      const linked = (row: "s" | "old" | "new") => {
+        if (table === "sessions") return ownsHistory(row);
+        return session ? `${row}.agent_reference IS NOT NULL` : "1";
+      };
+      const insert = session
+        ? `BEFORE INSERT ON ${table} WHEN ${linked("new")} OR EXISTS
+            (SELECT 1 FROM ${table} s WHERE s.id=new.id AND ${linked("s")})`
+        : `AFTER INSERT ON ${table}`;
+      db.exec(`CREATE TEMP TRIGGER usage_${table}_inserted ${insert} ${notify}
+        CREATE TEMP TRIGGER usage_${table}_deleted AFTER DELETE ON ${table}
+          WHEN ${linked("old")} ${notify}
         CREATE TEMP TRIGGER usage_${table}_updated AFTER UPDATE OF ${fields.join(",")} ON ${table}
-          WHEN ${changed} ${notify}`);
+          WHEN (${changed}) AND (${linked("old")} OR ${linked("new")}) ${notify}`);
     }
   }
 
