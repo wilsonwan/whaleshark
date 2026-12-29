@@ -192,11 +192,12 @@ Groups without a thread are left out. Press a heading to fold or unfold a group.
 stays folded in that project, on this device. **Resolved** and **Archived** are folded at first, and
 again each time the app starts.
 
-You resolve a thread when you are done with it. The coordinator does so when nothing is left to do in
-it, and the thread then says "The coordinator resolved this thread." Its session, branch and pull request stay as they are. If the
-thread only waits for the answer to a question, its turn is stopped and the question is closed. A new
-message to a resolved thread opens it again, whether you, the coordinator, another session or an
-automation writes it. If the project had reached its goal, it is at work again.
+You resolve a thread when you are done with it. The coordinator does so when nothing is left to do
+in it, and the thread then says "The coordinator resolved this thread." Its session, branch and pull
+request stay as they are. If the thread only waits for the answer to a question, its turn is stopped
+and the question is closed. A new message to a resolved thread opens it again, whether you, the
+coordinator, another session or an automation writes it. If the project had reached its goal, it is
+at work again.
 
 A blue dot means that there is something you have not read.
 
@@ -231,13 +232,14 @@ press Shift+F10. While it is open, a letter presses an entry:
 - **Earlier sessions** lists the sessions that worked on the thread before.
 - **Resolve** or **Open again** (A).
 
-The **Thread menu** of the open thread has the same entries. The menu of its page has **Resolve** and
-**Open again**.
+The **Thread menu** of the open thread has these entries too, except **Mark as unread**. It also has
+**Previous thread** and **Next thread**. The menu of its page has **Resolve** and **Open again**.
 
 #### Resolving threads
 
-**Resolve** asks nothing. A notice with **Undo** stays for 8 seconds, and Ctrl+Z in the list does the
-same. A thread cannot be resolved while it works or asks for a permission. A pinned thread leaves
+**Resolve** asks nothing. A notice with **Undo** stays for 8 seconds, and Ctrl+Z in the list does
+the same. A thread cannot be resolved while it works or asks for a permission. If it waits for an
+answer, its question is closed, and **Undo** does not bring that back. A pinned thread leaves
 **Pinned** when it is resolved, and is there again when it is opened again.
 
 To resolve several threads, point at a row and tick the box in the place of its sign. Then press
