@@ -50,11 +50,12 @@ internal val LocalAgentDetails = staticCompositionLocalOf<Map<String, AgentDetai
 @Composable
 private fun Machine.agentDetails(): Map<String, AgentDetail>? {
     val directory = sessions?.link?.directory?.snapshot ?: return null
-    return remember(directory) {
-            directory.map { it.settings()?.agentDetails }.distinctUntilChanged()
+    val (now, later) =
+        remember(directory) {
+            directory.value.settings()?.agentDetails to
+                directory.map { it.settings()?.agentDetails }.distinctUntilChanged()
         }
-        .collectAsState(directory.value.settings()?.agentDetails)
-        .value
+    return later.collectAsState(now).value
 }
 
 /**
