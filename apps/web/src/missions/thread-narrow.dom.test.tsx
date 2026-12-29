@@ -1,8 +1,16 @@
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, test } from "vite-plus/test";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { resetProjectPanes } from "../layout";
 import { currentConversation, openPlaceKey, showSession } from "../sessions";
-import { currentView, getHistory, goBack, renderApp, setWindowSize, showView } from "../test/app";
+import {
+  currentView,
+  fakeDesktopWindow,
+  getHistory,
+  goBack,
+  renderApp,
+  setWindowSize,
+  showView,
+} from "../test/app";
 import { friendsSource, missionId } from "../test/missions";
 import { useFastClock } from "../test/fast-clock";
 import { onComputer } from "../test/sessions";
@@ -96,4 +104,94 @@ test("a window that grows shows both, and one that shrinks the chat", async () =
   act(() => setWindowSize(600));
   await waitFor(() => expect([hasChat(), hasReply()]).toEqual([true, false]));
   expect(view()).toEqual(laptop);
+});
+
+describe("the bar in a very narrow window", () => {
+  const bar = () => within(button("Thread menu").parentElement!.parentElement!);
+  const inBar = (name: string) => bar().queryByRole("button", { name }) !== null;
+  const moved = ["Bottom pane", "Session summary"];
+  const entries = () => screen.getAllByRole("menuitem").map((item) => item.textContent);
+  const isBottomOpen = () => screen.queryByRole("region", { name: "Bottom pane" }) !== null;
+
+  /** Without it, a conversation is taken for as wide as it can be. */
+  beforeEach(() => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function openThread({ width, isCalm = true }: { width: number; isCalm?: boolean }) {
+    const source = friendsSource();
+    if (isCalm)
+      vi.spyOn(source, "usageLimits").mockResolvedValue({ ok: true, value: { agents: [] } });
+    const { window } = fakeDesktopWindow();
+    const app = renderApp({ source, width, desktop: { window } });
+    act(() => showView(list));
+    await screen.findByText(/^Joining works now/);
+    act(() => showSession(source, "laptop"));
+    await reply();
+    return { ...app, source };
+  }
+
+  test("its menu opens the bottom pane and the summary with the keyboard", async () => {
+    const { user } = await openThread({ width: 420 });
+    await waitFor(() => expect(moved.map(inBar)).toEqual([false, false]));
+    for (const name of ["Close", "Show the chat", /^Back to the threads/])
+      expect(bar().getByRole("button", { name })).toBeTruthy();
+
+    const openMenu = async () => {
+      act(() => button("Thread menu").focus());
+      await user.keyboard("{Enter}");
+      const first = await screen.findByRole("menuitem", { name: /^Bottom pane/ });
+      await waitFor(() => expect(document.activeElement).toBe(first));
+    };
+    await openMenu();
+    expect(entries().slice(0, 2)).toEqual([expect.stringMatching(/^Bottom pane/), moved[1]]);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(isBottomOpen()).toBe(true));
+    await user.keyboard("{Control>}`{/Control}");
+    await waitFor(() => expect(isBottomOpen()).toBe(false));
+
+    await openMenu();
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("menuitem", { name: "Session summary" }),
+      ),
+    );
+    await user.keyboard("{Enter}");
+    const summary = await screen.findByRole("dialog", { name: "Session summary" });
+    await waitFor(() => expect(summary.contains(document.activeElement)).toBe(true));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(button("Thread menu")));
+    expect(screen.queryByRole("dialog", { name: "Session summary" })).toBeNull();
+  });
+
+  test("a wider one has the buttons and not the entries", async () => {
+    const { user } = await openThread({ width: 600 });
+    expect(moved.map(inBar)).toEqual([true, true]);
+    await user.click(button("Thread menu"));
+    await screen.findByRole("menuitem", { name: "Open as a page" });
+    expect(entries().filter((name) => /^(Bottom pane|Session summary)/.test(name!))).toEqual([]);
+    await user.keyboard("{Escape}");
+    act(() => setWindowSize(500));
+    expect(moved.map(inBar)).toEqual([true, true]);
+    act(() => setWindowSize(499));
+    expect(moved.map(inBar)).toEqual([false, false]);
+  });
+
+  test("the summary keeps its button while it warns", async () => {
+    await openThread({ width: 420, isCalm: false });
+    const summary = () => bar().getByRole("button", { name: "Session summary" });
+    await waitFor(() =>
+      expect(summary().getAttribute("aria-description")).toBe("a limit is nearly used up"),
+    );
+    expect(inBar("Bottom pane")).toBe(false);
+  });
 });

@@ -4,6 +4,7 @@ export {
   panesInMenu,
   projectOverlay,
   subscribeLayout,
+  threadBarIsShort,
   toolsOverlay,
   useLayout,
 } from "./layout";

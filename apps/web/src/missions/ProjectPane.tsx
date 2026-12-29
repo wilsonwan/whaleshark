@@ -15,7 +15,6 @@ import { changeProjectPane, coverChat, uncoverChat, type ProjectPaneChoice } fro
 import { leaveThread, useSource } from "../sessions";
 import { Button } from "../ui/Button";
 import { IconButton } from "../ui/IconButton";
-import { Mark } from "../ui/Mark";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Tabs, type TabItem } from "../ui/Tabs";
 import { beginMessage, openById } from "./act";
@@ -139,32 +138,6 @@ const paneTabs: readonly PaneTab[] = [
 
 const hasCard = ({ mission }: MissionDetail) => !mission.endless || mission.reached !== null;
 
-const countColors = { asks: "text-highlight-icon", accent: "text-working" };
-
-/** How wide the pane must be for up to three tabs, or more, beside the buttons, and for their icons too. */
-const barLooks = {
-  browser: {
-    few: {
-      bar: "@max-[26rem]:flex-wrap @max-[26rem]:py-2 @max-[26rem]:[&>[data-tab-bar]]:order-last @max-[26rem]:[&>[data-tab-bar]]:basis-full",
-      icon: "@max-[30rem]:hidden",
-    },
-    all: {
-      bar: "@max-[31rem]:flex-wrap @max-[31rem]:py-2 @max-[31rem]:[&>[data-tab-bar]]:order-last @max-[31rem]:[&>[data-tab-bar]]:basis-full",
-      icon: "@max-[37rem]:hidden",
-    },
-  },
-  desktop: {
-    few: {
-      bar: "@max-[32rem]:flex-wrap @max-[32rem]:py-2 @max-[32rem]:[&>[data-tab-bar]]:order-last @max-[32rem]:[&>[data-tab-bar]]:basis-full",
-      icon: "@max-[36rem]:hidden",
-    },
-    all: {
-      bar: "@max-[39rem]:flex-wrap @max-[39rem]:py-2 @max-[39rem]:[&>[data-tab-bar]]:order-last @max-[39rem]:[&>[data-tab-bar]]:basis-full",
-      icon: "@max-[45rem]:hidden",
-    },
-  },
-};
-
 export interface ProjectPaneProps {
   view: MissionPlace;
   /** The key under which the choices for it are kept. */
@@ -181,8 +154,8 @@ export interface ProjectPaneProps {
   conversation: DrawThread;
   /** Shown in front of the tabs. */
   start: ReactNode;
-  /** The window's own controls, at the end of the bar. */
-  controls: ReactNode;
+  /** The window's own controls, at the end of the bar. A menu may hold the buttons of the panes. */
+  controls: ((inMenu: boolean) => ReactNode) | null;
 }
 
 /** What stands beside the chat of a project: its threads or one of them, its files, its rules and its decisions. */
@@ -255,7 +228,6 @@ export const ProjectPane = memo(function ProjectPane({
       <p className="text-small text-muted">{offline ? "Disconnected." : "Loading…"}</p>
     );
   };
-  const look = barLooks[desktop ? "desktop" : "browser"][open.length > 3 ? "all" : "few"];
   const isOnThreads = selected.value === "threads";
   const hasThread = view.thread !== undefined;
   const hasOneBar = hasThread && isOnThreads && !hasRoom;
@@ -285,21 +257,9 @@ export const ProjectPane = memo(function ProjectPane({
     );
     return {
       value,
-      icon: <Icon aria-hidden className={look.icon} />,
-      label: (
-        <>
-          {label}
-          {!!counted?.count && (
-            <>
-              <span className={`${countColors[counted.tone]} @max-[20rem]:hidden`}>
-                {" "}
-                {counted.count}
-              </span>
-              <Mark tone={counted.tone} className="ml-1.5 hidden @max-[20rem]:inline-block" />
-            </>
-          )}
-        </>
-      ),
+      icon: <Icon aria-hidden />,
+      label,
+      count: counted?.count ? { number: counted.count, tone: counted.tone } : undefined,
       name: counted?.count ? counted.name : label,
       ...(isEmpty && {
         close: {
@@ -327,9 +287,8 @@ export const ProjectPane = memo(function ProjectPane({
         className="min-h-0 flex-1 gap-0! [&>[role=tabpanel]]:relative [&>[role=tabpanel]]:flex [&>[role=tabpanel]]:min-h-0 [&>[role=tabpanel]]:flex-1 [&>[role=tabpanel]]:flex-col"
         bar={{
           drags: desktop,
-          className: hasOneBar
-            ? "hidden"
-            : `min-h-(--bar-height) gap-y-0 px-(--bar-inset) ${look.bar}`,
+          className: hasOneBar ? "hidden" : "min-h-(--bar-height) gap-y-0 px-(--bar-inset)",
+          ownLine: true,
           start: hasOneBar ? null : start,
           beside: closed.length > 0 && (
             <Menu
@@ -353,7 +312,7 @@ export const ProjectPane = memo(function ProjectPane({
                   onClick={() => (covers ? uncoverChat() : coverChat(project))}
                 />
               )}
-              {hasOneBar ? null : controls}
+              {hasOneBar ? null : controls?.(false)}
             </div>
           ),
         }}

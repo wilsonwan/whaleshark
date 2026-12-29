@@ -7,6 +7,7 @@ import { settledCard } from "../test/cards";
 import { friends, missionId } from "../test/missions";
 import { markWords } from "../test/selection";
 import { createMockSource, session, useFakeClock } from "../test/sessions";
+import { layOutTabs } from "../test/tab-widths";
 import { useVisibleSession } from "../notifications";
 import { restoreRealTimers } from "../test/timers";
 
@@ -518,6 +519,51 @@ describe("the tabs", () => {
     });
     expect(await inPane().findByRole("tab", { name: "Decisions, 1 new" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Close Decisions" })).toBeNull();
+  });
+
+  const more = () => inPane().getByRole("button", { name: /^More tabs/ });
+  const moreMark = () => more().querySelector("[data-mark]")?.getAttribute("data-mark");
+
+  test("a decision that is new while its tab is in the menu lights the button of the menu", async () => {
+    layOutTabs({ bar: 260, buttons: 100, tab: () => 80 });
+    const later: NonNullable<Mission["decisions"]> = [];
+    let add = () => {};
+    const source = twoProjects((mission) => {
+      const all = mission.decisions ?? [];
+      const isNew = ({ differs }: (typeof all)[number]) => differs;
+      later.push(...all.filter((one) => !isNew(one)));
+      mission.decisions = later;
+      add = () => later.push(...all.filter(isNew));
+    });
+    const { user } = await open({ source });
+    await screen.findByText("14 of 19 done");
+    await waitFor(() => expect(more().getAttribute("aria-label")).toBe("More tabs"));
+    expect(moreMark()).toBeUndefined();
+    add();
+    await act(async () => {
+      await source.missions!.call("missions.update", { id: missionId, title });
+    });
+    await waitFor(() =>
+      expect(more().getAttribute("aria-label")).toBe("More tabs, Decisions, 1 new"),
+    );
+    expect(moreMark()).toBe("accent");
+    await user.click(more());
+    await user.click(await screen.findByRole("menuitem", { name: "Decisions, 1 new" }));
+    await waitFor(() => expect(tab("Decisions")).toBeTruthy());
+    await user.click(tab("Threads, 2 for you"));
+    await waitFor(() => expect(more().getAttribute("aria-label")).toBe("More tabs"));
+    expect(moreMark()).toBeUndefined();
+  });
+
+  test("Threads in the menu says there what waits", async () => {
+    layOutTabs({ bar: 260, buttons: 100, tab: () => 120 });
+    const { user } = await open();
+    await screen.findByText("14 of 19 done");
+    await user.click(more());
+    await user.click(await screen.findByRole("menuitem", { name: "Decisions, 1 new" }));
+    await waitFor(() => expect(inPane().getAllByRole("tab")).toEqual([tab("Decisions")]));
+    expect(more().getAttribute("aria-label")).toBe("More tabs, Threads, 2 for you");
+    expect(moreMark()).toBe("asks");
   });
 });
 
