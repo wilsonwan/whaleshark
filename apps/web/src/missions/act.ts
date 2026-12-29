@@ -1,7 +1,6 @@
 import type { Params, Result } from "@whaleshark/protocol";
 import { useState } from "react";
-import { sessionDraft } from "../composer/drafts";
-import { focusComposer } from "../composer/focus";
+import { focusComposer, sessionDraft } from "../composer";
 import { showSession, type SessionSource } from "../sessions";
 import type { MissionMethod, Missions } from "../sessions";
 

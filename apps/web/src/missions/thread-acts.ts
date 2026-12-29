@@ -1,5 +1,5 @@
 import { errorCode } from "@whaleshark/protocol";
-import { focusComposer } from "../composer/focus";
+import { focusComposer } from "../composer";
 import { plainText } from "../git";
 import { currentView, getHistory } from "../history";
 import { areThreadsShown } from "../layout";

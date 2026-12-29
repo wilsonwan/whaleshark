@@ -12,6 +12,7 @@ import { announceUpdate } from "../update";
 import { canCheck, check, downloadAction } from "../update/current";
 import { showToolsTab, toolsPaneFits } from "../shell/tools-tab";
 import { focusedSendNext } from "./send-next";
+import { threadActs } from "./thread-acts";
 import { canHaveSideChat, openSideChat, sideChatField } from "../side-chat";
 import { showFiles, searchFiles, refreshFiles, treeTarget, searchTarget } from "../files";
 import { dictationShortcut } from "../dictation/display";
@@ -82,13 +83,6 @@ import {
   terminalFocus,
 } from "../terminals";
 import { canStartProject, openNewProject } from "../missions/new-project";
-import {
-  canToggleResolved,
-  hasOpenThreadNow,
-  isTargetResolved,
-  stepThread,
-  toggleShownResolved,
-} from "../missions/thread-commands";
 import { showsDark, systemDark } from "../theme";
 import { projectOnPage, toggleProjectPane } from "../layout";
 import { toggleSidebar, toggleTools } from "../layout/layout";
@@ -389,8 +383,8 @@ const definitions: readonly Command[] = [
     title: "Previous thread",
     words: ["project", "list", "up", "before"],
     shortcut: "Alt+PageUp",
-    available: hasOpenThreadNow,
-    run: () => stepThread(-1),
+    available: () => threadActs()?.isBesideChat() ?? false,
+    run: () => threadActs()?.step(-1),
     focusAfter: () => null,
   },
   {
@@ -398,19 +392,19 @@ const definitions: readonly Command[] = [
     title: "Next thread",
     words: ["project", "list", "down", "after"],
     shortcut: "Alt+PageDown",
-    available: hasOpenThreadNow,
-    run: () => stepThread(1),
+    available: () => threadActs()?.isBesideChat() ?? false,
+    run: () => threadActs()?.step(1),
     focusAfter: () => null,
   },
   {
     id: "thread.resolve",
     get title() {
-      return isTargetResolved() ? "Open the thread again" : "Resolve the thread";
+      return threadActs()?.isTargetResolved() ? "Open the thread again" : "Resolve the thread";
     },
     words: ["project", "done", "finish", "reopen", "close"],
     shortcut: "Ctrl+Alt+Enter",
-    available: canToggleResolved,
-    run: toggleShownResolved,
+    available: () => threadActs()?.hasTarget() ?? false,
+    run: () => threadActs()?.toggleResolved(),
   },
   {
     id: "layout.bottom",

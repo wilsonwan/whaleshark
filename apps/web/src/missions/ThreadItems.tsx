@@ -12,7 +12,7 @@ import {
   RotateCcw,
   WandSparkles,
 } from "lucide-react";
-import { commandById } from "../commands/registry";
+import { commandById } from "../commands";
 import {
   type Session,
   sessionTitle,

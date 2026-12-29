@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { MissionError } from "../sessions/mission-store";
+import { MissionError } from "../sessions";
 import { showView } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { missionId } from "../test/missions";

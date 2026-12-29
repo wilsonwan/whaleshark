@@ -165,6 +165,7 @@ export function ThreadList({
   };
   const beginRename = (id: string) => desk.change({ renaming: { thread: id, at: "row" } });
   const openMenu = (next: OpenMenu) => {
+    if (!desk.read().busy.has(next.id)) desk.leaving.delete(next.id);
     opener.current = next;
     setMenu(next);
   };
@@ -345,7 +346,12 @@ export function ThreadList({
         anchor={point ? at(point) : (find(menu?.id, menu?.control) ?? null)}
         finalFocus={() => {
           const from = opener.current;
-          return from ? (find(from.id, from.control) ?? true) : false;
+          if (!from) return false;
+          const next = desk.leaving.get(from.id);
+          // A quick answer takes the row away before the menu has closed.
+          if (!next || desk.read().busy.has(from.id)) return find(from.id, from.control) ?? true;
+          desk.leaving.delete(from.id);
+          return nearestTo(from.id, next) ?? true;
         }}
       >
         {isMenuOpen && (
