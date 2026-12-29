@@ -54,6 +54,15 @@ export interface NamedThread {
   createdAt: number;
 }
 
+/** Older servers identify a provisional start only by its state and note in the plan. */
+export const partIsStarting = (
+  part: Pick<MissionPart, "state" | "session" | "starting" | "note" | "deletedWithFolder">,
+) =>
+  part.session === null &&
+  part.state === "working" &&
+  !part.deletedWithFolder &&
+  (part.starting ?? part.note === "Getting started");
+
 /** Older servers can call a thread a suggestion after its conversation disappears. */
 export function namedInPlan(named: NamedThread, part: MissionPart | undefined): NamedThread {
   if (named.state !== "suggested" || part?.session !== null || !partHasRun(part.state))
@@ -61,7 +70,7 @@ export function namedInPlan(named: NamedThread, part: MissionPart | undefined): 
   return {
     mission: named.mission,
     title: part.title,
-    state: "resolved",
+    state: partIsStarting(part) ? "working" : "resolved",
     session: null,
     since: part.updatedAt,
     about: part.note,
@@ -173,7 +182,10 @@ function landingPull(session: Session | undefined) {
 
 function stateOf(facts: Facts): ThreadState {
   const { part, id, session, members, asked } = facts;
-  if (id === null && part && partHasRun(part.state)) return "resolved";
+  if (id === null && part && partHasRun(part.state)) {
+    if (!facts.isAway && partIsStarting(part)) return needsAnswer(facts) ? "waiting" : "working";
+    return "resolved";
+  }
   const isDone = part?.state === "done";
   if (facts.isAway) return isDone ? "resolved" : id === null ? "suggested" : "idle";
   if (id !== null && (session ? session.archivedAt !== null : facts.isRead)) return "archived";

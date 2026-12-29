@@ -427,6 +427,36 @@ describe("a finished thread whose conversation was deleted", () => {
     expect(view()).toEqual(list);
   });
 
+  test("a chat line still opens a resolved thread that made room in the plan", async () => {
+    const id = idOf("invite");
+    const source = sourceOf((mission, sample) => {
+      mission.parts = mission.parts!.filter((part) => part.id !== id);
+      sample.sessions = sample.sessions.filter((session) => session.id !== "invite");
+    });
+    const data = {
+      mission: missionId,
+      title,
+      state: "resolved",
+      session: null,
+      about: note,
+      since: 2,
+      createdAt: 1,
+      origin: "coordinator",
+      resolvedAt: null,
+      resolvedBy: null,
+    };
+    source.missions!.apply([{ kind: "mission-thread", id, seq: 1000, data }]);
+    const { user } = await open({ source });
+    await user.click(lineInChat());
+    await checkPane(generic);
+    await user.click(button("Back to the threads"));
+    await user.click(button(/^Resolved/));
+    await user.click(inPane().getByRole("button", { name: /^Show more/ }));
+    expect(row("invite").textContent).toContain(note);
+    await user.click(row("invite"));
+    await checkPane(generic);
+  });
+
   test("an archived project can tell from the plan alone", async () => {
     const source = sourceOf((mission, sample) => {
       mission.mission.archivedAt = Date.now();
@@ -451,20 +481,21 @@ describe("a finished thread whose conversation was deleted", () => {
 });
 
 describe("before there is something to read", () => {
-  test.each(["working", "waiting"] as const)(
-    "a start in progress stays %s before its session arrives",
+  test.each(["working", "waiting", "missing"] as const)(
+    "a start in progress stays visible when its directory row is %s",
     async (state) => {
       const source = sourceOf((mission) => {
         const part = partIn(mission, "guide");
         part.state = "working";
         part.note = "Getting started";
-        mission.named = { [part.id]: { state } };
+        if (state !== "missing") mission.named = { [part.id]: { state } };
       });
       await open({ source });
-      expect(row("guide").querySelector(`[data-sign="${state}"]`)).toBeTruthy();
+      const sign = state === "missing" ? "working" : state;
+      expect(row("guide").querySelector(`[data-sign="${sign}"]`)).toBeTruthy();
       act(() => showView(threadPlace("guide")));
       expect(await thread().findByText("Getting started")).toBeTruthy();
-      expect(thread().queryByText(/conversation was deleted/)).toBeNull();
+      expect(thread().queryByText(/conversation was deleted|has not started/)).toBeNull();
     },
   );
 

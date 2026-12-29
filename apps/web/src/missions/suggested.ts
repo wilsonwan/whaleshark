@@ -4,6 +4,7 @@ import {
   partHasRun,
   type ThreadMention,
 } from "@whaleshark/protocol";
+import { partIsStarting } from "./threads";
 
 /** An item of the chat with threads that a person can start. It never changes. */
 export interface SuggestedItem {
@@ -34,7 +35,9 @@ export interface Known {
   /** What the directory says of it. */
   named?: Pick<MissionThread, "state" | "session" | "title" | "about" | "suggestion"> | undefined;
   /** What the plan says of it. */
-  part?: Pick<MissionPart, "session" | "state" | "title" | "note"> | undefined;
+  part?:
+    | Pick<MissionPart, "session" | "state" | "title" | "note" | "starting" | "deletedWithFolder">
+    | undefined;
   /** When the plan that was read last had changed, in milliseconds since the epoch. */
   readAt?: number | undefined;
   /** Whether a start of this window is on its way. */
@@ -67,6 +70,7 @@ export function standingOf(thread: string, known: Known, page: CardPage): Standi
   if (named?.state === "queued") return named.suggestion?.starting ? "starting" : "waiting";
   if (named?.state === "archived") return "put-away";
   if (named?.state === "resolved") return "resolved";
+  if (part && partIsStarting(part)) return "starting";
   if (named && named.state !== "suggested") return "unknown";
   if (part && partHasRun(part.state)) return "resolved";
   if (named) return named.suggestion?.failed ? "failed" : "open";

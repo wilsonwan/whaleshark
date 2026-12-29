@@ -493,6 +493,19 @@ test("a thread that works before it has a session shows the note of its part", (
   });
 });
 
+test("the plan distinguishes a start from a deleted thread with the same note", () => {
+  const parts = { session: null, note: "Getting started" };
+  const read = (fields: Partial<MissionPart>, extra: Case = {}) =>
+    threadIn({ parts: { ...parts, ...fields }, sessions: [], ...extra }).state;
+  expect(read({})).toBe("working");
+  expect(read({}, { asks: [ask()] })).toBe("waiting");
+  expect(read({ starting: true, note: "Preparing a folder" })).toBe("working");
+  expect(read({ starting: false })).toBe("resolved");
+  expect(read({ deletedWithFolder: true })).toBe("resolved");
+  expect(read({ state: "checking" })).toBe("resolved");
+  expect(read({}, { archived: true })).toBe("resolved");
+});
+
 test("the secret that a subagent asks for stays hidden", () => {
   const secret = needing("child", "secret", 1, {
     ...inPart(),

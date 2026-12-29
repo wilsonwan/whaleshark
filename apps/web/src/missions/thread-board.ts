@@ -40,9 +40,9 @@ function namedByServer(
     if (thread.mission !== mission.id) continue;
     const { state, session } = thread;
     const linked = sessions.get(id);
-    const pending = !linked && (state === "suggested" || state === "queued");
-    const inPlan = linked === null && (state === "resolved" || state === "waiting");
-    if (state === "working" || (session === null && (pending || inPlan))) named.set(id, thread);
+    const listed = !linked && (state === "suggested" || state === "queued" || state === "resolved");
+    const waiting = linked === null && state === "waiting";
+    if (state === "working" || (session === null && (listed || waiting))) named.set(id, thread);
   }
   const isSame =
     before?.size === named.size && [...named].every(([id, thread]) => before.get(id) === thread);

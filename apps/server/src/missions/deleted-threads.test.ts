@@ -72,6 +72,7 @@ test("removing a folder and deleting an archived conversation keep both threads 
       const title = part === tea.id ? "Tea prices" : "Cups";
       const kept = detail.parts.find((one) => one.id === part)!;
       expect(kept).toMatchObject({ state, title, session: null, updatedAt: since, note });
+      if (state === "working") expect(kept.starting).toBe(false);
       expect(kept.deletedWithFolder).toBe(part === tea.id ? true : undefined);
       const listed = threads.find((one) => one.id === part)!;
       expect(listed).toMatchObject({

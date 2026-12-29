@@ -23,7 +23,7 @@ const restingSince = `CASE o.state WHEN 'done' THEN coalesce(t.resolved_at, o.up
   ELSE coalesce(t.dismissed_at, o.updated) END`;
 
 /**
- * The parts that made room in the plan of their mission. All of them are done or were turned down.
+ * The parts that made room in the plan of their mission. They were resolved or turned down.
  * What writes runs in the caller's transaction.
  */
 export class OldParts {
@@ -190,7 +190,7 @@ export class OldParts {
   }
 }
 
-/** A thread of the plan that is done with nothing running in it, or that was turned down. */
+/** A thread of the plan that is resolved or was turned down. */
 export interface Resting {
   id: string;
   since: number;

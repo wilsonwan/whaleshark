@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   maxThreadAboutLength,
   missionLimits,
+  partHasRun,
   type MissionAsk,
   type MissionThread,
   type ParsedParams,
@@ -205,7 +206,9 @@ export class Threads {
     const asks = store.openAsks(id);
     return plan.flatMap((part) => {
       const own = sessions.get(part.id) ?? [];
-      const isDone = part.state === "done" && !own.some((one) => this.#runs(one));
+      const isDone = own.length
+        ? part.state === "done" && !own.some((one) => this.#runs(one))
+        : partHasRun(part.state);
       const since = isDone
         ? (rows.get(part.id)?.resolvedAt ?? part.updatedAt)
         : dismissed.get(part.id);

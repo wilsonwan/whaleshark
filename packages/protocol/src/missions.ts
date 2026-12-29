@@ -286,6 +286,8 @@ export const missionPartSchema = z.object({
   note: freeText(missionLimits.note),
   /** The session that works on it, or did last. */
   session: entityIdSchema.nullable(),
+  /** For a working part without a session, whether the server is making one. Older servers omit it. */
+  starting: z.boolean().optional().catch(undefined),
   /** Present only when removing a folder deleted this thread's conversation. */
   deletedWithFolder: z.literal(true).optional().catch(undefined),
   pullRequests: z.array(pullRequestSummarySchema.pick({ number: true, state: true })).max(50),

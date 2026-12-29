@@ -44,6 +44,14 @@ test("a part can report that its conversation went with a folder", () => {
   ]);
 });
 
+test("a part can distinguish a real start from a saved note", () => {
+  const [part] = missionExamples["missions.get"].result[0].parts;
+  const waiting = { ...part, session: null, state: "working", note: "Getting started" };
+  for (const starting of [true, false])
+    expect(missionPartSchema.parse({ ...waiting, starting }).starting).toBe(starting);
+  expect(missionPartSchema.parse(waiting).starting).toBeUndefined();
+});
+
 test("a change of a thread says one thing", () => {
   const { params } = missionMethods["missions.changeThread"];
   const thread = { id: "m".repeat(22), thread: "t".repeat(22) };

@@ -74,6 +74,11 @@ const cases: [string, Omit<Known, "isStarting"> & { isStarting?: true }, Standin
   ["a thread in the line", { named: named("queued") }, "waiting"],
   ["a thread that was put away", { named: named("archived") }, "put-away"],
   ["a thread that was resolved", { named: named("resolved") }, "resolved"],
+  [
+    "a start that only the plan knows",
+    { part: { ...part("working"), note: "Getting started" } },
+    "starting",
+  ],
   ["the same as the plan has it", { part: part("done") }, "resolved"],
   ["a deleted conversation in the plan", { part: part("checking") }, "resolved"],
   [

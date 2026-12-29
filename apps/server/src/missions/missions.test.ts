@@ -2025,6 +2025,7 @@ test("a new thread is in the list while its folder is being made, and goes on as
       detail: "",
       state: "working",
       note: "Getting started",
+      starting: true,
       session: null,
       pullRequests: [],
       updatedAt: at,
@@ -2096,7 +2097,9 @@ test("a part of the plan works while it is started, and is what it was when that
     about: "",
   });
   const shown = await h.ask("missions.get", { id });
-  expect(shown.parts).toEqual([{ ...parts[0], state: "working", note: "Getting started" }]);
+  expect(shown.parts).toEqual([
+    { ...parts[0], state: "working", note: "Getting started", starting: true },
+  ]);
   expect(shown.mission.updatedAt).toBeGreaterThan(mission.updatedAt);
   held.reject(gitRefused);
   expect(await started).toMatchObject({ error: expect.stringMatching(/^git_failed/) });

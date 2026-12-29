@@ -3398,10 +3398,9 @@ and `endless` for one without an end.
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
   the names of the `files` of its memory. `parts` is the plan, with at most 200
   parts. It leaves out the suggestions that the person turned down. When
-  something is added to a plan of 180 parts, those at rest longest leave it: a
-  part that is done with nothing running, or a suggestion that was turned down.
-  They keep their sessions. `asks` leaves out those that rest in a resolved
-  thread, see below.
+  something is added to a plan of 180 parts, the resolved threads and dismissed
+  suggestions at rest longest make room first. They stay in `missions.threads`.
+  `asks` leaves out those that rest in a resolved thread, see below.
 - `missions.threads` returns every thread of the mission, also those that left
   the plan, see below.
 - `missions.changeThread` changes one thread, see below.
@@ -3629,11 +3628,11 @@ The entity `mission-thread` has:
 - `state`, an open word: read one you do not know as `idle`. `since` says when
   it came to that state, from stored facts only.
 - `session`: the session that works on it or did last, or `null` before it has
-  started. The entity of that session has the rest, such as its line and its
-  request. A client joins the two.
+  started or after deletion. The session entity has the rest, including its
+  line and its request. A client joins the two.
 - `about`: before it has started, why it could not start, or else its line as a
   suggestion, or else the start of what the part says, at most 500 characters.
-  Empty with a session.
+  After deletion it holds the start of the last note. Empty with a session.
 - `suggestion`, only before it has started: see [Suggestions](#suggestions).
 - `origin`: who made it, `coordinator`, `person`, `moved` or `schedule`.
 - `resolvedAt` and `resolvedBy` (`person`, `coordinator`, `thread` or `quiet`,
@@ -3647,10 +3646,10 @@ The first of these states that fits is the one it has:
 | `state`     | When                                                                                                                                                                   | `since`                                                    |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `archived`  | Its session was archived alone, not with the mission.                                                                                                                  | When it was archived.                                      |
-| `resolved`  | The part is done and nothing runs.                                                                                                                                     | `resolvedAt`.                                              |
+| `resolved`  | The part is done and nothing runs, or the conversation of a part that ran was deleted.                                                                                 | `resolvedAt` or the part's `updatedAt`.                    |
 | `archived`  | It was turned down before it started. Its `session` is `null`, and this holds in an archived mission too.                                                              | When it was turned down.                                   |
 | `queued`    | A person or the coordinator started it, and there was no room.                                                                                                         | When that was.                                             |
-| `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
+| `suggested` | It has not started.                                                                                                                                                    | `createdAt`.                                               |
 | `waiting`   | Its session or a subagent of it has an open request, an open ask that is not a `look` is about it, or its session failed and does not wait until the usage limit ends. | The oldest of these.                                       |
 | `working`   | A turn or a subagent runs, a queued message will go out by itself, or it waits for a usage limit.                                                                      | `workingSince` of its session, or else its `lastActivity`. |
 | `landing`   | It has an open pull request, and each open one that is not a draft merges without anyone, as `landing` of a session says.                                              | `lastActivity` of its session.                             |
@@ -3666,6 +3665,12 @@ moment, also before its session is made, unless it waits for something else than
 an earlier failure. `since` is then the moment of the start. A new one is not in
 `missions.threads` before its session is made, and `missions.get` shows it with
 `session` `null` and a note. It is removed when the start does not come about.
+
+For a `working` part with a null session, `missions.get` sends `starting` as
+`true` while making the session and `false` when the conversation is gone.
+Older servers omit it. A deleted conversation leaves the stored part state
+and any known resolver intact. Only a deletion caused by removing its folder
+sets `deletedWithFolder` on the part.
 
 The directory holds the threads of missions that are not archived. When a
 mission is put there, those are all that are neither `resolved` nor `archived`,
