@@ -15,6 +15,7 @@ import kotlinx.serialization.json.putJsonArray
 const val MISSIONS = "missions"
 const val MISSION_EDITS = "mission-edits"
 const val MISSION_THREADS = "mission-threads"
+const val MISSION_USAGE = "mission-usage"
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -41,6 +42,8 @@ object MissionLimits {
     const val INDEX = 6_000
     const val PULLS = 50
     const val THREADS = 100
+    const val USAGE_THREADS = 200
+    const val USAGE_MODELS = 8
     const val ABOUT = 500
 }
 
@@ -175,6 +178,31 @@ data class ListedThread(val id: String, val thread: EntityData.MissionThread)
 /** The [threads] have the one made last first. A null [next] says that this is the last page. */
 data class ThreadPage(val threads: List<ListedThread>, val next: Long?)
 
+/**
+ * What a coordinator or a thread used, with its subagents. The [models] with the most come first.
+ */
+data class MissionShare(val figures: UsageFigures, val models: List<UsedModel>)
+
+data class ThreadUsage(
+    val id: String,
+    val title: String,
+    val session: String?,
+    val share: MissionShare,
+)
+
+/**
+ * The [threads] have the largest first. One that used nothing has no row, unless it was asked for.
+ * [others] is what belongs to the mission and is in no row, or null when there is nothing.
+ */
+data class MissionUsage(
+    val totals: UsageFigures,
+    val coordinator: MissionShare,
+    val threads: List<ThreadUsage>,
+    val others: UsageFigures?,
+    val pricesAsOf: String?,
+    val overridden: Long,
+)
+
 private val missionId = Regex("[A-Za-z0-9_-]{22}")
 private val missionFile = Regex("[a-z0-9][a-z0-9-]{0,59}\\.md")
 
@@ -303,6 +331,30 @@ private fun readAsk(f: Fields) =
         f.count("at"),
     )
 
+private fun readShare(f: Fields) =
+    MissionShare(
+        readFigures(f),
+        f.list("models", max = MissionLimits.USAGE_MODELS, read = ::readUsedModel),
+    )
+
+private fun readThreadUsage(f: Fields) =
+    ThreadUsage(
+        f.id(),
+        f.text("title", MissionLimits.PART_TITLE),
+        f.nullable("session", ::entity),
+        readShare(f),
+    )
+
+private fun readUsage(f: Fields) =
+    MissionUsage(
+        readFigures(f.fields("totals")),
+        readShare(f.fields("coordinator")),
+        f.listKept("threads", MissionLimits.USAGE_THREADS, ::readThreadUsage),
+        f.nullable("others") { _, _ -> readFigures(f.fields("others")) },
+        f.nullable("pricesAsOf", ::readString),
+        f.count("overridden"),
+    )
+
 private fun Fields.fileName() = match("name", missionFile)
 
 private fun readDetail(f: Fields) =
@@ -344,6 +396,7 @@ object Missions {
                 f.nullable("next", ::readCount),
             )
         }
+    private val using = SessionMethod("missions.usage", ::readUsage)
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
     private val answering = SessionMethod("missions.answer") { Unit }
     private val keeping = SessionMethod("missions.keepDecision") { Unit }
@@ -364,6 +417,7 @@ object Missions {
             updating,
             getting,
             listing,
+            using,
             archiving,
             answering,
             keeping,
@@ -430,6 +484,22 @@ object Missions {
             call(id) {
                 before?.let { put("before", it) }
                 limit?.let { put("limit", it.also { require(it in 1..MissionLimits.THREADS) }) }
+            },
+        )
+
+    /**
+     * Reads what the coordinator and each thread used in the turns that ended from [since] on and
+     * before [until], in milliseconds since the epoch. With [thread], only that one has a row. Only
+     * for a server with [MISSION_USAGE].
+     */
+    fun usage(id: String, since: Long? = null, until: Long? = null, thread: String? = null) =
+        SessionCall(
+            using,
+            call(id) {
+                require(since == null || until == null || since < until)
+                since?.let { put("since", it) }
+                until?.let { put("until", it) }
+                thread?.let { put("thread", it.also { require(isMissionId(it)) }) }
             },
         )
 

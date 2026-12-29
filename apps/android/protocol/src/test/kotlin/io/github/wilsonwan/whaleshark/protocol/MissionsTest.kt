@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import java.math.BigInteger
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -177,6 +178,59 @@ class MissionsTest {
             params("missions.threads"),
             listOf(Missions.threads(id).params, Missions.threads(id, 2, 2).params),
         )
+    }
+
+    @Test
+    fun aMissionSaysWhatEachThreadUsed() {
+        val (whole, single, large) = results("missions.usage")
+        val method = Missions.usage(id).method
+        val usage = method.result(whole)
+        assertEquals(listOf("Basket", "Prices"), usage.threads.map { it.title })
+        val (basket, prices) = usage.threads
+        assertEquals(
+            listOf(UsedModel("claudecode", "sonnet"), UsedModel("claudecode", "haiku")),
+            basket.share.models,
+        )
+        assertEquals(listOf(UsedModel("codex", null)), prices.share.models)
+        assertEquals(whole.objects("threads").first().str("session"), basket.session)
+        assertEquals(
+            usage.totals.tokens,
+            usage.threads.fold(usage.coordinator.figures.tokens) { sum, thread ->
+                sum + thread.share.figures.tokens
+            },
+        )
+        assertNull(usage.others)
+        assertEquals("2026-07-01", usage.pricesAsOf)
+        assertEquals(1L, usage.overridden)
+
+        val one = method.result(single)
+        assertEquals(listOf(prices), one.threads)
+        assertEquals(basket.share.figures, one.others)
+
+        val exact = method.result(large)
+        assertEquals(BigInteger("9007199254740992"), exact.totals.input)
+        assertEquals(0L, exact.coordinator.figures.turns)
+        assertNull(exact.threads.single().session)
+        assertNull(exact.pricesAsOf)
+
+        val broken = whole.objects("threads").first().with("title", "")
+        val kept = whole.with("threads", JsonArray(listOf(broken) + whole.objects("threads")))
+        assertEquals(usage, method.result(kept.with("later", "x")))
+    }
+
+    @Test
+    fun usageIsAskedForAProjectOrOneThread() {
+        val sent = params("missions.usage")
+        assertEquals(
+            sent,
+            listOf(
+                Missions.usage(id).params,
+                Missions.usage(id, thread = sent[1].str("thread")).params,
+                Missions.usage(id, since = 1766048400000, until = 1766134800000).params,
+            ),
+        )
+        assertThrows(IllegalArgumentException::class.java) { Missions.usage(id, 2, 1) }
+        assertThrows(IllegalArgumentException::class.java) { Missions.usage(id, thread = "shop") }
     }
 
     @Test

@@ -1,9 +1,16 @@
 import { setImmediate } from "node:timers/promises";
 import { expect, test } from "vite-plus/test";
-import { usageReportResultSchema, type PriceRow } from "@whaleshark/protocol";
+import {
+  missionLimits,
+  missionMethods,
+  usageReportResultSchema,
+  type PriceRow,
+  type Result,
+} from "@whaleshark/protocol";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { UsageHistory } from "./history.ts";
+import { missionUsageReport } from "./mission-report.ts";
 import { usageReport } from "./report.ts";
 
 const params = { by: "model", since: 10, until: 20, offset: 0 } as const;
@@ -365,4 +372,213 @@ test("the session count covers each session once, whatever the grouping, and fol
     expect((await usageReport(history, { ...params, by })).sessions).toBe(2);
   expect((await usageReport(history, { ...params, agent: "other" })).sessions).toBe(1);
   expect((await usageReport(history, { ...params, since: 13 })).sessions).toBe(0);
+});
+
+const partId = (name: string) => name.padEnd(22, "_");
+
+function missionSetup(names = ["a", "b"]) {
+  const { history } = setup();
+  const use = (id: string, seq: number, changes: object = {}, at: number | null = 11) =>
+    history.record({ id, project: "p", agent: "fake" }, { seq, at }, { ...event, ...changes });
+  const question = {
+    sessions: [
+      { session: "chief", part: null },
+      ...names.map((name) => ({ session: name, part: partId(name) })),
+    ],
+    threads: names.map((name) => ({ id: partId(name), title: "Part " + name, session: name })),
+  };
+  const checked = (report: Result<"missions.usage">) => {
+    expect(missionMethods["missions.usage"].result.parse(report)).toEqual(report);
+    const { totals, coordinator, threads, others } = report;
+    for (const field of [
+      "input",
+      "output",
+      "cacheRead",
+      "cacheWrite",
+      "turns",
+      "unpricedTokens",
+      "reportedCostMicros",
+    ] as const)
+      expect(
+        [coordinator, ...threads, ...(others ? [others] : [])].reduce(
+          (sum, figures) => sum + BigInt(figures[field]),
+          0n,
+        ),
+      ).toBe(BigInt(totals[field]));
+    return report;
+  };
+  const read = async (
+    changes: Partial<Parameters<typeof missionUsageReport>[1]> = {},
+    overrides: PriceRow[] = [],
+    step?: number,
+  ) => checked(await missionUsageReport(history, { ...question, ...changes }, overrides, step));
+  return { history, use, question, checked, read };
+}
+
+test("the threads of a project stand from the largest to the smallest, without those that used nothing", async () => {
+  const { use, read } = missionSetup(["c", "b", "a", "idle", "largest"]);
+  use("chief", 1, { input: 50, cacheRead: 7 });
+  for (const name of ["a", "b", "c"]) use(name, 1, { input: 3 });
+  use("largest", 1, { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 });
+  use("elsewhere", 1, { input: 1000 });
+  const report = await read();
+  expect(report.threads.map(({ id }) => id)).toEqual(["largest", "a", "b", "c"].map(partId));
+  expect(report.threads[0]).toMatchObject({
+    title: "Part largest",
+    session: "largest",
+    cacheWrite: 1,
+  });
+  expect(report.coordinator).toMatchObject({ input: 50, cacheRead: 7, turns: 1 });
+  expect(report.totals).toMatchObject({ input: 60, turns: 5 });
+  expect(report.others).toBeNull();
+});
+
+test("a project that used nothing has a coordinator with zeros and no threads", async () => {
+  const report = await missionSetup().read();
+  expect(report).toMatchObject({
+    totals: { turns: 0, input: 0, cacheHitRate: null, priced: "unpriced" },
+    coordinator: { turns: 0, models: [] },
+    threads: [],
+    others: null,
+  });
+});
+
+test("the threads after the first 200 are counted together", async () => {
+  const names = Array.from({ length: missionLimits.usageThreads + 3 }, (_, at) => "part" + at);
+  const { use, read } = missionSetup(names);
+  names.forEach((name, at) => use(name, 1, { input: at + 1 }));
+  const report = await read();
+  expect(report.threads).toHaveLength(200);
+  expect(report.threads.at(-1)?.input).toBe(4);
+  expect(report.others).toMatchObject({ input: 6, turns: 3 });
+  const [smallest] = (await read({ thread: partId("part0") })).threads;
+  expect(smallest?.input).toBe(1);
+});
+
+test("one thread alone has a row, also when it used nothing, and the rest is counted together", async () => {
+  const { use, read } = missionSetup(["a", "b", "idle"]);
+  use("chief", 1, { input: 2 });
+  use("a", 1, { input: 3 });
+  use("b", 1, { input: 4 });
+  const one = await read({ thread: partId("a") });
+  expect(one.threads).toMatchObject([{ id: partId("a"), input: 3 }]);
+  expect(one.others).toMatchObject({ input: 4, turns: 1 });
+  expect(one.totals.input).toBe(9);
+  const idle = await read({ thread: partId("idle") });
+  expect(idle.threads).toMatchObject([{ id: partId("idle"), input: 0, turns: 0, models: [] }]);
+  expect(idle.others).toMatchObject({ input: 7, turns: 2 });
+});
+
+test("a project counts turns from since on and before until, once they have ended", async () => {
+  const { use, read } = missionSetup();
+  use("a", 1, { input: 1 }, 9);
+  use("a", 2, { input: 2 }, 10);
+  use("a", 3, { input: 4 }, 19);
+  use("a", 4, { input: 8 }, 20);
+  use("a", 5, { input: 16 }, null);
+  expect((await read({ since: 10, until: 20 })).totals).toMatchObject({ input: 6, turns: 2 });
+  expect((await read({ since: 10 })).totals.input).toBe(14);
+  expect((await read({ until: 20 })).totals.input).toBe(7);
+  expect((await read()).totals).toMatchObject({ input: 15, turns: 4 });
+});
+
+test("a project and a report by session give the same figures, whatever the source of a price is", async () => {
+  const { history, use, read } = missionSetup(["a", "b", "c"]);
+  for (let seq = 1; seq <= 7; seq++) {
+    use("chief", seq, { cacheRead: 5 });
+    use("a", seq, { model: "reported", cost: 11, output: seq });
+    use("a", seq, { model: "nobody knows it", cacheWrite: 2 });
+    use("b", seq, { model: "nobody knows it" });
+  }
+  use("a", -1, { output: 3 });
+  use("c", 1);
+  const overrides = [rate, { ...rate, model: "reported", input: 9 }];
+  const bySession = await usageReport(history, { ...params, by: "session" }, overrides);
+  for (const step of [1, undefined]) {
+    const report = await read({}, overrides, step);
+    const figures = [
+      { session: "chief", ...report.coordinator },
+      ...report.threads.map(({ id: _, title: _title, ...row }) => row),
+    ].map(({ models: _, ...row }) => row);
+    expect(figures).toHaveLength(bySession.rows.length);
+    for (const row of bySession.rows)
+      if ("session" in row) {
+        const { agent: _, title: _title, ...expected } = row;
+        expect(figures).toContainEqual(expected);
+      }
+    expect(report.totals).toEqual(bySession.totals);
+    expect(report).toMatchObject({ pricesAsOf: bySession.pricesAsOf, overridden: 2 });
+    expect(report.threads.map(({ priced }) => priced)).toEqual(["mixed", "unpriced", "estimated"]);
+  }
+});
+
+test("a share names up to eight models, the one with the most tokens first", async () => {
+  const { history, use, read } = missionSetup();
+  for (let at = 1; at <= 10; at++) use("a", 1, { model: "m" + at, input: at });
+  history.record(
+    { id: "a", project: "p", agent: "other" },
+    { seq: 2, at: 12 },
+    {
+      ...event,
+      model: null,
+      input: 9,
+    },
+  );
+  const [thread] = (await read()).threads;
+  expect(thread?.turns).toBe(2);
+  expect(thread?.models).toEqual([
+    { agent: "fake", model: "m10" },
+    { agent: "fake", model: "m9" },
+    { agent: "other", model: null },
+    ...[8, 7, 6, 5, 4].map((at) => ({ agent: "fake", model: "m" + at })),
+  ]);
+});
+
+test("the usage of a project stays exact beyond the largest safe integer", async () => {
+  const { use, read } = missionSetup();
+  const max = Number.MAX_SAFE_INTEGER;
+  for (let i = 0; i < 1025; i++) use("a", 1, { input: max });
+  use("b", 1, { input: 5 });
+  use("chief", 1, { input: max });
+  const report = await read({ thread: partId("b") }, [{ ...rate, input: 2 }]);
+  expect(report.others).toMatchObject({
+    input: String(BigInt(max) * 1025n),
+    estimatedCostMicros: String(BigInt(max) * 2050n),
+  });
+  expect(report.totals.input).toBe(String(BigInt(max) * 1026n + 5n));
+});
+
+test("the sums agree and the report ends while the project goes on using tokens", async () => {
+  const { history, use, question, checked } = missionSetup();
+  for (const name of ["chief", "a", "b"]) for (let seq = 1; seq <= 5; seq++) use(name, seq);
+  const work = missionUsageReport(history, question, [], 2);
+  let isDone = false;
+  void work.finally(() => (isDone = true));
+  let seq = 5;
+  while (!isDone) {
+    seq++;
+    for (const name of ["chief", "a", "b"]) {
+      use(name, 1);
+      use(name, seq);
+      use(name, seq, { model: "second" });
+    }
+    await setImmediate();
+    if (seq > 1000) break;
+  }
+  const report = checked(await work);
+  expect(report.totals.turns).toBeGreaterThanOrEqual(15);
+  for (const { turns, input } of [report.coordinator, ...report.threads])
+    expect(Number(input) - turns).toBeGreaterThanOrEqual(turns - 5);
+});
+
+test("reading the usage of a project ends after five seconds", async () => {
+  const { history, use, question } = missionSetup();
+  use("a", 1);
+  let time = 0;
+  const slow = missionUsageReport(history, question, [], undefined, () => time);
+  time = 5000;
+  await expect(slow).rejects.toMatchObject({
+    code: "timed_out",
+    message: "The usage of this project could not be read within 5 seconds. Try again.",
+  });
 });

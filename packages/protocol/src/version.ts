@@ -18,7 +18,12 @@ import { browserFilmFeature } from "./browser-film.ts";
 import { computerLinksFeature } from "./computer-links.ts";
 import { hubFeature, hubMcpFeature, hubMcpMovesFeature, hubReachFeature } from "./hub.ts";
 import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
-import { missionEditsFeature, missionsFeature, missionThreadsFeature } from "./missions.ts";
+import {
+  missionEditsFeature,
+  missionsFeature,
+  missionThreadsFeature,
+  missionUsageFeature,
+} from "./missions.ts";
 import { faviconFeature, imageReadFeature } from "./images.ts";
 import { sessionPortsFeature } from "./ports.ts";
 import type { Hello } from "./messages.ts";
@@ -269,6 +274,7 @@ export const supportedFeatures: readonly string[] = [
   missionsFeature,
   missionEditsFeature,
   missionThreadsFeature,
+  missionUsageFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -439,6 +445,7 @@ export const androidAppName = "whaleshark-android";
  * `mission-edits`: `missions.update` checks the original values in `ifUnchanged` before saving.
  * `mission-threads`: it says where each thread of a mission stands, with the directory entity
  * `mission-thread` and the method `missions.threads`.
+ * `mission-usage`: it says what each thread of a mission used, with the method `missions.usage`.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -594,6 +601,7 @@ export const serverFeatures: readonly string[] = [
   missionsFeature,
   missionEditsFeature,
   missionThreadsFeature,
+  missionUsageFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

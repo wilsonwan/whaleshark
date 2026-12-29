@@ -19,6 +19,7 @@ import { migrations } from "../migrations.ts";
 import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
 import { stepIntervalMs } from "../session-line.ts";
 import { SessionStore } from "../session-store.ts";
+import { SideChatStore } from "../side-chats/store.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { tick } from "../tools/test-secrets.ts";
 import { project, setup as sessionSetup } from "../tools/test-session-tools.ts";
@@ -38,6 +39,7 @@ const methodNames = {
   "missions.update": 1,
   "missions.get": 1,
   "missions.threads": 1,
+  "missions.usage": 1,
   "missions.archive": 1,
   "missions.answer": 1,
   "missions.keepDecision": 1,
@@ -1672,6 +1674,7 @@ test("a full disk refuses project edits even after preparation", async () => {
   );
   expect(h.sessions.queue({ session: chief }).entries).toEqual([]);
   expect((await h.ask("missions.get", { id })).asks).toHaveLength(1);
+  expect((await h.ask("missions.usage", { id })).totals.turns).toBe(0);
   for (const method of [
     "missions.create",
     "missions.update",
@@ -2492,4 +2495,143 @@ test("reopening a part forgets when it was resolved", async () => {
   const { updated, ...row } = h.db.prepare("SELECT * FROM mission_threads").get()!;
   expect(row).toMatchObject({ resolved_at: null, resolved_by: null });
   expect(updated).toBe(h.clock.now());
+});
+
+function using(h: Harness) {
+  const store = new SessionStore(h.db);
+  return (session: string, input: number, seq = 1, agent = "test") =>
+    h.sessions.usage.record(
+      { id: session, project: store.session(session)!.project, agent },
+      { seq, at: 1000 },
+      {
+        type: "usage",
+        model: "small",
+        input,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        reasoning: null,
+        cost: null,
+      },
+    );
+}
+
+async function usedTokens(h: Harness, params: object) {
+  const { totals, coordinator, threads, others } = await h.ask("missions.usage", params);
+  const parts = [coordinator, ...threads, ...(others ? [others] : [])];
+  expect(parts.reduce((sum, { input }) => sum + Number(input), 0)).toBe(totals.input);
+  expect(parts.reduce((sum, { turns }) => sum + turns, 0)).toBe(totals.turns);
+  return {
+    total: totals.input,
+    coordinator: coordinator.input,
+    threads: threads.map(({ id, input }) => [id, input]),
+    others: others?.input ?? null,
+  };
+}
+
+test("everything that works for a thread or the coordinator counts for it, and nothing else does", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const use = using(h);
+  const nothing = { total: 0, coordinator: 0, threads: [], others: null };
+  expect(await usedTokens(h, { id })).toEqual(nothing);
+  const [shop, cart] = await addParts(h, chief, "Shop", "Cart");
+  const first = await launchPart(h, chief, shop!);
+  const childOf = async (session: string) =>
+    (await h.result<{ session: { id: string } }>("subagent_start", { text: "Look" }, session))
+      .session.id;
+  const child = await childOf(first);
+  const grandchild = await childOf(child);
+  const helper = await childOf(chief);
+  const started = h.start();
+  h.db.prepare("UPDATE sessions SET started_by=? WHERE id=?").run(first, started);
+  use(first, 1);
+  use(first, 2, 2, "limited");
+  use(first, 4, new SideChatStore(h.db).usageTurn(first));
+  use(child, 8);
+  use(grandchild, 16);
+  use(chief, 100);
+  use(helper, 200);
+  use(started, 5000);
+  use(h.caller, 5000);
+  expect(await usedTokens(h, { id })).toEqual({
+    total: 331,
+    coordinator: 300,
+    threads: [[shop, 31]],
+    others: null,
+  });
+
+  const rest = async (...sessions: string[]) => {
+    for (const session of sessions)
+      while (h.data(session).state === "working") await h.end(session);
+  };
+  await rest(grandchild, child, first);
+  await h.ask("sessions.archive", { session: first, archived: true });
+  const second = await launchPart(h, chief, shop!);
+  const other = await launchPart(h, chief, cart!);
+  use(second, 32);
+  use(other, 7);
+  const { threads } = await h.ask("missions.usage", { id });
+  expect(threads).toMatchObject([
+    { id: shop, title: "Shop", session: second, input: 63 },
+    { id: cart, title: "Cart", session: other, input: 7 },
+  ]);
+  const listed = await h.ask("missions.threads", { id });
+  expect(listed.threads.map(({ session }) => session)).toEqual([other, second]);
+
+  await h.end(second);
+  await h.result("mission_part", { parts: [{ part: shop, state: "dropped" }] }, chief);
+  const dropped = { total: 370, coordinator: 300, threads: [[cart, 7]], others: 63 };
+  expect(await usedTokens(h, { id })).toEqual(dropped);
+  expect((await h.request("missions.usage", { id, thread: shop })).error?.code).toBe("not_found");
+  await rest(other, helper, chief);
+  await h.ask("missions.archive", { id, archived: true });
+  expect(await usedTokens(h, { id })).toEqual(dropped);
+});
+
+test("the usage of one thread is asked of its own project, with the prices of the person", async () => {
+  const h = setup();
+  const { id, chief } = await begin(h);
+  const [shop, planned] = await addParts(h, chief, "Shop", "Plan");
+  using(h)(await launchPart(h, chief, shop!), 1_000_000);
+  const { id: other, chief: otherChief } = await begin(h);
+  const [cart] = await addParts(h, otherChief, "Cart");
+  expect(await usedTokens(h, { id, thread: planned })).toEqual({
+    total: 1_000_000,
+    coordinator: 0,
+    threads: [[planned, 0]],
+    others: 1_000_000,
+  });
+  for (const params of [{ id, thread: cart }, { id: newId() }])
+    expect((await h.request("missions.usage", params)).error?.code).toBe("not_found");
+  expect(await usedTokens(h, { id: other, thread: cart })).toMatchObject({ others: null });
+  const row = { agent: null, model: "small", input: 3, output: 1, cacheRead: 1, cacheWrite: 1 };
+  await h.ask("settings.update", { priceOverrides: [row] });
+  const priced = await h.ask("missions.usage", { id, thread: shop, since: 1000, until: 1001 });
+  expect(priced.threads).toMatchObject([{ estimatedCostMicros: 3_000_000, priced: "estimated" }]);
+  expect(priced.overridden).toBe(1);
+  expect((await h.ask("missions.usage", { id, until: 1000 })).totals.turns).toBe(0);
+});
+
+test("the usage of a project is found by its sessions, not by reading every row", async () => {
+  const h = setup();
+  const { id } = await begin(h);
+  const prepare = vi.spyOn(h.db, "prepare");
+  await h.ask("missions.usage", { id });
+  const queries = prepare.mock.calls
+    .map(([sql]) => sql)
+    .filter((sql) => /FROM (usage|mission_sessions)\b/.test(sql));
+  prepare.mockRestore();
+  const plan = queries.flatMap((sql) =>
+    h.db
+      .prepare("EXPLAIN QUERY PLAN " + sql)
+      .all()
+      .map(({ detail }) => String(detail)),
+  );
+  const uses = (index: string) =>
+    plan.some((step) => step.includes("SEARCH") && step.includes(index));
+  expect(uses("usage_turn (session_id=? AND turn_seq>?)")).toBe(true);
+  expect(uses("session_children (parent_id=?)")).toBe(true);
+  expect(plan.filter((step) => /^SCAN (usage|s|sessions)\b/.test(step))).toEqual([]);
+  expect(plan.at(-1)).toContain("usage_turn");
 });

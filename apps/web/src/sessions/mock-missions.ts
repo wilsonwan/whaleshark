@@ -45,6 +45,50 @@ function threadsOf(
   return { threads: shown.reverse(), next: first > 0 ? first + 1 : null };
 }
 
+const usageOf = (scale: number) => ({
+  input: 400 * scale,
+  output: 900 * scale,
+  cacheRead: 52_000 * scale,
+  cacheWrite: 3_100 * scale,
+  turns: scale,
+  reportedCostMicros: 41_000 * scale,
+  estimatedCostMicros: 0,
+  unpricedTokens: 0,
+  cacheSavingsMicros: 140_000 * scale,
+  cacheHitRate: scale ? 130 / 131 : null,
+  priced: scale ? ("reported" as const) : ("unpriced" as const),
+});
+
+/** Every part with a session has used something, the first part the least. */
+function usedBy(
+  { mission, parts = [] }: MockMission,
+  { thread }: Params<"missions.usage">,
+): Result<"missions.usage"> | undefined {
+  const share = (scale: number, { agent, model }: Mission["worker"]) => ({
+    ...usageOf(scale),
+    models: scale ? [{ agent, model }] : [],
+  });
+  const used = parts.map(({ id, title, session }, index) => ({
+    scale: session === null ? 0 : index + 1,
+    row: { id, title, session },
+  }));
+  const shown = used.filter(({ scale, row }) =>
+    thread === undefined ? scale > 0 : row.id === thread,
+  );
+  if (thread !== undefined && !shown.length) return undefined;
+  const sum = (list: typeof used) => list.reduce((total, { scale }) => total + scale, 0);
+  const chief = mission.session === null ? 0 : parts.length * 3 + 1;
+  const others = sum(used) - sum(shown);
+  return {
+    totals: usageOf(chief + sum(used)),
+    coordinator: share(chief, mission.coordinator),
+    threads: shown.reverse().map(({ scale, row }) => ({ ...row, ...share(scale, mission.worker) })),
+    others: others ? usageOf(others) : null,
+    pricesAsOf: "2026-07-01",
+    overridden: 0,
+  };
+}
+
 /** Missions that are kept in the page, for the app without a server. */
 export function mockMissions(given: readonly MockMission[] = []) {
   const held = new Map(given.map((one) => [one.mission.id, { ...one }]));
@@ -138,6 +182,8 @@ export function mockMissions(given: readonly MockMission[] = []) {
       }
       case "missions.threads":
         return threadsOf(one, params as Params<"missions.threads">);
+      case "missions.usage":
+        return usedBy(one, params as Params<"missions.usage">);
       case "missions.update": {
         const { id: _, ifUnchanged: _before, ...fields } = params as Params<"missions.update">;
         return change(one, fields);
