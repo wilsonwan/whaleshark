@@ -29,9 +29,13 @@ export function notificationHandlers(
   ownTurnEnded?: (session: string) => boolean,
   answered?: (session: string, request: string) => void,
   personOnlyQuestion?: (session: string, request: string) => boolean,
+  quieted?: (mission: string) => void,
 ): {
   handlers: Pick<Handlers, "notifications.subscribe">;
-} & Pick<ReturnType<typeof observeNotifications>, "say" | "about" | "answered"> {
+} & Pick<
+  ReturnType<typeof observeNotifications>,
+  "say" | "about" | "answered" | "standing" | "quiet"
+> {
   const listeners = new Set<Listener>();
   const sender: NotificationSender = {
     send(notification) {
@@ -54,6 +58,11 @@ export function notificationHandlers(
     answered(session, request) {
       observed.answered(session, request);
       answered?.(session, request);
+    },
+    standing: (session) => observed.standing(session),
+    quiet(mission) {
+      observed.quiet(mission);
+      quieted?.(mission);
     },
     handlers: {
       "notifications.subscribe": (_, call) => {

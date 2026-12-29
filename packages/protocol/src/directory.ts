@@ -498,6 +498,9 @@ export const sessionWorktreeSchema = z.object({
   state: worktreeStateSchema,
 });
 
+/** One of `missionNoticeLevels`: an open word. An app that does not know it shows none as chosen. */
+export const missionNoticesSchema = z.string().regex(/^[a-z-]{1,32}$/);
+
 /** The states of a thread that this version knows, as `mission-thread` sends them. */
 export const missionThreadStates = [
   "archived",
@@ -820,6 +823,8 @@ export const entityKinds = {
       needsYou: safeCount(),
       /** How many decisions that the person may see differently were not seen yet. */
       newDecisions: safeCount(),
+      /** Absent from a server without `mission-notices`. */
+      notify: missionNoticesSchema.optional(),
       createdAt: safeCount(),
       updatedAt: safeCount(),
       archivedAt: safeCount().nullable(),

@@ -79,12 +79,15 @@ export function runs({ state, ...session }: ThreadSession): boolean {
 
 const hasFailed = ({ state, waitsForLimit }: ThreadSession) => state === "error" && !waitsForLimit;
 
-function waitingSince({ asks, canCoordinatorAct }: ThreadFacts, session: ThreadSession): number[] {
-  const { requestedAt, hasFailureNews, lastActivity } = session;
-  const isLeftToPerson = hasFailed(session) && !(hasFailureNews && canCoordinatorAct);
+/** Whether its session failed and the coordinator does not deal with that, or not any more. */
+export const isFailureLeft = ({ session, canCoordinatorAct }: ThreadFacts): boolean =>
+  !!session && hasFailed(session) && !(session.hasFailureNews && canCoordinatorAct);
+
+function waitingSince(facts: ThreadFacts, session: ThreadSession): number[] {
+  const { requestedAt, lastActivity } = session;
   return [
     ...(requestedAt === undefined ? [] : [requestedAt]),
-    ...asks.filter((ask) => !isLook(ask)).map(({ at }) => at),
-    ...(isLeftToPerson ? [lastActivity] : []),
+    ...facts.asks.filter((ask) => !isLook(ask)).map(({ at }) => at),
+    ...(isFailureLeft(facts) ? [lastActivity] : []),
   ];
 }

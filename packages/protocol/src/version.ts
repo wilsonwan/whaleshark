@@ -21,6 +21,7 @@ import { mcpAppsFeature, mcpEditsFeature } from "./mcp.ts";
 import {
   missionEditsFeature,
   missionLooksFeature,
+  missionNoticesFeature,
   missionsFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
@@ -280,6 +281,7 @@ export const supportedFeatures: readonly string[] = [
   missionUsageFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionNoticesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -615,6 +617,7 @@ export const serverFeatures: readonly string[] = [
   missionUsageFeature,
   missionThreadEditsFeature,
   missionThreadItemsFeature,
+  missionNoticesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,

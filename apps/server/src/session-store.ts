@@ -1188,6 +1188,17 @@ export class SessionStore {
     return row === undefined ? null : { seq: Number(row.seq), text: String(row.text) };
   }
 
+  /** The `seq` of the last message of the agent that has text, or 0 without one. */
+  lastSaidSeq(sessionId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT seq FROM timeline_items WHERE session_id = ? AND json_extract(body, '$.kind') = 'agent'
+          AND trim(json_extract(body, '$.text'), char(9, 10, 13, 32)) <> '' ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(sessionId);
+    return Number(row?.seq ?? 0);
+  }
+
   saveReport(id: string, parent: string, notice: string) {
     this.db
       .prepare("INSERT INTO pending_subagent_reports (id, parent_id, notice) VALUES (?, ?, ?)")
