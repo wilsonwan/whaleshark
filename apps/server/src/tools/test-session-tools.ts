@@ -31,6 +31,7 @@ export function setup(
     runGit?: HandlerOptions["runGit"];
     /** Where the project "API" is. A made-up path unless a test reads its files. */
     folder?: string;
+    virtualFolders?: readonly string[];
     library?: HandlerOptions["library"];
     /** What the app of `peer` announces. */
     features?: string[];
@@ -56,19 +57,22 @@ export function setup(
   const high = testAdapter("high", fullAccessOnly, { models: false });
   const missing = testAdapter("missing");
   missing.adapter.check = async () => ({ state: "missing", version: null, message: "Install it" });
+  const virtualFolders = ["/srv/api", "/srv/other", ...(options.virtualFolders ?? [])];
   if (!options.db) {
     const add = db.prepare("INSERT INTO projects (id, name, path, trust) VALUES (?, ?, ?, ?)");
     add.run(project, "API", options.folder ?? "/srv/api", "trusted");
     add.run("other", "Another", "/srv/other", "ask");
     for (let index = 0; index < (options.projects ?? 0); index++) {
-      add.run(String(index), "🐋".repeat(100), "/" + "🐋".repeat(201) + index, "trusted");
+      const path = "/" + "🐋".repeat(201) + index;
+      add.run(String(index), "🐋".repeat(100), path, "trusted");
+      virtualFolders.push(path);
     }
   }
   let optionsForTools!: Omit<ToolCallsOptions, "log">;
   const failed: unknown[] = [];
   const stops: (() => Promise<void>)[] = [];
   const handlers = setupHandlers({
-    virtualFolders: ["/srv/api", "/srv/other"],
+    virtualFolders,
     db,
     onStop: (close) => stops.push(close),
     sessionClock: clock,

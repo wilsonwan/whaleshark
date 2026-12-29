@@ -110,14 +110,14 @@ const made: Record<string, (h: Harness, session: string) => unknown> = {
   },
 };
 
-function withData() {
-  const dataDir = mkdtempSync(join(tmpdir(), "ws-left-to-see-"));
-  onTestFinished(() => rmSync(dataDir, { recursive: true }));
-  return setup({ dataDir });
+function temporaryFolder() {
+  const folder = mkdtempSync(temporary("ws-left-to-see-"));
+  onTestFinished(() => rmSync(folder, { recursive: true }));
+  return folder;
 }
 
 test.each(Object.keys(made))("%s keeps the thread open, whatever its agent says", async (name) => {
-  const h = withData();
+  const h = setup({ dataDir: temporaryFolder() });
   const { id, session } = await thread(h);
   await made[name]!(h, session);
   expect(await close(h, session, false)).toEqual(open);
@@ -156,7 +156,7 @@ test.each(Object.keys(nothing))("%s leaves nothing to see", async (name) => {
 });
 
 test("a folder that lies in the temporary one itself is no temporary place", async () => {
-  const folder = temporary("shop");
+  const folder = temporaryFolder();
   const h = setup({ folder });
   const { session } = await thread(h);
   edit(h, session, [join(folder, "cap.txt")]);
