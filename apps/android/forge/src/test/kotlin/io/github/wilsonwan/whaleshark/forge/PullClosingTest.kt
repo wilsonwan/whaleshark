@@ -196,14 +196,17 @@ class PullClosingTest {
     @Test
     fun withoutGitHubTheRestOfItsComputerIsNotTried() = runTest {
         val noNetwork =
-            "The computer with the server cannot reach GitHub: no such host. " +
+            "The computer with the server cannot reach GitHub: network is unreachable. " +
                 "Check its internet connection, then try again."
+        val noNames = "check your internet connection or https://githubstatus.com"
         val down = "GitHub has a problem of its own (HTTP 502). Try again in a few minutes."
         val mayHave = "The change may have happened. Load the item again. "
         for ((said, how) in
             listOf(
                 noNetwork to NotClosed.How.REFUSED,
+                noNames to NotClosed.How.REFUSED,
                 mayHave + noNetwork to NotClosed.How.UNKNOWN,
+                mayHave + noNames to NotClosed.How.UNKNOWN,
                 mayHave + down to NotClosed.How.UNKNOWN,
             )) {
             val one = Computer(this, "one")

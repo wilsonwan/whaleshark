@@ -106,9 +106,12 @@ function withoutRetried(ended: readonly Ended[], pulls: readonly PullToClose[]) 
 const connectionLost = "The connection to the computer was lost.";
 /** What the server puts before the reason when a change was sent and no clear answer came. */
 const mayHaveHappened = /^The change may have happened\. (Load the item again\. )?/;
-/** What the server says when it cannot reach GitHub or GitHub is down. No code stands for this. */
+/**
+  What the server says when it cannot reach GitHub or GitHub is down. No code stands for this. The
+  last is from `gh` itself, when the computer cannot look up the address of GitHub.
+*/
 const gitHubAway =
-  /^(The computer with the server cannot reach GitHub: |GitHub has a problem of its own )/;
+  /^(The computer with the server cannot reach GitHub: |GitHub has a problem of its own |check your internet connection or )/;
 const wholeComputer = new Set<string | undefined>([
   errorCode.forgeRateLimited,
   errorCode.forgeSignedOut,

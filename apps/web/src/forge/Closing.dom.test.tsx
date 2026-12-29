@@ -315,12 +315,15 @@ test("a rate limit ends the rest for its computer only", async () => {
 });
 
 const noNetwork =
-  "The computer with the server cannot reach GitHub: no such host. Check its internet connection, then try again.";
+  "The computer with the server cannot reach GitHub: network is unreachable. Check its internet connection, then try again.";
+const noNames = "check your internet connection or https://githubstatus.com";
 const down = "GitHub has a problem of its own (HTTP 502). Try again in a few minutes.";
 const mayHave = "The change may have happened. Load the item again. ";
 test.each([
   [noNetwork, "2 pull requests closed, 1 not closed, 1 not tried", noNetwork, 2],
+  [noNames, "2 pull requests closed, 1 not closed, 1 not tried", noNames, 2],
   [mayHave + noNetwork, "1 may be closed, 1 not tried", "May be closed. " + noNetwork, 1],
+  [mayHave + noNames, "1 may be closed, 1 not tried", "May be closed. " + noNames, 1],
   [mayHave + down, "1 may be closed, 1 not tried", "May be closed. " + down, 1],
 ])(
   "without GitHub the rest of its computer is not tried: %s",

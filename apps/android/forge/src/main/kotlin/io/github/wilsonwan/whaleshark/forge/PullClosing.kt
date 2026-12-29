@@ -193,12 +193,14 @@ class PullClosing(private val scope: CoroutineScope) {
 
         /**
          * What the server says when it cannot reach GitHub or GitHub is down. No code stands for
-         * this.
+         * this. The last is from `gh` itself, when the computer cannot look up the address of
+         * GitHub.
          */
         val gitHubAway =
             listOf(
                 "The computer with the server cannot reach GitHub: ",
                 "GitHub has a problem of its own ",
+                "check your internet connection or ",
             )
 
         val Failure.uncertain
