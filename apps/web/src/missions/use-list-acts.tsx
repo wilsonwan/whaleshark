@@ -60,6 +60,8 @@ export interface ListActs {
   /** The project whose menu is open. */
   menu: string | undefined;
   renaming: string | undefined;
+  /** Whether a menu, a popover, a dialog or the field for a name is open. */
+  isOpen: boolean;
   /** What went wrong last, and with which project. */
   failure: { key: string; text: string } | undefined;
   /** The menu, the dialogs and the popover. */
@@ -223,7 +225,8 @@ export function useListActs({
       )}
     </>
   );
-  return { handlers, menu: menu?.key, renaming, failure, layers, find, run };
+  const isOpen = !!(shown ?? under ?? projectOf(renaming));
+  return { handlers, menu: menu?.key, renaming, isOpen, failure, layers, find, run };
 }
 
 const at = ({ x, y }: { x: number; y: number }) => ({

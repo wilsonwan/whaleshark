@@ -88,7 +88,7 @@ function Cards({
   });
   const held = useHeld(
     cardOrder(projects, view),
-    acts.menu !== undefined || acts.renaming !== undefined,
+    acts.isOpen,
     root,
     ({ key, control }) => acts.find(key, control as "open") ?? acts.find(key, "open"),
   );
@@ -104,44 +104,46 @@ function Cards({
     }))
     .filter(({ keys }) => keys.length);
   return (
-    <div ref={root} onPointerMove={held.onPointerMove} className="@container flex flex-col gap-5">
-      {!groups.length && (
-        <p role="status" className="text-muted">
-          No project has a name like that.
-        </p>
-      )}
-      {groups.map(({ name, keys }) => (
-        <section key={name ?? ""} aria-label={name} className="flex flex-col gap-2">
-          {name && <h2 className="text-small font-medium text-muted">{name}</h2>}
-          <ul className="grid gap-3 @min-[640px]:grid-cols-2">
-            {keys.map((key) => {
-              const project = byKey.get(key)!;
-              const { data, machine, unread, coordinator, isAway, isBusy } = project;
-              const computer =
-                known.length > 1 ? known.find(({ id }) => id === machine)?.name : undefined;
-              return (
-                <ProjectCard
-                  key={key}
-                  id={key}
-                  title={data.title}
-                  icon={data.icon}
-                  color={data.color}
-                  words={cardWords(project, { sort: view.sort, now, computer })}
-                  isPinned={project.pinnedAt !== null}
-                  isUnread={unread}
-                  isArchived={data.archivedAt !== null}
-                  canPin={!!coordinator && !isAway && !isBusy}
-                  isMenuOpen={acts.menu === key}
-                  isRenaming={acts.renaming === key}
-                  failure={acts.failure?.key === key ? acts.failure.text : ""}
-                  handlers={acts.handlers}
-                />
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+    <>
+      <div ref={root} onPointerMove={held.onPointerMove} className="@container flex flex-col gap-5">
+        {!groups.length && (
+          <p role="status" className="text-muted">
+            No project has a name like that.
+          </p>
+        )}
+        {groups.map(({ name, keys }) => (
+          <section key={name ?? ""} aria-label={name} className="flex flex-col gap-2">
+            {name && <h2 className="text-small font-medium text-muted">{name}</h2>}
+            <ul className="grid gap-3 @min-[640px]:grid-cols-2">
+              {keys.map((key) => {
+                const project = byKey.get(key)!;
+                const { data, machine, unread, coordinator, isAway, isBusy } = project;
+                const computer =
+                  known.length > 1 ? known.find(({ id }) => id === machine)?.name : undefined;
+                return (
+                  <ProjectCard
+                    key={key}
+                    id={key}
+                    title={data.title}
+                    icon={data.icon}
+                    color={data.color}
+                    words={cardWords(project, { sort: view.sort, now, computer })}
+                    isPinned={project.pinnedAt !== null}
+                    isUnread={unread}
+                    isArchived={data.archivedAt !== null}
+                    canPin={!!coordinator && !isAway && !isBusy}
+                    isMenuOpen={acts.menu === key}
+                    isRenaming={acts.renaming === key}
+                    failure={acts.failure?.key === key ? acts.failure.text : ""}
+                    handlers={acts.handlers}
+                  />
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+      </div>
       {acts.layers}
-    </div>
+    </>
   );
 }

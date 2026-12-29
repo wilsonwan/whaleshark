@@ -103,6 +103,41 @@ test("an open menu keeps the cards in place as well", async () => {
   await waitFor(() => expect(titles()).toEqual(["Shop", "Letters", "Café", "Old"]));
 });
 
+const look = () => within(screen.getByRole("dialog", { name: "Icon and colour" }));
+
+test("a chosen colour leaves the cards in place until its popover closes", async () => {
+  const { user } = open();
+  await user.hover(card("Letters"));
+  await user.click(own("Letters").getByRole("button", { name: "Actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Icon and colour" }));
+  for (const name of ["Teal", "Pink"]) {
+    await user.click(look().getByRole("button", { name }));
+    fireEvent.pointerMove(document.body);
+    await waitFor(() => expect(own("Letters").getByText("just now")).toBeTruthy());
+    expect(titles()).toEqual(["Shop", "Café", "Letters", "Old"]);
+  }
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.pointerMove(document.body);
+  await waitFor(() => expect(titles()).toEqual(["Shop", "Letters", "Café", "Old"]));
+});
+
+test("a pointer on the popover does not count as one on the cards", async () => {
+  const { user } = open();
+  act(() => card("Letters").focus());
+  await user.keyboard("{Shift>}{F10}{/Shift}");
+  await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole("menu")));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Icon and colour" }));
+  const teal = look().getByRole("button", { name: "Teal" });
+  fireEvent.click(teal);
+  await waitFor(() => expect(own("Letters").getByText("just now")).toBeTruthy());
+  fireEvent.pointerMove(teal);
+  expect(titles()).toEqual(["Shop", "Café", "Letters", "Old"]);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(titles()).toEqual(["Shop", "Letters", "Café", "Old"]);
+});
+
 const rowOf = (source: ReturnType<typeof garden>, id: string) =>
   source.getState()!.sessions.find((row) => row.id === id)! as Parameters<typeof session>[1];
 
