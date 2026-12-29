@@ -700,6 +700,28 @@ export class MissionStore {
       .map(readAsk);
   }
 
+  /**
+   * The asks that wait for the person, the oldest first, and of too many only the newest. One about
+   * a thread, by its part or else by its session, rests while that is resolved: something to look at
+   * always, and a question when the person resolved it. The marks of a thread outlive its part.
+   */
+  openAsks(mission: string): MissionAsk[] {
+    return this.#db
+      .prepare(
+        `SELECT * FROM (SELECT a.*, a.rowid AS place FROM mission_asks a
+          LEFT JOIN mission_sessions s ON s.mission=a.mission AND s.session=a.session
+          LEFT JOIN mission_parts p ON p.mission=a.mission AND p.id=coalesce(a.part, s.part)
+          LEFT JOIN mission_old_parts o ON o.mission=a.mission AND o.id=coalesce(a.part, s.part)
+          LEFT JOIN mission_threads t ON t.mission=a.mission AND t.part=coalesce(a.part, s.part)
+          WHERE a.mission=? AND (coalesce(p.state, o.state, 'done')='done'
+            AND a.at<=coalesce(t.resolved_at, p.updated, o.updated)
+            AND (a.kind='look' OR (t.resolved_at IS NOT NULL AND t.resolved_by='person'))
+          ) IS NOT TRUE ORDER BY a.at DESC, a.rowid DESC LIMIT ?) ORDER BY at, place`,
+      )
+      .all(mission, missionLimits.asks)
+      .map(readAsk);
+  }
+
   addAsk(mission: string, ask: MissionAsk): void {
     const { id, kind, text, choices, blocks, part, session, item, at } = ask;
     this.#db

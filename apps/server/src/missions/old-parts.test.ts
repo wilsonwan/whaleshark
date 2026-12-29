@@ -440,6 +440,32 @@ test("asks, decisions and follow-ups find it, and a message brings it back", asy
   expect((await idsOf(h, id))[0]).toBe(first.id);
 });
 
+test.each([
+  { marks: "as this version writes them", missing: false },
+  { marks: "missing, as after an older version", missing: true },
+])("what is to be looked at rests on after the thread left, marks $marks", async ({ missing }) => {
+  const h = setup();
+  const { id, chief, first } = await full(h);
+  await change(h, id, first.id, { resolved: false });
+  await h.result("mission_ask", { kind: "look", text: "Fine?", part: first.id }, chief);
+  const [look] = (await h.ask("missions.get", { id })).asks;
+  h.clock.advance(1);
+  await change(h, id, first.id, { resolved: true });
+  h.clock.advance(1000);
+  h.db.prepare("UPDATE mission_parts SET updated=? WHERE id<>?").run(h.clock.now(), first.id);
+  h.db
+    .prepare("UPDATE mission_threads SET resolved_at=? WHERE part<>?")
+    .run(h.clock.now(), first.id);
+  if (missing) h.db.prepare("DELETE FROM mission_threads WHERE part=?").run(first.id);
+  await addParts(h, chief, "New");
+  expect(oldIds(h)).toEqual([first.id]);
+  expect((await h.ask("missions.get", { id })).asks).toEqual([]);
+
+  await change(h, id, first.id, { resolved: false });
+  expect((await h.ask("missions.get", { id })).asks).toEqual([look]);
+  expect(await idsOf(h, id)).toContain(first.id);
+});
+
 test("what the person did is told after the thread left", async () => {
   const h = setup();
   const { chief } = await grown(h);

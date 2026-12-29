@@ -166,6 +166,8 @@ function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: st
   run(`DELETE FROM timeline_items WHERE session_id IN (${selected})`);
   run(`UPDATE sessions SET worktree_id = NULL WHERE id IN (${selected})`);
   run(`UPDATE worktrees SET session_id = NULL WHERE session_id IN (${selected})`);
+  run(`UPDATE mission_asks SET item = NULL, part = (SELECT part FROM mission_sessions s
+    WHERE s.session = mission_asks.session) WHERE part IS NULL AND session IN (${selected})`);
   run(`DELETE FROM sessions WHERE id IN (${selected})`);
   return { attachments: deleteUnshared(db, [...sent, ...attachments]), pages };
 }

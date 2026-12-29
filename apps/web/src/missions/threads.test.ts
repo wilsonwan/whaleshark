@@ -67,7 +67,6 @@ interface Case {
   sessions?: readonly Session[];
   asks?: MissionAsk[];
   archived?: boolean;
-  coordinator?: string | null;
   unread?: boolean;
   named?: GivenThreads["named"];
   cutOff?: string[];
@@ -76,7 +75,6 @@ interface Case {
 const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenThreads => ({
   mission: {
     id: "shop",
-    session: more.coordinator === undefined ? "chat" : more.coordinator,
     archivedAt: more.archived ? T0 : null,
   },
   parts: [part(parts)],
@@ -93,7 +91,7 @@ const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenTh
 });
 const threadIn = (one: Case) => threadsOf(given(one))[0]!;
 
-const stopped = chat({ state: "stopped" });
+const busy = { state: "working" } as const;
 const waitsForLimit = { limitWait: { resetsAt: null, action: "continue" as const } };
 
 test.each<[string, Thread["state"], Case]>([
@@ -161,38 +159,23 @@ test.each<[string, Thread["state"], Case]>([
   ],
   ["the coordinator asks about another", "idle", { asks: [ask({ part: "till" })] }],
   [
-    "it failed, and the coordinator works",
-    "working",
-    { sessions: [chat({ state: "working" }), failed] },
+    "the coordinator asks about another, and shows something of this one",
+    "idle",
+    { asks: [ask({ part: "till", session: "s" })] },
   ],
-  [
-    "it failed, and the coordinator has something queued",
-    "working",
-    { sessions: [chat({ lastActivity: T0, queue: { count: 1, version: 1 } }), failed] },
-  ],
-  [
-    "it failed, and the coordinator waits for a limit",
-    "working",
-    { sessions: [chat({ state: "error", lastActivity: T0, ...waitsForLimit }), failed] },
-  ],
-  ["it failed, and the coordinator has had no turn since", "working", { sessions: [failed] }],
+  ["it failed, and the coordinator works", "waiting", { sessions: [chat(busy), failed] }],
   [
     "it failed, and the coordinator had a turn since",
     "waiting",
     { sessions: [chat({ lastActivity: T0 }), failed] },
   ],
-  ["it failed, and the coordinator is stopped", "waiting", { sessions: [stopped, failed] }],
+  ["it failed, and the coordinator has had no turn since", "waiting", { sessions: [failed] }],
   [
-    "it failed, and the coordinator failed",
+    "it failed, and the coordinator is stopped",
     "waiting",
-    { sessions: [chat({ state: "error" }), failed] },
+    { sessions: [chat({ state: "stopped" }), failed] },
   ],
-  ["it failed, and there is no coordinator", "waiting", { sessions: [failed], coordinator: null }],
-  [
-    "it failed with a pull request, and the coordinator goes on",
-    "working",
-    { parts: pull("open"), sessions: [failed] },
-  ],
+  ["it failed with a pull request", "waiting", { parts: pull("open"), sessions: [failed] }],
   ["it works", "working", { sessions: [own({ state: "working" })] }],
   [
     "it works with a pull request",
@@ -359,8 +342,7 @@ test("its age counts from what its state began with", () => {
 });
 
 test("a thread says its state in words, also a failed one and one to look at", () => {
-  const goesOn = threadIn({ sessions: [failed] });
-  expect(threadWords(goesOn)).toBe("Failed, working");
+  expect(threadWords(threadIn({ sessions: [failed] }))).toBe("Failed, waiting on you");
   expect(threadWords(threadIn({ asks: [ask({ kind: "look" })] }))).toBe("Something to look at");
   expect(threadWords(threadIn({ parts: pull("open"), asks: [ask({ kind: "look" })] }))).toBe(
     "Ready for review",
@@ -597,7 +579,6 @@ describe("a long group", () => {
   });
 });
 
-const busy = { state: "working" } as const;
 test.each<[string, number, Session[]]>([
   ["nothing runs", 0, [chat(), own()]],
   ["only the coordinator works", 0, [chat(busy), own()]],
@@ -612,8 +593,8 @@ test.each<[string, number, Session[]]>([
   ["two threads work", 2, [chat(), own(busy), session("t", { ...inPart("till"), ...busy })]],
   ["a thread works and asks", 0, [chat(), own(busy), needing("child", "approval", 1, inPart())]],
   ["a thread is archived", 0, [chat(), own({ ...busy, archivedAt: 1 })]],
-  ["a thread failed and the coordinator goes on", 1, [chat(busy), failed]],
-  ["a thread failed and nobody does anything", 0, [chat({ state: "stopped" }), failed]],
+  ["a thread failed and the coordinator goes on", 0, [chat(busy), failed]],
+  ["a thread waits for a usage limit", 1, [chat(), own({ state: "error", ...waitsForLimit })]],
   [
     "a session that a thread started on another computer works",
     1,

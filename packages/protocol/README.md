@@ -3374,7 +3374,8 @@ and `endless` for one without an end.
   parts. It leaves out the suggestions that the person turned down. When
   something is added to a plan of 180 parts, those at rest longest leave it: a
   part that is done with nothing running, or a suggestion that was turned down.
-  They keep their sessions.
+  They keep their sessions. `asks` leaves out those that rest in a resolved
+  thread, see below.
 - `missions.threads` returns every thread of the mission, also those that left
   the plan, see below.
 - `missions.changeThread` changes one thread, see below.
@@ -3385,8 +3386,8 @@ and `endless` for one without an end.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
 - `missions.answer` closes an ask. With a `text`, the coordinator gets the ask
-  and the answer as a message of the person. An ask that is closed already
-  gives `not_found`.
+  and the answer as a message of the person. An ask that is closed already, or
+  that rests in a resolved thread, gives `not_found`.
 - `missions.keepDecision` clears `differs` of a decision, and `missions.seen`
   moves `seenAt`.
 - `missions.readFile` and `missions.writeFile` read and change a file of the
@@ -3456,8 +3457,12 @@ start sessions.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
 `missions.get` and those that were done when they left the plan, so not what was
-turned down. `done` counts those of them that are done. `needsYou` counts the open asks and the open requests of all its sessions.
-A new `updatedAt` says that `missions.get` returns something else.
+turned down. `done` counts those of them that are done. `needsYou` counts the
+`asks` of `missions.get`, the open requests of all its sessions, and each thread
+that is `waiting` because its session failed, unless one of those asks or requests
+is about it. It is 0 in an archived mission. A new `updatedAt` says that
+`missions.get` returns something else, so a failure alone changes `needsYou` and
+leaves `updatedAt` as it is.
 
 A server that announces `mission-pause` can **pause** a mission: all its work
 ends at once and nothing starts until it is resumed. Only a person does this;
@@ -3548,15 +3553,14 @@ The first of these states that fits is the one it has:
 | `archived`  | It was turned down before it started. Its `session` is `null`, and this holds in an archived mission too.                                                              | When it was turned down.                                   |
 | `queued`    | A person or the coordinator started it, and there was no room.                                                                                                         | When that was.                                             |
 | `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
-| `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
-| `working`   | A turn or a subagent runs, a queued message will go out by itself, it waits for a usage limit, or the coordinator still deals with a failure.                          | `workingSince` of its session, or else its `lastActivity`. |
+| `waiting`   | Its session or a subagent of it has an open request, an open ask that is not a `look` is about it, or its session failed and does not wait until the usage limit ends. | The oldest of these.                                       |
+| `working`   | A turn or a subagent runs, a queued message will go out by itself, or it waits for a usage limit.                                                                      | `workingSince` of its session, or else its `lastActivity`. |
 | `landing`   | It has an open pull request, and each open one that is not a draft merges without anyone, as `landing` of a session says.                                              | `lastActivity` of its session.                             |
-| `review`    | It has an open pull request that is neither a draft nor landing, or a `look` names it.                                                                                 | `lastActivity` of its session.                             |
+| `review`    | It has an open pull request that is neither a draft nor landing, or an open `look` is about it.                                                                        | `lastActivity` of its session.                             |
 | `idle`      | Anything else.                                                                                                                                                         | `lastActivity` of its session.                             |
 
-The coordinator deals with a failure from the moment it happens until a turn
-that was told of it ended well, as long as the coordinator is neither archived,
-stopped nor failed. In an archived mission nothing runs and nothing waits.
+A failed thread waits from the moment of the failure, whatever the coordinator
+does about it. In an archived mission nothing runs and nothing waits.
 
 The directory holds the threads of missions that are not archived. When a
 mission is put there, those are all that are neither `resolved` nor `archived`,
@@ -3597,6 +3601,23 @@ a turn that waits for the answer to a request of the kind `question`, that turn
 ends as with `sessions.stop`: the request is `cancelled`, the agent gets no
 answer, and `needsYou` no longer counts it. Then the thread is resolved, and the
 reply comes after that. The coordinator is not woken for this stop.
+
+An ask is about the thread that its `part` names, or without one about the thread
+of its `session`. When a thread is resolved, these asks about it **rest**, if they
+were made before that or at the same moment:
+
+- each `look`, whoever resolved the thread;
+- all others too, if `resolvedBy` is `person`.
+
+An ask that rests is not in `asks` of `missions.get`, `needsYou` does not count it,
+a notification about it ends, and an answer to it gives `not_found`. It is kept,
+and it is open again, as it was and without a new notification, when the thread is
+opened again in any way. An ask that is made while the thread is resolved is open.
+A card that the server made of a question at the end of a turn is closed instead.
+At most 50 asks are open. When opened threads bring back more, the newest are, and
+the others rest until there is room.
+
+A thread cannot resolve itself while an open ask is about it.
 
 | Refused                                                                                                                | Code               |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------ |

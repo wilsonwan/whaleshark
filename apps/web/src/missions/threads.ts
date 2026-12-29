@@ -52,7 +52,7 @@ export interface NamedThread {
 }
 
 export interface GivenThreads {
-  mission: Pick<Mission, "id" | "session" | "archivedAt">;
+  mission: Pick<Mission, "id" | "archivedAt">;
   parts: readonly MissionPart[];
   asks: readonly MissionAsk[];
   /** The computer of the project. */
@@ -128,13 +128,6 @@ export function holdOf(members: readonly Session[]): Hold | undefined {
 
 export const waitsForAnswer = (members: readonly Session[]) => members.some(asksQuestion);
 
-/** Whether the coordinator still does something about a session of its own that failed. */
-function isHandled({ lastActivity }: Session, coordinator: Session | undefined) {
-  if (!coordinator || coordinator.archivedAt !== null) return false;
-  if (coordinator.state === "stopped" || failed(coordinator)) return false;
-  return asks(coordinator) || works(coordinator) || coordinator.lastActivity <= lastActivity;
-}
-
 /** What is known of one thread before anything is decided. */
 interface Facts {
   part: MissionPart | undefined;
@@ -144,7 +137,6 @@ interface Facts {
   members: readonly Session[];
   /** What the coordinator asks about it, what it waits for first. */
   asked: readonly MissionAsk[];
-  coordinator: Session | undefined;
   isRead: boolean;
   isAway: boolean;
   isCutOff?: boolean;
@@ -159,20 +151,19 @@ function landingPull(session: Session | undefined) {
 }
 
 function stateOf(facts: Facts): ThreadState {
-  const { part, id, session, members, asked, coordinator } = facts;
+  const { part, id, session, members, asked } = facts;
   const isDone = part?.state === "done";
   if (facts.isAway) return isDone ? "resolved" : id === null ? "suggested" : "idle";
   if (id !== null && (session ? session.archivedAt !== null : facts.isRead)) return "archived";
   if (isDone && !members.some((row) => asks(row) || works(row))) return "resolved";
   if (id === null) return "suggested";
-  const hasFailed = session !== undefined && failed(session);
   if (
     members.some(asks) ||
     asked.some((ask) => !looksAt(ask)) ||
-    (hasFailed && !isHandled(session, coordinator))
+    (session !== undefined && failed(session))
   )
     return "waiting";
-  if (hasFailed || members.some(works)) return "working";
+  if (members.some(works)) return "working";
   if (landingPull(session)) return "landing";
   if (openPull(part) || asked.length) return "review";
   return "idle";
@@ -197,7 +188,6 @@ export function standingsIn(rows: readonly Session[]): ReadonlyMap<string, Stand
   if (known) return known;
   const tree = families(rows);
   const actives = new Map<string, number>();
-  const coordinators = new Map<string, Session>();
   const last = new Map<string, Session>();
   for (const row of rows) {
     const eldest = row.mission ? row : ownerOf(row, tree)?.session;
@@ -205,12 +195,9 @@ export function standingsIn(rows: readonly Session[]): ReadonlyMap<string, Stand
     const { id, part } = eldest.mission;
     const project = `${eldest.machine}/${id}`;
     actives.set(project, Math.max(actives.get(project) ?? 0, row.lastActivity));
-    if (row !== eldest || row.parent) continue;
-    const [found, key] =
-      part === undefined
-        ? [coordinators, project]
-        : [last, keyOf(eldest.machine, eldest.mission.id, part)];
-    if (!(found.get(key) && found.get(key)!.created > row.created)) found.set(key, row);
+    if (row !== eldest || row.parent || part === undefined) continue;
+    const key = keyOf(eldest.machine, id, part);
+    if (!(last.get(key) && last.get(key)!.created > row.created)) last.set(key, row);
   }
   const working = new Map<string, number>();
   for (const [key, members] of membersIn(rows)) {
@@ -222,7 +209,6 @@ export function standingsIn(rows: readonly Session[]): ReadonlyMap<string, Stand
       session,
       members,
       asked: [],
-      coordinator: coordinators.get(project),
       isRead: true,
       isAway: false,
     });
@@ -337,7 +323,6 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
   const inOrder = given.asks.toSorted(
     (a, b) => Number(looksAt(a)) - Number(looksAt(b)) || a.at - b.at,
   );
-  const coordinator = mission.session === null ? undefined : directory.get(whole(mission.session));
   const byId = new Map(parts.map((part) => [part.id, part]));
   const later = [...(named ?? [])]
     .filter(([id, thread]) => thread.mission === mission.id && !byId.has(id))
@@ -362,10 +347,9 @@ export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): 
       id: opens,
       session,
       members: live,
-      asked: inOrder.filter(
-        (ask) => ask.part === id || (ask.session !== null && ids.has(whole(ask.session))),
+      asked: inOrder.filter((ask) =>
+        ask.part === null ? ask.session !== null && ids.has(whole(ask.session)) : ask.part === id,
       ),
-      coordinator,
       isRead: sessions !== undefined,
       isAway: mission.archivedAt !== null,
       isCutOff: opens !== null && cutOff?.includes(opens),

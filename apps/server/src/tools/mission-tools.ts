@@ -295,7 +295,7 @@ export const missionTools = [
     name: "mission_ask",
     title: "Ask the person of the project",
     description:
-      "For the coordinator of a project: put a question for the person beside the chat, or with kind look something to look at, such as an item of a session's conversation. Give up to three choices, the best first. Set blocks only when work stands still without the answer: the person is notified. The answer comes as a message from the person. Pass close with an ask's id to take it back.",
+      "For the coordinator of a project: put a question for the person beside the chat, or with kind look something to look at, such as an item of a session's conversation. Something to look at goes away when its thread is resolved, so such a thread stays open until the person has looked. Give up to three choices, the best first. Set blocks only when work stands still without the answer: the person is notified. The answer comes as a message from the person. Pass close with an ask's id to take it back.",
     input: askInput,
     run(server, caller, { close, kind = "question", text, choices, blocks, part, session, item }) {
       const mission = server.missions.coordinated(caller);

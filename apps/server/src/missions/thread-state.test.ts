@@ -28,7 +28,7 @@ const plan: ThreadFacts = {
 };
 const works = { state: "working", workingSince: 40 };
 const fails = { state: "error" };
-const told = { state: "error", hasFailureNews: true };
+const untold = { state: "error", hasFailureNews: true };
 const question = { kind: "question", at: 60 };
 const look = { kind: "look", at: 30 };
 const lands = { hasOpenPullRequest: true };
@@ -79,7 +79,6 @@ const cases: Case[] = [
   ["a subagent works", "working", 50, { hasRunningChildren: true }],
   ["a queued message goes out", "working", 50, { sendsQueue: true }],
   ["it waits for a limit", "working", 50, { state: "error", waitsForLimit: true }],
-  ["the coordinator deals with a failure", "working", 50, told],
   ["it is done and still runs", "working", 40, works, { isPartDone: true }],
   ["it runs with a pull request", "working", 40, works, { hasOpenPullRequest: true }],
 
@@ -90,7 +89,10 @@ const cases: Case[] = [
   ["it asks and is done", "waiting", 45, { ...works, requestedAt: 45 }, { isPartDone: true }],
   ["the oldest counts", "waiting", 45, { ...fails, requestedAt: 45 }, { asks: [question] }],
   ["the coordinator was told of a failure", "waiting", 50, fails],
-  ["nobody deals with a failure", "waiting", 50, told, { canCoordinatorAct: false }],
+  ["the coordinator was not told of a failure", "waiting", 50, untold],
+  ["nobody can deal with a failure", "waiting", 50, untold, { canCoordinatorAct: false }],
+  ["it failed and a subagent works", "waiting", 50, { ...fails, hasRunningChildren: true }],
+  ["it failed with a pull request", "waiting", 50, untold, waits],
   [
     "it asks and has a pull request",
     "waiting",

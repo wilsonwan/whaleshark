@@ -166,7 +166,7 @@ describe("the state in a line", () => {
         "Started the thread Windows installer, Waiting on you",
         "Started the thread Laptop between two networks, Working",
         "Started the thread Invite a friend by link, Idle",
-        "Started the thread Thread broken, Failed, working",
+        "Started the thread Thread broken, Failed, waiting on you",
         "Thread Pairing a phone, Resolved",
         "Thread Thread held, Stopped, Idle",
         "Thread First-run guide on the phone, Suggested",
