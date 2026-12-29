@@ -436,6 +436,10 @@ Groups without a thread are left out. Press a heading to fold or unfold a group.
 stays folded in that project, on this device. **Resolved** and **Archived** are folded at first, and
 again each time the app starts.
 
+A group shows its first five threads. Press **Show more** below them for the rest, and **Show fewer**
+for five again. The project keeps this until the app starts again. A search shows every thread it
+finds, and a list that is not grouped shows all of its threads.
+
 You resolve a thread when you are done with it. The coordinator does so when nothing is left to do
 in it, and the thread then says "The coordinator resolved this thread." A small task with nothing to
 look at can also end by itself, and its thread says "This thread resolved itself." A thread with an
@@ -474,8 +478,8 @@ else waits for you in the list, or is new there. **Show the chat** changes to th
 thread open behind it.
 
 Type in **Search threads** to find one by its name. With the button beside it you can group the
-threads by date or not at all, sort them by their last activity, and leave out the resolved or
-archived ones. How you group and sort the threads and what you leave out stays on this device and
+threads by date or not at all, sort them by their last activity or their name, and leave out the
+resolved or archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
 
 #### The menu of a thread
@@ -510,8 +514,8 @@ Above the message box of a resolved thread stands **Open again**. A message to i
 
 #### Keys for threads
 
-- Alt+Page Up and Alt+Page Down open the previous and the next thread, in the order of the list and
-  without the folded groups.
+- Alt+Page Up and Alt+Page Down open the previous and the next thread, in the order of the list.
+  They leave out folded groups, and threads that you see only after **Show more**.
 - Ctrl+Alt+Enter resolves the thread that is open, or that of the row with the focus. On a resolved
   thread it opens it again. It never sends the message that you are writing.
 - In the list, Up and Down go from row to row. Tab goes from the tick box to the row to its menu.

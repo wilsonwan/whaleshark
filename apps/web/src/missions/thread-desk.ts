@@ -13,7 +13,7 @@ import {
 } from "../sessions";
 import { threadBoard, type ThreadBoard } from "./thread-board";
 import { listOfThreads } from "./thread-groups";
-import { isGroupOpen, readThreadView } from "./thread-view";
+import { readThreadView, threadFolds } from "./thread-view";
 import { liveSessions, type Thread } from "./threads";
 
 export type NamedOne = Pick<Thread, "id" | "title">;
@@ -219,11 +219,7 @@ export function threadShownBy(root: SessionSource, session: Session) {
 export const rowsOf = ({ project, board, read }: ThreadDesk, now = Date.now()) =>
   listOfThreads(
     board.threads(),
-    {
-      query: read().query,
-      view: readThreadView(),
-      isOpen: (group) => isGroupOpen(project, group),
-    },
+    { query: read().query, view: readThreadView(), ...threadFolds(project) },
     now,
   ).rows;
 

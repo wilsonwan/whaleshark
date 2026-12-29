@@ -19,6 +19,7 @@ import { restoreRealTimers } from "../test/timers";
 import { agentWith, createAgentSource, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
 import { friends, friendsSource, largeProject, missionId } from "../test/missions";
+import { showMore } from "../test/project-threads";
 import { ThreadSign } from "./ThreadSign";
 
 vi.mock("./ThreadSign", { spy: true });
@@ -117,6 +118,8 @@ test("a large project shows its open parts, and a line of one session leaves the
     within(await pane.findByRole("region", { name })).getAllByText(
       new RegExp(`^Bed \\d+, ${state}$`),
     );
+  await screen.findByRole("button", { name: "Show more · 11" });
+  for (const name of ["Working", "Suggested"]) await showMore(user, name);
   expect(await rowsOf("working", "Working")).toHaveLength(16);
   expect(await rowsOf("next", "Suggested")).toHaveLength(10);
   const last = await screen.findByText("Bed 30 is ready.");
@@ -741,12 +744,48 @@ test("what is folded and how the threads are shown stays after another page, and
   expect(view().kind).toBe("session");
   await user.click(sidebar().getByRole("button", { name: title }));
   expect(await screen.findByRole("region", { name: "Threads" })).toBeTruthy();
-  expect(rowsIn("Resolved")).toHaveLength(14);
+  expect(rowsIn("Resolved")).toHaveLength(5);
 
   await user.click(button("View of the threads"));
   await user.click(await screen.findByRole("menuitem", { name: "Reset to defaults" }));
   expect(await screen.findByRole("button", { name: /^Working · 1/ })).toBeTruthy();
   expect(rowsIn("Working")).toEqual([]);
+});
+
+test("the threads can be sorted by name, which stays after a restart and can be reset", async () => {
+  const { user, source, unmount } = await open();
+  await user.click(await screen.findByRole("button", { name: /^Resolved · 14/ }));
+  const first = "Join the hub with a code";
+  expect(rowsIn("Resolved")[0]).toBe(first);
+  await user.click(button("View of the threads"));
+  await chooseIn(user, /^Sort by.*Date created/, "menuitemradio", "Name");
+  await user.keyboard("{Escape}{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(rowsIn("Resolved")).toEqual([
+    "Find a session",
+    "First start without an account",
+    "Icons of the installers",
+    "Installer for Linux",
+    "Installer for macOS",
+  ]);
+  expect(rowsIn("Suggested")).toEqual([
+    "First-run guide on the phone",
+    "Try it on a clean computer",
+  ]);
+  change(source, session("laptop", { ...inLaptop(source), state: "done" }));
+  expect(rowsIn("Idle")).toEqual(["Invite a friend by link", laptop]);
+  await act(() => source.rename("laptop", "Between two networks", laptop));
+  await waitFor(() =>
+    expect(rowsIn("Idle")).toEqual(["Between two networks", "Invite a friend by link"]),
+  );
+
+  unmount();
+  const again = await open();
+  await again.user.click(await screen.findByRole("button", { name: "View of the threads" }));
+  expect(await screen.findByRole("menuitem", { name: /^Sort by.*Name/ })).toBeTruthy();
+  await again.user.click(screen.getByRole("menuitem", { name: "Reset to defaults" }));
+  await again.user.click(button("View of the threads"));
+  expect(await screen.findByRole("menuitem", { name: /^Sort by.*Date created/ })).toBeTruthy();
 });
 
 test("the view leaves out the resolved threads when they are switched off", async () => {
@@ -850,8 +889,10 @@ test("a new line of one session draws one of 200 rows again", async () => {
     { ...sample, sessions: [sample.sessions[0]!, ...many.map((one) => one.session)] },
     { missions: [{ ...mission, asks: [], needsYou: 0, parts: many.map((one) => one.part) }] },
   );
-  await open({ source });
-  await waitFor(() => expect(rowsIn("Working")).toHaveLength(200));
+  const { user } = await open({ source });
+  await waitFor(() => expect(rowsIn("Working")).toHaveLength(5));
+  await showMore(user, "Working");
+  expect(rowsIn("Working")).toHaveLength(200);
   const signs = vi.mocked(ThreadSign);
   signs.mockClear();
   const line = { kind: "step", text: "Reading the shop" } as const;

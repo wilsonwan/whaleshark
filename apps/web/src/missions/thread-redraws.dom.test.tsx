@@ -3,6 +3,7 @@ import { expect, test, vi } from "vite-plus/test";
 import type { Session } from "../sessions";
 import { renderApp, showView } from "../test/app";
 import { colourQuestion, largeProject, missionId } from "../test/missions";
+import { showMore } from "../test/project-threads";
 import {
   createMockSource,
   type ItemDraft,
@@ -33,12 +34,13 @@ test("one thread of 200 that changes draws its own lines again, and no message",
     time: Date.now(),
   } as ItemDraft);
   const source = createMockSource({ ...sample, timelines: { chat } }, { missions: [mission] });
-  renderApp({ source });
+  const { user } = renderApp({ source });
   act(() => showView({ kind: "mission", machine: "local", id: missionId }));
   const conversation = await screen.findByRole("region", { name: "Conversation" });
   const line = (name: string) =>
     within(conversation).getByRole("button", { name: new RegExp(`^Started the thread ${name},`) });
   await waitFor(() => expect(line("Bed 1, working")).toBeTruthy());
+  await showMore(user, "Working");
   const texts = vi.mocked(ReplyText);
   expect(texts).toHaveBeenCalled();
   const drawn = (change: () => void) => {

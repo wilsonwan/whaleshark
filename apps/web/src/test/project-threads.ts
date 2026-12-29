@@ -36,6 +36,10 @@ export const group = (name: string) => {
   const section = screen.queryByRole("region", { name });
   return section && [...section.querySelectorAll<HTMLElement>("[data-thread]")].map(threadName);
 };
+export const showMore = (user: ReturnType<typeof renderApp>["user"], name: string) =>
+  user.click(
+    within(screen.getByRole("region", { name })).getByRole("button", { name: /^Show more · / }),
+  );
 const threadName = (element: HTMLElement) => nameOf(element.dataset.thread!);
 export const everyRow = () =>
   [...document.querySelectorAll<HTMLElement>("[data-thread]")].map(threadName);

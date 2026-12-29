@@ -1,6 +1,6 @@
 import { projectFolds, toggleFolded, toggleOpened, useProjectFolds } from "../layout";
 import { isRecord, keptOnDevice, oneOf, yesNo } from "./kept";
-import type { GroupKey } from "./thread-groups";
+import type { GroupFolds, GroupKey } from "./thread-groups";
 
 export const groupings = [
   { value: "state", label: "State" },
@@ -10,6 +10,7 @@ export const groupings = [
 export const sorts = [
   { value: "created", label: "Date created" },
   { value: "active", label: "Last activity" },
+  { value: "name", label: "Name" },
 ] as const;
 
 export interface ThreadView {
@@ -47,13 +48,15 @@ const closedAtFirst: ReadonlySet<GroupKey> = new Set(["resolved", "archived"]);
 
 export const readThreadView = () => kept.read().view;
 
-type Folds = ReturnType<typeof projectFolds>;
-const isOpenIn = ({ folded, opened }: Folds, group: GroupKey) =>
-  closedAtFirst.has(group) ? opened.includes(group) : !folded.includes(group);
+const wholeName = (group: GroupKey) => `${group}: all rows`;
 
-/** Whether a group of threads is open in a project now, by the key of the project. */
-export const isGroupOpen = (project: string, group: GroupKey) =>
-  isOpenIn(projectFolds(project), group);
+const foldsIn = ({ folded, opened }: ReturnType<typeof projectFolds>): GroupFolds => ({
+  isOpen: (group) => (closedAtFirst.has(group) ? opened.includes(group) : !folded.includes(group)),
+  isWhole: (group) => opened.includes(wholeName(group)),
+});
+
+/** What the person did with the groups of threads in a project until now, by its key. */
+export const threadFolds = (project: string) => foldsIn(projectFolds(project));
 
 /** How the person looks at the threads of every project, kept on this device. */
 export const useThreadView = () => ({
@@ -61,12 +64,14 @@ export const useThreadView = () => ({
   change: (next: Partial<ThreadView>) => kept.keep({ view: { ...readThreadView(), ...next } }),
 });
 
-/** Which groups of threads are open in one project, by its key. */
+/** The same as `threadFolds`, for something that is drawn. */
 export function useThreadFolds(project: string) {
   const folds = useProjectFolds(project);
   return {
-    isOpen: (group: GroupKey) => isOpenIn(folds, group),
+    ...foldsIn(folds),
     toggle: (group: GroupKey) =>
       (closedAtFirst.has(group) ? toggleOpened : toggleFolded)(project, group),
+    /** Until the app starts again. */
+    toggleWhole: (group: GroupKey) => toggleOpened(project, wholeName(group)),
   };
 }

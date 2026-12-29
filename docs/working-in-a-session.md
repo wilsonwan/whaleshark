@@ -140,7 +140,7 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   stay unread until you reach the end.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
-- Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
+- Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
 - Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
   box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
 
@@ -312,6 +312,8 @@ or remove it.
 
 - Press a row to change its text. It keeps its place.
 - **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
+  On the desktop, a line above the rows then tells you so, and **Stop and send** stops the agent and
+  sends that message at once. What the agent has done so far stays.
 - The cross removes it. The row then says **Removed** and offers **Undo** for a few seconds.
   If you remove a message while offline, later messages in that session wait until you press
   **Undo** or the offer ends.

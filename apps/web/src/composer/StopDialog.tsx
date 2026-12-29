@@ -14,11 +14,11 @@ import { Dialog } from "../ui/Dialog";
 import { asksFirst } from "../settings/confirmations";
 import { machineOf, sessionDraft } from "./drafts";
 
-type Ask = (source: SessionSource, id: string, hold: string) => void;
+type Ask = (source: SessionSource, id: string, hold: string, stop: () => void) => void;
 
 const mounted = new Set<Ask>();
 
-function stop(source: SessionSource, id: string) {
+function stopNow(source: SessionSource, id: string) {
   const draft = sessionDraft(source, id);
   void source.stop(id).then((outcome) => {
     if (!outcome.ok) draft.update({ failure: outcome.failure.message });
@@ -51,12 +51,16 @@ export function captureStopTarget() {
   };
 }
 
-/** Stops the agent of a session, once the person agrees where that ends held work. */
-export function stopSession(source: SessionSource, id: string) {
+/**
+ * Stops the agent of a session, once the person agrees where that ends held work. A `stop` of the
+ * caller's own does it in place of the usual one, which shows a failure in the message box.
+ */
+export function stopSession(source: SessionSource, id: string, stop = () => stopNow(source, id)) {
   const hold = heldWork(source, source.getConnection(), id);
   if (hold === undefined) return;
-  if (hold !== null && asksFirst("stopAgent")) for (const ask of mounted) ask(source, id, hold);
-  else stop(source, id);
+  if (hold !== null && asksFirst("stopAgent"))
+    for (const ask of mounted) ask(source, id, hold, stop);
+  else stop();
 }
 
 export function stopAgent() {
@@ -67,16 +71,20 @@ export function stopAgent() {
 export function StopDialog({ session, machine }: { session: string; machine: string }) {
   const source = useSource();
   const connection = useConnection();
-  const [asked, setAsked] = useState<{ connection: ConnectionStatus; hold: string } | null>(null);
+  const [asked, setAsked] = useState<{
+    connection: ConnectionStatus;
+    hold: string;
+    stop: () => void;
+  } | null>(null);
   const open =
     asked !== null &&
     asked.connection === connection &&
     heldWork(source, connection, session) === asked.hold;
   const close = () => setAsked(null);
   useLayoutEffect(() => {
-    const ask: Ask = (target, id, hold) => {
+    const ask: Ask = (target, id, hold, stop) => {
       if (source === target && session === id && source.getConnection() === connection)
-        setAsked({ connection, hold });
+        setAsked({ connection, hold, stop });
     };
     mounted.add(ask);
     return () => {
@@ -94,7 +102,7 @@ export function StopDialog({ session, machine }: { session: string; machine: str
       machineOf(source.getConnection()) === machine &&
       heldWork(source, connection, session) === asked.hold
     )
-      stop(source, session);
+      asked.stop();
   };
   return (
     <Dialog

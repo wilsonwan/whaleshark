@@ -1,8 +1,8 @@
 import type { MissionAsk, MissionPart } from "@whaleshark/protocol";
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import type { Session } from "../sessions";
 import { day, minute, needing, session, T0 } from "../test/sessions";
-import { groupThreads, namedLike } from "./thread-groups";
+import { groupThreads, listOfThreads, namedLike, neighbourOf } from "./thread-groups";
 import { defaultView } from "./thread-view";
 import {
   type GivenThreads,
@@ -458,6 +458,45 @@ test("by date and without groups, what has not begun or is over stays last", () 
   ]);
 });
 
+describe("sorted by name", () => {
+  const titled = (id: string, title: string, fields: Partial<Thread> = {}) =>
+    thread(id, "idle", { title, ...fields });
+
+  test("every group goes from A to Z, and the same names from new to old", () => {
+    const threads = [
+      titled("ten", "Step 10"),
+      titled("nine", "Step 9", { created: 1 }),
+      titled("tills", "tills"),
+      titled("basket", "Basket"),
+      titled("old", "tills", { created: 1 }),
+      titled("apples", "apples"),
+      titled("wave", "Wave", { pinned: true }),
+      titled("sea", "sea", { pinned: true, created: 1 }),
+      thread("d", "suggested", { title: "Try it" }),
+      thread("c", "suggested", { title: "Guide" }),
+    ];
+    expect(shown(threads, { sort: "name" })).toEqual([
+      "pinned: sea wave",
+      "idle: apples basket nine ten tills old",
+      "suggested: c d",
+    ]);
+    expect(shown(threads)).toContain("suggested: d c");
+  });
+
+  test("a day is that of the creation, with the names in order", () => {
+    const threads = [
+      titled("b", "B", { active: 1 }),
+      titled("c", "C", { created: T0 - day }),
+      titled("a", "A", { created: T0 - 1, active: 1 }),
+      titled("d", "D", { created: T0 - day - 1 }),
+    ];
+    expect(shown(threads, { group: "date", sort: "name" })).toEqual([
+      "today: a b",
+      "yesterday: c d",
+    ]);
+  });
+});
+
 test("a day begins at midnight", () => {
   const midnight = new Date(T0).setHours(0, 0, 0, 0);
   const threads = [
@@ -469,6 +508,93 @@ test("a day begins at midnight", () => {
 
 test("a search finds names however they are written", () => {
   expect(namedLike([thread("Basket", "idle"), thread("Till", "idle")], " bAS ")).toHaveLength(1);
+});
+
+const many = (count: number, state: Thread["state"]) =>
+  Array.from({ length: count }, (_, index) =>
+    thread(`${state}${index + 1}`, state, { created: T0 - index }),
+  );
+/** What is on the screen of a list where the groups named in `whole` show all of their rows. */
+function listed(
+  threads: readonly Thread[],
+  {
+    query = "",
+    whole = [],
+    folded = [],
+    ...view
+  }: Partial<typeof defaultView> & {
+    query?: string;
+    whole?: readonly string[];
+    folded?: readonly string[];
+  } = {},
+) {
+  const { groups, rows } = listOfThreads(
+    threads,
+    {
+      query,
+      view: { ...defaultView, ...view },
+      isOpen: (group) => !folded.includes(group),
+      isWhole: (group) => whole.includes(group),
+    },
+    T0,
+  );
+  expect(rows).toEqual(groups.flatMap((group) => group.rows));
+  return groups.map(
+    (group) =>
+      `${group.key} ${group.threads.length}: ${group.rows.length} shown, ${group.left} left` +
+      (group.isLong ? ", long" : ""),
+  );
+}
+
+describe("a long group", () => {
+  const threads = [...many(7, "idle"), ...many(5, "working"), ...many(6, "resolved")];
+
+  test("has its first five threads until the person asks for all of them", () => {
+    const short = "working 5: 5 shown, 0 left";
+    expect(listed(threads)).toEqual([
+      short,
+      "idle 7: 5 shown, 2 left, long",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+    expect(listed(threads, { whole: ["idle"] })).toEqual([
+      short,
+      "idle 7: 7 shown, 0 left, long",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+    expect(listed(threads, { folded: ["idle", "resolved"], whole: ["resolved"] })).toEqual([
+      short,
+      "idle 7: 0 shown, 2 left, long",
+      "resolved 6: 0 shown, 0 left, long",
+    ]);
+    expect(listed(threads, { group: "date" })).toEqual([
+      "today 12: 5 shown, 7 left, long",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+  });
+
+  test("shows every match of a search, and is whole without groups", () => {
+    expect(listed(threads, { query: "idle" })).toEqual(["idle 7: 7 shown, 0 left"]);
+    expect(listed(threads, { group: "none" })).toEqual([
+      "every 12: 12 shown, 0 left",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+  });
+
+  test("gives the keys only what is on the screen, and a place to one that is not", () => {
+    const folds = { isOpen: () => true, isWhole: () => false };
+    const { rows } = listOfThreads(threads, { query: "", view: defaultView, ...folds }, T0);
+    expect(
+      rows
+        .map(({ id }) => id)
+        .slice(5)
+        .join(" "),
+    ).toBe("idle1 idle2 idle3 idle4 idle5 resolved1 resolved2 resolved3 resolved4 resolved5");
+    const next = (id: string, step: 1 | -1) =>
+      neighbourOf(id, step, threads, rows, defaultView, T0)?.id;
+    expect(next("idle5", 1)).toBe("resolved1");
+    expect(next("resolved1", -1)).toBe("idle5");
+    expect([next("idle7", -1), next("idle7", 1)]).toEqual(["idle5", "resolved1"]);
+  });
 });
 
 const busy = { state: "working" } as const;

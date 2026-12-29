@@ -633,6 +633,112 @@ describe("an archived project", () => {
   });
 });
 
+describe("a long group of threads", () => {
+  const rows = (name = "Idle") => [
+    ...inPane().getByRole("region", { name }).querySelectorAll<HTMLElement>("[data-thread]"),
+  ];
+  const line = (name: string) => inPane().queryByRole("button", { name });
+  const more = "Show more · 7";
+
+  /** Twelve threads at rest, one that works and two that did not start. */
+  function twelveIdle() {
+    const { sample, mission } = friends();
+    const names = Array.from({ length: 12 }, (_, index) => `rest${index}`);
+    const part = mission.parts!.find(({ id }) => id.startsWith("laptop"))!;
+    const idOf = (name: string) => name.padEnd(22, "_");
+    mission.parts = [
+      ...mission.parts!.filter(({ id }) => /^(laptop|guide|clean)/.test(id)),
+      ...names.map((name) => ({ ...part, id: idOf(name), title: name, session: name })),
+    ];
+    const resting = names.map((name, index) =>
+      session(name, {
+        title: name,
+        state: "done",
+        created: Date.now() - index,
+        mission: { id: missionId, part: idOf(name) },
+      }),
+    );
+    const { mission: garden } = friends();
+    Object.assign(garden, { parts: [], decisions: [], asks: [], files: {}, needsYou: 0 });
+    Object.assign(garden.mission, { id: gardenId, title: "The garden", session: "garden" });
+    const inGarden = session("garden", { state: "done", mission: { id: gardenId } });
+    return createMockSource(
+      { ...sample, sessions: [...sample.sessions, ...resting, inGarden] },
+      { missions: [{ ...mission, asks: [], needsYou: 0 }, garden] },
+    );
+  }
+
+  test("shows five and leads to the others, until the app starts again", async () => {
+    const { user } = await open({ source: twelveIdle() });
+    expect(await inPane().findByRole("button", { name: "Idle · 12" })).toBeTruthy();
+    expect(rows()).toHaveLength(5);
+    expect(rows("Suggested")).toHaveLength(2);
+    expect(line(more)!.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(line(more)!);
+    expect(rows()).toHaveLength(12);
+    expect(focused()).toBe(rows()[5]);
+    const fewer = line("Show fewer")!;
+    expect(fewer.getAttribute("aria-expanded")).toBe("true");
+    expect(line("Idle · 12")).toBeTruthy();
+
+    go(gardenId);
+    toSession();
+    go();
+    expect(rows()).toHaveLength(12);
+    await user.click(line("Idle · 12")!);
+    expect(line("Show fewer")).toBeNull();
+    await user.click(line("Idle · 12")!);
+    expect(rows()).toHaveLength(12);
+    const stored = localStorage.getItem("whaleshark.project-panes");
+    expect(stored).not.toContain("all rows");
+
+    reload();
+    await open({ source: twelveIdle() });
+    expect(await inPane().findByRole("button", { name: more })).toBeTruthy();
+    expect(rows()).toHaveLength(5);
+  });
+
+  test("keeps the focus on the line that shows five again, and stores nothing", async () => {
+    const { user } = await open({ source: twelveIdle() });
+    await user.click(await inPane().findByRole("button", { name: more }));
+    await user.click(line("Show fewer")!);
+    expect(rows()).toHaveLength(5);
+    expect(focused()).toBe(line(more));
+    expect(localStorage.getItem("whaleshark.project-panes")).toBeNull();
+  });
+
+  test("has no line while there are words in the search", async () => {
+    const { user } = await open({ source: twelveIdle() });
+    await user.type(await inPane().findByRole("searchbox", { name: "Search threads" }), "rest");
+    await waitFor(() => expect(rows()).toHaveLength(12));
+    expect(inPane().queryByRole("button", { name: /^Show (more|fewer)/ })).toBeNull();
+  });
+
+  test("behaves for a thread that it leaves out as if it were folded", async () => {
+    const { user } = await open({ source: twelveIdle() });
+    await user.click(await inPane().findByRole("button", { name: more }));
+    await user.click(rows()[8]!);
+    await user.click(await screen.findByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(focused()).toBe(rows()[8]));
+    const tick = () =>
+      rows()[8]?.closest("[data-thread-row]")?.querySelector<HTMLElement>('[data-control="tick"]');
+    await user.click(tick()!);
+    const selected = () => screen.queryByRole("toolbar", { name: "Selected threads" });
+    expect(selected()).toBeTruthy();
+    await user.click(line("Show fewer")!);
+    await waitFor(() => expect(selected()).toBeNull());
+    act(() => rows()[4]!.focus());
+    await user.keyboard("{ArrowDown}");
+    expect(focused()).toBe(rows("Suggested")[0]);
+
+    const thread = "rest8".padEnd(22, "_");
+    act(() => showView({ kind: "mission", machine: "local", id: missionId, thread }));
+    await user.click(await screen.findByRole("button", { name: "Back to the threads" }));
+    await waitFor(() => expect(focused()).toBe(line("Idle · 12")));
+  });
+});
+
 describe("the folded groups of threads", () => {
   const panesKey = "whaleshark.project-panes";
   const threadsKey = "whaleshark.project-threads";

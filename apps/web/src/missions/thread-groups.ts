@@ -39,6 +39,9 @@ function dayStart(now: number, daysAgo: number) {
   return day.getTime();
 }
 
+const byName = (a: Thread, b: Thread) =>
+  a.title.localeCompare(b.title, undefined, { numeric: true }) || b.created - a.created;
+
 /**
  * The threads in the groups that a view has, without empty ones and those switched off. A thread
  * stands in one group only. `now` says which day is today.
@@ -53,13 +56,14 @@ export function groupThreads(
     ["yesterday", dayStart(now, 1)],
     ["week", dayStart(now, 6)],
   ] as const;
+  const time = sort === "name" ? "created" : sort;
   const keyOf = (thread: Thread): GroupKey => {
     const { state } = thread;
     if (thread.pinned && state !== "archived" && state !== "resolved") return "pinned";
     const own = ownGroups[state];
     if (own) return own;
     if (group === "none") return "every";
-    if (group === "date") return days.find(([, start]) => thread[sort] >= start)?.[0] ?? "earlier";
+    if (group === "date") return days.find(([, start]) => thread[time] >= start)?.[0] ?? "earlier";
     return state === "queued" ? "working" : (state as GroupKey);
   };
   const found = new Map<GroupKey, Thread[]>();
@@ -72,34 +76,51 @@ export function groupThreads(
   if (!resolved) found.delete("resolved");
   if (!archived) found.delete("archived");
   for (const [key, members] of found)
-    if (key !== "suggested") members.sort((a, b) => b[sort] - a[sort]);
+    if (sort === "name") members.sort(byName);
+    else if (key !== "suggested") members.sort((a, b) => b[time] - a[time]);
   return groupOrder.flatMap((key) => {
     const members = found.get(key);
     return members ? [{ key, threads: members }] : [];
   });
 }
 
-export interface ListedGroup extends ThreadGroup {
-  /** Whether its rows are on the screen, and not only its heading. */
-  isShown: boolean;
+/** How many rows a group with a heading has until the person asks for all of them. */
+const rowsAtFirst = 5;
+
+/** What the person did with the groups of one project. */
+export interface GroupFolds {
+  isOpen: (group: GroupKey) => boolean;
+  /** Whether it shows all of its rows once it is open. */
+  isWhole: (group: GroupKey) => boolean;
 }
 
-/** The list of threads as it is drawn. A search opens every group that has something to show. */
+export interface ListedGroup extends ThreadGroup {
+  /** Whether it is open, and not only its heading on the screen. */
+  isShown: boolean;
+  /** Its threads that are on the screen. */
+  rows: readonly Thread[];
+  /** Whether it can leave threads out while it is open. */
+  isLong: boolean;
+  /** How many it leaves out while it is open. */
+  left: number;
+}
+
+/** The list of threads as it is drawn. A search opens every group and leaves nothing out. */
 export function listOfThreads(
   threads: readonly Thread[],
-  {
-    query,
-    view,
-    isOpen,
-  }: { query: string; view: ThreadView; isOpen: (group: GroupKey) => boolean },
+  { query, view, isOpen, isWhole }: { query: string; view: ThreadView } & GroupFolds,
   now: number,
 ): { groups: readonly ListedGroup[]; rows: readonly Thread[] } {
   const isSearching = query.trim() !== "";
-  const groups = groupThreads(namedLike(threads, query), view, now).map((group) => ({
-    ...group,
-    isShown: group.key === "every" || isSearching || isOpen(group.key),
-  }));
-  return { groups, rows: groups.flatMap((group) => (group.isShown ? group.threads : [])) };
+  const groups = groupThreads(namedLike(threads, query), view, now).map(({ key, threads }) => {
+    const showsAll = key === "every" || isSearching;
+    const isShown = showsAll || isOpen(key);
+    const isLong = !showsAll && threads.length > rowsAtFirst;
+    const left = isLong && !isWhole(key) ? threads.length - rowsAtFirst : 0;
+    const rows = isShown ? threads.slice(0, threads.length - left) : [];
+    return { key, threads, isShown, rows, isLong, left };
+  });
+  return { groups, rows: groups.flatMap((group) => group.rows) };
 }
 
 /**

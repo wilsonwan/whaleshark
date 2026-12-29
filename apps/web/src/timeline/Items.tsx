@@ -150,7 +150,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
   return (
     <article
       aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
-      className="group flex flex-col items-end gap-1"
+      className="group/message flex flex-col items-end gap-1"
     >
       <div className="max-w-[85%] min-w-0 rounded-card rounded-br-mark bg-user-msg px-3.5 py-2.5">
         {automatic && (
@@ -212,7 +212,7 @@ function MessageMeta({
         "flex min-h-6 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
         !isStill && "-mb-2 [@media(hover:hover)]:-mb-5",
         !isStill &&
-          "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
+          "group-hover/message:opacity-100 group-has-[:focus-visible]/message:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
       )}
     >
       {item.time > 0 && (
@@ -282,7 +282,7 @@ function AgentMessageView({
       aria-label={item.author}
       data-item={item.id}
       data-answer={item.seq}
-      className="group flex min-w-0 flex-col gap-1"
+      className="group/message flex min-w-0 flex-col gap-1"
     >
       <div data-body data-quote-body="" className="conversation-text min-w-0">
         <ReplyText item={item.id} text={item.text} streaming={item.streaming} />

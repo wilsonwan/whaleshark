@@ -31,7 +31,7 @@ import {
   useOnDesk,
   useOnStore,
 } from "./thread-desk";
-import { groupNames, listOfThreads } from "./thread-groups";
+import { type GroupKey, groupNames, listOfThreads } from "./thread-groups";
 import { type RowControl, threadAt } from "./thread-row";
 import { useThreadFolds, useThreadView } from "./thread-view";
 import { ThreadItems } from "./ThreadItems";
@@ -46,6 +46,9 @@ interface OpenMenu {
   /** Where the pointer is. Without it the menu stands at the control. */
   point?: { x: number; y: number };
 }
+
+const headingLook =
+  "-mx-2 flex min-h-7 items-center gap-1.5 rounded-row px-2 text-left text-small text-muted transition-colors not-disabled:hover:bg-hover focus-visible:bg-hover";
 
 const keyOf = ({ key, ctrlKey, metaKey, altKey, shiftKey }: KeyboardEvent) =>
   ctrlKey || metaKey || altKey || shiftKey ? undefined : key;
@@ -63,12 +66,12 @@ export function ThreadList({
 }) {
   const now = useMinuteClock();
   const { view, change } = useThreadView();
-  const { isOpen, toggle } = useThreadFolds(desk.project);
+  const { toggle, toggleWhole, ...folds } = useThreadFolds(desk.project);
   const state = useOnDesk(desk, (now) => now)!;
   const { query, ticked, renaming, isResolving } = state;
   const searched = useDeferredValue(query);
   const isSearching = searched.trim() !== "";
-  const { groups, rows } = listOfThreads(threads, { query: searched, view, isOpen }, now);
+  const { groups, rows } = listOfThreads(threads, { query: searched, view, ...folds }, now);
   const order = rows.map(({ id }) => id);
   const isTicking = ticked.size > 0 || isResolving;
   const isOff = useOnStore(desk, isAway) ?? true;
@@ -241,6 +244,12 @@ export function ThreadList({
     find(id, at.control)?.focus();
   }
 
+  function changeRows(group: GroupKey, added: Thread | undefined, button: HTMLElement) {
+    flushSync(() => toggleWhole(group));
+    if (added) find(added.id)?.focus();
+    else button.scrollIntoView?.({ block: "nearest" });
+  }
+
   function onContextMenu(event: MouseEvent) {
     const at = threadAt(event.target);
     if (!at || !hasMenu(at.id) || renaming?.thread === at.id) return;
@@ -296,7 +305,7 @@ export function ThreadList({
         onKeyDown={onKeyDown}
         onContextMenu={onContextMenu}
       >
-        {groups.map(({ key, threads: members, isShown }) => (
+        {groups.map(({ key, threads: members, isShown, rows: shown, isLong, left }) => (
           <section key={key} aria-label={groupNames[key]} className="flex min-w-0 flex-col">
             {key !== "every" && (
               <h3 className="flex flex-col">
@@ -305,7 +314,7 @@ export function ThreadList({
                   data-group={key}
                   aria-expanded={isShown}
                   disabled={isSearching}
-                  className="-mx-2 flex min-h-7 items-center gap-1.5 rounded-row px-2 text-left text-small text-muted transition-colors not-disabled:hover:bg-hover focus-visible:bg-hover"
+                  className={headingLook}
                   onClick={() => toggle(key)}
                 >
                   {groupNames[key]} · {members.length}
@@ -318,7 +327,7 @@ export function ThreadList({
             )}
             {isShown && (
               <ul className="flex min-w-0 flex-col">
-                {members.map((thread) => (
+                {shown.map((thread) => (
                   <ThreadRow
                     key={thread.id}
                     thread={thread}
@@ -335,6 +344,18 @@ export function ThreadList({
                   />
                 ))}
               </ul>
+            )}
+            {isShown && isLong && (
+              <button
+                type="button"
+                aria-expanded={left === 0}
+                className={headingLook}
+                onClick={(event) =>
+                  changeRows(key, left ? members[shown.length] : undefined, event.currentTarget)
+                }
+              >
+                {left ? `Show more · ${left}` : "Show fewer"}
+              </button>
             )}
           </section>
         ))}
