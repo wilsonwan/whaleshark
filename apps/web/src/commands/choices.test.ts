@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { overlap, recordedKeys, refusal } from "./choices";
+import { acceptsFocus, acceptsNative, overlap, recordedKeys, refusal } from "./choices";
 import { matchesShortcut } from "./shortcuts";
 import { commands } from "./registry";
 
@@ -83,4 +83,23 @@ test("a sign typed with Shift still belongs to the same action unless Shift has 
   };
   expect(recordedKeys(event, ["Ctrl+/"])).toBe("Ctrl+/");
   expect(recordedKeys(event, ["Ctrl+/", "Ctrl+Shift+/"])).toBe("Ctrl+Shift+/");
+});
+
+test("Close terminal works in and outside the terminal, which keeps the other keys without a usual one", () => {
+  for (const { id, normalShortcut } of commands) {
+    if (normalShortcut) continue;
+    expect(acceptsFocus(id, false), id).toBe(true);
+    expect(acceptsFocus(id, true), id).toBe(id === "terminal.close");
+  }
+});
+
+test("a web page gives the app the keys that open the Forge, and not those for what the Forge shows", () => {
+  const forge = commands.filter(({ id }) => id.startsWith("forge."));
+  for (const place of ["browser", "page"] as const)
+    expect(forge.filter(({ id }) => acceptsNative(id, place)).map(({ id }) => id)).toEqual([
+      "forge.open",
+      "forge.pullRequests",
+      "forge.issues",
+      "forge.runs",
+    ]);
 });

@@ -725,6 +725,39 @@ test("a browser control taken over by the sidebar runs only the sidebar in the a
   expect(request).not.toHaveBeenCalledWith(cmd("reload"));
 });
 
+test("a browser gets further keys and those of commands without a usual one, and a second key takes over a control", async () => {
+  const { request, emit, field, bindings } = await startView(start);
+  emit(shown);
+  act(() =>
+    writeSavedSetting("keyboard.shortcuts", {
+      "layout.sidebar/2": "Ctrl+R",
+      "session.changes": "Alt+J",
+      "git.commit": "Alt+K",
+      "git.pull/2": "Alt+K",
+      "forge.start": "Alt+M",
+    }),
+  );
+  const registered = bindings();
+  const at = (keys: string) =>
+    registered.findIndex(
+      (k) => [k.ctrl && "ctrl", k.alt && "alt", k.key].filter(Boolean).join("+") === keys,
+    );
+  expect(at("ctrl+b")).toBeGreaterThanOrEqual(0);
+  expect(at("alt+m")).toBe(-1);
+  expect(registered.filter((k) => k.alt && k.key === "k")).toHaveLength(1);
+  expect(registered[at("alt+k")]?.release).toBe(true);
+  expect(registered[at("alt+j")]?.release).toBe(false);
+  request.mockClear();
+  const sidebar = () => screen.queryByRole("complementary", { name: "Sidebar" });
+  fireEvent.keyDown(field, { key: "r", ctrlKey: true });
+  expect(sidebar()).toBeNull();
+  emit({ ...shown, shortcut: at("ctrl+r") });
+  expect(sidebar()).toBeTruthy();
+  expect(request).not.toHaveBeenCalledWith(cmd("reload"));
+  emit({ ...shown, shortcut: at("alt+j") });
+  expect(await screen.findByRole("tab", { name: /^Changes/, selected: true })).toBeTruthy();
+});
+
 const findField = () => screen.queryByRole<HTMLInputElement>("textbox", { name: "Find on page" });
 const searchable = { ...shown, find: true };
 

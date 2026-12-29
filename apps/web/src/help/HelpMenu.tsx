@@ -155,10 +155,14 @@ function ShortcutsSheet() {
         {groups.map((group) => (
           <section key={group.name} aria-label={group.name} className="flex flex-col gap-1">
             <h3 className="text-small text-muted">{group.name}</h3>
-            {group.shortcuts.map(({ name, keys }) => (
-              <p key={name} className="flex items-center justify-between gap-3 py-0.5">
+            {group.shortcuts.map(({ name, command }) => (
+              <p key={command.id} className="flex items-center justify-between gap-3 py-0.5">
                 <span>{name}</span>
-                <KeyCaps keys={keys} />
+                <span className="flex flex-wrap justify-end gap-x-3 gap-y-1">
+                  {command.shortcuts.map((keys) => (
+                    <KeyCaps key={keys} keys={keys} />
+                  ))}
+                </span>
               </p>
             ))}
           </section>

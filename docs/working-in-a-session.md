@@ -879,9 +879,13 @@ If the connection drops while an older result loads, the conversation goes to th
 reconnect. If messages fail to load, choose **Try again**. Leaving the conversation cancels
 the jump.
 
-To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Choose a
-shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut, and
-**Reset** or **Reset all** brings back the usual keys.
+To change a shortcut on this computer, open **Settings**, then **Keyboard shortcuts**. Every command
+is there, also those without a key. Search for one by its name or by its keys, such as `ctrl+k`.
+Choose a shortcut and press the keys you want. **Esc** cancels, **Backspace** removes the shortcut,
+and **Reset** or **Reset all** brings back the usual keys. With **Add shortcut**, or **Add another
+shortcut** in the menu of a row, a command gets a second key, and up to four. If another command has
+the key, you can move it or choose **Use for both**. Both rows then say who shares the key, and which
+command runs when both can.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
 **Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.

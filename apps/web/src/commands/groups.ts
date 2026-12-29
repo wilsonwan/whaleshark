@@ -1,4 +1,5 @@
-import type { Command } from "./registry";
+import { capsOf } from "../ui/key-caps";
+import type { AppCommand } from "./registry";
 
 const groups: readonly { name: string; names: Readonly<Record<string, string>> }[] = [
   {
@@ -18,6 +19,13 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
       "session.sendNext": "Send and go to next",
       "session.nextRequest": "Next request",
       "session.sideChat": "Side chat",
+      "missions.new": "New project",
+      "missions.open": "Projects",
+      "schedules.open": "Automations",
+      "webhooks.open": "Webhooks",
+      "bots.open": "Bots",
+      "project.add": "Add a folder",
+      "project.github": "Add a repository from GitHub",
     },
   },
   {
@@ -34,6 +42,10 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
       "files.go": "Go to a file",
       "files.search": "Search in files",
       "git.show": "Git",
+      "session.changes": "Changes",
+      "session.subagents": "Subagents",
+      "browser.show": "Browser",
+      "files.refresh": "Refresh the files",
     },
   },
   {
@@ -42,19 +54,94 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
       "terminal.new": "New terminal",
       "terminal.next": "Next terminal",
       "terminal.previous": "Previous terminal",
+      "terminal.close": "Close terminal",
+    },
+  },
+  {
+    name: "Session",
+    names: {
+      "session.archive": "Archive the session",
+      "session.stop": "Stop the agent",
+      "session.switchAgent": "Switch agent",
+      "session.compact": "Compact the conversation",
+      "session.moveToWorktree": "Move to a worktree",
+      "session.cli": "Continue from the command line",
+    },
+  },
+  {
+    name: "Git",
+    names: {
+      "git.commit": "Commit",
+      "git.pull": "Pull",
+      "git.push": "Push, or put on GitHub",
+      "git.fetch": "Fetch",
+      "git.refresh": "Refresh Git",
+      "git.publish": "Publish",
+      "git.refreshPullRequest": "Refresh the pull request",
+      "git.openPullRequest": "Open the pull request on GitHub",
+      "worktrees.cleanup": "Clean up worktrees",
     },
   },
   {
     name: "Forge",
-    names: { "forge.search": "Search in the Forge", "forge.refresh": "Refresh the Forge" },
+    names: {
+      "forge.search": "Search in the Forge",
+      "forge.refresh": "Refresh the Forge",
+      "forge.open": "Forge",
+      "forge.pullRequests": "Forge: PRs",
+      "forge.issues": "Forge: Issues",
+      "forge.runs": "Forge: Runs",
+      "forge.newIssue": "Forge: New issue",
+      "forge.comment": "Forge: Comment",
+      "forge.review": "Forge: Review",
+      "forge.merge": "Forge: Merge",
+      "forge.rerunFailed": "Forge: Rerun failed jobs",
+      "forge.start": "Forge: Start session from this",
+      "forge.external": "Forge: Open on GitHub",
+    },
+  },
+  {
+    name: "Appearance",
+    names: {
+      "appearance.switch": "Switch between light and dark",
+      "appearance.light": "Light mode",
+      "appearance.dark": "Dark mode",
+      "appearance.system": "System colours",
+    },
+  },
+  {
+    name: "Settings",
+    names: {
+      "settings.shortcuts": "Shortcut settings",
+      "settings.projects": "Folder settings",
+      "settings.worktrees": "Worktree settings",
+      "settings.dictation": "Dictation settings",
+      "settings.word-list": "Word list",
+      "settings.agents": "Agent settings",
+      "settings.agent-tools": "Agent tools",
+      "settings.mcp": "MCP servers",
+      "settings.about": "About",
+    },
+  },
+  {
+    name: "Other",
+    names: {
+      "help.notes": "What's new",
+      "help.report": "Report a problem",
+      "update.check": "Check for updates",
+      "update.download": "Download and restart",
+    },
   },
 ];
+
+const listed = new Set(groups.flatMap(({ names }) => Object.keys(names)));
 
 export interface Shortcut {
   /** What it does, in the words of the app's own labels. */
   name: string;
+  /** Its first key, or nothing. */
   keys: string;
-  command: Command;
+  command: AppCommand;
 }
 
 export interface ShortcutGroup {
@@ -62,28 +149,47 @@ export interface ShortcutGroup {
   shortcuts: readonly Shortcut[];
 }
 
+/** Which commands a list has: those with a key, those that also came with one, or every one. */
+export type Listed = "with-keys" | "with-usual-keys" | "all";
+
+const isListed = ({ shortcuts, normalShortcut }: AppCommand, which: Listed) =>
+  which === "all" || shortcuts.length > 0 || (which === "with-usual-keys" && !!normalShortcut);
+
+const writtenOut = (keys: string) => [keys, capsOf(keys).join("+")];
+
+/** Whether a word searched for is in the keys. A whole shortcut, as "ctrl+p", is no part of others. */
+const keysHold = (keys: string, word: string) =>
+  /\+.$/.test(word) ? keys === word : keys.includes(word);
+
 /**
- * The commands with a shortcut, by where they belong. With a query, only those whose name, title,
- * extra words, keys or group name contain every word of it.
+ * The commands, by where they belong. One that no group knows is in the last. With a query, only
+ * those whose name, title, extra words, keys or group name contain every word of it.
  */
 export function shortcutGroups(
-  commands: readonly Command[],
+  commands: readonly AppCommand[],
   query = "",
-  includeUnbound = false,
+  which: Listed = "with-keys",
 ): ShortcutGroup[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const byId = new Map(commands.map((command) => [command.id, command]));
+  const unknown = commands.filter(({ id }) => !listed.has(id)).map(({ id, title }) => [id, title]);
   return groups
-    .map((group) => ({
+    .map((group, index) => ({
       name: group.name,
-      shortcuts: Object.entries(group.names).flatMap(([id, name]) => {
-        const command = byId.get(id);
-        const keys = command?.shortcut ?? "";
-        if (!command || (!keys && !(includeUnbound && command.normalShortcut))) return [];
-        const text = [name, command.title, ...(command.words ?? []), keys, group.name]
+      shortcuts: [
+        ...Object.entries(group.names),
+        ...(index === groups.length - 1 ? unknown : []),
+      ].flatMap(([id, name]) => {
+        const command = byId.get(id!);
+        if (!command || !isListed(command, which)) return [];
+        const keys = command.shortcuts.flatMap(writtenOut).map((one) => one.toLocaleLowerCase());
+        const text = [name, command.title, ...(command.words ?? []), group.name]
           .join(" ")
           .toLocaleLowerCase();
-        return words.every((word) => text.includes(word)) ? [{ name, keys, command }] : [];
+        const isFound = words.every(
+          (word) => text.includes(word) || keys.some((one) => keysHold(one, word)),
+        );
+        return isFound ? [{ name: name!, keys: command.shortcut ?? "", command }] : [];
       }),
     }))
     .filter((group) => group.shortcuts.length > 0);

@@ -11,7 +11,12 @@ const inTerminal = [
   "files.search",
   "git.show",
   "terminal.new",
+  "terminal.close",
 ];
+const opensForge = ["forge.open", "forge.pullRequests", "forge.issues", "forge.runs"];
+
+/** Whether the command acts on what the Forge shows, so that its keys count only there. */
+export const actsInForge = (id: string) => id.startsWith("forge.") && !opensForge.includes(id);
 
 export function acceptsFocus(id: string, terminal: boolean) {
   return terminal ? inTerminal.includes(id) : !terminalOnly.includes(id);
@@ -28,9 +33,7 @@ export const browserKeys = [
 
 export function acceptsNative(id: string, place: "browser" | "page") {
   return (
-    acceptsFocus(id, false) &&
-    !id.startsWith("forge.") &&
-    (place === "page" || !id.startsWith("history."))
+    acceptsFocus(id, false) && !actsInForge(id) && (place === "page" || !id.startsWith("history."))
   );
 }
 

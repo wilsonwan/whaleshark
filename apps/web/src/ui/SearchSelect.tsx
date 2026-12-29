@@ -10,6 +10,13 @@ function LeadIcon({ icon }: { icon: ReactNode }) {
   return icon ? <span className={cx("flex shrink-0 text-muted", inlineIcon)}>{icon}</span> : null;
 }
 
+export interface SearchSelectProps<Value extends string> extends SelectProps<Value> {
+  /** Makes room for options with something at their end. */
+  wide?: boolean;
+  /** Where the focus goes when the list closes. The control by default. */
+  finalFocus?: () => HTMLElement | boolean;
+}
+
 export function Select<Value extends string>({
   items,
   value,
@@ -22,8 +29,10 @@ export function Select<Value extends string>({
   notice,
   disabled,
   className,
+  wide = false,
+  finalFocus,
   ...props
-}: SelectProps<Value>) {
+}: SearchSelectProps<Value>) {
   const [shown, setShown] = useState(false);
   const byValue = new Map(items.map((item) => [item.value, item]));
   const label = (key: Value) => byValue.get(key)?.label ?? key;
@@ -62,6 +71,7 @@ export function Select<Value extends string>({
       <Combobox.Portal>
         <Combobox.Positioner align="start" sideOffset={4} className="z-50">
           <Combobox.Popup
+            finalFocus={finalFocus}
             onKeyDown={(event) => {
               if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                 event.stopPropagation();
@@ -69,7 +79,12 @@ export function Select<Value extends string>({
                 onOpenChange?.(false);
               }
             }}
-            className="floating-layer flex max-h-(--available-height) w-[min(max(14rem,var(--anchor-width)),var(--available-width))] flex-col rounded-card p-1 text-ui"
+            className={cx(
+              "floating-layer flex max-h-(--available-height) flex-col rounded-card p-1 text-ui",
+              wide
+                ? "w-[min(max(25rem,var(--anchor-width)),var(--available-width))]"
+                : "w-[min(max(14rem,var(--anchor-width)),var(--available-width))]",
+            )}
           >
             <label className="flex h-9 shrink-0 items-center gap-2 px-2.5 text-muted">
               <Search className="size-3.5" />
@@ -106,6 +121,7 @@ export function Select<Value extends string>({
                         </span>
                       )}
                     </span>
+                    {item?.end}
                     <Combobox.ItemIndicator>
                       <Check className="size-3.5" />
                     </Combobox.ItemIndicator>
