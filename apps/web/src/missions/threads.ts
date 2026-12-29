@@ -1,0 +1,311 @@
+import type { Mission, MissionAsk, MissionPart } from "@whaleshark/protocol";
+import { plainText } from "../git";
+import { families, hidesRequest, ownerOf, requestLabels, type Session, wordsOf } from "../sessions";
+
+export const threadStates = [
+  "waiting",
+  "review",
+  "working",
+  "queued",
+  "landing",
+  "idle",
+  "suggested",
+  "resolved",
+  "archived",
+] as const;
+export type ThreadState = (typeof threadStates)[number];
+
+/** One subject of a project with its session. Times are in milliseconds since the epoch. */
+export interface Thread {
+  id: string;
+  title: string;
+  state: ThreadState;
+  /** The session it opens, by its id on the computer of the project. */
+  session: string | null;
+  /** What it says for itself in one line, or empty. */
+  line: string;
+  failed: boolean;
+  /** In review only for something to look at, without an open pull request. */
+  looks: boolean;
+  unread: boolean;
+  pinned: boolean;
+  created: number;
+  /** Its last activity. */
+  active: number;
+  /** What its age counts from. Null for one that has no age. */
+  since: number | null;
+}
+
+/** A thread as a server that knows threads names it. */
+export interface NamedThread {
+  mission: string;
+  title: string;
+  /** One of `threadStates`. Any other word reads as `idle`. */
+  state: string;
+  since: number;
+  session: string | null;
+  /** While it has not started: why it is suggested, or why it could not start. */
+  about: string;
+  createdAt: number;
+}
+
+export interface GivenThreads {
+  mission: Pick<Mission, "id" | "session" | "archivedAt">;
+  parts: readonly MissionPart[];
+  asks: readonly MissionAsk[];
+  /** The computer of the project. */
+  machine: string;
+  /** The sessions of every computer, or undefined while those of the project's were not read. */
+  sessions: readonly Session[] | undefined;
+  /** Gives the id in `sessions` of a session of the project's computer. */
+  whole: (id: string) => string;
+  /** What the server says of the threads, by their ids. It wins over everything else. */
+  named?: ReadonlyMap<string, NamedThread>;
+}
+
+type Members = ReadonlyMap<string, readonly Session[]>;
+const indexes = new WeakMap<readonly Session[], Members>();
+const none: readonly Session[] = [];
+
+const keyOf = (machine: string, mission: string, part: string) => `${machine}/${mission}/${part}`;
+
+/** The sessions of the threads of every project, with those they started on other computers. */
+function membersIn(rows: readonly Session[]): Members {
+  const known = indexes.get(rows);
+  if (known) return known;
+  const tree = families(rows);
+  const found = new Map<string, Session[]>();
+  for (const row of rows) {
+    if (row.archivedAt !== null) continue;
+    const eldest = row.mission ? row : ownerOf(row, tree)?.session;
+    if (eldest?.mission?.part === undefined) continue;
+    const key = keyOf(eldest.machine, eldest.mission.id, eldest.mission.part);
+    const members = found.get(key);
+    if (members) members.push(row);
+    else found.set(key, [row]);
+  }
+  indexes.set(rows, found);
+  return found;
+}
+
+const asks = (session: Session) => session.state === "needs-you";
+const failed = (session: Session) => session.state === "error" && !session.limitWait;
+const works = (session: Session) =>
+  session.state === "working" ||
+  !!session.hold ||
+  !!session.limitWait ||
+  (session.queue.count > 0 && session.state !== "stopped");
+
+/** Whether the coordinator still does something about a session of its own that failed. */
+function isHandled({ lastActivity }: Session, coordinator: Session | undefined) {
+  if (!coordinator || coordinator.archivedAt !== null) return false;
+  if (coordinator.state === "stopped" || failed(coordinator)) return false;
+  return asks(coordinator) || works(coordinator) || coordinator.lastActivity <= lastActivity;
+}
+
+/** What is known of one thread before anything is decided. */
+interface Facts {
+  part: MissionPart | undefined;
+  id: string | null;
+  session: Session | undefined;
+  /** Its sessions that are not archived. */
+  members: readonly Session[];
+  /** What the coordinator asks about it, what it waits for first. */
+  asked: readonly MissionAsk[];
+  coordinator: Session | undefined;
+  isRead: boolean;
+  isAway: boolean;
+}
+
+const looksAt = ({ kind }: MissionAsk) => kind === "look";
+const openPull = (part: MissionPart | undefined) =>
+  part?.pullRequests.find(({ state }) => state === "open");
+function landingPull(session: Session | undefined) {
+  const pull = session?.pullRequest;
+  return pull?.state === "open" && pull.landing ? pull : undefined;
+}
+
+function stateOf(facts: Facts): ThreadState {
+  const { part, id, session, members, asked, coordinator } = facts;
+  const isDone = part?.state === "done";
+  if (facts.isAway) return isDone ? "resolved" : id === null ? "suggested" : "idle";
+  if (id !== null && (session ? session.archivedAt !== null : facts.isRead)) return "archived";
+  if (isDone && !members.some((row) => asks(row) || works(row))) return "resolved";
+  if (id === null) return "suggested";
+  const hasFailed = session !== undefined && failed(session);
+  if (
+    members.some(asks) ||
+    asked.some((ask) => !looksAt(ask)) ||
+    (hasFailed && !isHandled(session, coordinator))
+  )
+    return "waiting";
+  if (hasFailed || members.some(works)) return "working";
+  if (landingPull(session)) return "landing";
+  if (openPull(part) || asked.length) return "review";
+  return "idle";
+}
+
+const firstLine = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .find(Boolean) ?? "";
+
+const oldestRequest = (members: readonly Session[]) =>
+  members.reduce<Session | undefined>(
+    (first, row) => (row.request && !(first && first.request!.at <= row.request.at) ? row : first),
+    undefined,
+  );
+
+function requestLine(session: Session) {
+  const said = hidesRequest(session) ? undefined : wordsOf(session)?.text;
+  return said ?? requestLabels[session.request!.kind];
+}
+
+function lineOf(state: ThreadState, { part, session, members, asked }: Facts, about = "") {
+  if (state === "resolved" || state === "archived") return "";
+  if (state === "queued") return "Starts when there is room";
+  if (state === "suggested") return about || part?.note || firstLine(part?.detail ?? "");
+  const asking = oldestRequest(members);
+  if (asking) return requestLine(asking);
+  const pull = openPull(part) ?? landingPull(session);
+  return (
+    asked[0]?.text ||
+    (session && wordsOf(session)?.text) ||
+    part?.note ||
+    (pull && `Pull request #${pull.number}`) ||
+    (session?.state === "stopped" ? "Stopped" : "")
+  );
+}
+
+const earliest = (times: readonly (number | undefined)[]) => {
+  const known = times.filter((time) => time !== undefined);
+  return known.length ? Math.min(...known) : undefined;
+};
+
+function sinceOf(state: ThreadState, facts: Facts, active: number): number | null {
+  const { part, session, members, asked } = facts;
+  switch (state) {
+    case "suggested":
+      return null;
+    case "resolved":
+      return part?.updatedAt ?? active;
+    case "waiting":
+      return (
+        earliest([
+          ...members.map((row) => row.request?.at),
+          ...asked.map((ask) => (looksAt(ask) ? undefined : ask.at)),
+        ]) ?? active
+      );
+    case "working":
+      return session?.workingSince ?? earliest(members.map((row) => row.workingSince)) ?? active;
+    default:
+      return active;
+  }
+}
+
+const knownState = (state: string): ThreadState =>
+  threadStates.find((known) => known === state) ?? "idle";
+
+const same = (a: Thread, b: Thread) =>
+  (Object.keys(a) as (keyof Thread)[]).every((key) => a[key] === b[key]);
+
+/**
+ * Each thread of a project once, in the order of the plan. A thread that is as it was in `before`
+ * is the same object, and the whole list is when nothing changed.
+ */
+export function threadsOf(given: GivenThreads, before: readonly Thread[] = []): readonly Thread[] {
+  const { mission, parts, sessions, machine, whole, named } = given;
+  const rows = sessions ?? none;
+  const { directory } = families(rows);
+  const members = membersIn(rows);
+  const inOrder = given.asks.toSorted(
+    (a, b) => Number(looksAt(a)) - Number(looksAt(b)) || a.at - b.at,
+  );
+  const coordinator = mission.session === null ? undefined : directory.get(whole(mission.session));
+  const byId = new Map(parts.map((part) => [part.id, part]));
+  const later = [...(named ?? [])]
+    .filter(([id, thread]) => thread.mission === mission.id && !byId.has(id))
+    .sort(([, a], [, b]) => a.createdAt - b.createdAt)
+    .map(([id]) => id);
+  const known = new Map(before.map((thread) => [thread.id, thread]));
+
+  const threads = [...byId.keys(), ...later].map((id): Thread => {
+    const part = byId.get(id);
+    const own = named?.get(id);
+    const opens = own ? own.session : (part?.session ?? null);
+    const session = opens === null ? undefined : directory.get(whole(opens));
+    const marked = members.get(keyOf(machine, mission.id, id)) ?? none;
+    const live =
+      session && session.archivedAt === null && !marked.includes(session)
+        ? [session, ...marked]
+        : marked;
+    const ids = new Set(live.map((row) => row.id));
+    if (opens !== null) ids.add(whole(opens));
+    const facts: Facts = {
+      part,
+      id: opens,
+      session,
+      members: live,
+      asked: inOrder.filter(
+        (ask) => ask.part === id || (ask.session !== null && ids.has(whole(ask.session))),
+      ),
+      coordinator,
+      isRead: sessions !== undefined,
+      isAway: mission.archivedAt !== null,
+    };
+    const state = own ? knownState(own.state) : stateOf(facts);
+    const all = session ? [session, ...live] : live;
+    const changedAt = part?.updatedAt ?? own?.since ?? 0;
+    const active = all.length ? Math.max(...all.map((row) => row.lastActivity)) : changedAt;
+    const thread: Thread = {
+      id,
+      title: own?.title ?? part?.title ?? "",
+      state,
+      session: opens,
+      line: lineOf(state, facts, own?.about),
+      failed: state !== "archived" && session !== undefined && failed(session),
+      looks: state === "review" && !openPull(part),
+      unread: session?.unread ?? false,
+      pinned: state !== "archived" && session !== undefined && session.pinnedAt !== null,
+      created: own?.createdAt ?? earliest(all.map((row) => row.created)) ?? changedAt,
+      active,
+      since: own && state !== "suggested" ? own.since : sinceOf(state, facts, active),
+    };
+    const kept = known.get(id);
+    return kept && same(kept, thread) ? kept : thread;
+  });
+  const isUnchanged =
+    threads.length === before.length && threads.every((thread, index) => thread === before[index]);
+  return isUnchanged ? before : threads;
+}
+
+const stateWords: Record<ThreadState, string> = {
+  waiting: "Waiting on you",
+  review: "Ready for review",
+  working: "Working",
+  queued: "Waiting for room",
+  landing: "Landing",
+  idle: "Idle",
+  suggested: "Suggested",
+  resolved: "Resolved",
+  archived: "Archived",
+};
+
+/** The state of a thread in words, for whom its sign is not enough. */
+export function threadWords({ state, failed, looks }: Pick<Thread, "state" | "failed" | "looks">) {
+  const words = looks ? "Something to look at" : stateWords[state];
+  return failed ? `Failed, ${words.toLowerCase()}` : words;
+}
+
+/** Everything a row says, in words. */
+export const threadName = (thread: Thread, age: string) =>
+  [
+    plainText(thread.title),
+    threadWords(thread),
+    plainText(thread.line),
+    age,
+    thread.unread && "unread",
+  ]
+    .filter(Boolean)
+    .join(", ");

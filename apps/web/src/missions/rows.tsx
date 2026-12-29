@@ -1,13 +1,9 @@
 import type { ReactNode } from "react";
 import { cx } from "../ui/classes";
 import { Revealed } from "../ui/Revealed";
-import type { PartTone } from "./words";
 
-const tones: Record<PartTone | "asks", string> = {
+const tones = {
   asks: "bg-highlight-icon",
-  working: "bg-working",
-  failed: "bg-error",
-  done: "bg-done",
   next: "bg-line-strong",
 };
 

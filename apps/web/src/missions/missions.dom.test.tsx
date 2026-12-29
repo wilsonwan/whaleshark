@@ -3,7 +3,7 @@ import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
-import { questionRequest } from "../test/requests";
+import { approvalRequest, questionRequest } from "../test/requests";
 import {
   createMockSource,
   needing,
@@ -12,11 +12,14 @@ import {
   session,
   useFakeClock,
 } from "../test/sessions";
-import { openSessionAt, showSession } from "../sessions";
+import { openSessionAt, type Session, showSession } from "../sessions";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, createAgentSource, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
-import { friends, friendsSource, missionId } from "../test/missions";
+import { friends, friendsSource, largeProject, missionId } from "../test/missions";
+import { ThreadSign } from "./ThreadSign";
+
+vi.mock("./ThreadSign", { spy: true });
 
 beforeEach(() => useFakeClock());
 afterEach(restoreRealTimers);
@@ -90,8 +93,50 @@ test("the sessions of a project are only inside it, and it says when it needs th
     expect(screen.queryByText(hidden)).toBeNull();
   await user.click(entry);
   expect(view()).toEqual({ kind: "mission", machine: "local", id: missionId });
-  expect(await screen.findByText("14 of 19 parts done")).toBeTruthy();
+  expect(await screen.findByText("14 of 19 done")).toBeTruthy();
   expect(await screen.findByText("Laptop between two networks")).toBeTruthy();
+});
+
+test("a large project shows its open parts, and a line of one session leaves the chat alone", async () => {
+  const { sample, mission } = largeProject({ chat: 150, otherSessions: 40 });
+  const source = createMockSource(sample, { missions: [mission] });
+  const { user } = renderApp({ source });
+  await user.click(sidebar().getByRole("button", { name: /A garden for the whole street/ }));
+  expect(await screen.findByText("170 of 200 done")).toBeTruthy();
+  const overview = within(screen.getByRole("complementary", { name: "Overview" }));
+  const rowsOf = async (state: string, name: string) =>
+    within(await overview.findByRole("region", { name })).getAllByText(
+      new RegExp(`^Bed \\d+, ${state}$`),
+    );
+  expect(await rowsOf("working", "Working")).toHaveLength(16);
+  expect(await rowsOf("next", "Suggested")).toHaveLength(10);
+  const last = await screen.findByText("Bed 30 is ready.");
+
+  const touched = new Set<string | null>();
+  const observer = new MutationObserver((changes) => {
+    for (const { target } of changes) {
+      const element = target instanceof Element ? target : target.parentElement;
+      const message = element?.closest("[data-seq]");
+      if (message) touched.add(message.getAttribute("data-seq"));
+    }
+  });
+  onTestFinished(() => observer.disconnect());
+  observer.observe(screen.getByRole("region", { name: "Conversation" }), {
+    attributes: true,
+    characterData: true,
+    childList: true,
+    subtree: true,
+  });
+  const working = sample.sessions.find(({ id }) => id === "working1")!;
+  await act(async () =>
+    source.put({ sessions: [{ ...working, line: { kind: "step", text: "Runs the tests" } }] }),
+  );
+  await act(async () => {});
+  expect([...touched]).toEqual([]);
+
+  last.closest("[data-seq]")!.setAttribute("data-checked", "");
+  await act(async () => {});
+  expect([...touched]).toEqual(["150"]);
 });
 
 test("a folded coordinator chat can read forward from an old search result", async () => {
@@ -292,7 +337,7 @@ test("a failed memory read keeps the server’s reason and explains how to retry
   const { mission } = friends();
   const source = friendsSource({ missions: [mission] });
   const app = await open({ source });
-  await screen.findByText("14 of 19 parts done");
+  await screen.findByText("14 of 19 done");
   delete mission.files!["index.md"];
   await tab(app, /^Rules/);
   expect(
@@ -347,7 +392,7 @@ test("a project is archived without a question, and comes back", async () => {
 test("on a narrow window the overview is behind a button that counts what needs the person", async () => {
   const { user } = await open({ width: 760 });
   await user.click(await screen.findByRole("button", { name: /^Overview.*2/ }));
-  expect(await screen.findByText("14 of 19 parts done")).toBeTruthy();
+  expect(await screen.findByText("14 of 19 done")).toBeTruthy();
   await user.click(button("Chat"));
   expect(screen.getByText(/^Joining works now/)).toBeTruthy();
 });
@@ -662,4 +707,219 @@ test.each(["Goal", "Rules", "Memory"])("the %s stays locked until save finishes"
   vi.spyOn(source.missions!, "call").mockReturnValueOnce(new Promise(() => {}));
   await user.click(button("Save"));
   expect(field.matches(":disabled")).toBe(true);
+});
+
+const group = (name: string) => screen.queryByRole("region", { name });
+const heading = (name: RegExp) => screen.getByRole("button", { name });
+const rowsIn = (name: string) =>
+  [...(group(name)?.querySelectorAll("[data-thread]") ?? [])].map(
+    (row) => row.getAttribute("aria-label")!.split(",")[0],
+  );
+const laptop = "Laptop between two networks";
+const laptopRow = () => {
+  const rows = screen.getAllByRole("button", { name: new RegExp(`^${laptop}, `) });
+  expect(rows).toHaveLength(1);
+  return rows[0]!;
+};
+const change = (source: ReturnType<typeof friendsSource>, ...sessions: Session[]) =>
+  act(() => source.put({ sessions }));
+const inLaptop = (source: ReturnType<typeof friendsSource>) => {
+  const {
+    state: _,
+    request: _asked,
+    ...fields
+  } = source.getState()!.sessions.find(({ id }) => id === "laptop")!;
+  return fields;
+};
+
+test("a thread moves to its group as its session ends, asks, is answered and is archived", async () => {
+  const { user, source } = await open();
+  await screen.findByRole("button", { name: /^Working · 1/ });
+  expect(rowsIn("Working")).toEqual([laptop]);
+  expect(rowsIn("Waiting on you")).toEqual(["Windows installer"]);
+  expect(rowsIn("Suggested")).toHaveLength(2);
+  expect(screen.getByRole("tab", { name: "Threads, 2 for you" })).toBeTruthy();
+
+  change(source, session("laptop", { ...inLaptop(source), state: "done" }));
+  expect(group("Working")).toBeNull();
+  expect(rowsIn("Idle")).toContain(laptop);
+
+  const asked = approvalRequest("network");
+  act(() => {
+    source.write("laptop", openItem(asked));
+    source.put({ sessions: [needing("laptop", "approval", 1, inLaptop(source), asked)] });
+  });
+  expect(rowsIn("Waiting on you")).toHaveLength(2);
+
+  const card = (await screen.findByRole("button", { name: /^Laptop.* · waiting/ })).closest("li")!;
+  await user.click(await within(card).findByRole("button", { name: "Allow" }));
+  await waitFor(() => expect(rowsIn("Waiting on you")).toEqual(["Windows installer"]));
+
+  change(source, session("laptop", { ...inLaptop(source), archivedAt: Date.now() }));
+  expect(rowsIn("Archived")).toEqual([]);
+  await user.click(heading(/^Archived · 1/));
+  expect(rowsIn("Archived")).toEqual([laptop]);
+});
+
+async function chooseIn(
+  user: Awaited<ReturnType<typeof open>>["user"],
+  menu: RegExp,
+  role: "menuitemradio" | "menuitemcheckbox",
+  name: string,
+) {
+  const entry = await screen.findByRole("menuitem", { name: menu });
+  act(() => entry.focus());
+  await user.keyboard("{Enter}");
+  const choice = await screen.findByRole(role, { name });
+  act(() => choice.focus());
+  await user.keyboard("{Enter}");
+}
+
+test("what is folded and how the threads are shown stays after another page, and can be reset", async () => {
+  const app = await open();
+  const { user } = app;
+  const resolved = await screen.findByRole("button", { name: /^Resolved · 14/ });
+  expect(resolved.getAttribute("aria-expanded")).toBe("false");
+  expect(rowsIn("Resolved")).toEqual([]);
+  await user.click(resolved);
+  await user.click(heading(/^Working · 1/));
+  await user.click(button("View of the threads"));
+  const reset = await screen.findByRole("menuitem", { name: "Reset to defaults" });
+  expect(reset.getAttribute("aria-disabled")).toBe("true");
+  await chooseIn(user, /^Group by.*State/, "menuitemradio", "None");
+  await user.keyboard("{Escape}{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(rowsIn("Threads")).toHaveLength(3);
+  expect(within(group("Threads")!).getByText("Needs you")).toBeTruthy();
+
+  await user.click(screen.getByText("Tidy the settings page"));
+  expect(view().kind).toBe("session");
+  await user.click(sidebar().getByRole("button", { name: title }));
+  expect(await screen.findByRole("region", { name: "Threads" })).toBeTruthy();
+  expect(rowsIn("Resolved")).toHaveLength(14);
+
+  await user.click(button("View of the threads"));
+  await user.click(await screen.findByRole("menuitem", { name: "Reset to defaults" }));
+  expect(await screen.findByRole("button", { name: /^Working · 1/ })).toBeTruthy();
+  expect(rowsIn("Working")).toEqual([]);
+});
+
+test("the view leaves out the resolved threads when they are switched off", async () => {
+  const { user } = await open();
+  await user.click(await screen.findByRole("button", { name: "View of the threads" }));
+  await chooseIn(user, /^Show.*Resolved, Archived/, "menuitemcheckbox", "Resolved");
+  expect(group("Resolved")).toBeNull();
+  expect(screen.getByRole("menuitem", { name: /^Show.*Archived/ })).toBeTruthy();
+});
+
+test("a stored view that cannot be read counts as the default", async () => {
+  localStorage.setItem(
+    "whaleshark.project-threads",
+    JSON.stringify({ view: { group: 7, sort: "active", archived: "no" }, open: { idle: false } }),
+  );
+  const { user } = await open();
+  expect((await screen.findByRole("button", { name: /^Idle/ })).getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+  await user.click(button("View of the threads"));
+  expect(await screen.findByRole("menuitem", { name: /^Group by.*State/ })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: /^Sort by.*Last activity/ })).toBeTruthy();
+});
+
+test("a search opens the folded groups for as long as there is text", async () => {
+  const { user } = await open();
+  const field = await screen.findByRole("searchbox", { name: "Search threads" });
+  await user.type(field, "INSTALL");
+  await waitFor(() => expect(rowsIn("Resolved")).toHaveLength(3));
+  expect(rowsIn("Waiting on you")).toEqual(["Windows installer"]);
+  expect(group("Working")).toBeNull();
+  await user.type(field, "x");
+  expect(await screen.findByText("No thread has that name.")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(field).toHaveProperty("value", "");
+  await waitFor(() => expect(group("Working")).toBeTruthy());
+  expect(rowsIn("Resolved")).toEqual([]);
+  expect(view().kind).toBe("mission");
+});
+
+const focusedRow = () => document.activeElement?.getAttribute("aria-label")?.split(",")[0];
+
+test("the arrow keys go through the rows, which are one stop of Tab", async () => {
+  const { user } = await open();
+  await user.click(await screen.findByRole("searchbox", { name: "Search threads" }));
+  await user.keyboard("{ArrowDown}");
+  expect(focusedRow()).toBe("Windows installer");
+  await user.keyboard("{ArrowUp}");
+  expect(focusedRow()).toBe("Windows installer");
+  await user.keyboard("{ArrowDown}");
+  expect(focusedRow()).toBe(laptop);
+  await user.keyboard("{End}");
+  expect(focusedRow()).toBe("Try it on a clean computer");
+  await user.keyboard("{Home}{ArrowDown}");
+  expect(document.querySelectorAll('[data-thread][tabindex="0"]')).toHaveLength(1);
+  expect(laptopRow().tabIndex).toBe(0);
+  await user.keyboard("{Enter}");
+  expect(view()).toEqual({ kind: "session", id: "laptop" });
+  await user.click(button("Go back"));
+  expect(view()).toMatchObject({ kind: "mission", id: missionId });
+  expect(await screen.findByRole("tab", { name: "Threads, 2 for you" })).toBeTruthy();
+});
+
+test("a suggested thread has nothing to open", async () => {
+  await open();
+  const row = await screen.findByRole("group", { name: "First-run guide on the phone, Suggested" });
+  expect(within(row).queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^First-run guide/ })).toBeNull();
+});
+
+test("a row keeps the focus in its new group, and gives it to the heading of a folded one", async () => {
+  const { user, source } = await open();
+  await user.click(await screen.findByRole("button", { name: /^Idle/ }));
+  act(() => laptopRow().focus());
+  change(source, needing("laptop", "approval", 1, inLaptop(source)));
+  expect(rowsIn("Waiting on you")).toContain(laptop);
+  expect(document.activeElement).toBe(laptopRow());
+  change(source, session("laptop", { ...inLaptop(source), state: "done" }));
+  expect(document.activeElement).toBe(heading(/^Idle/));
+});
+
+test("a thread that moves without the focus leaves it where it is", async () => {
+  const { user, source } = await open();
+  act(() => laptopRow().focus());
+  const field = screen.getByRole("searchbox", { name: "Search threads" });
+  await user.click(field);
+  change(source, session("laptop", { ...inLaptop(source), state: "done" }));
+  expect(document.activeElement).toBe(field);
+});
+
+test("a new line of one session draws one of 200 rows again", async () => {
+  const { mission, sample } = friends();
+  const many = Array.from({ length: 200 }, (_, index) => {
+    const id = `t${index}`.padEnd(22, "_");
+    return {
+      part: { ...mission.parts![0]!, id, title: `Thread ${index}`, state: "working", session: id },
+      session: session(id, { state: "working", mission: { id: missionId, part: id } }),
+    };
+  });
+  const source = createMockSource(
+    { ...sample, sessions: [sample.sessions[0]!, ...many.map((one) => one.session)] },
+    { missions: [{ ...mission, asks: [], needsYou: 0, parts: many.map((one) => one.part) }] },
+  );
+  await open({ source });
+  await waitFor(() => expect(rowsIn("Working")).toHaveLength(200));
+  const signs = vi.mocked(ThreadSign);
+  signs.mockClear();
+  const line = { kind: "step", text: "Reading the shop" } as const;
+  act(() => source.put({ sessions: [{ ...many[7]!.session, line }] }));
+  expect(screen.getByText("Reading the shop")).toBeTruthy();
+  expect(signs).toHaveBeenCalledTimes(1);
+});
+
+test("a project without threads says where they will be", async () => {
+  const { mission } = friends();
+  const source = friendsSource({ missions: [{ ...mission, parts: [], asks: [], needsYou: 0 }] });
+  await open({ source });
+  expect(await screen.findByText(/^Work runs in threads beside the chat/)).toBeTruthy();
+  expect(screen.getByText("No threads yet")).toBeTruthy();
+  expect(screen.queryByRole("searchbox", { name: "Search threads" })).toBeNull();
 });

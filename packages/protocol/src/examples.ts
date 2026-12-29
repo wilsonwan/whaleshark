@@ -2050,6 +2050,40 @@ const missionLook = {
   session: otherSessionId,
   item: "m1",
 };
+const missionThread = {
+  mission: missionId,
+  title: "Basket",
+  state: "working",
+  since: 1766048455000,
+  session: otherSessionId,
+  about: "",
+  origin: "coordinator",
+  resolvedAt: null,
+  resolvedBy: null,
+  createdAt: 1766048410000,
+};
+const suggestedThread = {
+  ...missionThread,
+  title: "Pictures",
+  state: "suggested",
+  since: 1766048440000,
+  session: null,
+  about: "Every product gets a picture.",
+  createdAt: 1766048440000,
+};
+const resolvedThread = {
+  ...missionThread,
+  title: "Prices",
+  state: "resolved",
+  since: 1766048450000,
+  session: sessionId,
+  origin: "person",
+  resolvedAt: 1766048450000,
+  resolvedBy: "person",
+  createdAt: 1766048405000,
+};
+const suggestedThreadId = "Tn5Gb6Hy7Uj8Ik9Ol0Pz1A";
+const resolvedThreadId = "Qa2Ws3Ed4Rf5Tg6Yh7Uj8K";
 const missionExamples = {
   "missions.create": {
     params: [
@@ -2112,6 +2146,19 @@ const missionExamples = {
         asks: [],
         files: [],
       },
+    ],
+  },
+  "missions.threads": {
+    params: [missionKey, { ...missionKey, before: 2, limit: 2 }],
+    result: [
+      {
+        threads: [
+          { id: suggestedThreadId, ...suggestedThread },
+          { id: missionPartId, ...missionThread },
+        ],
+        next: 2,
+      },
+      { threads: [{ id: resolvedThreadId, ...resolvedThread }], next: null },
     ],
   },
   "missions.archive": {
@@ -2188,6 +2235,17 @@ const missionDirectory = [
       },
     ],
   },
+  ...[
+    { id: missionPartId, data: missionThread },
+    { id: suggestedThreadId, data: suggestedThread },
+    { id: resolvedThreadId, data: resolvedThread },
+    { id: suggestedThreadId, data: { removed: true } },
+  ].map(({ id, data }, index) => ({
+    epoch,
+    previous: 40 + index,
+    seq: 41 + index,
+    entities: [{ kind: "mission-thread", id, seq: 41 + index, data }],
+  })),
 ];
 const scheduleDirectory = [
   {

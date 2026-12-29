@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import {
   useMachineStores,
   families,
@@ -9,6 +9,7 @@ import {
 } from "../sessions";
 import type { ProofItem } from "../timeline";
 import type { MissionDetail, MissionRow, Missions } from "../sessions";
+import { threadsOf, type Thread } from "./threads";
 
 export interface ListedMission extends MissionRow {
   machine: string;
@@ -111,22 +112,49 @@ export function useMission(id: string): ShownMission | undefined {
   };
 }
 
+/** Gives the id that a session of the computer has among those of every computer. */
+function useWhole(machine: string) {
+  const source = useSource();
+  return useCallback(
+    (id: string) => (source.forMachine ? `${machine}/${id}` : id),
+    [source, machine],
+  );
+}
+
 /** Gives the session with an id of the mission's own computer. */
 export function useSessionsOf(machine: string) {
-  const source = useSource();
+  const whole = useWhole(machine);
   const sessions = useSourceState()?.sessions;
   return useMemo(() => {
     const byId = new Map(
       (sessions ?? []).filter((row) => row.machine === machine).map((row) => [row.id, row]),
     );
-    const whole = (id: string) => (source.forMachine ? `${machine}/${id}` : id);
     return {
+      machine,
       whole,
       get: (id: string | null): Session | undefined =>
         id === null ? undefined : byId.get(whole(id)),
       all: [...byId.values()],
     };
-  }, [source, sessions, machine]);
+  }, [whole, sessions, machine]);
+}
+
+/** The threads of a mission. One that did not change stays the same object. */
+export function useThreads(detail: MissionDetail, machine: string): readonly Thread[] {
+  const state = useSourceState();
+  const whole = useWhole(machine);
+  const { sessions, projects } = state ?? {};
+  const isRead =
+    projects?.some((row) => row.machine === machine) ||
+    sessions?.some((row) => row.machine === machine);
+  const [before, keep] = useState<readonly Thread[]>([]);
+  const threads = useMemo(() => {
+    const { mission, parts, asks } = detail;
+    const rows = isRead ? sessions : undefined;
+    return threadsOf({ mission, parts, asks, machine, whole, sessions: rows }, before);
+  }, [detail, machine, whole, sessions, isRead, before]);
+  if (threads !== before) keep(threads);
+  return threads;
 }
 
 /** The card of finished work that an item is, when it is among the newest of its session. */

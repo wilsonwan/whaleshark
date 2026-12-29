@@ -116,7 +116,7 @@ export interface AwayWorkOptions {
   /** Whether this server may choose the computer. */
   shares: () => boolean;
   conversation: () => Conversation;
-  sessions: () => Pick<Sessions, "reportFromAway" | "showAwayRun">;
+  sessions: () => Pick<Sessions, "reportFromAway" | "showAwayRun" | "onStandingChanged">;
   project: (id: string) => Promise<StoredProject | undefined>;
   projects: () => StoredProject[];
   repository: (target: { session: string } | { project: string }) => Promise<GitRepository | null>;
@@ -791,6 +791,7 @@ export class AwayWork implements ToolComputers {
   #record(row: AwaySessionRow): void {
     if (row.isChild && isWorking(row.news)) row.run = this.#show(row, row.news);
     this.#options.store.add(row);
+    if (row.isChild) this.#options.sessions().onStandingChanged?.(row.starter);
   }
 
   #recover(id: string, computer: string, news: News): AwaySessionRow | undefined {
@@ -856,6 +857,8 @@ export class AwayWork implements ToolComputers {
     }
     const starterTurn = withoutReport(news.starterTurn) ?? before.starterTurn;
     store.set(id, { ...news, report: undefined, starterTurn }, run);
+    if (row.isChild && works !== isWorking(before))
+      this.#options.sessions().onStandingChanged?.(row.starter);
     if (!row.isChild) return this.#hearStarterTurn(row, news);
     if (!works && (isWorking(before) || news.at > before.at)) return this.#report(row, news);
     const { request } = news;
@@ -926,6 +929,7 @@ export class AwayWork implements ToolComputers {
     };
     if (row.run) this.#show(row, news, row.run);
     this.#options.store.set(row.id, news, undefined);
+    if (row.isChild) this.#options.sessions().onStandingChanged?.(row.starter);
     if (!isAwaited(row)) return;
     const line = goneWords(this.#source(row, news), why);
     this.#tell(row, line, line);

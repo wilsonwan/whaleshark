@@ -71,11 +71,12 @@ export {
   type PlanStep,
   type Project,
   type RequestKind,
+  requestLabels,
   type Session,
   type SessionState,
 } from "./model";
 export { showDetails, useAskedDetails } from "./details";
-export { Dot, sentenceOf, states, stateText, TitleText } from "./look";
+export { Dot, hidesRequest, sentenceOf, states, stateText, TitleText, wordsOf } from "./look";
 export { useMinuteClock } from "./minute-clock";
 export {
   watchVisible,

@@ -118,6 +118,68 @@ class MissionsTest {
     }
 
     @Test
+    fun aThreadSaysWhereItStands() {
+        val sent = directory.filter { it.str("kind") == "mission-thread" }.map { it.obj("data") }
+        val (working, suggested, resolved, removed) = sent.map { entity("mission-thread", it) }
+        assertEquals(
+            EntityData.MissionThread(
+                mission = id,
+                title = "Basket",
+                state = MissionThreadState.WORKING,
+                since = 1766048455000,
+                session = sent.first().str("session"),
+                about = "",
+                origin = "coordinator",
+                resolvedAt = null,
+                resolvedBy = null,
+                createdAt = 1766048410000,
+            ),
+            working,
+        )
+        suggested as EntityData.MissionThread
+        assertEquals(MissionThreadState.SUGGESTED, suggested.state)
+        assertNull(suggested.session)
+        assertEquals("Every product gets a picture.", suggested.about)
+        resolved as EntityData.MissionThread
+        assertEquals(MissionThreadState.RESOLVED, resolved.state)
+        assertEquals("person", resolved.resolvedBy)
+        assertEquals(resolved.since, resolved.resolvedAt)
+        assertEquals(EntityData.RemovedMissionThread, removed)
+
+        val later = sent.first().with("state", "merging").with("origin", "guest").with("later", "x")
+        assertEquals(
+            (working as EntityData.MissionThread).copy(
+                state = MissionThreadState.IDLE,
+                origin = "guest",
+            ),
+            entity("mission-thread", later),
+        )
+        assertNull(entity("mission-thread", sent.first().with("since", "long")))
+        assertNull(entity("mission-thread", sent.first().with("mission", "other")))
+    }
+
+    @Test
+    fun threadsAreReadInPages() {
+        val (first, last) = results("missions.threads")
+        val method = Missions.threads(id).method
+        val page = method.result(first)
+        assertEquals(
+            listOf(MissionThreadState.SUGGESTED, MissionThreadState.WORKING),
+            page.threads.map { it.thread.state },
+        )
+        assertEquals(first.objects("threads").map { it.str("id") }, page.threads.map { it.id })
+        assertEquals(2L, page.next)
+        assertNull(method.result(last).next)
+        val broken = first.objects("threads").first().with("title", "")
+        val kept = first.with("threads", JsonArray(listOf(broken) + first.objects("threads")))
+        assertEquals(page, method.result(kept))
+        assertEquals(
+            params("missions.threads"),
+            listOf(Missions.threads(id).params, Missions.threads(id, 2, 2).params),
+        )
+    }
+
+    @Test
     fun checkedEditsSendOnlyTheOriginalValuesThatChanged() {
         val plan = detail().mission.plan
         val next = plan.copy(goal = "New goal")

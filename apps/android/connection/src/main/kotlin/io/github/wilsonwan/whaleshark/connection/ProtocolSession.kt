@@ -82,6 +82,7 @@ import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
@@ -220,6 +221,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         AUTOMATION_NOTICES,
         MISSIONS,
         MISSION_EDITS,
+        MISSION_THREADS,
         MCP_EDITS,
         START_ANEW,
         COMPUTER_USE,

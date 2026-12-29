@@ -14,6 +14,7 @@ import kotlinx.serialization.json.putJsonArray
  */
 const val MISSIONS = "missions"
 const val MISSION_EDITS = "mission-edits"
+const val MISSION_THREADS = "mission-threads"
 
 /** Every length is in Unicode code points. */
 object MissionLimits {
@@ -39,6 +40,8 @@ object MissionLimits {
     const val FILE = 20_000
     const val INDEX = 6_000
     const val PULLS = 50
+    const val THREADS = 100
+    const val ABOUT = 500
 }
 
 const val DEFAULT_MISSION_SESSIONS = 4
@@ -155,6 +158,23 @@ data class MissionDetail(
     val files: List<MissionFile>,
 )
 
+/** Where a thread stands. A state this version does not know is read as [IDLE]. */
+enum class MissionThreadState(val wire: String) {
+    ARCHIVED("archived"),
+    RESOLVED("resolved"),
+    QUEUED("queued"),
+    SUGGESTED("suggested"),
+    WAITING("waiting"),
+    WORKING("working"),
+    REVIEW("review"),
+    IDLE("idle"),
+}
+
+data class ListedThread(val id: String, val thread: EntityData.MissionThread)
+
+/** The [threads] have the one made last first. A null [next] says that this is the last page. */
+data class ThreadPage(val threads: List<ListedThread>, val next: Long?)
+
 private val missionId = Regex("[A-Za-z0-9_-]{22}")
 private val missionFile = Regex("[a-z0-9][a-z0-9-]{0,59}\\.md")
 
@@ -192,6 +212,22 @@ internal fun readMissionData(f: Fields) =
         f.count("updatedAt"),
         f.nullable("archivedAt", ::readCount),
     )
+
+internal fun readMissionThread(f: Fields): EntityData.MissionThread {
+    val state = f.string("state")
+    return EntityData.MissionThread(
+        readMissionId(f.required("mission"), f.at("mission")),
+        f.text("title", MissionLimits.PART_TITLE),
+        MissionThreadState.entries.find { it.wire == state } ?: MissionThreadState.IDLE,
+        f.count("since"),
+        f.nullable("session", ::entity),
+        f.bounded("about", MissionLimits.ABOUT),
+        f.string("origin"),
+        f.nullable("resolvedAt", ::readCount),
+        f.nullable("resolvedBy", ::readString),
+        f.count("createdAt"),
+    )
+}
 
 private fun Fields.agent(key: String): MissionAgent {
     val f = fields(key)
@@ -299,6 +335,15 @@ object Missions {
     private val creating = SessionMethod("missions.create") { readMission(it.fields("mission")) }
     private val updating = SessionMethod("missions.update") { readMission(it.fields("mission")) }
     private val getting = SessionMethod("missions.get", ::readDetail)
+    private val listing =
+        SessionMethod("missions.threads") { f ->
+            ThreadPage(
+                f.listKept("threads", MissionLimits.THREADS) {
+                    ListedThread(it.id(), readMissionThread(it))
+                },
+                f.nullable("next", ::readCount),
+            )
+        }
     private val archiving = SessionMethod("missions.archive") { readMission(it.fields("mission")) }
     private val answering = SessionMethod("missions.answer") { Unit }
     private val keeping = SessionMethod("missions.keepDecision") { Unit }
@@ -318,6 +363,7 @@ object Missions {
             creating,
             updating,
             getting,
+            listing,
             archiving,
             answering,
             keeping,
@@ -373,6 +419,19 @@ object Missions {
     }
 
     fun get(id: String) = SessionCall(getting, call(id))
+
+    /**
+     * Reads every thread of the mission in pages, also those that the directory does not hold.
+     * [before] is the `next` of the page before. Only for a server with [MISSION_THREADS].
+     */
+    fun threads(id: String, before: Long? = null, limit: Int? = null) =
+        SessionCall(
+            listing,
+            call(id) {
+                before?.let { put("before", it) }
+                limit?.let { put("limit", it.also { require(it in 1..MissionLimits.THREADS) }) }
+            },
+        )
 
     /** Stops its sessions and puts it away with them, or brings it back. */
     fun archive(id: String, archived: Boolean) =

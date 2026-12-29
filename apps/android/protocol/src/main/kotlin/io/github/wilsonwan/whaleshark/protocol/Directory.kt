@@ -242,6 +242,37 @@ sealed interface EntityData {
             get() = "mission"
     }
 
+    /**
+     * A part of a mission together with its session, which [session] names once it has started. The
+     * id is that of the part. All times are in milliseconds since the epoch.
+     */
+    data class MissionThread(
+        val mission: String,
+        val title: String,
+        val state: MissionThreadState,
+        /** Since when it is in this [state]. */
+        val since: Long,
+        val session: String?,
+        /** Before it has started, why it could not start or else what it is about. */
+        val about: String,
+        /** Who made it: `coordinator`, `person`, `moved`, `schedule` or a later word. */
+        val origin: String,
+        /** Set while its part is done, whatever the [state] is. */
+        val resolvedAt: Long?,
+        /** `person`, `coordinator`, `quiet` or a later word. */
+        val resolvedBy: String?,
+        val createdAt: Long,
+    ) : EntityData {
+        override val kind: String
+            get() = "mission-thread"
+    }
+
+    /** A thread the server took out. A [DirectoryStore] drops it and never holds this. */
+    data object RemovedMissionThread : EntityData {
+        override val kind: String
+            get() = "mission-thread"
+    }
+
     /** The machine's MCP servers, in the server's order. */
     data class Mcp(val servers: List<McpServer>, val switches: List<McpSwitch> = emptyList()) :
         EntityData {
@@ -362,6 +393,12 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
         "schedule" to ::readScheduleData,
         "webhooks" to { EntityData.Webhooks(it.count("revision")) },
         "mission" to ::readMissionData,
+        "mission-thread" to
+            { data ->
+                if ("removed" in data.json && data.boolean("removed"))
+                    EntityData.RemovedMissionThread
+                else readMissionThread(data)
+            },
         "settings" to
             { data ->
                 EntityData.Settings(

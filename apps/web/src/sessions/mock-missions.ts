@@ -1,5 +1,7 @@
 import {
+  maxThreadAboutLength,
   missionIndexFile,
+  missionLimits,
   type Mission,
   type MissionAsk,
   type MissionDecision,
@@ -17,6 +19,30 @@ export interface MockMission {
   asks?: MissionAsk[];
   files?: Record<string, string>;
   needsYou?: number;
+}
+
+function threadsOf(
+  { mission, parts = [] }: MockMission,
+  { before = parts.length + 1, limit = missionLimits.threads }: Params<"missions.threads">,
+): Result<"missions.threads"> {
+  const first = Math.max(0, before - 1 - limit);
+  const shown = parts.slice(first, before - 1).map((part) => {
+    const isDone = part.state === "done";
+    return {
+      id: part.id,
+      mission: mission.id,
+      title: part.title,
+      state: isDone ? "resolved" : part.session === null ? "suggested" : "idle",
+      since: part.updatedAt,
+      session: part.session,
+      about: part.session === null ? part.detail.slice(0, maxThreadAboutLength) : "",
+      origin: "coordinator",
+      resolvedAt: isDone ? part.updatedAt : null,
+      resolvedBy: isDone ? "coordinator" : null,
+      createdAt: part.updatedAt,
+    };
+  });
+  return { threads: shown.reverse(), next: first > 0 ? first + 1 : null };
 }
 
 /** Missions that are kept in the page, for the app without a server. */
@@ -110,6 +136,8 @@ export function mockMissions(given: readonly MockMission[] = []) {
         }));
         return { mission, parts, decisions, asks, files: names } satisfies MissionDetail;
       }
+      case "missions.threads":
+        return threadsOf(one, params as Params<"missions.threads">);
       case "missions.update": {
         const { id: _, ifUnchanged: _before, ...fields } = params as Params<"missions.update">;
         return change(one, fields);

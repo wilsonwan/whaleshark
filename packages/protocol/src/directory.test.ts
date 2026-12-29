@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   maxSessionLineLength,
+  maxThreadAboutLength,
   cursorSchema,
   machineIconOf,
   modelIdSchema,
@@ -88,6 +89,41 @@ describe("entities", () => {
     ]) {
       expect(entityListSchema.safeParse([entity]).success, JSON.stringify(entity)).toBe(false);
     }
+  });
+});
+
+describe("a thread of a mission", () => {
+  const thread = {
+    mission: "m".repeat(22),
+    title: "Basket",
+    state: "working",
+    since: 1,
+    session: "s",
+    about: "",
+    origin: "coordinator",
+    resolvedAt: null,
+    resolvedBy: null,
+    createdAt: 1,
+  };
+  const parse = (data: object) => entityKinds["mission-thread"].data.safeParse(data);
+
+  test("words from a later server are kept, and fields it does not know are dropped", () => {
+    const later = { ...thread, state: "merging", origin: "guest", resolvedBy: "guest" };
+    expect(parse(later)).toEqual({ success: true, data: later });
+    expect(parse({ ...thread, later: 1 })).toEqual({ success: true, data: thread });
+    expect(parse({ removed: true })).toEqual({ success: true, data: { removed: true } });
+  });
+
+  test("a broken one is left out alone", () => {
+    const entity = (data: object) => ({ kind: "mission-thread", id: "t", seq: 1, data });
+    for (const broken of [
+      { ...thread, mission: "m" },
+      { ...thread, state: "Working on it" },
+      { ...thread, about: "a".repeat(maxThreadAboutLength + 1) },
+      { ...thread, since: -1 },
+      { removed: false },
+    ])
+      expect(entityListSchema.parse([entity(broken), entity(thread)])).toEqual([entity(thread)]);
   });
 });
 

@@ -86,7 +86,7 @@ test("what a session of a project started on another computer stays inside, and 
   expect(await screen.findByText("Tidy the desk")).toBeTruthy();
   expect(screen.queryByText("Try the other network")).toBeNull();
   await user.click(await sidebar().findByRole("button", { name: title }));
-  expect(await screen.findByRole("tab", { name: "Now, 3 for you" })).toBeTruthy();
+  expect(await screen.findByRole("tab", { name: "Threads, 3 for you" })).toBeTruthy();
   const way = { name: /^Try the other network · waiting/ };
   await user.click(await screen.findByRole("button", way));
   expect(view()).toEqual({ kind: "session", id: "local/far" });
@@ -95,7 +95,7 @@ test("what a session of a project started on another computer stays inside, and 
   const row = (await screen.findByRole("button", way)).closest("li")!;
   await user.click(await within(row).findByRole("button", { name: "Allow" }));
   await waitFor(() => expect(stateOf(here, "far")).not.toBe("needs-you"));
-  expect(await screen.findByRole("tab", { name: "Now, 2 for you" })).toBeTruthy();
+  expect(await screen.findByRole("tab", { name: "Threads, 2 for you" })).toBeTruthy();
 });
 
 test("a new project stays open when its SSH computer is disconnected and reconnected", async () => {

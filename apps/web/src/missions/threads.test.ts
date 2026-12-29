@@ -1,0 +1,452 @@
+import type { MissionAsk, MissionPart } from "@whaleshark/protocol";
+import { expect, test } from "vite-plus/test";
+import type { Session } from "../sessions";
+import { day, minute, needing, session, T0 } from "../test/sessions";
+import { groupThreads, namedLike } from "./thread-groups";
+import { defaultView } from "./thread-view";
+import {
+  type GivenThreads,
+  type NamedThread,
+  type Thread,
+  threadName,
+  threadsOf,
+  threadWords,
+} from "./threads";
+
+const inPart = (part = "basket") => ({ mission: { id: "shop", part } });
+const chat = (fields: Parameters<typeof session>[1] = {}) =>
+  session("chat", {
+    mission: { id: "shop" },
+    state: "done",
+    lastActivity: T0 - 60 * minute,
+    ...fields,
+  });
+const part = (fields: Partial<MissionPart> = {}): MissionPart => ({
+  id: "basket",
+  title: "Basket",
+  detail: "",
+  state: "working",
+  note: "",
+  session: "s",
+  pullRequests: [],
+  updatedAt: T0 - 90 * minute,
+  ...fields,
+});
+const ask = (fields: Partial<MissionAsk> = {}): MissionAsk => ({
+  id: "ask",
+  kind: "question",
+  text: "Which colour?",
+  choices: [],
+  blocks: true,
+  part: "basket",
+  session: null,
+  item: null,
+  at: T0 - 5 * minute,
+  ...fields,
+});
+const pull = (state: "open" | "draft" | "merged") => ({ pullRequests: [{ number: 7, state }] });
+const own = (fields: Parameters<typeof session>[1] = {}) =>
+  session("s", { ...inPart(), state: "done", lastActivity: T0 - 30 * minute, ...fields });
+const child = (fields: Parameters<typeof session>[1] = {}) =>
+  session("child", { ...inPart(), parent: "s", state: "done", ...fields });
+const landing = (state: "open" | "draft" = "open") => ({
+  pullRequest: {
+    number: 7,
+    state,
+    checks: "pending",
+    failed: 0,
+    pending: 1,
+    landing: true,
+  } as const,
+});
+const failed = own({ state: "error" });
+
+interface Case {
+  parts?: Partial<MissionPart>;
+  sessions?: readonly Session[];
+  asks?: MissionAsk[];
+  archived?: boolean;
+  coordinator?: string | null;
+  unread?: boolean;
+  named?: GivenThreads["named"];
+}
+
+const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenThreads => ({
+  mission: {
+    id: "shop",
+    session: more.coordinator === undefined ? "chat" : more.coordinator,
+    archivedAt: more.archived ? T0 : null,
+  },
+  parts: [part(parts)],
+  asks,
+  machine: "local",
+  whole: (id) => id,
+  sessions: more.unread
+    ? undefined
+    : sessions.some(({ id }) => id === "chat")
+      ? sessions
+      : [chat(), ...sessions],
+  ...(more.named && { named: more.named }),
+});
+const threadIn = (one: Case) => threadsOf(given(one))[0]!;
+
+const stopped = chat({ state: "stopped" });
+const waitsForLimit = { limitWait: { resetsAt: null, action: "continue" as const } };
+
+test.each<[string, Thread["state"], Case]>([
+  ["its session is archived", "archived", { sessions: [own({ archivedAt: 1 })] }],
+  [
+    "it is archived while a subagent asks",
+    "archived",
+    {
+      sessions: [own({ archivedAt: 1 }), needing("child", "approval", 1, inPart())],
+    },
+  ],
+  ["it is done and archived", "archived", { parts: { state: "done" }, sessions: [] }],
+  ["the app does not hold its session", "archived", { sessions: [] }],
+  ["the sessions were not read yet", "idle", { unread: true }],
+  ["it is done", "resolved", { parts: { state: "done" } }],
+  ["it is done without a session", "resolved", { parts: { state: "done", session: null } }],
+  ["it is done with a pull request", "resolved", { parts: { state: "done", ...pull("open") } }],
+  ["it is done and failed", "resolved", { parts: { state: "done" }, sessions: [failed] }],
+  [
+    "it is done, but runs again",
+    "working",
+    { parts: { state: "done" }, sessions: [own({ state: "working" })] },
+  ],
+  [
+    "it is done, but asks again",
+    "waiting",
+    { parts: { state: "done" }, sessions: [needing("s", "approval", 1, inPart())] },
+  ],
+  ["it has no session", "suggested", { parts: { state: "next", session: null } }],
+  [
+    "it has no session, and the coordinator asks about it",
+    "suggested",
+    { parts: { session: null }, asks: [ask()] },
+  ],
+  ["its session asks", "waiting", { sessions: [needing("s", "question", 1, inPart())] }],
+  [
+    "a subagent asks while it works",
+    "waiting",
+    {
+      sessions: [
+        own({ state: "working" }),
+        needing("child", "approval", 1, { ...inPart(), parent: "s" }),
+      ],
+    },
+  ],
+  [
+    "a session that it started on another computer asks",
+    "waiting",
+    {
+      sessions: [
+        own(),
+        needing("far", "approval", 1, { machine: "far", startedOn: "local", startedBy: "s" }),
+      ],
+    },
+  ],
+  [
+    "the coordinator asks about it while it works",
+    "waiting",
+    { sessions: [own({ state: "working" })], asks: [ask()] },
+  ],
+  [
+    "the coordinator asks about its session",
+    "waiting",
+    { asks: [ask({ part: null, session: "s", kind: "unheard-of" })] },
+  ],
+  ["the coordinator asks about another", "idle", { asks: [ask({ part: "till" })] }],
+  [
+    "it failed, and the coordinator works",
+    "working",
+    { sessions: [chat({ state: "working" }), failed] },
+  ],
+  [
+    "it failed, and the coordinator has something queued",
+    "working",
+    { sessions: [chat({ lastActivity: T0, queue: { count: 1, version: 1 } }), failed] },
+  ],
+  [
+    "it failed, and the coordinator waits for a limit",
+    "working",
+    { sessions: [chat({ state: "error", lastActivity: T0, ...waitsForLimit }), failed] },
+  ],
+  ["it failed, and the coordinator has had no turn since", "working", { sessions: [failed] }],
+  [
+    "it failed, and the coordinator had a turn since",
+    "waiting",
+    { sessions: [chat({ lastActivity: T0 }), failed] },
+  ],
+  ["it failed, and the coordinator is stopped", "waiting", { sessions: [stopped, failed] }],
+  [
+    "it failed, and the coordinator failed",
+    "waiting",
+    { sessions: [chat({ state: "error" }), failed] },
+  ],
+  ["it failed, and there is no coordinator", "waiting", { sessions: [failed], coordinator: null }],
+  [
+    "it failed with a pull request, and the coordinator goes on",
+    "working",
+    { parts: pull("open"), sessions: [failed] },
+  ],
+  ["it works", "working", { sessions: [own({ state: "working" })] }],
+  [
+    "it works with a pull request",
+    "working",
+    { parts: pull("open"), sessions: [own({ state: "working" })] },
+  ],
+  ["a subagent works", "working", { sessions: [own(), child({ state: "working" })] }],
+  ["it has a message queued", "working", { sessions: [own({ queue: { count: 1, version: 1 } })] }],
+  [
+    "it was stopped with a message queued",
+    "idle",
+    { sessions: [own({ state: "stopped", queue: { count: 1, version: 1 } })] },
+  ],
+  ["it waits for a limit", "working", { sessions: [own({ state: "error", ...waitsForLimit })] }],
+  [
+    "its pull request merges by itself",
+    "landing",
+    { parts: pull("open"), asks: [ask({ kind: "look" })], sessions: [own(landing())] },
+  ],
+  [
+    "it works while its pull request merges by itself",
+    "working",
+    { sessions: [own({ state: "working", ...landing() })] },
+  ],
+  ["a draft would merge by itself", "idle", { sessions: [own(landing("draft"))] }],
+  [
+    "it is done, and its pull request merges by itself",
+    "resolved",
+    { parts: { state: "done" }, sessions: [own(landing())] },
+  ],
+  ["it has an open pull request", "review", { parts: pull("open") }],
+  ["it has a draft", "idle", { parts: pull("draft") }],
+  ["its pull request is merged", "idle", { parts: pull("merged") }],
+  ["there is something to look at", "review", { asks: [ask({ kind: "look" })] }],
+  [
+    "there is something to look at, and a question",
+    "waiting",
+    { asks: [ask({ kind: "look" }), ask({ id: "other" })] },
+  ],
+  ["it rests", "idle", {}],
+  ["the person stopped it", "idle", { sessions: [own({ state: "stopped" })] }],
+  ["its part has a state that is not known", "idle", { parts: { state: "paused" } }],
+  [
+    "it is done in an archived project",
+    "resolved",
+    { archived: true, parts: { state: "done" }, sessions: [] },
+  ],
+  [
+    "it never began in an archived project",
+    "suggested",
+    { archived: true, parts: { session: null }, sessions: [] },
+  ],
+  [
+    "it was under way in an archived project",
+    "idle",
+    { archived: true, parts: pull("open"), sessions: [own({ archivedAt: 1 })] },
+  ],
+])("when %s, it is %s", (_, state, one) => {
+  expect(threadIn(one).state).toBe(state);
+});
+
+const named = (fields: Partial<NamedThread> = {}): NamedThread => ({
+  mission: "shop",
+  title: "The basket",
+  state: "landing",
+  since: T0 - 3 * minute,
+  session: "s",
+  about: "",
+  createdAt: T0 - 4 * day,
+  ...fields,
+});
+
+test("what the server says of a thread wins over the part and the table", () => {
+  const says = (fields: Partial<NamedThread>, one: Case = {}) =>
+    threadIn({ ...one, named: new Map([["basket", named(fields)]]) });
+  expect(says({}, { sessions: [own({ state: "working" })] })).toMatchObject({
+    title: "The basket",
+    state: "landing",
+    since: T0 - 3 * minute,
+    created: T0 - 4 * day,
+  });
+  expect(says({ state: "unheard-of" }).state).toBe("idle");
+  expect(says({ state: "queued", session: null })).toMatchObject({
+    state: "queued",
+    session: null,
+    line: "Starts when there is room",
+  });
+  expect(
+    says({ state: "suggested", session: null, about: "Asked for by two friends" }),
+  ).toMatchObject({ line: "Asked for by two friends", since: null });
+});
+
+test("a thread that the server names is shown before its part is read, in its own project only", () => {
+  const threads = threadsOf(
+    given({
+      named: new Map([
+        ["till", named({ title: "Till" })],
+        ["other", named({ mission: "garden" })],
+      ]),
+    }),
+  );
+  expect(threads.map(({ id }) => id)).toEqual(["basket", "till"]);
+});
+
+test("a row says the first thing there is to say", () => {
+  const line = (one: Case) => threadIn(one).line;
+  const says = (kind: "answer" | "step" | "request", text: string) => ({ line: { kind, text } });
+  const note = { note: "Testing" };
+  const look = [ask({ kind: "look", text: "Look at the basket" })];
+  const asks = needing("s", "approval", 1, { ...inPart(), ...says("request", "Run pnpm test") });
+  expect(line({ sessions: [asks], asks: look })).toBe("Run pnpm test");
+  expect(line({ sessions: [needing("s", "approval", 1, inPart())] })).toBe("Approval");
+  expect(line({ sessions: [own(says("answer", "Done"))], asks: look })).toBe("Look at the basket");
+  expect(line({ sessions: [own({ state: "error", ...says("answer", "No room left") })] })).toBe(
+    "No room left",
+  );
+  expect(line({ parts: note, sessions: [own(says("step", "Reading"))] })).toBe("Reading");
+  const hold = { reason: "Tests run", until: T0 };
+  expect(line({ parts: note, sessions: [own({ hold })] })).toBe("Tests run");
+  expect(line({ parts: { ...note, ...pull("open") } })).toBe("Testing");
+  expect(line({ parts: pull("open") })).toBe("Pull request #7");
+  expect(line({ sessions: [own(landing())] })).toBe("Pull request #7");
+  expect(line({ sessions: [own({ state: "stopped" })] })).toBe("Stopped");
+  expect(line({})).toBe("");
+  expect(line({ parts: { state: "done", ...note } })).toBe("");
+  const suggested = { session: null, detail: "\n Three pages.\nWith pictures." };
+  expect(line({ parts: suggested })).toBe("Three pages.");
+  expect(line({ parts: { ...suggested, ...note } })).toBe("Testing");
+});
+
+test("the secret that a subagent asks for stays hidden", () => {
+  const secret = needing("child", "secret", 1, {
+    ...inPart(),
+    parent: "s",
+    line: { kind: "request", text: "The key of the shop" },
+  });
+  expect(threadIn({ sessions: [own(), secret] }).line).toBe("Secret");
+});
+
+test("its age counts from what its state began with", () => {
+  const since = (one: Case) => threadIn(one).since;
+  expect(since({ sessions: [own({ state: "working", workingSince: 5 })] })).toBe(5);
+  expect(since({ sessions: [own(), child({ state: "working", workingSince: 6 })] })).toBe(6);
+  expect(since({ sessions: [needing("s", "approval", 7, inPart())], asks: [ask()] })).toBe(7);
+  expect(since({ asks: [ask({ kind: "look", at: 1 }), ask({ at: 8 })] })).toBe(8);
+  expect(since({ parts: { state: "done", updatedAt: 9 } })).toBe(9);
+  expect(since({ sessions: [own({ lastActivity: 10 })] })).toBe(10);
+  expect(since({ parts: { session: null } })).toBeNull();
+});
+
+test("a thread says its state in words, also a failed one and one to look at", () => {
+  const goesOn = threadIn({ sessions: [failed] });
+  expect(threadWords(goesOn)).toBe("Failed, working");
+  expect(threadWords(threadIn({ asks: [ask({ kind: "look" })] }))).toBe("Something to look at");
+  expect(threadWords(threadIn({ parts: pull("open"), asks: [ask({ kind: "look" })] }))).toBe(
+    "Ready for review",
+  );
+  const unread = threadIn({ parts: { note: "Testing" }, sessions: [own({ unread: true })] });
+  expect(threadName(unread, "3h")).toBe("Basket, Idle, Testing, 3h, unread");
+});
+
+test("a thread that did not change stays the same object", () => {
+  const parts = ["basket", "till"].map((id) => part({ id, session: id }));
+  const till = own(inPart("till"));
+  const rows = (text: string) => [
+    session("basket", {
+      ...inPart(),
+      state: "working",
+      lastActivity: T0,
+      line: { kind: "step", text },
+    }),
+    { ...till, id: "till" } as Session,
+  ];
+  const before = threadsOf({ ...given({ sessions: rows("One") }), parts });
+  const after = threadsOf({ ...given({ sessions: rows("Two") }), parts }, before);
+  expect(after).not.toBe(before);
+  expect(after[0]!.line).toBe("Two");
+  expect(after[1]).toBe(before[1]);
+  expect(threadsOf({ ...given({ sessions: rows("Two") }), parts }, after)).toBe(after);
+});
+
+const thread = (id: string, state: Thread["state"], fields: Partial<Thread> = {}): Thread => ({
+  id,
+  title: id,
+  state,
+  session: id,
+  line: "",
+  failed: false,
+  looks: false,
+  unread: false,
+  pinned: false,
+  created: T0,
+  active: T0,
+  since: T0,
+  ...fields,
+});
+const shown = (threads: readonly Thread[], view: Partial<typeof defaultView> = {}) =>
+  groupThreads(threads, { ...defaultView, ...view }, T0).map(
+    ({ key, threads: members }) => `${key}: ${members.map(({ id }) => id).join(" ")}`,
+  );
+
+const some = [
+  thread("a", "archived"),
+  thread("b", "resolved"),
+  thread("c", "suggested", { created: 1 }),
+  thread("d", "suggested"),
+  thread("e", "idle", { created: T0 - 8 * day }),
+  thread("f", "landing", { created: T0 - 6 * day }),
+  thread("g", "queued", { created: T0 - day, active: T0 - 2 }),
+  thread("h", "working", { active: T0 - 1 }),
+  thread("i", "review"),
+  thread("j", "waiting"),
+  thread("k", "resolved", { pinned: true }),
+];
+
+test("the groups by state have an order, and empty ones are left out", () => {
+  expect(shown(some)).toEqual([
+    "pinned: k",
+    "waiting: j",
+    "review: i",
+    "working: h g",
+    "landing: f",
+    "idle: e",
+    "suggested: c d",
+    "resolved: b",
+    "archived: a",
+  ]);
+  expect(shown([some[4]!])).toEqual(["idle: e"]);
+});
+
+test("by date and without groups, what has not begun or is over stays last", () => {
+  const last = ["suggested: c d", "resolved: b", "archived: a"];
+  expect(shown(some, { group: "date" })).toEqual([
+    "pinned: k",
+    "today: h i j",
+    "yesterday: g",
+    "week: f",
+    "earlier: e",
+    ...last,
+  ]);
+  expect(shown(some, { group: "none" })).toEqual(["pinned: k", "every: h i j g f e", ...last]);
+  expect(shown(some, { group: "none", sort: "active", resolved: false, archived: false })).toEqual([
+    "pinned: k",
+    "every: e f i j h g",
+    "suggested: c d",
+  ]);
+});
+
+test("a day begins at midnight", () => {
+  const midnight = new Date(T0).setHours(0, 0, 0, 0);
+  const threads = [
+    thread("a", "idle", { created: midnight }),
+    thread("b", "idle", { created: midnight - 1 }),
+  ];
+  expect(shown(threads, { group: "date" })).toEqual(["today: a", "yesterday: b"]);
+});
+
+test("a search finds names however they are written", () => {
+  expect(namedLike([thread("Basket", "idle"), thread("Till", "idle")], " bAS ")).toHaveLength(1);
+});

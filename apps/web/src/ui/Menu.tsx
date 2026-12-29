@@ -186,7 +186,7 @@ export function MenuChoice<Value extends string>({
   onChange,
 }: {
   label: string;
-  options: readonly Value[];
+  options: readonly { value: Value; label: string }[];
   value: Value;
   onChange: (value: Value) => void;
 }) {
@@ -197,7 +197,7 @@ export function MenuChoice<Value extends string>({
       onValueChange={(next: Value) => onChange(next)}
     >
       {options.map((option) => (
-        <BaseMenu.RadioItem key={option} value={option} className={item}>
+        <BaseMenu.RadioItem key={option.value} value={option.value} className={item}>
           <ItemBody
             lead={
               <BaseMenu.RadioItemIndicator className="flex text-accent">
@@ -205,7 +205,7 @@ export function MenuChoice<Value extends string>({
               </BaseMenu.RadioItemIndicator>
             }
           >
-            {option}
+            {option.label}
           </ItemBody>
         </BaseMenu.RadioItem>
       ))}
@@ -231,18 +231,23 @@ export function MenuSeparator() {
 export function MenuSubmenu({
   label,
   icon,
+  end,
   disabled,
   children,
 }: {
   label: string;
   icon?: ReactNode;
+  /** A short muted word at the end, such as what is chosen in it. */
+  end?: ReactNode;
   disabled?: boolean;
   children: ReactNode;
 }) {
   return (
     <BaseMenu.SubmenuRoot>
       <BaseMenu.SubmenuTrigger disabled={disabled} className={cx(item, "data-popup-open:bg-hover")}>
-        <ItemBody lead={icon}>{label}</ItemBody>
+        <ItemBody lead={icon} end={end}>
+          {label}
+        </ItemBody>
         <ChevronRight className="text-muted" />
       </BaseMenu.SubmenuTrigger>
       <BaseMenu.Portal>

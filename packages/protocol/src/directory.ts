@@ -499,6 +499,44 @@ export const sessionWorktreeSchema = z.object({
   state: worktreeStateSchema,
 });
 
+/** The states of a thread that this version knows, as `mission-thread` sends them. */
+export const missionThreadStates = [
+  "archived",
+  "resolved",
+  "queued",
+  "suggested",
+  "waiting",
+  "working",
+  "review",
+  "idle",
+] as const;
+export type MissionThreadState = (typeof missionThreadStates)[number];
+
+/** The longest `about` of a thread, in UTF-16 units. */
+export const maxThreadAboutLength = 500;
+
+/** A thread of a mission: a part of its plan together with the session that works on it. */
+export const missionThreadSchema = z.object({
+  mission: missionIdSchema,
+  title: boundedText(200),
+  /** One of `missionThreadStates`: an open word. Read one you do not know as `idle`. */
+  state: linkWordSchema,
+  /** Since when it is in this state, in milliseconds since the epoch. */
+  since: safeCount(),
+  /** The session that works on it, or did last. Null before it has started. */
+  session: entityIdSchema.nullable(),
+  /** Before it has started, why it could not start or else what it is about. Empty afterwards. */
+  about: z.string().max(maxThreadAboutLength),
+  /** Who made it: `coordinator`, `person`, `moved` or `schedule`. An open word. */
+  origin: linkWordSchema,
+  /** Set while its part is done, whatever its state is. */
+  resolvedAt: safeCount().nullable(),
+  /** `person`, `coordinator` or `quiet`: an open word. Null when `resolvedAt` is. */
+  resolvedBy: linkWordSchema.nullable(),
+  createdAt: safeCount(),
+});
+export type MissionThread = z.output<typeof missionThreadSchema>;
+
 /** Kinds are lowercase ASCII words. */
 export const entityKinds = {
   /** The machine the server runs on. There is exactly one, and it is never removed. */
@@ -785,6 +823,14 @@ export const entityKinds = {
       updatedAt: safeCount(),
       archivedAt: safeCount().nullable(),
     }),
+  },
+  /**
+   * A thread of a mission that is not archived. Its id is that of its part. The state of its session
+   * is not repeated here: join the two by `session`. A change of it leaves `updatedAt` of the mission
+   * as it is.
+   */
+  "mission-thread": {
+    data: z.union([z.object({ removed: z.literal(true) }), missionThreadSchema]),
   },
   /**
    * The models people starred, in the order they were starred in. There is exactly one, with the

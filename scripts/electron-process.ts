@@ -26,9 +26,19 @@ export function onDisplay(
   program: string,
   args: string[],
   display?: CheckDisplay,
+  size = "1280x1024",
 ): [command: string, args: string[]] {
   if (!display?.virtual) return [program, args];
-  return ["xvfb-run", ["-a", "-s", "-screen 0 1280x1024x24 -noreset", program, ...args]];
+  return ["xvfb-run", ["-a", "-s", `-screen 0 ${size}x24 -noreset`, program, ...args]];
+}
+
+const desktop = new URL("../apps/desktop/", import.meta.url);
+
+/** The Electron that the desktop app of this checkout is built for. */
+export function electronPath(): string {
+  const electron: unknown = createRequire(new URL("package.json", desktop))("electron");
+  if (typeof electron !== "string") throw new Error("Missing Electron executable");
+  return electron;
 }
 
 export async function endOfElectron(
@@ -41,10 +51,7 @@ export async function endOfElectron(
     env?: NodeJS.ProcessEnv;
   } = {},
 ): Promise<ProcessEnd> {
-  const desktop = new URL("../apps/desktop/", import.meta.url);
-  const electron: unknown =
-    options.executable ?? createRequire(new URL("package.json", desktop))("electron");
-  if (typeof electron !== "string") throw new Error("Missing Electron executable");
+  const electron = options.executable ?? electronPath();
   const electronArgs = [
     ...(options.display?.args ?? []),
     ...(options.executable ? [] : [options.entry ?? fileURLToPath(desktop)]),
