@@ -196,6 +196,25 @@ class MissionUsageTest : ProjectChatFixture() {
     }
 
     @Test
+    fun aSlowRetryCanShowANewFailureAndBeTriedAgain() = runTest {
+        val fake = openWith()
+        fake.failNext("missions.usage", "timed_out", "That took too long.")
+        openPage()
+        fake.failNext("missions.usage", "busy", "The report is busy.")
+        val retry = fake.hold("missions.usage")
+        go("project-usage-retry")
+        assertEquals(2, fake.params("missions.usage").size)
+        gone("project-usage-retry")
+        tag("project-usage-loading").assertExists()
+        retry.complete(Unit)
+        settle()
+        gone("project-usage-loading")
+        compose.onNodeWithText("The report is busy.").assertExists()
+        go("project-usage-retry")
+        tag("used-coordinator").assertExists()
+    }
+
+    @Test
     fun theCountsAreReadyWhileTheReportIsOnItsWay() = runTest {
         val fake = openWith()
         val answer = fake.hold("missions.usage")

@@ -93,21 +93,19 @@ internal fun ColumnScope.MissionUsagePage(
             Count("Threads done", row.done, Modifier.weight(1f))
             if (files != null) Count("Files", files, Modifier.weight(1f))
         }
-        val report = used.report
         when {
-            report != null && supported -> {
-                if (connection == null) Box(missionSide) { ConnectionStatus(state) }
-                else ReadFailure(used)
-                Report(sessions, mission, row, report, directory, openThread)
-            }
             connection == null -> Box(missionSide) { ConnectionStatus(state) }
             !supported ->
                 Column(missionSide, Arrangement.spacedBy(8.dp)) {
                     Text(TOO_OLD_FOR_USAGE)
                     UpdateHere(sessions)
                 }
-            used.failure != null -> ReadFailure(used)
-            else -> Shapes()
+            else -> ReadFailure(used)
+        }
+        if (supported) {
+            val report = used.report
+            if (report != null) Report(sessions, mission, row, report, directory, openThread)
+            else if (connection != null && used.failure == null) Shapes()
         }
     }
 }

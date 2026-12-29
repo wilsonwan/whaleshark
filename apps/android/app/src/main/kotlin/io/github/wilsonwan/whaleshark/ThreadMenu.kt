@@ -300,35 +300,21 @@ internal fun ColumnScope.ThreadName(acts: ThreadActs, thread: ThreadShown, dismi
 internal fun ThreadShown.keeps(action: RowAction) =
     action != RowAction.RENAME && action != RowAction.SUGGEST || ThreadAct.RENAME in offers
 
-@Composable
-private fun TakeOutRow(thread: ThreadShown, act: (ThreadAct) -> Unit) {
-    val one = ThreadAct.TAKE_OUT
-    MenuRow(
-        one.label,
-        one.icon,
-        "thread-${one.name}",
-        thread.able(one),
-        detail = STAYS_IN_PROJECT.takeIf { thread.now.movedIn == false },
-    ) {
-        act(one)
-    }
-}
-
 /** What the menu of the thread's own session has at its top. */
 @Composable
 internal fun ThreadRows(thread: ThreadShown, act: (ThreadAct) -> Unit, pins: Boolean = true) {
-    if (pins)
-        for (one in thread.offers.filter { it in pinsThread }) MenuRow(
-            one.label,
-            one.icon,
-            "thread-${one.name}",
-            thread.able(one),
-        ) {
+    val pin = thread.offers.find { pins && it in pinsThread }
+    val end = thread.offers.find { it in endsThread }
+    val rows =
+        if (ThreadAct.TAKE_OUT in thread.offers) listOfNotNull(pin, ThreadAct.TAKE_OUT, end)
+        else listOfNotNull(end, pin)
+    for (one in rows) {
+        val detail = STAYS_IN_PROJECT.takeIf {
+            one == ThreadAct.TAKE_OUT && thread.now.movedIn == false
+        }
+        MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one), detail = detail) {
             act(one)
         }
-    if (ThreadAct.TAKE_OUT in thread.offers) TakeOutRow(thread, act)
-    for (one in thread.offers.filter { it in endsThread }) {
-        MenuRow(one.label, one.icon, "thread-${one.name}", thread.able(one)) { act(one) }
         if (one == ThreadAct.RESOLVE)
             thread.now.hold?.let {
                 HoldWords(it, Modifier.rowFill().padding(start = 10.dp, bottom = 12.dp))
