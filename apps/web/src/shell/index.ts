@@ -22,6 +22,7 @@ export {
   openFirstTalk,
   openProjectSettings,
   openSettings,
+  paletteInvoker,
   showSettingsPage,
   overlayOpen,
   type SettingsPage,

@@ -516,6 +516,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       hidden.size + shownAtFirst.filter((session) => session.archivedAt !== null).length,
     archived: noArchived,
   };
+  const missions = mockMissions(options.missions);
   const listeners = new Set<(change: SourceChange) => void>();
   const timelines = new Map<string, StoredTimeline>();
   const players = new Map<string, Player>();
@@ -1021,6 +1022,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     if (!checked.ok) return Promise.resolve(checked);
     const attachments = checked.value;
     if (entry.archivedAt !== null && atCap()) return capRefusal();
+    missions.asked(session);
     const now = Date.now();
     const fresh = {
       lastActivity: now,
@@ -1170,6 +1172,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
         return Promise.resolve(failed<void>("The session name has changed.", "session_busy"));
       const checked = checkTitle(title);
       if ("failure" in checked) return Promise.resolve({ ok: false, failure: checked.failure });
+      missions.named(id, checked.title);
       return change(entry, { title: checked.title });
     });
   }
@@ -2016,7 +2019,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       options.webhookHub,
     ),
     schedules: mockSchedules(shownAtFirst.find((s) => !s.parent && s.archivedAt === null)),
-    missions: mockMissions(options.missions),
+    missions,
     canSignInMcp: true,
     ...mockDiscovery(
       () => state.mcp!,
@@ -2058,11 +2061,12 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
       agents.some((agent) => agent.id === id && agent.state === "ready" && agent.canWriteTitles),
     suggestName: async (id, title) => {
       const next = "Update the tests";
-      const result = await gated("suggest a new name for", id, (entry) =>
-        entry.title === title
-          ? change(entry, { title: next })
-          : Promise.resolve(failed("The session name has changed.")),
-      );
+      const result = await gated("suggest a new name for", id, (entry) => {
+        if (entry.title !== title)
+          return Promise.resolve(failed<void>("The session name has changed."));
+        missions.named(id, next);
+        return change(entry, { title: next });
+      });
       return result.ok ? ok(next) : result;
     },
     rename,

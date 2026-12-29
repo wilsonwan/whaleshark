@@ -1,3 +1,5 @@
+import "./thread-commands";
+
 export { openById } from "./act";
 export { MissionIcon } from "./Icon";
 export { MissionFound, ThreadFound } from "./SearchRows";
@@ -22,8 +24,10 @@ export { type ListedProject, useHasMission, useWaitsInMission } from "./use";
 export { AgentLine, agentIn, unable, useStartingAgent } from "./AgentLine";
 export { ChatThreadsContext, useChatThreads } from "./chat-threads";
 export { FirstThreads } from "./FirstThreads";
+export { ThreadBar } from "./ThreadBar";
 export { ThreadCard } from "./ThreadCard";
+export { ThreadPageItem } from "./ThreadPageItem";
 export { Bubble, type CurveTo, lineButton, LineRow, ThreadButton } from "./ThreadLine";
-export { ThreadLink } from "./ThreadLink";
+export { threadWords } from "./thread-words";
 export { useCoordinator } from "./use-coordinator";
 export type { ThreadNote } from "./thread-note";

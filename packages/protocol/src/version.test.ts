@@ -160,6 +160,7 @@ describe("compatibility", () => {
       "mission-usage",
       "mission-thread-edits",
       "mission-thread-items",
+      "mission-thread-names",
       "mission-notices",
       "mission-library",
       "mission-names",

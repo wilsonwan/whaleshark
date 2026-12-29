@@ -3461,6 +3461,15 @@ reply comes after that. The coordinator is not woken for this stop.
 | Turn down a thread while a session is started for it                                                                   | `session_busy`     |
 | The disk is full                                                                                                       | `storage_full`     |
 
+With `mission-thread-names`, a name that a person gives with `sessions.rename` or
+`sessions.suggestName` to the `session` of a thread is also the `title` of its
+part, stored in one transaction with it. That holds as well when only the part
+had another title. `updatedAt` of the mission rises and `mission-thread` has the
+new title. `updatedAt` of the part and `resolvedAt` stay as they are, and the
+coordinator is neither told nor woken. An earlier session of the part, a
+subagent and the session of the coordinator change no part, and neither does an
+agent that renames a session.
+
 A server that announces `mission-usage` also answers `missions.usage`. It takes
 `id`, and optionally `since`, `until` and `thread`. It counts turns that ended
 at or after `since` and before `until`, and everything that the server keeps

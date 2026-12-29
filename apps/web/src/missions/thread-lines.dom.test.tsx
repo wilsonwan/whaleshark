@@ -599,6 +599,69 @@ describe("a link to a thread", () => {
   });
 });
 
+describe("an entry of a list in the chat", () => {
+  const to = (name: string) => `[the ${name}](thread:${idOf(name)})`;
+  /** Whether the paragraph around some words has a line through it. */
+  const isStruck = (words: string | RegExp) =>
+    chatPane().getByText(words).closest("[data-leaf]")!.classList.contains("line-through");
+  const resolved = (source: Source, name: string, isResolved: boolean) =>
+    act(() =>
+      source.missions!.call("missions.changeThread", {
+        id: missionId,
+        thread: idOf(name),
+        resolved: isResolved,
+      }),
+    );
+
+  test("is struck through while its thread is resolved, and stays a link", async () => {
+    const { source, user } = await open(
+      sourceWith([
+        asks("Go"),
+        says(
+          [
+            `- ${to("invite")} can be read`,
+            `- ${to("pairing")} was done first`,
+            `- ${to("laptop")} and ${to("pairing")} go together`,
+            "",
+            `So ${to("pairing")} is behind us.`,
+          ].join("\n"),
+        ),
+      ]),
+    );
+    const entry = await chatPane().findByText(/can be read/);
+    expect(isStruck(/can be read/)).toBe(false);
+    expect(isStruck(/was done first/)).toBe(true);
+    expect(isStruck(/go together/)).toBe(false);
+    expect(isStruck(/is behind us/)).toBe(false);
+    await resolved(source, "invite", true);
+    await waitFor(() => expect(isStruck(/can be read/)).toBe(true));
+    expect(chatPane().getByText(/can be read/)).toBe(entry);
+    await resolved(source, "invite", false);
+    await waitFor(() => expect(isStruck(/can be read/)).toBe(false));
+    await user.click(chatPane().getAllByRole("button", { name: "the pairing" })[0]!);
+    expect(view()).toEqual(threadPlace("pairing"));
+  });
+
+  test("does not strike the entries inside it, nor one of a thread that nobody knows", async () => {
+    await open(
+      sourceWith([
+        asks("Go"),
+        says(`- ${to("pairing")} outside\n  - ${to("laptop")} inside\n- ${to("nobody")} is gone`),
+      ]),
+    );
+    await waitFor(() => expect(isStruck(/outside/)).toBe(true));
+    expect(isStruck(/inside/)).toBe(false);
+    expect(isStruck(/is gone/)).toBe(false);
+  });
+
+  test("is as any other in a session that leads no project", async () => {
+    renderApp({ source: sourceWith([], () => {}, { mine: [says(`- ${to("pairing")} is done`)] }) });
+    act(() => showView({ kind: "session", id: "mine" }));
+    const words = await screen.findByText(/is done/);
+    expect(words.closest("[data-leaf]")!.classList.contains("line-through")).toBe(false);
+  });
+});
+
 describe("what the coordinator tells a thread", () => {
   const from = { from: { session: "chat" } };
   const file = { id: "f", name: "sketch.png", kind: "image", size: 1200 };

@@ -1,0 +1,76 @@
+import { Check } from "lucide-react";
+import { useEffect, useRef } from "react";
+import type { Session } from "../sessions";
+import { Button } from "../ui/Button";
+import { reopen } from "./thread-acts";
+import {
+  canEditThreads,
+  isAway,
+  type ThreadDesk,
+  useOnDesk,
+  useOnStore,
+  useThreadDesk,
+  useThreadOf,
+} from "./thread-desk";
+import { ThreadNotices } from "./ThreadFloat";
+
+/**
+ * What stands above the message box of a session of a project: that its thread is resolved, and what
+ * went wrong with a thread while the pane of the project does not show it.
+ */
+export function ThreadBar({ session, as }: { session: Session; as: "page" | "chat" | "thread" }) {
+  const { machine, mission, parent } = session;
+  const desk = useThreadDesk(machine, parent == null ? mission?.id : undefined);
+  if (!desk) return null;
+  return <Shown desk={desk} session={session} thread={mission?.part} as={as} />;
+}
+
+function Shown({
+  desk,
+  session: { id },
+  thread: part,
+  as,
+}: {
+  desk: ThreadDesk;
+  session: Session;
+  thread: string | undefined;
+  as: "page" | "chat" | "thread";
+}) {
+  const { store, mission } = desk;
+  useEffect(() => store.follow(mission), [store, mission]);
+  const canEdit = useOnStore(desk, canEditThreads);
+  const isOff = useOnStore(desk, isAway);
+  const { thread, session } = useThreadOf(desk, part);
+  const isBusy = useOnDesk(desk, ({ busy }) => part !== undefined && busy.has(part)) ?? false;
+  const hasPane = useOnDesk(desk, (state) => state.hasPane) ?? false;
+  const button = useRef<HTMLButtonElement>(null);
+  const isResolved = canEdit && session?.id === id && thread?.state === "resolved";
+  const isInPane = as === "thread";
+  return (
+    <div className="flex min-w-0 flex-col gap-2 has-[>:not(:empty)]:pb-2">
+      {(isInPane || !hasPane) && <ThreadNotices desk={desk} onlyTroubles={!isInPane} />}
+      {isResolved && (
+        <div
+          role="group"
+          aria-label="Resolved thread"
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-sheet border border-line-strong bg-fill px-4 py-2.5 text-muted"
+        >
+          <span className="flex min-w-0 flex-1 basis-48 items-start gap-2">
+            <Check aria-hidden className="mt-0.75 size-3.5 shrink-0 stroke-2" />
+            This thread is resolved. A new message opens it again.
+          </span>
+          <Button
+            ref={button}
+            disabled={isBusy || isOff}
+            focusableWhenDisabled
+            onClick={() =>
+              void reopen(desk, part!, as === "page" ? "page" : "open", button.current)
+            }
+          >
+            Open again
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

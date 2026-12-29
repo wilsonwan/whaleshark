@@ -404,7 +404,8 @@ const some = [
   thread("h", "working", { active: T0 - 1 }),
   thread("i", "review"),
   thread("j", "waiting"),
-  thread("k", "resolved", { pinned: true }),
+  thread("k", "idle", { pinned: true }),
+  thread("l", "resolved", { pinned: true, created: 1 }),
 ];
 
 test("the groups by state have an order, and empty ones are left out", () => {
@@ -416,14 +417,14 @@ test("the groups by state have an order, and empty ones are left out", () => {
     "landing: f",
     "idle: e",
     "suggested: c d",
-    "resolved: b",
+    "resolved: b l",
     "archived: a",
   ]);
   expect(shown([some[4]!])).toEqual(["idle: e"]);
 });
 
 test("by date and without groups, what has not begun or is over stays last", () => {
-  const last = ["suggested: c d", "resolved: b", "archived: a"];
+  const last = ["suggested: c d", "resolved: b l", "archived: a"];
   expect(shown(some, { group: "date" })).toEqual([
     "pinned: k",
     "today: h i j",

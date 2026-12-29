@@ -1,14 +1,17 @@
 import { ChevronRight, Search } from "lucide-react";
 import {
   useDeferredValue,
+  useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type FocusEvent,
   type KeyboardEvent,
+  type MouseEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import {
+  forwarding,
   isFocusUnmoved,
   sinceText,
   useMinuteClock,
@@ -17,61 +20,92 @@ import {
 } from "../sessions";
 import { cx } from "../ui/classes";
 import { Input } from "../ui/Input";
-import { groupNames, groupThreads, namedLike, type ThreadGroup } from "./thread-groups";
+import { AnchoredMenu } from "../ui/Menu";
+import { keepTicks, rename, toggleTick, undo } from "./thread-acts";
+import {
+  canName,
+  canTick,
+  isArchivedProject,
+  isAway,
+  type ThreadDesk,
+  useOnDesk,
+  useOnStore,
+} from "./thread-desk";
+import { groupNames, listOfThreads } from "./thread-groups";
+import { type RowControl, threadAt } from "./thread-row";
 import { useThreadFolds, useThreadView } from "./thread-view";
-import { rowAttribute, ThreadRow } from "./ThreadRow";
+import { ThreadItems } from "./ThreadItems";
+import { type RowHandlers, ThreadRow } from "./ThreadRow";
 import { ThreadViewMenu } from "./ThreadViewMenu";
 import type { Thread } from "./threads";
 
-const rowOf = (element: EventTarget) =>
-  element instanceof HTMLElement ? (element.getAttribute(rowAttribute) ?? undefined) : undefined;
+interface OpenMenu {
+  id: string;
+  /** What gets the focus back. */
+  control: RowControl;
+  /** Where the pointer is. Without it the menu stands at the control. */
+  point?: { x: number; y: number };
+}
+
+const keyOf = ({ key, ctrlKey, metaKey, altKey, shiftKey }: KeyboardEvent) =>
+  ctrlKey || metaKey || altKey || shiftKey ? undefined : key;
 
 /** The threads of a project in their groups, with a field to find one and the menu of the view. */
 export function ThreadList({
-  project,
+  desk,
   threads,
   onOpen,
 }: {
-  /** The key under which the choices for the project are kept. */
-  project: string;
+  desk: ThreadDesk;
   threads: readonly Thread[];
   /** Opens the session of a thread, by its id on the computer of the project. */
   onOpen: (session: string) => void;
 }) {
   const now = useMinuteClock();
   const { view, change } = useThreadView();
-  const { isOpen, toggle } = useThreadFolds(project);
-  const [query, setQuery] = useState("");
+  const { isOpen, toggle } = useThreadFolds(desk.project);
+  const state = useOnDesk(desk, (now) => now)!;
+  const { query, ticked, renaming, isResolving } = state;
   const searched = useDeferredValue(query);
   const isSearching = searched.trim() !== "";
-  const groups = useMemo(
-    () => groupThreads(namedLike(threads, searched), view, now),
-    [threads, searched, view, now],
-  );
-  const shows = ({ key }: ThreadGroup) => key === "every" || isSearching || isOpen(key);
-  const rows = groups.filter(shows).flatMap((group) => group.threads.map(({ id }) => id));
+  const { groups, rows } = listOfThreads(threads, { query: searched, view, isOpen }, now);
+  const order = rows.map(({ id }) => id);
+  const isTicking = ticked.size > 0 || isResolving;
+  const isOff = useOnStore(desk, isAway) ?? true;
+  const isTickOff = isResolving || isOff;
 
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [current, setCurrent] = useState<string>();
-  const tabStop = current !== undefined && rows.includes(current) ? current : rows[0];
+  const [menu, setMenu] = useState<OpenMenu>();
+  /** What gets the focus when the menu closes. Undefined while an entry puts it somewhere. */
+  const opener = useRef<OpenMenu>(undefined);
+  const tabStop = current !== undefined && order.includes(current) ? current : order[0];
   const focused = useRef<string>(undefined);
-  const rowElement = (id: string | undefined) =>
-    id === undefined
-      ? null
-      : list.current?.querySelector<HTMLElement>(`[${rowAttribute}="${CSS.escape(id)}"]`);
+  const find = (id: string | undefined, control: RowControl = "row") => {
+    const row =
+      id === undefined
+        ? undefined
+        : list.current?.querySelector<HTMLElement>(`[data-thread-row="${CSS.escape(id)}"]`);
+    const own = row?.querySelector<HTMLElement>("[data-thread]");
+    return (
+      (control !== "row" && row?.querySelector<HTMLElement>(`[data-control="${control}"]`)) || own
+    );
+  };
 
-  const nearestTo = (id: string) => {
+  /** What stands for a thread: its row, or one of `next` and then the heading of its group. */
+  const nearestTo = (id: string, next?: readonly string[]) => {
     const group = groups.find((one) => one.threads.some((thread) => thread.id === id));
     const heading =
       group && list.current?.querySelector<HTMLElement>(`[data-group="${group.key}"]`);
-    return rowElement(id) ?? heading ?? field.current;
+    const row = next ? find(next.find((other) => order.includes(other))) : find(id);
+    return row ?? heading ?? (next && find(id)) ?? field.current;
   };
 
   const wanted = useWantedThreadFocus();
   useLayoutEffect(() => {
-    if (wanted?.on !== "list") return;
-    const nearest = isFocusUnmoved(wanted) ? nearestTo(wanted.thread) : null;
+    if (wanted?.on !== "list" || wanted.project !== desk.project) return;
+    const nearest = isFocusUnmoved(wanted) ? nearestTo(wanted.thread, wanted.next) : null;
     wantThreadFocus(null);
     if (!nearest) return;
     nearest.focus();
@@ -82,13 +116,76 @@ export function ThreadList({
 
   useLayoutEffect(() => {
     const id = focused.current;
-    if (id === undefined) return;
-    const row = rowElement(id);
-    if (row && row === document.activeElement) return;
+    if (id === undefined || threadAt(document.activeElement)?.id === id) return;
     focused.current = undefined;
     if (document.activeElement !== document.body) return;
-    nearestTo(id)?.focus();
+    nearestTo(id, desk.leaving.get(id))?.focus();
+    desk.leaving.delete(id);
   });
+
+  const tickable = new Set(rows.filter((row) => canTick(desk, row)).map(({ id }) => id));
+  useLayoutEffect(() => keepTicks(desk, tickable));
+  useLayoutEffect(
+    () => () => {
+      keepTicks(desk);
+      if (desk.read().renaming?.at === "row") desk.change({ renaming: undefined });
+    },
+    [desk],
+  );
+
+  const isAnyTicked = ticked.size > 0;
+  useEffect(() => {
+    if (!isAnyTicked) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      const { target } = event;
+      const isElsewhere =
+        target instanceof Element &&
+        target.closest('[role="menu"], [role="dialog"], [data-conversation]');
+      if (isElsewhere || document.querySelector('[role="menu"]')) return;
+      if (desk.read().renaming) return;
+      event.preventDefault();
+      event.stopPropagation();
+      keepTicks(desk);
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, [desk, isAnyTicked]);
+
+  const canRename = (id: string) => {
+    const thread = threads.find((one) => one.id === id);
+    return (
+      canName(desk) &&
+      !!thread?.session &&
+      thread.state !== "archived" &&
+      !isOff &&
+      !isArchivedProject(desk) &&
+      !state.busy.has(id)
+    );
+  };
+  const beginRename = (id: string) => desk.change({ renaming: { thread: id, at: "row" } });
+  const openMenu = (next: OpenMenu) => {
+    if (!desk.read().busy.has(next.id)) desk.leaving.delete(next.id);
+    opener.current = next;
+    setMenu(next);
+  };
+
+  const latest = useRef<RowHandlers>(null);
+  useLayoutEffect(() => {
+    latest.current = {
+      open: onOpen,
+      menu: (id) => openMenu({ id, control: "menu" }),
+      tick: (id) => toggleTick(desk, id),
+      giveName: (id, text, expected) => rename(desk, id, text, expected),
+      endRename: (id, left) => {
+        desk.change({ renaming: undefined });
+        const { project } = desk;
+        if (!left)
+          wantThreadFocus({ project, thread: id, on: "list", from: document.activeElement });
+      },
+    };
+  });
+  const [handlers] = useState(() => forwarding(latest));
 
   if (!threads.length)
     return (
@@ -97,8 +194,10 @@ export function ThreadList({
       </p>
     );
 
+  const hasMenu = (id: string) => !!threads.find((thread) => thread.id === id)?.session;
+
   function onFocus({ target }: FocusEvent) {
-    focused.current = rowOf(target);
+    focused.current = threadAt(target)?.id;
     if (focused.current !== undefined) setCurrent(focused.current);
   }
 
@@ -108,14 +207,45 @@ export function ThreadList({
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    const id = rowOf(event.target);
-    if (id === undefined || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+    if (event.target instanceof HTMLInputElement && event.target.type !== "checkbox") return;
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      const { notice } = desk.read();
+      if (event.key.toLowerCase() !== "z" || !notice) return;
+      event.preventDefault();
+      void undo(desk, notice);
       return;
-    const at = rows.indexOf(id);
-    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+    }
+    const at = threadAt(event.target);
+    if (!at) return;
+    const isMenuKey = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
+    if (isMenuKey && hasMenu(at.id)) {
+      event.preventDefault();
+      openMenu(at);
+      return;
+    }
+    const key = keyOf(event);
+    if (key === "F2" && canRename(at.id)) {
+      event.preventDefault();
+      beginRename(at.id);
+      return;
+    }
+    const place = order.indexOf(at.id);
+    const next = { ArrowDown: place + 1, ArrowUp: place - 1, Home: 0, End: order.length - 1 }[
+      key ?? ""
+    ];
     if (next === undefined) return;
     event.preventDefault();
-    rowElement(rows[next])?.focus();
+    const id = order[next];
+    if (id === undefined) return;
+    flushSync(() => setCurrent(id));
+    find(id, at.control)?.focus();
+  }
+
+  function onContextMenu(event: MouseEvent) {
+    const at = threadAt(event.target);
+    if (!at || !hasMenu(at.id) || renaming?.thread === at.id) return;
+    event.preventDefault();
+    openMenu({ id: at.id, control: "row", point: { x: event.clientX, y: event.clientY } });
   }
 
   function onFieldKey(event: KeyboardEvent) {
@@ -123,13 +253,15 @@ export function ThreadList({
     if (event.key === "Escape" && query) {
       event.preventDefault();
       event.stopPropagation();
-      setQuery("");
+      desk.change({ query: "" });
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      rowElement(rows[0])?.focus();
+      find(order[0])?.focus();
     }
   }
 
+  const { point } = menu ?? {};
+  const isMenuOpen = !!menu && hasMenu(menu.id);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex items-center gap-1">
@@ -145,7 +277,7 @@ export function ThreadList({
             aria-label="Search threads"
             placeholder="Search threads"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => desk.change({ query: event.target.value })}
             onKeyDown={onFieldKey}
           />
         </div>
@@ -162,48 +294,80 @@ export function ThreadList({
         onFocus={onFocus}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
+        onContextMenu={onContextMenu}
       >
-        {groups.map((group) => {
-          const { key } = group;
-          const isShown = shows(group);
-          return (
-            <section key={key} aria-label={groupNames[key]} className="flex min-w-0 flex-col">
-              {key !== "every" && (
-                <h3 className="flex flex-col">
-                  <button
-                    type="button"
-                    data-group={key}
-                    aria-expanded={isShown}
-                    disabled={isSearching}
-                    className="-mx-2 flex min-h-7 items-center gap-1.5 rounded-row px-2 text-left text-small text-muted transition-colors not-disabled:hover:bg-hover focus-visible:bg-hover"
-                    onClick={() => toggle(key)}
-                  >
-                    {groupNames[key]} · {group.threads.length}
-                    <ChevronRight
-                      aria-hidden
-                      className={cx("size-3.5 transition-[rotate]", isShown && "rotate-90")}
-                    />
-                  </button>
-                </h3>
-              )}
-              {isShown && (
-                <ul className="flex min-w-0 flex-col">
-                  {group.threads.map((thread) => (
-                    <ThreadRow
-                      key={thread.id}
-                      thread={thread}
-                      age={thread.since === null ? "" : sinceText(thread.since, now)}
-                      needsLabel={key !== "waiting"}
-                      isTabStop={thread.id === tabStop}
-                      onOpen={onOpen}
-                    />
-                  ))}
-                </ul>
-              )}
-            </section>
-          );
-        })}
+        {groups.map(({ key, threads: members, isShown }) => (
+          <section key={key} aria-label={groupNames[key]} className="flex min-w-0 flex-col">
+            {key !== "every" && (
+              <h3 className="flex flex-col">
+                <button
+                  type="button"
+                  data-group={key}
+                  aria-expanded={isShown}
+                  disabled={isSearching}
+                  className="-mx-2 flex min-h-7 items-center gap-1.5 rounded-row px-2 text-left text-small text-muted transition-colors not-disabled:hover:bg-hover focus-visible:bg-hover"
+                  onClick={() => toggle(key)}
+                >
+                  {groupNames[key]} · {members.length}
+                  <ChevronRight
+                    aria-hidden
+                    className={cx("size-3.5 transition-[rotate]", isShown && "rotate-90")}
+                  />
+                </button>
+              </h3>
+            )}
+            {isShown && (
+              <ul className="flex min-w-0 flex-col">
+                {members.map((thread) => (
+                  <ThreadRow
+                    key={thread.id}
+                    thread={thread}
+                    age={thread.since === null ? "" : sinceText(thread.since, now)}
+                    needsLabel={key !== "waiting"}
+                    isTabStop={thread.id === tabStop}
+                    hasTick={tickable.has(thread.id)}
+                    isTicked={ticked.has(thread.id)}
+                    isTicking={isTicking}
+                    isTickOff={isTickOff}
+                    isMenuOpen={isMenuOpen && menu.id === thread.id}
+                    isRenaming={renaming?.at === "row" && renaming.thread === thread.id}
+                    handlers={handlers}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        ))}
       </div>
+      <AnchoredMenu
+        wide
+        open={isMenuOpen}
+        onClose={() => setMenu(undefined)}
+        anchor={point ? at(point) : (find(menu?.id, menu?.control) ?? null)}
+        finalFocus={() => {
+          const from = opener.current;
+          if (!from) return false;
+          const next = desk.leaving.get(from.id);
+          if (!next || desk.read().busy.has(from.id)) return find(from.id, from.control) ?? true;
+          desk.leaving.delete(from.id);
+          return nearestTo(from.id, next) ?? true;
+        }}
+      >
+        {isMenuOpen && (
+          <ThreadItems
+            desk={desk}
+            id={menu.id}
+            at="row"
+            from={() => find(menu.id, menu.control) ?? null}
+            onLeave={() => (opener.current = undefined)}
+            onRename={() => beginRename(menu.id)}
+          />
+        )}
+      </AnchoredMenu>
     </div>
   );
 }
+
+const at = ({ x, y }: { x: number; y: number }) => ({
+  getBoundingClientRect: () => DOMRect.fromRect({ x, y }),
+});

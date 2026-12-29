@@ -338,6 +338,30 @@ export function mockMissions(given: readonly MockMission[] = []) {
     }
   }
 
+  /** Opens the resolved thread of a session that the person sent a message to. */
+  function asked(session: string) {
+    for (const one of held.values()) {
+      const part = one.parts?.find((part) => part.session === session);
+      if (part?.state !== "done") continue;
+      const more = changeThread(
+        one,
+        { id: one.mission.id, thread: part.id, resolved: false },
+        now(),
+      );
+      if (typeof more === "object") change(one, { state: "working", reached: null }, more);
+    }
+  }
+
+  /** Gives a thread the name that the person gave to the session it shows. */
+  function named(session: string, title: string) {
+    for (const one of held.values()) {
+      const part = one.parts?.find((part) => part.session === session);
+      if (!part || part.title === title) continue;
+      const parts = one.parts!.map((other) => (other === part ? { ...part, title } : other));
+      change(one, {}, { parts });
+    }
+  }
+
   for (const one of held.values()) publish(one);
-  return store;
+  return Object.assign(store, { asked, named });
 }

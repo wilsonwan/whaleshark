@@ -5,6 +5,7 @@ import {
   missionNamesFeature,
   missionsFeature,
   missionThreadEditsFeature,
+  missionThreadNamesFeature,
   missionThreadsFeature,
   missionUsageFeature,
   type Entity,
@@ -62,7 +63,8 @@ export function createMissions(request: Request) {
   let hasThreads = false;
   let hasUsage = false;
   let hasLooks = false;
-  let changesThreads = false;
+  let editsThreads = false;
+  let namesThreads = false;
   let takesOnlyNames = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
@@ -70,7 +72,15 @@ export function createMissions(request: Request) {
   const reading = new Set<string>();
   const wanted = new Map<string, number>();
   const listeners = new Set<() => void>();
-  const read = () => ({ rows, connection, supported, hasLooks });
+  const read = () => ({
+    rows,
+    connection,
+    supported,
+    hasLooks,
+    /** Whether threads can be resolved and get a name here, kept while the connection is away. */
+    editsThreads,
+    namesThreads,
+  });
   let missions = read();
   let snapshot = { ...missions, threads };
 
@@ -90,7 +100,6 @@ export function createMissions(request: Request) {
     hasUsage = hasFeature(status, missionUsageFeature);
     takesOnlyNames = hasFeature(status, missionNamesFeature);
     const looks = hasFeature(status, missionLooksFeature);
-    changesThreads = hasFeature(status, missionThreadEditsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -99,11 +108,23 @@ export function createMissions(request: Request) {
           : undefined;
     const has =
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
-    if (next === connection && has === supported && looks === hasLooks) return;
+    const edits =
+      hasFeature(status, missionThreadEditsFeature) || (next === undefined && editsThreads);
+    const names =
+      hasFeature(status, missionThreadNamesFeature) || (next === undefined && namesThreads);
+    const isSame =
+      next === connection &&
+      has === supported &&
+      looks === hasLooks &&
+      edits === editsThreads &&
+      names === namesThreads;
+    if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
     supported = has;
     hasLooks = looks;
+    editsThreads = edits;
+    namesThreads = names;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
@@ -158,7 +179,7 @@ export function createMissions(request: Request) {
       !supported ||
       (method === "missions.threads" && !hasThreads) ||
       (method === "missions.usage" && !hasUsage) ||
-      (method === "missions.changeThread" && !changesThreads) ||
+      (method === "missions.changeThread" && !editsThreads) ||
       (method === "missions.create" &&
         !takesOnlyNames &&
         isIncomplete(params as Params<"missions.create">))

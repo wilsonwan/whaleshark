@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import type { Session } from "../sessions";
 import { renderApp, showView } from "../test/app";
@@ -90,4 +90,51 @@ test("a sentence that arrives does not draw the older messages again", async () 
   );
   const texts = vi.mocked(ReplyText).mock.calls.map(([{ text }]) => text);
   expect([...new Set(texts)]).toEqual(["Half a sentence"]);
+});
+
+test("a row under the pointer, a tick and a menu draw that row of 200, and no message", async () => {
+  useFakeClock();
+  const { sample, mission } = largeProject({ working: 26, otherSessions: 0 });
+  const chat = sample.timelines.chat.toSpliced(-3, 0, {
+    id: "list",
+    kind: "agent",
+    author: "Sample agent",
+    model: null,
+    text: `- [Bed 1](thread:${idOf("checking1")}) gets sun\n- [Bed 2](thread:${idOf("checking2")}) gets rain`,
+    streaming: false,
+    time: Date.now(),
+  } as ItemDraft);
+  const source = createMockSource({ ...sample, timelines: { chat } }, { missions: [mission] });
+  renderApp({ source });
+  act(() => showView({ kind: "mission", machine: "local", id: missionId }));
+  await screen.findByText(/gets rain/);
+  const row = (name: string) =>
+    document.querySelector<HTMLElement>(`[data-thread-row="${idOf(name)}"]`)!;
+  await waitFor(() => expect(row("working1")).toBeTruthy());
+  const signs = vi.mocked(ThreadSign);
+  const messages = vi.mocked(ReplyText);
+  const drawn = (change: () => void) => {
+    for (const spy of [signs, messages]) spy.mockClear();
+    act(change);
+    expect(messages).not.toHaveBeenCalled();
+    return signs.mock.calls.length;
+  };
+  const control = (name: string, kind: string) =>
+    row(name).querySelector<HTMLElement>(`[data-control="${kind}"]`)!;
+  expect(drawn(() => void fireEvent.pointerEnter(row("checking1")))).toBe(1);
+  drawn(() => control("checking1", "tick").click());
+  expect(drawn(() => void fireEvent.pointerEnter(row("checking2")))).toBe(1);
+  expect(drawn(() => control("checking2", "tick").click())).toBe(1);
+  expect(drawn(() => control("checking2", "menu").click())).toBe(1);
+  drawn(() => {
+    void source.missions!.call("missions.changeThread", {
+      id: missionId,
+      thread: idOf("checking1"),
+      resolved: true,
+    });
+  });
+  await waitFor(() =>
+    expect(screen.getByText(/gets sun/).classList.contains("line-through")).toBe(true),
+  );
+  expect(messages).not.toHaveBeenCalled();
 });

@@ -437,6 +437,11 @@ export interface SessionsOptions {
    * it returns is for after the commit.
    */
   asked?: (id: string, by: Writer) => (() => void) | undefined;
+  /**
+   * Told in the transaction in which a person names a session. What it returns is for after the
+   * commit.
+   */
+  named?: (id: string, title: string) => (() => void) | undefined;
   archived?: (id: string) => void;
   agentChanged?: (id: string) => void;
   modeChanged?: (id: string) => void;
@@ -2213,7 +2218,7 @@ export class Sessions implements ToolSessions {
     const next = agentTitle(live.secrets.scrub(answer));
     if (!next || !sharesScripts(next, text) || !writer.safe(next))
       throw new MethodError(errorCode.agentUnavailable, "The writer gave no usable name.");
-    this.rename({ session, title: next, expected: title });
+    this.rename({ session, title: next, expected: title }, "person");
     return { title: next };
   }
 
@@ -2223,13 +2228,24 @@ export class Sessions implements ToolSessions {
   }
 
   /** Sets the title as the user's own. A title the user set is never replaced automatically. */
-  rename(params: ParsedParams<"sessions.rename">): Result<"sessions.rename"> {
-    this.checkComputerMove(params.session);
-    const live = this.#get(params.session);
-    if (params.expected !== undefined) this.#expectTitle(live, params.expected);
-    if (live.record.title !== params.title || !live.record.titleByUser) {
-      this.#change(live, { title: params.title, titleByUser: true });
+  rename(
+    { session, title, expected }: ParsedParams<"sessions.rename">,
+    by: "person" | "agent" = "agent",
+  ): Result<"sessions.rename"> {
+    this.checkComputerMove(session);
+    const live = this.#get(session);
+    if (expected !== undefined) this.#expectTitle(live, expected);
+    const isNew = live.record.title !== title || !live.record.titleByUser;
+    const next: SessionRecord = { ...live.record, title, titleByUser: true };
+    const publish = inTransaction(this.#options.db, () => {
+      if (isNew) this.#store.updateSession(next);
+      return by === "person" ? this.#options.named?.(session, title) : undefined;
+    });
+    if (isNew) {
+      live.record = next;
+      this.#put(live);
     }
+    publish?.();
     return {};
   }
 
