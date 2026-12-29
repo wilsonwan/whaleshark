@@ -8,6 +8,7 @@ export function layOutTabs({
   buttons = 0,
   tab,
   lacks = 0,
+  scale = 1,
 }: {
   bar: number;
   /** What stands beside the tabs in their bar. */
@@ -15,7 +16,17 @@ export function layOutTabs({
   tab: (tab: HTMLElement) => number;
   /** By how much each label is cut. */
   lacks?: number;
+  /** The text size, which also makes gaps, buttons and the widest tab larger. */
+  scale?: number;
 }) {
+  const style = document.createElement("style");
+  style.textContent = `
+    [data-tab-bar], :has(> [data-tab-bar]) { column-gap: ${4 * scale}px }
+    [data-tab-bar] > [hidden] { width: ${32 * scale}px }
+    [data-tab-bar] [role="tab"] { max-width: ${240 * scale}px }
+  `;
+  document.head.append(style);
+  onTestFinished(() => style.remove());
   const label = 20;
   const widthOf = (element: Element) => {
     if (isBar(element)) return bar - buttons;

@@ -55,6 +55,27 @@ test("a tab that lacks a part of a pixel does not fit", () => {
   expect(tabNames()).toEqual(["Git", "Files", "Browser"]);
 });
 
+test("a larger text size leaves less room for tabs, as gaps and the menu grow with it", () => {
+  const shownIn = (bar: number, scale: number) => {
+    cleanup();
+    layOutTabs({ bar, tab: () => 60, scale });
+    renderBar();
+    return tabNames().length;
+  };
+  expect([shownIn(252, 1), shownIn(254, 1.25), shownIn(255, 1.25)]).toEqual([4, 3, 4]);
+  expect([shownIn(160, 1), shownIn(169, 1.25), shownIn(170, 1.25)]).toEqual([2, 1, 2]);
+});
+
+test("a long tab may be wider at a larger text size", () => {
+  layOutTabs({ bar: 972, tab: () => 60, lacks: 200, scale: 1.25 });
+  renderBar();
+  expect(tabNames()).toEqual(["Git", "Files", "Browser"]);
+  cleanup();
+  layOutTabs({ bar: 972, tab: () => 60, lacks: 200 });
+  renderBar();
+  expect(tabNames()).toEqual(["Git", "Files", "Browser", "Details"]);
+});
+
 type Counts = Partial<Record<"threads" | "decisions", number>>;
 
 function Counted({
@@ -156,4 +177,25 @@ test("tabs that may have a line of their own get it before one goes into the men
   expect(tabNames()).toEqual(["Threads", "Context", "Decisions"]);
   rerender(<Counted counts={{}} value="threads" />);
   expect(tabNames()).toEqual(["Threads"]);
+});
+
+test("a tab comes back from the menu when a smaller text size makes room for it", () => {
+  layOutTabs({ bar: 150, tab: () => 80, scale: 1.25 });
+  const { rerender } = render(<Counted counts={{}} value="decisions" />);
+  expect(tabNames()).toEqual(["Decisions"]);
+  layOutTabs({ bar: 150, tab: () => 50 });
+  rerender(<Counted counts={{}} value="decisions" />);
+  expect(tabNames()).toEqual(["Threads", "Decisions"]);
+});
+
+test("at a larger text size tabs leave the line of the buttons before a word is cut", () => {
+  const ownLine = () => !!document.querySelector(".flex-wrap > [data-tab-bar]");
+  const lookAt = (bar: number, scale: number) => {
+    cleanup();
+    layOutTabs({ bar, buttons: 100, tab: () => 100, scale });
+    render(<Counted counts={{}} value="threads" ownLine />);
+    expect(tabNames()).toEqual(["Threads", "Context", "Decisions"]);
+    return ownLine();
+  };
+  expect([lookAt(412, 1), lookAt(414, 1.25), lookAt(415, 1.25)]).toEqual([false, true, false]);
 });

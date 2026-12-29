@@ -236,6 +236,7 @@ export function Tabs<Value extends string>({
                 ))}
               </Menu>
             )}
+            <span ref={fitting.menu} hidden className="w-(--icon-button-size)" />
             <div ref={fitting.after} className="flex shrink-0 empty:hidden">
               {bar.beside}
             </div>
