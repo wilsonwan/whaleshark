@@ -669,20 +669,22 @@ class MissionSuggestionsTest : SuggestionFixture() {
 
     @Test
     fun enterReadsTheTaskOnTheRowAndStartsOnlyOnTheButton() = runTest {
+        fun enter(on: SemanticsNodeInteraction) {
+            compose.runOnIdle { compose.activity.window.decorView.requestFocusFromTouch() }
+            on.performSemanticsAction(SemanticsActions.RequestFocus)
+                .assertIsFocused()
+                .performKeyInput { pressKey(Key.Enter) }
+            settle()
+        }
         val fake = shop()
         openChat()
-        row("cart").performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput {
-            pressKey(Key.Enter)
-        }
-        settle()
+        enter(row("cart"))
         tag("suggestion-sheet").assertExists()
         assertTrue(fake.starts().isEmpty())
         press("close-suggestion")
-        tag(start("cart")).performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput {
-            pressKey(Key.Enter)
-        }
-        settle()
+        enter(tag(start("cart")))
         assertEquals(listOf(listOf("cart")), fake.starts())
+        gone("suggestion-sheet")
         fake.change(listed(cart, "working", session = "one"))
         settle()
         compose.onNodeWithTag("started-${id("cart")}", useUnmergedTree = true).performTouchInput {

@@ -520,8 +520,9 @@ class SuggestionSheetTest : SuggestionFixture() {
         for (button in buttons) tag(button).performScrollTo().assertIsDisplayed()
         tag("change-task").performScrollTo()
         press("change-task")
-        for (button in listOf("suggestion-field", "save-task", "start-suggestion")) tag(button)
-            .performScrollTo()
+        tag("suggestion-field").performScrollTo().assertIsDisplayed()
+        for (button in listOf("put-away", "save-task", "start-suggestion")) tag(button)
+            .reach()
             .assertIsDisplayed()
     }
 
