@@ -204,6 +204,7 @@ export class BrowserShares {
       check();
       const opened = { origin: new URL(result.url).origin, page };
       if (reuse) {
+        if (opened.origin !== address.origin) reuse.route.film?.end("browser");
         reuse.route.document = undefined;
         reuse.route.opened = opened;
       } else {

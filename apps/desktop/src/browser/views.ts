@@ -64,6 +64,7 @@ interface Film {
   page: PageFilm;
   ending?: BrowserFilmEnding;
   finish: (reason: BrowserFilmEnding) => void;
+  interrupt: () => void;
 }
 interface View {
   target: Target;
@@ -383,7 +384,11 @@ export function browsers(
       row.film = undefined;
       line.ended(film.ending);
     };
-    const film: Film = { page, finish: (reason) => void finish(reason) };
+    const film: Film = {
+      page,
+      finish: (reason) => void finish(reason),
+      interrupt: () => line.ended(film.ending ?? "failed"),
+    };
     row.film = film;
     send(row);
     const isBegun = await page.began.then(
@@ -438,7 +443,8 @@ export function browsers(
     stopFind(row);
     live.delete(id);
     if (row.agentPage) {
-      if (by !== "retry") row.agentPage.opening?.failed(new BrowserReadError());
+      if (by === "retry") row.film?.interrupt();
+      else row.agentPage.opening?.failed(new BrowserReadError());
       row.withdraw?.(by === "person" ? "stopped" : "failed", by !== "retry");
       previews.delete(tabKey(row.target, true));
       state = "empty";
@@ -811,7 +817,7 @@ export function browsers(
     const retry = (): true | undefined => {
       if (page && (!page.opening || live.get(id)?.sharing !== "shared")) return;
       const url = new URL(choice.url);
-      url.hostname = "[::1]";
+      url.hostname = keepIPv6 ? "127.0.0.1" : "[::1]";
       if (loadPage(target, { ...choice, url }, text, page)) return true;
     };
     if (old) {
@@ -835,7 +841,7 @@ export function browsers(
         old.agentPage = page;
         old.action?.cancel();
         navigate(old, choice.url.href, text);
-        if (automatic && !keepIPv6) old.retryFamily = retry;
+        if (automatic) old.retryFamily = retry;
         return old;
       }
       if (page && samePage && old.agentPage) {
@@ -878,7 +884,7 @@ export function browsers(
     live.set(id, row);
     choice.signal.addEventListener("abort", row.retire, { once: true });
     start(row, choice.url.href, text);
-    if (automatic && !keepIPv6) row.retryFamily = retry;
+    if (automatic) row.retryFamily = retry;
     if (page) {
       share(row, page.agent, true);
       if (!row.withdraw) {

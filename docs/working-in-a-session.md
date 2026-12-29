@@ -645,7 +645,9 @@ The agent can film a page you opened only while you share it for use.
 Everything on the page is in the film, and nothing else of the app or of your screen. While it films, the
 browser says **Recording** in red. Press **Stop** beside it to end the film. The agent then does not film
 the browser again before your next message. The film also ends when you stop the agent’s access
-or change the page size, including when you turn it on its side.
+or change the page size, including when you turn it on its side. If a server restarts and the
+agent reopens the page on a different port or switches between IPv4 and IPv6, the film ends
+and the agent keeps what it recorded.
 
 ## Run a command again
 

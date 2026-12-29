@@ -642,9 +642,8 @@ test("a background agent tab reads, acts and films without touching the person's
   await tick();
   page.finish();
   await expect(navigation).resolves.toMatchObject({ url, changed: true });
-  const film = { began: Promise.resolve(), hold: vi.fn(), finish: async () => {}, close: vi.fn() };
-  filmPage.mockReturnValue(film);
-  await shared.film({ send: async () => {}, stopped: vi.fn(), ended: vi.fn() });
+  const { page: film, line } = mockFilm();
+  await shared.film(line);
   expect(filmPage.mock.calls[0]![0]).toBe(page);
   expect(film.hold).toHaveBeenLastCalledWith(false);
   expect(personal.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
@@ -684,6 +683,35 @@ test("a localhost agent page keeps its successful IPv6 origin and storage on a s
   expect(contents).toHaveLength(2);
   expect(fromPartition.mock.results[0]!.value.clearData).toHaveBeenCalledOnce();
   expect(shared.withdraw).toHaveBeenCalledOnce();
+});
+
+test("switching a local preview from IPv6 to IPv4 preserves a pending stop by the person", async () => {
+  const ipv6 = "http://[::1]:5050";
+  fromPartition.mockReturnValueOnce(partition(origin, ipv6));
+  const shared = sharing();
+  const b = setup(shared.browser);
+  const signal = new AbortController().signal;
+  const open = (url: string) => b.openAgent(target, 1, "fixture", { ...opened, url }, signal);
+  const first = open(ipv6 + "/start");
+  await tick();
+  const page = contents[0]!;
+  page.finish();
+  await first;
+  const { line, flushed } = mockFilm();
+  await shared.film(line);
+  const next = open("http://localhost:5050/next");
+  await tick();
+  expect(page.url).toBe(ipv6 + "/next");
+  await b.command("stopFilm");
+  expect(line.stopped).toHaveBeenCalledOnce();
+  page.emit("did-fail-load", {}, -102, "", page.url, true);
+  await tick();
+  contents[1]!.finish();
+  await expect(next).resolves.toMatchObject({ url: origin + "/next" });
+  flushed();
+  await tick();
+  expect(line.ended).toHaveBeenCalledExactlyOnceWith("person");
+  expect(b.last().sharing).toBe("shared");
 });
 
 test("only an active agent tab with the same generation can be used again", async () => {
@@ -1074,24 +1102,32 @@ test.each(["server", "SSH", "personal SSH forward"])(
 );
 
 test.each([false, true])(
-  "a remote agent preview follows localhost across a server restart (multiplexed SSH %s)",
+  "a remote agent preview follows localhost across a restart and ends the old film (multiplexed SSH %s)",
   async (ssh) => {
-    const { preview, stream, retryFrom } = sessionBrowser(false, ssh);
+    const { preview, stream, retryFrom, shared, manager, scope } = sessionBrowser(false, ssh);
+    const status = () => manager.request({ ...scope, action: "agentPage" });
     const first = preview();
     await tick();
     expect(await stream("ok")).toBe(4);
     contents[0]!.finish();
     await expect(first).resolves.toMatchObject({ url: opened.url });
     for (const family of [4, 6] as const) {
+      const { page, line } = mockFilm();
+      await shared.film(line);
+      expect(await status()).toMatchObject({ filming: true });
       const current = contents.at(-1);
       const next = preview("http://localhost:5050/next");
       await tick();
       expect(contents.at(-1)).toBe(current);
+      expect(line.ended).not.toHaveBeenCalled();
       const host = family === 4 ? "[::1]" : "127.0.0.1";
       await Promise.all([
         expect(next).resolves.toMatchObject({ url: `http://${host}:5050/next` }),
         retryFrom(family),
       ]);
+      expect(line.ended).toHaveBeenCalledExactlyOnceWith("failed");
+      expect(page.close).toHaveBeenCalledOnce();
+      expect(await status()).toMatchObject({ sharing: "shared", filming: undefined });
     }
   },
 );
@@ -1752,8 +1788,7 @@ test("a person's press on such a link while an agent acts ends the action like a
   quiet.resolve(true);
 });
 
-async function filmed(began: Promise<void> = Promise.resolve()) {
-  const guest = await shown(true);
+function mockFilm(began: Promise<void> = Promise.resolve()) {
   const done = defer();
   const page = {
     began,
@@ -1763,9 +1798,15 @@ async function filmed(began: Promise<void> = Promise.resolve()) {
   };
   filmPage.mockReturnValue(page);
   const line = { send: async () => {}, stopped: vi.fn(), ended: vi.fn<FilmedLine["ended"]>() };
-  const begin = (signal?: AbortSignal) => guest.film(line, signal)!;
   const isHeld = () => page.hold.mock.lastCall?.[0];
-  return { ...guest, page, line, begin, isHeld, flushed: () => done.resolve() };
+  return { page, line, isHeld, flushed: () => done.resolve() };
+}
+
+async function filmed(began?: Promise<void>) {
+  const guest = await shown(true);
+  const film = mockFilm(began);
+  const begin = (signal?: AbortSignal) => guest.film(film.line, signal)!;
+  return { ...guest, ...film, begin };
 }
 
 test("the page that is shared for use is filmed in the pixels of its screen, and marked until the agent ends it", async () => {

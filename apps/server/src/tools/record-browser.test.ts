@@ -164,6 +164,64 @@ test("an agent films its own page without a share and loses the film on Stop", a
   });
 });
 
+test.each([
+  ["127.0.0.1", "[::1]"],
+  ["[::1]", "127.0.0.1"],
+] as const)("a film ends when localhost switches from %s to %s", async (from, to) => {
+  const s = await setup();
+  s.browser.apps.connect(s.peer, "whaleshark-desktop");
+  const open = async (host: string, path: string) => {
+    const page = { url: `http://${host}:5050/${path}`, title: "Preview" };
+    s.open.mockResolvedValueOnce(page);
+    expect(await s.result("browser_open", { url: `http://localhost:5050/${path}` })).toEqual(page);
+  };
+  await open(from, "start");
+  expect(await s.begin()).toEqual(runs);
+  const first = s.last().film;
+  await s.pass(300);
+  await open(from, "next");
+  expect(first.close).not.toHaveBeenCalled();
+  s.picture(change());
+  await s.pass(400);
+  await open(to, "restart");
+  expect(first.close).toHaveBeenCalledOnce();
+
+  const again = await s.begin();
+  if (!("text" in again)) throw new Error(JSON.stringify(again));
+  const result = JSON.parse(again.text);
+  expect(result).toMatchObject({
+    recording: "runs",
+    earlier: { seconds: 0.7, note: expect.stringContaining("showed its page no more") },
+  });
+  expect(s.recordings.take(s.session, result.earlier.recording)).toMatchObject({ duration: 700 });
+  expect(s.film.mock.calls[1]![0]).toEqual(s.film.mock.calls[0]![0]);
+  s.browser.filmEnded({ transfer: first.transfer, reason: "failed" }, s.peer);
+  expect(s.last().film.close).not.toHaveBeenCalled();
+});
+
+test("a person's stop during a localhost retry ends the film before the new page loads", async () => {
+  const s = await setup();
+  s.browser.apps.connect(s.peer, "whaleshark-desktop");
+  await s.result("browser_open", { url: secretPage.url });
+  expect(await s.begin()).toEqual(runs);
+  await s.pass(300);
+  s.open.mockImplementationOnce(async (_params, _signal, sent) => {
+    sent?.();
+    s.ended("person");
+    await s.pass(500);
+    return { url: "http://[::1]/next", title: "Preview" };
+  });
+  await s.result("browser_open", { url: "http://localhost/next" });
+  expect(s.last().film.close).toHaveBeenCalledOnce();
+  expect(await s.stop()).toMatchObject({
+    seconds: 0.3,
+    note: expect.stringContaining("The person stopped it"),
+  });
+  expect(await s.call("record_start", { browser: true })).toMatchObject({
+    error: expect.stringContaining("The person stopped the film"),
+  });
+});
+
 test("approval to open an agent page does not also approve filming", async () => {
   const s = await setup({ mode: "ask" });
   s.browser.apps.connect(s.peer, "whaleshark-desktop");
