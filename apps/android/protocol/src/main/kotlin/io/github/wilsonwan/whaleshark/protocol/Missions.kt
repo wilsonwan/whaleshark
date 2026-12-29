@@ -228,6 +228,7 @@ enum class MissionThreadState(val wire: String) {
     SUGGESTED("suggested"),
     WAITING("waiting"),
     WORKING("working"),
+    LANDING("landing"),
     REVIEW("review"),
     IDLE("idle"),
 }

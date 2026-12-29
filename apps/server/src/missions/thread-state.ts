@@ -33,6 +33,8 @@ export interface ThreadFacts {
   /** What the coordinator asked the person about it. */
   asks: readonly { kind: string; at: number }[];
   hasOpenPullRequest: boolean;
+  /** Whether an open one does not merge by itself, as far as is known. */
+  hasPullToMerge: boolean;
 }
 
 export interface Standing {
@@ -59,6 +61,8 @@ export function threadState(facts: ThreadFacts): Standing {
     const waiting = waitingSince(facts, session);
     if (waiting.length) return { state: "waiting", since: Math.min(...waiting) };
     if (runs(session) || hasFailed(session)) return { state: "working", since: workingSince };
+    if (facts.hasOpenPullRequest && !facts.hasPullToMerge)
+      return { state: "landing", since: lastActivity };
     if (facts.hasOpenPullRequest || facts.asks.some(isLook))
       return { state: "review", since: lastActivity };
   }

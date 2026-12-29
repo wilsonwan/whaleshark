@@ -194,9 +194,12 @@ part with the session that works on it. The threads stand in groups, by what eac
 - **Pinned**: the threads whose session you pinned, until they are done.
 - **Waiting on you**: a session asks for something or stopped with an error, or the coordinator has a
   question. Answer right below the row.
-- **Ready for review**: the pull request is open, or the coordinator has a result to show you.
+- **Ready for review**: an open pull request still needs somebody, or the coordinator has a result to
+  show you.
 - **Working**: an agent works, or goes on by itself when a usage limit ends or with a message that
   waits. A thread that waits for room to start is here too.
+- **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
+  are open, all of them do.
 - **Idle**: nothing goes on, and nothing waits for you.
 - **Suggested**: parts of the plan that nobody has started. The coordinator starts them.
 - **Resolved** and **Archived**: finished work, and work that was put away. Both are folded at first.
@@ -289,10 +292,11 @@ are, in this order:
 - **Pinned**: threads whose session you pinned, whatever their state.
 - **Waiting on you**: a session asks for something, the coordinator has a question, or a session
   failed and the coordinator does nothing more about it.
-- **Ready for review**: there is an open pull request, or a result to look at.
+- **Ready for review**: an open pull request still needs somebody, or there is a result to look at.
 - **Working**: a session works, has a message queued, or waits for a usage limit. A failed
   session stays here while the coordinator can still take care of it.
-- **Landing**: the pull request merges by itself once it can.
+- **Landing**: the pull request merges by itself once it can, or stands in a merge queue. If several
+  are open, all of them do.
 - **Idle**: nothing is going on, or you stopped the session.
 - **Suggested**: the coordinator plans it, but no session has begun.
 - **Resolved**: the coordinator finished it.

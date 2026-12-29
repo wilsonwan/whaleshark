@@ -180,6 +180,7 @@ private val KnownThread.sign
             MissionThreadState.WORKING -> ThreadState.WORKING
             MissionThreadState.SUGGESTED -> ThreadState.SUGGESTED
             MissionThreadState.WAITING -> ThreadState.WAITING
+            MissionThreadState.LANDING -> ThreadState.LANDING
             MissionThreadState.REVIEW -> ThreadState.REVIEW
             MissionThreadState.IDLE -> ThreadState.IDLE
             null -> ThreadState.ARCHIVED.takeIf { archivedAt != null }
