@@ -232,7 +232,7 @@ function ColourRow({
             ref={swatches}
             role="radiogroup"
             aria-labelledby={id}
-            className="flex flex-wrap gap-2.5"
+            className="contents"
             onKeyDown={onKeyDown}
           >
             {agentColours.map(({ name, value }, index) => (

@@ -2475,6 +2475,7 @@ export function createMockSource(sample: SampleSet, options: MockOptions = {}): 
     ...mockUsage(agents, {
       sources: options.usageSources,
       answers: () => state.settings?.usageSources,
+      ownName: (agent) => details?.[agent]?.name,
     }),
     computerUse: () =>
       Promise.resolve(ok({ lowDisk: false, lowMemory: false, sessions: [], other: {} })),

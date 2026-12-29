@@ -13,9 +13,11 @@ export function mockUsage(
   {
     sources = sampleUsageSources,
     answers,
+    ownName,
   }: {
     sources?: readonly UsageSource[];
     answers: () => Readonly<Record<string, boolean>> | undefined;
+    ownName: (agent: string) => string | undefined;
   },
 ): Pick<SessionSource, "usageLimits" | "usageSources" | "spendReset"> {
   const now = Date.now();
@@ -75,7 +77,8 @@ export function mockUsage(
     return { ...empty, agent, state: "missing", choice: answer === false ? "no" : "open" };
   }
   return {
-    usageSources: async () => ok(sources),
+    usageSources: async () =>
+      ok(sources.map((row) => ({ ...row, name: ownName(row.agent) ?? row.name }))),
     usageLimits: async () => ok({ agents: readings.map(answered) }),
     async spendReset({ agent }) {
       const listed = agents.find((row) => row.id === agent);

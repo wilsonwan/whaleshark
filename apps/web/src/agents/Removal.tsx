@@ -3,6 +3,7 @@ import { AgentMark } from "../agent-line/AgentMark";
 import type { Agent } from "../sessions";
 import { SettingsGroup, useTargetSetting, type SettingsTarget } from "../settings";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/classes";
 import { ConfirmRemoval } from "../ui/Dialog";
 import { isRemoved, turned } from "./details";
 import { leaveAgent, openAgentSettings } from "./open";
@@ -58,7 +59,7 @@ export function RemoveAgent({ copy, on = "" }: { copy: AgentCopy; on?: string })
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <ConfirmRemoval
         trigger={
-          <Button variant="quiet" disabled={disabled || isDefault}>
+          <Button variant="quiet" className="-ml-4" disabled={disabled || isDefault}>
             Remove{on}
           </Button>
         }
@@ -71,9 +72,9 @@ export function RemoveAgent({ copy, on = "" }: { copy: AgentCopy; on?: string })
         }
       >
         <p>
-          It leaves the list and all pickers on this computer, and nothing new starts with it. The
-          program, its sign-in, your settings for it and your conversations stay. You can add it
-          back at any time.
+          It leaves the list and all pickers{on || " on this computer"}, and nothing new starts with
+          it. The program, its sign-in, your settings for it and your conversations stay. You can
+          add it back at any time.
         </p>
       </ConfirmRemoval>
       {isDefault && <p className="text-small text-muted">{startsWithIt}</p>}
@@ -110,12 +111,15 @@ export function RemovedAgents({
   rows,
   list,
   machine,
+  combined = false,
 }: {
   rows: readonly (readonly AgentCopy[])[];
   /** Holds the rows of all agents. Focus goes to the one that is back. */
   list: RefObject<HTMLElement | null>;
-  /** The computer whose page a row opens. Undefined for the page of all. */
-  machine: string | undefined;
+  /** The computer whose page a row opens. */
+  machine?: string | undefined;
+  /** Whether the list is of several computers, whose rows are smaller. */
+  combined?: boolean;
 }) {
   const [returned, setReturned] = useState<string | null>(null);
   const isBack = returned !== null && !rows.some(([copy]) => copy!.agent.id === returned);
@@ -135,6 +139,7 @@ export function RemovedAgents({
           key={copies[0]!.agent.id}
           copies={copies}
           machine={machine}
+          combined={combined}
           onReturn={setReturned}
         />
       ))}
@@ -145,10 +150,12 @@ export function RemovedAgents({
 function RemovedRow({
   copies,
   machine,
+  combined,
   onReturn,
 }: {
   copies: readonly AgentCopy[];
   machine: string | undefined;
+  combined: boolean;
   onReturn: (agent: string) => void;
 }) {
   const agent = shownAgent(copies);
@@ -158,9 +165,12 @@ function RemovedRow({
     <div
       role="group"
       aria-label={agent.name}
-      className="relative flex min-h-13 flex-wrap items-center justify-end gap-x-3 gap-y-1.5 rounded-row px-3.5 py-2 transition-colors hover:bg-hover"
+      className={cx(
+        "relative flex min-h-13 flex-wrap items-center justify-end gap-x-3 gap-y-1.5 rounded-row py-2 pr-3.5 transition-colors hover:bg-hover",
+        combined ? "pl-6.5" : "pl-3.5",
+      )}
     >
-      <AgentMark agent={agent.id} size="size-5.5" />
+      <AgentMark agent={agent.id} size={combined ? "size-4" : "size-5.5"} />
       <button
         type="button"
         data-agent-focus={agent.id}

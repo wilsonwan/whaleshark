@@ -343,7 +343,7 @@ export function ComputerAgents() {
               </div>
             ),
           )}
-          <RemovedAgents rows={removed} list={root} machine={undefined} />
+          <RemovedAgents rows={removed} list={root} combined />
         </>
       )}
     </div>
@@ -397,12 +397,14 @@ function Detail({
   }
   return (
     <>
-      <h3 className="text-title">
-        {usualName !== undefined
-          ? shownName
-          : (copies.find((c) => c.machine === machine)?.agent.name ?? agent.name)}
-      </h3>
-      {usualName !== undefined && <p className="text-small text-muted">{usualName}</p>}
+      <div>
+        <h3 className="text-title">
+          {usualName !== undefined
+            ? shownName
+            : (copies.find((c) => c.machine === machine)?.agent.name ?? agent.name)}
+        </h3>
+        {usualName !== undefined && <p className="text-small text-muted">{usualName}</p>}
+      </div>
       {isRemovedFrom(copies) && <RemovedNotice copies={removedAt} />}
       {value && kept.length > 0 && !isRemovedFrom(copies) && (
         <Switch
