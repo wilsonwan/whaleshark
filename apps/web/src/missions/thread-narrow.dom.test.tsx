@@ -1,8 +1,7 @@
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, test } from "vite-plus/test";
 import { resetProjectPanes } from "../layout";
-import { currentConversation, showSession } from "../sessions";
-import { openPlaceKey } from "../sessions/return";
+import { currentConversation, openPlaceKey, showSession } from "../sessions";
 import { currentView, getHistory, goBack, renderApp, setWindowSize, showView } from "../test/app";
 import { friendsSource, missionId } from "../test/missions";
 import { useFastClock } from "../test/fast-clock";

@@ -1,4 +1,4 @@
-import type { MissionPlace } from "../history/history";
+import type { MissionPlace } from "../history";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
 

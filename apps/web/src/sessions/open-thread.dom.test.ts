@@ -1,9 +1,8 @@
 import type { MissionPart } from "@whaleshark/protocol";
 import { beforeEach, describe, expect, test } from "vite-plus/test";
-import { currentView, getHistory, goBack, resetHistory, showView } from "../history/history";
+import { currentView, getHistory, goBack, resetHistory, showView } from "../history";
 import { areThreadsShown, projectPaneOf, resetProjectPanes } from "../layout";
-import { initLayout } from "../layout/layout";
-import { setWindowSize } from "../test/app";
+import { initLayout, setWindowSize } from "../test/app";
 import { friends, missionId } from "../test/missions";
 import { createMockSource, session } from "../test/sessions";
 import type { SessionSource } from "./data";

@@ -9,7 +9,7 @@ import {
   showView,
   subscribeHistory,
   type View,
-} from "../history/history";
+} from "../history";
 import {
   areThreadsShown,
   changeProjectPane,

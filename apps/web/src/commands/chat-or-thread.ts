@@ -1,5 +1,5 @@
-import { composerOf } from "../composer/focus";
-import { currentView, getHistory } from "../history/history";
+import { composerOf } from "../composer";
+import { currentView, getHistory } from "../history";
 import { closeSidebarOver, uncoverChat } from "../layout";
 import {
   commandSource,
@@ -9,7 +9,7 @@ import {
   showOpenThread,
   threadSession,
 } from "../sessions";
-import { getOverlays } from "../shell/overlays";
+import { getOverlays } from "../shell";
 import { focusOnceShown } from "../ui/focus-once-shown";
 
 function opened() {

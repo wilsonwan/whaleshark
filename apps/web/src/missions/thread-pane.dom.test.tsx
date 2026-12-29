@@ -3,8 +3,13 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { beforeEach, describe, expect, test } from "vite-plus/test";
 import { requestCard } from "../requests";
 import { resetProjectPanes } from "../layout";
-import { currentConversation, openSessionAt, showSession, wantedThreadFocus } from "../sessions";
-import { openPlaceKey } from "../sessions/return";
+import {
+  currentConversation,
+  openPlaceKey,
+  openSessionAt,
+  showSession,
+  wantedThreadFocus,
+} from "../sessions";
 import {
   currentView,
   getHistory,
@@ -17,7 +22,7 @@ import {
 import { friends, missionId } from "../test/missions";
 import { useFastClock } from "../test/fast-clock";
 import { createMockSource, onComputer, session } from "../test/sessions";
-import { isSessionVisible } from "../notifications/visible";
+import { isSessionVisible } from "../notifications";
 
 beforeEach(useFastClock);
 

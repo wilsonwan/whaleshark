@@ -1,8 +1,14 @@
 import { vi } from "vite-plus/test";
 import type { Request } from "../requests/model";
-import type { SourceMachine, SourceState } from "../sessions/data";
 import { createMockSource, type ItemDraft, type MockSource } from "../sessions/mock";
-import type { Project, RequestKind, Session, SessionState } from "../sessions";
+import type {
+  Project,
+  RequestKind,
+  Session,
+  SessionState,
+  SourceMachine,
+  SourceState,
+} from "../sessions";
 import { requestOf } from "./requests";
 
 export { createMockSource, type ItemDraft };
