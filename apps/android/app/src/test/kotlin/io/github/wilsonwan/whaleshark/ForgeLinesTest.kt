@@ -28,7 +28,7 @@ class ForgeLinesTest {
         assertEquals(ColorTokens.statusDone, checkState("passed").color)
         assertEquals("Pending", checkState("pending").words)
         assertEquals("Added", ChangeKind.ADDED.forgeState().words)
-        assertEquals(ColorTokens.githubClosed, ChangeKind.DELETED.forgeState().color)
+        assertEquals(ColorTokens.diffDelFg, ChangeKind.DELETED.forgeState().color)
     }
 
     @Test

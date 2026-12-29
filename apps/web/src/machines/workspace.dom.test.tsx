@@ -697,11 +697,12 @@ test("Git, pull requests, Files, folders, uploads, fresh agents and setup use th
   void git.commits(key, 50);
   void git.baseFiles(key, commit);
   void git.diff(key, { side: "commit", commit, path: "note" });
+  void git.whitespaceOnly(key, { side: "commit", commit });
   expect(b.requests.find((r) => r.method === "git.commits")?.params).toEqual({
     target: { session: raw },
     offset: 50,
   });
-  for (const method of ["git.baseFiles", "git.diff"])
+  for (const method of ["git.baseFiles", "git.diff", "git.whitespaceOnly"])
     expect(b.requests.find((r) => r.method === method)?.params).toMatchObject({
       target: { session: raw },
       commit,

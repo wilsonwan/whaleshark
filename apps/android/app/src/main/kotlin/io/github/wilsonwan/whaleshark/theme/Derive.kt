@@ -51,13 +51,14 @@ internal fun terminalInk(value: Int, background: Int): Int {
 
 internal fun WhalesharkColors.terminalPalette(ground: Color): List<Color> {
     val background = ground.toArgb() and RGB_BITS
-    val text = this[ColorTokens.textPrimary].toArgb() and RGB_BITS
+    val text = plain[ColorTokens.textPrimary].toArgb() and RGB_BITS
     return ColorTokens.entries
         .filter { it.cssName.startsWith("--ansi-") }
         .mapIndexed { index, token ->
-            if (dark && token == ColorTokens.ansiBlack) return@mapIndexed this[ColorTokens.bgWindow]
+            if (dark && token == ColorTokens.ansiBlack)
+                return@mapIndexed plain[ColorTokens.bgWindow]
             if (!dark && token == ColorTokens.ansiWhite)
-                return@mapIndexed this[ColorTokens.textMuted]
+                return@mapIndexed plain[ColorTokens.textMuted]
             val value = terminal.getOrNull(index) ?: token.rgb(dark).mix(text, 0.08)
             terminalInk(value, background).color()
         }
@@ -65,15 +66,34 @@ internal fun WhalesharkColors.terminalPalette(ground: Color): List<Color> {
 
 private val foreground =
     Regex(
-        "--(github-|ultracode-|syn-|status-(working|done|error|appr-badge-fg)|highlight-icon|diff-.*-fg)"
+        "--(github-|ultracode-|syn-|status-(working|done|error|appr-badge-fg)|highlight-icon|diff-(add|del|hunk)-fg)"
     )
 private val chart = Regex("--(chart-|time-|usage-|look-\\w+$)")
 private val softLook = Regex("(--look-\\w+)-soft")
 
-internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
+/** The tokens of added and removed lines that other tokens stand in for. */
+private val blueForAdded =
+    with(ColorTokens) {
+        mapOf(
+            diffAddBg to diffBlueBg,
+            diffAddFg to diffBlueFg,
+            diffAddWord to diffBlueWord,
+            diffDelBg to diffOrangeBg,
+            diffDelFg to diffOrangeFg,
+            diffDelWord to diffOrangeWord,
+        )
+    }
+
+internal fun derive(
+    theme: ColourTheme,
+    changes: ChangeColours = ChangeColours.RED_GREEN,
+): Map<ColorToken, Color> =
     with(ColorTokens) {
         val dark = theme.dark
-        if (presets.first { it.dark == dark } === theme) return emptyMap()
+        val stands = if (changes == ChangeColours.BLUE_ORANGE) blueForAdded else emptyMap()
+        fun ColorToken.rgb() = (stands[this] ?: this).rgb(dark)
+        val pair = stands.mapValues { it.key.rgb() }
+        if (presets.first { it.dark == dark } === theme) return pair.mapValues { it.value.color() }
         val ink = if (dark) RGB_BITS else 0
         val paper = if (dark) 0 else RGB_BITS
         fun worst(values: List<Int>) =
@@ -82,7 +102,7 @@ internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
         val faintest =
             worst(
                 listOf(statusApprBadgeFg, statusWorking, statusDone, statusError).map {
-                    ink.mix(it.rgb(dark), 0.25)
+                    ink.mix(it.rgb(), 0.25)
                 }
             )
         fun ground(value: Int) = value.readable(paper, faintest)
@@ -120,12 +140,12 @@ internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
         val limit =
             worst(
                 fills.values +
-                    listOf(diffAddBg, diffDelBg, diffHunkBg, statusApprBadgeBg).map { it.rgb(dark) }
+                    listOf(diffAddBg, diffDelBg, diffHunkBg, statusApprBadgeBg).map { it.rgb() }
             )
         val primary =
             theme.text.readable(
                 ink,
-                combine(limit, worst(listOf(diffAddWord.rgb(dark), diffDelWord.rgb(dark)))),
+                combine(limit, worst(listOf(diffAddWord.rgb(), diffDelWord.rgb()))),
             )
         val text = primary.adjust(ink) { controlsReadable(surface, it, sidebar) }
         val link = theme.accent.readable(ink, limit)
@@ -134,7 +154,7 @@ internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
         val textLimit = combine(limit, controlLimit(surface, text, sidebar))
         fun secondary(amount: Double) = text.mix(surface, amount).readable(ink, textLimit)
         val muted = secondary(0.32)
-        val colors = fills.toMutableMap()
+        val colors = (fills + pair).toMutableMap()
         colors[accentSoft] = tint(0.1)
         colors[userMsgBg] = tint(0.15)
         colors[barTrack] = strong(surface)
@@ -154,7 +174,7 @@ internal fun derive(theme: ColourTheme): Map<ColorToken, Color> =
                     chart.matchesAt(token.cssName, 0) -> 3.0
                     else -> continue
                 }
-            colors[token] = token.rgb(dark).readable(ink, limit, minimum)
+            colors[token] = token.rgb().readable(ink, limit, minimum)
         }
         val named = entries.associateBy { it.cssName }
         for ((name, token) in named) {

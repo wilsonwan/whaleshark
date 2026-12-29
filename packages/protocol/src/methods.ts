@@ -121,6 +121,8 @@ import {
   gitDiffParamsSchema,
   gitDiffResultSchema,
   gitCommitsParamsSchema,
+  gitWhitespaceOnlyParamsSchema,
+  gitWhitespaceOnlyResultSchema,
   gitCommitsResultSchema,
   gitBaseFilesParamsSchema,
   gitBaseFilesResultSchema,
@@ -512,6 +514,10 @@ export const methods = {
   "git.diff": { params: gitDiffParamsSchema, result: gitDiffResultSchema },
   "git.commits": { params: gitCommitsParamsSchema, result: gitCommitsResultSchema },
   "git.baseFiles": { params: gitBaseFilesParamsSchema, result: gitBaseFilesResultSchema },
+  "git.whitespaceOnly": {
+    params: gitWhitespaceOnlyParamsSchema,
+    result: gitWhitespaceOnlyResultSchema,
+  },
   /** Stages paths of a working folder's repository, or every change in it. */
   "git.stage": { params: gitPathsParamsSchema, result: gitWriteResultSchema },
   /** Returns staged paths, or every staged path, to what the HEAD holds. */

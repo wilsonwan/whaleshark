@@ -2108,6 +2108,7 @@ function serverHandlers(
     "git.status": (params) => git.status(params),
     "git.diff": (params) => git.diff(params),
     "git.commits": (params) => git.commits(params),
+    "git.whitespaceOnly": (params) => git.whitespaceOnly(params),
     "git.baseFiles": (params) => git.baseFiles(params),
     "git.stage": (params) => gitWriter.stage(params),
     "git.unstage": (params) => gitWriter.unstage(params),

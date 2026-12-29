@@ -17,6 +17,9 @@ describe("a value that is not allowed", () => {
     ["reader.expandReasoning", ["true", 1]],
     ["theme", ["sepia", null, 1]],
     ["ask.archive", ["on", 0]],
+    ["changes.colours", ["blue", "Blue-orange", null, true]],
+    ["changes.start", ["closed", null, true]],
+    ["changes.ignoreWhitespace", ["true", 1, null]],
     ["interfaceSize", [49, 201, 92.5, "huge", "toString", null]],
     ["tools.width", [319, 500.5, Number.NaN, "500"]],
     ["dictation.computer", ["", 7, "a".repeat(513)]],
@@ -28,6 +31,17 @@ describe("a value that is not allowed", () => {
   ])("of %s is not read", (name, values) => {
     for (const value of values) expect(savedSettings[name].read(value)).toBeUndefined();
   });
+});
+
+test("the colours of changes and how files start are the same everywhere, and Ignore whitespace belongs to a device", () => {
+  const of = (name: SavedSettingName) => [savedSettings[name].belongs, savedSettings[name].initial];
+  expect(of("changes.colours")).toEqual(["everywhere", "red-green"]);
+  expect(of("changes.start")).toEqual(["everywhere", "auto"]);
+  expect(of("changes.ignoreWhitespace")).toEqual(["device", false]);
+  for (const value of ["red-green", "blue-orange"])
+    expect(savedSettings["changes.colours"].read(value)).toBe(value);
+  for (const value of ["auto", "open", "folded"])
+    expect(savedSettings["changes.start"].read(value)).toBe(value);
 });
 
 test("an order keeps a name this version does not know and gains the ones it misses", () => {

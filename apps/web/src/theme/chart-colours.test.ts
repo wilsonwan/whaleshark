@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
+import { derive, presets } from "./colours";
 
 type Triple = readonly [number, number, number];
 type Matrix = readonly [Triple, Triple, Triple];
@@ -128,4 +129,32 @@ test.each([
       expect(difference(own, labs[index]!)).toBeGreaterThanOrEqual(12);
     });
   }
+});
+
+test.each([
+  ["light", 0],
+  ["dark", 1],
+] as const)("blue and orange changes stay apart for every kind of sight in %s", (_scheme, side) => {
+  const theme = (["light", "dark"] as const)[side];
+  const own = (name: string) => pair(name)[side]!;
+  const themes = [
+    ["bg", "fg", "word"].map((part) => [own(`--diff-blue-${part}`), own(`--diff-orange-${part}`)]),
+    ...presets[theme].slice(1).map((preset) => {
+      const { tokens } = derive(preset, "blue-orange");
+      return ["bg", "fg", "word"].map((part) => [
+        tokens[`--diff-add-${part}`]!,
+        tokens[`--diff-del-${part}`]!,
+      ]);
+    }),
+  ];
+  for (const matrix of Object.values(sight))
+    for (const parts of themes) {
+      const apart = parts.map((part) => {
+        const [added, removed] = part.map((colour) => lab(seen(matrix, parse(colour))));
+        return difference(added!, removed!);
+      });
+      expect(apart[0]).toBeGreaterThanOrEqual(5);
+      expect(apart[1]).toBeGreaterThanOrEqual(20);
+      expect(apart[2]).toBeGreaterThanOrEqual(12);
+    }
 });

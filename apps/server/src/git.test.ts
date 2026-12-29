@@ -190,6 +190,8 @@ function countDiffs(folder: string) {
   return { scene, diffCount: () => diffs };
 }
 
+const latin1 = (text: string) => Buffer.from(text).toString("latin1");
+
 function remoteWithClone(): { remote: string; work: string } {
   const remote = join(root, "remote.git");
   git(env, root, "init", "-q", "--bare", remote);
@@ -2037,6 +2039,267 @@ describe("changes against the base branch", () => {
     });
     expect(spaced.added).toBe(1);
     expect(spaced.removed).toBe(0);
+  });
+});
+
+describe("files with only whitespace changes", () => {
+  type AnySide = "staged" | "unstaged" | "base" | "commit";
+  const text = "if (a) {\n  b();\n}\n";
+  const spaced = {
+    "indent.ts": "if (a) {\n      b();\n}\n",
+    "tabs.ts": "if (a) {\n\tb();\n}\n",
+    "ends.ts": "if (a) {\r\n  b();\r\n}\r\n",
+    "after.ts": "if (a) {   \n  b();\n}\n",
+    "inside.ts": "if ( a ) {\n  b( );\n}\n",
+    "mixed.ts": "if (a) {\r\n\t b();  \r\n} \r\n",
+    "odd names/ü \t\"'\n#.ts": "if (a) {\n    b();\n}\n",
+    ":(glob)*.ts": "if (a) {\n    b();\n}\n",
+  };
+  const wanted = Object.keys(spaced).sort();
+
+  /** Every way a file leaves the list, each together with a change of whitespace. */
+  function others(work: string, stage: "before" | "after") {
+    if (stage === "before") {
+      for (const name of ["real.ts", "gone.ts", "from.ts", "mode.ts", "line.ts", "unline.ts"])
+        write(work, name, text);
+      write(work, "same.ts", text);
+      write(work, "bytes.bin", new Uint8Array([0, 1, 32, 2]));
+      write(work, "unline.ts", text + "\n");
+      symlinkSync("a  b", join(work, "link"));
+      write(work, "type.ts", text);
+      return;
+    }
+    write(work, "real.ts", "if (a) {\n    c();\n}\n");
+    rmSync(join(work, "gone.ts"));
+    rmSync(join(work, "from.ts"));
+    write(work, "to.ts", "if (a) {\n    b();\n}\n");
+    write(work, "new.ts", " \n");
+    write(work, "mode.ts", "if (a) {\n    b();\n}\n");
+    chmodSync(join(work, "mode.ts"), 0o755);
+    write(work, "line.ts", "if (a) {\n\n    b();\n}\n");
+    write(work, "unline.ts", "if (a) {\n    b();\n}\n");
+    write(work, "bytes.bin", new Uint8Array([0, 1, 32, 32, 2]));
+    rmSync(join(work, "link"));
+    symlinkSync("a b", join(work, "link"));
+    rmSync(join(work, "type.ts"));
+    symlinkSync("a", join(work, "type.ts"));
+  }
+
+  function started() {
+    const { work } = remoteWithClone();
+    for (const name of wanted) write(work, name, text);
+    others(work, "before");
+    commitAll(env, work, "Before");
+    git(env, work, "push", "-q");
+    return work;
+  }
+
+  function change(work: string) {
+    for (const [name, content] of Object.entries(spaced)) write(work, name, content);
+    others(work, "after");
+  }
+
+  function askIn(work: string, options?: HarnessOptions) {
+    const scene = open(work, options);
+    const target = { project: scene.project };
+    const ask = async (side: AnySide, commit?: string) => {
+      const answer = await scene.reader.whitespaceOnly({ target, side, commit });
+      methods["git.whitespaceOnly"].result.parse(answer);
+      return answer;
+    };
+    return { ...scene, target, ask };
+  }
+  const headOf = (work: string) => git(env, work, "rev-parse", "HEAD").trim();
+
+  test.each<AnySide>(["unstaged", "staged", "base", "commit"])(
+    "the %s side names every kind of whitespace and nothing else, as git.diff shows them",
+    async (side) => {
+      const work = started();
+      change(work);
+      if (side === "staged") git(env, work, "add", "-A");
+      if (side === "commit") commitAll(env, work, "After");
+      const { ask, reader, target } = askIn(work);
+      const commit = side === "commit" ? headOf(work) : undefined;
+      expect(await ask(side, commit)).toEqual({ paths: wanted, more: false });
+      const lines = async (path: string) => {
+        const { diff } = await reader.diff({
+          target,
+          path,
+          side,
+          ignoreWhitespace: true,
+          ...(commit && { commit }),
+        });
+        return diff.hunks?.flatMap((hunk) => hunk.lines).filter((l) => l.kind !== "context");
+      };
+      for (const path of wanted) expect(await lines(path), path).toEqual([]);
+      for (const path of ["real.ts", "line.ts", "unline.ts"])
+        expect(await lines(path), path).not.toEqual([]);
+    },
+  );
+
+  test("staged and later edits of one file are told apart", async () => {
+    const work = started();
+    write(work, "indent.ts", spaced["indent.ts"]);
+    git(env, work, "add", "-A");
+    write(work, "indent.ts", spaced["indent.ts"] + "more();\n");
+    write(work, "tabs.ts", spaced["tabs.ts"]);
+    const { ask } = askIn(work);
+    expect((await ask("staged")).paths).toEqual(["indent.ts"]);
+    expect((await ask("unstaged")).paths).toEqual(["tabs.ts"]);
+    expect((await ask("base")).paths).toEqual(["tabs.ts"]);
+  });
+
+  test("a file that was only touched, and one in a conflict, are not named", async () => {
+    conflict("one  two", "one   two");
+    write(repo, "same.txt", "same\n");
+    commitAll(env, repo, "same");
+    expect(gitExitCode(env, repo, "merge", "other")).toBe(1);
+    write(repo, "x.txt", "one two\n");
+    utimesSync(join(repo, "same.txt"), 1, 1);
+    const { ask } = askIn(repo);
+    for (const side of ["staged", "unstaged"] as const)
+      expect(await ask(side)).toEqual({ paths: [], more: false });
+  });
+
+  test("a submodule with other whitespace is not named", async () => {
+    const { work } = remoteWithClone();
+    const inner = join(root, "inner");
+    initRepository(env, inner);
+    write(inner, "a.txt", "a b\n");
+    commitAll(env, inner);
+    git(env, work, "-c", "protocol.file.allow=always", "submodule", "add", "-q", inner, "sub");
+    commitAll(env, work, "Add it");
+    write(work, "sub/a.txt", "a  b\n");
+    commitAll(env, join(work, "sub"), "Space");
+    expect(await askIn(work).ask("unstaged")).toEqual({ paths: [], more: false });
+  });
+
+  test("a folder with no commit, no default branch or no such commit", async () => {
+    write(repo, "a.txt", "a b\n");
+    git(env, repo, "add", "-A");
+    write(repo, "a.txt", "a  b\n");
+    const { ask } = askIn(repo);
+    expect(await ask("staged")).toEqual({ paths: [], more: false });
+    expect(await ask("unstaged")).toEqual({ paths: ["a.txt"], more: false });
+    expect(await ask("base")).toEqual({ paths: [], more: false });
+    commitAll(env, repo);
+    expect(await ask("base")).toEqual({ paths: [], more: false });
+    expect(await ask("commit", headOf(repo))).toEqual({ paths: [], more: false });
+    expect(await failure(ask("commit", "f".repeat(40)))).toEqual({
+      code: errorCode.notFound,
+      message: "This commit is no longer on the branch.",
+    });
+    const folder = join(root, "plain");
+    mkdirSync(folder);
+    const plain = askIn(folder);
+    expect((await failure(plain.ask("staged"))).code).toBe(errorCode.notARepository);
+    expect(plain.logs).toEqual([
+      expect.stringMatching(/^git\.whitespaceOnly on project .* failed/),
+    ]);
+  });
+
+  test("a merge is compared with its first parent", async () => {
+    const work = started();
+    git(env, work, "switch", "-qc", "side");
+    write(work, "tabs.ts", spaced["tabs.ts"]);
+    commitAll(env, work, "Side");
+    git(env, work, "switch", "-q", "main");
+    write(work, "indent.ts", spaced["indent.ts"]);
+    commitAll(env, work, "Main");
+    git(env, work, "merge", "-q", "--no-edit", "side");
+    expect((await askIn(work).ask("commit", headOf(work))).paths).toEqual(["tabs.ts"]);
+  });
+
+  test("a folder inside the repository names the files of all of it", async () => {
+    const work = started();
+    write(work, "deep/x.ts", text);
+    commitAll(env, work, "Deep");
+    write(work, "deep/x.ts", spaced["tabs.ts"]);
+    write(work, "tabs.ts", spaced["tabs.ts"]);
+    git(env, work, "config", "diff.relative", "true");
+    expect((await askIn(join(work, "deep")).ask("unstaged")).paths).toEqual([
+      "deep/x.ts",
+      "tabs.ts",
+    ]);
+  });
+
+  test("the list stops at 2,000 files and says that there may be more", async () => {
+    const name = (index: number) => `src/${String(index).padStart(4, "0")}.ts`;
+    for (let index = 0; index < 2001; index++) write(repo, name(index), "a b\n");
+    commitAll(env, repo);
+    for (let index = 0; index < 2001; index++) write(repo, name(index), "a  b\n");
+    const { ask } = askIn(repo);
+    const answer = await ask("unstaged");
+    expect(answer.more).toBe(true);
+    expect(answer.paths).toEqual(Array.from({ length: 2000 }, (_, index) => name(index)));
+    git(env, repo, "checkout", name(2000));
+    expect(await ask("unstaged")).toEqual({ paths: answer.paths, more: false });
+  });
+
+  test.each(["files", "counts", "other changes"])(
+    "a cut list of the %s leaves out what is not certain",
+    async (which) => {
+      const work = started();
+      for (const [name, content] of Object.entries(spaced)) write(work, name, content);
+      for (const name of ["line.ts", "real.ts", "same.ts", "type.ts", "unline.ts"])
+        write(work, name, "other\n");
+      const cuts = (args: readonly string[]) =>
+        which === "files"
+          ? args.includes("--raw")
+          : args.includes("--numstat") &&
+            args.includes("--ignore-all-space") === (which === "other changes");
+      const maxStdout = which === "files" ? 190 : 45;
+      const { ask } = askIn(work, {
+        wrap: (run) => (command) => run(cuts(command.args) ? { ...command, maxStdout } : command),
+      });
+      const answer = await ask("unstaged");
+      expect(answer.more).toBe(true);
+      expect(answer.paths.length).toBeGreaterThan(0);
+      expect(answer.paths.length).toBeLessThan(wanted.length);
+      expect(wanted).toEqual(expect.arrayContaining(answer.paths));
+    },
+  );
+
+  test("a Git that gives such a file no counts and one that gives it zeroes answer the same", async () => {
+    const work = started();
+    change(work);
+    const answers = [];
+    for (const zeroes of [false, true]) {
+      const { ask } = askIn(work, {
+        wrap: (run) => async (command) => {
+          const output = await run(command);
+          if (!command.args.includes("--ignore-all-space")) return output;
+          const kept = output.stdout
+            .toString("latin1")
+            .split("\0")
+            .filter((record) => record && !record.startsWith("0\t0\t"));
+          const more = zeroes ? wanted.map((path) => `0\t0\t${latin1(path)}`) : [];
+          const records = [...kept, ...more].map((record) => `${record}\0`).join("");
+          return { ...output, stdout: Buffer.from(records, "latin1") };
+        },
+      });
+      answers.push(await ask("unstaged"));
+    }
+    expect(answers).toEqual([
+      { paths: wanted, more: false },
+      { paths: wanted, more: false },
+    ]);
+  });
+
+  test("it asks Git a few times for the whole folder, and leaves the index alone", async () => {
+    const work = started();
+    change(work);
+    const index = readFileSync(join(work, ".git", "index"));
+    let runs = 0;
+    const { ask } = askIn(work, {
+      wrap: (run) => (command) => {
+        runs++;
+        return run(command);
+      },
+    });
+    await ask("unstaged");
+    expect(runs).toBeLessThan(6);
+    expect(readFileSync(join(work, ".git", "index"))).toEqual(index);
   });
 });
 

@@ -10,6 +10,8 @@ Someone who only ever used one computer sees no difference.
 ## What is the same everywhere
 
 - The colours, the font and the code font.
+- The colours of added and removed lines, and
+  [how changed files start](working-in-a-session.md#see-what-changed).
 - What the sidebar shows, including which folders you pin and in which order.
 - What the app asks before it does it.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
@@ -67,6 +69,7 @@ change colours a program sets by RGB value or by number from 16 to 255.
 - The microphone, the dictation shortcut and the voices that belong to the device.
 - [Keyboard shortcuts](working-in-a-session.md#keep-order) on the desktop.
 - Notifications.
+- Whether **Changes** ignores whitespace.
 - Which computers a folder is still to be added to.
 - Which computers it is connected to, and which of the others it hides.
 

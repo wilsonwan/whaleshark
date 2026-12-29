@@ -18,9 +18,11 @@ export const undoTime = 8000;
 function CommentList({
   waiting,
   comments,
+  show,
 }: {
   waiting: readonly LineComment[];
   comments: SessionComments;
+  show: ((comment: LineComment) => void) | undefined;
 }) {
   const [shown, setShown] = useState(false);
   return (
@@ -36,9 +38,18 @@ function CommentList({
         {waiting.map((comment) => (
           <li key={comment.id} className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-small text-muted">
+              <button
+                type="button"
+                title="Go to the file"
+                disabled={!show}
+                className="block max-w-full truncate text-left text-small text-muted enabled:hover:text-primary enabled:hover:underline"
+                onClick={() => {
+                  setShown(false);
+                  show?.(comment);
+                }}
+              >
                 <PathText text={placeName(comment)} />
-              </p>
+              </button>
               <p className="break-words whitespace-pre-wrap">{comment.text}</p>
             </div>
             <IconButton
@@ -54,7 +65,16 @@ function CommentList({
 }
 
 /** Sends every waiting comment to the session in one message. */
-export function CommentBar({ session, comments }: { session: Session; comments: SessionComments }) {
+export function CommentBar({
+  session,
+  comments,
+  show,
+}: {
+  session: Session;
+  comments: SessionComments;
+  /** Goes to the file of a comment. Absent while no files are shown. */
+  show?: (comment: LineComment) => void;
+}) {
   const source = useSource();
   const connection = useConnection();
   const { steer } = useCapabilities(source, session.agent);
@@ -156,7 +176,7 @@ export function CommentBar({ session, comments }: { session: Session; comments: 
             >
               Add to message
             </Button>
-            <CommentList waiting={waiting} comments={comments} />
+            <CommentList waiting={waiting} comments={comments} show={show} />
           </>
         ) : null}
         {removed ? (

@@ -515,8 +515,8 @@ internal fun terminalLook(): TerminalLook {
             reading.font.typeface,
             textSize,
             ground,
-            colors[ColorTokens.textPrimary],
-            colors[ColorTokens.accent].copy(alpha = SELECTED).compositeOver(ground),
+            colors.plain[ColorTokens.textPrimary],
+            colors.plain[ColorTokens.accent].copy(alpha = SELECTED).compositeOver(ground),
             colors.terminalPalette(ground),
         )
     }

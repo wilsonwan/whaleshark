@@ -1,6 +1,6 @@
-import { missionColors, type ColourTheme } from "@whaleshark/protocol";
+import { missionColors, savedSettings, type ColourTheme } from "@whaleshark/protocol";
 import { providers } from "../usage";
-import { derive, presets, terminalColours } from "./colours";
+import { derive, presets, terminalColours, type ChangeColours } from "./colours";
 import { importTheme } from "./theme-file";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vite-plus/test";
@@ -170,6 +170,18 @@ describe("contrast", () => {
       expect(below(4.5, [...pairs, ...letters])).toEqual([]);
     });
 
+    test("so does every text on and of a change in blue and orange", () => {
+      const other = (name: string) =>
+        name.replace("--diff-add-", "--diff-blue-").replace("--diff-del-", "--diff-orange-");
+      const shown = [
+        ...pairs,
+        ...["--diff-add-fg", "--diff-del-fg"].flatMap((text) =>
+          restingSurfaces.map((surface) => [text, surface] as const),
+        ),
+      ].map(([text, ground]) => [other(text), other(ground)] as const);
+      expect(below(4.5, shown)).toEqual([]);
+    });
+
     test("icons, switch thumbs and project tiles stand out at 3:1", () => {
       const tiles = projectTiles.flatMap((tile) =>
         [...restingSurfaces, "--bg-window-hover"].map((ground) => [tile, ground] as const),
@@ -189,9 +201,14 @@ const derivedPairs = [
   ),
 ];
 
+const chosenColours = savedSettings["changes.colours"].values;
+
 describe.each(["light", "dark"] as const)("derived %s themes", (scheme) => {
   const check = (theme: ColourTheme) => {
-    const { tokens, adjusted } = derive(theme);
+    for (const colours of chosenColours) checkWith(theme, colours);
+  };
+  const checkWith = (theme: ColourTheme, colours: ChangeColours) => {
+    const { tokens, adjusted } = derive(theme, colours);
     expect(derive(adjusted).changed).toBe(false);
     const read = (name: string) => hexChannels(tokens[name] ?? token(name, scheme));
     expect(contrast(read("--bg-window"), read("--bg-window-hover"))).toBeGreaterThanOrEqual(1.08);
@@ -280,6 +297,23 @@ describe.each(["light", "dark"] as const)("derived %s themes", (scheme) => {
       });
     }
   });
+});
+
+test("without a choice every theme keeps its red and green", () => {
+  const shown = [...presets.light, ...presets.dark].flatMap((theme, index) => {
+    const { tokens } = derive(theme);
+    expect(derive(theme, "red-green")).toEqual(derive(theme));
+    expect(Object.keys(tokens).filter((name) => /^--diff-.*-(bg|word)$/.test(name))).toEqual([]);
+    return index % 4 ? [[theme.name, tokens["--diff-add-fg"], tokens["--diff-del-fg"]]] : [];
+  });
+  expect(shown).toEqual([
+    ["Paper", "#14693d", "#ad2929"],
+    ["Mist", "#13673c", "#aa2929"],
+    ["Meadow", "#14683d", "#ab2929"],
+    ["Black", "#6ee7a8", "#fca5a5"],
+    ["Midnight", "#6ee7a8", "#fca5a5"],
+    ["Ember", "#6ee7a8", "#fca5a5"],
+  ]);
 });
 
 test("terminal palettes keep the sixteen names in order and blue independent of the accent", () => {

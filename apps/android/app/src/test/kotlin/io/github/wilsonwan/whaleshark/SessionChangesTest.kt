@@ -4,6 +4,7 @@ import android.text.format.DateFormat
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
+import io.github.wilsonwan.whaleshark.saved.Settings
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -362,6 +363,96 @@ class SessionChangesTest : ShellFixture() {
         compose.onNode(line("Line 1, added: const a = 1;")).assertExists()
         menu("fold-all")
         tag("change-0").assert(folded("Folded"))
+    }
+
+    private fun folds(index: Int, folded: Boolean) =
+        tag("change-$index")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.StateDescription,
+                    if (folded) "Folded" else "Unfolded",
+                )
+            )
+
+    private fun starts(start: String) {
+        compose.runOnIdle { app.shared[Settings.changesStart] = start }
+        compose.waitForIdle()
+    }
+
+    private suspend fun TestScope.openStarts(start: String, lines: Int = 1000) {
+        compose.runOnIdle { app.shared[Settings.changesStart] = start }
+        val files = openList().files
+        files.status = files.status(files.changed("small"), files.changed("large"))
+        files.diffs["unstaged:small"] = files.diff("small", listOf("new"), listOf("old"))
+        files.diffs["unstaged:large"] = files.diff("large", List(lines) { "line $it" })
+        openFiles()
+        awaitFile(0, "small, Changed, 1 added, 1 removed")
+        if (start == "folded") awaitFile(1, "large, Changed, ${"%,d".format(lines)} added")
+    }
+
+    @Test
+    fun onItsOwnAFileUpTo1000LinesStartsOpen() = runTest {
+        openStarts("auto")
+        folds(0, false)
+        tag("changes").performScrollToNode(hasTestTag("change-1"))
+        folds(1, false)
+    }
+
+    @Test
+    fun onItsOwnAFileAbove1000LinesStartsFolded() = runTest {
+        openStarts("auto", 1001)
+        folds(0, false)
+        tag("changes").performScrollToNode(hasTestTag("change-1"))
+        folds(1, true)
+    }
+
+    @Test
+    fun withOpenAlsoALongFileStartsOpen() = runTest {
+        openStarts("open", 1001)
+        folds(0, false)
+        tag("changes").performScrollToNode(hasTestTag("change-1"))
+        folds(1, false)
+    }
+
+    @Test
+    fun withFoldedEveryFileStartsFoldedAndShowsItsCounts() = runTest {
+        openStarts("folded", 3)
+        folds(0, true)
+        folds(1, true)
+        tag("seen-0").performClick().assertIsOn()
+        folds(0, true)
+        starts("open")
+        folds(0, true)
+        folds(1, false)
+    }
+
+    @Test
+    fun aFileFoldedByHandStaysWhenTheSettingChanges() = runTest {
+        openStarts("folded", 3)
+        tag("change-0").performClick()
+        folds(0, false)
+        starts("open")
+        folds(1, false)
+        tag("change-0").performClick()
+        starts("folded")
+        starts("open")
+        folds(0, true)
+        menu("fold-all")
+        starts("open")
+        folds(0, true)
+        folds(1, true)
+    }
+
+    @Test
+    fun theFilesOfACommitStartAsChosenToo() = runTest {
+        compose.runOnIdle { app.shared[Settings.changesStart] = "folded" }
+        withCommits()
+        menu("changes-commits")
+        awaitNode(hasText("Latest")).performClick()
+        awaitFile(0, "note, Changed, in docs, 1 added")
+        folds(0, true)
+        starts("auto")
+        folds(0, false)
     }
 
     private suspend fun TestScope.startSavingComments() {

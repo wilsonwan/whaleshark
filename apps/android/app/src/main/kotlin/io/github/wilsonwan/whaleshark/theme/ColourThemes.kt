@@ -7,6 +7,12 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
+/** The colours of added and removed lines, as the setting names them. */
+internal enum class ChangeColours(val word: String) {
+    RED_GREEN("red-green"),
+    BLUE_ORANGE("blue-orange"),
+}
+
 internal data class ColourTheme(
     val name: String,
     val dark: Boolean,
@@ -18,6 +24,15 @@ internal data class ColourTheme(
     val terminal: List<Int?> = emptyList(),
 ) {
     val colors by lazy { WhalesharkColors(dark, derive(this), terminal) }
+    private val blueAndOrange by lazy {
+        WhalesharkColors(dark, derive(this, ChangeColours.BLUE_ORANGE), terminal, colors)
+    }
+
+    fun colors(changes: ChangeColours) =
+        when (changes) {
+            ChangeColours.RED_GREEN -> colors
+            ChangeColours.BLUE_ORANGE -> blueAndOrange
+        }
 }
 
 private val hex = Regex("#[a-fA-F0-9]{6}")
@@ -62,6 +77,7 @@ internal data class ColourThemes(
     val light: String = "Original",
     val dark: String = "Original",
     val own: Map<String, ColourTheme> = emptyMap(),
+    val changes: ChangeColours = ChangeColours.RED_GREEN,
 ) {
     fun choices(night: Boolean) =
         presets.filter { it.dark == night }.associateBy { it.name } +
@@ -74,7 +90,7 @@ internal data class ColourThemes(
             ?: presets.first { it.dark == night }
     }
 
-    operator fun get(night: Boolean) = chosen(night).colors
+    operator fun get(night: Boolean) = chosen(night).colors(changes)
 }
 
 internal fun Int.color() = Color(this or (0xff shl 24))
