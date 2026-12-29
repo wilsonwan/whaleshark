@@ -93,7 +93,7 @@ data class Browser(
 }
 
 class ForgeStore(
-    private val link: MachineLink,
+    internal val link: MachineLink,
     private val actions: SessionActions,
     parent: CoroutineScope,
     val project: String,
@@ -847,36 +847,9 @@ class ForgeStore(
                     store.view = store.view.copy(form = saved, question = null)
             }
         }
-        if (failure?.code == "forge_rate_limited") coolDown()
+        if (failure?.code == "forge_rate_limited") work.coolDown(link, owner)
         val dirty = confirmed || uncertain || commented || conflict
-        if (dirty) {
-            for (store in work.stores.toList()) {
-                if (store.link !== link) continue
-                if (store.view.repository == null) {
-                    if (
-                        store.view.busy.any {
-                            it == Part.LIST || it == Part.DETAIL || it == Part.RUN
-                        }
-                    )
-                        store.changedWhileLoading.add(here.destination.repository)
-                    continue
-                }
-                if (store.view.repository != here.destination.repository) continue
-                store.invalidate()
-                store.view =
-                    store.view.copy(
-                        stale = true,
-                        choices = null,
-                        related = null,
-                        lists =
-                            store.view.lists.mapValues { (tab, list) ->
-                                if ((store !== this || !same) && tab == store.view.tab) list
-                                else list.copy(page = null)
-                            },
-                        staleSummary = null,
-                    )
-            }
-        }
+        if (dirty) work.changed(link, here.destination.repository, takeIf { same })
         if (!visiting || !same && !dirty && !(stillEditing && failure != null)) return
         if (change is Reverted && same) {
             view =
@@ -947,13 +920,28 @@ class ForgeStore(
         }
     }
 
-    private fun coolDown() {
-        if (link in work.cooldown.value) return
-        work.cooling.value += link
-        owner.launch {
-            delay(60_000)
-            work.cooling.value -= link
+    /**
+     * What it has of [repository] is out of date, except for the list it shows when that [stays].
+     */
+    internal fun changed(repository: ForgeRepository, stays: Boolean) {
+        if (view.repository == null) {
+            if (view.busy.any { it == Part.LIST || it == Part.DETAIL || it == Part.RUN })
+                changedWhileLoading.add(repository)
+            return
         }
+        if (view.repository != repository) return
+        invalidate()
+        view =
+            view.copy(
+                stale = true,
+                choices = null,
+                related = null,
+                lists =
+                    view.lists.mapValues { (tab, list) ->
+                        if (stays && tab == view.tab) list else list.copy(page = null)
+                    },
+                staleSummary = null,
+            )
     }
 
     private fun <T> read(part: Part, call: SessionCall<T>, again: () -> Unit, accept: (T) -> Unit) {
@@ -977,7 +965,7 @@ class ForgeStore(
                 when (result) {
                     is SessionResult.Success -> accept(result.value)
                     is Failure -> {
-                        if (result.code == "forge_rate_limited") coolDown()
+                        if (result.code == "forge_rate_limited") work.coolDown(link, owner)
                         if (result.code == "invalid_params" && "cursor" in call.params) {
                             if (part == Part.LIST) page()
                             else if (part == Part.FILES) files(refresh = true)

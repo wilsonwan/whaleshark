@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.forge.PullClosing
 import io.github.wilsonwan.whaleshark.protocol.FileTarget
 import io.github.wilsonwan.whaleshark.protocol.ForgeChoices
 import io.github.wilsonwan.whaleshark.protocol.ForgeDetail
@@ -176,6 +177,14 @@ internal class ForgeOverview(
         prefs?.edit { putString("place:$machine", place.write()) }
     }
 
+    /**
+     * What is ticked in the list of pull requests, kept while the screen turns, folds or unfolds.
+     */
+    val picks = PullPicks()
+
+    /** Closes several pull requests, also while the list is not shown. */
+    val closing = PullClosing(scope)
+
     /** The sheet open over the list, kept while the screen turns, folds or unfolds. */
     var sheet by mutableStateOf<ForgeSheet?>(null)
 
@@ -206,6 +215,7 @@ internal class ForgeOverview(
 
     fun select(next: ForgeTab) {
         if (next != tab) {
+            picks.clear()
             if (sheet is ForgeSheet.Filters) sheet = null
             cancelTabReads()
         }
@@ -214,6 +224,7 @@ internal class ForgeOverview(
     }
 
     fun choose(value: ForgeScope) {
+        if (value != selection) picks.clear()
         selection = value
         prefs?.edit {
             putStringSet("computers", value.computers)
@@ -229,6 +240,7 @@ internal class ForgeOverview(
     }
 
     fun setFilter(value: ForgeFilter) {
+        if (value != filter()) picks.clear()
         if (tab == ForgeTab.PULLS && value.sort != filter().sort) cancelTabReads()
         filters[tab] = value
     }

@@ -1,7 +1,9 @@
 package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -173,6 +176,8 @@ internal fun ForgeItem(
     badge: String?,
     now: Long,
     modifier: Modifier = Modifier,
+    /** Whether it is ticked, or null while it has no box. */
+    ticked: Boolean? = null,
 ) {
     val row = entry.row
     val colors = MaterialTheme.colorScheme
@@ -183,12 +188,15 @@ internal fun ForgeItem(
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
-        Icon(
-            mark.icon,
-            contentDescription = mark.words.takeIf { isIssue },
-            Modifier.padding(start = 4.dp).size(20.dp),
-            tint = mark.tint(),
-        )
+        val room = Modifier.padding(start = 4.dp).size(20.dp)
+        if (ticked != null) TickBox(ticked, room.testTag("forge-box-${row.key}"))
+        else
+            Icon(
+                mark.icon,
+                contentDescription = mark.words.takeIf { isIssue },
+                room,
+                tint = mark.tint(),
+            )
         Column(Modifier.weight(1f)) {
             Text(
                 remember(row) { row.rowTitle() },
@@ -217,6 +225,25 @@ internal fun ForgeItem(
             if (badge != null)
                 Text(badge, color = colors.primary, style = MaterialTheme.typography.labelMedium)
         }
+    }
+}
+
+@Composable
+private fun TickBox(ticked: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        if (ticked) modifier.background(colors.primary, shape)
+        else modifier.border(1.5.dp, colors.onSurfaceVariant, shape),
+        Alignment.Center,
+    ) {
+        if (ticked)
+            Icon(
+                LineIcons.check,
+                contentDescription = null,
+                Modifier.size(14.dp),
+                tint = colors.onPrimary,
+            )
     }
 }
 

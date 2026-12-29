@@ -21,7 +21,8 @@ import { Markdown } from "../markdown";
 import { Button } from "../ui/Button";
 import { useListBeside } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
-import { reuseAnswersMs } from "./all-reads";
+import { reuseAnswersMs, useForgeChanges } from "./all-reads";
+import { pullKey } from "./closing";
 import { registerActions, repositoryKey, sameItem, showListOf, type ForgeView } from "./navigation";
 import { ForgeContext, ForgeListContext, useForge, useRead } from "./reads";
 import { date, SessionsOn } from "./Rows";
@@ -249,6 +250,11 @@ export function Item({
     );
   }
   const refresh = () => read(true);
+  useForgeChanges(({ pulls }) => {
+    if (!pull || !detail || !pulls.has(pullKey(detail.repository, pull.number))) return;
+    load.cancel();
+    refresh();
+  });
   const url = githubAddress(row?.url);
   const startable = row && !("jobs" in row);
   const issue = row && "stateReason" in row;

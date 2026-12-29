@@ -3,11 +3,14 @@ package io.github.wilsonwan.whaleshark.forge
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.MachineLink
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -371,6 +374,29 @@ class ForgeWork {
     val pending = sending.asStateFlow()
     internal val cooling = MutableStateFlow<Set<MachineLink>>(emptySet())
     val cooldown = cooling.asStateFlow()
+
+    internal fun coolDown(machine: MachineLink, scope: CoroutineScope) {
+        if (machine in cooling.value) return
+        cooling.value += machine
+        scope.launch {
+            delay(60_000)
+            cooling.value -= machine
+        }
+    }
+
+    /**
+     * Something was written to [repository] on [machine], so its open stores must read it again.
+     * The [writer], when it is one of them, also reads its list again.
+     */
+    internal fun changed(
+        machine: MachineLink,
+        repository: ForgeRepository,
+        writer: ForgeStore? = null,
+    ) {
+        for (store in stores.toList()) if (store.link === machine)
+            store.changed(repository, stays = store !== writer)
+    }
+
     private var version = 0L
 
     internal val mergeMethods = mutableMapOf<Place, String>()
