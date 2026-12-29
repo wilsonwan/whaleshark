@@ -1,6 +1,6 @@
 import { gitWhitespaceOnlyFeature } from "@whaleshark/protocol";
 import { useEffect, useState } from "react";
-import { useGitConnection, useGitSource, type DiffSide } from "../git/source";
+import { useGitConnection, useGitSource, type DiffSide } from "../git";
 import { hasFeature, useConnection } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";

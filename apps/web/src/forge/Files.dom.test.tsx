@@ -1,12 +1,11 @@
 import { act, fireEvent, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { SavedSettingValue } from "@whaleshark/protocol";
-import { showView } from "../history/history";
+import { showView } from "../history";
 import { writeSavedSetting } from "../saved-settings";
 import { failed, ok, type Outcome } from "../sessions";
-import { createMockSource } from "../sessions/mock";
 import { deferred } from "../test/agents";
-import { renderApp } from "../test/app";
+import { createMockSource, renderApp } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { actionButton, forgeColumn, showEverythingInForge } from "../test/forge";
 import { project, session } from "../test/sessions";

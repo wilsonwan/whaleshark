@@ -1,12 +1,17 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { gitWhitespaceOnlyFeature } from "@whaleshark/protocol";
 import { ok } from "../sessions";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings";
-import { replaceRepository, showTool, startGit, openSession, repositoryOf } from "../test/git";
 import { useFastClock } from "../test/fast-clock";
-import type { MockFile } from "../git/mock-repository";
-import * as ready from "../sessions/ready";
+import {
+  type MockFile,
+  openSession,
+  replaceRepository,
+  repositoryOf,
+  showTool,
+  startGit,
+} from "../test/git";
+import { connectedState } from "../test/server";
 import { commentsOf } from "./comments";
 import { showInChanges } from "./reveal";
 
@@ -298,20 +303,21 @@ describe("while the answer is not there", () => {
   });
 
   test("an older server is not asked, and its files say what changed", async () => {
-    const has = ready.hasFeature;
-    const older = vi
-      .spyOn(ready, "hasFeature")
-      .mockImplementation(
-        (status, feature) => feature !== gitWhitespaceOnlyFeature && has(status, feature),
-      );
-    const { page, names, ignore, asked } = await open();
+    const { sessions, page, names, ignore, asked } = await open();
+    const older = {
+      source: "server" as const,
+      machine: "test machine",
+      live: true,
+      tooOld: false,
+      state: connectedState(1, undefined, []),
+    };
+    sessions.getConnection = () => older;
     await ignore();
     const file = within(page.getByRole("region", { name: "src/spaces.ts" }));
     await file.findByText("Only the whitespace of this file changed.");
     expect(names()).toEqual(everyRow);
     expect(asked()).toEqual([]);
     expect(page.queryByText(/hidden|could not|No changes/)).toBeNull();
-    older.mockRestore();
   });
 });
 

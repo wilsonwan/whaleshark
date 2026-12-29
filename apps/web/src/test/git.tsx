@@ -12,6 +12,8 @@ import { toolItem, userItem } from "./timeline";
 import { createRepository, type MockFile, type MockRepositoryInit } from "../git/mock-repository";
 import { createMockGitSource, type MockGitOptions, type MockGitSource } from "../git/mock-source";
 
+export type { MockFile };
+
 export const head = "1".repeat(40);
 
 export const sampleFiles = (): MockFile[] => [

@@ -13,10 +13,10 @@ import {
 } from "react";
 import { ChevronRight } from "lucide-react";
 import { DiffView } from "../diff";
+import { createQueue, type Queue } from "../git";
 import { PathText } from "../git/PathText";
 import { plainText } from "../git/paths";
 import { hiddenDiffText, lineCountsText } from "../git/model";
-import { createQueue, type Queue } from "../git/queue";
 import { Markdown } from "../markdown";
 import { useSavedSetting } from "../saved-settings";
 import { Button } from "../ui/Button";
