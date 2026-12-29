@@ -1,4 +1,5 @@
 export { AttachmentChips } from "./AttachmentChips";
+export type { BoxAnswer } from "./box-answer";
 export { sizeText, blockedBy, sendFile, withUploadSlot } from "./attachments";
 export { Composer } from "./Composer";
 export { EndButton, sendHints, sendWaits } from "./EndButton";

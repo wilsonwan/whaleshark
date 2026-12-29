@@ -136,12 +136,14 @@ function allWaiting(source: SessionSource, view: View): Waiting[] {
   return waiting.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
 }
 
-function nextRequest() {
+/** Of `only`, the ids of sessions, or of all that waits when it is missing. */
+function nextRequest(only?: readonly string[]) {
   const source = commandSource();
   if (!source) return;
   const view = currentView(getHistory());
   const waiting = allWaiting(source, view);
-  const isLive = ({ session }: Waiting) => !session || !!liveTarget(source, session);
+  const isLive = ({ id, session }: Waiting) =>
+    (!only || only.includes(id)) && (!session || !!liveTarget(source, session));
   let current = -1;
   if (view.kind === "session") {
     current = waiting.findIndex(({ session }) => session?.id === view.id);
@@ -206,10 +208,11 @@ export function showCard(place: CardTarget) {
 
 /**
  * Goes to what waits next. Returns the id of the session whose page it opened, null when it led to
- * the chat of a project, and undefined when nothing waits.
+ * the chat of a project, and undefined when nothing waits. With `only`, it leads to one of these
+ * sessions.
  */
-export function openNextRequest(): string | null | undefined {
-  const next = nextRequest();
+export function openNextRequest(only?: readonly string[]): string | null | undefined {
+  const next = nextRequest(only);
   if (!next) return;
   if (next.place) {
     showCard(next.place);

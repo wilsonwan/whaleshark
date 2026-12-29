@@ -2,24 +2,56 @@ import { Button } from "@base-ui/react/button";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { machineOf, sessionDraft } from "../composer";
-import { useConnection, useSource, useFromSource, type Session } from "../sessions";
+import {
+  sameEntries,
+  type Session,
+  type SessionSource,
+  useConnection,
+  useFromSource,
+  useSource,
+} from "../sessions";
 import { count } from "../ui/count";
 import { answeredAt } from "./answered";
 import { openNextRequest, requestCard, waitingSessions } from "./navigation";
 
-/** Offers the next session that waits, once the person has answered what `session` asked. */
-export function NextPill({ session }: { session: Session }) {
+const nobody: readonly Session[] = [];
+
+/** What the person can see now. It comes from `notifications`, which uses this folder itself. */
+export interface Sight {
+  isSessionVisible: (key: string) => boolean;
+  isRequestVisible: (key: string, request: string) => boolean;
+  onSessionVisible: (listener: () => void) => () => void;
+}
+
+/** Whether what the session asks is in sight: in its conversation, or on a card. */
+function isInSight(sight: Sight, source: SessionSource, { machine, id, request }: Session) {
+  const key = source.forMachine ? id : `${machine}/${id}`;
+  return sight.isSessionVisible(key) || (!!request && sight.isRequestVisible(key, request.id));
+}
+
+/**
+ * Offers the next session that waits out of sight, once the person has answered what `session`
+ * asked.
+ */
+export function NextPill({ session, sight }: { session: Session; sight: Sight }) {
   const source = useSource();
   const connection = useConnection();
   const place = JSON.stringify([source.routeKey, machineOf(connection), session.id]);
   const answered =
     useSyncExternalStore(answeredAt.subscribe, () => answeredAt.has(place)) &&
     session.state !== "needs-you";
-  const others = useFromSource((state) =>
-    answered
-      ? waitingSessions(source, state, connection).filter((row) => row.id !== session.id).length
-      : 0,
+  const waiting = useFromSource(
+    (state) =>
+      answered
+        ? waitingSessions(source, state, connection).filter((row) => row.id !== session.id)
+        : nobody,
+    sameEntries,
   );
+  useSyncExternalStore(sight.onSessionVisible, () =>
+    waiting.map((row) => Number(isInSight(sight, source, row))).join(""),
+  );
+  const hidden = waiting.filter((row) => !isInSight(sight, source, row)).map(({ id }) => id);
+  const others = hidden.length;
   useEffect(() => answeredAt.enter(place), [place]);
   useEffect(() => {
     if (!answered) return;
@@ -35,7 +67,7 @@ export function NextPill({ session }: { session: Session }) {
       {others > 0 && (
         <Button
           onClick={() => {
-            const opened = openNextRequest();
+            const opened = openNextRequest(hidden);
             if (opened) queueMicrotask(() => requestCard(opened)?.focus());
           }}
           className="mb-2 flex min-h-7 items-center gap-1.5 rounded-full bg-appr-badge px-3 text-small font-medium text-appr-badge-fg inset-ring-appr-border transition-colors select-none hover:inset-ring active:inset-ring"

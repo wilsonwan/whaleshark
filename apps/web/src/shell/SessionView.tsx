@@ -1,4 +1,4 @@
-import { useVisibleSession } from "../notifications";
+import { sight, useVisibleSession } from "../notifications";
 import { ProjectLinkContext } from "../markdown";
 import { ProjectLink, useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
@@ -16,7 +16,7 @@ import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { VisualsInProject } from "../pages";
-import { arrivalWords, NextPill } from "../requests";
+import { arrivalWords, NextPill, useBoxAnswer } from "../requests";
 import {
   ConversationProject,
   ConversationSession,
@@ -157,6 +157,7 @@ function Conversation({
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
   const threads = useThreadsToName(session);
+  const answer = useBoxAnswer(session);
   const isChat = as === "chat";
   const Page = isChat ? ChatPage : SummaryPage;
   return (
@@ -174,7 +175,7 @@ function Conversation({
         />
         <div className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]">
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
-            <NextPill session={session} />
+            <NextPill session={session} sight={sight} />
             {inPlaceOfComposer ? (
               <>
                 {conversing ? null : <PlayerBar session={session.id} />}
@@ -189,6 +190,7 @@ function Conversation({
                       session={session}
                       {...boxWords[as]}
                       threads={threads}
+                      answer={answer}
                       timeline={timeline}
                       FolderDialog={FolderDialog}
                       onSent={() => {

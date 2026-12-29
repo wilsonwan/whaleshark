@@ -466,6 +466,26 @@ describe("closing", () => {
     expect(name().value).toBe("");
   });
 
+  test("the question has a backdrop of its own over the form, until Keep editing", async () => {
+    const { user } = await open();
+    const under = dialog("New project");
+    await user.keyboard("Kites{Escape}");
+    const asked = await screen.findByRole("dialog", { name: "Discard this project?" });
+    const backdrops = () => [...document.querySelectorAll(".bg-backdrop")];
+    const follows = (one: Element, other: Element) =>
+      one.compareDocumentPosition(other) === Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(backdrops()).toHaveLength(2);
+    expect(follows(under, backdrops()[1]!)).toBe(true);
+    expect(follows(backdrops()[1]!, asked)).toBe(true);
+    await user.click(within(asked).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(backdrops()).toHaveLength(1));
+    await user.keyboard("{Escape}");
+    await screen.findByRole("dialog", { name: "Discard this project?" });
+    await user.click(backdrops()[1]!);
+    await waitFor(() => expect(question()).toBeNull());
+    expect(name().value).toBe("Kites");
+  });
+
   test("Keep editing gives the focus and the caret back", async () => {
     const { user } = await open();
     await user.keyboard("Kites{ArrowLeft>2/}{Escape}");

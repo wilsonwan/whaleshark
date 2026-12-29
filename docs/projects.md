@@ -642,10 +642,14 @@ answer in the **Overview**.
 A question that a thread asks in plain words at the end of its turn stands there as a card too. It
 goes away once it is answered, in the card, in the chat or in the thread itself.
 
-- **One press on a choice is the answer.** Then the thread goes on. A question with several answers,
-  or several questions at once, have **Send**.
+- **One press on a choice is the answer**, in the chat and in the thread. Then the thread goes on. A
+  question with several answers, or several questions at once, have **Send**, or **Send answer** in the
+  thread.
 - **Write another answer** opens a field for your own words. What you write there and do not send also
   stands in the thread, and is still there after a restart.
+- While a single question waits in a thread, what you send from the message box of the thread is the
+  answer. The round button then says **Answer**. Alt+Enter sends it as a message instead. If the
+  answer is not taken, your words stay in the box.
 - A permission has the same buttons as in the thread. For something to look at, press **Look** first.
 - **Open thread** shows the conversation that the question comes from. **Dismiss**, which ends a
   question without an answer, is only there.

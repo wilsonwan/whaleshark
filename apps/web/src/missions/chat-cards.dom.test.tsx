@@ -109,17 +109,17 @@ describe("an answer in the chat sends what the thread sends, once", () => {
       "a choice",
       colourQuestion,
       "Question from",
-      (card) => {
-        click(card, /Green/, "radio");
-        click(card, "Send answer");
-      },
+      (card) => click(card, "Green"),
       (card) => click(card, "Green"),
     ],
     [
       "written words",
       colourQuestion,
       "Question from",
-      (card) => written(card, "Send answer"),
+      (card) => {
+        click(card, "Write another answer");
+        written(card, "Send");
+      },
       (card) => {
         click(card, "Write another answer");
         written(card, "Send");
