@@ -100,6 +100,8 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
     /** The id of the choice that says how far a yes reaches, once one was picked. */
     var reach by mutableStateOf<String?>(null)
     val instead = InsteadBox(composer, this)
+    /** What was written before a choice was pressed instead, until that answer is taken. */
+    private var aside: Response? = null
     private val saved =
         AnswerKey(machine.machineId, composer.id, checkNotNull(composer.epoch), summary)
 
@@ -360,6 +362,21 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         send(connection, details) { answer(composer.id, summary, answer) }
     }
 
+    /** Answers the only question with [option]. What was written goes to the message box then. */
+    fun pick(connection: Connected, option: String) {
+        val before = responses.singleOrNull() ?: return
+        if (busy || closed) return
+        aside = before
+        responses = listOf(Response(setOf(option)))
+        answer(connection, Answer.Questions(responses.map { it.answer() }))
+        if (!busy) takeBack()
+    }
+
+    private fun takeBack() {
+        aside?.takeIf { responses.isNotEmpty() }?.let { responses = listOf(it) }
+        aside = null
+    }
+
     fun secret(
         connection: Connected,
         details: RequestDetails.Secret,
@@ -430,12 +447,14 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
         wordsTaken: Boolean = sent is SessionResult.Success,
     ) {
         busy = false
+        val taken = wordsTaken && aside?.written?.empty != false
+        if (sent !is SessionResult.Success) takeBack()
         if (sent is SessionResult.Success) composer.noteAnswered()
-        if (endsLater) end(taken = wordsTaken)
+        if (endsLater) end(taken)
         if (composer.request !== this || closed) return
         when (sent) {
             null -> Unit
-            is SessionResult.Success -> close(notify, taken = wordsTaken)
+            is SessionResult.Success -> close(notify, taken)
             is SessionResult.Failure -> {
                 val missingFile =
                     sent.code == ErrorCodes.NOT_FOUND &&
@@ -452,7 +471,7 @@ internal class PendingRequest(private val composer: ComposerState, val summary: 
                     } else if (summary.kind == "secret") {
                         if (ended) ENDED_REQUEST else "The answer could not be sent."
                     } else sent.message
-                if (ended) close(notify, taken = wordsTaken)
+                if (ended) close(notify, taken)
             }
         }
     }

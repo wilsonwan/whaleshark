@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -30,7 +31,7 @@ internal val ConversationRow.kind: Any
 
 /** The rows that are about another one and move to it, with the key they have. */
 private val movingKinds =
-    setOf(RowPart.TIME, RowPart.NEW, RowPart.THREADS, ItemContent.Threads::class)
+    setOf(RowPart.TIME, RowPart.NEW, RowPart.THREADS, RowPart.CARD, ItemContent.Threads::class)
 
 /**
  * Keeps what is read in the [list] at its place when the first row on the page is gone or moves
@@ -55,10 +56,34 @@ internal fun KeepReadingPlace(
                 staying.firstOrNull { it.contentType !in movingKinds }
                     ?: staying.firstOrNull()
                     ?: return@withoutReadObservation
+            val card = staying.find {
+                it.contentType == RowPart.CARD && rows.movesFrom(read, it, seen, places)
+            }
+            if (card != null) {
+                list.requestScrollToItem(places.getValue(card.key), -card.offset)
+                return@withoutReadObservation
+            }
             val place = places.getValue(read.key)
             if (places[top.key]?.let { place - it } == read.index - top.index)
                 return@withoutReadObservation
             list.requestScrollToItem(place, -read.offset)
         }
     }
+}
+
+/** Whether other messages stand between what is [read] and the [card] than before. */
+private fun List<ConversationRow>.movesFrom(
+    read: LazyListItemInfo,
+    card: LazyListItemInfo,
+    seen: List<LazyListItemInfo>,
+    places: Map<Any, Int>,
+): Boolean {
+    if (read === card) return false
+    val before = seen.count {
+        it.contentType != RowPart.CARD &&
+            it.index in minOf(read.index, card.index)..maxOf(read.index, card.index)
+    }
+    val (from, to) = listOf(read, card).map { places.getValue(it.key) }.sorted()
+    val now = (from..to).count { this[it].part != RowPart.CARD }
+    return before != now || (read.index < card.index) != (places.getValue(read.key) == from)
 }

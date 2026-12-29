@@ -1,0 +1,538 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
+import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask as wish
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+/** What waits in a project is answered in its chat. */
+class MissionCardTest : MissionCardFixture() {
+    private val chat = listOf(ask(1, "Build the shop"), say(2, "I begin."))
+
+    @Test
+    fun aPressOnAChoiceIsTheAnswer() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        settle()
+        val one = card("one")
+        tag(one).assertContentDescriptionEquals("Question from the thread The cart")
+        assertTrue(tag(one).fetchSemanticsNode().config.contains(SemanticsProperties.Heading))
+        assertEquals(
+            LiveRegionMode.Polite,
+            tag(one).fetchSemanticsNode().config.getOrNull(SemanticsProperties.LiveRegion),
+        )
+        assertTrue(top(one) > top("item-a2"))
+        inCard(one, "card-thread").assertExists()
+        assertEquals("Tea\nWith milk", heardOf(one, "pick-0"))
+        rest()
+        val gate = fake.stall("sessions.answer")
+        inCard(one, "pick-0").performClick()
+        settle()
+        assertEquals("Sending the answer.", stateOf(one, "pick-0"))
+        inCard(one, "pick-1").assertIsNotEnabled()
+        gate.complete(Unit)
+        rest()
+        assertEquals(listOf(chosen("Tea")["answers"]), fake.answers("one").map { it["answers"] })
+        assertEquals(
+            "Question from the thread The cart: Tea or coffee? Answered: Tea",
+            heardOf(one, "card-done"),
+        )
+        assertEquals("Collapsed", stateOf(one, "card-done"))
+        press(one, "card-done")
+        assertEquals("Expanded", stateOf(one, "card-done"))
+        for (words in listOf("Coffee", "With milk")) assertTrue(words, inCardText(one, words))
+        press(one, "card-open")
+        assertEquals("one", sessions.selected.value)
+    }
+
+    @Test
+    fun aPressThatComesTooEarlyDoesNothing() = runTest {
+        val fake = open(chat)
+        openChat()
+        val (first, second) = listOf(card("one"), card("two"))
+        slowly {
+            fake.asks("one", "cart", tea)
+            fake.asks("two", "pay", tea, at = now + 61_000)
+            frames(12)
+            inCard(first, "pick-0").performClick()
+            frames(4)
+            assertEquals("the card has just come", 0, fake.answers("one").size)
+        }
+        rest()
+        inCard(first, "pick-0").performScrollTo()
+        settle()
+        slowly {
+            inCard(first, "pick-0").performClick()
+            inCard(first, "pick-0").performClick()
+            frames(12)
+            assertEquals("a press after the person scrolled", 1, fake.answers("one").size)
+            inCard(first, "card-done").assertExists()
+            inCard(second, "pick-0").performClick()
+            frames(4)
+            assertEquals("the card has just moved", 0, fake.answers("two").size)
+        }
+        rest()
+        press(second, "pick-0")
+        assertEquals(1, fake.answers("two").size)
+        assertEquals(1, fake.answers("one").size)
+    }
+
+    @Test
+    fun ownWordsAreWrittenInTheCard() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        val one = card("one")
+        inCard(one, "written-0").assertDoesNotExist()
+        press(one, "write-answer")
+        inCard(one, "written-0").assertIsFocused().performTextInput("Water")
+        inCard(one, "send-answer").performScrollTo()
+        rest()
+        press(one, "send-answer")
+        val answer = fake.answers("one").single().getValue("answers").jsonArray.single()
+        assertEquals("Water", answer.jsonObject.getValue("written").jsonPrimitive.content)
+        assertTrue(heardOf(one, "card-done").endsWith("Answered: Water"))
+    }
+
+    @Test
+    fun wordsGoToTheThreadWhenAChoiceIsPressedInstead() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        val one = card("one")
+        press(one, "write-answer")
+        inCard(one, "written-0").performTextInput("Perhaps")
+        rest()
+        inCard(one, "pick-1").performScrollTo()
+        rest()
+        fake.failNext("sessions.answer", "internal", "The disk is full.")
+        press(one, "pick-1")
+        assertTrue(inCardText(one, "The answer could not be sent."))
+        inCard(one, "written-0").assertTextContains("Perhaps")
+        rest()
+        press(one, "pick-1")
+        settle()
+        assertEquals(chosen("Coffee")["answers"], fake.answers("one").last()["answers"])
+        assertEquals("Perhaps", app.drafts[DraftKey("m", "one")].text)
+    }
+
+    @Test
+    fun severalQuestionsAreSentTogether() = runTest {
+        val fake = open(chat)
+        openChat()
+        val colours = question("Which colours?", choice("Blue"), choice("Green"), multiple = true)
+        val tone = question("How loud?", choice("Quiet"), written = false)
+        fake.asks("one", "cart", questions(colours, tone))
+        rest()
+        val one = card("one")
+        inCard(one, "send-answer").assertIsNotEnabled()
+        inCard(one, "dismiss-request").assertDoesNotExist()
+        for (option in listOf("option-0-0", "option-0-1", "option-1-0")) inCard(one, option)
+            .performScrollTo()
+            .performClick()
+        rest()
+        press(one, "send-answer")
+        val answers = fake.answers("one").single().getValue("answers").jsonArray
+        assertEquals(
+            listOf(listOf("Blue", "Green"), listOf("Quiet")),
+            answers.map { answer ->
+                answer.jsonObject.getValue("chosen").jsonArray.map { it.jsonPrimitive.content }
+            },
+        )
+        assertTrue(heardOf(one, "card-done").endsWith("2 questions answered"))
+    }
+
+    @Test
+    fun aPermissionAndTrustLeaveNothing() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", command)
+        rest()
+        val one = card("one")
+        tag(one).assertContentDescriptionEquals("Permission for The cart")
+        assertTrue(inCardText(one, "pnpm deploy:preview"))
+        press(one, "choice-0")
+        rest()
+        assertEquals(
+            listOf("allow"),
+            fake.answers("one").map { it.getValue("choice").jsonPrimitive.content },
+        )
+        gone(one)
+        fake.asks("two", "pay", trust)
+        rest()
+        press(card("two"), "trust-folder")
+        rest()
+        assertEquals(JsonPrimitive(true), fake.answers("two").single()["trusted"])
+        gone(card("two"))
+    }
+
+    @Test
+    fun aSecretOpensItsSheet() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", secret)
+        rest()
+        press(card("one"), "give-secret")
+        awaits { shows("provide-secret") }
+        tag("cancel-secret").performScrollTo().performClick()
+        settle()
+        rest()
+        press(card("one"), "decline-secret")
+        rest()
+        assertEquals(JsonNull, fake.answers("one").single()["value"])
+        gone(card("one"))
+    }
+
+    @Test
+    fun answeredOnAnotherDevice() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        fake.asks("two", "pay", command)
+        settle()
+        fake.elsewhere("one", chosen("Coffee"))
+        fake.elsewhere(
+            "two",
+            buildJsonObject {
+                put("kind", "approval")
+                put("choice", "deny")
+            },
+        )
+        rest()
+        assertTrue(heardOf(card("one"), "card-done").endsWith("Answered: Coffee"))
+        gone(card("two"))
+        fake.asks("two", "pay", tea, seq = 200)
+        settle()
+        fake.elsewhere("two", dismissed, seq = 200)
+        rest()
+        assertTrue(heardOf(card("two", 200), "card-done").endsWith("Tea or coffee? Closed"))
+    }
+
+    @Test
+    fun filesAreSentWithTheWords() = runTest {
+        val fake =
+            open(chat) {
+                shop()
+                features += ANSWER_ATTACHMENTS
+                capabilities("images", "files")
+            }
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        val one = card("one")
+        press(one, "write-answer")
+        inCard(one, "attach").assertExists()
+        val request = checkNotNull(sessions.composerFor("one", fake.epoch).request)
+        compose.runOnIdle {
+            request.attach(
+                0,
+                listOf(PickedFile("menu.pdf", 3, false) { "pdf".byteInputStream() }),
+                emptyList(),
+            )
+        }
+        awaits { !request.waitingForFiles }
+        settle()
+        assertTrue(inCardText(one, "menu.pdf"))
+        inCard(one, "send-answer").performScrollTo()
+        rest()
+        press(one, "send-answer")
+        awaits { fake.answers("one").isNotEmpty() }
+        rest()
+        val answer = fake.answers("one").single().getValue("answers").jsonArray.single()
+        assertEquals(1, answer.jsonObject.getValue("attachments").jsonArray.size)
+    }
+
+    /** The server ends the question when the thread is resolved and when its turn is stopped. */
+    @Test
+    fun aQuestionThatEndsWithTheTurnIsClosed() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        val one = card("one")
+        press(one, "write-answer")
+        inCard(one, "written-0").performTextInput("Half")
+        fake.withdraws("one", tea)
+        rest()
+        assertTrue(heardOf(one, "card-done").endsWith("Tea or coffee? Closed"))
+        inCard(one, "pick-0").assertDoesNotExist()
+        assertEquals(0, fake.answers("one").size)
+        assertEquals("Half", app.drafts[DraftKey("m", "one")].text)
+    }
+
+    @Test
+    fun oneRequestAfterTheOther() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        fake.asks("one", "cart", questions(question("And milk?")), seq = 110, at = now + 90_000)
+        settle()
+        inCard(card("one", 110), "written-0").assertExists()
+        inCard(card("one"), "pick-0").assertDoesNotExist()
+    }
+
+    @Test
+    fun theComputerRefusesOrIsAway() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        fake.asks("two", "pay", secret)
+        rest()
+        val one = card("one")
+        fake.disconnect(MachineState.Idle)
+        rest()
+        assertTrue(inCardText(one, "Tea or coffee?"))
+        inCard(one, "pick-0").assertIsNotEnabled()
+        inCard(one, "card-later").assertDoesNotExist()
+        fake.connect()
+        rest()
+        val lost = fake.stall("sessions.answer")
+        inCard(one, "pick-0").performScrollTo()
+        rest()
+        inCard(one, "pick-0").performClick()
+        settle()
+        fake.disconnect(MachineState.Idle)
+        rest()
+        assertTrue(inCardText(one, LOST_ANSWER))
+        lost.complete(Unit)
+        fake.connect()
+        rest()
+        assertEquals("nothing is sent again by itself", 1, fake.answers("one").size)
+        press(one, "pick-0")
+        assertEquals(2, fake.answers("one").size)
+        inCard(one, "card-done").assertExists()
+    }
+
+    @Test
+    fun whatCannotBeReadOffersTheThread() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.failNext("timeline.fetch", "internal", "The disk is full.")
+        fake.asks("one", "cart", tea)
+        rest()
+        val one = card("one")
+        assertTrue(inCardText(one, "The disk is full."))
+        inCard(one, "card-open").assertExists()
+        press(one, "retry-request")
+        inCard(one, "pick-0").assertExists()
+        fake.asks("two", "pay", buildJsonObject { put("kind", "riddle") })
+        rest()
+        assertTrue(inCardText(card("two"), NEWER_REQUEST))
+        inCard(card("two"), "retry-request").assertDoesNotExist()
+    }
+
+    @Test
+    fun laterPutsItAwayWithoutACall() = runTest {
+        cardStore = KeptCards(backgroundScope, app).also { it.load() }
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        fake.asks("two", "pay", command)
+        rest()
+        val before = fake.calls.count { it.method == "sessions.answer" }
+        press(card("one"), "card-later")
+        inCard(card("two"), "card-later").performScrollTo()
+        rest()
+        press(card("two"), "card-later")
+        assertEquals("Later: Tea or coffee?", heardOf(card("one"), "card-put-away"))
+        inCard(card("one"), "card-put-away").assertHeightIsAtLeast(48.dp)
+        compose.activityRule.scenario.recreate()
+        rest()
+        inCard(card("one"), "card-put-away").assertExists()
+        assertEquals(before, fake.calls.count { it.method == "sessions.answer" })
+        press(card("one"), "card-put-away")
+        inCard(card("one"), "pick-0").assertExists()
+        rest()
+        press(card("one"), "card-later")
+        fake.elsewhere("one", chosen("Tea"))
+        fake.elsewhere(
+            "two",
+            buildJsonObject {
+                put("kind", "approval")
+                put("choice", "deny")
+            },
+        )
+        rest()
+        assertTrue(heardOf(card("one"), "card-done").endsWith("Answered: Tea"))
+        gone(card("two"))
+        fake.asks("one", "cart", tea, seq = 200, at = now + 90_000)
+        settle()
+        inCard(card("one", 200), "pick-0").assertExists()
+        val stored = app.getSharedPreferences("chat-cards", 0)
+        compose.waitUntil(5000) { stored.all.size == 1 && "200" in stored.all.values.toString() }
+        for (word in listOf("Tea", "milk", "deploy", "cart ")) assertFalse(
+            stored.all.toString(),
+            word in stored.all.toString(),
+        )
+    }
+
+    @Test
+    fun aQuestionFromBeforeIsReadOnceItsRowIsThere() = runTest {
+        cardStore.keep(
+            "m",
+            "chat",
+            listOf(
+                KeptCard("r-one-100", "one", now + 1500, 100, id("cart"), question = true),
+                KeptCard("r-gone", "two", now + 1600, 7, id("pay"), question = true),
+            ),
+        )
+        val fake = open(chat, others = mapOf("one" to listOf(answered("one", 100)))) { shop() }
+        openChat()
+        rest()
+        assertTrue(heardOf(card("one"), "card-done").endsWith("Answered: Tea"))
+        gone("card-two-r-gone")
+        assertEquals(1, cardStore.on("m", "chat").size)
+        val reads = fake.calls.count { it.method == "timeline.fetch" }
+        go("back")
+        openChat()
+        rest()
+        inCard(card("one"), "card-done").assertExists()
+        assertEquals(reads, fake.calls.count { it.method == "timeline.fetch" })
+    }
+
+    private fun answered(name: String, seq: Int) = buildJsonObject {
+        put("kind", "request")
+        put("id", "q-$seq")
+        put("seq", seq)
+        put("rev", seq + 1)
+        put("time", now + 1500)
+        put("request", "r-$name-$seq")
+        put("outcome", "answered")
+        put("details", tea)
+        put("answers", chosen("Tea").getValue("answers"))
+    }
+
+    @Test
+    fun theCoordinatorAsks() = runTest {
+        val fake = open(chat)
+        openChat()
+        assertEquals("a chat without an ask reads no project", 0, fake.reads())
+        val colours =
+            wish("blue", "Which blue?", choices = listOf("Dark", "Light"), at = now + 2100)
+        fake.wants(colours)
+        settle()
+        compose.mainClock.advanceTimeBy(300)
+        pass(300)
+        rest()
+        assertEquals(1, fake.reads())
+        val blue = askCard("blue")
+        tag(blue).assertContentDescriptionEquals("The coordinator asks")
+        press(blue, "ask-choice-${id("blue")}-1")
+        assertEquals(
+            listOf(JsonPrimitive("Light")),
+            fake.said().map { it["text"] },
+        )
+        pass(1000)
+        rest()
+        gone(blue)
+        val look =
+            wish(
+                "page",
+                "The first page",
+                look = true,
+                part = "cart",
+                at = now + 2200,
+                blocks = false,
+            )
+        fake.wants(look, colours)
+        settle()
+        pass(300)
+        rest()
+        inCard(askCard("page"), "ask-look-${id("page")}").assertExists()
+        tag("ask-words-${id("page")}").assertExists()
+        press(askCard("page"), "card-later")
+        assertEquals("Later: The first page", heardOf(askCard("page"), "card-put-away"))
+        fake.wants(colours)
+        pass(1000)
+        rest()
+        gone(askCard("page"))
+    }
+
+    @Test
+    fun aSubagentAndASessionWithoutAThread() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("helper", null, tea, parent = "one")
+        fake.asks("stray", null, tea, at = now + 70_000)
+        rest()
+        tag(card("helper")).assertContentDescriptionEquals("Question from the thread The cart")
+        inCard(card("helper"), "asked-by-helper").assertExists()
+        tag(card("stray")).assertContentDescriptionEquals("Question from the session Session stray")
+        inCard(card("stray"), "session-line-stray").assertExists()
+        press(card("stray"), "pick-0")
+        assertEquals(1, fake.answers("stray").size)
+        press(card("helper"), "card-open")
+        assertEquals("helper", sessions.selected.value)
+    }
+
+    @Test
+    fun theOwnRequestOfTheCoordinatorHasNoCard() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("chat", null, tea)
+        rest()
+        gone(card("chat"))
+        tag("request").assertExists()
+    }
+
+    @Test
+    fun anArchivedProjectShowsOnlyWhatWasAnswered() = runTest {
+        cardStore.keep(
+            "m",
+            "chat",
+            listOf(KeptCard("r-one-100", "one", now + 1500, 100, id("cart"), question = true)),
+        )
+        val fake =
+            open(chat, others = mapOf("one" to listOf(answered("one", 100)))) {
+                shop(archivedAt = 5)
+            }
+        go("place-MISSIONS", "projects-archived", "project-${id("shop")}")
+        fake.asks("two", "pay", tea)
+        rest()
+        gone(card("two"))
+        inCard(card("one"), "card-done").assertExists()
+    }
+
+    @Test
+    fun theSameRequestInTheOverviewAndTheThread() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        press(card("one"), "write-answer")
+        inCard(card("one"), "written-0").performTextInput("Wat")
+        settle()
+        go("project-overview")
+        rest()
+        compose
+            .onNode(hasTestTag("written-0") and hasAnyAncestor(hasTestTag("request")))
+            .assertTextContains("Wat")
+        go("back")
+        rest()
+        inCard(card("one"), "written-0").assertTextContains("Wat")
+        rest()
+        press(card("one"), "card-open")
+        compose
+            .onNode(hasTestTag("written-0") and hasAnyAncestor(hasTestTag("request")))
+            .performTextReplacement("Water")
+        go("back")
+        rest()
+        inCard(card("one"), "written-0").assertTextContains("Water")
+        inCard(card("one"), "send-answer").performScrollTo()
+        rest()
+        press(card("one"), "send-answer")
+        assertEquals(1, fake.answers("one").size)
+    }
+}
