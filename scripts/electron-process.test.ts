@@ -20,6 +20,8 @@ test("a check without a display brings its own screen, whatever size the machine
     "xvfb-run",
     ["-a", "-s", "-screen 0 1280x1024x24 -noreset", "app", "--smoke"],
   ]);
+  const large = onDisplay("app", [], { virtual: true, args: x11 }, "1600x1000");
+  expect(large[1]).toContain("-screen 0 1600x1000x24 -noreset");
 });
 
 test("a check on a real display starts the app itself", () => {

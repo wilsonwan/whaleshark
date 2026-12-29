@@ -31,6 +31,11 @@ export function commitOf(checkout: string, version: string): string {
   }
 }
 
+/** Whether a commit has a file at this path. */
+export function hasFile(checkout: string, commit: string, path: string): boolean {
+  return git(checkout, "ls-tree", "--name-only", commit, "--", path).trim() === path;
+}
+
 /** Writes the files of a commit into a folder, and leaves the clone as it was. */
 export function writeCommit(checkout: string, commit: string, folder: string): void {
   const archive = `${folder}.tar`;
