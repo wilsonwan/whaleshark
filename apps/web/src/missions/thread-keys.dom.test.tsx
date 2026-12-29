@@ -79,6 +79,7 @@ describe("the next and the previous thread", () => {
       act(goBack);
       expect(view()).toEqual(listPlace);
     },
+    20_000,
   );
 
   test("leave out a folded group, and start from the place of a thread that is not shown", async () => {

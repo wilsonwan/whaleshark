@@ -1107,7 +1107,8 @@ class QueueStateTest {
         assertEquals(UnsentState.UNSURE, message.state)
         controls.held.again(message)
         testScheduler.runCurrent()
-        assertEquals(sends[1], sends[2])
+        // The answer to it was lost, so it goes behind a turn that may run by now.
+        assertEquals(sends[1].changed { put("delivery", "queue") }, sends[2])
         assertEquals(3, sends.size)
         assertTrue(controls.failure!!.contains("reattach missing files"))
         assertEquals(files, controls.draft.attachments)
