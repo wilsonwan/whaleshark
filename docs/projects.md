@@ -119,8 +119,8 @@ The button beside the magnifying glass chooses what the list shows: **All projec
 ### Pin, mark and select
 
 Hold a row to select it, and press others to add them. **Archive** and a menu with the rest stand at
-the top: **Pin**, **Mark as unread**, and for one project also **Rename** and **Icon and colour**.
-The cross ends it. While rows are selected, no row moves.
+the top: **Pin**, **Mark as unread**, and for one project also **Rename**, **Icon and colour** and
+**Notifications**. The cross ends it. While rows are selected, no row moves.
 
 For one project you can also swipe. To the right pins it or takes the pin away. To the left opens
 **Rename** and **Archive**. An archived project has only **Bring back**.
@@ -390,7 +390,8 @@ than you allowed.
 ### Choose how much it notifies
 
 Open the menu of the project and choose **Notifications**. On your phone the menu is in the
-**Overview**. The choice is saved at once and counts on all your devices.
+**Overview**, or in the list once you select the project. The choice is saved at once and counts on
+all your devices.
 
 - **Everything**: also each time a thread ends a turn.
 - **Coordinator and what needs you**: the messages of the coordinator, and whatever waits for you.

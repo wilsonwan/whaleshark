@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MissionNotices
 import io.github.wilsonwan.whaleshark.protocol.Missions
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.theme.LineIcons
@@ -29,6 +30,7 @@ internal enum class MissionChoice(
     UNREAD("Mark as unread", LineIcons.circleDot, "mark as unread"),
     RENAME("Rename", LineIcons.pencil, "rename"),
     ICON("Icon", LineIcons.image, "change the icon of"),
+    NOTICES("Notifications", LineIcons.bell, "change the notifications of"),
     ARCHIVE("Archive", LineIcons.archive, "archive"),
     BRING_BACK("Bring back", LineIcons.archive, "bring back");
 
@@ -54,6 +56,7 @@ internal fun List<MissionRow>.choices(): List<MissionChoice> {
         if (any { it.unread }) MissionChoice.READ else MissionChoice.UNREAD,
         MissionChoice.RENAME.takeIf { size == 1 },
         MissionChoice.ICON.takeIf { size == 1 },
+        MissionChoice.NOTICES.takeIf { size == 1 && single().notify != null },
         MissionChoice.ARCHIVE,
     )
 }
@@ -122,6 +125,21 @@ internal class MissionChanges(private val machine: MachineSessions) {
                 }
             }
             current.busy = false
+        }
+    }
+
+    fun setNotices(row: MissionRow, notices: MissionNotices) {
+        val connection = machine.connection ?: return
+        failure = null
+        machine.scope.launch {
+            val result = machine.actions.missions(connection, Missions.notify(row.id, notices))
+            if (result is SessionResult.Failure)
+                failure =
+                    MissionFailure(
+                        MissionChoice.NOTICES,
+                        listOf(row.name),
+                        result.missionMessage(),
+                    )
         }
     }
 

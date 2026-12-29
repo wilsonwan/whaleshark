@@ -354,4 +354,53 @@ class ProjectChangesTest : ProjectListFixture() {
         settle()
         assertTrue(looks(fake).none { "color" in it })
     }
+
+    @Test
+    fun howMuchOneProjectNotifiesIsChosenInTheList() = runTest {
+        val fake = open()
+        hold("garden")
+        press("menu-1 selected")
+        tag("selected-NOTICES").assertTextContains("Coordinator and what needs you")
+        press("selected-NOTICES")
+        press("notices-nothing")
+        val sent = fake.params("missions.update").single()
+        assertEquals(setOf("id", "notify"), sent.keys)
+        assertEquals("nothing", sent.getValue("notify").jsonPrimitive.content)
+        tag("selection-end").assertDoesNotExist()
+        hold("garden")
+        press("menu-1 selected")
+        tag("selected-NOTICES").assertTextContains("Nothing")
+        press("selected-NOTICES")
+        dismissSheet("Notifications")
+        settle()
+        tag("selection-end").assertExists()
+        press(row("shop"))
+        press("menu-2 selected")
+        tag("selected-PIN").assertExists()
+        tag("selected-NOTICES").assertDoesNotExist()
+        assertEquals(1, fake.params("missions.update").size)
+    }
+
+    @Test
+    fun aFailedChoiceOfNotificationsIsSaidAboveTheList() = runTest {
+        val fake = open()
+        fake.failNext("missions.update", "internal", "The disk is full.")
+        fromSelection("garden", "NOTICES")
+        press("notices-all")
+        compose
+            .onNodeWithText(
+                "Could not change the notifications of \u201cGarden for the street\u201d. " +
+                    "The disk is full."
+            )
+            .assertExists()
+    }
+
+    @Test
+    fun aServerWithoutLevelsHasNoEntryForNotifications() = runTest {
+        open { project("garden", "Garden for the street", notify = null) }
+        hold("garden")
+        press("menu-1 selected")
+        tag("selected-RENAME").assertExists()
+        tag("selected-NOTICES").assertDoesNotExist()
+    }
 }

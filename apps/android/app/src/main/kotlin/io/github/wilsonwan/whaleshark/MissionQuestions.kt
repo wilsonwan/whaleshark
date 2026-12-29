@@ -73,6 +73,7 @@ internal fun MissionChoice.question(rows: List<MissionRow>) =
     when (this) {
         MissionChoice.RENAME -> MissionQuestion(this, rows.map { it.key }, rows.single().title)
         MissionChoice.ICON -> MissionQuestion(this, rows.map { it.key }, rows.single().icon)
+        MissionChoice.NOTICES,
         MissionChoice.ARCHIVE -> MissionQuestion(this, rows.map { it.key })
         else -> null
     }
@@ -94,6 +95,11 @@ internal fun AskMissions(
     when (question.choice) {
         MissionChoice.RENAME -> RenameDialog(question, row, changes(row), close)
         MissionChoice.ICON -> LookSheet(question, row, changes(row), close)
+        MissionChoice.NOTICES ->
+            NoticesSheet(row.notify, row.reachable, { close(false) }) { notices ->
+                if (notices.wire != row.notify) changes(row)?.setNotices(row, notices)
+                close(true)
+            }
         else ->
             Confirm(archiveQuestion(rows), "Archive", { close(false) }) {
                 act(MissionChoice.ARCHIVE, rows)
@@ -236,12 +242,22 @@ internal class OwnChoices(
     private val row: MissionRow,
     private val choose: (MissionChoice) -> Unit,
 ) {
-    /** The choices that are not about its chat being read, which it is there. */
+    /**
+     * The choices that are not about its chat being read, which it is there, and have no other
+     * place in the menu.
+     */
     val entries
         get() =
             listOf(row)
                 .choices()
-                .minus(setOf(MissionChoice.READ, MissionChoice.UNREAD, MissionChoice.ARCHIVE))
+                .minus(
+                    setOf(
+                        MissionChoice.READ,
+                        MissionChoice.UNREAD,
+                        MissionChoice.NOTICES,
+                        MissionChoice.ARCHIVE,
+                    )
+                )
                 .map { entry(it) }
 
     /** Archives the project after a question, or brings it back without one. */

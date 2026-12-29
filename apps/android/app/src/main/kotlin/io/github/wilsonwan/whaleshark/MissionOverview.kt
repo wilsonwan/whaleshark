@@ -186,27 +186,42 @@ internal fun MissionOverview(source: HomeSource, id: String, doors: MissionDoors
         }
     }
     if (choosing && row != null && desk != null)
-        NoticesSheet(row, desk, source.connected != null && !desk.busy) { choosing = false }
+        NoticesSheet(
+            row.notify,
+            source.connected != null && !desk.busy,
+            { choosing = false },
+        ) { notices ->
+            if (notices.wire != row.notify) desk.act(Missions.notify(desk.id, notices))
+        }
 }
 
+/** Chooses how much a project notifies, which is [notify] now. */
 @Composable
-private fun NoticesSheet(
-    row: EntityData.Mission,
-    desk: MissionDesk,
+internal fun NoticesSheet(
+    notify: String?,
     able: Boolean,
     close: () -> Unit,
+    choose: (MissionNotices) -> Unit,
 ) =
     PickSheet(
         "Notifications",
         "notices",
         noticeLevels.map { it.copy(enabled = able) },
-        row.notify,
+        notify,
         close,
     ) { chosen ->
-        MissionNotices.entries
-            .find { it.wire == chosen && chosen != row.notify }
-            ?.let { desk.act(Missions.notify(desk.id, it)) }
+        MissionNotices.entries.find { it.wire == chosen }?.let(choose)
     }
+
+internal fun noticesEntry(notify: String?, able: Boolean, tag: String, act: () -> Unit) =
+    MenuEntry(
+        "Notifications",
+        LineIcons.bell,
+        enabled = able,
+        tag = tag,
+        detail = noticeLevels.find { it.id == notify }?.name,
+        act = act,
+    )
 
 private fun missionMenu(
     row: EntityData.Mission,
@@ -216,17 +231,7 @@ private fun missionMenu(
     own: OwnChoices,
     notices: () -> Unit,
 ): List<MenuEntry> {
-    val level =
-        row.notify?.let {
-            MenuEntry(
-                "Notifications",
-                LineIcons.bell,
-                enabled = able,
-                tag = "project-notices",
-                detail = noticeLevels.find { level -> level.id == it }?.name,
-                act = notices,
-            )
-        }
+    val level = row.notify?.let { noticesEntry(it, able, "project-notices", notices) }
     if (row.archivedAt != null) return listOfNotNull(level, own.archive)
     return own.entries +
         listOfNotNull(

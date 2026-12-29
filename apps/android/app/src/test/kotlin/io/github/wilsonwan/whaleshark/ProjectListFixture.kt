@@ -44,6 +44,7 @@ abstract class ProjectListFixture : ShellFixture() {
         chat: String? = "chat-$name",
         icon: String = "",
         color: String? = null,
+        notify: String? = "coordinator-and-needs-you",
     ) =
         missions(
             missions.add(
@@ -54,6 +55,7 @@ abstract class ProjectListFixture : ShellFixture() {
                 needsYou = needsYou,
                 archivedAt = archivedAt,
                 color = color,
+                notify = notify,
             )
         )
 

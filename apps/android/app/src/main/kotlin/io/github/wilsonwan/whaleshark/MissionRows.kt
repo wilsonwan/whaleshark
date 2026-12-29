@@ -71,6 +71,8 @@ internal data class MissionRow(
     val color: MissionColor?,
     /** Whether its server keeps a colour. */
     val colors: Boolean,
+    /** See [EntityData.Mission.notify]. */
+    val notify: String?,
     /** The name of the computer, when there are several. */
     val computer: String?,
     val reachable: Boolean,
@@ -143,6 +145,7 @@ internal fun HomeSource.missionRow(
         mission.icon,
         mission.color,
         connected?.missionLooks == true,
+        mission.notify,
         name.takeIf { several },
         reachable = connected != null,
         stale = trouble != null && connected == null,
