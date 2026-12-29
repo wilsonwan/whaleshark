@@ -228,7 +228,12 @@ function AgentList({
                   />
                 }
                 note={
-                  <InstallNote agent={agent} setups={setups} className="relative self-stretch" />
+                  <InstallNote
+                    agent={agent}
+                    setups={setups}
+                    look="card"
+                    className="relative self-stretch"
+                  />
                 }
               />
             ))}

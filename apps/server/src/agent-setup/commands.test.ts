@@ -12,6 +12,7 @@ import { acpAdapter } from "../acp.ts";
 import { antigravity } from "../antigravity.ts";
 import { AgentEnvironments, inheritedAgentVariables } from "../agent-environment.ts";
 import { TestClock } from "../test-sessions.ts";
+import { nodeDownload, oldestNodeForPi } from "./pi-node.ts";
 import { installEnvironment, setupEnvironment, setupOffer, setupProgram } from "./commands.ts";
 import { setupAdapter } from "./test-adapter.ts";
 
@@ -296,6 +297,28 @@ test("an agent that is there is updated by its own command, and that is the comm
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("only Pi says what comes before its command, for an install and an update", () => {
+  const home = mkdtempSync(join(tmpdir(), "before-"));
+  try {
+    writeFileSync(join(home, "pi"), "#!/bin/bash\nexit 1", { mode: 0o700 });
+    const env = { HOME: home, PATH: home };
+    const words = `First gets Node.js ${nodeDownload.version} from nodejs.org, only for Pi, if this computer has no Node.js ${oldestNodeForPi.join(".")} or newer with npm.`;
+    for (const state of ["missing", "outdated"] as const)
+      expect(
+        agents
+          .map(({ id, setup }) => [id, setupOffer(setup!, env, state).install?.preparation])
+          .filter(([, preparation]) => preparation !== undefined),
+      ).toEqual([["pi", words]]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("each adapter with a script before its command has words for it", () => {
+  for (const { id, setup } of [...agents, ...hookSets])
+    expect(!!setup?.install?.preparation, id).toBe(!!setup?.install?.before);
 });
 
 test("an install has no program that asks for a password and keeps the agent's own switches", () => {

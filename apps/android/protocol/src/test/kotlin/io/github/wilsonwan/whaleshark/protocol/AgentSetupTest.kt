@@ -154,6 +154,10 @@ class AgentSetupTest {
             listOf("", command + "x", "\u0000", "a\tb", "\u007f", "x\u2028", "\u2029")) bad {
             install("command", text)
         }
+        assertNull(readAgentSetup(offer, "setup").install?.preparation)
+        val words = "🐋".repeat(300)
+        assertEquals(words, install("preparation", words).install?.preparation)
+        for (text in listOf("", words + "x")) bad { install("preparation", text) }
         val prefix = "https://example.test/?q="
         val docs = prefix + "x".repeat(300 - prefix.length)
         assertEquals(docs, install("docs", docs).install?.docs)

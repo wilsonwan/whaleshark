@@ -229,6 +229,31 @@ test("the ready agent is chosen by itself, and Continue saves it as the agent of
   );
 });
 
+test("the command of an install can be read on its card, but not where the card has no Install", async () => {
+  const { fake, source } = await liveSource({
+    entities: [settingsEntity({ agentPreferences: { off: { off: true } } })],
+  });
+  renderApp({ source, fresh: true });
+  await answerAgents(
+    fake,
+    ["other", "off", "lost"].map((id) => ({
+      ...agent(id, id),
+      state: id === "lost" ? "unknown" : "missing",
+      setup: sampleSetup,
+    })),
+  );
+  await heading("Pick your agent");
+  const group = (name: string) => within(screen.getByRole("group", { name }));
+  expect(group("other").getByRole("button", { name: "Install other" })).toBeTruthy();
+  const line = group("other").getByText("What will run").closest("details")!;
+  expect(line.open).toBe(false);
+  expect(line.textContent).toContain(sampleSetup.install!.command);
+  expect(group("off").getByRole("button", { name: "Turn on off" })).toBeTruthy();
+  expect(group("off").queryByText("What will run")).toBeNull();
+  expect(group("lost").getByRole("button", { name: "Check again" })).toBeTruthy();
+  expect(group("lost").queryByText("What will run")).toBeNull();
+});
+
 test("Continue waits for an agent, and the first that gets ready is chosen", async () => {
   const { fake, source } = await liveSource({ entities: [settingsEntity()] });
   const { user } = renderApp({ source, fresh: true });

@@ -51,6 +51,7 @@ export function setupOffer(
       ? {
           command: update ? display(update.program, update.args) : install.command,
           docs: install.docs,
+          ...(install.preparation && { preparation: install.preparation }),
           unattended: true,
         }
       : null,

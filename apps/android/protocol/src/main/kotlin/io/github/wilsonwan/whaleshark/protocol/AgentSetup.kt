@@ -7,11 +7,15 @@ import kotlinx.serialization.json.*
 
 data class AgentSetup(val install: InstallOffer?, val signIn: SignInOffer?)
 
-/** [unattended] is whether an install never asks anything. On an older server it may. */
+/**
+ * [unattended] is whether an install never asks anything. On an older server it may. [preparation]
+ * is what is done before the command, for people. An older server does not say it.
+ */
 data class InstallOffer(
     val command: String?,
     val docs: String,
     val unattended: Boolean = false,
+    val preparation: String? = null,
 )
 
 /**
@@ -211,6 +215,7 @@ internal fun readAgentSetup(value: JsonElement, path: String): AgentSetup {
                 offer.orNull("command", ::command),
                 docs(offer.required("docs"), offer.at("docs")),
                 offer.flag("unattended"),
+                if ("preparation" in offer.json) offer.text("preparation", 300) else null,
             )
         },
         f.orNull("signIn") { v, p ->

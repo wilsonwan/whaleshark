@@ -71,6 +71,8 @@ export const agentSetupSchema = z.object({
     .object({
       command: setupCommandSchema.nullable(),
       docs,
+      /** What is done before the command, for people. Absent when there is nothing, and from older servers. */
+      preparation: boundedText(300).optional(),
       /** Whether an install never asks anything. Absent from older servers, where it may. */
       unattended: z.literal(true).optional(),
     })

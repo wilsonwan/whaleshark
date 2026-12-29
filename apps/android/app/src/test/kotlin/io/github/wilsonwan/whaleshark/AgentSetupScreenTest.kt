@@ -132,6 +132,98 @@ class AgentSetupScreenTest : ShellFixture() {
         assertEquals(1, fake.params("agents.setupStart").size)
     }
 
+    private fun copied() =
+        app.getSystemService(ClipboardManager::class.java)
+            .primaryClip!!
+            .getItemAt(0)
+            .text
+            .toString()
+
+    @Test
+    fun whatAnInstallWillRunIsReadBeforeItAndStartsNothing() = runTest {
+        val first = "First gets a runtime from example.test."
+        val fake = open {
+            agents = setupAgents("missing", unattended = true, preparation = first)
+            setupStart = setupRun(action = INSTALL)
+        }
+        tag("install-command-future7")
+            .assertTextEquals("What will run")
+            .assertContentDescriptionEquals("What will run: Install Fixture")
+            .assertHeightIsAtLeast(48.dp)
+        tag("setup-command").assertDoesNotExist()
+        tag("setup-preparation").assertDoesNotExist()
+        tap("install-command-future7")
+        tag("setup-preparation").assertTextEquals(first)
+        tag("setup-command").assertTextEquals("fixture install")
+        tap("install-copy-future7")
+        assertEquals("fixture install", copied())
+        tap("install-command-future7")
+        tag("setup-command").assertDoesNotExist()
+        testScheduler.runCurrent()
+        assertTrue(fake.params("agents.setupStart").isEmpty())
+        tap("setup-install-future7")
+        testScheduler.runCurrent()
+        assertEquals(1, fake.params("agents.setupStart").size)
+        tag("install-command-future7").assertDoesNotExist()
+        tag("install-details-future7").assertExists()
+        tag("setup-command").assertDoesNotExist()
+    }
+
+    @Test
+    fun whatWillRunStaysOpenAsDetailsAndComesBackAfterCancel() = runTest {
+        val first = "First gets a runtime from example.test."
+        val fake = open {
+            agents = setupAgents("missing", unattended = true, preparation = first)
+            setupStart = setupRun(action = INSTALL)
+        }
+        fun isOpen(name: String, other: String) {
+            tag("install-$name-future7").assertExists()
+            tag("install-$other-future7").assertDoesNotExist()
+            tag("setup-preparation").assertTextEquals(first)
+            tag("setup-command").assertTextEquals("fixture install")
+        }
+        tap("install-command-future7")
+        val gate = fake.hold("agents.setupStart")
+        tap("setup-install-future7")
+        testScheduler.runCurrent()
+        isOpen("details", "command")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        fake.output("download")
+        testScheduler.runCurrent()
+        isOpen("details", "command")
+        tag("setup-output").assertTextEquals("download")
+        tap("setup-cancel-future7")
+        testScheduler.runCurrent()
+        fake.setupChange(setupRun(action = INSTALL, state = "stopped"))
+        testScheduler.runCurrent()
+        isOpen("command", "details")
+        tag("setup-output").assertDoesNotExist()
+        tag("agent-future7").assertContentDescriptionEquals("Fixture, Not installed")
+    }
+
+    @Test
+    fun anUpdateShowsItsCommandAndAnUnknownAgentOnlyOnItsPage() = runTest {
+        val fake = open {
+            agents = setupAgents("outdated", command = "fixture update", unattended = true)
+        }
+        tag("install-command-future7")
+            .assertContentDescriptionEquals("What will run: Update Fixture")
+        suspend fun becomes(state: String) {
+            fake.agents = setupAgents(state, unattended = true)
+            fake.restart()
+            testScheduler.runCurrent()
+        }
+        for (state in listOf("ready", "signed-out", "unknown")) {
+            becomes(state)
+            tag("install-command-future7").assertDoesNotExist()
+        }
+        tap("agent-future7")
+        tag("setup-install-future7").assertTextEquals("Install")
+        tap("install-command-future7")
+        tag("setup-command").assertTextEquals("fixture install")
+    }
+
     @Test
     fun aFailedInstallSaysWhyAndTriesAgain() = runTest {
         val fake = open {
@@ -145,18 +237,12 @@ class AgentSetupScreenTest : ShellFixture() {
         fake.setupChange(setupRun(action = INSTALL, state = "failed", reason = reason))
         testScheduler.runCurrent()
         compose.onNodeWithText(reason).assertExists()
+        tag("install-command-future7").assertDoesNotExist()
         tag("setup-output").assertDoesNotExist()
         tap("install-details-future7")
         tag("setup-output").assertTextEquals("no unzip")
         tap("install-copy-future7")
-        assertEquals(
-            "fixture install\n\nno unzip",
-            app.getSystemService(ClipboardManager::class.java)
-                .primaryClip!!
-                .getItemAt(0)
-                .text
-                .toString(),
-        )
+        assertEquals("fixture install\n\nno unzip", copied())
         tap("install-docs-future7")
         assertEquals("https://example.test/docs", shadowOf(app).nextStartedActivity.dataString)
         fake.failNext("agents.setupStart", "session_busy", "Wait for the session.")
@@ -164,6 +250,8 @@ class AgentSetupScreenTest : ShellFixture() {
         tap("setup-install-future7")
         testScheduler.runCurrent()
         compose.onNodeWithText("Wait for the session.").assertExists()
+        tag("install-details-future7").assertDoesNotExist()
+        tag("install-command-future7").assertExists()
         fake.setupStart = setupRun(2, INSTALL)
         tap("setup-install-future7")
         testScheduler.runCurrent()
@@ -593,6 +681,7 @@ class AgentSetupScreenTest : ShellFixture() {
     @Test
     fun documentationOnly() = runTest {
         val fake = open { agents = setupAgents("missing", command = null, sign = false) }
+        tag("install-command-future7").assertDoesNotExist()
         tag("setup-install-future7").assertTextEquals("How to install").performClick()
         assertEquals("https://example.test/docs", shadowOf(app).nextStartedActivity.dataString)
         tag("setup-signIn-future7").assertDoesNotExist()
