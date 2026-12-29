@@ -4,6 +4,7 @@ import type { AdapterOpenOptions, UsageEvent, UsageSoFar } from "./adapter.ts";
 import type { AcpHooks } from "./acp-hooks.ts";
 import {
   accountCalls,
+  addTokens,
   cumulativeDifference,
   difference,
   modelTotals,
@@ -22,7 +23,7 @@ import {
   type TokenRow,
 } from "./acp-tokens.ts";
 import { dollarMicros } from "./claude-code-usage.ts";
-import { isObject } from "./acp-updates.ts";
+import { isObject, type Fields } from "./acp-updates.ts";
 
 const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: null };
 const maxCost = 1_000_000_000_000n;
@@ -42,17 +43,24 @@ function usageEvent(
 
 export class AcpUsage {
   readonly #key: string;
-  readonly #report: AdapterOpenOptions["report"];
+  readonly #report: (event: UsageEvent) => void;
   readonly #drop: AdapterOpenOptions["drop"];
   readonly #promptUsage: AcpHooks["promptUsage"];
   readonly #reportsCost: boolean;
   #snapshot?: Counts;
   #runningTotal?: number;
   #countedCalls?: Counts;
+  #pendingSplit?: TokenCalls["unsplit"];
+  readonly #awaitingCalls: TokenRow[] = [];
   #byModel?: Map<string, Counts>;
   #highestCost?: number;
   #tokenBaseline: boolean;
   #costBaseline: boolean;
+  #tokenGap?: { snapshot?: Counts };
+  #costGap = false;
+  #late = false;
+  #costReported = false;
+  readonly #unpricedModels = new Set<string | null>();
   #currencyDropped = false;
   #turn?: TokenCalls & {
     model: string | null;
@@ -73,7 +81,7 @@ export class AcpUsage {
     this.#promptUsage = promptUsage;
     this.#reportsCost = reportsCost;
     this.#key = keyFor(id);
-    this.#report = open.report;
+    this.#report = (event) => open.report(this.#late ? { ...event, late: true } : event);
     this.#drop = open.drop;
     this.#costBaseline = this.#tokenBaseline = open.reference === undefined;
     if (open.reference !== id) return;
@@ -135,18 +143,56 @@ export class AcpUsage {
   }
 
   start(id?: string) {
+    this.#late = false;
+    this.#awaitingCalls.length = 0;
+    this.#tokenGap = undefined;
+    this.#costReported = false;
+    this.#unpricedModels.clear();
     if (
       (this.#tokenBaseline && this.#snapshot) ||
       (this.#costBaseline && this.#highestCost !== undefined)
     )
       this.#baseline(this.#totals(false));
+    this.#begin(this.#model(id), false);
+  }
+
+  #begin(model: string | null, measured: boolean) {
     this.#turn = {
-      model: this.#model(id),
-      measured: false,
+      model,
+      measured,
+      latest: measured ? this.#highestCost : undefined,
       mixed: false,
       calls: [],
+      unsplit: this.#late ? this.#pendingSplit : undefined,
       rows: new Map(),
     };
+  }
+
+  get acceptsCalls() {
+    return !!this.#promptUsage;
+  }
+
+  update(update: Fields, active: boolean) {
+    const call = update.sessionUpdate === "token_usage";
+    const tokens = call || update.cumulativeUsage !== undefined;
+    const cost = this.#reportsCost && update.cost != null;
+    if (!active && (!this.#promptUsage || (!tokens && !cost))) return;
+    if (!this.#turn) {
+      this.#late = true;
+      this.#begin(null, this.#costBaseline);
+      if (tokens && this.#tokenGap) {
+        this.#tokenBaseline = true;
+        this.#snapshot = this.#tokenGap.snapshot;
+        this.#tokenGap = undefined;
+      }
+      if (cost && this.#costGap) this.#costBaseline = true;
+    }
+    if (call) this.modelCall(update.model, update.usage);
+    else {
+      if (!this.#promptUsage || update.cost !== undefined) this.read(update.cost);
+      this.cumulative(update.cumulativeUsage);
+    }
+    if (this.#late) this.flush();
   }
 
   change(id?: string) {
@@ -170,6 +216,7 @@ export class AcpUsage {
 
   #clearCounts() {
     this.#snapshot = undefined;
+    this.#awaitingCalls.length = 0;
     this.#runningTotal = undefined;
     this.#countedCalls = undefined;
     this.#byModel = undefined;
@@ -241,19 +288,22 @@ export class AcpUsage {
     const turn = this.#turn;
     if (!turn) return;
     this.#turn = undefined;
+    if (!this.#late) this.#costGap = this.#costBaseline && turn.latest === undefined;
     this.#highestCost = turn.latest ?? this.#highestCost;
     this.#costBaseline = turn.measured;
     const model = turn.mixed ? null : turn.model;
     const { calls, cumulative, rows } = turn;
+    if (this.#late && calls[0] && this.#matchReportedCall(calls[0])) return;
     if (this.#runningTotal !== undefined || calls.length || turn.unsplit) {
       this.#byModel ??= new Map();
       if (this.#tokenBaseline) this.#snapshot ??= { ...zero, reasoning: 0 };
     }
-    let next = this.#promptUsage?.(turn.result, model);
+    let next = this.#late ? undefined : this.#promptUsage?.(turn.result, model);
     if (next && !cumulative && this.#byModel && this.#snapshot) {
       const change = cumulativeDifference(next, this.#snapshot);
       if (!change || !total(change)) next = undefined;
     }
+    this.#pendingSplit = next || cumulative ? undefined : turn.unsplit;
     if (cumulative && !next)
       return this.#emit(rows, this.#cumulativeDelta(cumulative, model, turn));
     if (next) {
@@ -270,14 +320,29 @@ export class AcpUsage {
       this.#tokenBaseline = !!delta || this.#reportsCost;
       if (this.#tokenBaseline) this.#snapshot = snapshot;
       if (!delta) this.#drop("invalid ACP token delta");
-      else if (count) calls.push({ model, ...delta });
+      else if (count) {
+        this.#awaitingCalls.push({ model: null, ...delta });
+        calls.push({ model, ...delta });
+      }
     } else if (calls.length && this.#tokenBaseline) {
       this.#countCalls(calls);
-    } else if (this.#promptUsage && !this.#byModel) {
+    } else if (this.#promptUsage && !this.#byModel && !this.#late) {
+      if (this.#tokenBaseline) this.#tokenGap = { snapshot: this.#snapshot };
       this.#tokenBaseline = false;
       this.#clearCounts();
     }
     this.#emit(rows, calls);
+  }
+
+  #matchReportedCall(call: TokenRow) {
+    for (const row of this.#awaitingCalls) {
+      if (row.model && call.model && row.model !== call.model) continue;
+      const left = cumulativeDifference(row, call);
+      if (!left) continue;
+      Object.assign(row, left);
+      return true;
+    }
+    return false;
   }
 
   #coversCalls(reading: Counts, calls: TokenRow[]) {
@@ -335,6 +400,12 @@ export class AcpUsage {
       if (calls.length) this.#countCalls(calls);
       return calls;
     }
+    if (!unsplit) {
+      if (split) {
+        for (const row of split) addTokens(this.#awaitingCalls, row.model, row);
+      } else addTokens(this.#awaitingCalls, null, delta);
+      for (const call of calls) this.#matchReportedCall(call);
+    }
     if (split) return split;
     if (unsplit && !calls.length)
       return [{ model: unsplit.total === total(delta) ? unsplit.model : null, ...delta }];
@@ -342,16 +413,27 @@ export class AcpUsage {
     return [{ model: id, ...delta }];
   }
 
+  #applySessionCost(rows: Map<string | null, number>, tokens: TokenRow[]) {
+    const models = this.#unpricedModels;
+    for (const row of tokens) if (models.size < 32) models.add(row.model);
+    this.#costReported ||= this.#costBaseline && rows.size > 0;
+    if (!this.#costReported || !models.size) return;
+    if (rows.size === 1) {
+      const [cost] = rows.values();
+      const [model] = models;
+      rows.clear();
+      rows.set(models.size === 1 ? model! : null, cost!);
+    }
+    for (const model of models) if (!rows.has(model)) rows.set(model, 0);
+    models.clear();
+  }
+
   #emit(rows: Map<string | null, number>, tokens: TokenRow[]) {
     const totals = this.#totals(
       this.#reportsCost ? this.#costBaseline : this.#tokenBaseline,
       this.#tokenBaseline,
     );
-    if (this.#costBaseline && tokens.length === 1 && tokens[0]?.model && rows.size === 1) {
-      const [cost] = rows.values();
-      this.#report({ ...usageEvent(tokens[0], cost!), totals });
-      return;
-    }
+    if (this.#reportsCost) this.#applySessionCost(rows, tokens);
     const events: UsageEvent[] = [];
     for (const [model, amount] of rows)
       if (!tokens.some((row) => row.model === model))

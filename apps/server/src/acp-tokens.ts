@@ -139,6 +139,10 @@ export function customAcpUsage(result: unknown, model: string | null): TokenRow 
   return { ...row, model: modelId(model), ...cacheFields(value) };
 }
 
+function withoutCacheSplit(row: Counts): Counts {
+  return { ...row, input: total(row) - row.output, cacheRead: 0, cacheWrite: 0 };
+}
+
 export function readCumulative(value: unknown): Cumulative | TotalOnly | undefined {
   if (!isObject(value)) return;
   const session = counts(value);
@@ -148,15 +152,35 @@ export function readCumulative(value: unknown): Cumulative | TotalOnly | undefin
   if (!Array.isArray(value.models) || !value.models.length || value.models.length > 32)
     return result;
   const models: TokenRow[] = [];
+  const unsplit = new Map<string, Fields>();
+  let pending = 0;
   const sum = { ...empty };
   for (const entry of value.models as unknown[]) {
     if (!isObject(entry) || !isObject(entry.usage)) return result;
     const model = modelId(entry.model);
     const part = counts(entry.usage);
-    if (!model || !part || "total" in part || models.some((row) => row.model === model))
+    if (!model || !part || unsplit.has(model) || models.some((row) => row.model === model))
       return result;
+    if ("total" in part) {
+      unsplit.set(model, entry.usage);
+      pending += part.total;
+      continue;
+    }
     if (!combine(sum, part)) return result;
     models.push({ model, ...part, ...cacheFields(entry.usage) });
+  }
+  if (unsplit.size) {
+    if (!session || "total" in session) return result;
+    const rest = cumulativeDifference(session, sum);
+    if (!rest || pending > total(rest)) return result;
+    const allOutput = rest.output === total(rest);
+    for (const [model, fields] of unsplit) {
+      if (!allOutput && rest.output > 0 && fields.totalTokens !== total(rest)) continue;
+      const outputTokens = allOutput ? fields.totalTokens : rest.output;
+      const part = counts({ ...fields, outputTokens });
+      if (!part || "total" in part || !combine(sum, part)) return result;
+      models.push({ model, ...part, ...cacheFields(fields) });
+    }
   }
   const complete = total(sum) === value.totalTokens;
   const current = counts({
@@ -172,7 +196,7 @@ export function readCumulative(value: unknown): Cumulative | TotalOnly | undefin
   if (!remaining) return result;
   if (total(remaining) > 0) {
     if (models.length === 32) return result;
-    models.push({ model: null, ...remaining });
+    models.push({ model: null, ...withoutCacheSplit(remaining) });
   }
   return {
     counts: current,
@@ -297,7 +321,7 @@ export function withPromptDetails(current: Cumulative, reply: Cumulative): Cumul
       writeReported: current.writeReported || reply.writeReported,
     };
   const { models } = current;
-  if (models.length) addTokens(models, null, extra);
+  if (models.length) addTokens(models, null, withoutCacheSplit(extra));
   return { ...reply, counts, models };
 }
 
@@ -407,7 +431,7 @@ export function recordCall(turn: TokenCalls, model: unknown, value: unknown): bo
   return addTokens(calls, id, call, cacheFields(value));
 }
 
-function addTokens(rows: TokenRow[], id: string | null, call: Counts, cache?: CacheFields) {
+export function addTokens(rows: TokenRow[], id: string | null, call: Counts, cache?: CacheFields) {
   let row = rows.find((entry) => entry.model === id);
   if (!row && rows.length === 32) {
     id = null;

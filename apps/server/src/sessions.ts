@@ -6414,7 +6414,7 @@ export class Sessions implements ToolSessions {
           turn.untaken = untaken;
           return;
         }
-        if (event.usagePending) live.pendingResult = live.usageTurn;
+        live.pendingResult = event.usagePending ? live.usageTurn : undefined;
         if (turn.stop && (!turn.stop.by || event.outcome === "interrupted"))
           return this.#settle(live, { kind: "stopped" });
         if (event.outcome === "failed") {
@@ -6486,7 +6486,6 @@ export class Sessions implements ToolSessions {
       case "usage": {
         const usageTurn = event.late ? (live.pendingResult ?? live.usageTurn) : live.usageTurn;
         if (!usageTurn) return this.#drop(live, "usage before the first turn");
-        if (event.late && !event.more) live.pendingResult = undefined;
         const model =
           typeof event.model === "string" ? live.secrets.scrub(event.model) : event.model;
         const usage = { ...event, model };

@@ -56,14 +56,15 @@ test("only adapters that already read prompt usage request model calls", () => {
   });
 });
 
-test("per-call token counts combine by model, with cost on the matching row", () => {
-  const { usage, finish, drop } = track(undefined, true);
+test("per-call token counts combine by model with one shared session charge", () => {
+  const { usage, finish, drop } = track(undefined, true, undefined, customAcpUsage);
   usage.modelCall("selected", full);
   usage.modelCall("second", { totalTokens: 10, outputTokens: 3, thoughtTokens: null });
   usage.modelCall("selected", full);
   usage.read(usd);
   const rows = finish({ usage: full });
   expect(rows).toMatchObject([
+    { model: null, input: 0, output: 0, cost: 1_000_000, more: true },
     {
       model: "selected",
       input: 20,
@@ -71,13 +72,36 @@ test("per-call token counts combine by model, with cost on the matching row", ()
       cacheWrite: 2,
       output: 12,
       reasoning: 4,
-      cost: 1_000_000,
+      cost: 0,
       more: true,
     },
-    { model: "second", input: 7, output: 3, reasoning: null, cost: null, totals: { cost: "1" } },
+    { model: "second", input: 7, output: 3, reasoning: null, cost: 0, totals: { cost: "1" } },
   ]);
   expect(rows[0]).not.toHaveProperty("totals");
   expect(drop).not.toHaveBeenCalled();
+});
+
+test("a delayed call already covered by the reply cannot be charged again", () => {
+  const { usage, finish } = track();
+  usage.prompt({ usage: full });
+  usage.flush();
+  usage.update({ sessionUpdate: "token_usage", model: "selected", usage: full }, false);
+  expect(finish().filter((row) => !row.totalsOnly)).toMatchObject([
+    { model: "selected", input: 10, output: 6, cacheRead: 3, cacheWrite: 1 },
+  ]);
+  usage.cumulative({ ...two, cachedReadTokens: 3, cachedWriteTokens: 1 });
+  expect(finish()).toMatchObject([{ input: 8, output: 2 }]);
+});
+
+test("a total for one model cannot cover a new call on another model between prompts", () => {
+  const { usage, finish } = track();
+  usage.cumulative({ ...one, models: [{ model: "first", usage: one }] });
+  usage.flush();
+  usage.update({ sessionUpdate: "token_usage", model: "second", usage: one }, false);
+  expect(finish()).toMatchObject([
+    { model: "first", input: 14, output: 6 },
+    { model: "second", input: 14, output: 6, late: true },
+  ]);
 });
 
 test("the last total replaces earlier reports and covers calls on child sessions too", () => {
@@ -302,6 +326,52 @@ test("a corrected model breakdown at the same total replaces the saved cache spl
     ],
   });
   expect(next.finish().at(-1)).toMatchObject({ model: "first", input: 4, cacheRead: 1 });
+});
+
+test("a partial model list leaves ambiguous cache reads and input unattributed", () => {
+  const { usage, finish } = track();
+  usage.cumulative({
+    totalTokens: 20,
+    inputTokens: 20,
+    cachedReadTokens: 5,
+    models: [{ model: "first", usage: { totalTokens: 10, inputTokens: 10 } }],
+  });
+  expect(finish()).toMatchObject([
+    { model: "first", input: 5, cacheRead: 0 },
+    { model: null, input: 10, cacheRead: 5 },
+  ]);
+});
+
+test("a total-only model can account for the rest of a session breakdown", () => {
+  const { usage, finish } = track();
+  usage.cumulative({
+    totalTokens: 30,
+    inputTokens: 20,
+    outputTokens: 10,
+    models: [
+      { model: "first", usage: { totalTokens: 20, inputTokens: 20 } },
+      { model: "second", usage: { totalTokens: 10 } },
+    ],
+  });
+  expect(finish()).toMatchObject([
+    { model: "first", input: 20, output: 0 },
+    { model: "second", input: 0, output: 10 },
+  ]);
+});
+
+test("an ambiguous total-only model leaves the known model intact", () => {
+  const { usage, finish } = track();
+  usage.cumulative({
+    ...two,
+    models: [
+      { model: "first", usage: one },
+      { model: "second", usage: { totalTokens: 5 } },
+    ],
+  });
+  expect(finish()).toMatchObject([
+    { model: "first", input: 14, output: 6 },
+    { model: null, input: 8, output: 2 },
+  ]);
 });
 
 test("a partial model list keeps its cache counts when the other tokens are output", () => {
@@ -599,6 +669,17 @@ test("a complete model split can supply the counts and label for a reported cost
   usage.read(usd);
   expect(finish()).toMatchObject([
     { model: "actual", input: 10, output: 6, cacheRead: 3, cacheWrite: 1, cost: 1_000_000 },
+  ]);
+});
+
+test("a delayed charge for a single model keeps that model and its token counts", () => {
+  const { usage, finish } = track(undefined, true, undefined, customAcpUsage);
+  usage.modelCall("actual", one);
+  usage.flush();
+  usage.update({ sessionUpdate: "usage_update", cost: usd }, false);
+  expect(finish()).toMatchObject([
+    { model: "actual", input: 14, output: 6, cost: null },
+    { model: "actual", input: 0, output: 0, cost: 1_000_000, late: true },
   ]);
 });
 
@@ -906,6 +987,17 @@ test("a total-only call can identify a matching session reading", () => {
   usage.cumulative(two);
   expect(finish()).toMatchObject([{ model: null, input: 8, output: 2 }]);
   expect(drop).not.toHaveBeenCalled();
+});
+
+test("a total-only call and its matching breakdown can both arrive between prompts", () => {
+  const { usage, finish } = track();
+  usage.flush();
+  const usageOnly = { totalTokens: 20 };
+  usage.update({ sessionUpdate: "token_usage", model: "actual", usage: usageOnly }, false);
+  usage.update({ sessionUpdate: "usage_update", cumulativeUsage: one }, false);
+  expect(finish().filter((row) => !row.totalsOnly)).toMatchObject([
+    { model: "actual", input: 14, output: 6, late: true },
+  ]);
 });
 
 test("unsafe counts and impossible splits never turn into charges", () => {

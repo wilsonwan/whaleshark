@@ -1891,7 +1891,7 @@ describe("a turn stopped by a plan limit", () => {
     expect(data(session).queue?.count).toBe(0);
   });
 
-  test("the late result belongs to the failed turn and the automatic turn starts accounting on the user item", async () => {
+  test("late reports stay on the failed turn when the automatic turn starts", async () => {
     const scene = setup();
     const { sessions, start, settings, clock, report, db } = scene;
     settings.update("person", { continueAfterLimit: true });
@@ -1915,10 +1915,11 @@ describe("a turn stopped by a plan limit", () => {
     await tick();
     const totals = { cost: "0.000009", models: [] };
     report({ ...usage, late: true });
+    report({ ...usage, input: 1, late: true });
     report({ ...usage, totals });
     report({ type: "turn-ended", outcome: "done" });
     expect(db.prepare("SELECT input,turn_seq,at FROM usage ORDER BY id").all()).toEqual([
-      { input: 8, turn_seq: 1, at: end },
+      { input: 9, turn_seq: 1, at: end },
       { input: 4, turn_seq: 4, at: clock.now() },
     ]);
     expect(continued(scene, session)[0]?.seq).toBe(4);

@@ -154,18 +154,15 @@ export class AcpMapping {
     this.#model = next;
   }
 
-  conversation(update: Fields, context: boolean) {
-    if (!this.#running) return;
-    if (update.sessionUpdate === "compaction_update")
+  conversation(update: Fields, context: boolean, active = this.#running) {
+    if (update.sessionUpdate === "compaction_update" && active)
       this.#compactions.update(update, this.#turn, this.#manual, maxToolCalls, () =>
         this.#finishText(),
       );
-    else if (update.sessionUpdate === "token_usage")
-      this.#usage?.modelCall(update.model, update.usage);
-    else if (update.sessionUpdate === "usage_update") {
-      this.#usage?.read(update.cost);
-      this.#usage?.cumulative(update.cumulativeUsage);
-      this.#compactions.usage(update, context);
+    else if (update.sessionUpdate === "token_usage" || update.sessionUpdate === "usage_update") {
+      this.#usage?.update(update, active);
+      if (active && update.sessionUpdate === "usage_update")
+        this.#compactions.usage(update, context);
     }
   }
   #running = false;
@@ -287,7 +284,11 @@ export class AcpMapping {
       if (!stored.trustOnly) this.#remember(this.#past, id);
     }
     this.#forgetTurn();
-    this.#sink.report({ type: "turn-ended", ...end });
+    this.#sink.report({
+      type: "turn-ended",
+      ...end,
+      ...(this.#usage?.acceptsCalls && { usagePending: true }),
+    });
   }
 
   /** Adds the tool calls that still waited for their details. Call it before the exit is reported. */

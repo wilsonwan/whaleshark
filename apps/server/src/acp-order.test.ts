@@ -1841,7 +1841,7 @@ const optionState = (model: string, mode = "accept-edits") => ({
 const updateOf = (update: object, sessionId = "a1") =>
   line({ method: "session/update", params: { sessionId, update } });
 
-test("only the active session can contribute token updates to a prompt", async () => {
+test("only the active session reports tokens before and after the reply", async () => {
   const call = {
     sessionUpdate: "token_usage",
     model: "one",
@@ -1856,20 +1856,64 @@ test("only the active session can contribute token updates to a prompt", async (
         updateOf(call, "other") +
         updateOf(call) +
         response(id, { stopReason: "end_turn" }) +
-        updateOf(call)
+        updateOf({ ...call, model: "two" }) +
+        updateOf(call, "other") +
+        updateOf({ sessionUpdate: "available_commands_update", availableCommands: [] })
       );
     },
     "session/new",
     { ...conversationHooks, promptUsage: copilot.promptUsage },
   );
   await run.session.startTurn("work", []);
-  await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+  await settle(() => expect(run.events.at(-1)?.type).toBe("commands"));
+  expect(run.events.filter((event) => event.type === "turn-ended")).toMatchObject([
+    { outcome: "done", usagePending: true },
+  ]);
   expect(run.sent[0]?.params.clientCapabilities).toMatchObject({
     session: { tokenUsage: {}, notices: {}, compaction: {} },
   });
   expect(run.events.filter((event) => event.type === "usage")).toMatchObject([
     { input: 8, output: 2, model: "one" },
+    { input: 8, output: 2, model: "two", late: true },
   ]);
+  await run.session.close();
+});
+
+test("a call between prompts counts once when the session total catches up", async () => {
+  const counts = { inputTokens: 8, outputTokens: 2, totalTokens: 10 };
+  const cumulative = (input: number) =>
+    updateOf({
+      sessionUpdate: "usage_update",
+      size: 100,
+      used: input,
+      cumulativeUsage: { inputTokens: input, outputTokens: 2, totalTokens: input + 2 },
+    });
+  let first = true;
+  const run = await peer(
+    optionState("one"),
+    ({ method, id }) => {
+      if (method === "_whaleshark/turn") return response(id, {});
+      if (method !== "session/prompt") return "";
+      const update = first ? "" : cumulative(11);
+      first = false;
+      return update + response(id, { stopReason: "end_turn" });
+    },
+    "session/new",
+    { ...conversationHooks, promptUsage: copilot.promptUsage },
+  );
+  await run.session.startTurn("first", []);
+  await settle(() => expect(run.events.at(-1)?.type).toBe("turn-ended"));
+  run.send(updateOf({ sessionUpdate: "token_usage", model: "two", usage: counts }) + cumulative(9));
+  await run.session.startTurn("next", []);
+  await settle(() =>
+    expect(run.events.filter((event) => event.type === "turn-ended")).toHaveLength(2),
+  );
+  expect(run.events.filter((event) => event.type === "usage" && !event.totalsOnly)).toMatchObject([
+    { model: "two", input: 8, output: 2, late: true },
+    { model: null, input: 1, output: 0, late: true },
+    { model: "one", input: 2, output: 0 },
+  ]);
+  expect(run.events.filter((event) => event.type === "context")).toHaveLength(1);
   await run.session.close();
 });
 

@@ -7,6 +7,8 @@ import {
   type PriceRow,
   type Result,
 } from "@whaleshark/protocol";
+import { customAcpUsage } from "../acp-tokens.ts";
+import { AcpUsage } from "../acp-usage.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { UsageHistory } from "./history.ts";
@@ -46,6 +48,53 @@ function setup() {
     });
   return { db, clock, history: open(), open };
 }
+
+test.each(["before the reply", "after the reply", "before the total"])(
+  "a shared ACP charge %s covers both models without an additional estimate",
+  async (when) => {
+    const { db, history } = setup();
+    const turn = { seq: 1, at: 11 };
+    const usage = new AcpUsage(
+      "conversation",
+      {
+        reference: undefined,
+        report(event) {
+          if (event.type === "usage") history.record(session, turn, event);
+        },
+        drop: (reason) => {
+          throw new Error(reason);
+        },
+      },
+      customAcpUsage,
+      true,
+    );
+    usage.start("m");
+    usage.modelCall("m", { inputTokens: 20, totalTokens: 20 });
+    usage.modelCall("other", { outputTokens: 10, totalTokens: 10 });
+    const cost = { amount: 1, currency: "USD" };
+    if (when !== "after the reply") usage.read(cost);
+    if (when === "before the total")
+      usage.update(
+        { sessionUpdate: "usage_update", cumulativeUsage: { totalTokens: 30, outputTokens: 10 } },
+        true,
+      );
+    usage.flush();
+    if (when === "after the reply") usage.update({ sessionUpdate: "usage_update", cost }, false);
+    const report = await usageReport(history, params, [rate, { ...rate, model: "other" }]);
+    expect(report.totals).toMatchObject({
+      turns: 1,
+      input: 20,
+      output: 10,
+      reportedCostMicros: 1_000_000,
+      estimatedCostMicros: 0,
+      unpricedTokens: 0,
+      priced: "reported",
+    });
+    expect(usageReportResultSchema.safeParse(report).success).toBe(true);
+    history.stop();
+    db.close();
+  },
+);
 
 test("half a million turns with identical timestamps are counted and the next row prunes the oldest", async () => {
   const { db, clock, history } = setup();

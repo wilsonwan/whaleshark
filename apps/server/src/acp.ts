@@ -1145,18 +1145,18 @@ class AcpSession implements AdapterSession {
         }
         return;
       }
-      if (this.#phase.type === "prompting") {
-        this.#steering?.receive(update);
-        if (this.#answered) return;
-        if (
-          update.sessionUpdate === "usage_update" ||
-          update.sessionUpdate === "token_usage" ||
-          update.sessionUpdate === "compaction_update"
-        ) {
-          this.#mapping.conversation(update, !!this.#hooks.contextUsage);
-          return;
-        }
+      const prompting = this.#phase.type === "prompting";
+      if (prompting) this.#steering?.receive(update);
+      const active = prompting && !this.#answered;
+      if (
+        update.sessionUpdate === "token_usage" ||
+        update.sessionUpdate === "usage_update" ||
+        (active && update.sessionUpdate === "compaction_update")
+      ) {
+        this.#mapping.conversation(update, !!this.#hooks.contextUsage, active);
+        return;
       }
+      if (prompting && this.#answered) return;
       if (
         update.sessionUpdate === "subagent_update" &&
         this.#phase.type === "prompting" &&
