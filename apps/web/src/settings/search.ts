@@ -155,6 +155,11 @@ export const settingsItems: readonly SettingsItem[] = [
   },
   {
     page: "sessions",
+    name: "Snooze choices",
+    terms: "remind later this evening tomorrow times menu put away",
+  },
+  {
+    page: "sessions",
     name: "Written by",
     terms: "title writer titles branch names pull request dictation clean-up model API",
   },

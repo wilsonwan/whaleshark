@@ -1,29 +1,21 @@
 import { AlarmClock, Archive, MailOpen, Pin, PinOff, X } from "lucide-react";
 import { IconButton } from "../ui/IconButton";
-import { Menu, MenuItem, MenuSubmenu } from "../ui/Menu";
-import { useSource } from "./data";
+import { Menu, MenuItem, MenuSubmenu, unlessInDialog } from "../ui/Menu";
 import type { Session } from "./model";
-import { snoozeChoices } from "./RowMenu";
 import { countSessions, type SelectionAction } from "./selection";
+import { SnoozeItems } from "./SnoozeItems";
+import type { SnoozeUntil } from "./snooze-times";
 
 export interface SelectionActionsProps {
   applicable: Record<SelectionAction, readonly Session[]>;
   busy: boolean;
-  act: (action: SelectionAction, until?: number) => void;
+  act: (action: SelectionAction, until?: SnoozeUntil) => void;
 }
 
 function pinning({ applicable }: SelectionActionsProps) {
   return applicable.pin.length || !applicable.unpin.length
     ? ({ action: "pin", label: "Pin", icon: <Pin /> } as const)
     : ({ action: "unpin", label: "Unpin", icon: <PinOff /> } as const);
-}
-
-function SnoozeItems({ act, applicable }: Pick<SelectionActionsProps, "act" | "applicable">) {
-  return snoozeChoices(useSource(), applicable.snooze).map((choice) => (
-    <MenuItem key={choice.label} onClick={() => act("snooze", choice.until(Date.now()))}>
-      {choice.label}
-    </MenuItem>
-  ));
 }
 
 export function SelectionMenuItems(props: SelectionActionsProps) {
@@ -43,7 +35,7 @@ export function SelectionMenuItems(props: SelectionActionsProps) {
         Mark as read
       </MenuItem>
       <MenuSubmenu label="Snooze" icon={<AlarmClock />} disabled={off("snooze")}>
-        <SnoozeItems act={act} applicable={applicable} />
+        <SnoozeItems sessions={applicable.snooze} snooze={(until) => act("snooze", until)} />
       </MenuSubmenu>
       <MenuItem icon={<Archive />} disabled={off("archive")} onClick={() => act("archive")}>
         Archive
@@ -83,9 +75,10 @@ export function SelectionBar({
       />
       <Menu
         align="end"
+        finalFocus={unlessInDialog}
         trigger={<IconButton label="Snooze" icon={<AlarmClock />} disabled={off("snooze")} />}
       >
-        <SnoozeItems act={act} applicable={applicable} />
+        <SnoozeItems sessions={applicable.snooze} snooze={(until) => act("snooze", until)} />
       </Menu>
       <IconButton
         label="Archive"

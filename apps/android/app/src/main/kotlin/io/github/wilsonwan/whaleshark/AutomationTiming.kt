@@ -250,7 +250,7 @@ private fun RepeatSheet(time: TimeDraft, close: () -> Unit, change: (TimeDraft) 
 }
 
 @Composable
-private fun DateSheet(
+internal fun DateSheet(
     current: LocalDate,
     now: ZonedDateTime,
     words: TimeWords,

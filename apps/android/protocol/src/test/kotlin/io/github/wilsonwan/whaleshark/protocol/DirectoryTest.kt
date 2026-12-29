@@ -87,6 +87,26 @@ class DirectoryTest {
     }
 
     @Test
+    fun aSessionIsBackFromASnoozeUntilItIsReadOrMovesOn() {
+        assertEquals(null, readSession().wokeAt)
+        assertEquals(false, readSession().back)
+        val woken = readSession(""","unread":true,"wokeAt":2""")
+        assertEquals(2L, woken.wokeAt)
+        assertTrue(woken.back)
+        assertEquals(false, woken.copy(unread = false).back)
+        assertEquals(false, woken.copy(lastActivity = 3).back)
+        assertEquals(
+            listOf(5L, 9L),
+            listOf(5L, 1L).map {
+                woken.copy(lastActivity = it, wokeAt = if (it == 5L) 2 else 9).movedAt
+            },
+        )
+        for (bad in listOf("null", "-1", "0.5", "\"1\"")) assertLeftOut(
+            session(""","wokeAt":$bad""")
+        )
+    }
+
+    @Test
     fun archivedCountIsOptionalAndSafe() {
         fun machine(value: String) =
             entity("machine", """{"name":"box","archivedSessions":$value}""")

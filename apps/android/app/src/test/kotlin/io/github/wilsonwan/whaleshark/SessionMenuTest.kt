@@ -9,8 +9,13 @@ import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.SESSION_LINKS
 import io.github.wilsonwan.whaleshark.protocol.archiveSession
 import io.github.wilsonwan.whaleshark.saved.Settings
+import io.github.wilsonwan.whaleshark.saved.SnoozeDay
+import io.github.wilsonwan.whaleshark.saved.SnoozeTime
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.Turn
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -149,6 +154,77 @@ class SessionMenuTest : ShellFixture() {
         more("s1")
         choose("Wake now")
         assertEquals(JsonNull, fake.params("sessions.snooze").last()["until"])
+    }
+
+    private val inThreeDays = LocalDate.now().plusDays(3)
+
+    @Test
+    fun snoozeForALengthOfOnesOwn() = runTest {
+        val fake = openList()
+        more("s1")
+        choose("Snooze")
+        choose("Choose a time…")
+        tap("snooze-while")
+        tag("snooze-count").assertTextContains("2")
+        tag("snooze-HOURS").assertIsSelected()
+        tag("snooze-count").performTextReplacement("0")
+        tag("snooze-line").assertTextEquals("Enter a whole number from 1.")
+        tag("snooze-submit").assertIsNotEnabled()
+        tag("snooze-count").performTextReplacement("40")
+        tap("snooze-MINUTES")
+        compose.activityRule.scenario.recreate()
+        awaitTag("snooze-count")
+        tag("snooze-count").assertTextContains("40")
+        tag("snooze-MINUTES").assertIsSelected()
+        tag("snooze-line").assertTextContains("Comes back ", substring = true)
+        val before = System.currentTimeMillis()
+        tap("snooze-submit")
+        flush()
+        val until = fake.params("sessions.snooze").single()["until"]!!.jsonPrimitive.long
+        assertTrue(until - before in 40 * 60_000L..41 * 60_000L)
+        compose.onNodeWithText("Session snoozed").assertExists()
+        tap("undo")
+        flush()
+        assertEquals(JsonNull, fake.params("sessions.snooze").last()["until"])
+    }
+
+    @Test
+    fun snoozeUntilADateAndTimeOfOnesOwn() = runTest {
+        val fake = openList()
+        more("s1")
+        choose("Snooze")
+        choose("Choose a time…")
+        tap("menu-back")
+        choose("Choose a time…")
+        tap("snooze-date")
+        tap("date-$inThreeDays")
+        tap("snooze-time")
+        tag("hours").performScrollToNode(hasTestTag("hour-14"))
+        tap("hour-14")
+        tag("minutes").performScrollToNode(hasTestTag("minute-5"))
+        tap("minute-5")
+        tap("confirm")
+        val words = TimeWords(ZoneId.systemDefault(), hours24 = false)
+        val until = inThreeDays.atTime(14, 5).atZone(words.zone).toInstant().toEpochMilli()
+        tag("snooze-line")
+            .assertTextEquals("Comes back ${words.coming(until, System.currentTimeMillis())}")
+        tap("snooze-submit")
+        flush()
+        assertEquals(JsonPrimitive(until), fake.params("sessions.snooze").single()["until"])
+    }
+
+    @Test
+    fun theSnoozeMenuFollowsTheSharedSetting() = runTest {
+        openList()
+        compose.runOnIdle {
+            app.shared[Settings.snoozeTimes] =
+                listOf(SnoozeTime.At(SnoozeDay.TOMORROW, LocalTime.of(7, 30)))
+        }
+        more("s1")
+        choose("Snooze")
+        tag("snooze-tomorrow-07:30").assertExists()
+        text("For 1 hour").assertDoesNotExist()
+        text("Choose a time…").assertExists()
     }
 
     @Test fun keepPrivateFiles() = deletePrivateFiles(false)
@@ -447,13 +523,10 @@ class SessionMenuTest : ShellFixture() {
         choose("Mark as read")
         more("s1")
         choose("Snooze")
-        for (option in
-            listOf(
-                "For 1 hour",
-                "For 3 hours",
-                "Until tomorrow at 9:00 AM",
-                "Until Monday at 9:00 AM",
-            )) text(option).assertExists()
+        for (option in listOf("For 1 hour", "For 3 hours", "Tomorrow", "Choose a time…")) text(
+                option
+            )
+            .assertExists()
         text("Until I wake it").assertDoesNotExist()
         choose("For 3 hours")
         tap("snoozed")

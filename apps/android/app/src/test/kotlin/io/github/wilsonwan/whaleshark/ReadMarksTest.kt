@@ -217,6 +217,37 @@ class ReadMarksTest : ConversationFixture() {
     }
 
     @Test
+    fun aSnoozeThatEndsInViewIsSeenWhereverTheTimelineStands() = runTest {
+        val machine = open(1050)
+        await(hasText("message 1050"))
+        marks(machine)
+        suspend fun wake(at: Long) {
+            machine.change(FakeMachine.session("s").sessionData { put("snoozedUntil", at) })
+            settle()
+            machine.change(
+                FakeMachine.session("s").sessionData {
+                    put("unread", true)
+                    put("wokeAt", at)
+                }
+            )
+            settle()
+            settle()
+        }
+        wake(1_000)
+        marks(machine, 1050)
+        assertFalse(machine.directory.snapshot.value.sessions().single().session.unread)
+        timeline.performScrollToKey("u1010")
+        await(hasTestTag("jump-latest"))
+        wake(2_000)
+        marks(machine, 1050, 1050)
+        visible.value = false
+        compose.awaitNodes(hasTestTag("conversation"), 0)
+        wake(3_000)
+        marks(machine, 1050, 1050)
+        assertTrue(machine.directory.snapshot.value.sessions().single().session.back)
+    }
+
+    @Test
     fun wideRowDialogsDeferReadsUntilDismissal() = runTest {
         val fake = openFromList()
         RuntimeEnvironment.setQualifiers("w840dp-h900dp")

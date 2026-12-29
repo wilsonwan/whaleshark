@@ -12,7 +12,13 @@ import {
   type ReactNode,
 } from "react";
 import { currentView, useHistory } from "../history/history";
-import { drawers as allDrawers, toggleDrawer, useLayout, type Drawer } from "../layout/layout";
+import {
+  drawers as allDrawers,
+  showSidebar,
+  toggleDrawer,
+  useLayout,
+  type Drawer,
+} from "../layout/layout";
 import { privateFilesFeature, type Result } from "@whaleshark/protocol";
 import { Checkbox } from "../ui/Checkbox";
 import { fileSize } from "../files";
@@ -73,6 +79,8 @@ import { RowMenuItems } from "./RowMenu";
 import { GroupHeading, ProjectGroupHeading } from "./ProjectGroupHeading";
 import { applicable, countSessions, rowsBetween, type SelectionAction } from "./selection";
 import { SelectionBar, SelectionMenuItems } from "./SelectionActions";
+import { SnoozeDialog } from "./SnoozeDialog";
+import { chooseTime, type SnoozeUntil } from "./snooze-times";
 import { forwarding } from "./forwarding";
 import { indentOf, ListedRow, type RowHandlers, type RowList } from "./ListedRow";
 import { asksFirst } from "../settings/confirmations";
@@ -205,6 +213,18 @@ function keptAfter(
       title: deleteFiles ? "Could not delete all the files" : "Files kept",
       description: "The session was deleted. You can find the remaining files here.",
     };
+}
+
+/** The sessions the person chooses a time for. */
+interface Snoozing {
+  sessions: readonly Session[];
+  /** How many of the chosen sessions cannot be snoozed. */
+  left: number;
+  isSelection: boolean;
+  /** Where the first of them stood in the lists. */
+  index: number;
+  /** What gets the focus back. The row of the first session when null. */
+  invoker: HTMLElement | null;
 }
 
 interface RenameState {
@@ -657,13 +677,21 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   useEffect(
     () =>
       provideOpenSessionActions({
-        act: (id, action, until) => {
+        act: (id, action, until, invoker = null) => {
           const session = latest.current.sessions.get(id);
           if (!session) return;
           const section = sectionOf(session, latest.current.now);
           if (action === "archive") handlers.archive(session, section);
           else if (action === "pin") handlers.pin(session);
           else if (action === "suggest") handlers.suggest(session);
+          else if (until === chooseTime)
+            setSnoozing({
+              sessions: [session],
+              left: 0,
+              isSelection: false,
+              index: latest.current.visible.indexOf(id),
+              invoker,
+            });
           else if (until !== undefined) handlers.snooze(session, section, until);
         },
       }),
@@ -705,6 +733,7 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
   const [archive, setArchive] = useState<{ targets: readonly MenuState[]; left: number } | null>(
     null,
   );
+  const [snoozing, setSnoozing] = useState<Snoozing | null>(null);
   const renameRef = useRef(rename);
   renameRef.current = rename;
 
@@ -926,7 +955,30 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
     if (done.length && undoable(action))
       setUndo({ targets: done, action, until, left, noticeKey: failed ? batch.key : undefined });
   }
-  const actOnSelection = (action: SelectionAction, until = 0) => {
+  const askTime = (sessions: readonly Session[], left = 0, isSelection = false) =>
+    setSnoozing({
+      sessions,
+      left,
+      isSelection,
+      index: latest.current.visible.indexOf(sessions[0]!.id),
+      invoker: null,
+    });
+  const snoozeChosen = ({ sessions: asked, left, isSelection }: Snoozing, until: number) => {
+    setSnoozing(null);
+    showSidebar();
+    const live = asked.map((session) => sessions.get(session.id) ?? session);
+    const targets = live.map((session) =>
+      menuTarget(session, sectionOf(session, Date.now()), pointAnchor(0, 0)),
+    );
+    if (!isSelection && applicable("snooze", live, owned, Date.now()).length)
+      perform(targets[0]!, "snooze", until);
+    else void actOnAll("snooze", targets, left, until);
+  };
+  const actOnSelection = (action: SelectionAction, until: SnoozeUntil = 0) => {
+    if (until === chooseTime) {
+      askTime(offered.snooze, chosen.length - offered.snooze.length, true);
+      return;
+    }
     const targets = offered[action].map((session) =>
       menuTarget(session, sectionOf(session, now), pointAnchor(0, 0)),
     );
@@ -1056,7 +1108,10 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
         actionTarget(session, sectionOf(session, now)),
         session.pinnedAt === null ? "pin" : "unpin",
       ),
-    snooze: (session, section, until) => perform(actionTarget(session, section), "snooze", until),
+    snooze: (session, section, until) =>
+      until === chooseTime
+        ? askTime([session])
+        : perform(actionTarget(session, section), "snooze", until),
     archive: (session, section) => archiveSession(actionTarget(session, section)),
     canDrop: (session, items) =>
       !!desktop.droppedPath &&
@@ -1398,6 +1453,18 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
           }}
         />
       )}
+      {snoozing && (
+        <SnoozeDialog
+          count={snoozing.sessions.length}
+          close={() => setSnoozing(null)}
+          snooze={(until) => snoozeChosen(snoozing, until)}
+          finalFocus={() => {
+            const { invoker, sessions: asked, index } = snoozing;
+            if (invoker?.isConnected && !invoker.closest("[inert]")) return invoker;
+            return focusTarget(asked[0]!.id, index) ?? true;
+          }}
+        />
+      )}
       {kept && (
         <Dialog
           open
@@ -1487,7 +1554,9 @@ export function SessionLists({ fallbackFocus }: { fallbackFocus: () => HTMLEleme
               source={menu.source}
               busy={busy.has(menuSession.id)}
               invoker={() => focusTarget(menu.id, menu.index)}
-              snooze={(until) => perform(menu, "snooze", until)}
+              snooze={(until) =>
+                until === chooseTime ? askTime([menuSession]) : perform(menu, "snooze", until)
+              }
               run={(action, call) => {
                 if (!currentRoute(menu)) return;
                 if (action === "archive") return archiveSession(menu);

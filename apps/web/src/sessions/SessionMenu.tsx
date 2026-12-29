@@ -85,7 +85,7 @@ export function SessionMenu({ children }: { children?: ReactNode }) {
             else if (action === "pin" || action === "unpin") actAsRow(id, "pin");
             else void rows.run(session, action, showingFailure(call));
           }}
-          snooze={(until) => actAsRow(id, "snooze", until)}
+          snooze={(until) => actAsRow(id, "snooze", until, button.current)}
           onRename={() => renameInHeader(id)}
           enter={(onShown) => onShown?.()}
           places={

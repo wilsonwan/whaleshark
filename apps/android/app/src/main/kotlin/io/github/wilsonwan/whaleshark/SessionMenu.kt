@@ -66,6 +66,7 @@ internal enum class MenuStep(val title: String?) {
     RENAME("Rename"),
     FOLDER("Make it a folder"),
     SNOOZE("Snooze"),
+    SNOOZE_UNTIL("Snooze until"),
     DETAILS("Details"),
 }
 
@@ -99,7 +100,7 @@ internal class OpenSessionMenu(
     val sideChat: (() -> Unit)?,
 )
 
-private val menuRow = 54.dp
+internal val menuRow = 54.dp
 private val tileGap = 8.dp
 
 /**
@@ -144,7 +145,13 @@ internal fun SessionMenu(
             row.session.switchBlock(startAnew = true) == null &&
             !controls.busy(Operation.AGENT)
     Sheet(step.title ?: original.title, dismiss, heading = false) {
-        val back = { if (start == MenuStep.MAIN) go(MenuStep.MAIN) else dismiss() }
+        val back = {
+            when {
+                step == MenuStep.SNOOZE_UNTIL -> go(MenuStep.SNOOZE)
+                start == MenuStep.MAIN -> go(MenuStep.MAIN)
+                else -> dismiss()
+            }
+        }
         BackHandler(step != MenuStep.MAIN, back)
         step.title?.let { SheetHeader(it, LineIcons.arrowLeft, "Back", "menu-back", back) }
         when (step) {
@@ -300,19 +307,17 @@ internal fun SessionMenu(
             }
             MenuStep.SNOOZE ->
                 Rows {
-                    val time = rememberTimeWords()
-                    SheetGroup {
-                        for (choice in Snooze.entries) {
-                            if (choice == Snooze.MANUAL && target?.manualWake != true) continue
-                            SheetRow(
-                                choice.label(time),
-                                "snooze-${choice.name}",
-                                opens(enabled) { submit(RowAction.SNOOZE, until = choice.until()) },
-                                height = menuRow,
-                            )
-                        }
+                    SnoozeChoices(
+                        phone.snoozeTimes,
+                        manual = target?.manualWake == true,
+                        enabled,
+                        own = { go(MenuStep.SNOOZE_UNTIL) },
+                    ) {
+                        submit(RowAction.SNOOZE, until = it)
                     }
                 }
+            MenuStep.SNOOZE_UNTIL ->
+                Rows { OwnSnoozeTime(enabled) { submit(RowAction.SNOOZE, until = it) } }
             MenuStep.DETAILS ->
                 SessionDetails(row, name, sessions, agent, inside?.controls, dismiss)
         }
@@ -555,7 +560,7 @@ private fun MenuRow(
     )
 
 @Composable
-private fun Aside(text: String, tag: String = "aside", warns: Boolean = false) =
+internal fun Aside(text: String, tag: String = "aside", warns: Boolean = false) =
     Text(
         text,
         Modifier.testTag(tag),

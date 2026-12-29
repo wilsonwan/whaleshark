@@ -136,20 +136,6 @@ class RowActionsTest {
     }
 
     @Test
-    fun localCalendarAndElapsedTimeAcrossClockChange() {
-        val zone = ZoneId.of("Europe/London")
-        val now = Instant.parse("2026-03-29T00:30:00Z")
-        fun check(choice: Snooze, expected: String, at: Instant = now) {
-            assertEquals(Instant.parse(expected).toEpochMilli(), choice.until(at, zone))
-        }
-        check(Snooze.HOUR, "2026-03-29T01:30:00Z")
-        check(Snooze.THREE, "2026-03-29T03:30:00Z")
-        check(Snooze.TOMORROW, "2026-03-30T08:00:00Z")
-        check(Snooze.MONDAY, "2026-03-30T08:00:00Z")
-        check(Snooze.MONDAY, "2026-04-06T08:00:00Z", Instant.parse("2026-03-30T00:00:00Z"))
-    }
-
-    @Test
     fun snoozeBoundsAndWakeBeforeServerClock() = runTest {
         start()
         var now = 100L
@@ -212,7 +198,7 @@ class RowActionsTest {
         other.rowActions.choose(old, RowAction.PIN)
         assertFalse(other.rowActions.busy("s"))
         worker.paused = true
-        actions.choose(old, RowAction.SNOOZE, until = Snooze.HOUR.until())
+        actions.choose(old, RowAction.SNOOZE, until = inAnHour(System.currentTimeMillis()))
         testScheduler.runCurrent()
         backgroundScope.launch {
             fake.change(FakeMachine.session("s").sessionData { put("state", "needs-you") })
@@ -273,7 +259,7 @@ class RowActionsTest {
             )) {
             val method = if (action == RowAction.UNREAD) "markUnread" else action.name.lowercase()
             fake.failNext("sessions.$method", code, code + "\n" + "x".repeat(400))
-            actions.choose(target(), action, "ok", Snooze.HOUR.until())
+            actions.choose(target(), action, "ok", inAnHour(System.currentTimeMillis()))
             testScheduler.runCurrent()
             val message = actions.failure!!
             assertTrue(
@@ -310,7 +296,7 @@ class RowActionsTest {
         assertFalse(target().row.session.unread)
         fake.call("sessions.stop", stopSession("s").params)
         testScheduler.runCurrent()
-        actions.choose(target(), RowAction.SNOOZE, until = Snooze.HOUR.until())
+        actions.choose(target(), RowAction.SNOOZE, until = inAnHour(System.currentTimeMillis()))
         testScheduler.runCurrent()
         assertNotNull(target().row.session.snoozedUntil)
         machine.actions.send("s", "go")

@@ -265,3 +265,23 @@ test("the menu leaves out starting anew on an older server", async () => {
   await screen.findByRole("menu");
   expect(items()).not.toContain("Start the agent anew");
 });
+
+test("the header snoozes until a time of one's own, and the focus returns to its button", async () => {
+  const { user, source } = await start();
+  const snooze = vi.spyOn(source, "snooze");
+  const open = async () => {
+    await user.click(menuButton());
+    await user.click(await screen.findByRole("menuitem", { name: "Snooze" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Choose a time…" }));
+    return within(await screen.findByRole("dialog", { name: "Snooze until" }));
+  };
+  act(() => toggleSidebar());
+  await open();
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement).toBe(menuButton()));
+  expect(snooze).not.toHaveBeenCalled();
+  const dialog = await open();
+  await user.click(dialog.getByRole("button", { name: "Snooze" }));
+  await waitFor(() => expect(snooze).toHaveBeenCalledExactlyOnceWith("a", T0 + hour));
+  expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
+});

@@ -2,6 +2,7 @@ import { Toggle } from "@base-ui/react/toggle";
 import { nextTimes, scheduleSchema, weekdays } from "@whaleshark/protocol";
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
+import { localDate } from "../sessions";
 import { IconButton } from "../ui/IconButton";
 import { Input } from "../ui/Input";
 import { SegmentedControl } from "../ui/SegmentedControl";
@@ -14,11 +15,6 @@ type Daily = Extract<Time, { kind: "daily" }>;
 
 const triggerSchema = scheduleSchema.shape.trigger;
 const intervals = [15, 30, 60, 120, 180, 240, 360, 480, 720];
-
-function localDate(at: number) {
-  if (!Number.isFinite(at) || Number.isNaN(new Date(at).getTime())) return "";
-  return new Date(at - new Date(at).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-}
 
 /** The next time in words, or nothing while the time is not complete. */
 export function nextText(time: Time, now: number, intervalDueAt: number | null = null) {

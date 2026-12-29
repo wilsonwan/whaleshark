@@ -17,6 +17,7 @@ import { NewSessionAgentSetting } from "./NewSessionAgent";
 import { useSetting } from "./setting";
 import { SettingRow, SwitchSetting } from "./SettingRows";
 import { SettingsGroup, SettingsPageBody, SettingsRow } from "./SettingsGroup";
+import { SnoozeChoicesSetting } from "./SnoozeChoices";
 import { TitleWriterSetting } from "./TitleWriter";
 
 export const updatesByItself = "When this app has a newer server and nothing runs on the computer";
@@ -83,6 +84,9 @@ export function SessionsPage() {
             />
           )}
         />
+      </SettingsGroup>
+      <SettingsGroup title="Snooze" caption={appScope}>
+        <SnoozeChoicesSetting />
       </SettingsGroup>
       {archive.known && (
         <SettingsGroup title="Archive">

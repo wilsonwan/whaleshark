@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Archive, Clock, Pin, PinOff } from "lucide-react";
-import { Menu, MenuItem } from "../ui/Menu";
-import { useSource } from "./data";
+import { Menu, unlessInDialog } from "../ui/Menu";
 import type { Session } from "./model";
-import { snoozeChoices } from "./RowMenu";
+import { SnoozeItems } from "./SnoozeItems";
+import type { SnoozeUntil } from "./snooze-times";
 
 const action =
   "grid h-6 w-6 place-items-center rounded-row hover:bg-fill-strong hover:text-primary disabled:opacity-45";
@@ -31,10 +31,9 @@ export function SessionActions({
   /** Whether it can be put away: snoozed or archived. */
   puttable: boolean;
   pin: () => void;
-  snooze: (until: number) => void;
+  snooze: (until: SnoozeUntil) => void;
   archive: () => void;
 }) {
-  const source = useSource();
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
@@ -76,6 +75,7 @@ export function SessionActions({
                 align="end"
                 open={open}
                 onOpenChange={setOpen}
+                finalFocus={unlessInDialog}
                 trigger={
                   <button
                     type="button"
@@ -88,15 +88,7 @@ export function SessionActions({
                   </button>
                 }
               >
-                {snoozeChoices(source, [session]).map((choice) => (
-                  <MenuItem
-                    key={choice.label}
-                    disabled={busy}
-                    onClick={() => snooze(choice.until(Date.now()))}
-                  >
-                    {choice.label}
-                  </MenuItem>
-                ))}
+                <SnoozeItems sessions={[session]} disabled={busy} snooze={snooze} />
               </Menu>
               <button
                 type="button"

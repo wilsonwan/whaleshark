@@ -52,6 +52,7 @@ import {
   clearOpeningRead,
   watchVisible,
   connectionId,
+  isBack,
   openSessionAt,
   useConnection,
   useShownPlace,
@@ -696,6 +697,14 @@ export function Timeline({
       () => feed.isCurrent(view.timeline) && distanceFromEnd(scrollRoot) < 1,
     );
   }, [source, session.id, session.unread, atLatest, scrollRoot, feed, view.timeline]);
+
+  const before = useRef(session);
+  useEffect(() => {
+    const { id, unread, wokeAt } = before.current;
+    before.current = session;
+    const cameBack = isBack(session) && id === session.id && wokeAt !== session.wokeAt;
+    if (cameBack && !unread && visible && document.hasFocus()) void source.markSeen(id);
+  }, [source, session, visible]);
 
   useEffect(() => {
     const element = scroller.current;

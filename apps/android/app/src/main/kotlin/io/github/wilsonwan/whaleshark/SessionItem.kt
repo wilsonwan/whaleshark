@@ -392,6 +392,14 @@ private fun EndMark(mark: RowMark, time: String, still: Boolean, modifier: Modif
                 style = MaterialTheme.typography.bodySmall,
             )
         RowMark.NEEDS_YOU -> Dot(colors[ColorTokens.highlightIcon], modifier.testTag("row-needs"))
+        RowMark.BACK ->
+            Text(
+                "Back",
+                modifier.testTag("row-back"),
+                color = colors[ColorTokens.statusWorking],
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.bodySmall,
+            )
         RowMark.NEW -> Dot(colors[ColorTokens.statusWorking], modifier.testTag("row-new"))
         RowMark.WORKING -> {
             val working = modifier.testTag("row-working")

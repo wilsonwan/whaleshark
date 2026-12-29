@@ -398,13 +398,20 @@ internal fun Conversation(
                 !list.canScrollForward && list.layoutInfo.totalItemsCount == expectedItems
             }
         }
+    val inView = uncovered() && phase == Lifecycle.State.RESUMED
+    val wasRead = remember(store.session) { mutableStateOf(!session.unread) }
+    val cameBackInView = remember(store.session) { mutableStateOf(false) }
+    LaunchedEffect(session.unread, session.back) {
+        cameBackInView.value = session.back && wasRead.value && inView
+        wasRead.value = !session.unread
+    }
     if (
         connected &&
             uncovered() &&
             source != null &&
             phase == Lifecycle.State.RESUMED &&
             session.unread &&
-            latest &&
+            (latest || cameBackInView.value) &&
             state.current &&
             !state.detached &&
             cursor != null &&
@@ -415,7 +422,7 @@ internal fun Conversation(
                 machine.reads.show(store, cursor, source) {
                     uncovered() &&
                         lifecycle.value == Lifecycle.State.RESUMED &&
-                        latest &&
+                        (latest || cameBackInView.value) &&
                         visuals?.full == null
                 }
             onDispose(hide)

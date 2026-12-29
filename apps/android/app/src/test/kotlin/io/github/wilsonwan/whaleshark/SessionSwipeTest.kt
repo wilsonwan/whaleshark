@@ -112,7 +112,7 @@ class SessionSwipeTest : ShellFixture() {
         tap("swipe-SNOOZE")
         flush()
         assertTrue(fake.params("sessions.snooze").isEmpty())
-        tap("snooze-HOUR")
+        tap("snooze-after-60")
         flush()
         compose.onNodeWithText("Session snoozed").assertExists()
         tap("undo")
@@ -172,7 +172,7 @@ class SessionSwipeTest : ShellFixture() {
         swipe(-0.35f)
         tap("swipe-SNOOZE")
         flush()
-        tap("snooze-HOUR")
+        tap("snooze-after-60")
         flush()
         tap("snoozed")
         swipe(-0.35f)
@@ -182,7 +182,7 @@ class SessionSwipeTest : ShellFixture() {
         swipe(-0.35f)
         tap("swipe-SNOOZE")
         flush()
-        tap("snooze-HOUR")
+        tap("snooze-after-60")
         flush()
         swipe(0.8f)
         tag("side-sheet").assertIsDisplayed()
@@ -205,7 +205,7 @@ class SessionSwipeTest : ShellFixture() {
         assertEquals(listOf("Snooze", "More actions"), actions().map { it.label }.takeLast(2))
         compose.runOnUiThread { actions().single { it.label == "Snooze" }.action() }
         flush()
-        tag("snooze-HOUR").assertIsDisplayed()
+        tag("snooze-after-60").assertIsDisplayed()
     }
 
     @Test

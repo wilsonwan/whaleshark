@@ -42,6 +42,13 @@ describe("a session's list fields", () => {
     expect(new Date(untilWoken).getTime()).toBe(untilWoken);
   });
 
+  test("the time its snooze ended may be there or not", () => {
+    expect(entityKinds.session.data.parse({ ...sessionData, wokeAt: 5 }).wokeAt).toBe(5);
+    expect(entityKinds.session.data.parse(sessionData)).not.toHaveProperty("wokeAt");
+    for (const wokeAt of [-1, 1.5, null, "5"])
+      expect(accepts(entityKinds.session.data, { ...sessionData, wokeAt })).toBe(false);
+  });
+
   test("a machine without archivedSessions parses, and its count is unknown", () => {
     const [machine] = entityListSchema.parse([
       { kind: "machine", id: "m", seq: 1, data: { name: "forge" } },

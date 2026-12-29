@@ -904,8 +904,20 @@ says **Let go to quit**, or press it twice quickly. To quit only with two presse
 **Settings**, then **General**, and change **Quit with Ctrl+Q**.
 
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
-**Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
-Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+**Undo** to put it back in its old place. Archive keeps the session.
+
+**Snooze** hides a session until a time. Each choice shows the clock time it means. For any other
+time, choose **Choose a time…** and enter a date and time, or a length such as 40 minutes. It can be
+up to 365 days ahead. Choose **Until I wake it** to snooze without a timer. Choose **Wake now** to
+bring the session back earlier, or write to it.
+
+When the time comes, the session stands at the top of the list, below your pinned sessions, with the
+word **Back**. The word stays on all your devices until you open the session or choose
+**Mark as read**. You get no notification for it.
+
+To change the choices in the menu, open **Settings** on the desktop, then **Sessions**, and look for
+**Snooze choices**. Your phone shows the same choices.
+
 If a session starts another on a different computer, you can snooze or archive
 one without hiding the other on Android.
 On Android, a shortcut you pinned to your home screen still opens the archived session.

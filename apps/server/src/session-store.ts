@@ -87,6 +87,8 @@ export interface SessionRecord {
   unread: Unread;
   pinnedAt: number | null;
   snoozedUntil: number | null;
+  /** When its snooze last ended by the clock. Absent from the next snooze on. */
+  wokeAt?: number;
   limit?: { resetsAt: number | null };
   continueAt: number | null;
   continueCount: number;
@@ -294,13 +296,15 @@ const sessionAndWorktreeColumns = `${sessionColumns
     "went_back",
   )
   .map((column) => `s.${column}`)
-  .join(", ")}, choices.fast, choices.ultracode, CASE WHEN s.state = 'error' THEN
+  .join(
+    ", ",
+  )}, choices.fast, choices.ultracode, woken.at AS woke_at, CASE WHEN s.state = 'error' THEN
     (SELECT json_extract(body, '$.limit') FROM timeline_items WHERE session_id = s.id
       AND json_extract(body, '$.kind') IN ('turn-end','agent-switch') ORDER BY seq DESC LIMIT 1)
     END AS last_limit, ${linkColumns}, s.worktree_id, w.branch AS worktree_branch, w.state AS worktree_state, w.folder AS worktree_folder, w.session_folder AS worktree_session_folder, w.repository AS worktree_repository, w.session_id AS worktree_owner`;
 
 const sessionsAndWorktrees =
-  "sessions s LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
+  "sessions s LEFT JOIN session_model_choices choices ON choices.session_id = s.id LEFT JOIN session_wakes woken ON woken.session_id = s.id LEFT JOIN worktrees w ON w.id = s.worktree_id";
 
 const worktreeColumns =
   "id, project_id, session_id, repository, folder, session_folder, branch, base, base_commit, state, created, removed, last_turn_end";
@@ -377,6 +381,7 @@ function sessionRecord(row: Record<string, unknown>): SessionRecord {
     unread: storedUnread(row.unread_by, row.unread_seq),
     pinnedAt: nullableNumber(row.pinned_at),
     snoozedUntil: nullableNumber(row.snoozed_until),
+    wokeAt: nullableNumber(row.woke_at) ?? undefined,
     limit:
       typeof row.last_limit === "string"
         ? (JSON.parse(row.last_limit) as SessionRecord["limit"])
@@ -484,6 +489,8 @@ export class SessionStore {
   readonly links: LinkStore;
   #insertSession: StatementSync;
   #updateSession: StatementSync;
+  #setWoken: StatementSync;
+  #clearWoken: StatementSync;
   #retainUsageReference: StatementSync;
   #setReference: StatementSync;
   #setMode: StatementSync;
@@ -526,6 +533,10 @@ export class SessionStore {
       fast INTEGER NOT NULL,
       ultracode INTEGER NOT NULL
     ) STRICT`);
+    db.exec(`CREATE TABLE IF NOT EXISTS session_wakes (
+      session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL
+    ) STRICT`);
     db.exec(`CREATE TABLE IF NOT EXISTS cli_model_choices (
       session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
       reference TEXT NOT NULL
@@ -543,6 +554,9 @@ export class SessionStore {
     this.#updateSession = db.prepare(
       "UPDATE sessions SET state = ?, last_activity = ?, seq = ?, title = ?, title_by_user = ?, unread_by = ?, unread_seq = ?, pinned_at = ?, snoozed_until = ?, archived_at = ?, archive_group = ?, continue_at = ?, continue_count = ?, kept = ?, guided_away = ? WHERE id = ?",
     );
+    this.#setWoken = db.prepare(`INSERT INTO session_wakes (session_id, at) VALUES (?, ?)
+      ON CONFLICT (session_id) DO UPDATE SET at = excluded.at WHERE at <> excluded.at`);
+    this.#clearWoken = db.prepare("DELETE FROM session_wakes WHERE session_id = ?");
     this.#session = db.prepare(
       `SELECT ${sessionAndWorktreeColumns} FROM ${sessionsAndWorktrees} WHERE s.id = ?`,
     );
@@ -741,14 +755,6 @@ export class SessionStore {
       .map((row) => String(row.id));
   }
 
-  wakeSnoozes(now: number): void {
-    this.db
-      .prepare(
-        "UPDATE sessions SET snoozed_until = NULL WHERE snoozed_until <= ? AND snoozed_until != ?",
-      )
-      .run(now, untilWoken);
-  }
-
   /** The earliest time a snooze ends, if any snooze has a timer. */
   nextSnooze(): number | undefined {
     const value = this.db
@@ -822,6 +828,8 @@ export class SessionStore {
       Number(session.guidedFromAway ?? false),
       session.id,
     );
+    if (session.wokeAt === undefined) this.#clearWoken.run(session.id);
+    else this.#setWoken.run(session.id, session.wokeAt);
   }
 
   insertWorktree(worktree: StoredWorktree): void {
