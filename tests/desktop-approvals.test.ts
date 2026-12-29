@@ -9,7 +9,7 @@ import {
   temporaryFolder,
 } from "../apps/server/src/test-support";
 import type { TimelineItem } from "../apps/web/src/timeline/model";
-import { connectDesktop, live, until, type Desktop } from "./desktop-support";
+import { connectDesktop, initialSettings, live, until, type Desktop } from "./desktop-support";
 
 let folder: { path: string; remove: () => Promise<void> };
 let desktop: Desktop | undefined;
@@ -46,39 +46,7 @@ describe("approvals and permissions through a real server", () => {
     const project = added.value.id;
     const projectOf = () => source.getState()?.projects.find((entry) => entry.id === project);
     await until(() => projectOf()?.trust === "ask", "the project, which asks about trust");
-    expect(source.getState()?.settings).toEqual({
-      defaultPermissionMode: "full-access",
-      defaultProjectTrust: "ask",
-      newSessionAgent: null,
-      titleWriter: null,
-      worktreeFolder: null,
-      projectsFolder: null,
-      branchPrefix: "whaleshark/",
-      branchNaming: "prefix",
-      branchInstructions: "",
-      worktreeIdleDays: 14,
-      worktreeSweep: false,
-      updateAgents: false,
-      updateByItself: true,
-      continueAfterLimit: false,
-      snoozeUntilLimit: false,
-      allowPortForwardStreams: true,
-      archiveAfterMerge: "off",
-      subagentDepth: 4,
-      subagentsRunning: 4,
-      subagentFailures: 3,
-      agentSettingsAccess: "default",
-      agentAnswerScope: "started",
-      agentPreferences: {},
-      onlyModels: {},
-      agentDetails: {},
-      onlyHere: [],
-      promptSuggestions: true,
-      keepAwake: true,
-      keepRecord: true,
-      quickReplies: {},
-      usageSources: {},
-    });
+    expect(source.getState()?.settings).toEqual(initialSettings);
 
     const started = await source.startSession({
       project,
@@ -173,37 +141,9 @@ describe("approvals and permissions through a real server", () => {
       "the new default mode",
     );
     expect(source.getState()?.settings).toEqual({
+      ...initialSettings,
       defaultPermissionMode: "ask",
       defaultProjectTrust: "trusted",
-      newSessionAgent: null,
-      titleWriter: null,
-      worktreeFolder: null,
-      projectsFolder: null,
-      branchPrefix: "whaleshark/",
-      branchNaming: "prefix",
-      branchInstructions: "",
-      worktreeIdleDays: 14,
-      worktreeSweep: false,
-      updateAgents: false,
-      updateByItself: true,
-      continueAfterLimit: false,
-      snoozeUntilLimit: false,
-      allowPortForwardStreams: true,
-      archiveAfterMerge: "off",
-      subagentDepth: 4,
-      subagentsRunning: 4,
-      subagentFailures: 3,
-      agentSettingsAccess: "default",
-      agentAnswerScope: "started",
-      agentPreferences: {},
-      onlyModels: {},
-      agentDetails: {},
-      onlyHere: [],
-      promptSuggestions: true,
-      keepAwake: true,
-      keepRecord: true,
-      quickReplies: {},
-      usageSources: {},
     });
   }, 60_000);
 });

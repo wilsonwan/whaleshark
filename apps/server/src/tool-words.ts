@@ -19,6 +19,7 @@ const wordsOfTools = new Map([
   ["mission_read", "Reading the project"],
   ["mission_file", "Looking at the project’s files"],
   ["mission_tell", "Telling the coordinator"],
+  ["mission_message", "Writing to another project"],
   ["mission_close", "Finishing up"],
   ["mission_start_session", "Starting a thread"],
   ["mission_follow_up", "Writing to a thread"],

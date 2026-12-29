@@ -22,7 +22,15 @@ import {
   type ServerProcess,
 } from "../apps/server/src/test-support";
 import { noArchived } from "../apps/web/src/sessions/data";
-import { connectDesktop, fastBackoff, live, status, until, type Desktop } from "./desktop-support";
+import {
+  connectDesktop,
+  fastBackoff,
+  initialSettings,
+  live,
+  status,
+  until,
+  type Desktop,
+} from "./desktop-support";
 
 let folder: { path: string; remove: () => Promise<void> };
 let dataDir: string;
@@ -52,47 +60,16 @@ describe("the desktop app and a real server", () => {
     server = await startListening(dataDir);
     const first = await live(desktop);
     expect(status(desktop).machine).toBe(machineName(hostname()));
-    expect(desktop.source.getState()).toEqual({
+    const initialState = {
       machines: [],
       mcp: { servers: [], switches: [] },
       projects: [],
       sessions: [],
-      settings: {
-        titleWriter: null,
-        defaultPermissionMode: "full-access",
-        defaultProjectTrust: "ask",
-        newSessionAgent: null,
-        worktreeFolder: null,
-        projectsFolder: null,
-        branchPrefix: "whaleshark/",
-        branchNaming: "prefix",
-        branchInstructions: "",
-        worktreeIdleDays: 14,
-        worktreeSweep: false,
-        updateAgents: false,
-        updateByItself: true,
-        continueAfterLimit: false,
-        snoozeUntilLimit: false,
-        allowPortForwardStreams: true,
-        archiveAfterMerge: "off",
-        subagentDepth: 4,
-        subagentsRunning: 4,
-        subagentFailures: 3,
-        agentSettingsAccess: "default",
-        agentAnswerScope: "started",
-        agentPreferences: {},
-        onlyModels: {},
-        agentDetails: {},
-        onlyHere: [],
-        promptSuggestions: true,
-        keepAwake: true,
-        keepRecord: true,
-        quickReplies: {},
-        usageSources: {},
-      },
+      settings: initialSettings,
       archivedCount: 0,
       archived: noArchived,
-    });
+    };
+    expect(desktop.source.getState()).toEqual(initialState);
     const firstEpoch = desktop.source.cursor?.epoch;
 
     server.child.kill("SIGTERM");
@@ -101,47 +78,7 @@ describe("the desktop app and a real server", () => {
     expect(status(desktop).state).toMatchObject({ connectedBefore: true });
     expect(status(desktop).live).toBe(false);
     expect(status(desktop).machine).toBe(machineName(hostname()));
-    expect(desktop.source.getState()).toEqual({
-      machines: [],
-      mcp: { servers: [], switches: [] },
-      projects: [],
-      sessions: [],
-      settings: {
-        titleWriter: null,
-        defaultPermissionMode: "full-access",
-        defaultProjectTrust: "ask",
-        newSessionAgent: null,
-        worktreeFolder: null,
-        projectsFolder: null,
-        branchPrefix: "whaleshark/",
-        branchNaming: "prefix",
-        branchInstructions: "",
-        worktreeIdleDays: 14,
-        worktreeSweep: false,
-        updateAgents: false,
-        updateByItself: true,
-        continueAfterLimit: false,
-        snoozeUntilLimit: false,
-        allowPortForwardStreams: true,
-        archiveAfterMerge: "off",
-        subagentDepth: 4,
-        subagentsRunning: 4,
-        subagentFailures: 3,
-        agentSettingsAccess: "default",
-        agentAnswerScope: "started",
-        agentPreferences: {},
-        onlyModels: {},
-        agentDetails: {},
-        onlyHere: [],
-        promptSuggestions: true,
-        keepAwake: true,
-        keepRecord: true,
-        quickReplies: {},
-        usageSources: {},
-      },
-      archivedCount: 0,
-      archived: noArchived,
-    });
+    expect(desktop.source.getState()).toEqual(initialState);
 
     server = await startListening(dataDir);
     const second = await live(desktop, first);
