@@ -54,13 +54,17 @@ export function AddingLine({
           <Progress aria-label="Files added" value={((step.at - 1) / step.total) * 100} />
         </div>
       )}
-      {step.kind === "paused" && (
+      {(step.kind === "paused" || step.kind === "retry") && (
         <Line
-          words={`The connection was lost. ${step.added} of ${fileCount(step.total)} ${step.added === 1 ? "was" : "were"} added.`}
+          words={
+            step.kind === "retry"
+              ? step.message
+              : `The connection was lost. ${step.added} of ${fileCount(step.total)} ${step.added === 1 ? "was" : "were"} added.`
+          }
           isAlert
         >
           <Button size="small" variant="primary" disabled={isOffline} onClick={adder.goOn}>
-            Go on
+            {step.kind === "retry" ? "Try again" : "Go on"}
           </Button>
           <Button size="small" onClick={adder.stop}>
             Dismiss
@@ -97,19 +101,37 @@ export function Line({
   );
 }
 
-/** At most ten names, then how many more there are. */
-function Names({ paths, className }: { paths: readonly string[]; className?: string }) {
-  const more = paths.length - mostNamed;
+function Names({
+  paths,
+  className,
+  canExpand = false,
+}: {
+  paths: readonly string[];
+  className?: string;
+  canExpand?: boolean;
+}) {
+  const [shown, setShown] = useState(mostNamed);
+  const more = paths.length - shown;
   return (
     <ul className={className}>
-      {paths.slice(0, mostNamed).map((path, index) => (
+      {paths.slice(0, shown).map((path, index) => (
         <li key={index} className="wrap-anywhere">
           <bdi>
             <Revealed text={path} controls />
           </bdi>
         </li>
       ))}
-      {more > 0 && <li>and {more} more</li>}
+      {more > 0 && (
+        <li>
+          {canExpand ? (
+            <Button size="small" variant="quiet" onClick={() => setShown(shown + mostNamed)}>
+              Show {Math.min(more, mostNamed)} more
+            </Button>
+          ) : (
+            `and ${more} more`
+          )}
+        </li>
+      )}
     </ul>
   );
 }
@@ -121,14 +143,19 @@ export const leftOutWords = (count: number) =>
 
 export function Report({
   report: { refusals, notAdded, leftOut },
+  isInForm = false,
   onDismiss,
 }: {
   report: Pick<AddingReport, "refusals" | "notAdded" | "leftOut">;
+  isInForm?: boolean;
   onDismiss: () => void;
 }) {
   const byReason = new Map<string, string[]>();
-  for (const { path, reason } of notAdded)
-    byReason.set(reason, [...(byReason.get(reason) ?? []), path]);
+  for (const { path, reason } of notAdded) {
+    const group = byReason.get(reason);
+    if (group) group.push(path);
+    else byReason.set(reason, [path]);
+  }
   const isProblem = refusals.length > 0 || notAdded.length > 0;
   return (
     <div
@@ -145,7 +172,7 @@ export function Report({
           <p className="wrap-anywhere">
             Not added: <Revealed text={reason} controls />
           </p>
-          <Names paths={paths} className="text-muted" />
+          <Names paths={paths} className="text-muted" canExpand={isInForm} />
         </div>
       ))}
       {leftOut > 0 && <p>{leftOutWords(leftOut)}</p>}

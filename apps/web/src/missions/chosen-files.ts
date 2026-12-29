@@ -29,14 +29,26 @@ function leftOutAt(path: string): string | undefined {
     .find((start) => isLeftOutOfLibrary(start));
 }
 
-/** What the person chose in the file dialog of the system. */
-export function fromDialog(list: Iterable<File>): Chosen {
+const filesPerBatch = 100;
+
+/** Keep the file list intact until the returned call finishes reading it. */
+export function fromDialog(list: Iterable<File>) {
+  return (signal: AbortSignal) => readDialog(list, signal);
+}
+
+async function readDialog(list: Iterable<File>, signal: AbortSignal): Promise<Chosen> {
   const files: ChosenFile[] = [];
   const leftOut = new Set<string>();
   const folders = new Map<string, number>();
+  let read = 0;
   for (const file of list) {
-    const isFromFolder = !!file.webkitRelativePath;
-    const path = file.webkitRelativePath || file.name;
+    if (read > 0 && read % filesPerBatch === 0)
+      await new Promise<void>((done) => setTimeout(done, 0));
+    if (signal.aborted) break;
+    read++;
+    const relative = file.webkitRelativePath;
+    const isFromFolder = !!relative;
+    const path = relative || file.name;
     const hidden = isFromFolder ? leftOutAt(path) : undefined;
     const isNew = hidden !== undefined && !leftOut.has(hidden);
     if (hidden === undefined) files.push({ path, file, isFromFolder });

@@ -2,6 +2,7 @@ import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-l
 import { missionNamesFeature, missionsFeature } from "@whaleshark/protocol";
 import { describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop";
+import { MissionError } from "../sessions";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { friends, missionId } from "../test/missions";
 import { connectedState } from "../test/server";
@@ -71,8 +72,10 @@ async function open(source = empty(), desktop = {}) {
 }
 
 /** Gives files to the dialog of the system, as if the person had chosen them there. */
-const choose = (files: readonly File[], label = "Files to add") =>
-  act(async () => void fireEvent.change(form().getByLabelText(label), { target: { files } }));
+const choose = async (files: readonly File[], label = "Files to add") => {
+  await act(async () => void fireEvent.change(form().getByLabelText(label), { target: { files } }));
+  await waitFor(() => expect(screen.queryByText("Looking through what you chose…")).toBeNull());
+};
 const chooseFolder = (...files: File[]) => choose(files, "A folder to add");
 
 const fileEntry = (file: File) => ({
@@ -317,6 +320,33 @@ describe("the rows", () => {
     expect(sent("missions.create")).toMatchObject([{ title: "Tea", files: 1 }]);
   });
 
+  test("the folder picker can be stopped before it reaches the end of a large choice", async () => {
+    const { sent } = await open();
+    fireEvent.change(name(), { target: { value: "Tea" } });
+    const last = vi.fn(() => "Brand/plan.md");
+    const plan = Object.defineProperty(text("plan.md"), "webkitRelativePath", { get: last });
+    const hidden = many(1000, "Brand/node_modules/");
+    const files = [...hidden, plan];
+    fireEvent.change(form().getByLabelText("A folder to add"), { target: { files } });
+    expect(last).not.toHaveBeenCalled();
+    expect(context().getByText("Looking through what you chose…")).toBeTruthy();
+    fireEvent.click(button("Create project"));
+    expect(button("Creating…").ariaDisabled).toBe("true");
+    fireEvent.click(button("Stop"));
+    await waitFor(() => expect(screen.queryByText("Looking through what you chose…")).toBeNull());
+    expect(focused()).toBe(plus());
+    expect(rows()).toEqual([]);
+    expect(sent("missions.create")).toEqual([]);
+    expect(last).not.toHaveBeenCalled();
+
+    await chooseFolder(...hidden, text("Brand/plan.md", "Tea"));
+    expect(rows()).toEqual([
+      "Brand1 file · 3 bytes1 hidden file or folder of packages was left out.",
+    ]);
+    expect(last).not.toHaveBeenCalled();
+    expect(sent("missions.create")).toEqual([]);
+  });
+
   test("Stop ends the reading, and with it a creation that waits for it", async () => {
     const { user, sent } = await open();
     await drop(dialog(), dragged(folderEntry("Brand", [], new Promise(() => {}))));
@@ -491,6 +521,17 @@ describe("what does not fit", () => {
     await user.click(button("Dismiss"));
     expect(context().queryByRole("alert")).toBeNull();
     expect(focused()).toBe(plus());
+  });
+
+  test("every refused path can be read before dismissing the report", async () => {
+    const { user } = await open();
+    const films = Array.from({ length: 11 }, (_, i) => sized(`film-${i}.mp4`, 30 * 1024 * 1024));
+    await choose([...films, text("plan.md")]);
+    await user.click(within(said()).getByRole("button", { name: "Show 1 more" }));
+    for (const file of films) expect(within(said()).getByText(file.name)).toBeTruthy();
+    expect(rows()).toEqual(["plan.md7 bytes"]);
+    await user.click(button("Dismiss"));
+    expect(context().queryByRole("alert")).toBeNull();
   });
 
   test("a choice over the limit of the project is refused as a whole", async () => {
@@ -708,6 +749,36 @@ describe("creating", () => {
     expect(focused()).toBe(message);
   });
 
+  test("Try again in Context adds the original files after the first list failed", async () => {
+    const source = empty();
+    const request = source.missions!.call;
+    const { user, call, sent } = await open(source);
+    let fails = true;
+    call.mockImplementation(async (method, params) => {
+      if (method === "missions.library" && fails) throw new MissionError("The files are busy.");
+      return request(method, params);
+    });
+    await choose([text("plan.md")]);
+    await chooseFolder(text("Brand/logo.svg"));
+    await user.type(name(), "Tea{Enter}");
+    await isShown();
+    await screen.findByText("2 of 2 files were not added.");
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    await screen.findByText("The files are busy.");
+    expect(sent("missions.libraryAdd")).toEqual([]);
+    fails = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(sent("missions.libraryAdd")).toMatchObject([
+        { path: "plan.md" },
+        { path: "Brand/logo.svg", fromFolder: true },
+      ]),
+    );
+    expect(await screen.findByText("Added 2 files.")).toBeTruthy();
+    expect(screen.queryByText("The files are busy.")).toBeNull();
+    expect(sent("missions.create")).toHaveLength(1);
+  });
+
   test("without files nothing about them is sent", async () => {
     const { user, sent } = await open();
     await user.keyboard("Tea{Enter}");
@@ -761,7 +832,7 @@ describe("the line above the message box", () => {
         adderOf(source.missions!, missionId).add({
           source,
           folder: "",
-          chosen: () => fromDialog(files),
+          chosen: fromDialog(files),
         }),
       );
     return { ...app, source, add };
@@ -816,6 +887,19 @@ describe("the line above the message box", () => {
     await add(text("a.txt"));
     await says("Getting the files ready…");
     expect(await buttons()).toEqual([]);
+  });
+
+  test("dismissing a failed comparison frees the queue for the next choice", async () => {
+    const { user, source, add } = await chat();
+    const upload = vi.spyOn(source, "upload");
+    vi.spyOn(source.missions!, "call").mockRejectedValueOnce(new MissionError("Busy."));
+    await add(text("first.txt"));
+    await says("1 file was not added.");
+    await user.click(within(await line()).getByRole("button", { name: "Dismiss" }));
+    await isAway();
+    await add(text("second.txt"));
+    await screen.findByText("Added 1 file.");
+    expect(upload.mock.calls.map(([name]) => name)).toEqual(["second.txt"]);
   });
 
   test("in a narrow window Show opens Context with the same progress", async () => {

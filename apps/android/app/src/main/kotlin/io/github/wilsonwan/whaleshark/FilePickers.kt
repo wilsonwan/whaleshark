@@ -18,9 +18,6 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.wilsonwan.whaleshark.protocol.LibraryRoom
 import kotlinx.coroutines.launch
 
-/** How many times the files that a project can have are looked at in a chosen folder. */
-private const val FOLDER_TIMES = 2
-
 /** Opens the ways of Android to choose files of the phone. */
 internal class FilePickers(val photos: () -> Unit, val files: () -> Unit, val folder: () -> Unit)
 
@@ -43,8 +40,7 @@ internal fun rememberFilePickers(
     val tree =
         rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
             val target = into
-            if (uri != null)
-                take { limits -> readFolder(context, uri, target, limits.files * FOLDER_TIMES) }
+            if (uri != null) take { readFolder(context, uri, target) }
         }
     fun pick(launch: () -> Unit) {
         into = folder

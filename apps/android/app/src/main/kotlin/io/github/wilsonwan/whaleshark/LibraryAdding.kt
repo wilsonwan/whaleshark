@@ -475,16 +475,8 @@ private fun Cursor.number(column: String) =
         .takeIf { it >= 0 && getType(it) == Cursor.FIELD_TYPE_INTEGER }
         ?.let(::getLong)
 
-/**
- * All files of a chosen folder with what [isLeftOutOfLibrary] keeps, for the [folder] of a project.
- * It stops when there are more than [most].
- */
-internal suspend fun readFolder(
-    context: Context,
-    tree: Uri,
-    folder: String,
-    most: Long,
-): LibraryChosen =
+/** All files of a chosen folder with what [isLeftOutOfLibrary] keeps, for [folder] in a project. */
+internal suspend fun readFolder(context: Context, tree: Uri, folder: String): LibraryChosen =
     withContext(Dispatchers.IO) {
         try {
             if (!ofAnotherApp(context, tree)) throw IOException()
@@ -500,7 +492,7 @@ internal suspend fun readFolder(
             val picks = mutableListOf<LibraryPick<OpenFile>>()
             var leftOut = 0
             val folders = ArrayDeque(listOf(root to name))
-            while (folders.isNotEmpty() && picks.size <= most) {
+            while (folders.isNotEmpty()) {
                 ensureActive()
                 val (id, path) = folders.removeFirst()
                 for (child in context.children(tree, id)) {

@@ -297,6 +297,7 @@ export function AddContext({
         <div ref={reported} className="pr-1.5 pb-1.5">
           <Report
             report={report}
+            isInForm
             onDismiss={() => {
               files.dismissReport();
               plus.current?.focus();
@@ -310,11 +311,8 @@ export function AddContext({
       <FieldError error={error} />
       {takesFiles && (
         <>
-          <FileInput
-            ref={filesDialog}
-            onChoose={(given) => given.files.length > 0 && files.add(() => given)}
-          />
-          <FileInput ref={folderDialog} isFolder onChoose={(given) => files.add(() => given)} />
+          <FileInput ref={filesDialog} onChoose={(read) => files.add(read)} />
+          <FileInput ref={folderDialog} isFolder onChoose={(read) => files.add(read)} />
         </>
       )}
       {isTarget && <Target />}

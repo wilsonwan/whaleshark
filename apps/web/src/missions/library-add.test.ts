@@ -1,10 +1,10 @@
 import { missionLimits } from "@whaleshark/protocol";
-import { describe, expect, test } from "vite-plus/test";
-import { failed } from "../sessions";
+import { describe, expect, test, vi } from "vite-plus/test";
+import { failed, MissionError } from "../sessions";
 import { serverWithFiles, settle } from "../test/library";
 import { missionId } from "../test/missions";
-import { fromDialog, fromDrop, type Chosen } from "./chosen-files";
-import { adderOf } from "./library-add";
+import { fromDialog, fromDrop } from "./chosen-files";
+import { adderOf, type Choice } from "./library-add";
 import { libraryOf } from "./library-store";
 
 type Server = ReturnType<typeof serverWithFiles>;
@@ -15,11 +15,11 @@ const text = (path: string, words = path) => {
 };
 const sized = (name: string, size: number) =>
   Object.defineProperty(new File([], name), "size", { value: size });
-const chosen = (...paths: string[]): Chosen => fromDialog(paths.map((path) => text(path)));
+const chosen = (...paths: string[]) => fromDialog(paths.map((path) => text(path)));
 
 const adderFor = ({ store }: Server) => adderOf(store, missionId);
-async function add(server: Server, what: Chosen, folder = "") {
-  adderFor(server).add({ source: server.source, folder, chosen: () => what });
+async function add(server: Server, chosen: Choice["chosen"], folder = "") {
+  adderFor(server).add({ source: server.source, folder, chosen });
   await settle();
 }
 const step = (server: Server) => adderFor(server).snapshot().step;
@@ -339,6 +339,27 @@ describe("sending", () => {
 });
 
 describe("a lost connection", () => {
+  test("retrying a failed list compares the original choice without reading it again", async () => {
+    const server = serverWithFiles([{ path: "plan.md", content: "old" }]);
+    const busy = new MissionError("The files are busy.");
+    vi.spyOn(server.store, "call").mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    const read = vi.fn(chosen("plan.md", "Brand/logo.svg"));
+    await add(server, read);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(step(server)).toMatchObject({ kind: "retry", total: 2, message: busy.message });
+      expect(server.uploads).toHaveLength(0);
+      adderFor(server).goOn();
+      await settle();
+    }
+    expect(read).toHaveBeenCalledOnce();
+    expect(step(server)).toEqual({ kind: "asking", taken: ["plan.md"], hasOthers: true });
+    adderFor(server).answer("others");
+    await settle();
+    await finish(server);
+    expect(server.uploads.map(({ name }) => name)).toEqual(["logo.svg"]);
+    expect(report(server)).toBeUndefined();
+  });
+
   test("a stopped choice stays stopped if the first list of files never arrives", async () => {
     const server = serverWithFiles();
     server.holds = true;

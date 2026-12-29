@@ -190,6 +190,20 @@ class MissionFormFilesTest : LibraryFixture() {
     }
 
     @Test
+    fun aLaterFolderIsReadEvenAfterManyRefusals() = runTest {
+        val invalid = List(1001) { "root/Brief/Clips/film\n$it.mp4" }
+        val tree = PickedFiles(this@MissionFormFilesTest, invalid + "root/Brief/Notes/plan.md")
+        val fake = form()
+        write()
+        tree.give(pick("project-add-copy"), tree.folder("root/Brief"))
+        untilRow("Brief")
+        assertTrue(shows("has a name that cannot be used here."))
+        assertTrue(shows("1 file · "))
+        press("project-send")
+        until("the plan") { fake.added() == listOf("Brief/Notes/plan.md") }
+    }
+
+    @Test
     fun aFolderOverALimitIsNotTakenAndTheOtherWayIsNamed() = runTest {
         val many = PickedFiles(this@MissionFormFilesTest, List(501) { "root/Many/$it.txt" })
         form()

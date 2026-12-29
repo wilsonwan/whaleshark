@@ -26,7 +26,6 @@ import { cx } from "../ui/classes";
 import { AnchoredMenu, MenuItem, MenuSeparator } from "../ui/Menu";
 import { openById } from "./act";
 import { AddingLine, ReplaceQuestion } from "./AddingLine";
-import type { Chosen } from "./chosen-files";
 import { FileDetails } from "./FileDetails";
 import { FileInput } from "./FileInput";
 import { openFile } from "./file-window";
@@ -291,9 +290,7 @@ export function ContextTab({
   const over = useFileDrop(root, !disabled && !isOnRemoved, (chosen, pins) =>
     add(chosen, pins ? "" : folder, pins),
   );
-  const addChosen = (chosen: Chosen) => {
-    if (chosen.files.length || chosen.leftOut) add(() => chosen, folder);
-  };
+  const addChosen = (chosen: Choice["chosen"]) => add(chosen, folder);
 
   const coordinator = detail.mission.session;
   const rowProps = ({ key, entry, files: count }: KeyedRow, isPinnedRow: boolean) => ({
@@ -460,7 +457,7 @@ export function ContextTab({
         </p>
       )}
       <AddingLine state={adding} adder={adder} isOffline={offline} />
-      {failure && (
+      {failure && adding.step.kind !== "retry" && adding.step.kind !== "comparing" && (
         <div role="alert" className="flex flex-col items-start gap-2 text-small">
           {failure}
           <Button size="small" onClick={library.retry}>

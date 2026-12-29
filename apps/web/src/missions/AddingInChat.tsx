@@ -9,7 +9,7 @@ import { isAway, useOnDesk, useOnStore, type ThreadDesk } from "./thread-desk";
 
 const were = (count: number) => (count === 1 ? "was" : "were");
 
-const missingWords = ({ missing, total }: AddingReport) =>
+const missingWords = ({ missing, total }: Pick<AddingReport, "missing" | "total">) =>
   missing === 0
     ? "Nothing was added."
     : total === 1
@@ -30,6 +30,8 @@ function wordsOf(step: AddingStep, report: AddingReport | undefined): string {
   switch (step.kind) {
     case "comparing":
       return "Getting the files ready…";
+    case "retry":
+      return missingWords({ missing: step.total, total: step.total });
     case "asking":
       return step.taken.length === 1
         ? "1 of these files is here already."
@@ -76,11 +78,12 @@ export function AddingInChat({ desk, chat }: { desk: ThreadDesk; chat: string })
                 <Button size="small" onClick={() => open(desk)}>
                   Show
                 </Button>
-                {step.kind === "idle" && (
+                {(step.kind === "idle" || step.kind === "retry") && (
                   <Button
                     size="small"
                     onClick={() => {
-                      adder.dismissReport();
+                      if (step.kind === "retry") adder.stop();
+                      else adder.dismissReport();
                       focusComposer(chat);
                     }}
                   >

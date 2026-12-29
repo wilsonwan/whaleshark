@@ -16,6 +16,7 @@ export type AddingStep =
   | { kind: "idle" }
   /** Looks through what was chosen, and compares it with what is there. */
   | { kind: "comparing" }
+  | { kind: "retry"; message: string; total: number }
   | { kind: "asking"; taken: readonly string[]; hasOthers: boolean }
   /** `at` is the number of the file under way, from 1. */
   | { kind: "sending"; at: number; total: number; name: string }
@@ -197,7 +198,7 @@ export class Adder {
     return this.#send(choice, answer === "others" ? others : plan.files, signal);
   }
 
-  /** The list to compare with. Undefined when it cannot be read or the person stopped. */
+  /** The list to compare with, or undefined when the person stops or dismisses the choice. */
   async #latest(total: number, signal: AbortSignal) {
     for (;;) {
       try {
@@ -206,11 +207,12 @@ export class Adder {
       } catch (problem) {
         if (signal.aborted) return undefined;
         const { message, code } = problem as MissionError;
-        if (code !== "lost") {
-          this.#report({ refusals: [`Nothing was added. ${message}`], missing: this.#size });
-          return undefined;
-        }
-        if ((await this.#ask({ kind: "paused", added: 0, total })) === "cancel") return undefined;
+        const answer = await this.#ask(
+          code === "lost"
+            ? { kind: "paused", added: 0, total }
+            : { kind: "retry", message, total: this.#size },
+        );
+        if (answer === "cancel") return undefined;
         this.#publish({ step: { kind: "comparing" } });
       }
     }
