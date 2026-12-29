@@ -1275,6 +1275,7 @@ function serverHandlers(
     notify: (session, notice) => notifications.about(session, notice),
     answered: (session, request) => notifications.answered(session, request),
   });
+  sessions.onStandingChanged = (id) => missions.standingChanged(id);
   const screenshots = new Screenshots({
     dataDir: parts.dataDir,
     uid: parts.uid,
@@ -1421,7 +1422,6 @@ function serverHandlers(
   sessions.usage.start();
   sessionWorktrees.recover().catch(parts.fail);
   sessions.goOnAfterRestart();
-  missions.start();
   parts.onStop(async () => {
     if (transfers) await transfers.close();
     awake?.stop();
@@ -1569,6 +1569,7 @@ function serverHandlers(
     work,
   });
   const linkedWork = options.linkedWork?.(work) ?? computerLinks;
+  missions.start();
   hub.useLinks(computerLinks);
   parts.onStop(() => computerLinks.stop());
   computerLinks.start();
@@ -2220,6 +2221,7 @@ function serverHandlers(
     "missions.create": (params) => missions.create(params),
     "missions.update": (params) => missions.update(params),
     "missions.get": (params) => missions.get(params),
+    "missions.threads": (params) => missions.threads(params),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),
     "missions.keepDecision": (params) => missions.keepDecision(params),

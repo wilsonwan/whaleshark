@@ -120,3 +120,16 @@ test.each([true, false])(
     await saving;
   },
 );
+
+test("only a server that announces threads is asked for them", async () => {
+  const { store, request, replies } = setup();
+  store.sync(live(1));
+  const params = { id: missionId };
+  await expect(store.call("missions.threads", params)).rejects.toThrow("too old");
+  expect(request).not.toHaveBeenCalled();
+  store.sync(live(2, [missionsFeature, "mission-threads"]));
+  const reading = store.call("missions.threads", params);
+  const page = { threads: [], next: null };
+  replies.shift()!({ outcome: "result", connection: 2, result: page } as never);
+  expect(await reading).toEqual(page);
+});

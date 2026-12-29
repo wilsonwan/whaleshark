@@ -2,6 +2,7 @@ import {
   missionIdSchema,
   missionEditsFeature,
   missionsFeature,
+  missionThreadsFeature,
   type Entity,
   type missionMethods,
   type Params,
@@ -42,6 +43,7 @@ export function createMissions(request: Request) {
   let connection: number | undefined;
   let supported = false;
   let checksEdits = false;
+  let hasThreads = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const failures = new Map<string, string>();
@@ -58,6 +60,7 @@ export function createMissions(request: Request) {
 
   function sync(status: ConnectionStatus) {
     checksEdits = hasFeature(status, missionEditsFeature);
+    hasThreads = hasFeature(status, missionThreadsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -100,7 +103,8 @@ export function createMissions(request: Request) {
 
   async function call<M extends MissionMethod>(method: M, params: Params<M>): Promise<Result<M>> {
     if (connection === undefined) throw new MissionError("Disconnected.", "lost");
-    if (!supported) throw new MissionError(tooOld, "unknown_method");
+    if (!supported || (method === "missions.threads" && !hasThreads))
+      throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {
       const { id, ifUnchanged, ...changes } = params as Params<"missions.update">;
       const current = details.get(id)?.mission;

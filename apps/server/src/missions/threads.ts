@@ -1,0 +1,231 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  maxThreadAboutLength,
+  missionLimits,
+  type MissionThread,
+  type ParsedParams,
+  type Result,
+  type SessionEntity,
+} from "@whaleshark/protocol";
+import type { Directory } from "../directory.ts";
+import type { Sessions } from "../sessions.ts";
+import type { MissionStore, PartSession, StoredMission, StoredPart, ThreadRow } from "./store.ts";
+import { threadState, type ThreadSession } from "./thread-state.ts";
+
+/** The most threads that the directory holds, so that all of it fits in one frame. */
+export const maxDirectoryThreads = 2000;
+export const maxRestingAtFirst = 50;
+
+interface Thread {
+  id: string;
+  data: MissionThread;
+}
+
+interface Options {
+  store: MissionStore;
+  directory: Directory;
+  sessions: Pick<Sessions, "hasRunningChildren" | "oldestRequest" | "sendsQueue">;
+  /** The parts of a project in the order of the plan, each with the session that works on it. */
+  parts: (mission: string) => StoredPart[];
+  coordinator: (mission: string) => string | undefined;
+}
+
+type SessionData = SessionEntity["data"];
+
+export const canAct = (data: SessionData | undefined): boolean =>
+  !!data && data.archivedAt == null && data.state !== "stopped" && data.state !== "error";
+
+export const standing = (data: SessionData) => [
+  data.state,
+  data.lastActivity,
+  data.workingSince,
+  data.archivedAt ?? null,
+  data.request?.id,
+  data.request?.at,
+  data.queue?.version,
+  data.worktree?.state,
+  !!data.limitWait,
+];
+
+const isResting = ({ data: { state } }: Thread) => state === "resolved" || state === "archived";
+
+const byWorth = (a: Thread, b: Thread) =>
+  Number(isResting(a)) - Number(isResting(b)) ||
+  b.data.since - a.data.since ||
+  (a.id < b.id ? -1 : 1);
+
+export class Threads {
+  readonly #options: Options;
+  readonly #sent = new Map<string, MissionThread>();
+
+  constructor(options: Options) {
+    this.#options = options;
+  }
+
+  follow(missions: readonly string[]): void {
+    const sent = missions.flatMap((id) => {
+      const mission = this.#options.store.find(id);
+      const threads = mission && mission.archivedAt === null ? this.#read(mission) : [];
+      const there = new Set(threads.map((thread) => thread.id));
+      for (const [thread, { mission }] of this.#sent)
+        if (mission === id && !there.has(thread)) this.#remove(thread);
+      const latest = threads.filter(isResting).sort(byWorth).slice(0, maxRestingAtFirst);
+      const kept = new Set(latest);
+      return threads.filter(
+        (thread) => !isResting(thread) || this.#sent.has(thread.id) || kept.has(thread),
+      );
+    });
+    this.#send(sent);
+  }
+
+  refresh(
+    id: string,
+    parts: ReadonlySet<string>,
+    added: ReadonlySet<string> = new Set<string>(),
+  ): void {
+    if (!parts.size) return;
+    const mission = this.#options.store.find(id);
+    if (!mission || mission.archivedAt !== null) return;
+    const threads = this.#read(mission, parts);
+    const there = new Set(threads.map((thread) => thread.id));
+    for (const part of parts) if (!there.has(part) && this.#sent.has(part)) this.#remove(part);
+    this.#send(
+      threads.filter(
+        (thread) => !isResting(thread) || this.#sent.has(thread.id) || added.has(thread.id),
+      ),
+    );
+  }
+
+  page({
+    id,
+    before = Number.MAX_SAFE_INTEGER,
+    limit = missionLimits.threads,
+  }: ParsedParams<"missions.threads">): Result<"missions.threads"> {
+    const { store } = this.#options;
+    const mission = store.get(id);
+    const parts = store.lastParts(id, before, limit + 1);
+    const shown = parts.slice(0, limit);
+    const threads = this.#read(mission, new Set(shown.map((part) => part.id)));
+    return {
+      threads: threads.reverse().map((thread) => ({ id: thread.id, ...thread.data })),
+      next: parts.length > limit ? shown.at(-1)!.position : null,
+    };
+  }
+
+  #send(threads: readonly Thread[]): void {
+    const others: Thread[] = [];
+    for (const thread of threads) {
+      const held = this.#sent.get(thread.id);
+      if (!held) others.push(thread);
+      else if (!isDeepStrictEqual(held, thread.data)) this.#put(thread);
+    }
+    for (const thread of others.sort(byWorth)) {
+      if (this.#sent.size >= maxDirectoryThreads) {
+        const last = this.#leastWorth();
+        if (byWorth(thread, last) > 0) return;
+        this.#remove(last.id);
+      }
+      this.#put(thread);
+    }
+  }
+
+  #leastWorth(): Thread {
+    return Array.from(this.#sent, ([id, data]) => ({ id, data })).reduce((a, b) =>
+      byWorth(a, b) > 0 ? a : b,
+    );
+  }
+
+  #put({ id, data }: Thread): void {
+    this.#sent.set(id, data);
+    this.#options.directory.put({ kind: "mission-thread", id, data });
+  }
+
+  #remove(id: string): void {
+    this.#sent.delete(id);
+    this.#options.directory.put({ kind: "mission-thread", id, data: { removed: true } });
+  }
+
+  #read(mission: StoredMission, only?: ReadonlySet<string>): Thread[] {
+    const { store, parts, coordinator } = this.#options;
+    const { id } = mission;
+    const chief = coordinator(id);
+    const canCoordinatorAct = chief !== undefined && canAct(this.#data(chief));
+    const rows = store.threads(id);
+    const sessions = new Map<string, PartSession[]>();
+    for (const session of store.partSessions(id)) {
+      const others = sessions.get(session.part);
+      if (others) others.push(session);
+      else sessions.set(session.part, [session]);
+    }
+    const asks = store.asks(id);
+    const failures = new Set(
+      store.news(id).flatMap(({ kind, session }) => (kind === "failed" && session) || []),
+    );
+    const read = (part: StoredPart): MissionThread => {
+      const row = rows.get(part.id);
+      const own = sessions.get(part.id) ?? [];
+      const session = own.find((one) => one.session === part.session);
+      const isPartDone = part.state === "done";
+      const resolvedAt = row?.resolvedAt ?? part.updatedAt;
+      const createdAt =
+        row?.createdAt ??
+        (own.length ? Math.min(...own.map(({ created }) => created)) : part.updatedAt);
+      const { state, since } = threadState({
+        isPutAway:
+          mission.archivedAt !== null || !!(session?.isPutAway && session.archivedAt !== null),
+        canCoordinatorAct,
+        isPartDone,
+        resolvedAt,
+        createdAt,
+        waitsSince: row?.waitsSince ?? null,
+        session: session ? this.#session(session, failures) : null,
+        asks: asks.filter(
+          (ask) => ask.part === part.id || own.some((one) => one.session === ask.session),
+        ),
+        hasOpenPullRequest: own.some(({ hasOpenPullRequest }) => hasOpenPullRequest),
+      });
+      return {
+        mission: id,
+        title: part.title,
+        state,
+        since,
+        session: session?.session ?? null,
+        about: !session ? beginning(row?.problem ?? part.detail) : "",
+        origin: row?.origin ?? "coordinator",
+        resolvedAt: isPartDone ? resolvedAt : null,
+        resolvedBy: isPartDone ? resolver(row) : null,
+        createdAt,
+      };
+    };
+    return parts(id)
+      .filter((part) => !only || only.has(part.id))
+      .map((part) => ({ id: part.id, data: read(part) }));
+  }
+
+  #session(stored: PartSession, failures: ReadonlySet<string>): ThreadSession {
+    const { session } = stored;
+    const { sessions } = this.#options;
+    const data = this.#data(session);
+    return {
+      state: data?.state ?? stored.state,
+      lastActivity: data?.lastActivity ?? stored.lastActivity,
+      workingSince: data?.workingSince,
+      archivedAt: stored.isPutAway ? null : stored.archivedAt,
+      hasRunningChildren: sessions.hasRunningChildren(session),
+      sendsQueue: sessions.sendsQueue(session),
+      waitsForLimit: !!data?.limitWait,
+      requestedAt: sessions.oldestRequest(session),
+      hasFailureNews: failures.has(session),
+    };
+  }
+
+  #data(session: string): SessionData | undefined {
+    return this.#options.directory.get("session", session)?.data;
+  }
+}
+
+const resolver = (row: ThreadRow | undefined) =>
+  row?.resolvedAt == null ? "coordinator" : (row.resolvedBy ?? "coordinator");
+
+const beginning = (text: string) =>
+  text.slice(0, maxThreadAboutLength).replace(/[\uD800-\uDBFF]$/, "");

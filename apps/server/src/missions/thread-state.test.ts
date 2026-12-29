@@ -1,0 +1,121 @@
+import { expect, test } from "vite-plus/test";
+import { missionThreadStates } from "@whaleshark/protocol";
+import { threadState, type ThreadFacts, type ThreadSession } from "./thread-state.ts";
+
+const session: ThreadSession = {
+  state: "done",
+  lastActivity: 50,
+  workingSince: undefined,
+  archivedAt: null,
+  hasRunningChildren: false,
+  sendsQueue: false,
+  waitsForLimit: false,
+  requestedAt: undefined,
+  hasFailureNews: false,
+};
+const plan: ThreadFacts = {
+  isPutAway: false,
+  canCoordinatorAct: true,
+  isPartDone: false,
+  resolvedAt: 20,
+  createdAt: 10,
+  waitsSince: null,
+  session: null,
+  asks: [],
+  hasOpenPullRequest: false,
+};
+const works = { state: "working", workingSince: 40 };
+const fails = { state: "error" };
+const told = { state: "error", hasFailureNews: true };
+const question = { kind: "question", at: 60 };
+const look = { kind: "look", at: 30 };
+
+type Case = [
+  when: string,
+  state: string,
+  since: number,
+  session: Partial<ThreadSession> | null,
+  facts?: Partial<ThreadFacts>,
+];
+const cases: Case[] = [
+  ["it was only planned", "suggested", 10, null],
+  ["a person asked to start it", "queued", 15, null, { waitsSince: 15 }],
+  ["it is done without a session", "resolved", 20, null, { isPartDone: true, waitsSince: 15 }],
+  ["its session rests", "idle", 50, {}],
+  ["a person stopped it", "idle", 50, { state: "stopped" }],
+  ["the part is done", "resolved", 20, {}, { isPartDone: true }],
+  ["it is done with a failure", "resolved", 20, fails, { isPartDone: true }],
+  [
+    "it is done with a pull request",
+    "resolved",
+    20,
+    {},
+    { isPartDone: true, hasOpenPullRequest: true },
+  ],
+  ["its session was archived", "archived", 70, { archivedAt: 70 }],
+  ["it is done and archived", "archived", 70, { archivedAt: 70 }, { isPartDone: true }],
+
+  ["a turn runs", "working", 40, works],
+  ["the start of the turn is not known", "working", 50, { state: "working" }],
+  ["a subagent works", "working", 50, { hasRunningChildren: true }],
+  ["a queued message goes out", "working", 50, { sendsQueue: true }],
+  ["it waits for a limit", "working", 50, { state: "error", waitsForLimit: true }],
+  ["the coordinator deals with a failure", "working", 50, told],
+  ["it is done and still runs", "working", 40, works, { isPartDone: true }],
+  ["it runs with a pull request", "working", 40, works, { hasOpenPullRequest: true }],
+
+  ["it asks", "waiting", 45, { ...works, state: "needs-you", requestedAt: 45 }],
+  ["a subagent asks", "waiting", 45, { hasRunningChildren: true, requestedAt: 45 }],
+  ["the coordinator asks about it", "waiting", 60, {}, { asks: [question] }],
+  ["an ask is of a kind from later", "waiting", 60, {}, { asks: [{ kind: "vote", at: 60 }] }],
+  ["it asks and is done", "waiting", 45, { ...works, requestedAt: 45 }, { isPartDone: true }],
+  ["the oldest counts", "waiting", 45, { ...fails, requestedAt: 45 }, { asks: [question] }],
+  ["the coordinator was told of a failure", "waiting", 50, fails],
+  ["nobody deals with a failure", "waiting", 50, told, { canCoordinatorAct: false }],
+  [
+    "it asks and has a pull request",
+    "waiting",
+    60,
+    {},
+    { asks: [question], hasOpenPullRequest: true },
+  ],
+
+  ["it has an open pull request", "review", 50, {}, { hasOpenPullRequest: true }],
+  ["the person should look", "review", 50, {}, { asks: [look] }],
+  ["the person should look while it runs", "working", 40, works, { asks: [look] }],
+
+  [
+    "the project is archived",
+    "idle",
+    50,
+    works,
+    { isPutAway: true, hasOpenPullRequest: true, asks: [question] },
+  ],
+  ["the project with a failure is archived", "idle", 50, fails, { isPutAway: true }],
+  [
+    "the project with a start is archived",
+    "suggested",
+    10,
+    null,
+    { isPutAway: true, waitsSince: 15 },
+  ],
+  [
+    "the project with a done part is archived",
+    "resolved",
+    20,
+    works,
+    { isPutAway: true, isPartDone: true },
+  ],
+  ["the project was archived after it", "archived", 70, { archivedAt: 70 }, { isPutAway: true }],
+];
+
+test.each(cases)("when %s the thread is %s", (_, state, since, own, facts = {}) => {
+  expect(threadState({ ...plan, session: own && { ...session, ...own }, ...facts })).toEqual({
+    state,
+    since,
+  });
+});
+
+test("every state has a case", () => {
+  expect(new Set(cases.map(([, state]) => state))).toEqual(new Set(missionThreadStates));
+});
