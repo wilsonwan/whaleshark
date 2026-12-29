@@ -282,7 +282,12 @@ class RowActionsTest {
         worker.paused = true
         selection.submit(backgroundScope, pick("s").batch(RowAction.ARCHIVE))
         testScheduler.runCurrent()
-        fake.change(FakeMachine.session("b").sessionData { put("parent", "s") })
+        assertTrue(actions.busy("s"))
+        backgroundScope.launch {
+            fake.change(FakeMachine.session("b").sessionData { put("parent", "s") })
+        }
+        testScheduler.runCurrent()
+        assertEquals("s", directory.parentOf("b"))
         worker.resume()
         testScheduler.runCurrent()
         assertEquals(1, selection.result?.skipped)
@@ -292,7 +297,12 @@ class RowActionsTest {
         worker.paused = true
         selection.submit(backgroundScope, pick("s").batch(RowAction.WAKE))
         testScheduler.runCurrent()
-        fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until + 1000) })
+        assertTrue(actions.busy("s"))
+        backgroundScope.launch {
+            fake.change(FakeMachine.session("s").sessionData { put("snoozedUntil", until + 1000) })
+        }
+        testScheduler.runCurrent()
+        assertEquals(until + 1000, target().row.session.snoozedUntil)
         worker.resume()
         testScheduler.runCurrent()
         assertEquals(1, selection.result?.skipped)

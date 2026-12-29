@@ -333,12 +333,14 @@ class SessionMenuTest : ShellFixture() {
         if (worktree == null) fake.answers("sessions.privateFiles") { JsonObject(emptyMap()) }
         openList(fake)
         more("s1")
-        choose("Archive")
+        text("Archive").performScrollTo().assertIsDisplayed().performClick()
+        flush()
+        assertEquals(listOf(archiveSession("s1", true).params), fake.params("sessions.archive"))
         tap("side-sheet-open")
         tag("manage-archives").performScrollTo().performClick()
         flush()
         more("s1")
-        choose("Delete")
+        text("Delete").performScrollTo().assertIsDisplayed().performClick()
         flush()
         return fake
     }
@@ -446,7 +448,7 @@ class SessionMenuTest : ShellFixture() {
             .performClick()
             .assertIsOn()
         tag("cancel-delete").performScrollTo().performClick()
-        choose("Delete")
+        text("Delete").performScrollTo().assertIsDisplayed().performClick()
         flush()
         tag("remove-worktree").performScrollTo().assertIsOff().performClick()
         val held = fake.hold("sessions.delete")
