@@ -200,6 +200,31 @@ class MissionCardPageTest : MissionCardFixture() {
         assertTrue("$card on $page", card.top - page.top in 0.dp..24.dp)
     }
 
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land")
+    fun aTurnedPhoneLeavesRoomToWriteBelowAnAnswer() = runTest {
+        val fake = open(talk(40))
+        openChat()
+        awaits { shows("item-a40") }
+        val one = card("one")
+        fake.asks("one", "cart", tea, at = now + 10_500)
+        settle()
+        answersWithList(fake, 41) { tag(one).assertDoesNotExist() }
+        rest()
+        assertHighCardAtTop(one)
+        tag("jump-latest").assertIsDisplayed()
+        tag("own-message").assertDoesNotExist()
+        tag("timeline").performScrollToKey("a23")
+        rest()
+        tag("own-message").assertIsDisplayed()
+        tag("timeline").performScrollToKey(one)
+        inCard(one, "write-answer").performScrollTo()
+        rest()
+        tag("own-message").assertDoesNotExist()
+        press(one, "write-answer")
+        inCard(one, "written-0").assertIsFocused().performTextInput("Water")
+    }
+
     /** Opens a chat with a card in its middle and shows that. */
     private suspend fun TestScope.openAtCard(): FakeMachine {
         val fake = open(talk(20))

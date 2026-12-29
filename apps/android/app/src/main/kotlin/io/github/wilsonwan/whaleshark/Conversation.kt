@@ -853,7 +853,12 @@ internal fun Conversation(
         if (side != null) PullHint(side, Modifier.align(Alignment.BottomCenter))
         val toOwn =
             rememberWayToOwnMessage(list, rows, store, state, canFetch) { showsEarlier = true }
-        val endsWithCard = near && !state.detached && rows.lastOrNull()?.card?.open == true
+        val lastCard = rows.lastOrNull { !it.endsTurn }?.card?.takeIf { it.open }?.key
+        val showsLastCard by
+            remember(list, lastCard) {
+                derivedStateOf { list.layoutInfo.visibleItemsInfo.any { it.key == lastCard } }
+            }
+        val endsWithCard = !state.detached && lastCard != null && (near || showsLastCard)
         Row(
             Modifier.align(Alignment.BottomEnd).padding(horizontal = 16.dp, vertical = 12.dp),
             Arrangement.spacedBy(8.dp),
