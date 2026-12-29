@@ -160,6 +160,69 @@ export async function launchPart(h: Harness, chief: string, part: string, input:
   return session.id;
 }
 
+export interface Started {
+  thread: string;
+  session: { id: string; title: string; agent: string; model: string | null };
+  passedOn?: string;
+}
+
+/** Starts a thread with a title, the way the coordinator does. */
+export async function start(h: Harness, chief: string, title: string, input: object = {}) {
+  const result = await h.result<Started>(
+    "mission_start_session",
+    { title, text: `Do ${title}`, ...input },
+    chief,
+  );
+  await settle();
+  return { ...result, id: result.thread, session: result.session.id };
+}
+
+export const followUp = (h: Harness, chief: string, input: object) =>
+  h.result<{ thread: string; session: string; delivery: string; passedOn?: string }>(
+    "mission_follow_up",
+    input,
+    chief,
+  );
+
+export const refused = async (h: Harness, chief: string, tool: string, input: object) => {
+  const answer = await h.call(tool, input, chief);
+  if (!("error" in answer)) throw new Error(`Not refused: ${JSON.stringify(answer)}`);
+  return answer.error;
+};
+export const lines = (h: Harness, chief: string) =>
+  h.sessions
+    .fetch({ session: chief })
+    .items.flatMap((item) =>
+      item.kind === "threads" ? item.threads.map(({ id }) => `${item.act} ${id}`) : [],
+    );
+export const turns = (h: Harness, session: string) => h.agentOf(session).turns;
+export const failed = { type: "turn-ended", outcome: "failed", error: "No connection" } as const;
+export const fail = async (h: Harness, session: string) => {
+  h.report(session, failed);
+  await settle();
+};
+
+/** The person writes to a chat that can go back to before this message. */
+export async function write(h: Harness, session: string, text: string, more: object = {}) {
+  await h.ask("sessions.send", { session, text, ...more });
+  await settle();
+  h.report(session, { type: "reference", reference: `after ${text}` });
+  h.report(session, { type: "point", point: { before: text } });
+}
+export const lastItem = (h: Harness, session: string) => h.chat(session).at(-1)!.id;
+
+/** A project whose agents can go back. */
+export async function going(...titles: string[]) {
+  const h = setup();
+  Object.assign(h.agent.adapter, { copies: true });
+  const { id, chief } = await begin(h);
+  h.report(chief, { type: "reference", reference: "chief" });
+  const threads = [];
+  for (const title of titles) threads.push(await start(h, chief, title));
+  await h.end(chief);
+  return { h, id, chief, threads };
+}
+
 interface Written {
   state?: "done" | "next";
   title?: string;

@@ -52,7 +52,7 @@ import { activeWatches, saveWatch } from "../watch-state.ts";
 import { startMode, withPassedFiles, type StoredFiles } from "../tools/session-tools.ts";
 import { longestNewsQuietMs, newsQuietMs, tellable } from "./hold.ts";
 import { instructionsVersion, leftThreads, newInstructions } from "./instructions.ts";
-import { LeftThreads } from "./left-threads.ts";
+import { LeftThreads, type AskedStart } from "./left-threads.ts";
 import { hasLeftToSee, saysNothingOfFiles, staysOpen } from "./left-to-see.ts";
 import { Members } from "./members.ts";
 import { modelLine, type ModelChoice } from "./model-line.ts";
@@ -1420,6 +1420,12 @@ export class Missions {
       throw new ActionError(errorCode.notAllowed, beforeTheFirstMessage);
   }
 
+  /** The threads that a changed message had started, while the coordinator has to go on in them. */
+  goOnFirst(session: string, asked: AskedStart): StoredPart[] {
+    const { id } = this.coordinated(session);
+    return this.#left.goOnFirst(session, asked, (ids) => this.#store.partsOf(id, ids));
+  }
+
   /** The session that a thread shows, for a message of the coordinator. */
   threadSession(coordinator: string, thread: string): string {
     const mission = this.coordinated(coordinator);
@@ -2099,14 +2105,14 @@ export class Missions {
   }
 
   #leftThreads(session: string, id: string): string | undefined {
-    const left = this.#left.carry(session);
+    const { left, started } = this.#left.carry(session);
     if (!left.length) return undefined;
     const ids = new Set(left.map(({ part }) => part));
     const states = this.#threads.states(id, ids);
     const threads = this.#store
       .partsOf(id, ids)
       .map(({ id, title }) => [id, { title, state: states.get(id) ?? "" }] as const);
-    return leftThreads(left, new Map(threads));
+    return leftThreads(left, new Map(threads), started);
   }
 
   /**

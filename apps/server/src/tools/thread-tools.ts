@@ -10,12 +10,19 @@ import {
 import { z } from "zod";
 import { takenKinds } from "../adapter.ts";
 import { cutString } from "../item-size.ts";
+import { goOnThere, type AskedStart } from "../missions/left-threads.ts";
 import type { StoredStart } from "../missions/suggestion-store.ts";
 import { chooseAnew } from "../missions/suggestions.ts";
 import { quietWords } from "../missions/quiet-words.ts";
 import { threadLink } from "../missions/thread-link.ts";
 import { waiting } from "../missions/waiting-starts.ts";
-import { ActionError, maxForwardedMessageLength, sender, type SentBy } from "../sessions.ts";
+import {
+  ActionError,
+  ListingError,
+  maxForwardedMessageLength,
+  sender,
+  type SentBy,
+} from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import {
   startSession,
@@ -78,8 +85,17 @@ interface Prepared {
 
 type PersonsWords = ReturnType<Conversation["missions"]["personMessage"]>;
 
-const linksTo = (server: Conversation, caller: string, { threads }: PersonsWords) =>
-  threads.map(({ id, title }) => threadLink({ id, title: server.scrub(caller, title) })).join(", ");
+const linksTo = (
+  server: Conversation,
+  caller: string,
+  { threads }: Pick<PersonsWords, "threads">,
+  maxTitle: number = missionLimits.partTitle,
+) =>
+  threads
+    .map(({ id, title }) =>
+      threadLink({ id, title: cutString(server.scrub(caller, title), maxTitle) }),
+    )
+    .join(", ");
 
 /** The message for a thread: the coordinator's own, or what the person wrote with its note. */
 function prepare(
@@ -103,6 +119,18 @@ function prepare(
   };
 }
 
+const maxLinks = 20;
+const maxListedTitle = 60;
+
+/** Refuses another thread while one that a changed message had started waits for the new words. */
+function checkGoesOn(server: Conversation, caller: string, asked: AskedStart) {
+  const threads = server.missions.goOnFirst(caller, asked).slice(0, maxLinks);
+  if (!threads.length) return;
+  const links = linksTo(server, caller, { threads }, maxListedTitle);
+  const waits = threads.some(({ id }) => server.missions.isInLine(caller, id));
+  throw new ListingError(errorCode.notAllowed, goOnThere(links, threads.length, waits));
+}
+
 const passedOn = ({ text, passed }: Prepared) =>
   passed && { passedOn: Array.from(text).slice(0, 100).join("") };
 
@@ -115,6 +143,7 @@ async function start(
   started: number,
 ) {
   server.missions.checkMayStart(caller);
+  checkGoesOn(server, caller, given);
   if (given.part !== undefined && server.missions.isInLine(caller, given.part))
     return waiting(given.part);
   const { part, title, text, personsWords, begins, wakeMe, ...chosen } = given;
