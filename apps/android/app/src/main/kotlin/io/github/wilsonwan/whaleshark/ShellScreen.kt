@@ -231,6 +231,8 @@ internal fun ShellScreen(shell: Shell) {
     val fitsOverview by rememberUpdatedState(window.containerDpSize.fitsOverviewBeside())
     /** The project whose overview is on the screen beside a conversation. */
     var overviewBeside by remember { mutableStateOf<String?>(null) }
+    /** Whether the overview was a page of its own in the last window without room for both. */
+    var overviewWasPage by rememberSaveable { mutableStateOf(false) }
     fun bare() =
         (over == null || over == DEVICE && fitsDevice || over == OVERVIEW && fitsOverview) &&
             place == Place.SESSIONS &&
@@ -300,6 +302,9 @@ internal fun ShellScreen(shell: Shell) {
         inProject?.form?.let(::leaveDraft)
         inProject = null
     }
+    fun automationIn(machine: Machine, mission: String) = inProject?.takeIf {
+        it.mission == "${machine.entry.id}/$mission"
+    }
     fun pageOn(machine: Machine): OpenedOn? {
         val id = session
         val shown = shownInProject()
@@ -331,12 +336,12 @@ internal fun ShellScreen(shell: Shell) {
         threadFrom =
             machine.sessions?.shownDirectory()?.threadFrom(id, on, threadFrom) ?: ThreadFrom.CHAT
         val of = machine.sessions?.shownDirectory()?.missionOf(id)
-        val overviewStays =
+        val automationStays =
             overviewBeside != null &&
-                overviewBeside == of?.let { "${machine.entry.id}/${it.mission}" }
-        if (!overviewStays && (threadFrom == ThreadFrom.CHAT || on is OpenedOn.Overview))
+                overviewBeside == of?.let { automationIn(machine, it.mission) }?.mission
+        if (!automationStays && (threadFrom == ThreadFrom.CHAT || on is OpenedOn.Overview))
             leaveProjectAutomation()
-        inProject = inProject?.copy(behind = !overviewStays || threadFrom == ThreadFrom.OVERVIEW)
+        inProject = inProject?.copy(behind = !automationStays || threadFrom == ThreadFrom.OVERVIEW)
         keepChatPlace()
         leaveLinks()
         fromAutomation = false
@@ -599,31 +604,36 @@ internal fun ShellScreen(shell: Shell) {
     }
     fun closeOverview() {
         val machine = currentMachine ?: return
-        ofCurrent(session)?.let { keepOverview(machine, it.mission, open = false) }
         over = null
-        if (inProject?.behind == true) {
-            inProject = inProject?.copy(behind = false)
-            threadFrom = ThreadFrom.CHAT
-        }
+        val mission = ofCurrent(session)?.mission ?: return
+        keepOverview(machine, mission, open = false)
+        val behind = automationIn(machine, mission)?.takeIf { it.behind } ?: return
+        inProject = behind.copy(behind = false)
+        threadFrom = ThreadFrom.CHAT
     }
     fun openPage(page: String) {
         val of = ofCurrent(session)
         if (page != OVERVIEW || !fitsOverview || currentMachine == null || of == null) over = page
-        else if (overviewBeside != null) closeOverview()
         else {
             over = null
+            if (
+                currentMachine.sessions?.missions?.desk(of.mission)?.wantedTab != null &&
+                    automationIn(currentMachine, of.mission) != null
+            )
+                leaveProjectAutomation()
             keepOverview(currentMachine, of.mission, open = true)
         }
     }
-    fun leaveAutomationPage() {
-        if (inProject?.form != null) {
-            inProject?.form?.let(::leaveDraft)
-            inProject = inProject?.copy(form = null)
-            return
-        }
-        if (inProject?.behind == true) threadFrom = ThreadFrom.CHAT
-        inProject = null
+    fun keepInProject(left: ProjectAutomation?) {
+        val behind = inProject?.behind == true
+        inProject = left?.takeIf { it.routes.isNotEmpty() }
+        if (inProject != null) return
+        if (behind) threadFrom = ThreadFrom.CHAT
         if (fitsOverview && over == OVERVIEW) over = null
+    }
+    fun leaveAutomationPage() {
+        inProject?.form?.let(::leaveDraft)
+        keepInProject(inProject?.takeIf { it.form != null }?.copy(form = null))
     }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
     val page = pages.lastOrNull()
@@ -896,13 +906,12 @@ internal fun ShellScreen(shell: Shell) {
                         rowMenu(sources) { id, row, to ->
                             all.find { it.entry.id == id }?.let { openPlace(it, row, to) }
                         }
-                    val besideOverview =
+                    val withOverview =
                         if (
                             !fitsOverview ||
                                 opened == null ||
                                 place != Place.SESSIONS ||
-                                pages.isNotEmpty() ||
-                                over != null && over != OVERVIEW
+                                deviceBeside
                         )
                             null
                         else
@@ -915,19 +924,24 @@ internal fun ShellScreen(shell: Shell) {
                                             ?.overviews
                                             ?.shows(it.connection, it.mission, maxWidth) == true
                                 }
+                    val besideOverview = withOverview?.takeIf {
+                        pages.isEmpty() && (over == null || over == OVERVIEW)
+                    }
                     SideEffect { overviewBeside = besideOverview?.key }
                     val automationAhead =
                         besideOverview != null &&
                             inProject?.run { !behind && mission == besideOverview.key } == true
                     LaunchedEffect(besideOverview?.key, automationAhead, over) {
+                        if (!fitsOverview) overviewWasPage = over == OVERVIEW
                         val shown = besideOverview ?: return@LaunchedEffect
                         if (automationAhead) over = OVERVIEW
                         val kept = sessions?.overviews ?: return@LaunchedEffect
-                        if (
-                            over == OVERVIEW &&
+                        val opens =
+                            overviewWasPage ||
                                 !kept.shows(shown.connection, shown.mission, maxWidth)
-                        )
+                        if (over == OVERVIEW && opens)
                             kept.keep(shown.connection, shown.mission, open = true)
+                        overviewWasPage = false
                     }
                     val overviewFocus = remember { OverviewFocus() }
                     val latestAhead = rememberUpdatedState(automationAhead)
@@ -939,7 +953,7 @@ internal fun ShellScreen(shell: Shell) {
                     val split =
                         rememberSessionSplit(
                             maxWidth,
-                            besideOverview?.let { listBesideOverview(maxWidth) },
+                            withOverview?.let { listBesideOverview(maxWidth) },
                         )
                     val nextRequest by
                         rememberUpdatedState(
@@ -1323,8 +1337,8 @@ internal fun ShellScreen(shell: Shell) {
                                                 at.form("${key.machine}/")
                                             },
                                             saved = { id ->
-                                                at.form(null)
                                                 at.page("${key.machine}/$id")
+                                                at.form(null)
                                             },
                                             move = { other ->
                                                 forms?.move(key, other)
@@ -1354,10 +1368,10 @@ internal fun ShellScreen(shell: Shell) {
                             ::leaveAutomationPage,
                             failed = false,
                             { inProject = inProject?.copy(page = it) },
-                            { inProject = inProject?.copy(form = it, behind = false) },
+                            { keepInProject(inProject?.copy(form = it, behind = false)) },
                             { gone ->
                                 if (inProject?.page == gone)
-                                    inProject = inProject?.copy(page = null)
+                                    keepInProject(inProject?.copy(page = null))
                             },
                         ) { on, id ->
                             val shown = inProject?.mission?.substringAfterLast('/')
@@ -1563,7 +1577,7 @@ internal fun ShellScreen(shell: Shell) {
                         deviceBeside && place == Place.SESSIONS && pages.isEmpty() && opened != null
                     val listCovered = withDevice && maxWidth < listAndDevice
                     val overviewCovers =
-                        besideOverview != null && listBesideOverview(maxWidth).covered
+                        withOverview != null && listBesideOverview(maxWidth).covered
                     val sessionList = listOutside && !inSettings && !listCovered && !overviewCovers
                     val listToggle: @Composable () -> Unit = {
                         val listGone = split.hidden || listCovered || overviewCovers
@@ -1853,8 +1867,9 @@ internal fun ShellScreen(shell: Shell) {
                                             if (!fitsOverview || ofMission == null) null
                                             else
                                                 OverviewSwitch(
-                                                    besideOverview != null,
                                                     overviewFocus.button,
+                                                    if (besideOverview == null) null
+                                                    else ::closeOverview,
                                                 ),
                                     ) {
                                         NavDisplay(
@@ -2291,7 +2306,7 @@ internal fun ShellScreen(shell: Shell) {
                                         it.id == besideOverview?.connection
                                     }
                                     if (besideOverview != null && projectSource != null)
-                                        OverviewSide(Modifier.onAnyPress(pressed)) {
+                                        OverviewSide(Modifier.onAnyPress(pressed), floating) {
                                             OverviewOf(
                                                 besideOverview,
                                                 projectSource,

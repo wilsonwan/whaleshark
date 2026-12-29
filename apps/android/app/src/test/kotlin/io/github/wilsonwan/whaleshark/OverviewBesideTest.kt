@@ -404,6 +404,7 @@ class OverviewBesideTest : MissionCardFixture() {
         chat()
         automation()
         assertAt("chat", overview = true)
+        assertNull(choice())
         gone("overview")
         go("automation-edit")
         tag("automation-form").assertExists()
@@ -445,17 +446,17 @@ class OverviewBesideTest : MissionCardFixture() {
         gone("conversation")
     }
 
+    private fun JsonObject.inCart() = sessionData {
+        putJsonObject("mission") {
+            put("id", id("shop"))
+            put("part", id("cart"))
+        }
+    }
+
     @Test
     fun aRunThatIsAThreadStaysBesideItsAutomation() = runTest {
         val fake = chat()
-        fake.change(
-            ran("run", "review").sessionData {
-                putJsonObject("mission") {
-                    put("id", id("shop"))
-                    put("part", id("cart"))
-                }
-            }
-        )
+        fake.change(ran("run", "review").inCart())
         settle()
         automation()
         run()
@@ -477,6 +478,56 @@ class OverviewBesideTest : MissionCardFixture() {
         assertAt("chat", overview = false)
         back()
         gone("conversation")
+    }
+
+    private fun TestScope.assertOnlyTheOverviewIsLeft() {
+        gone("automation-page")
+        gone("automation-form")
+        tag("overview-SCHEDULED").assertIsSelected()
+        turn(400, 900)
+        assertAt("chat", overview = false)
+        turn(1000, 800)
+        thread("pay", from = "THREADS")
+        turn(400, 900)
+        assertAt("two", overview = false)
+        back()
+        assertAt("chat", overview = false)
+    }
+
+    @Test
+    fun aDeletedAutomationLeavesOnlyTheOverview() = runTest {
+        chat()
+        automation()
+        go("menu-Review the week", "automation-delete", "confirm")
+        assertOnlyTheOverviewIsLeft()
+    }
+
+    @Test
+    fun aDiscardedFormWithoutAPageLeavesOnlyTheOverview() = runTest {
+        val fake = chat()
+        automation()
+        go("automation-edit")
+        tag("automation-name").reach().performTextReplacement("Check the kites")
+        fake.change(fake.schedules.removed("review"))
+        settle()
+        go("automation-recover", "menu-New automation", "automation-discard", "confirm")
+        assertOnlyTheOverviewIsLeft()
+    }
+
+    @Test
+    fun aThreadLeadsToTheChatOnceItsAutomationIsDeleted() = runTest {
+        val fake = chat()
+        fake.change(ran("run", "review").inCart())
+        settle()
+        automation()
+        run()
+        go("menu-Review the week", "automation-delete", "confirm")
+        assertAt("run", overview = true)
+        tag("overview-SCHEDULED").assertIsSelected()
+        turn(400, 900)
+        assertAt("run", overview = false)
+        back()
+        assertAt("chat", overview = false)
     }
 
     @Test
@@ -590,6 +641,37 @@ class OverviewBesideTest : MissionCardFixture() {
     }
 
     @Test
+    @Config(qualifiers = "w640dp-h800dp")
+    fun thePageOfASplitScreenCountsAsOpeningIt() = runTest {
+        chat()
+        go("project-overview")
+        assertPage()
+        assertNull(choice())
+        turn(1280, 800)
+        assertAt("chat", overview = true)
+        assertEquals(true, choice())
+        thread("pay")
+        turn(800, 1280)
+        assertAt("two", overview = true)
+        assertList(there = false)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h800dp")
+    fun thePageCountsAsOpeningItAlsoUnderAnAutomation() = runTest {
+        chat()
+        go("project-overview")
+        automation()
+        turn(1280, 800)
+        tag("automation-page").assertExists()
+        assertAt("chat", overview = true)
+        back()
+        turn(800, 1280)
+        assertAt("chat", overview = true)
+        tag("overview-SCHEDULED").assertIsSelected()
+    }
+
+    @Test
     fun closingAndOpeningKeepsTheOverview() = runTest {
         chat()
         tab("RULES")
@@ -636,6 +718,43 @@ class OverviewBesideTest : MissionCardFixture() {
 
     @Test
     fun aPageOverTheConversationTakesTheRoomOfBoth() = runTest {
+        overviewStore.keep("m", id("shop"), open = true)
+        chat()
+        tab("RULES")
+        for ((width, height, list) in listOf(Triple(840, 900, 0), Triple(1280, 800, 288))) {
+            fun assertBeside() {
+                assertAt("chat", overview = true)
+                tag("overview-RULES").assertIsSelected()
+                assertList(there = list > 0)
+            }
+            fun assertOver(page: String) {
+                gone("overview-beside")
+                assertList(there = list > 0)
+                assertEquals(width - railWidth.value - list, widthOf(page).value, 1f)
+            }
+            turn(width, height)
+            assertBeside()
+            go("menu-Session chat", "session-files")
+            assertOver("files")
+            back()
+            assertBeside()
+            compose.openDetails()
+            compose.onNode(hasClickAction() and hasAnyDescendant(hasText("Folder"))).performClick()
+            settle()
+            assertOver("project-page")
+            back()
+            assertBeside()
+            go("menu-Overview", "project-change")
+            gone("conversation")
+            gone("overview-beside")
+            assertList(there = list > 0)
+            back()
+            assertBeside()
+        }
+    }
+
+    @Test
+    fun aDeviceTakesThePlaceOfTheOverview() = runTest {
         val devices = mutableListOf<ScriptedDevices>()
         chat {
             devices += ScriptedDevices(this).also { it.offer() }
@@ -651,11 +770,6 @@ class OverviewBesideTest : MissionCardFixture() {
         tag("overview-RULES").assertIsSelected()
         go("menu-Session chat", "session-device", "project-overview")
         gone("device")
-        assertAt("chat", overview = true)
-        go("menu-Overview", "project-change")
-        gone("conversation")
-        gone("overview-beside")
-        back()
         assertAt("chat", overview = true)
         tag("overview-RULES").assertIsSelected()
     }
