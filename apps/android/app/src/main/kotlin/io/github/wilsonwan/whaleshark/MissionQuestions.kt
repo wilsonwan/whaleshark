@@ -101,7 +101,12 @@ internal fun AskMissions(
                 close(true)
             }
         else ->
-            Confirm(archiveQuestion(rows), "Archive", { close(false) }) {
+            Confirm(
+                archiveQuestion(rows),
+                "Archive",
+                { close(false) },
+                "Not connected".takeIf { rows.any { !it.reachable } },
+            ) {
                 act(MissionChoice.ARCHIVE, rows)
                 close(true)
             }

@@ -47,12 +47,36 @@ import io.github.wilsonwan.whaleshark.theme.LineIcons
 import kotlinx.coroutines.MainScope
 
 @Composable
-internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) {
+internal fun Confirm(message: String, label: String, dismiss: () -> Unit, confirm: () -> Unit) =
+    Confirm(message, label, dismiss, problem = null, confirm)
+
+/** While there is a [problem], it is said and [confirm] is off. */
+@Composable
+internal fun Confirm(
+    message: String,
+    label: String,
+    dismiss: () -> Unit,
+    problem: String?,
+    confirm: () -> Unit,
+) {
     CoverConversation()
     AlertDialog(
         onDismissRequest = dismiss,
-        text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
-        confirmButton = { Action(label, "confirm", look = Look.FILLED, onClick = confirm) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(message)
+                if (problem != null) MessageLine(problem)
+            }
+        },
+        confirmButton = {
+            Action(
+                label,
+                "confirm",
+                enabled = problem == null,
+                look = Look.FILLED,
+                onClick = confirm,
+            )
+        },
         dismissButton = { Action("Cancel", "cancel", onClick = dismiss) },
     )
 }

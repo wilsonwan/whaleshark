@@ -128,9 +128,17 @@ internal class MissionChanges(private val machine: MachineSessions) {
         }
     }
 
+    /** The connection, or null after saying that the [choice] did not reach the [rows]. */
+    private fun connectionFor(choice: MissionChoice, rows: List<MissionRow>): Connected? {
+        val connection = machine.connection
+        failure =
+            if (connection != null) null
+            else MissionFailure(choice, rows.map { it.name }, "Not connected.")
+        return connection
+    }
+
     fun setNotices(row: MissionRow, notices: MissionNotices) {
-        val connection = machine.connection ?: return
-        failure = null
+        val connection = connectionFor(MissionChoice.NOTICES, listOf(row)) ?: return
         machine.scope.launch {
             val result = machine.actions.missions(connection, Missions.notify(row.id, notices))
             if (result is SessionResult.Failure)
@@ -183,8 +191,7 @@ internal class MissionChanges(private val machine: MachineSessions) {
     }
 
     fun act(choice: MissionChoice, rows: List<MissionRow>) {
-        val connection = machine.connection ?: return
-        failure = null
+        val connection = connectionFor(choice, rows) ?: return
         machine.scope.launch {
             val results = rows.map { async { act(choice, it, connection) } }.awaitAll()
             val failed =

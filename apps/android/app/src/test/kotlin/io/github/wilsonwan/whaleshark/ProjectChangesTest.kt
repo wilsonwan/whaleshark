@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
@@ -172,6 +173,42 @@ class ProjectChangesTest : ProjectListFixture() {
         compose.onNodeWithText("This project is archived.").assertIsDisplayed()
         press("project-bring-back")
         assertEquals(JsonPrimitive(false), fake.params("missions.archive").last()["archived"])
+    }
+
+    @Test
+    fun aProjectThatCannotBeReachedIsNotArchived() = runTest {
+        val fake = open()
+        suspend fun offAndSaid() {
+            tag("confirm").assertIsEnabled()
+            fake.drop()
+            settle()
+            tag("confirm").assertIsNotEnabled()
+            compose
+                .onNode(hasText("Not connected") and hasAnyAncestor(isDialog()))
+                .assertIsDisplayed()
+            fake.connect()
+            settle()
+            tag("confirm").assertIsEnabled()
+            fake.drop()
+            settle()
+            tag("confirm").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose
+                .onNodeWithText("Could not archive \u201cThe new shop\u201d. Not connected.")
+                .assertIsDisplayed()
+            press("dismiss-project-problem")
+            fake.connect()
+            settle()
+        }
+        hold("shop")
+        press("selected-ARCHIVE")
+        offAndSaid()
+        press(row("shop"))
+        press("project-overview")
+        press("menu-The new shop")
+        press("project-archive")
+        offAndSaid()
+        assertTrue(archived(fake).isEmpty())
     }
 
     private fun icons(fake: FakeMachine) =
