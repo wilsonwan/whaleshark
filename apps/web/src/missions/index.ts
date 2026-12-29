@@ -19,6 +19,7 @@ export { SidebarMissions, useMissionsNeedPerson } from "./SidebarMissions";
 export { MissionsPage } from "./MissionsPage";
 export { NewProject } from "./NewProject";
 export { openProjectSettings, ProjectSettings } from "./settings";
+export { FileBesideChat } from "./FileBesideChat";
 export { MissionView } from "./MissionView";
 export { PausedBar } from "./PausedBar";
 export { SessionPauseLock } from "./PauseLock";

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
 import { isCoordinatorChat } from "./conversations";
+import { isTaken } from "./one-place";
 import { placeVisit, subscribeHistory, viewVisit, visitSession } from "./open";
 
 /** The place that the conversation of a session is to go to. */
@@ -46,11 +47,13 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** Opens a session at an item of its conversation. */
+/** Opens a session at an item of its conversation, where a window shows that already in the window. */
 export function openSessionAt(source: SessionSource, session: Session, seq: number) {
   const { id, mission } = session;
   const isChat = mission !== undefined && mission.part === undefined && session.parent == null;
-  visitSession(source, id, () => want({ session: id, seq }, isChat));
+  const go = () => want({ session: id, seq }, isChat);
+  if (isTaken(id)) go();
+  else visitSession(source, id, go);
 }
 
 export function showAnswer(session: string, seq: number, answer: string) {

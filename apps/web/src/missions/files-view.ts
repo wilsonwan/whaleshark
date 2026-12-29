@@ -7,14 +7,29 @@ export const fileSorts: readonly { value: FileSort; label: string }[] = [
   { value: "added", label: "Date added" },
 ];
 
-const kept = keptOnDevice("whaleshark.project-files", (stored): { sort: FileSort } => ({
-  sort: oneOf(fileSorts, isRecord(stored) ? stored.sort : null, "added"),
-}));
+interface KeptView {
+  sort: FileSort;
+  hidesChat?: true | undefined;
+}
+
+const kept = keptOnDevice("whaleshark.project-files", (stored): KeptView => {
+  const { sort, hidesChat } = isRecord(stored) ? stored : {};
+  return {
+    sort: oneOf(fileSorts, sort, "added"),
+    ...(hidesChat === true && { hidesChat }),
+  };
+});
 
 /** How the person sorts the files of every project, kept on this device. */
 export const useFileSort = () => ({
   sort: kept.use().sort,
   sortBy: (sort: FileSort) => kept.keep({ sort }),
+});
+
+/** Whether a conversation stands beside the files that are open, kept on this device. */
+export const useChatBesideFile = () => ({
+  isShown: !kept.use().hidesChat,
+  show: (isShown: boolean) => kept.keep({ hidesChat: isShown ? undefined : true }),
 });
 
 const openFolders = new Map<string, string>();

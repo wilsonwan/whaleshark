@@ -36,7 +36,7 @@ export { editSent, putBack, stopEditingSent, takeOut, type SentWords } from "./p
 export { AwayBar } from "./AwayBar";
 export { closeBox, forgetBoxes, useBox, useFinishBeforeClosing } from "./ongoing";
 export { askInSideChat, sideChatDraft } from "./side-chat";
-export { stopRecording } from "./recording";
+export { cancelRecordingIn, stopRecording } from "./recording";
 export { Suggestion } from "./Suggestion";
 export type { NamedByTitle, ThreadsToName } from "./thread-offers";
 export { worktreeBlock } from "./worktree-block";

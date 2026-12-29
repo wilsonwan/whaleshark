@@ -18,6 +18,7 @@ import { AutomationOf, runWords, useOpenRuns } from "../schedules";
 import { SchedulesView } from "../schedules/SchedulesView";
 import {
   type DrawThread,
+  FileBesideChat,
   MissionMenu,
   MissionOf,
   MissionsPage,
@@ -103,6 +104,7 @@ import {
   families,
   ownerOf,
   projectKey,
+  TakeableConversations,
   threadOf,
   wantedThreadFocus,
   type SessionSource,
@@ -678,15 +680,19 @@ function AskingTerminals({ session }: { session: Session | null }) {
   return <TerminalPane session={session} ask={useAsk(session)} RelocateFolder={RelocateFolder} />;
 }
 
-const drawThread: DrawThread = (session, visible, inPlaceOfComposer) => (
-  <SessionView
-    key={session.id}
-    session={session}
-    visible={visible}
-    as="thread"
-    inPlaceOfComposer={inPlaceOfComposer}
-  />
-);
+const drawAs =
+  (as: "chat" | "thread"): DrawThread =>
+  (session, visible, inPlaceOfComposer) => (
+    <SessionView
+      key={session.id}
+      session={session}
+      visible={visible}
+      as={as}
+      inPlaceOfComposer={inPlaceOfComposer}
+    />
+  );
+const drawChat = drawAs("chat");
+const drawThread = drawAs("thread");
 
 export function Shell({
   settings,
@@ -839,15 +845,9 @@ export function Shell({
     <MissionView
       key={projectKey(workspace)}
       view={workspace}
-      chat={(session, inPlaceOfComposer) => (
-        <SessionView
-          key={session.id}
-          session={session}
-          visible={conversationVisible}
-          as="chat"
-          inPlaceOfComposer={inPlaceOfComposer}
-        />
-      )}
+      chat={(session, inPlaceOfComposer) =>
+        drawChat(session, conversationVisible, inPlaceOfComposer)
+      }
     />
   ) : null;
   const layout = (
@@ -1174,7 +1174,12 @@ export function Shell({
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
         <ProjectLinks source={directory ?? scope}>
-          <MoveDialogs source={directory ?? scope}>{layout}</MoveDialogs>
+          <MoveDialogs source={directory ?? scope}>
+            <TakeableConversations>{layout}</TakeableConversations>
+            {project !== null && mission && (
+              <FileBesideChat key={project} view={mission} chat={drawChat} thread={drawThread} />
+            )}
+          </MoveDialogs>
         </ProjectLinks>
       </WorktreeDialogs>
     </PageProvider>

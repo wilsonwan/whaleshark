@@ -420,8 +420,15 @@ which the threads work directly, such as your code. Nothing is copied from them.
 called **Folders on the computer**.
 
 Press a file to look at it. A picture, text, a table, a web page, sound and film show in the app.
-Everything else can be downloaded, or opened in another app on your phone. The three dots on a row, or
-a right click, hold the rest. On your phone, hold the row:
+Everything else can be downloaded, or opened in another app on your phone.
+
+On a computer, the thread that made the file stands beside it, or the chat if no thread made it, so
+that you can say at once what should be different. Press the name of the thread to change to the chat
+and back, and **Hide the chat** to give the file the whole window. When the file is replaced, a line
+says so, and **Open the new one** shows the newer version. A narrow window shows either the file or
+the conversation, and a button changes between them.
+
+The three dots on a row, or a right click, hold the rest. On your phone, hold the row:
 
 - **Copy the path** gives the path by which an agent knows the file, such as `Drinks/menu.pdf`. It is
   on a computer only. On your phone, **Copy** takes the picture or the text itself.

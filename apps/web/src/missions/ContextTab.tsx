@@ -28,7 +28,7 @@ import { openById } from "./act";
 import { AddingLine, ReplaceQuestion } from "./AddingLine";
 import { fromDialog } from "./chosen-files";
 import { FileDetails } from "./FileDetails";
-import { FileLook } from "./FileLook";
+import { openFile } from "./file-window";
 import {
   draggedFile,
   fileRow,
@@ -102,10 +102,6 @@ export function ContextTab({
   const [isNaming, setNaming] = useState(false);
   const [notes, setNotes] = useState<Readonly<Record<string, FileNote>>>({});
   const [menu, setMenu] = useState<{ key: string } & MenuFrom>();
-  const [look, setLook] = useState<{
-    entry: MissionLibraryEntry;
-    opener: () => HTMLElement | null;
-  }>();
   const [details, setDetails] = useState<{ entry: MissionLibraryEntry; key: string }>();
   const [removal, setRemoval] = useState<{
     row: LibraryRow;
@@ -260,7 +256,13 @@ export function ContextTab({
   };
   const open = ({ key, entry }: KeyedRow) => {
     if (entry.kind === "folder") goTo(entry.path);
-    else if (!offline) setLook({ entry, opener: () => nearestTo(key) });
+    else if (!offline) {
+      const opener = (last: string) =>
+        last === entry.id
+          ? nearestTo(key)
+          : (rowElement(last) ?? rowElement(`pinned-${last}`) ?? nearestTo(key));
+      openFile({ project, entry, opener });
+    }
   };
 
   const latest = useRef<FileHandlers>(null);
@@ -358,7 +360,7 @@ export function ContextTab({
       disabled={disabled}
       offline={offline}
       now={now}
-      onOpen={(entry, opener) => setLook({ entry, opener })}
+      onOpen={(entry, opener) => openFile({ project, entry, opener })}
       fallback={wayBack}
     />
   ) : (
@@ -549,18 +551,6 @@ export function ContextTab({
           />
         )}
       </AnchoredMenu>
-      {look && (
-        <FileLook
-          key={look.entry.id}
-          source={source}
-          mission={id}
-          entry={look.entry}
-          entries={list?.entries}
-          onOpenNew={(entry) => setLook({ ...look, entry })}
-          opener={look.opener}
-          onClose={() => setLook(undefined)}
-        />
-      )}
       {details && (
         <FileDetails
           entry={details.entry}

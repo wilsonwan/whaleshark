@@ -637,7 +637,8 @@ describe("a row", () => {
 describe("looking", () => {
   const look = async (user: User, name: string) => {
     await user.click(row(name));
-    return within(await screen.findByRole("dialog", { name }));
+    const dialog = await screen.findByRole("dialog", { name });
+    return within(within(dialog).getByRole("region", { name: "File" }));
   };
 
   test("a table is shown as in Files, with the choice for its source", async () => {
