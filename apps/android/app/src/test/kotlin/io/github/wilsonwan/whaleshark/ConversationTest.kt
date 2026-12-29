@@ -88,7 +88,7 @@ abstract class ReaderFixture : ConversationFixture() {
 
 class MinimalConversationTest : ReaderFixture() {
     private fun closeSteps() {
-        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.dismissSheet()
         compose.awaitNodes(hasTestTag("steps-list"), count = 0)
     }
 
