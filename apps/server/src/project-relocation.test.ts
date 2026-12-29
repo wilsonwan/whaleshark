@@ -24,16 +24,22 @@ import {
   env,
   useWorktreeScene,
   inProject,
+  type Scene,
 } from "./session-worktrees-test-support.ts";
 
 useWorktreeScene();
+
+async function savedTurn(scene: Scene, session: string) {
+  await scene.turnDone(session);
+  scene.agent.report({ type: "reference", reference: `saved-${session}` });
+}
 
 test("two open sessions fail before sending in a missing folder and both use its new path", async () => {
   const scene = await open();
   const first = await inProject(scene);
   const second = await inProject(scene);
-  await scene.turnDone(first);
-  await scene.turnDone(second);
+  await savedTurn(scene, first);
+  await savedTurn(scene, second);
   const project = scene.project;
   const path = join(root, "renamed");
   renameSync(repo, path);
@@ -58,6 +64,26 @@ test("two open sessions fail before sending in a missing folder and both use its
     await scene.turnDone(id, "next");
     expect(scene.agent.last().options.folder).toBe(path);
   }
+});
+
+test("checking a restored path tells both directory subscribers once without moving the project", async () => {
+  const { call, directory, project } = await open();
+  const path = repo + "-gone";
+  const check = () => call("projects.missing", { project });
+  expect(await check()).toEqual({ missing: false });
+  renameSync(repo, path);
+  expect(await check()).toEqual({ missing: true });
+  expect(directory.get("project", project)?.data.folderMissing).toBe(true);
+  const clients = [vi.fn(), vi.fn()];
+  const subscriptions = clients.map((client) => directory.subscribe(undefined, client));
+  expect(await check()).toEqual({ missing: true });
+  renameSync(path, repo);
+  expect(await check()).toEqual({ missing: false });
+  expect(await check()).toEqual({ missing: false });
+  for (const subscription of subscriptions) subscription.unsubscribe();
+  const restored = { kind: "project", id: project, data: { path: repo, folderMissing: false } };
+  for (const client of clients)
+    expect(client.mock.calls).toMatchObject([[{ entities: [restored] }]]);
 });
 
 test("the same session resumes with its history in a fresh private folder, even after restart", async () => {
@@ -131,10 +157,43 @@ test("the same session resumes with its history in a fresh private folder, even 
   await vi.waitFor(async () => expect((await reopened.data(other)).state).toBe("error"));
 });
 
+test("a private recovery remembers the folder the agent last used before a shared relocation", async () => {
+  const scene = await open();
+  const { call } = scene;
+  const original = join(root, "first");
+  mkdirSync(original);
+  const project = await scene.add(original);
+  const session = await inProject(scene, project);
+  const other = await inProject(scene, project);
+  await savedTurn(scene, session);
+  await savedTurn(scene, other);
+  const renamed = join(root, "renamed");
+  renameSync(original, renamed);
+  expect((await call("projects.relocate", { project, path: renamed })).warning).toBe("");
+  renameSync(renamed, renamed + "-gone");
+  const { project: fresh } = await call("sessions.continueWithoutFolder", { session, project });
+  await stopScenes();
+  const reopened = await open({ db: scene.db });
+  expect((await reopened.data(other)).project).toBe(project);
+  await reopened.call("projects.setTrust", { project: fresh, trust: "trusted" });
+  await reopened.turnDone(session, "continue");
+  const { options } = reopened.agent.last();
+  expect(options.reference).toBe(`saved-${session}`);
+  expect(options.movedFrom?.(renamed)).toBe(true);
+  expect(options.movedFrom?.(original)).toBe(true);
+  expect(options.movedFrom?.(repo)).toBe(false);
+  renameSync(renamed + "-gone", renamed);
+  await reopened.turnDone(other, "back");
+  const sibling = reopened.agent.last().options;
+  expect(sibling.reference).toBe(`saved-${other}`);
+  expect(sibling.movedFrom?.(original)).toBe(true);
+  expect(sibling.movedFrom?.(options.folder)).toBe(false);
+});
+
 test("continuing in an empty folder keeps the session in the same mission thread", async () => {
   const scene = await open({ grant: true });
   const session = await inProject(scene);
-  await scene.turnDone(session);
+  await savedTurn(scene, session);
   const program = { agent: "test", model: null, thinkingLevel: null };
   const { mission } = await scene.call(
     "missions.create",
@@ -180,22 +239,49 @@ test("empty folder recovery refuses healthy, stale, archived, busy and worktree 
   expect((await scene.data(session)).project).toBe(project);
 });
 
-test.each([true, false])(
-  "recovery leaves an agent that cannot resume open (saved reference: %s)",
-  async (saved) => {
+test("a missing folder on the first send can be replaced before the agent has opened", async () => {
+  const scene = await open();
+  const session = await inProject(scene);
+  renameSync(repo, repo + "-gone");
+  await scene.call("sessions.send", { session, text: "first" });
+  await vi.waitFor(async () => expect((await scene.data(session)).state).toBe("error"));
+  const { project } = await scene.call("sessions.continueWithoutFolder", {
+    session,
+    project: scene.project,
+  });
+  expect(scene.agent.opened).toHaveLength(0);
+  expect((await scene.data(session)).project).toBe(project);
+});
+
+test.each([
+  { saved: true, canResume: false },
+  { saved: false, canResume: false },
+  { saved: false, canResume: true },
+  { saved: false, canResume: undefined },
+])(
+  "recovery leaves an agent open when it cannot resume (saved: $saved, canResume: $canResume)",
+  async ({ saved, canResume }) => {
     const scene = await open();
     const session = await inProject(scene);
-    scene.agent.manual.canResume = false;
+    scene.agent.manual.canResume = canResume;
     await scene.call("sessions.send", { session, text: "here" });
     await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["here"]));
     if (saved) scene.agent.report({ type: "reference", reference: "old" });
     scene.agent.report({ type: "turn-ended", outcome: "done" });
     renameSync(repo, repo + "-gone");
+    await scene.call("sessions.send", { session, text: "next" });
+    await vi.waitFor(async () => expect((await scene.data(session)).state).toBe("error"));
     await expect(
       scene.call("sessions.continueWithoutFolder", { session, project: scene.project }),
     ).rejects.toThrow(/cannot resume/);
+    await expect(
+      scene.call("projects.relocate", { project: scene.project, path: repo + "-gone" }),
+    ).rejects.toThrow(/cannot resume/);
     expect(scene.agent.last().closes).toBe(0);
     expect((await scene.data(session)).project).toBe(scene.project);
+    renameSync(repo + "-gone", repo);
+    await scene.turnDone(session, "still here");
+    expect(scene.agent.opened).toHaveLength(1);
   },
 );
 
@@ -226,7 +312,7 @@ test("an unopened copy keeps its original project when the agent cannot resume a
 test("a concurrent request and a folder restored while closing cannot change the binding", async () => {
   const scene = await open();
   const session = await inProject(scene);
-  await scene.turnDone(session);
+  await savedTurn(scene, session);
   const path = repo + "-gone";
   renameSync(repo, path);
   const move = () =>
@@ -255,6 +341,7 @@ test("a failed write rolls the new project back, keeping the session and queue f
   await scene.call("sessions.send", { session, text: "first" });
   await vi.waitFor(() => expect(scene.agent.last().turns).toEqual(["first"]));
   await scene.call("sessions.send", { session, text: "later", delivery: "queue" });
+  scene.agent.report({ type: "reference", reference: "queued" });
   scene.agent.report({ type: "turn-ended", outcome: "failed", error: "stopped here" });
   const queue = () => scene.call("sessions.queue", { session });
   const before = await queue();
@@ -299,7 +386,7 @@ test("being unable to check a folder does not mean it is missing", async () => {
 test("a renamed repository keeps its sessions and repairs its marked worktrees", async () => {
   const scene = await open();
   const session = await inProject(scene);
-  await scene.turnDone(session);
+  await savedTurn(scene, session);
   const first = await scene.start();
   const second = await scene.start();
   const { folder } = await scene.details(second);

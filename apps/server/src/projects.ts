@@ -1,4 +1,8 @@
-import { rememberPreviousFolder, saveProjectIdentity } from "./project-records.ts";
+import {
+  inheritPreviousFolders,
+  rememberPreviousFolder,
+  saveProjectIdentity,
+} from "./project-records.ts";
 import { bestEffort } from "./best-effort.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -305,7 +309,7 @@ export class Projects {
             errorCode.notAllowed,
             "The session's folder changed. Check it again.",
           );
-        rememberPreviousFolder(db, project.id, previous.path);
+        inheritPreviousFolders(db, project.id, previous);
       }
     });
     this.#remember(project);
@@ -465,6 +469,13 @@ export class Projects {
     this.#options.log(`Removed the project ${id}`);
     this.#listChanged?.();
     return true;
+  }
+
+  checkedFolder(id: string, missing: boolean) {
+    const { directory } = this.#options;
+    const current = directory.get("project", id);
+    if (current && current.data.folderMissing !== missing)
+      directory.put({ kind: "project", id, data: { ...current.data, folderMissing: missing } });
   }
 
   relocate(id: string, path: string, identity: string, trust?: ProjectTrust): void {

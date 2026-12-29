@@ -119,7 +119,12 @@ internal class FolderRecovery(private val controls: ComposerState) {
             return
         }
         val folder = machine.shownDirectory().project(row.project) ?: return
-        if (row.project != current.project || folder.path != current.path) recovered()
+        if (
+            row.project != current.project ||
+                folder.path != current.path ||
+                (missing && folder.folderMissing == false)
+        )
+            recovered()
     }
 
     fun recovered() {

@@ -4812,6 +4812,16 @@ export class Sessions implements ToolSessions {
     }
   }
 
+  #requireRecoveryReference(live: Live | undefined) {
+    if (live?.adapter && !live.record.reference) {
+      const agent = this.#findAdapter(live.record.agent)?.name ?? "This program";
+      throw new MethodError(
+        errorCode.notAllowed,
+        `${agent} cannot resume this conversation in another folder. Restore the original folder and check again.`,
+      );
+    }
+  }
+
   usesProjectFolder(id: string) {
     return !this.#store.session(folderOwner(this.#options.db, id))?.worktree;
   }
@@ -4837,6 +4847,7 @@ export class Sessions implements ToolSessions {
           live?.switching.size
         )
           throw changeInProgress();
+        this.#requireRecoveryReference(live);
       }
     };
     checkIdle();
@@ -4869,6 +4880,7 @@ export class Sessions implements ToolSessions {
           throw changeInProgress();
         this.adapter(live.record.agent);
         checkFolder();
+        this.#requireRecoveryReference(live);
         return live;
       };
       check();

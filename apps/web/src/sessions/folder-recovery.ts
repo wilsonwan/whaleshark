@@ -86,8 +86,13 @@ export class FolderRecovery {
         this.#set(null);
         return;
       }
-      const moved = projects.some(({ id, path }) => id === project.id && path !== project.path);
-      if (moved || (row && row.project !== project.id)) this.recovered();
+      const folder = projects.find(({ id }) => id === project.id);
+      if (
+        (row && row.project !== project.id) ||
+        (folder && folder.path !== project.path) ||
+        (this.#state?.phase === "missing" && folder?.folderMissing === false)
+      )
+        this.recovered();
     });
     const connection = source.subscribeConnection(() => {
       if (ready(source.getConnection()) && !canRecover(source, session)) this.#set(null);

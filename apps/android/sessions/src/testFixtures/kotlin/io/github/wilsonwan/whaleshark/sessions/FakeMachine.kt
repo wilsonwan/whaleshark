@@ -148,6 +148,7 @@ class FakeMachine(
             apart: Boolean = false,
             withoutFolder: Boolean = false,
             archived: Boolean = false,
+            folderMissing: Boolean? = null,
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -161,6 +162,7 @@ class FakeMachine(
                 if (apart) put("apart", true)
                 if (withoutFolder) put("withoutFolder", true)
                 if (archived) put("archived", true)
+                if (folderMissing != null) put("folderMissing", folderMissing)
                 if (secrets.isNotEmpty())
                     putJsonArray("env") {
                         for (name in secrets) addJsonObject {

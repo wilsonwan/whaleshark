@@ -347,6 +347,23 @@ class FailedEndTest : ConversationFixture() {
     }
 
     @Test
+    fun aCheckOnAnotherClientRestoresBothSessionsWithoutSending() = runTest {
+        val fake = failed { withRecovery() }
+        val other = otherSession(fake)
+        fake.change(FakeMachine.project(folderMissing = true))
+        settle()
+        tag("folder-recovery").assertExists()
+        assertTrue(other.missing)
+        fake.change(FakeMachine.project(folderMissing = false))
+        settle()
+        tag("folder-recovery").assertDoesNotExist()
+        tag("send").assertTextEquals("Resume")
+        assertFalse(other.missing)
+        assertEquals("Later", other.repeat?.text)
+        assertTrue(fake.params("sessions.send").isEmpty())
+    }
+
+    @Test
     fun anEmptyFolderChangesOnlyThisSessionAndADoubleTapResumesOnce() = runTest {
         val fake = failed { withRecovery() }
         val other = otherSession(fake)

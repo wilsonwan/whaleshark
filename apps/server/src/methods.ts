@@ -1844,7 +1844,11 @@ function serverHandlers(
       if (!found) throw new MethodError(errorCode.notFound, "There is no such folder.");
       return { holds: await holdsSomethingToTrust(found.path, parts.home) };
     },
-    "projects.missing": ({ project }) => ({ missing: folderMissing(projects, project) }),
+    "projects.missing": ({ project }) => {
+      const missing = folderMissing(projects, project);
+      projects.checkedFolder(project, missing);
+      return { missing };
+    },
     "projects.relocate": (params) =>
       relocate(
         {

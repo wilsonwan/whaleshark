@@ -366,6 +366,22 @@ test("a pending check survives a session switch and clears every affected card o
   expect(send).not.toHaveBeenCalled();
 });
 
+test("a check on another client unblocks both sessions at the original path without sending", async () => {
+  const { source, missing, send } = await conversation();
+  await openSession("b");
+  const folder = project("p1", "Sketches", path);
+  act(() => source.put({ projects: [{ ...folder, folderMissing: true }] }));
+  act(() => source.put({ projects: [folder, { ...project("p2"), folderMissing: false }] }));
+  expect(screen.getAllByText("Folder missing")).toHaveLength(2);
+  act(() => source.put({ projects: [{ ...folder, folderMissing: false }] }));
+  expect(screen.queryByText("Folder missing")).toBeNull();
+  expect(button("Resume")).toBeTruthy();
+  await openSession();
+  expect(button("Resume")).toBeTruthy();
+  expect(missing).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
+});
+
 test("a relocation from another client clears the failure in the list for unopened conversations too", async () => {
   const { source, missing } = await conversation();
   await openSession("b");

@@ -610,6 +610,8 @@ export const entityKinds = {
         archived: z.literal(true).optional(),
         /** The folder's real path. No two projects have the same path. */
         path: boundedText(maxPathLength),
+        /** The result of a folder check. Absence says nothing about whether the path exists. */
+        folderMissing: z.boolean().optional(),
         /** Absent from older servers. */
         trust: projectTrustReadSchema.optional(),
         /**

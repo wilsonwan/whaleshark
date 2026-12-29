@@ -34,6 +34,7 @@ export interface Project {
   path: string;
   withoutFolder?: true;
   archived?: true;
+  folderMissing?: boolean;
   /** Null when the source does not say, as from an older server. */
   trust: ProjectTrust | null;
   /** The environment variables its sessions start with. Absent when there are none. */

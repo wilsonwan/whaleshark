@@ -674,6 +674,7 @@ export function createServerSource(
           name,
           path,
           trust: data.trust ?? null,
+          ...(data.folderMissing !== undefined && { folderMissing: data.folderMissing }),
           ...(data.env ? { env: data.env } : {}),
           ...sharing(data),
         };
