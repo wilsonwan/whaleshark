@@ -1536,6 +1536,28 @@ describe("suggestions", () => {
     );
   });
 
+  test("the arrow keys reach each of two saved prompts with one name, and the row below them", async () => {
+    const { source, user } = startTwo();
+    vi.spyOn(source, "listSkills").mockResolvedValue(skills());
+    vi.spyOn(source, "listCommands").mockResolvedValue(commands("review-all"));
+    act(() => {
+      savePrompt({ name: "Review", text: "Read the tests." }, "first");
+      savePrompt({ name: "Review", text: "Read the docs." }, "second");
+    });
+    await openSession();
+    typeInto("/rev");
+    await screen.findByRole("option", { name: /review-all/ });
+    const places = () => screen.getAllByRole("option").map((row) => row.ariaSelected);
+    const visited = [];
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {
+      await user.keyboard(`{${key}}`);
+      visited.push(places().indexOf("true"));
+    }
+    expect(visited).toEqual([1, 2, 1]);
+    await user.keyboard("{Enter}");
+    expect(messageField().value).toBe("Read the docs.");
+  });
+
   test("shows 50 of a kind and closes on Escape, caret exit, a wider selection and blur, and sends with no choice", async () => {
     const { source, user } = startTwo();
     vi.spyOn(source, "listSkills").mockResolvedValue(skills("tool"));

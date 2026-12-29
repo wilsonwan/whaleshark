@@ -46,9 +46,7 @@ function wordsOf(offer: Offer): [name: string, about: string] {
 }
 
 const keyOf = (offer: Offer) =>
-  offer.kind === "thread"
-    ? `thread ${offer.id}`
-    : `${offer.kind} ${offer.kind === "file" ? offer.path : offer.name}`;
+  `${offer.kind} ${"id" in offer ? offer.id : offer.kind === "file" ? offer.path : offer.name}`;
 
 function Row({ offer }: { offer: Offer }) {
   const [name, about] = wordsOf(offer);

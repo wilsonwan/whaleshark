@@ -8,7 +8,7 @@ import {
 export type Offer =
   | { kind: "skill"; name: string; about: string }
   | { kind: "command"; name: string; about: string }
-  | { kind: "prompt"; name: string; about: string; text: string }
+  | { kind: "prompt"; id: string; name: string; about: string; text: string }
   | {
       kind: "thread";
       id: string;
@@ -69,8 +69,9 @@ export function offersOf(
     });
   return [
     ...matching([...skills, ...reported.filter(({ skill }) => skill)], query).map(row("skill")),
-    ...matching(prompts, query).map(({ name, text }): Offer => ({
+    ...matching(prompts, query).map(({ id, name, text }): Offer => ({
       kind: "prompt",
+      id,
       name,
       about: oneLine(text),
       text,
