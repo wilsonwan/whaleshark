@@ -12,12 +12,14 @@ import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
 import { arrivalWords, NextPill } from "../requests";
-import { useSource, ConversationProject, type Session } from "../sessions";
 import {
+  ConversationProject,
   ConversationSession,
   noteConversationUsed,
+  type Session,
   useDrawnConversation,
-} from "../sessions/conversations";
+  useSource,
+} from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 

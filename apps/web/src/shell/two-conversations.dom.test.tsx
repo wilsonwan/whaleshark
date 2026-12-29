@@ -1,13 +1,18 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { commandById, commands, runCommand } from "../commands";
-import type { Microphone } from "../dictation/microphone";
+import type { Microphone } from "../dictation";
 import type { DesktopNotifications } from "../desktop";
-import { subscribeCurrentConversation } from "../sessions/conversations";
-import { currentConversation, openedSession } from "../sessions/current";
-import { requestCard } from "../requests/navigation";
-import { writeSavedSetting } from "../saved-settings/store";
-import { ok, type Session, type SessionSource } from "../sessions";
+import { requestCard } from "../requests";
+import { writeSavedSetting } from "../saved-settings";
+import {
+  currentConversation,
+  ok,
+  openedSession,
+  type Session,
+  type SessionSource,
+  subscribeCurrentConversation,
+} from "../sessions";
 import {
   createMockDictationSource,
   currentView,
@@ -18,13 +23,13 @@ import {
   setWindowSize,
   showView,
 } from "../test/app";
-import { ProjectWithSecond, resetBeside, showBeside } from "../test/beside-chat";
 import { createAgentSource } from "../test/agents";
 import { friendsSource, missionId } from "../test/missions";
 import { markWords } from "../test/selection";
 import { session, useFakeClock } from "../test/sessions";
+import { ProjectWithSecond, resetBeside, showBeside } from "./beside-chat";
 
-vi.mock(import("../missions/MissionView"), async (original) => {
+vi.mock(import("../missions"), async (original) => {
   const all = await original();
   return {
     ...all,

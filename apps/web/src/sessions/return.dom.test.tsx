@@ -1,9 +1,9 @@
 import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { currentView, getHistory, showView, type View } from "../history";
 import { createMockSource, newSessionView, renderApp } from "../test/app";
 import { project, session } from "../test/sessions";
 import { restoreRealTimers } from "../test/timers";
-import { currentView, getHistory, showView, type View } from "./history";
 import { openPlaceKey, returnLimitMs, returnToOpenPlace } from "./return";
 
 const data = () => ({

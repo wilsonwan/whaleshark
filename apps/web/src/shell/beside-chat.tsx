@@ -5,12 +5,12 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import type { MissionView } from "../missions/MissionView";
+import type { MissionView } from "../missions";
 import { useSourceState } from "../sessions";
-import { useHeaderPlaces } from "../shell/PageHeader";
-import { SessionView } from "../shell/SessionView";
 import { IconButton } from "../ui/IconButton";
 import { Menu } from "../ui/Menu";
+import { useHeaderPlaces } from "./PageHeader";
+import { SessionView } from "./SessionView";
 
 interface Beside {
   /** The session whose conversation stands beside the chat of a project. */

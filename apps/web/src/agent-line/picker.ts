@@ -1,7 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { subscribeCurrentConversation } from "../sessions/conversations";
-import { currentConversation } from "../sessions/current";
-import type { SessionSource } from "../sessions";
+import { currentConversation, type SessionSource, subscribeCurrentConversation } from "../sessions";
 import { closePalette, getOverlays } from "../shell/overlays";
 
 export type PickerChoice = "model" | "effort" | "permissions";

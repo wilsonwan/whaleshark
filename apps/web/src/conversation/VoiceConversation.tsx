@@ -23,9 +23,14 @@ import {
   type VoiceRequest,
 } from "../read-aloud";
 import { currentView, getHistory } from "../history";
-import { isConversationDrawn } from "../sessions/conversations";
 import { agentRunning } from "../sessions/current";
-import { useSource, type SessionSource, type Session, splitId } from "../sessions";
+import {
+  isConversationDrawn,
+  useSource,
+  type SessionSource,
+  type Session,
+  splitId,
+} from "../sessions";
 import { startsTurn } from "../turns";
 import { openFirstTalk, openSettings } from "../shell/overlays";
 import { IconButton } from "../ui/IconButton";

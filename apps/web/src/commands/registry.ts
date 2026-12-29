@@ -31,10 +31,11 @@ import {
   families,
   hasFeature,
   displayTitle,
+  isCoordinatorChat,
   ready,
   runningBelow,
 } from "../sessions";
-import { plainText } from "../git/paths";
+import { plainText } from "../git";
 import { stopAgent } from "../composer/StopDialog";
 import { actOnOpenSession, canActOnOpenSession } from "../sessions/open-actions";
 import { sessionDraft } from "../composer/drafts";
@@ -82,7 +83,6 @@ import {
 } from "../terminals";
 import { showsDark, systemDark } from "../theme";
 import { toggleSidebar, toggleTools } from "../layout/layout";
-import { isCoordinatorChat } from "../sessions/conversations";
 import {
   agentRunning,
   cleanupTarget,

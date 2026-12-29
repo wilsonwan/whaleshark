@@ -1,10 +1,10 @@
 import { readSavedSetting } from "../saved-settings";
 import { folderOrder } from "../folder-pins";
 import { currentView, getHistory } from "../history/history";
-import { isCoordinatorChat } from "../sessions/conversations";
 import { commandSource } from "../sessions/current";
 import {
   arrangeList,
+  isCoordinatorChat,
   joinProjects,
   arrange,
   sectionOf,

@@ -55,6 +55,7 @@ import {
   type AgentCapabilities,
   type Failure,
   type Outcome,
+  ConversationSession,
   type Session,
 } from "../sessions";
 import { Button, type ButtonVariant } from "../ui/Button";
@@ -78,7 +79,6 @@ import {
   type PlacedApproval,
 } from "./together";
 import { answeredAt } from "./answered";
-import { ConversationSession } from "../sessions/conversations";
 import { answeringOf, type Answering } from "./answering";
 import {
   agentWords,

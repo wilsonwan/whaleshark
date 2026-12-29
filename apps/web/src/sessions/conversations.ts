@@ -1,11 +1,5 @@
 import { createContext, useLayoutEffect } from "react";
-import {
-  currentView,
-  getHistory,
-  sameView,
-  subscribeHistory,
-  workingView,
-} from "../history/history";
+import { currentView, getHistory, sameView, subscribeHistory, workingView } from "../history";
 
 interface Conversation {
   session: string;

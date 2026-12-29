@@ -3,12 +3,12 @@ import { Profiler } from "react";
 import { expect, test, vi } from "vite-plus/test";
 import type { Session } from "../sessions";
 import { renderApp, showView } from "../test/app";
-import { ProjectWithSecond, showBeside } from "../test/beside-chat";
 import { friendsSource, missionId } from "../test/missions";
 import { useFakeClock } from "../test/sessions";
+import { ProjectWithSecond, showBeside } from "./beside-chat";
 
 vi.hoisted(() => vi.resetModules());
-vi.mock(import("../missions/MissionView"), async (original) => {
+vi.mock(import("../missions"), async (original) => {
   const all = await original();
   return {
     ...all,
@@ -18,7 +18,7 @@ vi.mock(import("../missions/MissionView"), async (original) => {
 
 /** Called with the session of a conversation each time that something in it is drawn again. */
 const redrawn = vi.fn<(session: string) => void>();
-vi.mock(import("../sessions/QuickReply"), async (original) => {
+vi.mock(import("../sessions"), async (original) => {
   const all = await original();
   return {
     ...all,

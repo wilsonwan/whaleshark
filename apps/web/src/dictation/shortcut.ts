@@ -1,6 +1,6 @@
 import { eventKey, type KeyEventLike } from "../commands/shortcuts";
 import { readSavedSetting } from "../saved-settings/store";
-import { currentConversationId } from "../sessions/conversations";
+import { currentConversationId } from "../sessions";
 
 /**
   Where the shortcut goes: to the field with the focus, else the one on the page, else what still

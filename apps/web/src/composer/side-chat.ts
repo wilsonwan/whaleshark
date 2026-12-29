@@ -1,5 +1,4 @@
-import { openedSession } from "../sessions/current";
-import { showSession, type Session, type SessionSource } from "../sessions";
+import { openedSession, showSession, type Session, type SessionSource } from "../sessions";
 import { openSideChat } from "../side-chat";
 import { sessionDraft, sideChatPrefix } from "./drafts";
 import { joinExcerpts, type Excerpt } from "./excerpts";
