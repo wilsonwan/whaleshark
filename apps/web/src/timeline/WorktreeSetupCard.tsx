@@ -116,7 +116,7 @@ function Output({ session, terminal, live }: { session: string; terminal: string
         while (end && !lines[end - 1]!.trim()) end--;
         setOutput(lines.slice(Math.max(0, end - (live ? 4 : 16)), end).join("\n"));
       } else setOutput(result.failure.message);
-      if (live) timer = setTimeout(refresh, refreshMs);
+      if (live) timer = setTimeout(() => void refresh(), refreshMs);
     }
     void refresh();
     return () => {
@@ -216,12 +216,12 @@ function LiveSetup({ session, ahead }: { session: string; ahead: number }) {
       const result = await source.worktreeSetup(session);
       if (!active) return;
       if (!result.ok) {
-        timer = setTimeout(refresh, 3000);
+        timer = setTimeout(() => void refresh(), 3000);
         return;
       }
       const next = result.value;
       setSetup(next);
-      if (next && preparingWorktree(next)) timer = setTimeout(refresh, refreshMs);
+      if (next && preparingWorktree(next)) timer = setTimeout(() => void refresh(), refreshMs);
     }
     void refresh();
     return () => {

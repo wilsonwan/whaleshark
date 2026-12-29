@@ -101,8 +101,9 @@ export class WorktreeSetups {
       .then(() => {
         if (this.#stopped) return;
         for (const { session, attempt, agent_at: agentAt } of previous) {
+          const id = String(session);
           try {
-            const record = this.#latest(String(session));
+            const record = this.#latest(id);
             if (!record || record.setup.attempt !== attempt) continue;
             if (agentAt !== null && record.agentAt === agentAt) {
               const step = stepOf(record, "agent");
@@ -113,7 +114,7 @@ export class WorktreeSetups {
             }
             this.#reconcile(record);
           } catch {
-            options.log(`Could not recover setup for session ${session}.`);
+            options.log(`Could not recover setup for session ${id}.`);
           }
         }
       })
@@ -313,7 +314,7 @@ export class WorktreeSetups {
     signal: AbortSignal,
     permission?: Permission,
   ) {
-    const { sessions, terminals, approved } = this.#options;
+    const { terminals, approved } = this.#options;
     const { command, attempt } = setup;
     const action = { session, attempt };
     let terminal: Terminal;
