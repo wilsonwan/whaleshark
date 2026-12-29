@@ -352,7 +352,15 @@ private fun ConversationBody(
                                 machine,
                                 state,
                                 room,
-                                if (asked) Ask(answered ?: request, connection, name, open, files)
+                                if (asked)
+                                    Ask(
+                                        answered ?: request,
+                                        connection,
+                                        name,
+                                        open,
+                                        files,
+                                        inProject = row.owner is MissionOf,
+                                    )
                                 else null,
                             ) {
                                 store?.snapshot?.value?.items?.lastOrNull()?.seq ?: 0

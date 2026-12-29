@@ -7,7 +7,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
 import io.github.wilsonwan.whaleshark.protocol.ANSWER_ATTACHMENTS
+import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedMissions.Companion.ask as wish
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -534,5 +536,205 @@ class MissionCardTest : MissionCardFixture() {
         rest()
         press(card("one"), "send-answer")
         assertEquals(1, fake.answers("one").size)
+    }
+
+    private val panel = "request"
+
+    private fun labels(answer: JsonObject) =
+        answer.getValue("answers").jsonArray.map { one ->
+            one.jsonObject.getValue("chosen").jsonArray.map { it.jsonPrimitive.content }
+        }
+
+    private fun FakeMachine.chosenIn(name: String) = answers(name).map(::labels)
+
+    private fun onePress(leave: TestScope.() -> Unit) = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        leave()
+        rest()
+        tag("question-0").assertContentDescriptionEquals("Tea or coffee?")
+        inCard(panel, "send-answer").assertDoesNotExist()
+        assertEquals("Tea\nWith milk", heardOf(panel, "pick-0"))
+        val gate = fake.stall("sessions.answer")
+        inCard(panel, "pick-0").performClick()
+        inCard(panel, "pick-0").performClick()
+        settle()
+        assertEquals("Sending the answer.", stateOf(panel, "pick-0"))
+        for (other in listOf("pick-1", "write-answer", "dismiss-request")) inCard(panel, other)
+            .assertIsNotEnabled()
+        gate.complete(Unit)
+        rest()
+        gone(panel)
+        assertEquals(listOf(listOf(listOf("Tea"))), fake.chosenIn("one"))
+    }
+
+    @Test fun onePressAnswersOnThePageOfAThread() = onePress { press(card("one"), "card-open") }
+
+    @Test fun onePressAnswersInTheOverview() = onePress { go("project-overview") }
+
+    @Test
+    fun onePressAnswersTheCoordinatorAndASubagent() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("chat", null, tea)
+        rest()
+        press(panel, "pick-1")
+        rest()
+        assertEquals(listOf(listOf(listOf("Coffee"))), fake.chosenIn("chat"))
+        fake.asks("helper", null, tea, parent = "one")
+        rest()
+        press(card("helper"), "card-open")
+        assertEquals("helper", sessions.selected.value)
+        rest()
+        press(panel, "pick-0")
+        assertEquals(listOf(listOf(listOf("Tea"))), fake.chosenIn("helper"))
+    }
+
+    private fun choiceNamed(words: String) =
+        compose.onNode(
+            hasTestTag("pick-0") and
+                hasContentDescription(words) and
+                hasAnyAncestor(hasTestTag(panel))
+        )
+
+    @Test
+    fun aPanelThatHasJustComeOrMovedTakesNoPress() = runTest {
+        val fake = open(chat)
+        openChat()
+        val blue = questions(question("Which blue?", choice("Dark"), choice("Light")))
+        fake.asks("one", "cart", tea)
+        fake.asks("two", "pay", blue, at = now + 61_000)
+        rest()
+        slowly {
+            tap("project-overview")
+            repeat(60) { if (!shows("question-0")) frames(1) }
+            frames(4)
+            choiceNamed("Tea\nWith milk").performClick()
+            frames(4)
+            assertEquals("the panel has just come", 0, fake.answers("one").size)
+        }
+        rest()
+        val before = choiceNamed("Dark").fetchSemanticsNode().boundsInRoot.top
+        slowly {
+            choiceNamed("Tea\nWith milk").performClick()
+            frames(12)
+            assertEquals("a press after a while", 1, fake.answers("one").size)
+            val after = choiceNamed("Dark").fetchSemanticsNode().boundsInRoot.top
+            assertTrue("$after is above $before", after < before)
+            choiceNamed("Dark").performClick()
+            frames(4)
+            assertEquals("the panel has just moved", 0, fake.answers("two").size)
+        }
+        rest()
+        choiceNamed("Dark").performClick()
+        settle()
+        assertEquals(listOf(listOf(listOf("Dark"))), fake.chosenIn("two"))
+        assertEquals(1, fake.answers("one").size)
+    }
+
+    @Test
+    fun choicesThatAreReadLateTakeNoPressAtOnce() = runTest {
+        val fake = open(chat)
+        openChat()
+        go("project-overview")
+        rest()
+        val gate = fake.stall("timeline.fetch")
+        fake.asks("one", "cart", tea)
+        rest()
+        tag(panel).assertExists()
+        slowly {
+            gate.complete(Unit)
+            repeat(60) { if (!shows("question-0")) frames(1) }
+            inCard(panel, "pick-0").performClick()
+            frames(4)
+            assertEquals(0, fake.answers("one").size)
+        }
+        rest()
+        press(panel, "pick-0")
+        assertEquals(1, fake.answers("one").size)
+    }
+
+    @Test
+    fun aPanelThatWasFoldedWaitsAgain() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        go("project-overview")
+        rest()
+        tap("request-top")
+        settle()
+        gone(panel)
+        slowly {
+            tap("request-line")
+            frames(6)
+            inCard(panel, "pick-0").performClick()
+            frames(4)
+            assertEquals(0, fake.answers("one").size)
+        }
+        rest()
+        press(panel, "pick-0")
+        assertEquals(1, fake.answers("one").size)
+    }
+
+    @Test
+    fun aRefusedChoiceCanBePressedAgainInThePanel() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        rest()
+        press(card("one"), "card-open")
+        rest()
+        press(panel, "write-answer")
+        inCard(panel, "written-0").performTextInput("Perhaps")
+        rest()
+        fake.failNext("sessions.answer", "internal", "The disk is full.")
+        inCard(panel, "pick-1").performScrollTo()
+        press(panel, "pick-1")
+        rest()
+        assertTrue(inCardText(panel, "The answer could not be sent."))
+        inCard(panel, "written-0").assertTextContains("Perhaps")
+        assertEquals("nothing is sent again by itself", 1, fake.answers("one").size)
+        inCard(panel, "pick-1").performScrollTo()
+        press(panel, "pick-1")
+        rest()
+        assertEquals(List(2) { listOf(listOf("Coffee")) }, fake.chosenIn("one"))
+        assertEquals("Perhaps", app.drafts[DraftKey("m", "one")].text)
+    }
+
+    @Test
+    fun ownWordsInThePanelHaveSendBesideDismiss() = runTest {
+        val fake = open(chat)
+        openChat()
+        fake.asks("one", "cart", tea)
+        fake.asks("two", "pay", questions(question("And milk?")), at = now + 61_000)
+        rest()
+        press(card("one"), "card-open")
+        rest()
+        val marked = checkNotNull(sessions.composerFor("one", fake.epoch).request)
+        compose.runOnIdle { marked.update(0) { it.choose("Tea", false) } }
+        settle()
+        inCard(panel, "written-0").assertDoesNotExist()
+        val dismiss = inCard(panel, "dismiss-request").getBoundsInRoot()
+        press(panel, "write-answer")
+        inCard(panel, "written-0").assertIsFocused()
+        assertEquals(dismiss, inCard(panel, "dismiss-request").getBoundsInRoot())
+        inCard(panel, "send-answer").assertIsNotEnabled()
+        inCard(panel, "written-0").performTextInput("Water")
+        settle()
+        press(panel, "send-answer")
+        rest()
+        val answer = fake.answers("one").single().getValue("answers").jsonArray.single()
+        assertEquals("Water", answer.jsonObject.getValue("written").jsonPrimitive.content)
+        assertEquals(listOf(listOf(emptyList<String>())), fake.chosenIn("one"))
+        go("back")
+        rest()
+        press(card("two"), "card-open")
+        rest()
+        inCard(panel, "written-0").assertIsNotFocused()
+        inCard(panel, "send-answer").assertIsNotEnabled()
+        inCard(panel, "write-answer").assertDoesNotExist()
     }
 }

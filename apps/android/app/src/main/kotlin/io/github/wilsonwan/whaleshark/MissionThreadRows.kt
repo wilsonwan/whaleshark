@@ -327,14 +327,17 @@ private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
     val request = requestBeside(controls, summary, connection)
     if (request == null || connection == null || request.closed) return
     val agent = row.agentName(sessions.agents)
-    val ask = Ask(request, connection, agent)
+    val ask = Ask(request, connection, agent, inProject = true)
     val room = LocalWindowInfo.current.containerDpSize.height * ROOM_FOR_REQUEST
     key(request) {
         if (summary.kind == "secret")
             SecretSheet(request, view.source.state, agent, row.project, view.source.name)
         Column {
             if (request.collapsed) RequestLine(ask) { request.collapsed = false }
-            else RequestPanel(ask, room) { request.collapsed = true }
+            else
+                RequestPanel(ask, room, scrolls = { view.threads.list.isScrollInProgress }) {
+                    request.collapsed = true
+                }
         }
     }
 }

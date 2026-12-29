@@ -35,15 +35,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -86,10 +83,6 @@ private val cardSide = 18.dp
  * What a window needs so that a field and its button can stand below each other over a keyboard.
  */
 internal val lowForWriting = 480.dp
-
-/** The one question that a press on a choice answers. */
-private val RequestDetails?.single
-    get() = (this as? RequestDetails.Questions)?.questions?.singleOrNull()?.takeIf { !it.multiple }
 
 private fun CardFace.heading(): String {
     val name = revealHidden((thread?.title ?: title).orEmpty().oneLine()).text
@@ -446,53 +439,6 @@ private fun CardButtons(words: String, open: (() -> Unit)?, later: (() -> Unit)?
 private fun QuietButton(words: String, tag: String, press: () -> Unit) =
     TextButton(press, Modifier.heightIn(min = touchTarget).testTag(tag)) { Text(words) }
 
-/** One answer in a row of its own, which a press gives. */
-@Composable
-private fun Choice(
-    label: String,
-    description: String?,
-    tag: String,
-    enabled: Boolean,
-    sending: Boolean,
-    choose: () -> Unit,
-) {
-    val words = remember(label) { revealHidden(label) }
-    val more = remember(description) { description?.let(::revealHidden) }
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = touchTarget)
-            .clip(MaterialTheme.shapes.small)
-            .clickable(enabled, role = Role.Button, onClick = choose)
-            .testTag(tag)
-            .semantics(mergeDescendants = true) {
-                contentDescription = listOfNotNull(words, more).joinToString("\n") { it.text }
-                if (sending) stateDescription = "Sending the answer."
-            }
-            .padding(vertical = 8.dp),
-        Arrangement.spacedBy(12.dp),
-        Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                words,
-                Modifier.clearAndSetSemantics {},
-                color = if (enabled || sending) colors.onSurface else colors.onSurfaceVariant,
-                inlineContent = marks,
-            )
-            if (more != null)
-                Text(
-                    more,
-                    Modifier.clearAndSetSemantics {},
-                    color = colors.onSurfaceVariant,
-                    inlineContent = marks,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-        }
-        if (sending) RunningMark(Modifier.testTag("sending"))
-    }
-}
-
 /** One question, which a press on a choice answers. Without [live] nothing can be pressed. */
 @Composable
 private fun SingleQuestion(
@@ -503,75 +449,21 @@ private fun SingleQuestion(
     live: Connected?,
 ) {
     val question = asked.questions.single()
-    val response = request?.responses?.singleOrNull()
-    var pressed by remember(request) { mutableStateOf<String?>(null) }
-    val sending = pressed?.takeIf { request != null && (request.busy || request.closed) }
-    val enabled = live != null && request?.busy == false && response != null
     question.header?.let { Explained(it) }
     ProvideRequestTitle(question.text)
-    Column {
-        for ((index, option) in question.options.withIndex()) {
-            if (index > 0) HorizontalDivider()
-            Choice(
-                option.label,
-                option.description,
-                "pick-$index",
-                enabled,
-                sending == option.label,
-            ) {
-                if (request != null && live != null) {
-                    pressed = option.label
-                    request.pick(live, option.label)
-                }
-            }
-        }
-        if (!question.written) return@Column
-        var wanted by rememberSaveable { mutableStateOf(false) }
-        val writes = question.options.isEmpty() || wanted || response?.written?.empty == false
-        if (question.options.isNotEmpty()) HorizontalDivider()
-        if (!writes)
-            return@Column Choice(
-                "Write another answer",
-                null,
-                "write-answer",
-                enabled,
-                sending = false,
-            ) {
-                wanted = true
-            }
-        if (request == null || response == null || live == null) return@Column
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(wanted) {
-            if (wanted && response.written.empty) {
-                withFrameNanos {}
-                focus.requestFocus()
-            }
-        }
+    SingleChoices(question, request, live) { field ->
+        if (request == null || live == null) return@SingleChoices
         val low = LocalWindowInfo.current.containerDpSize.height < lowForWriting
-        val field: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier) {
-                WrittenPart(
-                    request,
-                    question,
-                    0,
-                    response,
-                    enabled && sending == null,
-                    Modifier.focusRequester(focus),
-                ) {
-                    request.update(0, it)
-                }
-            }
-        }
         val whole = Modifier.whileWriting(cards, key)
         if (low)
             Row(whole, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 field(Modifier.weight(1f))
-                SendAnswers(asked, request, live)
+                SendAnswers(asked, request, live, inWords = true)
             }
         else
             Column(whole) {
                 field(Modifier)
-                SendAnswers(asked, request, live, Modifier.align(Alignment.End))
+                SendAnswers(asked, request, live, Modifier.align(Alignment.End), inWords = true)
             }
     }
 }
