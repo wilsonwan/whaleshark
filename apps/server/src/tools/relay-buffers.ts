@@ -36,6 +36,7 @@ export class RelayBudget {
 export class LinkBuffers {
   #budget: RelayBudget;
   #bytes = 0;
+  #handshake = 0;
   #messages = 0;
   #line = this.partial();
   #closed = false;
@@ -44,6 +45,16 @@ export class LinkBuffers {
   constructor(budget: RelayBudget, overflow: () => void) {
     this.#budget = budget;
     this.#overflow = overflow;
+  }
+
+  retainHandshake(bytes: number) {
+    if (this.#closed) return false;
+    if (!this.#budget.take(bytes)) {
+      this.#overflow();
+      return false;
+    }
+    this.#handshake += bytes;
+    return true;
   }
 
   #take(bytes: number, message: boolean) {
@@ -128,7 +139,7 @@ export class LinkBuffers {
   close() {
     if (this.#closed) return;
     this.#closed = true;
-    this.#budget.release(this.#bytes);
+    this.#budget.release(this.#bytes + this.#handshake);
     this.#line.take();
   }
 }

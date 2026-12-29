@@ -75,8 +75,10 @@ Whaleshark may run the program briefly to find out which tools it offers. It sto
 after it has the list unless the agent has already sent work.
 
 Other sessions on the same computer can reuse the list when the folder, program settings and
-connection match. After 15 minutes, the next connection checks again. Changing the command or
-a saved key, or the program reporting a change to its tools, also clears the list.
+connection match. If the program asks the agent for information such as which folders it can
+access, the list stays with that connection. After 15 minutes, the next connection checks again.
+Changing the command or a saved key, or the program reporting a change to its tools, also clears
+the list.
 
 Once an agent uses the program, it stays available for more work. After ten minutes of inactivity
 with no requests waiting, it stops. The next request starts it again.

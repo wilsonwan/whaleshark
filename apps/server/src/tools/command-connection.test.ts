@@ -14,7 +14,7 @@ import { McpList } from "../mcp/list.ts";
 import { memoryDatabase } from "../test-connection.ts";
 import { TestClock } from "../test-sessions.ts";
 import { CommandRelay, perMachine, type RelaySession } from "./command-relay.ts";
-import { maxPending } from "./relay-buffers.ts";
+import { maxPayload, maxPending } from "./relay-buffers.ts";
 import type { RelayAnswer } from "./relay-link.ts";
 import { decodeMessage } from "./relay-message.ts";
 import { TokenStore } from "./tokens.ts";
@@ -23,6 +23,7 @@ class Answer extends Writable implements RelayAnswer {
   headersSent = false;
   status?: number;
   session?: string;
+  bytes = 0;
   messages: Record<string, unknown>[] = [];
 
   writeHead(status: number, headers?: Record<string, string>) {
@@ -33,6 +34,7 @@ class Answer extends Writable implements RelayAnswer {
   }
   flushHeaders() {}
   override _write(bytes: Buffer, _: BufferEncoding, done: () => void) {
+    this.bytes += bytes.length;
     const text = bytes.toString();
     this.messages.push(JSON.parse(text.slice(text.indexOf("{"))));
     done();
@@ -76,28 +78,21 @@ function client(session: string, context: Partial<RelaySession> = {}, server = i
   offered.confirmServers(offered.servers.map((row) => row.name));
   let next = 0;
   let identity: string | undefined;
-  const send = async (method: string, params?: object, requestId?: string | number) => {
+  const post = async (body: object, answer = new Answer()) => {
     const route = relay.find(grant, server);
     if (!route) throw Error("Server withdrawn");
     const link = identity ? [...route.links].find((one) => one.id === identity) : undefined;
     if (identity && !link) throw Error("Link closed");
-    const body = {
-      jsonrpc: "2.0",
-      id: method.startsWith("notifications/") ? undefined : (requestId ?? next++),
-      method,
-      params,
-    };
     const headers = {
       accept: "application/json, text/event-stream",
       ...(identity && { "mcp-session-id": identity }),
     };
-    const answer = new Answer();
     const complete = once(answer, "finish");
     relay.handle(
       route,
       { method: "POST", headers },
       answer,
-      decodeMessage(Buffer.from(JSON.stringify(body))),
+      decodeMessage(Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...body }))),
       clock.now(),
       link,
     );
@@ -105,6 +100,12 @@ function client(session: string, context: Partial<RelaySession> = {}, server = i
     if (answer.session) identity = answer.session;
     return answer;
   };
+  const send = (method: string, params?: object, requestId?: string | number) =>
+    post({
+      id: method.startsWith("notifications/") ? undefined : (requestId ?? next++),
+      method,
+      params,
+    });
   const open = async (params = initialize, initId: string | number = 0) => {
     next = 1;
     const reply = await send("initialize", params, initId);
@@ -131,6 +132,7 @@ function client(session: string, context: Partial<RelaySession> = {}, server = i
     };
   };
   return {
+    post,
     send,
     open,
     request,
@@ -203,6 +205,52 @@ async function discover() {
   await exited(1);
   return { first, original, listing };
 }
+
+async function discoverRoots(session: string) {
+  mode("roots");
+  const current = client(session);
+  await current.open({ ...initialize, capabilities: { roots: {} } });
+  const stream = new Answer();
+  const pending = current.post({ method: "tools/list", id: "list" }, stream);
+  await vi.waitFor(() => expect(stream.messages[0]).toBeDefined());
+  expect(stream.messages[0]).toMatchObject({ id: "roots", method: "roots/list" });
+  const uri = "file:///" + session;
+  expect((await current.post({ id: "roots", result: { roots: [{ uri }] } })).status).toBe(202);
+  expect((await pending).messages.at(-1)).toMatchObject({
+    id: "list",
+    result: { tools: [{ description: uri }] },
+  });
+  return current;
+}
+
+test("answering a server request during discovery does not keep the command running", async () => {
+  const first = await discoverRoots("first");
+  await exited(1);
+  expect((await first.tools()).list).toMatchObject([
+    { description: "file:///first" },
+    { name: "search" },
+  ]);
+  expect(started).toHaveLength(1);
+});
+
+test("identical clients with different roots each discover their own tool descriptions", async () => {
+  const first = await discoverRoots("first");
+  await discoverRoots("second");
+  await exited(2);
+  expect((await first.tools()).list[0]).toMatchObject({ description: "file:///first" });
+  expect(started).toHaveLength(2);
+});
+
+test("a restarted on-demand command can send a full 4 MiB event but no more", async () => {
+  const { first } = await discover();
+  expect(relay.budget.take(maxPending)).toBe(false);
+  const empty = await first.send("size", { length: 0 });
+  const length = maxPayload - empty.bytes;
+  expect((await first.send("size", { length })).bytes).toBe(maxPayload);
+  const over = await first.send("size", { length: length + 1 });
+  expect(over.bytes).toBeLessThan(200);
+  expect(over.messages).toMatchObject([{ error: { message: "The MCP server connection ended." } }]);
+});
 
 test("sessions share complete tool descriptions and no child, cursor, session or request ids", async () => {
   const { listing, original } = await discover();
@@ -369,22 +417,44 @@ test("a catalogue lasts fifteen minutes from discovery, regardless of later conn
   expect(started).toHaveLength(2);
 });
 
-test("a change while discovery is pending discards that list and a later listing can try again", async () => {
-  mode("pause-list");
+test("a command announcing its tools on initialization can finish discovery", async () => {
+  mode("announce");
   const first = client("first");
   await first.open();
-  const list = first.request("tools/list");
-  await waitFor("first");
+  const reply = await first.send("tools/list");
+  expect(reply.messages).toMatchObject([
+    { method: "notifications/tools/list_changed" },
+    { result: { tools: [{ name: "read" }] } },
+  ]);
+  await exited(1);
+  expect(recorded().filter((event) => event === "first")).toHaveLength(2);
+  const next = client("second");
+  await next.open();
+  expect((await next.tools()).list).toMatchObject([{ name: "read" }, { name: "search" }]);
+  expect(started).toHaveLength(1);
+});
+
+test("a change on page two restarts discovery for waiting clients and refreshes tool metadata", async () => {
+  mode("pause-second");
+  const first = client("first", { agent: "codex" });
+  await first.open();
+  const listing = first.tools();
+  await waitFor("second");
   mode("changed");
   expect(await first.request("tools/call", tool)).toHaveProperty("result");
-  expect(await list).toHaveProperty("error");
+  expect((await listing).list).toMatchObject([{ name: "recent" }, { name: "search" }]);
+  mode("normal");
+  const { result } = await first.request("tools/call", { ...tool, name: "recent" });
+  expect(
+    first.offered.mcpApp("files", "recent", tool.arguments, result as Record<string, unknown>),
+  ).toBeTruthy();
   clock.advance(600_000);
   await exited(1);
   expect((await first.tools()).list[0]).toMatchObject({ name: "recent" });
-  await exited(2);
-  const next = client("second");
+  const next = client("second", { agent: "codex" });
   await next.open();
-  expect(started).toHaveLength(2);
+  expect((await next.tools()).list[0]).toMatchObject({ name: "recent" });
+  expect(started).toHaveLength(1);
 });
 
 test("a late discovery reply cannot close a command that has begun doing work", async () => {

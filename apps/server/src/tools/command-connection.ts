@@ -9,7 +9,7 @@ import {
   negotiation,
   ToolDiscovery,
 } from "./command-catalogue.ts";
-import { startMs, type LinkBuffers, type StdioTransport } from "./relay-buffers.ts";
+import { maxMessages, startMs, type LinkBuffers, type StdioTransport } from "./relay-buffers.ts";
 import { validResult, type Id, type Message } from "./relay-message.ts";
 
 const idleMs = 10 * 60_000;
@@ -26,7 +26,6 @@ export interface CommandLaunch {
 }
 
 export interface LocalCommand {
-  server: string;
   every: boolean;
   credentials: string[];
   catalogues: CommandCatalogues;
@@ -70,13 +69,14 @@ export class CommandConnection {
   readonly #cursor = randomUUID();
   #process?: AbortController;
   #key?: CatalogueKey;
+  #sessionSpecificTools = false;
   #initialize = "";
   #initialId?: Id;
   #initialized = "";
   #negotiation?: string;
   #version?: string;
   #discovery?: Discovery;
-  #expiredList?: string;
+  readonly #obsoleteLists = new Set<Id>();
   #starting?: { id: string; timer: unknown };
   #queue: Waiting[] = [];
   #active = false;
@@ -90,7 +90,7 @@ export class CommandConnection {
   write(text: string, message: Message, hash: string | undefined, elapsed: number) {
     const { stdio, buffers } = this.#link;
     if (message.kind === "request" && message.method === "initialize") {
-      if (!this.#command.every && !buffers.hold(Buffer.byteLength(text), false)) return false;
+      if (!this.#command.every && !buffers.retainHandshake(Buffer.byteLength(text))) return false;
       this.#initialize = text;
       this.#initialId = message.id;
       this.#start(elapsed);
@@ -98,7 +98,7 @@ export class CommandConnection {
     }
     if (message.kind === "notification" && message.method === "notifications/initialized") {
       if (!this.#command.every) {
-        if (!buffers.hold(Buffer.byteLength(text), false)) return false;
+        if (!buffers.retainHandshake(Buffer.byteLength(text))) return false;
         this.#initialized = text;
       }
       if (!this.#process) return true;
@@ -115,7 +115,7 @@ export class CommandConnection {
       return true;
     }
     if (this.#process && !this.#starting) {
-      this.#active = true;
+      if (message.kind !== "response") this.#active = true;
       this.#clearIdle();
       const written = stdio.write(text, hash);
       this.settled();
@@ -134,6 +134,11 @@ export class CommandConnection {
     return true;
   }
 
+  get #catalogueKey() {
+    const key = this.#key!;
+    return this.#sessionSpecificTools ? { ...key, context: key.context + ":" + this.#cursor } : key;
+  }
+
   #listing(text: string, id: Id, hash: string) {
     const { params } = JSON.parse(text) as { params?: { cursor?: string } };
     const cursor = params?.cursor;
@@ -142,7 +147,7 @@ export class CommandConnection {
       return true;
     }
     if (this.#process && !this.#starting && !cursor?.startsWith(this.#cursor)) return false;
-    const cached = this.#key && this.#command.catalogues.get(this.#key);
+    const cached = this.#command.catalogues.get(this.#catalogueKey);
     if (cursor === undefined) {
       if (!cached) return false;
       this.#page(id, cached, 0);
@@ -223,22 +228,19 @@ export class CommandConnection {
       this.#handshake(message, text);
       return true;
     }
-    if (message.kind === "notification" && message.method === "notifications/tools/list_changed") {
-      this.#command.catalogues.invalidate(this.#command.server);
-      this.#negotiation = undefined;
-    }
+    const listing = this.#discovery;
+    if (listing && message.kind === "request" && message.method !== "ping")
+      this.#sessionSpecificTools = true;
+    if (message.kind === "notification" && message.method === "notifications/tools/list_changed")
+      this.#toolsChanged();
     if (message.kind !== "response") return false;
-    if (message.id === this.#expiredList) {
-      this.#expiredList = undefined;
-      return true;
-    }
+    if (this.#obsoleteLists.delete(message.id)) return true;
     if (!this.#initialized && message.id === this.#initialId && message.result) {
       this.#version = String(message.result.protocolVersion);
       const capabilities = message.result.capabilities as { tools?: unknown } | undefined;
       if (!this.#command.every && capabilities?.tools) this.#negotiation = negotiation(text);
       return false;
     }
-    const listing = this.#discovery;
     if (!listing || message.id !== listing.id) return false;
     const { result } = message;
     if (
@@ -297,11 +299,23 @@ export class CommandConnection {
       tools: new ToolDiscovery(),
       waiting: new Map(),
       timer: this.#link.clock.setTimeout(() => {
-        this.#expiredList = this.#discovery?.id;
+        this.#obsoleteLists.add(this.#discovery!.id);
         this.#endDiscovery(false);
       }, startMs),
     };
     this.#list(id);
+  }
+
+  #toolsChanged() {
+    this.#key = this.#command.catalogues.toolsChanged(this.#key!);
+    const listing = this.#discovery;
+    if (!listing) return;
+    this.#obsoleteLists.add(listing.id);
+    if (this.#obsoleteLists.size >= maxMessages) return this.#endDiscovery(false);
+    listing.tools.release();
+    listing.tools = new ToolDiscovery();
+    listing.id = randomUUID();
+    this.#list(listing.id);
   }
 
   #list(id: string, cursor?: string) {
@@ -319,7 +333,7 @@ export class CommandConnection {
     const entry =
       complete && this.#negotiation
         ? this.#command.catalogues.save(
-            this.#key!,
+            this.#catalogueKey,
             this.#link.clock.now(),
             this.#negotiation,
             tools.pages,
@@ -398,7 +412,7 @@ export class CommandConnection {
     this.#link.stdio.close();
     this.#link.reset();
     this.#active = false;
-    this.#expiredList = undefined;
+    this.#obsoleteLists.clear();
     this.#clearIdle();
     if (this.#starting) this.#link.clock.clearTimeout(this.#starting.timer);
     this.#starting = undefined;

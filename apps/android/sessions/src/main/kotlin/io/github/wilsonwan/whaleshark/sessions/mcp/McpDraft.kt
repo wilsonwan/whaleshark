@@ -91,7 +91,7 @@ data class McpDraft(
         )
     }
 
-    private fun argumentLines() = arguments.split('\n').filter { it.isNotBlank() }
+    private fun argumentLines() = arguments.split('\n').filter { it.isNotEmpty() }
 
     fun definition() = McpDefinition(name.trim(), enabled, transport())
 

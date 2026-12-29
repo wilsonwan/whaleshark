@@ -761,15 +761,20 @@ test("a plain setting passes through the protocol and stays out of logs", async 
   expect(result.includes(value)).toBe(true);
 });
 
-test("the 4 MiB limit includes SSE framing and never sends a partial event", async () => {
-  const link = await open();
-  const sized = (size: number) => send({ ...call(size, "size"), params: { size } }, link);
-  const exact = await (await sized(4194304)).text();
-  expect(Buffer.byteLength(exact)).toBe(4194304);
-  const over = await (await sized(4194305)).text();
-  expect(over.length).toBeLessThan(200);
-  expect(over).toContain("connection ended");
-});
+test.each([false, true])(
+  "the 4 MiB limit includes SSE framing and never sends a partial event with startWithSession=%s",
+  async (startWithSession) => {
+    list.update({ id, transport: { ...command, startWithSession } });
+    tools = grant();
+    const link = await open();
+    const sized = (size: number) => send({ ...call(size, "size"), params: { size } }, link);
+    const exact = await (await sized(4194304)).text();
+    expect(Buffer.byteLength(exact)).toBe(4194304);
+    const over = await (await sized(4194305)).text();
+    expect(over.length).toBeLessThan(200);
+    expect(over).toContain("connection ended");
+  },
+);
 
 test("a fragmented initialize rechecks its token after reading", async () => {
   const data = JSON.stringify(init);

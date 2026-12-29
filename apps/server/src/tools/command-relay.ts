@@ -399,7 +399,6 @@ export class CommandRelay {
       refused,
       about: about(route),
       command: {
-        server: route.id,
         every: transport.startWithSession === true,
         credentials: Object.values(credentials),
         catalogues: this.#catalogues,

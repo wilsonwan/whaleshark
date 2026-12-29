@@ -1,4 +1,4 @@
-import { appendFileSync, read, readFileSync, writeSync } from "node:fs";
+import { appendFileSync, read, readFileSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 
 async function* requests() {
@@ -18,10 +18,11 @@ async function* requests() {
 }
 
 const history = process.env.HISTORY!;
+const nextCursor = "child-" + process.pid;
 const mode = () => readFileSync(history + ".mode", "utf8");
 const record = (event: string) => appendFileSync(history, event + " " + process.pid + "\n");
 const send = (message: Record<string, unknown>) =>
-  writeSync(1, JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+  writeFileSync(1, JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 const tool = (name: string) => ({
   name,
   description: mode() === "reflect" ? process.env.KEY : "Read a file",
@@ -41,10 +42,11 @@ let ready = false;
 let held: string | number | undefined;
 let listing: string | number | undefined;
 for await (const line of requests()) {
-  const { id, method, params } = JSON.parse(line) as {
+  const { id, method, params, result } = JSON.parse(line) as {
     id?: string | number;
     method?: string;
     params?: Record<string, unknown>;
+    result?: { roots: { uri: string }[] };
   };
   const behavior = mode();
   if (method === "initialize") {
@@ -68,24 +70,35 @@ for await (const line of requests()) {
   } else if (method === "notifications/initialized") {
     ready = true;
     record("ready");
+    if (behavior === "announce") send({ method: "notifications/tools/list_changed" });
   } else if (!ready) {
     process.exit(2);
+  } else if (id === "roots" && result) {
+    const read = { ...tool("read"), description: result.roots[0]!.uri };
+    send({ id: listing, result: { tools: [read], nextCursor } });
+    listing = undefined;
   } else if (method === "tools/list") {
-    const nextCursor = "child-" + process.pid;
     if (params?.cursor === undefined) {
       record("first");
-      if (behavior === "pause-list") {
+      if (behavior === "pause-list" || behavior === "roots") {
         listing = id;
+        if (behavior === "roots") send({ id: "roots", method: "roots/list" });
         continue;
       }
       const name = behavior === "changed" ? "recent" : "read";
       send({ id, result: { tools: [tool(name)], nextCursor } });
     } else if (params.cursor === nextCursor) {
       record("second");
+      if (behavior === "pause-second") {
+        listing = id;
+        continue;
+      }
       if (behavior === "broken") send({ id, error: { code: -32000, message: "Unavailable" } });
       else if (behavior === "cycle") send({ id, result: { tools: [], nextCursor } });
       else send({ id, result: { tools: [tool("search")] } });
     } else process.exit(3);
+  } else if (method === "size") {
+    send({ id, result: { text: "x".repeat(Number(params?.length)) } });
   } else if (method === "tools/call") {
     record("call");
     if (behavior === "drop") process.exit(1);

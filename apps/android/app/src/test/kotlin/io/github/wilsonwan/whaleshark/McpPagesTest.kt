@@ -433,9 +433,11 @@ class McpPagesTest : ShellFixture() {
     }
 
     @Test
-    fun savingOnlyStartupKeepsTheKeyAndChecksTheOldChoice() = runTest {
+    fun savingOnlyStartupKeepsTheKeyAndChecksTheOriginalArguments() = runTest {
         val program =
-            ScriptedMcp.program(keys = listOf("TOKEN")).changed { put("startWithSession", true) }
+            ScriptedMcp.program(args = listOf("  "), keys = listOf("TOKEN")).changed {
+                put("startWithSession", true)
+            }
         servers.has("files", program, enabled = false, keysSet = true)
         val fake = open { features = features + "mcp-command-startup" + "mcp-edits" }
         tap("mcp-m0")

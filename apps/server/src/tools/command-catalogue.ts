@@ -120,6 +120,15 @@ export class CommandCatalogues {
     this.#entries.delete(context);
   }
 
+  toolsChanged(key: CatalogueKey): CatalogueKey {
+    const { server, configuration } = key.revision;
+    if (this.#revisions.get(server)?.configuration !== configuration) return key;
+    this.invalidate(server);
+    const revision = { server, configuration };
+    this.#revisions.set(server, revision);
+    return { ...key, revision };
+  }
+
   invalidate(server: string) {
     this.#revisions.delete(server);
     for (const [key, entry] of this.#entries)

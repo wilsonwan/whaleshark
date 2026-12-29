@@ -168,7 +168,9 @@ export class RelayLink {
           read: (chunk) => this.read(chunk),
           answer: (text) => {
             const decoded = decodeMessage(Buffer.from(text), this.#fromServer?.());
-            if (!decoded) return this.close();
+            if (!decoded || decoded.message.kind !== "response") return this.close();
+            const target = this.#client.get(decoded.message.id);
+            if (target?.method === "tools/list") target.toolRevision = this.toolRevision;
             this.#receive(decoded.message, decoded.compact);
           },
           reset: () => {
