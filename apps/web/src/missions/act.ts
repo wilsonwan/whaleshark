@@ -1,6 +1,7 @@
 import type { Params, Result } from "@whaleshark/protocol";
 import { useState } from "react";
-import { focusComposer, sessionDraft } from "../composer";
+import { sessionDraft } from "../composer/drafts";
+import { focusComposer } from "../composer/focus";
 import { showSession, type SessionSource } from "../sessions";
 import type { MissionMethod, Missions } from "../sessions";
 
@@ -37,12 +38,12 @@ export function beginMessage(source: SessionSource, session: string, text: strin
 }
 
 /** Shows a session, also one that is archived and was not read yet. */
-export function openById(source: SessionSource, id: string) {
+export function openById(source: SessionSource, id: string, show = showSession) {
   const listed = () => !!source.getState()?.sessions.some((session) => session.id === id);
-  if (listed()) return showSession(source, id);
+  if (listed()) return show(source, id);
   const release = source.showReference(id, () =>
     queueMicrotask(() => {
-      if (listed()) showSession(source, id);
+      if (listed()) show(source, id);
       release();
     }),
   );

@@ -55,7 +55,7 @@ export function groupThreads(
   ] as const;
   const keyOf = (thread: Thread): GroupKey => {
     const { state } = thread;
-    if (thread.pinned && state !== "archived") return "pinned";
+    if (thread.pinned && state !== "archived" && state !== "resolved") return "pinned";
     const own = ownGroups[state];
     if (own) return own;
     if (group === "none") return "every";
@@ -77,6 +77,52 @@ export function groupThreads(
     const members = found.get(key);
     return members ? [{ key, threads: members }] : [];
   });
+}
+
+export interface ListedGroup extends ThreadGroup {
+  /** Whether its rows are on the screen, and not only its heading. */
+  isShown: boolean;
+}
+
+/** The list of threads as it is drawn. A search opens every group that has something to show. */
+export function listOfThreads(
+  threads: readonly Thread[],
+  {
+    query,
+    view,
+    isOpen,
+  }: { query: string; view: ThreadView; isOpen: (group: GroupKey) => boolean },
+  now: number,
+): { groups: readonly ListedGroup[]; rows: readonly Thread[] } {
+  const isSearching = query.trim() !== "";
+  const groups = groupThreads(namedLike(threads, query), view, now).map((group) => ({
+    ...group,
+    isShown: group.key === "every" || isSearching || isOpen(group.key),
+  }));
+  return { groups, rows: groups.flatMap((group) => (group.isShown ? group.threads : [])) };
+}
+
+/**
+ * The thread before or after another one in the list, among the rows that are shown and have a
+ * session. One that is not shown itself counts at the place where it would stand.
+ */
+export function neighbourOf(
+  id: string,
+  step: 1 | -1,
+  threads: readonly Thread[],
+  rows: readonly Thread[],
+  view: ThreadView,
+  now: number,
+): Thread | undefined {
+  const every = groupThreads(threads, { ...view, resolved: true, archived: true }, now);
+  const places = new Map(
+    every.flatMap((group) => group.threads).map((thread, index) => [thread.id, index]),
+  );
+  const own = places.get(id);
+  if (own === undefined) return undefined;
+  const opens = rows.filter((row) => row.session !== null && row.id !== id);
+  const isBeyond = (row: Thread) => (places.get(row.id)! - own) * step > 0;
+  return step > 0 ? opens.find(isBeyond) : opens.findLast(isBeyond);
 }
 
 /** The threads whose names have the text in them, however it is written. */

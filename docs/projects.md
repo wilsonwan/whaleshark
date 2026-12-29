@@ -176,7 +176,7 @@ was closed when the app ended opens with its list of threads.
 On a computer, the threads stand in groups. A thread moves to another group by itself. The groups
 are, in this order:
 
-- **Pinned**: threads whose session you pinned, whatever their state.
+- **Pinned**: threads that you pinned, until they are resolved or archived.
 - **Waiting on you**: a session asks for something, the coordinator has a question, or a session
   failed and the coordinator does nothing more about it.
 - **Ready for review**: there is an open pull request, or a result to look at.
@@ -185,15 +185,15 @@ are, in this order:
 - **Landing**: the pull request merges by itself once it can.
 - **Idle**: nothing is going on, or you stopped the session.
 - **Suggested**: the coordinator plans it, but no session has begun.
-- **Resolved**: the coordinator finished it.
+- **Resolved**: you or the coordinator finished it.
 - **Archived**: its session is archived.
 
 Groups without a thread are left out. Press a heading to fold or unfold a group. A group that you fold
 stays folded in that project, on this device. **Resolved** and **Archived** are folded at first, and
 again each time the app starts.
 
-The coordinator resolves a thread when nothing is left to do in it, and the thread then says "The
-coordinator resolved this thread." Its session, branch and pull request stay as they are. If the
+You resolve a thread when you are done with it. The coordinator does so when nothing is left to do in
+it, and the thread then says "The coordinator resolved this thread." Its session, branch and pull request stay as they are. If the
 thread only waits for the answer to a question, its turn is stopped and the question is closed. A new
 message to a resolved thread opens it again, whether you, the coordinator, another session or an
 automation writes it. If the project had reached its goal, it is at work again.
@@ -217,6 +217,45 @@ threads by date or not at all, sort them by their last activity, and leave out t
 archived ones. How you group and sort the threads and what you leave out stays on this device and
 counts for all projects. Which groups are folded is kept for each project.
 
+#### The menu of a thread
+
+On a computer, each row has a menu: point at the row and press the three dots, right-click it, or
+press Shift+F10. While it is open, a letter presses an entry:
+
+- **Open as a page** (O).
+- **Mark as unread** or **Mark as read** (U).
+- **Rename** (R). F2 on the row and a press on the name of the open thread do the same. Enter saves,
+  Escape keeps the old name. The new name also shows in the chat and on the phone.
+- **Suggest a new name** gives the thread a written name, when a name can be written.
+- **Pin** or **Unpin** (P).
+- **Earlier sessions** lists the sessions that worked on the thread before.
+- **Resolve** or **Open again** (A).
+
+The **Thread menu** of the open thread has the same entries. The menu of its page has **Resolve** and
+**Open again**.
+
+#### Resolving threads
+
+**Resolve** asks nothing. A notice with **Undo** stays for 8 seconds, and Ctrl+Z in the list does the
+same. A thread cannot be resolved while it works or asks for a permission. A pinned thread leaves
+**Pinned** when it is resolved, and is there again when it is opened again.
+
+To resolve several threads, point at a row and tick the box in the place of its sign. Then press
+**Resolve** in the bar at the lower edge. A thread that cannot be resolved stays ticked, and the app
+says why. Escape takes the ticks away.
+
+Above the message box of a resolved thread stands **Open again**. A message to it does the same.
+
+#### Keys for threads
+
+- Alt+Page Up and Alt+Page Down open the previous and the next thread, in the order of the list and
+  without the folded groups.
+- Ctrl+Alt+Enter resolves the thread that is open, or that of the row with the focus. On a resolved
+  thread it opens it again. It never sends the message that you are writing.
+- In the list, Up and Down go from row to row. Tab goes from the tick box to the row to its menu.
+
+To change the first three, open **Settings**, then **Keyboard shortcuts**.
+
 ### Threads in the chat
 
 On a computer, a small line in the chat stands for a thread. It has the name of the thread and the
@@ -234,7 +273,8 @@ its line is darker than the others.
   "3 threads reported · 2 parts merged".
 
 The coordinator can also name a thread in its text as a link. It has a speech bubble before it, or the
-sign of the thread while that waits, failed or is resolved.
+sign of the thread while that waits, failed or is resolved. An entry of a list that begins with such a
+link has a line through it while its thread is resolved, so an older summary still shows what is open.
 
 In the conversation of a thread, what the coordinator told it is one line: **Task from the
 coordinator** for the first message, and **From the coordinator** for later ones. Press it to read the

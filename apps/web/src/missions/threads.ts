@@ -99,6 +99,33 @@ export const works = (session: Session) =>
   !!session.limitWait ||
   (session.queue.count > 0 && session.state !== "stopped");
 
+/** What keeps a thread from being resolved now: it asks for more than an answer, or it works. */
+export type Hold = "asks" | "works";
+
+export const holdWords: Record<Hold, string> = {
+  asks: "It asks for something else first. Answer that, or stop it.",
+  works: "It is still at work. Stop it first, or wait.",
+};
+
+const asksQuestion = (session: Session) => asks(session) && session.request?.kind === "question";
+
+/** The sessions of one thread that are not archived, with their subagents. */
+export function liveSessions(
+  rows: readonly Session[] | undefined,
+  machine: string,
+  mission: string,
+  thread: string,
+): readonly Session[] {
+  return (rows && membersIn(rows).get(keyOf(machine, mission, thread))) ?? none;
+}
+
+export function holdOf(members: readonly Session[]): Hold | undefined {
+  if (members.some((row) => asks(row) && !asksQuestion(row))) return "asks";
+  return members.some(works) ? "works" : undefined;
+}
+
+export const waitsForAnswer = (members: readonly Session[]) => members.some(asksQuestion);
+
 /** Whether the coordinator still does something about a session of its own that failed. */
 function isHandled({ lastActivity }: Session, coordinator: Session | undefined) {
   if (!coordinator || coordinator.archivedAt !== null) return false;

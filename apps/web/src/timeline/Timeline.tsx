@@ -35,7 +35,7 @@ import { flushSync } from "react-dom";
 import {
   ChatThreadsContext,
   ThreadCard,
-  ThreadLink,
+  threadWords,
   useChatThreads,
   useCoordinator,
 } from "../missions";
@@ -969,7 +969,7 @@ export function Timeline({
                                               <ChatThreadsContext.Provider value={chatThreads}>
                                                 <CoordinatorContext.Provider value={coordinating}>
                                                   <ThreadLinks.Provider
-                                                    value={chatThreads ? ThreadLink : undefined}
+                                                    value={chatThreads ? threadWords : undefined}
                                                   >
                                                     {groups.map(showGroup)}
                                                   </ThreadLinks.Provider>

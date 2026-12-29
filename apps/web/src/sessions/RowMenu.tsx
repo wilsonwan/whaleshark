@@ -5,7 +5,6 @@ import {
   manualWakeFeature,
   noFolderFeature,
   untilWoken,
-  suggestNameFeature,
 } from "@whaleshark/protocol";
 import {
   Archive,
@@ -39,28 +38,12 @@ import { isWithoutFolder, useSourceState, type RowAction, type SessionSource } f
 import { showDetails } from "./details";
 import type { Section, Session } from "./model";
 import type { Outcome } from "./project-actions";
-import { useTitleApiState } from "./title-api-state";
+import { useNameWriter } from "./name-writer";
 import { actAsRow } from "./open-actions";
-import { hasFeature, ready } from "./ready";
+import { hasFeature } from "./ready";
 import { ownerOf } from "./owner";
 import { families } from "./subagents";
 import { mondayAtNine, tomorrowAtNine } from "./time";
-
-function useNameWriter(source: SessionSource, session: Session) {
-  const connection = source.getConnection();
-  const settings = source.getState()?.settings ?? null;
-  const writer = settings?.titleWriter;
-  const available =
-    !!session.title && ready(connection) && hasFeature(connection, suggestNameFeature);
-  const { status } = useTitleApiState(
-    available && writer === "api" && settings?.titleApi
-      ? { source, settings, connection }
-      : undefined,
-  );
-  if (!available || writer === undefined) return false;
-  if (writer === "api") return status?.ok && status.value.canWriteTitles;
-  return source.canWriteTitles?.(writer?.agent ?? session.agent);
-}
 
 const hour = 3_600_000;
 

@@ -6,6 +6,8 @@ export interface ThreadFocus {
   thread: string;
   /** The thread is what it asks, else its message box. The box is that box, also when it asks. */
   on: "thread" | "box" | "list";
+  /** In the list, the rows that get it instead of its own, the first that is there. */
+  next?: readonly string[];
   /** What had the focus. When something else has it later, the person moved it. */
   from: Element | null;
 }

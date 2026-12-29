@@ -10,6 +10,7 @@ const session = [
   "session.changes",
   "session.switchAgent",
   "palette.snooze",
+  "thread.resolve",
   "session.archive",
   "session.stop",
 ];
@@ -34,7 +35,13 @@ const forge = [
   "forge.external",
 ];
 
-const mission = ["layout.tools", "layout.thread"];
+const mission = [
+  "layout.tools",
+  "layout.thread",
+  "thread.previous",
+  "thread.next",
+  "thread.resolve",
+];
 
 const others = ["session.new", "session.nextRequest", "palette.automation", "project.add"];
 

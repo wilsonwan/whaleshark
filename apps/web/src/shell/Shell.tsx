@@ -26,6 +26,7 @@ import {
   NewProject,
   ProjectPane,
   SidebarMissions,
+  ThreadPageItem,
   useHasMission,
   useMissionsNeedPerson,
   useWaitsInMission,
@@ -570,8 +571,13 @@ function useShownSession(view: View) {
 
 /** The menu in the header, of what the view shows. */
 function ViewMenu({ children }: { children?: ReactNode }) {
-  const Menu = seenView(useHistory()).kind === "mission" ? MissionMenu : SessionMenu;
-  return <Menu>{children}</Menu>;
+  if (seenView(useHistory()).kind === "mission") return <MissionMenu>{children}</MissionMenu>;
+  return (
+    <SessionMenu>
+      <ThreadPageItem />
+      {children}
+    </SessionMenu>
+  );
 }
 
 const headerColumns: Partial<Record<View["kind"], string>> = {
