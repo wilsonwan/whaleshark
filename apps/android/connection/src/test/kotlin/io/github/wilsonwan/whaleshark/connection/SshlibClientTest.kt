@@ -25,6 +25,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -139,6 +140,35 @@ class SshlibClientTest {
                 assertFalse(closed.isCompleted)
                 command.await().disconnect()
                 closed.await()
+                assertEquals(0, channel.exitStatus())
+                channel.release()
+            } finally {
+                connection.close()
+            }
+            server.awaitNoSessions()
+            ClientThreads.awaitNone()
+        }
+    }
+
+    @Test
+    fun abortReleasesBothWaitsWhenNoExitStatusArrived() = runBlocking {
+        withTimeout(WAIT_SECONDS.seconds) {
+            val server = server(behaviour = scripted(peer = { it.awaitExit() }))
+            val connection = connect(server)
+            try {
+                assertEquals(SignInResult.Success, connection.signIn("me", RefusingHandler()))
+                val channel = checkNotNull(connection.run(ATTACH_COMMAND))
+                val status = async(start = CoroutineStart.UNDISPATCHED) { channel.exitStatus() }
+                val closed =
+                    async(start = CoroutineStart.UNDISPATCHED) {
+                        thrown<IOException> { channel.awaitClose() }
+                    }
+                assertFalse(status.isCompleted)
+                assertFalse(closed.isCompleted)
+                connection.abort()
+                assertNull(status.await())
+                closed.await()
+                thrown<IOException> { connection.run(ATTACH_COMMAND) }
                 channel.release()
             } finally {
                 connection.close()

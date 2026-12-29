@@ -371,9 +371,8 @@ private class SshlibCommand(
     override suspend fun finishInput() = end.cuts { session.sendEof() }
 
     override suspend fun awaitClose() {
-        // sshlib 0.6.16 ends both streams at EOF. It exposes CLOSE only through isOpen,
-        // and on disconnect closes the transport before marking the channels closed.
-        while (session.isOpen) delay(10)
+        // SSH can deliver both EOF and an exit status before the peer closes the channel.
+        end.cuts { while (session.isOpen) delay(10) }
         if (!client.isAuthenticated) throw IOException()
     }
 
@@ -390,5 +389,5 @@ private class SshlibCommand(
     }
 
     override suspend fun exitStatus(): Int? =
-        (session.exitInfo.await() as? SessionExit.Status)?.code?.toInt()
+        (end.await(session.exitInfo) as? SessionExit.Status)?.code?.toInt()
 }
