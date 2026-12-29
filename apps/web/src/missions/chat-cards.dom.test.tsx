@@ -899,3 +899,226 @@ test("a request makes no notice while a part of its card can be read", async () 
   await user.click(pressed(colours, "Later"));
   expect(await notices()).toEqual(["local/colours"]);
 });
+
+describe("an answer that names the thread of a card", () => {
+  const turn = { model: null, effort: null };
+  const answers = (text: string) =>
+    ({ kind: "agent", author: "Sample agent", model: null, streaming: false, text }) as const;
+  const say = (source: Source, id: string, item: object) =>
+    act(() => void source.write("chat", { id, time: Date.now(), ...item } as never));
+  const link = `[Choose the colours](thread:${idOf("colours")})`;
+  const askHowItStands = async (source: Source, n: number) => {
+    say(source, `q${n}`, { kind: "user", text: `How do things stand, ${n}?`, turn });
+    say(source, `a${n}`, answers(`List ${n}: ${link}`));
+    await screen.findByText(new RegExp(`^List ${n}:`));
+  };
+  const sayGood = async (source: Source) => {
+    say(source, "good", answers("Good."));
+    await screen.findByText("Good.");
+  };
+  const question = (n: number) => screen.getByText(`How do things stand, ${n}?`);
+  const list = (n: number) => screen.getByText(new RegExp(`^List ${n}:`));
+  const isBelow = (element: Element) =>
+    !!(element.compareDocumentPosition(chatCard(colours)) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const works = (source: Source, state: Session["state"]) =>
+    act(() => source.put({ sessions: [{ ...fieldsOf(source, "chat"), state } as Session] }));
+
+  test("has it below, where it stays once it is answered, also after a restart", async () => {
+    const { user, source } = await open();
+    await findChatCard(colours);
+    await askHowItStands(source, 1);
+    expect(isBelow(list(1))).toBe(true);
+    letCardsSettle();
+    await user.click(pressed(colours, "Blue"));
+    await waitFor(() => expect(stateOf(colours)).toBe("answered"));
+    act(() => chatBox().focus());
+    await askHowItStands(source, 2);
+    const expectSamePlace = () => {
+      expect(isBelow(list(1))).toBe(true);
+      expect(isBelow(question(2))).toBe(false);
+    };
+    expectSamePlace();
+    cleanup();
+    const { getConnection, subscribeConnection } = createAgentSource({ sessions: [] });
+    await open({ ...source, getConnection, subscribeConnection });
+    await findChatCard(colours);
+    expectSamePlace();
+  });
+
+  test("leaves it in its place while the person writes in it", async () => {
+    const { user, source, answer } = await open();
+    await findChatCard(colours);
+    await user.click(pressed(colours, "Write another answer"));
+    const field = () => inChatCard(colours).getByRole("textbox", { name: "Your answer" });
+    await user.type(field(), "Pur");
+    await askHowItStands(source, 1);
+    expect(isBelow(question(1))).toBe(false);
+    expect(document.activeElement).toBe(field());
+    await user.keyboard("ple");
+    expect(field()).toHaveProperty("value", "Purple");
+    await user.click(pressed(colours, "Send"));
+    expect(answer).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(stateOf(colours)).toBe("answered"));
+    act(() => chatBox().focus());
+    await sayGood(source);
+    expect(isBelow(question(1))).toBe(false);
+  });
+
+  test("gets it with the next change after the person wrote in it", async () => {
+    const { user, source } = await open();
+    await findChatCard(colours);
+    await user.click(pressed(colours, "Write another answer"));
+    await askHowItStands(source, 1);
+    act(() => chatBox().focus());
+    expect(isBelow(question(1))).toBe(false);
+    await sayGood(source);
+    expect(isBelow(screen.getByText("Good."))).toBe(true);
+  });
+
+  describe("and the place of the reader", () => {
+    const viewHeight = 500;
+    const region = () => screen.getByRole("region", { name: "Conversation" });
+    const top = (element: Element) => element.getBoundingClientRect().top;
+
+    /** Draws each message 100 px high and the card as high as given, in a view of 500 px. */
+    function drawRows(cardHeight: number) {
+      const tops = new WeakMap<Element, number>();
+      const unit = "[data-seq], [data-card-slot]";
+      const isRegion = (one: Element) => one.getAttribute("aria-label") === "Conversation";
+      const heightOf = (one: Element) => {
+        const isCard = one.getAttribute("data-card-slot")?.includes("colour");
+        return isCard ? cardHeight : one.matches("[data-seq]") ? 100 : 0;
+      };
+      const sum = (units: Iterable<Element>) =>
+        [...units].reduce((total, one) => total + heightOf(one), 0);
+      const contentOf = (one: Element) => sum(one.querySelectorAll(unit));
+      const define = (name: string, descriptor: PropertyDescriptor) => {
+        const before = Object.getOwnPropertyDescriptor(Element.prototype, name)!;
+        Object.defineProperty(Element.prototype, name, { configurable: true, ...descriptor });
+        onTestFinished(() => void Object.defineProperty(Element.prototype, name, before));
+      };
+      define("clientHeight", {
+        get(this: Element) {
+          return isRegion(this) ? viewHeight : 0;
+        },
+      });
+      define("scrollHeight", {
+        get(this: Element) {
+          return isRegion(this) ? contentOf(this) : 0;
+        },
+      });
+      define("scrollTop", {
+        get(this: Element) {
+          return Math.min(tops.get(this) ?? 0, Math.max(0, contentOf(this) - viewHeight));
+        },
+        set(this: Element, value: number) {
+          const end = Math.max(0, contentOf(this) - viewHeight);
+          tops.set(this, Math.min(Math.max(0, value), end));
+        },
+      });
+      define("getBoundingClientRect", {
+        value(this: Element) {
+          const view = this.closest('[aria-label="Conversation"]');
+          if (!view) return new DOMRect();
+          if (view === this) return new DOMRect(0, 0, 700, viewHeight);
+          const own = this.closest(unit);
+          const before = [...view.querySelectorAll(unit)].filter(
+            (one) =>
+              !one.contains(this) &&
+              one.compareDocumentPosition(this) & Node.DOCUMENT_POSITION_FOLLOWING,
+          );
+          const height = own ? heightOf(own) : contentOf(this);
+          return new DOMRect(0, sum(before) - view.scrollTop, 700, height);
+        },
+      });
+    }
+
+    async function openLongChat(cardHeight: number) {
+      drawRows(cardHeight);
+      const source = sourceOf(undefined, ({ sample }) => {
+        const messages = Array.from({ length: 30 }, (_, index) => ({
+          id: `m${index}`,
+          kind: "user",
+          text: `Message ${index}`,
+          turn,
+          time: Date.now() - 1000 + index,
+        }));
+        sample.timelines = {
+          ...sample.timelines,
+          chat: [...sample.timelines!.chat!, ...(messages as never[])],
+        };
+      });
+      await open(source);
+      await screen.findByText("Message 29");
+      await findChatCard(colours);
+      return source;
+    }
+
+    function scrollBy(distance: number) {
+      fireEvent.wheel(region(), { deltaY: distance });
+      region().scrollTop += distance;
+      fireEvent.scroll(region());
+    }
+
+    /** The coordinator names the thread, and ends its turn later. */
+    async function answersWithList(source: Source, meanwhile: () => void) {
+      works(source, "working");
+      await askHowItStands(source, 1);
+      meanwhile();
+      works(source, "done");
+      expect(isBelow(list(1))).toBe(true);
+    }
+
+    test.each([
+      ["whole", 200, viewHeight - 200],
+      ["from its top when it is higher than the view", 800, 0],
+    ])("shows the card at the end, %s", async (_, height, expected) => {
+      const source = await openLongChat(height);
+      await answersWithList(source, () => expect(top(list(1))).toBe(viewHeight - 100));
+      expect(top(chatCard(colours))).toBe(expected);
+    });
+
+    test.each([
+      ["above it", 150, /^The new pairing/],
+      ["below it, when the card is the first in view", 0, "Message 0"],
+      ["below it, when the card is cut", -60, "Message 0"],
+    ])("keeps the text on the screen %s", async (_, cardTop, text) => {
+      const source = await openLongChat(200);
+      scrollBy(top(chatCard(colours)) - cardTop);
+      expect(top(chatCard(colours))).toBe(cardTop);
+      const row = screen.getByText(text).closest("[data-seq]")!;
+      const before = top(row);
+      await answersWithList(source, () => expect(top(row)).toBe(before));
+      expect(top(row)).toBe(before);
+      expect(top(chatCard(colours))).toBeGreaterThan(viewHeight);
+    });
+
+    describe.each(["Balanced", "Minimal"] as const)(
+      "stays when the coordinator works again before its next item is here, in %s,",
+      (mode) => {
+        test.each([
+          ["at the end", 0],
+          ["further up, with the card on the screen", 60],
+        ])("%s", async (_, distance) => {
+          act(() => writeSavedSetting("reader.mode", mode));
+          const source = await openLongChat(200);
+          await askHowItStands(source, 1);
+          if (distance) scrollBy(-distance);
+          const expectSamePlace = () => {
+            expect(isBelow(list(1))).toBe(true);
+            expect(top(list(1))).toBe(viewHeight - 300 + distance);
+            expect(top(chatCard(colours))).toBe(viewHeight - 200 + distance);
+          };
+          expectSamePlace();
+          works(source, "working");
+          expectSamePlace();
+          say(source, "checks", { kind: "user", text: "Checks", turn, automatic: "watch" });
+          await screen.findByText("Checks");
+          expect(isBelow(list(1))).toBe(true);
+          const added = distance ? 0 : 100;
+          expect(top(list(1))).toBe(viewHeight - 300 + distance - added);
+        });
+      },
+    );
+  });
+});

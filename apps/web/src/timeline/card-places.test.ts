@@ -3,7 +3,10 @@ import type { CardPlace } from "../missions";
 import { agentItem, toolItem, turnEndItem, userItem } from "../test/timeline";
 import { type Loaded, placeCards, type PlacedRow } from "./card-places";
 import { conversationRows } from "./conversation-rows";
+import { rowKey } from "./keep-rows";
 import type { ThreadsItem, TimelineItem } from "./model";
+import { createRestReader } from "./rest";
+import type { TimelineRow } from "./work";
 
 const modes = ["Minimal", "Balanced", "Full"] as const;
 const turn = { model: null, effort: null };
@@ -16,6 +19,10 @@ const says =
   (text: string): Make =>
   (seq, time) =>
     agentItem(seq, text, { time });
+const list = (...ids: string[]) => `Open: ${ids.map((id) => `[${id}](thread:${id})`).join(", ")}`;
+const lists = (...ids: string[]) => says(list(...ids));
+const writes: Make = (seq, time) => agentItem(seq, list("A"), { time, streaming: true });
+const reminds: Make = (seq, time) => userItem(seq, "Checks", { turn, time, automatic: "checks" });
 const works: Make = (seq, time) => ({
   ...toolItem(seq, { kind: "command", command: "ls", output: "", exitCode: 0 } as never),
   time,
@@ -58,6 +65,7 @@ const moment = (key: string, fields: Partial<CardPlace> = {}): Moment => ({
 const card = moment("A");
 const ask = moment("ask", { about: "ask", thread: null });
 const answered = moment("A", { isOpen: false });
+const answeredAt = (told: number) => moment("A", { isOpen: false, told });
 
 function build(entries: readonly (Make | Moment)[]) {
   const cards: CardPlace[] = [];
@@ -70,7 +78,8 @@ function build(entries: readonly (Make | Moment)[]) {
   return { items, cards };
 }
 
-const whole: Loaded = { hasOlder: false, hasNewer: false };
+const whole: Loaded = { hasOlder: false, hasNewer: false, rested: Infinity };
+const atRest = { hasOlder: false, hasNewer: false, isActive: false };
 
 function words(row: PlacedRow): string | null {
   if (row.kind === "card") return `(${row.card.key}${row.isNamed ? ", named" : ""})`;
@@ -78,16 +87,21 @@ function words(row: PlacedRow): string | null {
   if (row.kind !== "entry") return null;
   const { item } = row;
   if (item.kind === "threads") return "line";
-  return item.kind === "agent" || item.kind === "user" ? item.text : null;
+  return item.kind === "agent" || item.kind === "user"
+    ? item.text.replaceAll(/\[(\w+)\]\(thread:\w+\)/g, "$1")
+    : null;
 }
 
 /** The rows in short words, without steps and ends of turns, and with news that follows news left out. */
 function show(
   { items, cards }: ReturnType<typeof build>,
   mode: (typeof modes)[number],
-  loaded = whole,
+  loaded = atRest,
+  restOf = createRestReader(),
 ) {
-  const rows = placeCards(conversationRows({ items, mode, active: false }), cards, loaded);
+  const rested = restOf(items, loaded);
+  const conversation = conversationRows({ items, mode, active: loaded.isActive, rested });
+  const rows = placeCards(conversation, cards, { ...loaded, rested });
   return rows
     .map(words)
     .filter((word) => word !== null)
@@ -100,7 +114,7 @@ interface Case {
   rows: string[];
   /** Where only the last sentence of a turn is shown. */
   minimal?: string[];
-  loaded?: Partial<Loaded>;
+  loaded?: Partial<typeof atRest>;
 }
 
 const cases: Case[] = [
@@ -249,13 +263,155 @@ const cases: Case[] = [
     items: [card],
     rows: ["(A)"],
   },
+  {
+    name: "an answer that names the thread",
+    items: [asks, says("One."), card, asks, lists("A")],
+    rows: ["Ask", "One.", "Ask", "Open: A", "(A)"],
+  },
+  {
+    name: "an answer that names another thread",
+    items: [asks, says("One."), card, asks, lists("AB")],
+    rows: ["Ask", "One.", "(A)", "Ask", "Open: AB"],
+  },
+  {
+    name: "an answer that names two that wait",
+    items: [asks, says("One."), moment("B"), card, asks, lists("A", "B")],
+    rows: ["Ask", "One.", "Ask", "Open: A, B", "(B)", "(A)"],
+  },
+  {
+    name: "two answers that name it",
+    items: [asks, says("One."), card, asks, lists("A"), asks, lists("A", "B"), asks, says("Two.")],
+    rows: ["Ask", "One.", "Ask", "Open: A", "Ask", "Open: A, B", "(A)", "Ask", "Two."],
+  },
+  {
+    name: "an answer to a message that was sent into a running turn",
+    items: [asks, works, card, steers, lists("A")],
+    rows: ["Ask", "Also", "Open: A", "(A)"],
+  },
+  {
+    name: "an answer that still streams",
+    items: [asks, says("One."), card, asks, writes],
+    rows: ["Ask", "One.", "(A)", "Ask", "Open: A"],
+    minimal: ["Ask", "One.", "(A)", "Ask"],
+    loaded: { isActive: true },
+  },
+  {
+    name: "an answer that still streams while the coordinator is not known to work",
+    items: [asks, says("One."), card, asks, writes],
+    rows: ["Ask", "One.", "(A)", "Ask", "Open: A"],
+  },
+  {
+    name: "an answer that is complete while the coordinator still works",
+    items: [asks, says("One."), card, asks, lists("A")],
+    rows: ["Ask", "One.", "(A)", "Ask", "Open: A"],
+    minimal: ["Ask", "One.", "(A)", "Ask"],
+    loaded: { isActive: true },
+  },
+  {
+    name: "an answer that another item ends while the coordinator works again",
+    items: [asks, says("One."), card, asks, lists("A"), steers],
+    rows: ["Ask", "One.", "Ask", "Open: A", "(A)", "Also"],
+    loaded: { isActive: true },
+  },
+  {
+    name: "a report after news of another thread that names it",
+    items: [asks, says("One."), card, news("B"), lists("A", "B")],
+    rows: ["Ask", "One.", "(A)", "news", "Open: A, B"],
+  },
+  {
+    name: "a report after an automatic message that names it",
+    items: [asks, says("One."), card, reminds, lists("A")],
+    rows: ["Ask", "One.", "(A)", "Checks", "Open: A"],
+  },
+  {
+    name: "an answer before news about the thread",
+    items: [asks, says("One."), card, asks, lists("A"), news("A"), says("Two.")],
+    rows: ["Ask", "One.", "Ask", "Open: A", "news", "Two.", "(A, named)"],
+  },
+  {
+    name: "an answer after news about the thread",
+    items: [asks, says("One."), card, news("A"), says("Two."), asks, lists("A")],
+    rows: ["Ask", "One.", "news", "Two.", "Ask", "Open: A", "(A)"],
+  },
+  {
+    name: "an answer from before the question",
+    items: [asks, lists("A"), asks, says("One."), card, asks, says("Two.")],
+    rows: ["Ask", "Open: A", "Ask", "One.", "(A)", "Ask", "Two."],
+  },
+  {
+    name: "an answer of two messages of which the first names it",
+    items: [asks, says("One."), card, asks, lists("A"), works, says("Two.")],
+    rows: ["Ask", "One.", "Ask", "Open: A", "Two.", "(A)"],
+    minimal: ["Ask", "One.", "(A)", "Ask", "Two."],
+  },
+  {
+    name: "what the coordinator asks about the thread of an answer",
+    items: [asks, says("Which?"), moment("A", { about: "ask" }), asks, lists("A")],
+    rows: ["Ask", "Which?", "(A)", "Ask", "Open: A"],
+  },
+  {
+    name: "answered below an answer",
+    items: [asks, answeredAt(4), asks, lists("A"), asks, lists("A"), news("A"), says("Two.")],
+    rows: ["Ask", "Ask", "Open: A", "(A)", "Ask", "Open: A", "news", "Two."],
+  },
+  {
+    name: "answered below its news",
+    items: [asks, answeredAt(3), news("A"), says("Two."), asks, lists("A"), news("A")],
+    rows: ["Ask", "news", "Two.", "(A, named)", "Ask", "Open: A", "news"],
+  },
+  {
+    name: "answered where it came up",
+    items: [asks, answeredAt(0), asks, lists("A"), news("A"), says("Two.")],
+    rows: ["Ask", "(A)", "Ask", "Open: A", "news", "Two."],
+  },
+  {
+    name: "answered at a place that nobody kept",
+    items: [asks, answered, asks, lists("A"), news("A"), says("Two."), asks, lists("A")],
+    rows: ["Ask", "Ask", "Open: A", "news", "Two.", "(A, named)", "Ask", "Open: A"],
+  },
+  {
+    name: "an answer that nobody kept",
+    items: [asks, answered, asks, lists("A")],
+    rows: ["Ask", "(A)", "Ask", "Open: A"],
+  },
+  {
+    name: "an answer whose question is on an older page",
+    items: [card, lists("A"), asks, says("One.")],
+    rows: ["(A)", "Open: A", "Ask", "One."],
+    loaded: { hasOlder: true },
+  },
+  {
+    name: "answered below an answer on an older page",
+    items: [answeredAt(2), lists("A"), asks, says("One.")],
+    rows: ["Open: A", "Ask", "One."],
+    loaded: { hasOlder: true },
+  },
+  {
+    name: "an answer that may go on after the page",
+    items: [asks, card, asks, lists("A")],
+    rows: ["Ask", "(A)", "Ask", "Open: A"],
+    loaded: { hasNewer: true },
+  },
 ];
 
 describe.each(modes)("in the mode %s", (mode) => {
   test.each(cases)("$name", ({ items, rows, minimal, loaded }) => {
-    expect(show(build(items), mode, { ...whole, ...loaded })).toEqual(
+    expect(show(build(items), mode, { ...atRest, ...loaded })).toEqual(
       mode === "Minimal" ? (minimal ?? rows) : rows,
     );
+  });
+
+  test("an answer keeps the card once it was at rest, also while the coordinator works again", () => {
+    const { items, cards } = build([asks, says("One."), card, asks, lists("A"), works, writes]);
+    const restOf = createRestReader();
+    const shown = (count: number, isActive: boolean) =>
+      show({ items: items.slice(0, count), cards }, mode, { ...atRest, isActive }, restOf);
+    const before = ["Ask", "One.", "(A)", "Ask"];
+    const after = ["Ask", "One.", "Ask", "Open: A", "(A)"];
+    expect(shown(4, true)).toEqual(mode === "Minimal" ? before : [...before, "Open: A"]);
+    expect(shown(4, false)).toEqual(after);
+    expect(shown(4, true)).toEqual(after);
+    if (mode !== "Minimal") expect(shown(6, true)).toEqual([...after, "Open: A"]);
   });
 });
 
@@ -264,7 +420,7 @@ test("without a card the very same rows come back", () => {
   const rows = conversationRows({ items, mode: "Balanced", active: false });
   expect(placeCards(rows, [], whole)).toBe(rows);
   const cards = [{ ...answered.card, thread: "C", at: 1 }];
-  expect(placeCards(rows, cards, { hasOlder: true, hasNewer: false })).toBe(rows);
+  expect(placeCards(rows, cards, { ...whole, hasOlder: true })).toBe(rows);
 });
 
 test("a card that comes leaves every other row the same object", () => {
@@ -273,4 +429,52 @@ test("a card that comes leaves every other row the same object", () => {
   const placed = placeCards(rows, cards, whole).filter((row) => row.kind !== "card");
   expect(placed.length).toBe(rows.length);
   expect(placed.every((row, index) => row === rows[index])).toBe(true);
+});
+
+const cardRows = (rows: readonly PlacedRow[]) => rows.filter((row) => row.kind === "card");
+
+test("a card says which item gave it its place", () => {
+  const told = (...entries: (Make | Moment)[]) => {
+    const { items, cards } = build(entries);
+    const rows = conversationRows({ items, mode: "Balanced", active: false });
+    const [row] = cardRows(placeCards(rows, cards, { ...whole, hasOlder: entries[0] === card }));
+    return [row!.told, row!.isAtAnswer];
+  };
+  expect(told(asks, card)).toEqual([0, false]);
+  expect(told(asks, card, news("B"), news("A"), says("Two."))).toEqual([4, false]);
+  expect(told(asks, card, asks, lists("A"), works, says("Two."), works)).toEqual([6, true]);
+  expect(told(card, asks)).toEqual([null, false]);
+});
+
+test("a card below an answer stands before the steps that follow", () => {
+  const { items, cards } = build([asks, card, asks, lists("A"), about("started", "B"), works]);
+  const rows = conversationRows({ items, mode: "Full", active: false });
+  const kinds = placeCards(rows, cards, whole).map((row) =>
+    row.kind === "entry" ? row.item.kind : row.kind,
+  );
+  expect(kinds).toEqual(["user", "user", "agent", "card", "tool"]);
+});
+
+test("a card in which the person writes keeps its place while that is there", () => {
+  const { items, cards } = build([asks, says("One."), card, asks, lists("A")]);
+  const rowsOf = (count: number) =>
+    conversationRows({ items: items.slice(0, count), mode: "Balanced", active: false });
+  const [before] = cardRows(placeCards(rowsOf(3), cards, whole));
+  const held = new Map([["A", before!]]);
+  const now = (rows: readonly TimelineRow[]) =>
+    cardRows(placeCards(rows, cards, whole, held)).map(({ after, told }) => [after, told]);
+  expect(now(rowsOf(4))).toEqual([["entry:i2", 0]]);
+  expect(now(rowsOf(4).filter((row) => rowKey(row) !== "entry:i2"))).toEqual([["entry:i5", 5]]);
+});
+
+test("a card in which the person writes stays above the page until its place is there", () => {
+  const { items, cards } = build([asks, card, asks, lists("A"), asks]);
+  const rowsFrom = (index: number) =>
+    conversationRows({ items: items.slice(index), mode: "Balanced", active: false });
+  const older = { ...whole, hasOlder: true };
+  const [before] = cardRows(placeCards(rowsFrom(2), cards, older));
+  const now = (rows: readonly TimelineRow[], loaded: Loaded) =>
+    cardRows(placeCards(rows, cards, loaded, new Map([["A", before!]]))).map(({ after }) => after);
+  expect(now(rowsFrom(1), older)).toEqual([null]);
+  expect(now(rowsFrom(0), whole)).toEqual(["entry:i1"]);
 });

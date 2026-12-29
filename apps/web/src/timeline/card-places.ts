@@ -1,4 +1,5 @@
 import type { CardPlace } from "../missions";
+import { type Answer, answersIn, lastAnswerFor } from "./answers";
 import { rowKey } from "./keep-rows";
 import {
   beginsTurn,
@@ -19,6 +20,13 @@ export interface CardRow {
   after: string | null;
   /** Whether the row above names the thread already. */
   isNamed: boolean;
+  /**
+   * The `seq` of the news or the message that gave the card its place, or 0 where it came up. Null
+   * when its place is not on the page.
+   */
+  told: number | null;
+  /** Whether it stands below an answer that names its thread. */
+  isAtAnswer: boolean;
 }
 
 /** A row of the chat, once the cards stand among those of the conversation. */
@@ -29,6 +37,13 @@ export interface Loaded {
   hasOlder: boolean;
   /** Whether there are messages after the rows. */
   hasNewer: boolean;
+  /** The `seq` up to which the turns have ended, also while the coordinator works again. */
+  rested: number;
+}
+
+interface Stand extends Pick<CardRow, "told" | "isAtAnswer"> {
+  /** The place of the row that it stands after, or -1 at the top. */
+  index: number;
 }
 
 const itemOf = (row: TimelineRow | undefined) => (row?.kind === "entry" ? row.item : undefined);
@@ -74,14 +89,22 @@ function endOf(rows: readonly TimelineRow[], index: number) {
   return namesThreads && isSentenceRow(rows[end + 1]) ? end + 1 : end;
 }
 
-const reports = (row: TimelineRow, { thread, at }: CardPlace) =>
-  row.kind === "news" &&
-  row.rows.some((inner) => {
-    const item = itemOf(inner);
-    return (
-      isNewsItem(item) && item.time >= at && item.news.threads?.some(({ id }) => id === thread)
-    );
-  });
+/** The first news about the thread of the card since it came up. */
+function newsFor(rows: readonly TimelineRow[], { thread, at, isOpen, told }: CardPlace) {
+  const until = isOpen ? Infinity : (told ?? Infinity);
+  for (const [index, row] of rows.entries()) {
+    if (row.kind !== "news") continue;
+    const item = row.rows
+      .map(itemOf)
+      .filter(isNewsItem)
+      .find(
+        ({ time, seq, news }) =>
+          time >= at && seq <= until && news.threads?.some(({ id }) => id === thread),
+      );
+    if (item) return { index, item };
+  }
+  return undefined;
+}
 
 function rowBefore(rows: readonly TimelineRow[], at: number) {
   let index = rows.findLastIndex((row) => (beganAt(row) ?? Infinity) <= at);
@@ -107,17 +130,51 @@ function announcement(rows: readonly TimelineRow[], from: number) {
 
 /** The row after which a card stands. `undefined` when its place is not on the page. */
 function placeOfCard(rows: readonly TimelineRow[], card: CardPlace, loaded: Loaded) {
-  const told =
-    card.about === "request" && card.thread !== null
-      ? rows.findIndex((row) => reports(row, card))
-      : -1;
-  if (told >= 0) return endOf(rows, told);
   const before = rowBefore(rows, card.at);
   if (before < 0) return !loaded.hasOlder || card.isOpen ? -1 : undefined;
   const said = card.about === "ask" ? announcement(rows, before) : -1;
   if (said >= 0) return said;
   const end = endOf(rows, before);
   return loaded.hasNewer && end === rows.length - 1 ? undefined : end;
+}
+
+const isOfThread = (card: CardPlace) => card.about === "request" && card.thread !== null;
+
+function cameUpAt(
+  rows: readonly TimelineRow[],
+  card: CardPlace,
+  loaded: Loaded,
+): Stand | undefined {
+  const index = placeOfCard(rows, card, loaded);
+  if (index === undefined) return undefined;
+  return { index, told: index < 0 && loaded.hasOlder ? null : 0, isAtAnswer: false };
+}
+
+/** Where a card stands: at the later of the news and the last answer about its thread, if any. */
+function standOf(
+  rows: readonly TimelineRow[],
+  card: CardPlace,
+  loaded: Loaded,
+  answers: readonly Answer[],
+): Stand | undefined {
+  const news = isOfThread(card) ? newsFor(rows, card) : undefined;
+  const answer = isOfThread(card) ? lastAnswerFor(answers, card) : undefined;
+  if (answer && answer.index > (news?.index ?? -1))
+    return { index: answer.index, told: answer.item.seq, isAtAnswer: true };
+  if (news) return { index: endOf(rows, news.index), told: news.item.seq, isAtAnswer: false };
+  return cameUpAt(rows, card, loaded);
+}
+
+/** Where a card stood before, while the row that it stands after is still there. */
+function sameStand(
+  rows: readonly TimelineRow[],
+  loaded: Loaded,
+  { card, after, told, isAtAnswer }: CardRow,
+): Stand | undefined {
+  if (!isOfThread(card)) return undefined;
+  if (told === null) return cameUpAt(rows, card, loaded);
+  const index = after === null ? -1 : rows.findIndex((row) => rowKey(row) === after);
+  return after === null || index >= 0 ? { index, told, isAtAnswer } : undefined;
 }
 
 const isOnly = (notes: readonly { thread: { id: string } }[] | undefined, thread: string) =>
@@ -138,29 +195,37 @@ function isNamedBy(rows: readonly TimelineRow[], index: number, thread: string |
 
 /**
  * Puts the cards among the rows of the chat. A card is not placed when its place is not on the
- * page, unless it is open and its place is further up: then it stands above everything.
+ * page, unless it is open and its place is further up: then it stands above everything. The request
+ * of a thread that is among those `held` does not leave its place.
  */
 export function placeCards(
   rows: readonly TimelineRow[],
   cards: readonly CardPlace[],
   loaded: Loaded,
+  held: ReadonlyMap<string, CardRow> = new Map(),
 ): readonly PlacedRow[] {
-  const placed = new Map<number, CardPlace[]>();
+  const placed = new Map<number, { card: CardPlace; stand: Stand }[]>();
+  const answers = cards.some(isOfThread) ? answersIn(rows, loaded.rested) : [];
   for (const card of cards) {
-    const index = placeOfCard(rows, card, loaded);
-    if (index === undefined) continue;
-    const after = rows[index + 1]?.kind === "made" ? index + 1 : index;
-    placed.set(after, [...(placed.get(after) ?? []), card]);
+    const before = held.get(card.key);
+    const same = before && sameStand(rows, loaded, before);
+    const stand = same ?? standOf(rows, card, loaded, answers);
+    if (!stand) continue;
+    const isAboveMade = !same && rows[stand.index + 1]?.kind === "made";
+    const index = isAboveMade ? stand.index + 1 : stand.index;
+    placed.set(index, [...(placed.get(index) ?? []), { card, stand }]);
   }
   if (!placed.size) return rows;
   const rowsOf = (index: number) =>
     (placed.get(index) ?? [])
-      .toSorted((a, b) => a.at - b.at)
-      .map((card, nth): CardRow => ({
+      .toSorted((a, b) => a.card.at - b.card.at)
+      .map(({ card, stand: { told, isAtAnswer } }, nth): CardRow => ({
         kind: "card",
         card,
         after: index < 0 ? null : rowKey(rows[index]!),
         isNamed: nth === 0 && isNamedBy(rows, index, card.thread),
+        told,
+        isAtAnswer,
       }));
   return [...rowsOf(-1), ...rows.flatMap((row, index) => [row, ...rowsOf(index)])];
 }

@@ -49,6 +49,12 @@ test("a card is kept, changed and dropped", () => {
   expect(ids("local/chat")).toEqual(["a"]);
 });
 
+test("a card keeps what gave it its place, and one stored without that is whole", () => {
+  changeKeptCards("c", { keep: [card("a", { told: 0 }), card("b", { told: 12 }), card("old")] });
+  expect(JSON.parse(values.get(keptCardsKey)!).c[2]).toEqual(card("old"));
+  expect(keptCards("c").map(({ told }) => told)).toEqual([0, 12, undefined]);
+});
+
 test("two sessions can ask under the same id", () => {
   changeKeptCards("c", { keep: [card("a"), card("a", { session: "s2" })] });
   changeKeptCards("c", { drop: [card("a")] });

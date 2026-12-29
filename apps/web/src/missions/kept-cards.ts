@@ -11,6 +11,11 @@ export interface KeptCard {
   thread: string | null;
   /** Whether the person put it away. */
   isAway: boolean;
+  /**
+   * The `seq` of the item in the chat that gave the question its place, which is news or a message
+   * of the coordinator, or 0 where it came up. Missing until its place was on the page.
+   */
+  told?: number | undefined;
 }
 
 export const keptCardsKey = "whaleshark.chat-cards";
@@ -36,7 +41,8 @@ const isCard = (value: unknown): value is KeptCard =>
   isIdOrNull(value.thread) &&
   isPlace(value.seq) &&
   isPlace(value.at) &&
-  typeof value.isAway === "boolean";
+  typeof value.isAway === "boolean" &&
+  (value.told === undefined || isPlace(value.told));
 
 function stored(): Stored {
   if (unsaved) return unsaved;
