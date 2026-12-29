@@ -64,7 +64,8 @@ internal class TerminalPaste(text: String) {
 /** A phone keyboard can commit a paste as a single key, using either kind of line break. */
 internal fun String.keyboardPaste(): String? {
     if ('\r' !in this && '\n' !in this) return null
-    return removeSurrounding(PASTE_START, PASTE_END).takeIf { it.any { c -> !c.isISOControl() } }
+    if (all { it.isISOControl() }) return null
+    return removeSurrounding(PASTE_START, PASTE_END)
 }
 
 /** Sends what is typed in order, one call at a time. */

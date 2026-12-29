@@ -52,6 +52,16 @@ class TerminalInputTest {
     }
 
     @Test
+    fun bracketedLineBreaksAskForConfirmationEvenWithoutPrintableText() {
+        for (text in listOf("\r", "\n", "\r\n", "\t\r\t", "\n\n")) {
+            assertEquals(text, "\u001b[200~$text\u001b[201~".keyboardPaste())
+        }
+        assertNull("\r".keyboardPaste())
+        assertNull("\n".keyboardPaste())
+        assertNull("\u001b[200~\t\u001b[201~".keyboardPaste())
+    }
+
+    @Test
     fun aPasteCanBeSplitInsideACharacterOrABracket() {
         val text = "first\r🐋\rlast"
         for (output in listOf(text, "\u001b[200~$text\u001b[201~")) {

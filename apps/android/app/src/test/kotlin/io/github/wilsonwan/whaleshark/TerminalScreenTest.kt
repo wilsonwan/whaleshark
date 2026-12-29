@@ -563,6 +563,12 @@ class TerminalScreenTest : ShellFixture() {
         }
         settle()
         assertEquals("a\r\u001b\r", typed.joinToString(""))
+        compose.runOnIdle { drawing.type("\u001b[200~\t\r\u001b[201~") }
+        settle()
+        tag("terminal-paste-dialog").assertExists()
+        assertEquals("a\r\u001b\r", typed.joinToString(""))
+        tap("terminal-paste-cancel")
+        settle()
         compose.runOnIdle { drawing.type("one\rtwo") }
         settle()
         compose.onNodeWithText("Paste 2 lines?").assertExists()
