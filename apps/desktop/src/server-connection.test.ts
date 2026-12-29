@@ -918,6 +918,23 @@ test("a switch releases even a pending transfer on its original connection", asy
   expect(await first).toMatchObject({ outcome: "failure" });
 });
 
+test("a destructive phone request stays on the connection that confirmed it", async () => {
+  const { connection, last } = setup();
+  last().hello();
+  await settle();
+  for (const [method, params] of [
+    ["phones.remove", { id: "0".repeat(32) }],
+    ["phones.signOutOthers", {}],
+  ]) {
+    expect(await connection.request(method, params, { connection: 2 })).toMatchObject({
+      outcome: "failure",
+      reason: "connection_lost",
+    });
+  }
+  expect(last().requests()).toHaveLength(0);
+  connection.close();
+});
+
 test("the page answers only on the transfer of a device, and a new page leaves the devices", async () => {
   const { connection, last } = setup();
   last().hello();

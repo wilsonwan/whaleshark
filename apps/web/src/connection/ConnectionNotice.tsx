@@ -252,7 +252,9 @@ function ConnectionDetails({
           {reason ? (
             <p className="text-muted [overflow-wrap:anywhere] whitespace-pre-line">{reason}</p>
           ) : null}
-          {refusal === "not-let-in" ? <KeyHelp state={state} name={name} /> : null}
+          {refusal === "not-let-in" || refusal === "pairing-ended" ? (
+            <KeyHelp state={state} name={name} />
+          ) : null}
           {state.reason === "not-listed" ? null : <Retry id={state.machine} refusal={refusal} />}
         </>
       );

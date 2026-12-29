@@ -77,17 +77,21 @@ export function attemptResults(
     case "needs-person":
       return {
         "sign-in":
-          refusal === "not-let-in"
-            ? refused("Close this and run the line under its name on that computer.")
-            : refusal === "sign-in"
-              ? refused("Press Sign in and answer the question, or add your key to your SSH agent.")
-              : refusal === "host-key-unknown"
-                ? refused("Press Check to compare the host key and accept it.")
-                : refusal === "not-listed"
-                  ? failed(state.message, "Remove this connection if you do not know why.")
-                  : refused(
-                      "If you know why it changed, remove the old key from your known_hosts file in a terminal, then try again.",
-                    ),
+          refusal === "pairing-ended"
+            ? refused("Pair this device again in Connections.")
+            : refusal === "not-let-in"
+              ? refused("Close this and run the line under its name on that computer.")
+              : refusal === "sign-in"
+                ? refused(
+                    "Press Sign in and answer the question, or add your key to your SSH agent.",
+                  )
+                : refusal === "host-key-unknown"
+                  ? refused("Press Check to compare the host key and accept it.")
+                  : refusal === "not-listed"
+                    ? failed(state.message, "Remove this connection if you do not know why.")
+                    : refused(
+                        "If you know why it changed, remove the old key from your known_hosts file in a terminal, then try again.",
+                      ),
       };
     case "not-installed":
       return {

@@ -59,6 +59,48 @@ test("a phone with two lines on one computer is there once, by the name of the l
   ]);
 });
 
+test("an older server gets no marker, and a known local key cannot be removed", () => {
+  const rows = phoneRows([
+    {
+      ...at("mars", [listed("Here", { key: pixel }), listed("There", { key: fold })]),
+      legacyKey: pixel,
+    },
+    { ...at("venus", [listed("Here", { key: pixel })]), currentId: "Here" },
+  ]);
+  expect(rows).toMatchObject([
+    {
+      name: "Here",
+      places: [
+        { current: false, removable: false },
+        { current: true, removable: false },
+      ],
+    },
+    { name: "There", places: [{ current: false, removable: true }] },
+  ]);
+});
+
+test("a live pairing that may belong to this desktop is protected when the old server lacks a key", () => {
+  const live = listed("Desk", { connected: true });
+  const places = phoneRows([
+    { ...at("mars", [live]), legacyKey: pixel },
+    { ...at("venus", [live]), currentId: null },
+    { ...at("earth", [{ ...live, connected: false }]), legacyKey: pixel },
+    { ...at("mercury", [{ ...live, key: fold }]), legacyKey: null },
+  ]).flatMap((entry) => entry.places);
+  expect(places).toHaveLength(4);
+  expect(places.every((place) => !place.current)).toBe(true);
+  expect(places.filter((place) => place.removable).map((place) => place.computer.name)).toEqual([
+    "venus",
+    "earth",
+  ]);
+});
+
+test("computers connected by hand stay out of the connected phone summary", () => {
+  const [computer] = phoneRows([at("mars", [], [{ id: 1, name: "Desk", device: "computer" }])]);
+  expect(computer).toMatchObject({ device: "computer", connectedTo: ["mars"] });
+  expect(computer?.places[0]?.removable).toBeFalsy();
+});
+
 test("connected phones come first, then the one that connected last", () => {
   const rows = phoneRows([
     at(

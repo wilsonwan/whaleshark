@@ -1,5 +1,5 @@
 import type { ListedComputer } from "@whaleshark/protocol";
-import { otherComputersFeature } from "@whaleshark/protocol";
+import { otherComputersFeature, phoneSignOutFeature } from "@whaleshark/protocol";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -138,6 +138,18 @@ function setup(saved: Partial<MachineEntry> = {}, typedWay?: RegistryOptions["ty
     join: (value: string) => (network = value),
   };
 }
+
+test("a remote desktop connection introduces itself without claiming a pairing", async () => {
+  const t = setup();
+  t.last().socket.hello(undefined, undefined, [phoneSignOutFeature]);
+  await settle();
+  const introductions = t
+    .last()
+    .socket.requests()
+    .filter((r) => r.method === "phones.introduce");
+  expect(introductions.map((r) => r.params)).toEqual([{ name: "Computer", device: "computer" }]);
+  t.registry.close();
+});
 
 describe("the addresses that a server tells", () => {
   test("are kept with the connection, and follow its computer", async () => {

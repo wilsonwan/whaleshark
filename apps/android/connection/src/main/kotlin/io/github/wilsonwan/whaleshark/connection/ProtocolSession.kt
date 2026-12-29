@@ -196,7 +196,7 @@ internal sealed interface SessionEnd {
 
     data class OtherServer(override val message: String) : SessionEnd
 
-    data class Ended(override val message: String) : SessionEnd
+    data class Ended(override val message: String, val pairingEnded: Boolean = false) : SessionEnd
 }
 
 private fun Duration.seconds() =
@@ -217,6 +217,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         "favorites",
         GROWN_ITEMS,
         Phones.FEATURE,
+        Phones.SIGN_OUT,
         Phones.NAMES,
         Computers.FEATURE,
         "project-icons",
@@ -590,6 +591,7 @@ internal class ProtocolSession(
                 )
             is ConnectionEnd.Bye ->
                 ended(end.message.ifBlank { "The server on ${name()} ended the connection." })
+                    .copy(pairingEnded = end.reason == Phones.PAIRING_ENDED)
             is ConnectionEnd.ProtocolError ->
                 ended("This app could not read the server on ${name()}: ${end.problem}.")
             ConnectionEnd.NoPreamble ->

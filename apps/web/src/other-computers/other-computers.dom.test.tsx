@@ -11,8 +11,8 @@ import type { JoinResult } from "../machines";
 import { ownKept, readSavedSetting, writeSavedSetting } from "../saved-settings";
 import { createWorkspace, openSettings, renderApp } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
-import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { connectedState, fakeServer, machine } from "../test/server";
+import { fakeMachines, forgeId, localSummary, sshState, sshSummary } from "../test/machines";
+import { connectedState, fakeServer, machine, type FakeServer } from "../test/server";
 import { restoreRealTimers } from "../test/timers";
 import { AccessCards } from "./AccessCards";
 import type { AccessCard } from "./answering";
@@ -129,6 +129,40 @@ test("Connect with access asks nothing", async () => {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Connect to Kiln" })).toBeNull());
 });
 
+test("Pair again asks for access to a saved computer without removing the connection", async () => {
+  useFastClock();
+  const { user, machines, join, local } = await openConnections(
+    [kiln],
+    [{ state: "joined", id: forgeId }],
+  );
+  const ended = sshState(forgeId, {
+    state: "needs-person",
+    reason: "auth",
+    pairingEnded: true,
+    message: "Pair again to restore access.",
+  });
+  await act(async () =>
+    machines.set([
+      localSummary(connectedState(1, "1.0.0", [otherComputersFeature])),
+      sshSummary(forgeId, "Kiln", ended, { serverId: kiln.id }),
+    ]),
+  );
+  await user.click(await screen.findByRole("button", { name: "Pair again" }));
+  const dialog = await screen.findByRole("dialog", { name: "Connect to Kiln" });
+  await waitFor(() => expect(local.waiting()).toContain("access.ask"));
+  await approveKiln(local, dialog);
+  expect(join).not.toHaveBeenCalled();
+  expect(machines.mocks.retry).not.toHaveBeenCalled();
+  const yes = await within(dialog).findByRole<HTMLButtonElement>("button", {
+    name: "Yes, connect",
+  });
+  await waitFor(() => expect(yes.disabled).toBe(false), { timeout: 2000 });
+  await user.click(yes);
+  await waitFor(() => expect(machines.mocks.retry).toHaveBeenCalledExactlyOnceWith(forgeId));
+  expect(join).toHaveBeenCalledExactlyOnceWith(kiln, "let-in", expect.any(String));
+  expect(machines.mocks.remove).not.toHaveBeenCalled();
+});
+
 test("a computer that is connected this way shows its page when it is ready", async () => {
   const id = "00000000000a";
   const { user, machines, join } = await openConnections([kiln], [{ state: "joined", id }]);
@@ -169,6 +203,11 @@ async function letIn() {
   );
   await user.click(within(await group()).getByRole("button", { name: "Connect" }));
   const dialog = await screen.findByRole("dialog", { name: "Connect to Kiln" });
+  await approveKiln(local, dialog);
+  return { user, join, dialog };
+}
+
+async function approveKiln(local: FakeServer, dialog: HTMLElement) {
   await within(dialog).findByText("Open Whaleshark on a device that is connected to Kiln.");
   const request = "a".repeat(32);
   await waitFor(() =>
@@ -196,7 +235,6 @@ async function letIn() {
       data: { request, letIn: true, done: [kiln.id], problems: [] },
     }),
   );
-  return { user, join, dialog };
 }
 
 test("No, stop connects to nothing and says what to undo", async () => {

@@ -32,6 +32,7 @@ describe("compatibility", () => {
       "session-links",
       "git-stop",
       "phones",
+      "phone-sign-out",
       "phone-names",
       "visualChecks",
       "grown-items",

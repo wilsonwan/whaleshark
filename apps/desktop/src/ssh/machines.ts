@@ -3,6 +3,7 @@ import {
   listedComputerSchema,
   maxComputerAddresses,
   otherComputersFeature,
+  phoneSignOutFeature,
   type HostKey,
   type ListedComputer,
   type MachineIcon,
@@ -452,6 +453,21 @@ export class MachineRegistry {
       this.#persist(this.#entries(), this.#current?.id);
     }
     const isCurrent = () => link.asked === state.connection && !this.#closed;
+    if (state.features.includes(phoneSignOutFeature)) {
+      const name =
+        this.#links.get(localMachine)?.connection.directory.machineName ??
+        this.#options.deviceName?.() ??
+        "Computer";
+      void connection.request(
+        "phones.introduce",
+        {
+          name: name.slice(0, 1024),
+          device: "computer",
+          ...(entry?.ownKey && { key: this.device()?.key }),
+        },
+        { connection: state.connection },
+      );
+    }
     if (state.features.includes(otherComputersFeature))
       void connection.request("computers.subscribe", {}).then((reply) => {
         const { data } = listedComputerSchema.safeParse(

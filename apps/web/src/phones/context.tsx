@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useDesktop } from "../connection";
+import { localMachine } from "../desktop/server";
 import { useMachinesStore } from "../machines";
 import { mockPhones } from "./mock-source";
 import { phoneRows, type PhonesAt } from "./phone-rows";
@@ -18,6 +19,7 @@ export interface Computer {
   /** Its connection. */
   id: string;
   name: string;
+  active?: boolean;
   connected: boolean;
 }
 
@@ -44,8 +46,6 @@ export function PhonesProvider({
   sample?: boolean;
   children: ReactNode;
 }) {
-  const { server } = useDesktop();
-  const desktop = useMachinesStore()?.desktop;
   const [reads, setReads] = useState<ReadonlyMap<string, Read>>(new Map());
   const report = useCallback(
     (id: string, read?: Read) =>
@@ -57,12 +57,11 @@ export function PhonesProvider({
       }),
     [],
   );
-  const reachable = computers.filter(({ id }) => sample || desktop?.server(id) || server);
   return (
-    <Phones value={reachable.map((computer) => ({ ...computer, read: reads.get(computer.id) }))}>
-      {reachable.map(({ id }) => (
-        <Follow key={id} machine={id} sample={sample} report={report} />
-      ))}
+    <Phones value={computers.map((computer) => ({ ...computer, read: reads.get(computer.id) }))}>
+      {computers.map(({ id, active }) =>
+        active === false ? null : <Follow key={id} machine={id} sample={sample} report={report} />,
+      )}
       {children}
     </Phones>
   );
@@ -95,10 +94,15 @@ function usePhonesSource(machine: string, sample: boolean): PhonesSource | undef
   const desktop = useMachinesStore()?.desktop;
   const [source, setSource] = useState<PhonesSource>();
   useEffect(() => {
-    const own = desktop?.server(machine) ?? server;
+    const own = desktop ? desktop.server(machine) : server;
     const made = sample
       ? mockPhones()
-      : own && createPhonesSource(own, async () => desktop?.reached(machine));
+      : own &&
+        createPhonesSource(
+          own,
+          async () => desktop?.reached(machine),
+          machine === localMachine ? undefined : async () => (await desktop?.device?.())?.key,
+        );
     setSource(made);
     return () => made?.close();
   }, [desktop, server, machine, sample]);
@@ -107,9 +111,18 @@ function usePhonesSource(machine: string, sample: boolean): PhonesSource | undef
 
 export const useComputerPhones = () => useContext(Phones);
 
-export const phonesAt = ({ id, name, read }: ComputerPhones): PhonesAt[] =>
-  read?.status.status === "available"
-    ? [{ id, name, phones: read.status.phones, byHand: read.status.byHand }]
+export const phonesAt = ({ id, name, connected, read }: ComputerPhones): PhonesAt[] =>
+  connected && read?.status.status === "available"
+    ? [
+        {
+          id,
+          name,
+          phones: read.status.phones,
+          byHand: read.status.byHand,
+          currentId: read.status.currentId,
+          legacyKey: read.status.legacyKey,
+        },
+      ]
     : [];
 
 /** The names of the phones that are connected to a computer now. */

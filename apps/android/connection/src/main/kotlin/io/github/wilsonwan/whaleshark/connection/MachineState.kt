@@ -43,7 +43,8 @@ sealed interface MachineState {
      * Waits for [MachineConnection.connect] or a new grant of access through
      * [MachineConnection.admitted].
      */
-    data class NeedsPerson(val reason: NeedsPersonReason) : MachineState
+    data class NeedsPerson(val reason: NeedsPersonReason, val pairingEnded: Boolean = false) :
+        MachineState
 
     data class NotInstalled(val reason: NotInstalledReason, val nextCheckAt: Long) : MachineState
 

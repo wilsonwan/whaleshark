@@ -641,7 +641,9 @@ internal constructor(
                             isHubInDoubt = false
                             val mayGoOn =
                                 rest.waitsForNetwork ||
-                                    rest.state is MachineState.NeedsPerson && hasSeveralWays()
+                                    rest.state is MachineState.NeedsPerson &&
+                                        !rest.state.pairingEnded &&
+                                        hasSeveralWays()
                             if (mayGoOn) freshAttempt() else null
                         }
                         Command.Foreground -> {
@@ -827,7 +829,16 @@ internal constructor(
                     is SessionEnd.PingUnanswered,
                     is SessionEnd.OtherServer -> Step.Attempt(person = false)
                     is SessionEnd.Ended ->
-                        awaitStart() ?: retry { MachineState.Reconnecting(it, end.message) }
+                        if (end.pairingEnded)
+                            Step.Rest(
+                                MachineState.NeedsPerson(
+                                    NeedsPersonReason.KeyNotKnown,
+                                    pairingEnded = true,
+                                ),
+                                waitsForPerson = true,
+                                target = outcome.target,
+                            )
+                        else awaitStart() ?: retry { MachineState.Reconnecting(it, end.message) }
                 }
             }
         }

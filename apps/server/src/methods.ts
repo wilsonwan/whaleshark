@@ -244,7 +244,11 @@ export type Handlers = {
    * Names the phone of a connection. Undefined when the phone may not connect, else what to call
    * when the connection ended.
    */
-  phoneConnected?: (id: string, cut: () => void) => (() => void) | undefined;
+  phoneConnected?: (
+    id: string,
+    cut: () => void | Promise<void>,
+    withdraw: () => void,
+  ) => (() => void) | undefined;
 } & {
   [M in MethodName]: (params: ParsedParams<M>, call: Call) => Result<M> | Promise<Result<M>>;
 };

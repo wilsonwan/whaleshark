@@ -2,6 +2,7 @@ import { ClientRequests } from "./client-requester.ts";
 export type { ClientRequester } from "./client-requester.ts";
 import {
   byeReason,
+  phoneSignOutFeature,
   browserFailure,
   maxBrowserMessageBytes,
   compatible,
@@ -289,6 +290,18 @@ export class ServerConnection {
   /** Tells the connection that its socket closed, normally or not. */
   closed(): void {
     this.#closed();
+  }
+
+  /** Ends the transport after the pairing has stopped accepting requests. */
+  pairingEnded(): void {
+    if (this.#features.includes(phoneSignOutFeature) && this.#io.unsentBytes() === 0) {
+      this.#send({
+        type: "bye",
+        reason: byeReason.pairingEnded,
+        message: "This device's pairing has ended.",
+      });
+      this.#io.close();
+    } else this.#io.destroy();
   }
 
   #isClosed(): boolean {

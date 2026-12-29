@@ -977,6 +977,54 @@ test("device reports belong to the member on the line and stop waiting when memb
   expect(await take(report)).toEqual({ state: "gone" });
 });
 
+test("sign out leaves hub approvals in place even if the device paired directly first", async () => {
+  const { db, clock } = computer(hubId);
+  const world = new PhonesWorld(root);
+  const owner = await world.letIn(1, "Owner");
+  const existing = await world.letIn(2, "Direct");
+  await world.letIn(3, "Other");
+  const devices = new HubDevices({
+    id: hubId,
+    db,
+    clock,
+    phones: world.phones,
+    current: () => null,
+    way: () => ({ ...way, folder: root }),
+  });
+  devices.use(hubId);
+  const call = { phone: owner.id, transfers: {} } as Call;
+  const reports: boolean[] = [];
+  const stop = world.phones.follow((listed) =>
+    reports.push(!!listed.find((d) => d.id === existing.id)?.byHub),
+  );
+  for (const byte of [2, 4]) {
+    await devices.handlers["hub.approveDevice"](
+      {
+        key: publicKey(byte),
+        name: "Same",
+        device: byte === 2 ? "phone" : "computer",
+        by: "abcdef123456",
+      },
+      call,
+    );
+    expect(reports.at(-1)).toBe(true);
+  }
+  expect(await world.phones.signOutOthers(call)).toEqual({
+    removed: 1,
+    keptByHub: 2,
+    keyElsewhere: false,
+  });
+  expect(world.phones.list().phones).toMatchObject([
+    { id: owner.id },
+    { id: existing.id, byHub: true },
+    { key: publicKey(4), byHub: true, device: "computer" },
+  ]);
+  const status = await devices.handlers["hub.devices"]({}, call);
+  expect(status.list?.devices.map(({ key }) => key)).toEqual([publicKey(2), publicKey(4)]);
+  stop();
+  devices.stop();
+});
+
 test("a device added after the switch preview requires a new review", async () => {
   const { db, clock } = computer(hubId);
   const world = new PhonesWorld(root);

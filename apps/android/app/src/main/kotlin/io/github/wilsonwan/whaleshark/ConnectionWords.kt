@@ -45,6 +45,11 @@ internal enum class ConnectionRefusal(
         { "$it does not know this phone yet" },
         "Try again",
     ),
+    PAIRING_ENDED(
+        "Pairing ended",
+        { "Access to $it through this pairing has ended" },
+        "Try again",
+    ),
     PHONE_KEY_UNREADABLE(
         "This phone's key cannot be read",
         { "This phone's key cannot be read" },
@@ -106,7 +111,8 @@ internal fun MachineState?.refusal(): ConnectionRefusal? =
         is MachineState.Reconnecting,
         is MachineState.Failed -> ConnectionRefusal.UNREACHABLE
         is MachineState.Offline -> ConnectionRefusal.OFFLINE
-        is MachineState.NeedsPerson -> refusal(reason)
+        is MachineState.NeedsPerson ->
+            if (pairingEnded) ConnectionRefusal.PAIRING_ENDED else refusal(reason)
         is MachineState.NotInstalled ->
             if (reason == NotInstalledReason.Missing) ConnectionRefusal.NOT_INSTALLED
             else ConnectionRefusal.SERVER_OLD

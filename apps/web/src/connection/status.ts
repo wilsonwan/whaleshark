@@ -110,6 +110,7 @@ function adviceFor(
     case "host-key-changed":
     case "host-key-unknown":
     case "not-let-in":
+    case "pairing-ended":
     case "not-listed":
     case "off":
     case "offline":

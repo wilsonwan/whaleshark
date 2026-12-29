@@ -12,6 +12,7 @@ type PhoneHandlers = Pick<
   | "phones.answer"
   | "phones.cancel"
   | "phones.remove"
+  | "phones.signOutOthers"
   | "phones.ask"
   | "phones.arrived"
   | "phones.introduce"
@@ -36,7 +37,7 @@ export function phoneHandlers(options: PhonesOptions | undefined): {
   phones.start();
   return {
     phones,
-    connected: (id, cut) => phones.connected(id, cut),
+    connected: (id, cut, withdraw) => phones.connected(id, cut, withdraw),
     greeted: (peer) => {
       if (peer.phone === undefined) greetedByHand(byHand, peer);
       else phones.greeted(peer.phone, peer.app);
@@ -49,7 +50,11 @@ export function phoneHandlers(options: PhonesOptions | undefined): {
     handlers: {
       "phones.subscribe": (_params, call) => {
         let { phones: listed } = phones.list();
-        const lists = () => ({ phones: listed, byHand: byHand.list() });
+        const lists = () => ({
+          phones: listed,
+          byHand: byHand.list(),
+          currentId: phones.currentId(call.phone, listed),
+        });
         const tell = () => call.sendEvent("phones.changed", lists());
         const stopListed = phones.follow((changed) => {
           listed = changed;
@@ -71,7 +76,8 @@ export function phoneHandlers(options: PhonesOptions | undefined): {
         phones.cancel(params, call);
         return {};
       },
-      "phones.remove": (params) => phones.remove(params),
+      "phones.remove": (params, call) => phones.remove(params, call),
+      "phones.signOutOthers": (_, call) => phones.signOutOthers(call),
       "phones.ask": (params, call) => phones.ask(params, call),
       "phones.arrived": (params) => {
         phones.arrived(params);
@@ -104,7 +110,7 @@ const withoutPhones = (byHand: PhonesByHand): ReturnType<typeof phoneHandlers> =
   stop: () => {},
   handlers: {
     "phones.subscribe": (_params, call) => {
-      const lists = () => ({ phones: [], byHand: byHand.list() });
+      const lists = () => ({ phones: [], byHand: byHand.list(), currentId: null });
       call.subscribe(
         "phones",
         byHand.follow(() => call.sendEvent("phones.changed", lists())),
@@ -115,6 +121,7 @@ const withoutPhones = (byHand: PhonesByHand): ReturnType<typeof phoneHandlers> =
     "phones.answer": refuse,
     "phones.cancel": () => ({}),
     "phones.remove": refuse,
+    "phones.signOutOthers": refuse,
     "phones.ask": () => ({ state: "used" }),
     "phones.arrived": () => ({}),
     "phones.letIn": () => ({ state: "failed", message: otherHome }),

@@ -226,6 +226,28 @@ describe("the waits between attempts", () => {
 });
 
 describe("a failure only a person can fix", () => {
+  test("an ended pairing waits for the person to pair again", async () => {
+    const { connection, sockets, last } = setup({ machine: "m", backoff: sshBackoff });
+    connection.start();
+    last().hello();
+    await settle();
+    last().send({ type: "bye", reason: "pairing_ended", message: "The pairing ended." });
+    last().end();
+    await settle();
+    expect(connection.state).toMatchObject({
+      state: "needs-person",
+      reason: "auth",
+      pairingEnded: true,
+      machine: "m",
+    });
+    connection.check(true, { isLeft: true });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sockets).toHaveLength(1);
+    connection.retry();
+    expect(sockets).toHaveLength(2);
+    connection.close();
+  });
+
   const needsPerson: FailureOutcome = {
     state: "needs-person",
     reason: "auth",

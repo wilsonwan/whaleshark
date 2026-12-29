@@ -304,6 +304,27 @@ class MachineStateTest {
     }
 
     @Test
+    fun aPairingThatEndedWaitsForThePersonAndCanConnectAgain() = phoneTest { phone ->
+        val machine = phone.machine(HOME, TAILNET)
+        machine.start()
+        phone.attach(phone.next())
+        machine.reaches<MachineState.Connected>()
+        phone.link.send(Bye("pairing_ended", "Access ended."))
+        machine.reaches<MachineState.NeedsPerson>()
+        assertEquals(
+            MachineState.NeedsPerson(NeedsPersonReason.KeyNotKnown, pairingEnded = true),
+            machine.state.value,
+        )
+        machine.networkChanged()
+        machine.foreground()
+        delay(1.days)
+        phone.noAttempt()
+        machine.connect()
+        phone.attach(phone.next())
+        machine.reaches<MachineState.Connected>()
+    }
+
+    @Test
     fun aComputerWhoseConnectionWasLostHasTimeToRestart() = phoneTest { phone ->
         val machine = phone.machine(HOME)
         machine.start()

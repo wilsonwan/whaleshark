@@ -288,6 +288,7 @@ export const byeReason = {
   /** The server already has its maximum number of connections. */
   busy: "busy",
   stopping: "stopping",
+  pairingEnded: "pairing_ended",
 } as const;
 
 export type ParsedMessage =

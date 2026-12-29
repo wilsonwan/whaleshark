@@ -797,6 +797,8 @@ class SessionExamplesTest {
             "projects.removal" -> projectRemoval(p.str("id"))
             "phones.arrived" -> Phones.arrived(Base64.getDecoder().decode(p.str("oneTimeKey")))
             "phones.subscribe" -> Phones.subscribe()
+            "phones.remove" -> Phones.remove(p.str("id"))
+            "phones.signOutOthers" -> Phones.signOutOthers()
             "phones.introduce" ->
                 Phones.introduce(
                     p.str("name"),
@@ -1396,6 +1398,8 @@ class SessionExamplesTest {
                 "phones.arrived",
                 "phones.introduce",
                 "phones.subscribe",
+                "phones.remove",
+                "phones.signOutOthers",
                 "notifications.subscribe",
                 "agents.list",
                 "agents.setupStart",
@@ -1592,6 +1596,8 @@ class SessionExamplesTest {
                             Phones.readChanged(Event("phones.changed", raw))!!.connected,
                             result.connected,
                         )
+                    is Phones.Removed,
+                    is Phones.SignedOut,
                     is PullReading,
                     is WatchResult,
                     is ForgeChange,

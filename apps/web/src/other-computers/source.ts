@@ -146,6 +146,12 @@ export function createOtherComputers({
     /** The person connected there by hand, so its computer belongs on the list again. */
     connectedByHand: (machine: string) => void anew.add(machine),
     others: () => others,
+    saved(machine: string) {
+      const id = machines().find((row) => row.id === machine)?.serverId;
+      return id
+        ? (offered.get(id) ?? list.entries().find((computer) => computer.id === id))
+        : undefined;
+    },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -158,8 +164,12 @@ export function createOtherComputers({
       connectTo(computers, {
         links,
         desktop,
-        compareFirst: computers.some(({ id }) => changed.has(id)),
+        compareFirst: computers.some(
+          ({ id }) => changed.has(id) || machines().some((row) => row.serverId === id),
+        ),
         joined(machine, { id }) {
+          if (machines().some((row) => row.id === machine && row.state.state === "needs-person"))
+            desktop.retry(machine);
           anew.add(machine);
           list.show(id);
           if (computers.length === 1) noteAdded(machine);

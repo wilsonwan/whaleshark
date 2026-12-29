@@ -73,6 +73,7 @@ const noWayIn: ReadonlySet<Refusal | null | undefined> = new Set<Refusal>([
   "offline",
   "sign-in",
   "not-let-in",
+  "pairing-ended",
   "host-key-unknown",
   "host-key-changed",
   "not-listed",
@@ -298,7 +299,9 @@ function MachineRow({
             {reason}
           </p>
         ) : null}
-        {refusal === "not-let-in" ? <KeyHelp state={state} name={row.name} /> : null}
+        {refusal === "not-let-in" || refusal === "pairing-ended" ? (
+          <KeyHelp state={state} name={row.name} />
+        ) : null}
         <NewerServer id={row.id} onCheck={() => openSettings("about")} />
         {connected ? <ExpiredSignIn machine={row.id} name={inSentence(row.name)} /> : null}
         <div className="flex flex-col gap-1 text-small not-has-[p]:hidden">
@@ -407,9 +410,12 @@ export function ConnectionsPage() {
     dialog?.kind === "identity" ? rows.find((row) => row.id === dialog.id) : undefined;
   const edited =
     dialog && dialog.kind !== "add" ? entries.find((m) => m.id === dialog.id) : undefined;
-  const computers = rows
-    .filter((row) => row.active)
-    .map((row) => ({ id: row.id, name: row.name, connected: row.state.state === "connected" }));
+  const computers = rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    active: row.active,
+    connected: row.active && row.state.state === "connected",
+  }));
   return (
     <PhonesProvider computers={computers}>
       <SettingsPageBody>

@@ -621,7 +621,8 @@ export class ServerConnection {
     const attempt = this.#attempt;
     if (fresh && ways) {
       if (attempt && pendingBackground(attempt)) return this.#beginAgain(attempt);
-      if (!attempt && this.#state.state === "needs-person") return this.retry();
+      if (!attempt && this.#state.state === "needs-person" && !this.#state.pairingEnded)
+        return this.retry();
     }
     if (attempt)
       return this.#checkOpen(attempt, fresh, ways?.isLeft ? leftNetworkMs : checkTimeoutMs);
@@ -741,7 +742,9 @@ export class ServerConnection {
       };
     }
     if (
-      (method.startsWith("terminals.") || method.startsWith("devices.")) &&
+      (method.startsWith("terminals.") ||
+        method.startsWith("devices.") ||
+        method.startsWith("phones.")) &&
       options &&
       typeof options === "object" &&
       "connection" in options &&
@@ -1112,6 +1115,16 @@ export class ServerConnection {
     this.#silent = 0;
     this.#restartLimit = Date.now() + restartLimitMs;
     this.#wake();
+    if (end.kind === "bye" && end.bye.reason === byeReason.pairingEnded) {
+      this.#setState({
+        state: "needs-person",
+        reason: "auth",
+        pairingEnded: true,
+        message:
+          "Pair again to restore access. Your saved connection and local data are still here.",
+      });
+      return;
+    }
     if (end.kind === "bye" && end.bye.reason === byeReason.stopping) {
       this.#failures = 0;
       if (this.#starting) return this.#awaitStart();

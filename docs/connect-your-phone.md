@@ -197,16 +197,61 @@ Press a folder in that list, or **Folder** in the details of a session, for
 [its page](get-started.md#the-page-of-a-folder): its sessions, **New session here** and how new ones
 start.
 
-## See which phones are connected
+## See which devices have access
 
-In the app on a computer, open **Settings**, then **Connections**. A computer's row names the phones
-that are connected to it now. Under **Phones**, each phone has one row, with a green dot while it is
-connected. The part is called **Phones and other devices** when another computer was let in too. Open the
-row to see each of its computers, and press **Remove** to take its key away there.
+If you lose a phone, open **Connections** on another device. You can check the last time it
+connected and take away its access without setting up a hub.
 
-**Added by hand** means that Whaleshark did not add the phone's key to that computer. Such a phone
-shows only while it is connected, and has no **Remove**. To take its key away, delete its line from
-`~/.ssh/authorized_keys` on that computer.
+- **On a computer**, open **Settings**, then **Connections**. Under **Phones** or **Phones and
+  other devices**, each device has a row and each saved computer has a column.
+- **On Android**, open **Menu**, then **Connections** and choose a computer. Below the names of
+  phones connected now, **Devices on** that computer lists its pairings, including computers and
+  disconnected phones.
+
+A green dot and **Now** mean the device is connected. Otherwise you see when it last connected,
+or **Never connected** if the computer has no time recorded. **No pairing** means the computer
+reported none for that device. **Offline** means the app could not check. **This device** marks
+the pairing you are using when the server can identify it.
+
+Devices with the same key share a row, even when they have different names on different computers.
+Two phones called the same thing can have separate rows. Without a key to match, a pairing gets
+its own row on each computer.
+
+Open a row to see the name on each computer, when the device was added if known and its last
+connection. Press **Remove** beside a computer and check both names before confirming. This ends
+that pairing and its open connections on that computer. Pairings elsewhere stay as they were.
+Use another device to remove the pairing you are using.
+
+### Sign out other devices
+
+On a computer, press **Sign out other devices** beside the device heading. This covers **all saved
+computers**, including any that are offline. On Android, the button below the list names the one
+computer it covers. Repeat there for each computer you want to check.
+
+Read the names in the question. **Cancel** leaves connections and codes alone. When you confirm,
+each computer that carries out the request keeps your current connection and ends the other direct
+pairings, including ones that are offline. All its outstanding pairing codes stop working, even if
+someone has scanned a code and is waiting for you to answer. Directly paired devices need to pair
+again to use that route. Their saved computers and local data stay in place.
+
+### Finish an incomplete removal
+
+- Check the result for each computer. Connect to any that were offline, update older servers and
+  fix any reported problem with the keys file or disconnect. Press **Try again**. Only computers
+  where the request failed are tried again. Reconnecting by itself never repeats the request.
+  An older server can still list devices and remove one pairing at a time.
+- **Added by hand** means access is managed separately. These connections appear while connected.
+  A key may also be on a line you added yourself, even after you remove its pairing. Check
+  `~/.ssh/authorized_keys` on that computer and remove the matching handwritten line if you want
+  to end that access too. Close any remaining connections made by hand separately.
+- A [hub approval](hub.md#take-a-device-away) can still let a device in. Connect to the hub from
+  another device and use **Remove everywhere** in **Devices of the hub**. Check that the other
+  computers have received the change.
+
+If the app tells you the pairing ended, you can grant access again. On Android, choose **Scan a
+code** on the connection page and [use a new code](#1-add-the-computer). On a computer, use
+**Pair again** when another connection can pass the request on, or follow the instructions to
+connect by hand.
 
 ## A Windows computer
 
@@ -307,5 +352,5 @@ Titles stay out of the widgets while **App lock** is on, or while **Show what is
 
 On the phone, open **Settings**, then **Connections**, then the computer, then **Connection settings**, and press
 **Remove connection**. The key of the phone stays on the computer. To take it away as well, open
-**Settings** in Whaleshark on the computer, then **Connections**, and press **Remove** at the phone.
+[Connections on another device](#see-which-devices-have-access) and press **Remove** at the phone.
 Without Whaleshark there, delete the line of the phone from the file `~/.ssh/authorized_keys`.

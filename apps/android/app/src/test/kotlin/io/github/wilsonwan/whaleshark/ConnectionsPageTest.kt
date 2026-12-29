@@ -3,12 +3,16 @@ package io.github.wilsonwan.whaleshark
 import androidx.compose.ui.test.*
 import io.github.wilsonwan.whaleshark.connection.Address
 import io.github.wilsonwan.whaleshark.connection.MachineEntry
+import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.connection.NeedsPersonReason
 import io.github.wilsonwan.whaleshark.protocol.Event
+import io.github.wilsonwan.whaleshark.protocol.Phones
 import io.github.wilsonwan.whaleshark.protocol.Question
 import io.github.wilsonwan.whaleshark.protocol.RequestDetails
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -191,6 +195,247 @@ class ConnectionsPageTest : ComputersFixture() {
         backgroundScope.launch { fake.emit(Event("phones.changed", phones())) }
         flush()
         tag("connected-phones").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp")
+    fun theSelectedComputerShowsEveryPairingAndRemovesOnlyTheChosenOne() = runTest {
+        val computers =
+            computers(
+                "office" to listOf(FakeMachine.project()),
+                "loft" to listOf(FakeMachine.project()),
+            ) {
+                features = listOf(Phones.FEATURE, Phones.SIGN_OUT)
+                answers("phones.subscribe") { pairedDevices() }
+            }
+        val office = computers.getValue("office")
+        office.answers("phones.remove") {
+            office.answers("phones.subscribe") { pairedDevices(withLost = false) }
+            buildJsonObject { put("keyElsewhere", true) }
+        }
+        openConnection("office")
+        settle()
+        tag("paired-devices").assertTextEquals("Devices on office")
+        tag("paired-$current").assertTextContains("This device", substring = true)
+        tag("last-$current").assertTextEquals("Now")
+        tag("last-$lost").assertTextEquals("3d ago")
+        tag("last-$desk").assertTextEquals("Never connected")
+        tag("last-$noKey").assertTextEquals("Never connected")
+        tag("last-$otherKeyless").assertTextEquals("Never connected")
+        tag("connected-phones").assertTextEquals("Same, By hand")
+        pressDevice("paired-$current")
+        tag("remove-pairing-$current").assertDoesNotExist()
+        pressDevice("paired-$desk")
+        compose.onNodeWithText("Use Remove everywhere", substring = true).assertExists()
+        tag("remove-pairing-$desk").assertDoesNotExist()
+        pressDevice("paired-hand-1")
+        compose.onNodeWithText("Manage this access separately", substring = true).assertExists()
+        tag("remove-pairing-hand-1").assertDoesNotExist()
+        pressDevice("paired-$lost")
+        compose.onNodeWithText("Added 4d ago").assertExists()
+        pressDevice("remove-pairing-$lost")
+        compose.onNodeWithText("Remove Same from office?", substring = true).assertExists()
+        press("cancel")
+        assertTrue(office.calls.none { it.method == "phones.remove" })
+        pressDevice("remove-pairing-$lost")
+        press("confirm")
+        assertEquals(
+            buildJsonObject { put("id", lost) },
+            office.calls.single { it.method == "phones.remove" }.params,
+        )
+        assertTrue(computers.getValue("loft").calls.none { it.method == "phones.remove" })
+        tag("paired-$lost").assertDoesNotExist()
+        tag("paired-$current").assertExists()
+        tag("devices-result").assertTextContains("office", substring = true)
+        tag("devices-result").assertTextContains("key also has access by hand", substring = true)
+        assertEquals(2, office.calls.count { it.method == "phones.subscribe" })
+    }
+
+    private val current = "1".repeat(32)
+    private val lost = "2".repeat(32)
+    private val desk = "3".repeat(32)
+    private val noKey = "4".repeat(32)
+    private val otherKeyless = "5".repeat(32)
+
+    private fun pairedDevices(
+        withLost: Boolean = true,
+        caller: String? = current,
+        signedOut: Boolean = false,
+    ) = buildJsonObject {
+        val now = System.currentTimeMillis()
+        val day = 86_400_000L
+        if (caller != null) put("currentId", caller)
+        putJsonArray("phones") {
+            for (id in listOf(current, lost, desk, noKey, otherKeyless)) {
+                if (id == lost && !withLost || signedOut && id != current && id != desk) continue
+                addJsonObject {
+                    put("id", id)
+                    put("name", if (id == desk) "Laptop" else "Same")
+                    put("connected", id == (caller ?: current))
+                    if (id == lost) {
+                        put("addedAt", now - 4 * day)
+                        put("lastConnectedAt", now - 3 * day)
+                    } else {
+                        put("addedAt", JsonNull)
+                        put("lastConnectedAt", JsonNull)
+                    }
+                    if (id != noKey && id != otherKeyless && (caller != null || id != current))
+                        put("key", id + "AAAAAAAAAAA=")
+                    if (id == desk) {
+                        put("device", "computer")
+                        put("byHub", true)
+                    }
+                }
+            }
+        }
+        putJsonArray("byHand") {
+            addJsonObject {
+                put("id", 1)
+                put("name", "By hand")
+            }
+        }
+    }
+
+    private fun TestScope.pressDevice(name: String) {
+        tag(name).performScrollTo().performClick()
+        settle()
+    }
+
+    private suspend fun TestScope.devicePage(old: Boolean = false): FakeMachine {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = if (old) listOf(Phones.FEATURE) else listOf(Phones.FEATURE, Phones.SIGN_OUT)
+        fake.answers("phones.subscribe") { pairedDevices(caller = if (old) null else current) }
+        fake.answers("phones.signOutOthers") {
+            fake.answers("phones.subscribe") { pairedDevices(signedOut = true) }
+            buildJsonObject {
+                put("removed", 3)
+                put("keyElsewhere", true)
+                put("keptByHub", 1)
+            }
+        }
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        openConnection()
+        settle()
+        return fake
+    }
+
+    @Test
+    fun theLatestListIdentifiesTheCallerEvenWhenTheFirstReplyIsLate() = runTest {
+        val fake = FakeMachine(backgroundScope, listOf(FakeMachine.project()))
+        fake.features = listOf(Phones.FEATURE, Phones.SIGN_OUT)
+        fake.answers("phones.subscribe") { pairedDevices() }
+        val gate = fake.hold("phones.subscribe")
+        fake.connect()
+        supply(fake)
+        openSavedMachine()
+        openConnection()
+        settle()
+        compose.onNodeWithText("Reading devices…").assertExists()
+        backgroundScope.launch { fake.emit(Event("phones.changed", pairedDevices(caller = lost))) }
+        settle()
+        gate.complete(Unit)
+        settle()
+        tag("paired-$lost").assertTextContains("This device", substring = true)
+        tag("last-$lost").assertTextEquals("Now")
+        pressDevice("paired-$lost")
+        tag("remove-pairing-$lost").assertDoesNotExist()
+        backgroundScope.launch { fake.emit(Event("phones.changed", phones())) }
+        settle()
+        compose.onNodeWithText("No pairings on office.").assertExists()
+        tag("paired-$lost").assertDoesNotExist()
+        assertTrue(fake.calls.none { it.method == "phones.remove" })
+    }
+
+    @Test
+    fun cancelPreservesAccessAndSignOutRunsOnceAndShowsExceptions() = runTest {
+        val fake = devicePage()
+        val gate = fake.hold("phones.signOutOthers")
+        tag("sign-out-others").assertTextEquals("Sign out other devices on office")
+        pressDevice("sign-out-others")
+        compose.onNodeWithText("Sign out other devices on office?", substring = true).assertExists()
+        compose.onNodeWithText("stays open", substring = true).assertExists()
+        compose.onNodeWithText("need to pair again", substring = true).assertExists()
+        compose.onNodeWithText("codes will stop working", substring = true).assertExists()
+        compose.onNodeWithText("through a hub may remain", substring = true).assertExists()
+        press("cancel")
+        assertTrue(fake.calls.none { it.method == "phones.signOutOthers" })
+        tag("paired-$lost").assertExists()
+        pressDevice("sign-out-others")
+        press("confirm")
+        tag("sign-out-others").assertIsNotEnabled()
+        assertEquals(
+            JsonObject(emptyMap()),
+            fake.calls.single { it.method == "phones.signOutOthers" }.params,
+        )
+        gate.complete(Unit)
+        settle()
+        tag("sign-out-others").assertIsEnabled()
+        tag("paired-$lost").assertDoesNotExist()
+        tag("paired-$noKey").assertDoesNotExist()
+        tag("paired-$otherKeyless").assertDoesNotExist()
+        tag("paired-$current").assertExists()
+        tag("paired-$desk").assertExists()
+        tag("paired-hand-1").assertExists()
+        tag("devices-result").assertTextContains("office · Removed 3 pairings", substring = true)
+        tag("devices-result")
+            .assertTextContains("hub still grants access to 1 device", substring = true)
+        tag("devices-result").assertTextContains("Remove everywhere", substring = true)
+        tag("devices-result").assertTextContains("key also has access by hand", substring = true)
+        tag("devices-retry").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedKeyChangeIsNotReplayedWhenTheComputerConnectsAgain() = runTest {
+        val fake = devicePage()
+        fake.failNext("phones.signOutOthers", "not_allowed", "The file is read-only.")
+        pressDevice("sign-out-others")
+        press("confirm")
+        tag("devices-result").assertTextContains("office · Access may remain.", substring = true)
+        tag("devices-result").assertTextContains("read-only", substring = true)
+        fake.drop()
+        settle()
+        tag("devices-retry").assertIsNotEnabled()
+        tag("paired-$lost").assertDoesNotExist()
+        compose.onNodeWithText("Cannot reach office.", substring = true).assertExists()
+        fake.connect()
+        settle()
+        assertEquals(1, fake.calls.count { it.method == "phones.signOutOthers" })
+        pressDevice("devices-retry")
+        assertEquals(2, fake.calls.count { it.method == "phones.signOutOthers" })
+        tag("devices-retry").assertDoesNotExist()
+        tag("devices-result").assertTextContains("Removed 3 pairings", substring = true)
+    }
+
+    @Test
+    fun anOldServerShowsTheListWithoutGuessingWhoIsHereOrRemovingEveryone() = runTest {
+        val fake = devicePage(old = true)
+        tag("paired-$current").assertTextEquals("Same")
+        tag("last-$lost").assertTextEquals("3d ago")
+        pressDevice("paired-$current")
+        tag("remove-pairing-$current").assertDoesNotExist()
+        pressDevice("paired-$otherKeyless")
+        tag("remove-pairing-$otherKeyless").assertExists()
+        tag("sign-out-others").assertIsNotEnabled()
+        compose.onNodeWithText("Update the server to sign out other devices.").assertExists()
+        assertTrue(
+            fake.calls.none { it.method == "phones.signOutOthers" || it.method == "phones.remove" }
+        )
+    }
+
+    @Test
+    fun losingAccessLeavesTheComputerSavedAndOffersAFreshCode() = runTest {
+        val fake = devicePage()
+        fake.disconnect(
+            MachineState.NeedsPerson(NeedsPersonReason.KeyNotKnown, pairingEnded = true)
+        )
+        settle()
+        tag("refusal").assertTextEquals("Access to office through this pairing has ended.")
+        tag("connection").assertExists()
+        pressDevice("pair-again")
+        tag("paste").assertExists()
+        assertTrue(fake.calls.none { it.method == "phones.remove" })
     }
 
     @Test
