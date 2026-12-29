@@ -1046,9 +1046,11 @@ describe("row actions", () => {
     ]);
     await openMenu("Session a");
     await user.click(screen.getByRole("menuitem", { name: "Archive" }));
-    await user.click(
-      within(await screen.findByRole("dialog")).getByRole("button", { name: "Archive" }),
-    );
+    const archive = within(await screen.findByRole("dialog")).getByRole("button", {
+      name: "Archive",
+    });
+    expect(archive.classList.contains("bg-accent")).toBe(true);
+    await user.click(archive);
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     expect(source.getState()?.sessions.find((row) => row.id === "b")?.snoozedUntil).toBe(T0 + hour);
   });
@@ -1376,6 +1378,8 @@ describe("row actions", () => {
       expect(
         await within(dialog).findByText("This cannot be undone. Files in the folder stay."),
       ).toBeTruthy();
+      const confirm = within(dialog).getByRole("button", { name: "Delete" });
+      expect(confirm.classList.contains("bg-error")).toBe(true);
       expect(within(dialog).queryByRole("checkbox")).toBeNull();
     });
 

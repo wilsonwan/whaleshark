@@ -162,7 +162,7 @@ function DeleteSession({
         <>
           <Button onClick={cancel}>Cancel</Button>
           <Button
-            variant="primary"
+            variant="danger"
             disabled={check && !preview?.ok}
             onClick={() => confirm(remove, removeWorktree)}
           >
