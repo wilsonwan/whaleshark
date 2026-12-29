@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { errorCode, type SessionEntity } from "@whaleshark/protocol";
@@ -15,6 +15,7 @@ import {
   refusal,
   root,
   start,
+  startSession,
   stop,
   timeline,
   turn,
@@ -26,6 +27,7 @@ import {
   terminalClient,
   useTerminalServers,
 } from "./terminals/test-terminal-server.ts";
+import { isAlive } from "./terminals/test-terminals.ts";
 import type { ProtocolClient } from "./test-support.ts";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -82,6 +84,9 @@ describe("a session in a worktree, on a running server", () => {
       state: "ready",
     });
     expect(details.sessionFolder).toBe(details.folder);
+    expect(await client.client.call("sessions.worktreeSetup", { session: session.id })).toEqual({
+      setup: null,
+    });
     expect(await turn(client, session.id, "folder")).toBe("done");
     const said = known(await timeline(client, session.id)).flatMap((item) =>
       item.kind === "agent" ? [item.text] : [],
@@ -168,4 +173,196 @@ describe("migration 12", () => {
     expect(stored.prepare("SELECT count(*) AS count FROM worktrees").get()).toEqual({ count: 0 });
     stored.close();
   });
+});
+
+describe("automatic setup in a new worktree", () => {
+  const serve = () => startTerminalServer({ ...serverEnvironment(), SHELL: "/bin/sh" });
+  const setup = async (client: ProtocolClient, session: string) =>
+    (await client.client.call("sessions.worktreeSetup", { session })).setup!;
+  const wait = { timeout: 20_000 };
+  const command = (line: string) => ({
+    name: "Prepare",
+    line,
+    page: "http://localhost:3000/",
+    setup: true,
+  });
+  const approve = (client: ProtocolClient, project: string, line: string) =>
+    client.client.call("projects.setChoices", { project, commands: [command(line)] });
+
+  test("starts once in the project subfolder, keeps the first turn and retries there after a restart", async () => {
+    repository();
+    const env = { ...testGitEnvironment(root), GIT_CONFIG_GLOBAL: join(home, ".gitconfig") };
+    write(folder, "app/main.txt", "app");
+    commitAll(env, folder, "include app");
+    write(folder, "app/.env", "SAMPLE=1\n");
+    const server = await serve();
+    const owner = await terminalClient();
+    const project = await addProject(owner, join(folder, "app"));
+    const client = await connect();
+    const line =
+      "test -f .env || exit 4; pwd >> runs; echo first; read answer; echo second; read answer; exit 3";
+    await approve(client, project, line);
+    const older = await connect(undefined, "worktree-setup");
+    const {
+      session: { id },
+    } = await startInWorktree(older, project);
+    const target = { session: id };
+    const tree = await client.client.call("sessions.worktree", target);
+    expect(tree.sessionFolder).toBe(join(tree.folder, "app"));
+    const runs = () => readFileSync(join(tree.sessionFolder, "runs"), "utf8").trim().split("\n");
+    const first = await setup(client, id);
+    expect(first.command).toEqual({ name: "Prepare", line });
+    expect(await turn(older, id, "folder")).toBe("done");
+    await vi.waitFor(async () => {
+      const running = await setup(client, id);
+      expect(running).toMatchObject({
+        attempt: first.attempt,
+        state: "running",
+        terminal: expect.any(String),
+        steps: [
+          { kind: "fetch", state: "skipped" },
+          { kind: "checkout", state: "succeeded", elapsedMs: expect.any(Number) },
+          { kind: "copy", state: "succeeded", elapsedMs: expect.any(Number) },
+          { kind: "submodules", state: "skipped" },
+          { kind: "setup", state: "running" },
+          { kind: "agent", state: "succeeded", elapsedMs: expect.any(Number) },
+        ],
+      });
+    }, wait);
+    const terminal = (await setup(client, id)).terminal!;
+    const read = async (peer: ProtocolClient) =>
+      (await peer.client.call("terminals.read", { target, terminal })).lines;
+    await vi.waitFor(async () => expect(await read(client)).toContain("first"), wait);
+    expect(runs()).toEqual([tree.sessionFolder]);
+    await client.client.call("terminals.input", { terminal, data: "ok\r" });
+    await vi.waitFor(async () => expect(await read(client)).toContain("second"), wait);
+    owner.close();
+    older.close();
+    client.close();
+    await stop(server);
+    await serve();
+    const back = await connect();
+    expect(await setup(back, id)).toMatchObject({
+      attempt: first.attempt,
+      terminal,
+      state: "running",
+    });
+    expect(await read(back)).toContain("second");
+    expect(await turn(back, id, "folder")).toBe("done");
+    expect(runs()).toEqual([tree.sessionFolder]);
+    await back.client.call("terminals.input", { terminal, data: "ok\r" });
+    await vi.waitFor(
+      async () =>
+        expect(await setup(back, id)).toMatchObject({
+          state: "failed",
+          terminal,
+          exitCode: 3,
+          ended: expect.any(Number),
+        }),
+      wait,
+    );
+    const failed = { session: id, attempt: first.attempt };
+    await back.client.call("projects.setChoices", {
+      project,
+      commands: [{ ...command(line), setup: false }],
+    });
+    expect(await refusal(back.client.call("sessions.retryWorktreeSetup", failed))).toMatchObject({
+      code: errorCode.notAllowed,
+      message: expect.stringMatching(/approved/),
+    });
+    const corrected = "pwd >> runs; echo ready";
+    await approve(back, project, corrected);
+    const retry = back.client.call("sessions.retryWorktreeSetup", failed);
+    const concurrent = refusal(back.client.call("sessions.retryWorktreeSetup", failed));
+    const second = (await retry).setup!;
+    expect(await concurrent).toMatchObject({ code: errorCode.conflict });
+    expect(second.attempt).not.toBe(first.attempt);
+    expect(second.command).toEqual({ name: "Prepare", line: corrected });
+    expect(await refusal(back.client.call("sessions.cancelWorktreeSetup", failed))).toMatchObject({
+      code: errorCode.conflict,
+    });
+    await vi.waitFor(
+      async () =>
+        expect(await setup(back, id)).toMatchObject({
+          state: "succeeded",
+          exitCode: 0,
+          attempt: second.attempt,
+        }),
+      wait,
+    );
+    expect(runs()).toEqual([tree.sessionFolder, tree.sessionFolder]);
+    expect(await back.client.call("sessions.worktree", target)).toEqual(tree);
+    expect((await back.client.call("terminals.list", { target })).terminals).toHaveLength(2);
+    const messages = known(await timeline(back, id)).filter((item) => item.kind === "user");
+    expect(messages).toMatchObject([{ text: "folder" }, { text: "folder" }]);
+  });
+
+  test("cancelling setup stops its child, keeps the branch and leaves the agent usable", async () => {
+    repository();
+    await serve();
+    const client = await connect();
+    const project = await addProject(await terminalClient(), folder);
+    await approve(client, project, "sleep 300 & echo $! > child; wait");
+    const {
+      session: { id },
+    } = await startInWorktree(client, project);
+    const target = { session: id };
+    const before = await client.client.call("sessions.worktree", target);
+    const child = join(before.sessionFolder, "child");
+    await vi.waitFor(() => expect(existsSync(child)).toBe(true), wait);
+    const pid = Number(readFileSync(child, "utf8").trim());
+    expect(isAlive(pid)).toBe(true);
+    expect(await turn(client, id, "folder")).toBe("done");
+    const running = await setup(client, id);
+    const action = { ...target, attempt: running.attempt };
+    expect(await client.client.call("sessions.cancelWorktreeSetup", action)).toMatchObject({
+      setup: { state: "cancelled", reason: expect.stringMatching(/cancelled/) },
+    });
+    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), wait);
+    expect(await client.client.call("sessions.worktree", target)).toEqual(before);
+    expect(await turn(client, id, "folder")).toBe("done");
+    expect(known(await timeline(client, id)).filter((item) => item.kind === "user")).toMatchObject([
+      { text: "folder" },
+      { text: "folder" },
+    ]);
+    await approve(client, project, "echo ready");
+    await client.client.call("sessions.retryWorktreeSetup", action);
+    await vi.waitFor(async () => expect((await setup(client, id)).state).toBe("succeeded"), wait);
+  });
+
+  test.each(["ask", "full-access"] as const)(
+    "an initiating agent with %s creates the worktree and starts its turn",
+    async (mode) => {
+      repository();
+      await serve();
+      const client = await connect();
+      const project = await addProject(await terminalClient(), folder);
+      await approve(client, project, "pwd > prepared");
+      const caller = await startSession(client, "fake", project, mode);
+      expect(await turn(client, caller, "tools-launch-worktree")).toBe("done");
+      const { entities } = await client.client.call("directory.subscribe", {});
+      const child = entities
+        .filter((entry): entry is SessionEntity => entry.kind === "session")
+        .find((entry) => entry.data.startedBy === caller)!;
+      const { sessionFolder } = await client.client.call("sessions.worktree", {
+        session: child.id,
+      });
+      expect(known(await timeline(client, child.id))).toContainEqual(
+        expect.objectContaining({ kind: "agent", text: "Working in " + sessionFolder }),
+      );
+      if (mode === "ask") {
+        expect(await setup(client, child.id)).toMatchObject({
+          state: "skipped",
+          reason: expect.stringMatching(/full access/),
+        });
+        expect(existsSync(join(sessionFolder, "prepared"))).toBe(false);
+      } else {
+        await vi.waitFor(
+          async () => expect((await setup(client, child.id)).state).toBe("succeeded"),
+          wait,
+        );
+        expect(readFileSync(join(sessionFolder, "prepared"), "utf8").trim()).toBe(sessionFolder);
+      }
+    },
+  );
 });

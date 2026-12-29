@@ -1,0 +1,304 @@
+package io.github.wilsonwan.whaleshark
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.Base
+import io.github.wilsonwan.whaleshark.protocol.TERMINAL_READ
+import io.github.wilsonwan.whaleshark.protocol.WORKTREE_SETUP
+import io.github.wilsonwan.whaleshark.protocol.WorktreeDetails
+import io.github.wilsonwan.whaleshark.protocol.WorktreeSetup
+import io.github.wilsonwan.whaleshark.protocol.WorktreeSetupState
+import io.github.wilsonwan.whaleshark.protocol.WorktreeSetupStep
+import io.github.wilsonwan.whaleshark.protocol.WorktreeState
+import io.github.wilsonwan.whaleshark.protocol.WorktreeStepKind
+import io.github.wilsonwan.whaleshark.protocol.WorktreeStepState
+import io.github.wilsonwan.whaleshark.sessions.SessionResult
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Failure
+import io.github.wilsonwan.whaleshark.sessions.SessionResult.Success
+import io.github.wilsonwan.whaleshark.theme.LineIcons
+import kotlinx.coroutines.delay
+
+private const val REFRESH_MS = 800L
+
+private fun setupTime(ms: Long) =
+    if (ms < 1000) "${ms.coerceAtLeast(0)}ms" else "${ms / 1000}.${ms % 1000 / 100}s"
+
+private val WorktreeSetup.agent
+    get() = steps.firstOrNull { it.kind == WorktreeStepKind.AGENT }?.state
+
+private val WorktreeSetup.waiting
+    get() = agent == WorktreeStepState.PENDING || agent == WorktreeStepState.RUNNING
+
+private val WorktreeSetup.heading
+    get() =
+        when (state) {
+            WorktreeSetupState.RUNNING -> "Preparing worktree"
+            WorktreeSetupState.SUCCEEDED ->
+                if (waiting) "Starting agent"
+                else if (agent == WorktreeStepState.FAILED) "Setup complete. Agent did not start."
+                else null
+            WorktreeSetupState.FAILED -> "Worktree setup failed"
+            WorktreeSetupState.CANCELLED -> "Worktree setup cancelled"
+            WorktreeSetupState.SKIPPED -> "Worktree setup skipped"
+        }
+
+@Composable
+internal fun WorktreeSetupCard(worktree: WorktreeState, workingSince: Long?) {
+    val desk = LocalCardDesk.current ?: return
+    val connection = desk.machine.link.state.collectAsState().value as? Connected ?: return
+    if (WORKTREE_SETUP !in connection.features) return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var latest by remember(desk, connection) { mutableStateOf<WorktreeSetup?>(null) }
+    var now by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(desk, connection, lifecycle, workingSince) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val read = desk.machine.actions.worktreeSetup(connection, desk.session)
+                if (read is Failure) {
+                    delay(3000)
+                    continue
+                }
+                val setup = (read as Success).value.setup
+                latest = setup
+                now = System.currentTimeMillis() + connection.clockAhead
+                if (setup == null || (setup.state != WorktreeSetupState.RUNNING && !setup.waiting))
+                    break
+                delay(REFRESH_MS)
+            }
+        }
+    }
+    val setup = latest ?: return
+    val heading = setup.heading ?: return
+    var details by remember(setup.attempt) { mutableStateOf(false) }
+    val running = setup.state == WorktreeSetupState.RUNNING
+    val failed = setup.state == WorktreeSetupState.FAILED
+    val colors = MaterialTheme.colorScheme
+    val terminal = setup.terminal
+    val end =
+        if (setup.state == WorktreeSetupState.SUCCEEDED && setup.waiting) now
+        else setup.ended ?: now
+    Surface(
+        Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("worktree-setup"),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, if (failed) colors.error else colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    heading,
+                    Modifier.weight(1f),
+                    color = if (failed) colors.error else colors.onSurface,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    setupTime(end - setup.started),
+                    color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            if (!running && setup.state != WorktreeSetupState.SUCCEEDED) {
+                val available =
+                    if (worktree == WorktreeState.READY) "The worktree is available. " else ""
+                val problem =
+                    setup.reason ?: setup.exitCode?.let { "The command exited with code $it." }
+                Text(
+                    available + problem.orEmpty().marked(),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (running || setup.state == WorktreeSetupState.SUCCEEDED || details) {
+                for (step in setup.steps) {
+                    SetupRow(step, setup.command.name)
+                    if (step.kind == WorktreeStepKind.SETUP) {
+                        if (
+                            terminal != null &&
+                                TERMINAL_READ in connection.features &&
+                                (running || details)
+                        )
+                            key(terminal) { SetupOutput(desk, connection, terminal, running) }
+                    } else if (details) {
+                        step.reason?.let {
+                            Text(
+                                it.marked(),
+                                Modifier.padding(start = 22.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            if (details) SetupDetails(desk, connection, setup.command.line)
+            FlowRow {
+                TextButton(
+                    onClick = { details = !details },
+                    modifier = Modifier.testTag("setup-details"),
+                ) {
+                    Text(if (details) "Hide details" else "Details")
+                }
+                val open = desk.openPage
+                if (terminal != null && open != null)
+                    TextButton(
+                        onClick = {
+                            desk.machine.shownTerminals[desk.session] = terminal
+                            open(TERMINAL)
+                        },
+                        modifier = Modifier.testTag("setup-terminal"),
+                    ) {
+                        Text("Open terminal")
+                    }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupRow(step: WorktreeSetupStep, name: String) {
+    val colors = MaterialTheme.colorScheme
+    val label =
+        when (step.kind) {
+            WorktreeStepKind.FETCH -> "Fetch base"
+            WorktreeStepKind.CHECKOUT -> "Check out branch"
+            WorktreeStepKind.COPY -> "Copy configured files"
+            WorktreeStepKind.SUBMODULES -> "Set up submodules"
+            WorktreeStepKind.SETUP -> "Run ${name.marked()}"
+            WorktreeStepKind.AGENT -> "Start agent"
+        }
+    Row(
+        Modifier.fillMaxWidth(),
+        Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val icon =
+            Modifier.size(14.dp).semantics { contentDescription = step.state.name.lowercase() }
+        when (step.state) {
+            WorktreeStepState.RUNNING -> CircularProgressIndicator(icon, strokeWidth = 2.dp)
+            WorktreeStepState.PENDING -> Box(icon.border(1.dp, colors.outline, CircleShape))
+            WorktreeStepState.SUCCEEDED -> Icon(LineIcons.check, null, icon, tint = colors.primary)
+            WorktreeStepState.SKIPPED ->
+                Box(icon.padding(vertical = 6.dp).background(colors.outline))
+            WorktreeStepState.FAILED -> Icon(LineIcons.circleAlert, null, icon, tint = colors.error)
+            WorktreeStepState.CANCELLED -> Icon(LineIcons.x, null, icon)
+        }
+        Text(
+            label,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color =
+                if (step.state == WorktreeStepState.SKIPPED) colors.onSurfaceVariant
+                else colors.onSurface,
+        )
+        Text(
+            step.elapsedMs?.let(::setupTime) ?: "—",
+            color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun SetupOutput(desk: CardDesk, connection: Connected, terminal: String, live: Boolean) {
+    var output by remember { mutableStateOf("Waiting for output…") }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(desk, connection, terminal, live, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            do {
+                output =
+                    when (
+                        val read =
+                            desk.machine.actions.terminals.read(connection, desk.session, terminal)
+                    ) {
+                        is Success ->
+                            read.value.lines
+                                .dropLastWhile { it.isBlank() }
+                                .takeLast(if (live) 4 else 16)
+                                .joinToString("\n") { it.marked() }
+                                .ifEmpty { if (live) "Waiting for output…" else "No output." }
+                        is Failure -> read.displayMessage().marked()
+                    }
+                if (live) delay(REFRESH_MS)
+            } while (live)
+        }
+    }
+    Text(
+        output,
+        Modifier.fillMaxWidth()
+            .heightIn(max = if (live) 112.dp else 220.dp)
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHighest,
+                MaterialTheme.shapes.small,
+            )
+            .padding(8.dp)
+            .verticalScroll(rememberScrollState())
+            .horizontalScroll(rememberScrollState())
+            .testTag("setup-output"),
+        fontFamily = FontFamily.Monospace,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+@Composable
+private fun SetupDetails(desk: CardDesk, connection: Connected, line: String) {
+    var result by
+        remember(desk, connection) { mutableStateOf<SessionResult<WorktreeDetails>?>(null) }
+    LaunchedEffect(desk, connection) {
+        result = desk.machine.actions.worktreeDetails(connection, desk.session)
+    }
+    HorizontalDivider()
+    SelectionContainer {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            when (val read = result) {
+                is Success -> {
+                    val details = read.value
+                    val base =
+                        when (val given = details.base) {
+                            Base.Current -> "Current"
+                            is Base.Local -> given.branch
+                            is Base.Remote -> "${given.remote}/${given.branch}"
+                        }
+                    SetupField("Branch", details.branch)
+                    SetupField("Base", "$base · ${details.commit.take(10)}")
+                    SetupField("Working folder", details.sessionFolder)
+                }
+                is Failure -> Text(read.displayMessage().marked())
+                null -> Unit
+            }
+            SetupField("Command", line)
+        }
+    }
+}
+
+@Composable
+private fun SetupField(label: String, value: String) {
+    Text(
+        label,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall,
+    )
+    Text(
+        value.marked(),
+        fontFamily = FontFamily.Monospace,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}

@@ -152,6 +152,54 @@ class ProjectPageTest : ComputersFixture() {
     private val withPages = listOf("folder-commands", "command-pages")
 
     @Test
+    fun setupTransfersOnSaveAndTheNewLineNeedsApproval() = runTest {
+        val page = "http://localhost:5173/"
+        val dev = JsonObject(dev(page) + ("setup" to JsonPrimitive(true)))
+        val laptop =
+            shown("laptop" to listOf(folder(dev))) {
+                    features = features + withPages + "worktree-setup"
+                }
+                .getValue("laptop")
+        scrollTo("command-0").assertTextContains("Setup")
+        open("add-command")
+        tag("command-setup").assertIsOff().assertIsNotEnabled()
+        tag("command-name").performTextInput("Install")
+        val line = "make install --prefix=local"
+        tag("command-line").performTextInput(line)
+        tag("command-preview").assertTextEquals(line)
+        tag("command-setup").performScrollTo().performClick()
+        compose.onNodeWithText("Saving will stop Dev from running automatically.").assertExists()
+        assertTrue(laptop.chosen().isEmpty())
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val sent = laptop.chosen().single()
+        assertEquals(JsonArray(listOf(dev)), sent["expectedCommands"])
+        val manual = JsonObject(dev + ("setup" to JsonPrimitive(false)))
+        val install = JsonObject(command("Install", line) + ("setup" to JsonPrimitive(true)))
+        val requested = JsonObject(install + ("page" to JsonNull))
+        assertEquals(JsonArray(listOf(manual, requested)), sent["commands"])
+
+        laptop.change(folder(manual, install))
+        settle()
+        open("command-1")
+        tag("command-setup").assertIsOn()
+        tag("command-line").performTextReplacement("make new")
+        tag("command-setup").assertIsOff().performScrollTo().performClick()
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val changed = laptop.chosen().last().getValue("commands").jsonArray.last().jsonObject
+        assertEquals(JsonPrimitive(true), changed["setup"])
+        assertEquals(JsonPrimitive("make new"), changed["line"])
+        open("command-1")
+        tag("command-setup").assertIsOn().performScrollTo().performClick()
+        tag("save-command").performScrollTo()
+        press("save-command")
+        val kept = laptop.chosen().last().getValue("commands").jsonArray.last().jsonObject
+        assertEquals(JsonPrimitive(false), kept["setup"])
+        assertEquals(changed["line"], kept["line"])
+    }
+
+    @Test
     fun theAddressOfAPageIsSavedChangedAndTakenAway() = runTest {
         val laptop =
             shown("laptop" to listOf(folder())) { features = features + withPages }
@@ -215,6 +263,7 @@ class ProjectPageTest : ComputersFixture() {
                 .getValue("laptop")
         open("command-0")
         tag("command-page").assertDoesNotExist()
+        tag("command-setup").assertDoesNotExist()
         tag("command-line").performTextReplacement("make start")
         press("save-command")
         val change = laptop.chosen().single()

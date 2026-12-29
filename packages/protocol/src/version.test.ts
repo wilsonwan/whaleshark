@@ -146,6 +146,7 @@ describe("compatibility", () => {
       "project-removal-count",
       "folder-commands",
       "command-pages",
+      "worktree-setup",
       "folder-pins",
       "folder-archive",
       "going-back",

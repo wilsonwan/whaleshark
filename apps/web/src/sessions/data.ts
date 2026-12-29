@@ -126,6 +126,7 @@ export type Base = Bases["default"];
 export type WorktreeDefaults = Bases["defaults"];
 export type MoveResult = Omit<Result<"sessions.moveToWorktree">, "session"> & { session: Session };
 export type WorktreeDetails = Result<"sessions.worktree">;
+type SetupResult = Promise<Outcome<Result<"sessions.worktreeSetup">["setup"]>>;
 export type WorktreeCheck = Result<"worktrees.check">;
 export type CleanupPlan = Result<"worktrees.cleanupPlan"> & {
   names?: ReadonlyMap<string, Pick<Session, "title" | "project">>;
@@ -568,6 +569,10 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<void>>;
   moveToWorktree: (session: string, branch?: string) => Promise<Outcome<MoveResult>>;
   worktreeDetails: (session: string) => Promise<Outcome<WorktreeDetails>>;
+  worktreeSetup: (session: string) => SetupResult;
+  retryWorktreeSetup: (session: string, attempt: string) => SetupResult;
+  cancelWorktreeSetup: (session: string, attempt: string) => SetupResult;
+  readTerminal: (session: string, terminal: string) => Promise<Outcome<string[]>>;
   cleanupPlan: (...args: [...T, signal?: AbortSignal]) => Promise<Outcome<CleanupPlan>>;
   cleanUp: (
     ...args: [...T, selection: Params<"worktrees.cleanUp">]

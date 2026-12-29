@@ -1034,6 +1034,7 @@ class SessionExamplesTest {
             "pages.restore" ->
                 restorePage(session(), p.str("page"), p.getValue("version").jsonPrimitive.long)
             "sessions.worktree" -> worktreeFolder(session())
+            "sessions.worktreeSetup" -> worktreeSetup(session())
             "sessions.cli" -> listCli()
             "sessions.continueCli" -> continueCli(p.str("id"))
             "sessions.start" ->
@@ -1445,6 +1446,7 @@ class SessionExamplesTest {
                 "files.find",
                 "files.locate",
                 "sessions.worktree",
+                "sessions.worktreeSetup",
                 "images.read",
                 "media.read",
                 "ports.list",
@@ -1596,6 +1598,7 @@ class SessionExamplesTest {
                     is AcpResult -> compareFields(raw, result)
                     is CliListing -> compareFields(raw, result)
                     is DeletionCheck -> compareFields(raw, result)
+                    is WorktreeSetupResult -> compareFields(raw, result)
                     is DeleteResult -> compareFields(raw, result)
                     is DeviceList -> compareDevices(raw, result)
                     is RepositoryPage ->
@@ -2186,6 +2189,7 @@ class SessionExamplesTest {
                 "agents.setupRuns",
                 "agents.setupProviders",
                 "sessions.commands",
+                "sessions.worktreeSetup",
                 "skills.list",
                 "skills.read",
                 "files.list",

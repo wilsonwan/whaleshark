@@ -52,7 +52,65 @@ class TerminalsTest {
         assertEquals(command.json(), createTerminal(target, size, command).params["command"])
     }
 
+    @Test
+    fun worktreeApprovalIsSentOnlyToAnEditorThatSupportsIt() {
+        val command = FolderCommand("Build", "make", setup = true)
+        val previous = command.copy(setup = false)
+        fun save(supported: Boolean) =
+            setFolderCommands(
+                    "p",
+                    listOf(command),
+                    listOf(previous),
+                    pages = false,
+                    setupSupported = supported,
+                )
+                .params
+        assertEquals(
+            """[{"name":"Build","line":"make","setup":true}]""",
+            save(true)["commands"].toString(),
+        )
+        assertEquals(
+            """[{"name":"Build","line":"make","setup":false}]""",
+            save(true)["expectedCommands"].toString(),
+        )
+        assertEquals(save(false)["commands"], save(false)["expectedCommands"])
+        val started = createTerminal(FileTarget.Session("s"), TerminalSize(80, 24), command)
+        assertEquals(previous.json(), started.params["command"])
+        assertThrows(IllegalArgumentException::class.java) {
+            setFolderCommands(
+                "p",
+                listOf(command, command.copy(name = "Other")),
+                emptyList(),
+                false,
+                true,
+            )
+        }
+    }
+
     private val page = "http://localhost:5173/admin"
+
+    @Test
+    fun oldCommandsAreManualAndOnlyOneCanBeApproved() {
+        fun read(commands: String) =
+            readProject(
+                    Fields(
+                        Json.parseToJsonElement(
+                                """{"name":"demo","path":"/demo","commands":[$commands]}"""
+                            )
+                            .jsonObject,
+                        "folder",
+                    )
+                )
+                .commands
+        val build = """{"name":"Build","line":"make","setup":true}"""
+        val dev = """{"name":"Dev","line":"make dev"}"""
+        assertEquals(
+            listOf(FolderCommand("Build", "make", setup = true), FolderCommand("Dev", "make dev")),
+            read("$build,$dev"),
+        )
+        val other = """{"name":"Extra","line":"make extra","setup":true}"""
+        assertThrows(JsonReadException::class.java) { read("$build,$other") }
+    }
 
     @Test
     fun thePageOfACommandIsSavedAndNeverSentToATerminal() {

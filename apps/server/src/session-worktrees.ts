@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { errorCode, type ParsedParams, type Result } from "@whaleshark/protocol";
+import {
+  errorCode,
+  type ParsedParams,
+  type Result,
+  type WorktreeSetupStep,
+} from "@whaleshark/protocol";
 import { branchNaming, type BranchNamingSettings } from "./branch-naming.ts";
 import type { Files } from "./files-methods.ts";
 import { quote } from "./log.ts";
@@ -14,6 +19,7 @@ import {
 import { scheduled } from "./schedules/delivery.ts";
 import { activeSender, type Sessions } from "./sessions.ts";
 import type { SessionClock } from "./timeline.ts";
+import type { WorktreeSetups } from "./worktree-setups.ts";
 import type { CreatedWorktree, RemovalOptions, Worktrees } from "./worktrees.ts";
 
 export const maxWorktreeStarts = 4;
@@ -39,6 +45,7 @@ export interface SessionWorktreesOptions {
   settings: () => BranchNamingSettings;
   moves?: import("./git-move.ts").SessionMoves;
   recovered?: () => void;
+  setups?: Pick<WorktreeSetups, "permission" | "start">;
 }
 
 interface AskedName {
@@ -229,12 +236,16 @@ export class SessionWorktrees {
   ): Promise<Result<"sessions.start">> {
     const { db, worktrees, sessions, clock, log } = this.#options;
     await this.#rolledBack;
-    activeSender(params);
+    const source = activeSender(params);
+    const permission = this.#options.setups?.permission(source);
+    const started = clock.now();
+    const steps: WorktreeSetupStep[] = [];
     const naming =
       wanted.branch === undefined && this.#askName(params.agent, params.project, wanted.hint ?? "");
     const creation = worktrees.create({
       id,
       check: () => activeSender(params),
+      measured: (step) => steps.push(step),
       project: params.project,
       base: wanted.base,
       comparison: params.from?.source,
@@ -266,13 +277,14 @@ export class SessionWorktrees {
       if (naming) naming.cancel();
       throw error;
     });
+    let result: Result<"sessions.start">;
     try {
       if (naming) made = { ...made, branch: await this.#nameBranch(params.project, made, naming) };
       activeSender(params);
       const delivery = scheduled(params);
       if (delivery?.validateFolder) await delivery.validateFolder();
       release();
-      const { session } = sessions.start(params, {
+      result = sessions.start(params, {
         id,
         branch: made.branch,
         state: "ready",
@@ -280,17 +292,23 @@ export class SessionWorktrees {
         sessionFolder: made.sessionFolder,
         repository: made.repository,
       });
-      log(
-        session.data.startedBy == null && session.data.schedule === undefined
-          ? `Started session ${session.id} in a new worktree on the branch ${quote(made.branch, 255)}`
-          : `Started session ${session.id} in a new worktree`,
-      );
-      return { session, copied: made.copy };
     } catch (error) {
       await this.#rollBack(params.project, made);
       if (!(error instanceof MethodError)) this.#options.fail(error);
       throw error;
     }
+    const { session } = result;
+    log(
+      session.data.startedBy == null && session.data.schedule === undefined
+        ? `Started session ${session.id} in a new worktree on the branch ${quote(made.branch, 255)}`
+        : `Started session ${session.id} in a new worktree`,
+    );
+    try {
+      this.#options.setups?.start(session.id, id, params.project, permission, started, steps);
+    } catch {
+      log(`Could not record setup for worktree ${id}.`);
+    }
+    return { session, copied: made.copy };
   }
 
   #askName(agent: string, project: string, hint: string): AskedName | undefined {

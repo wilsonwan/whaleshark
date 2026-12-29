@@ -335,3 +335,61 @@ test("a move sends only the opaque id and optional branch, keeps transport failu
   fake.reply(result({ ...reply, session: sessionEntity("b", 2) }));
   expect(await wrong).toMatchObject({ ok: false, failure: { code: "invalid" } });
 });
+
+test("setup is negotiated per connection and terminal reads carry the owning session", async () => {
+  const { source, fake } = await liveSource({
+    state: connectedState(1, "1", ["worktree-setup", "terminal-read"]),
+  });
+  const read = source.worktreeSetup("s");
+  expect(fake.requests[0]).toMatchObject({
+    method: "sessions.worktreeSetup",
+    params: { session: "s" },
+  });
+  fake.reply(result({ setup: null }));
+  expect(await read).toEqual({ ok: true, value: null });
+  const output = source.readTerminal("s", "terminal");
+  expect(fake.requests[0]).toMatchObject({
+    method: "terminals.read",
+    params: { target: { session: "s" }, terminal: "terminal" },
+  });
+  fake.reply(result({ lines: ["first", "second"], cut: false }));
+  expect(await output).toEqual({ ok: true, value: ["first", "second"] });
+  const action = { session: "s", attempt: "a" };
+  const cancel = source.cancelWorktreeSetup("s", "a");
+  expect(fake.requests[0]).toMatchObject({
+    method: "sessions.cancelWorktreeSetup",
+    params: action,
+  });
+  fake.reply(result({ setup: null }));
+  await cancel;
+  const retry = source.retryWorktreeSetup("s", "a");
+  expect(fake.requests[0]).toMatchObject({ method: "sessions.retryWorktreeSetup", params: action });
+  fake.reply({ outcome: "error", code: "conflict", message: "Attempt changed." });
+  expect(await retry).toMatchObject({ ok: false, failure: { message: "Attempt changed." } });
+  const old = await liveSource();
+  expect(await old.source.worktreeSetup("s")).toEqual({ ok: true, value: null });
+  expect((await old.source.retryWorktreeSetup("s", "a")).ok).toBe(false);
+  expect((await old.source.cancelWorktreeSetup("s", "a")).ok).toBe(false);
+  expect((await old.source.readTerminal("s", "terminal")).ok).toBe(false);
+  expect(old.fake.waiting()).toEqual([]);
+});
+
+test.each([true, false])(
+  "the editor sends setup only to an announcing server (%s)",
+  async (supported) => {
+    const features = ["folder-commands", "command-pages"];
+    if (supported) features.push("worktree-setup");
+    const { source, fake } = await liveSource({ state: connectedState(1, "1", features) });
+    const command = { name: "Preview", line: "make preview", page: "http://localhost:3000/" };
+    const commands = [{ ...command, setup: true }];
+    const expectedCommands = [{ ...command, setup: false }];
+    const save = source.setProjectChoices("p", { commands, expectedCommands });
+    expect(fake.requests[0]?.params).toStrictEqual({
+      project: "p",
+      commands: supported ? commands : [command],
+      expectedCommands: supported ? expectedCommands : [command],
+    });
+    fake.reply(result({}));
+    expect(await save).toEqual({ ok: true, value: undefined });
+  },
+);

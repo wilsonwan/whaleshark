@@ -138,6 +138,11 @@ export function routed(
         : outcome;
     },
     worktreeDetails: (id) => entity(id, (s, key) => s.worktreeDetails(key)),
+    worktreeSetup: (id) => entity(id, (s, key) => s.worktreeSetup(key)),
+    retryWorktreeSetup: (id, attempt) => entity(id, (s, key) => s.retryWorktreeSetup(key, attempt)),
+    cancelWorktreeSetup: (id, attempt) =>
+      entity(id, (s, key) => s.cancelWorktreeSetup(key, attempt)),
+    readTerminal: (id, terminal) => entity(id, (s, key) => s.readTerminal(key, terminal)),
     checkWorktree: (id) => entity(id, (s, key) => s.checkWorktree(key)),
     removeWorktree: (id, fingerprint, remove) =>
       entity(id, (s, key) => s.removeWorktree(key, fingerprint, remove)),

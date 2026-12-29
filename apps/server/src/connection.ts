@@ -12,6 +12,7 @@ import {
   errorCode,
   featuresInUse,
   folderCommandsFeature,
+  worktreeSetupFeature,
   ForwardStreams,
   isMethodName,
   maxFrameLength,
@@ -193,7 +194,7 @@ export class ServerConnection {
             feature !== moveHistoryFeature &&
             feature !== moveSettingsFeature) ||
             !!options.handlers.offersSessionMoves?.()) &&
-          (feature !== folderCommandsFeature ||
+          ((feature !== folderCommandsFeature && feature !== worktreeSetupFeature) ||
             options.handlers.offersFolderCommands?.() !== false),
       ),
       app: { name: options.app.name, version: options.app.version },

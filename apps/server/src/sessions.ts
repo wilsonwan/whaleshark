@@ -908,6 +908,18 @@ export class Sessions implements ToolSessions {
     return record;
   }
 
+  canRunWorktreeSetup(source: SentBy[typeof sender]) {
+    try {
+      this.#ceiling(source.session, "full-access", source.ceiling);
+      if (readAwaySession(source.session)) return true;
+      const limit = this.#turnCeiling(this.#get(source.session));
+      return !limit || limit === "full-access";
+    } catch (error) {
+      if (error instanceof MethodError) return false;
+      throw error;
+    }
+  }
+
   creatorMode(id: string) {
     this.scheduleTarget(id);
     return this.#mode(this.#get(id));
@@ -6316,6 +6328,7 @@ export class Sessions implements ToolSessions {
           return;
         }
         live.adapter = opened;
+        if (live.record.worktree) this.onAgentStart?.(id, "succeeded");
         if (!(await this.#gather(live, turn))) return;
       }
       if (live.turn !== turn) return;
@@ -7399,6 +7412,7 @@ export class Sessions implements ToolSessions {
   #settle(live: Live, outcome: TurnOutcome, retry?: Turn["queuedMessage"]): void {
     const turn = live.turn;
     if (turn === undefined) return;
+    if (live.record.worktree && !live.adapter) this.onAgentStart?.(live.record.id, "failed");
     if (outcome.kind !== "done") this.#options.forgetBrief?.(live.record.id);
     if (outcome.kind === "failed")
       outcome = this.#recognised(live, { ...outcome, error: diagnostic(outcome.error) });
@@ -8207,6 +8221,7 @@ export class Sessions implements ToolSessions {
     live.turn = turn;
     live.suggestion = undefined;
     live.usageTurn = { seq: firstSeq, at: null, record: turn.record };
+    if (next.worktree && !live.adapter) this.onAgentStart?.(next.id, "running");
     if (cancelled && input.kind === "message" && input.automatic !== "limit-reset")
       this.#continues.schedule();
     this.#put(live);
@@ -8902,6 +8917,7 @@ export class Sessions implements ToolSessions {
   onPullsSaved?: (session: string, links: number[], ended: number[]) => void;
   onPullRemoved?: (link: number) => void;
   onStartedFrom?: (session: string) => void;
+  onAgentStart?: (session: string, state: "running" | "succeeded" | "failed") => void;
 
   #resetWatch(live: Live) {
     if (!live.record.links?.pulls) return;

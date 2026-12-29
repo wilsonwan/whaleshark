@@ -6381,6 +6381,46 @@ const sessionsWorktree = {
   ],
 };
 
+const runningSetup = {
+  attempt: "setup-2",
+  command: { name: "Prepare", line: "make prepare" },
+  state: "running",
+  started: 1765450800000,
+  terminal: "term-1",
+  steps: [
+    { kind: "fetch", state: "skipped" },
+    { kind: "checkout", state: "succeeded", elapsedMs: 116 },
+    { kind: "copy", state: "succeeded", elapsedMs: 8 },
+    { kind: "submodules", state: "skipped" },
+    { kind: "setup", state: "running" },
+    { kind: "agent", state: "succeeded", elapsedMs: 381 },
+  ],
+};
+const sessionsWorktreeSetup = {
+  params: [{ session: sessionId }],
+  result: [{ setup: null }, { setup: runningSetup }],
+};
+const sessionsRetryWorktreeSetup = {
+  params: [{ session: sessionId, attempt: "setup-1" }],
+  result: [{ setup: runningSetup }],
+};
+const sessionsCancelWorktreeSetup = {
+  params: [{ session: sessionId, attempt: runningSetup.attempt }],
+  result: [
+    {
+      setup: {
+        ...runningSetup,
+        state: "cancelled",
+        ended: 1765450801000,
+        reason: "Setup was cancelled.",
+        steps: runningSetup.steps.map((step) =>
+          step.kind === "setup" ? { ...step, state: "cancelled", elapsedMs: 876 } : step,
+        ),
+      },
+    },
+  ],
+};
+
 const cleanCheck = {
   present: true,
   changed: { count: 0, paths: [] },
@@ -8339,6 +8379,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("usage.report", 1370, usageReport.params),
     ...requests("usage.sources", 1380, usageSources.params),
     ...requests("sessions.worktree", 1100, sessionsWorktree.params),
+    ...requests("sessions.worktreeSetup", 7860, sessionsWorktreeSetup.params),
+    ...requests("sessions.retryWorktreeSetup", 7870, sessionsRetryWorktreeSetup.params),
+    ...requests("sessions.cancelWorktreeSetup", 7880, sessionsCancelWorktreeSetup.params),
     ...requests("worktrees.check", 1110, worktreesCheck.params),
     ...requests("worktrees.remove", 1120, worktreesRemove.params),
     ...requests("worktrees.cleanupPlan", 1125, cleanupPlan.params),
@@ -8587,6 +8630,9 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     refusal(1211, "page_removed", "This page was removed to make room."),
     ...attachmentRefusals,
     ...replies(1100, sessionsWorktree.result),
+    ...replies(7860, sessionsWorktreeSetup.result),
+    ...replies(7870, sessionsRetryWorktreeSetup.result),
+    ...replies(7880, sessionsCancelWorktreeSetup.result),
     ...replies(1110, worktreesCheck.result),
     ...replies(1120, worktreesRemove.result),
     ...replies(1125, cleanupPlan.result),
@@ -9800,6 +9846,9 @@ export const methodExamples: Record<
   "worktrees.bases": worktreesBases,
   "projects.setWorktreeSettings": projectsSetWorktreeSettings,
   "sessions.worktree": sessionsWorktree,
+  "sessions.worktreeSetup": sessionsWorktreeSetup,
+  "sessions.retryWorktreeSetup": sessionsRetryWorktreeSetup,
+  "sessions.cancelWorktreeSetup": sessionsCancelWorktreeSetup,
   "worktrees.check": worktreesCheck,
   "worktrees.remove": worktreesRemove,
   "worktrees.cleanupPlan": cleanupPlan,

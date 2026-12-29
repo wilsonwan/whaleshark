@@ -246,10 +246,10 @@ describe("Projects page", () => {
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [test] }] }));
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [{ ...test, page: null }],
+        expectedCommands: [{ ...test, setup: false, page: null }],
         commands: [
-          { ...test, page: null },
-          { name: "Build", line: "make", page: null },
+          { ...test, setup: false, page: null },
+          { name: "Build", line: "make", setup: false, page: null },
         ],
       });
     });
@@ -274,7 +274,7 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", page: null }],
+        commands: [{ name: "Build", line: "make", setup: false, page: null }],
       });
     });
 
@@ -308,7 +308,7 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make", page: null }],
+        commands: [{ name: "Build", line: "make", setup: false, page: null }],
       });
       await press("Edit Build");
       await user.type(panel.getByLabelText("Command"), " all");
@@ -316,7 +316,7 @@ describe("Projects page", () => {
       expect(await panel.findByText("make all")).toBeTruthy();
       await press("Remove Build");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [{ name: "Build", line: "make all", page: null }],
+        expectedCommands: [{ name: "Build", line: "make all", setup: false, page: null }],
         commands: [],
       });
     });
@@ -328,7 +328,7 @@ describe("Projects page", () => {
       await user.type(panel.getByLabelText("Command"), "make dev");
       await user.type(field(), "5173");
       await press("Save");
-      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+      const dev = { name: "Dev", line: "make dev", setup: false, page: "http://localhost:5173/" };
       expect(save).toHaveBeenLastCalledWith("a", { expectedCommands: [], commands: [dev] });
       expect(await panel.findByText("localhost:5173")).toBeTruthy();
 
@@ -352,7 +352,7 @@ describe("Projects page", () => {
 
     test("a page that changed elsewhere while the form was open is not overwritten", async () => {
       const { source, user, panel, press, save } = await openCommands();
-      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+      const dev = { name: "Dev", line: "make dev", setup: false, page: "http://localhost:5173/" };
       const put = (...commands: SavedCommand[]) =>
         act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands }] }));
       put(dev);
@@ -368,14 +368,14 @@ describe("Projects page", () => {
       await press("Cancel");
       await press("Edit Dev");
       const docs = { name: "Docs", line: "make docs" };
-      put(newer, { ...docs, page: "http://localhost:4000/" });
+      put(newer, { ...docs, setup: false, page: "http://localhost:4000/" });
       await user.type(panel.getByLabelText("Command"), " all");
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [newer, { ...docs, page: "http://localhost:4000/" }],
+        expectedCommands: [newer, { ...docs, setup: false, page: "http://localhost:4000/" }],
         commands: [
           { ...newer, line: "make dev all" },
-          { ...docs, page: "http://localhost:4000/" },
+          { ...docs, setup: false, page: "http://localhost:4000/" },
         ],
       });
     });
@@ -400,6 +400,50 @@ describe("Projects page", () => {
       expect(panel.queryByRole("alert")).toBeNull();
     });
 
+    test("review the whole line, transfer setup on Save and approve edits separately", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/", setup: true };
+      act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [dev] }] }));
+      expect(panel.getByText("Setup")).toBeTruthy();
+      await press("Add command");
+      const toggle = () => panel.getByRole("switch", { name: "Run when creating a worktree" });
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      await user.type(panel.getByLabelText("Name"), "Install");
+      const line = "make install --prefix=local";
+      await user.type(panel.getByLabelText("Command"), line);
+      expect(panel.getByText(line).tagName).toBe("CODE");
+      await user.click(toggle());
+      expect(panel.getByText(/stop Dev from running automatically/)).toBeTruthy();
+      expect(save).not.toHaveBeenCalled();
+      await press("Save");
+      const manual = { ...dev, setup: false };
+      const install = { name: "Install", line, page: null, setup: true };
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [dev],
+        commands: [manual, install],
+      });
+      await press("Edit Install");
+      expect(toggle().getAttribute("aria-checked")).toBe("true");
+      await user.type(panel.getByLabelText("Command"), " all");
+      expect(toggle().getAttribute("aria-checked")).toBe("false");
+      expect(panel.getByText(/approve the changed command/)).toBeTruthy();
+      await user.click(toggle());
+      await press("Save");
+      const changed = { ...install, line: line + " all" };
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [manual, install],
+        commands: [manual, changed],
+      });
+      await press("Edit Install");
+      await user.click(toggle());
+      await press("Save");
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [manual, changed],
+        commands: [manual, { ...changed, setup: false }],
+      });
+      await waitFor(() => expect(panel.queryByText("Setup")).toBeNull());
+    });
+
     test("without command-pages there is no page, and none is sent", async () => {
       const { source, user, panel, press, save } = await openCommands();
       vi.spyOn(source, "getConnection").mockReturnValue({
@@ -415,6 +459,7 @@ describe("Projects page", () => {
       expect(panel.queryByText("localhost:5173")).toBeNull();
       await press("Edit Dev");
       expect(panel.queryByLabelText("Page")).toBeNull();
+      expect(panel.queryByRole("switch")).toBeNull();
       await user.type(panel.getByLabelText("Command"), " all");
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {

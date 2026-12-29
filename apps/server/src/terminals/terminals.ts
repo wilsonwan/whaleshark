@@ -230,9 +230,10 @@ export class Terminals {
     signal?: AbortSignal,
     job?: string,
     command?: FolderCommand,
+    checkSetup?: (folder: string) => void,
   ): Promise<Terminal> {
     const created = this.#creating.then(() =>
-      this.#create(target, size, startedBy, signal, job, command),
+      this.#create(target, size, startedBy, signal, job, command, checkSetup),
     );
     const done = created.catch(() => {});
     this.#creating = done;
@@ -437,6 +438,7 @@ export class Terminals {
     signal?: AbortSignal,
     job?: string,
     command?: FolderCommand,
+    checkSetup?: (folder: string) => void,
   ): Promise<Terminal> {
     signal?.throwIfAborted();
     await this.settled();
@@ -460,6 +462,11 @@ export class Terminals {
       const running = ofTarget.find(
         ({ terminal }) => terminal.state === "running" && terminal.command?.line === command.line,
       );
+      if (running && checkSetup)
+        throw new MethodError(
+          errorCode.conflict,
+          "This command is already running in another terminal.",
+        );
       if (running) return this.#present(running.terminal);
     }
     if (job !== undefined) {
@@ -478,7 +485,7 @@ export class Terminals {
       if (oldest) {
         await this.close(oldest.terminal.id);
         signal?.throwIfAborted();
-        return this.#create(target, size, startedBy, signal, job, command);
+        return this.#create(target, size, startedBy, signal, job, command, checkSetup);
       }
     }
     if (entries.length >= maxTerminals) {
@@ -496,6 +503,7 @@ export class Terminals {
     const names = new Set(ofTarget.map(({ terminal }) => terminal.name));
     let n = 1;
     while (names.has(`Terminal ${n}`)) n++;
+    checkSetup?.(folder);
     let entry: Entry | undefined;
     await connection.request<HostResults["create"]>(
       {

@@ -84,6 +84,26 @@ fun worktreeFolder(session: String) =
         buildJsonObject { put("session", entityId(session)) },
     )
 
+data class WorktreeDetails(
+    val branch: String,
+    val base: Base,
+    val commit: String,
+    val sessionFolder: String,
+)
+
+private val details =
+    SessionMethod(SessionMethods.worktreeFolder.name) {
+        val base = it.fields("base")
+        WorktreeDetails(
+            it.ref("branch"),
+            readBase(base.fields("given")),
+            base.text("commit", MAX_COMMIT),
+            it.text("sessionFolder", Limits.MAX_PATH_LENGTH),
+        )
+    }
+
+fun worktreeDetails(session: String) = SessionCall(details, worktreeFolder(session).params)
+
 private fun branchName(name: String) = name.also {
     require(it.isNotEmpty() && it.toByteArray().size <= Limits.MAX_BASE_NAME_BYTES)
 }

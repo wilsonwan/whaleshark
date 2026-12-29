@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { folderCommandSchema } from "./folder-commands.ts";
+import { terminalIdSchema } from "./terminals.ts";
 import { entityIdSchema, worktreeBranchSchema, worktreeStateSchema } from "./directory.ts";
 import { gitCommitIdSchema, gitOperations } from "./git.ts";
 import { boundedText, safeCount } from "./messages.ts";
@@ -304,6 +306,39 @@ export const sessionsWorktreeResultSchema = z.object({
   state: worktreeStateSchema,
   /** In milliseconds since the epoch. */
   created: safeCount(),
+});
+
+const setupState = z.enum(["running", "succeeded", "failed", "cancelled", "skipped"]);
+
+export const worktreeSetupSchema = z.object({
+  attempt: entityIdSchema,
+  command: folderCommandSchema,
+  state: setupState,
+  /** Server times in milliseconds since the epoch. */
+  started: safeCount(),
+  ended: safeCount().optional(),
+  terminal: terminalIdSchema.optional(),
+  exitCode: z.int().optional(),
+  reason: boundedText(1024).optional(),
+  steps: z
+    .array(
+      z.object({
+        kind: z.enum(["fetch", "checkout", "copy", "submodules", "setup", "agent"]),
+        state: z.enum([...setupState.options, "pending"]),
+        elapsedMs: safeCount().optional(),
+        reason: boundedText(1024).optional(),
+      }),
+    )
+    .max(6),
+});
+export type WorktreeSetup = z.output<typeof worktreeSetupSchema>;
+export type WorktreeSetupStep = WorktreeSetup["steps"][number];
+
+export const worktreeSetupActionSchema = sessionsWorktreeParamsSchema.extend({
+  attempt: entityIdSchema,
+});
+export const sessionsWorktreeSetupResultSchema = z.object({
+  setup: worktreeSetupSchema.nullable(),
 });
 
 export const worktreesCheckParamsSchema = z.object({ session: entityIdSchema });

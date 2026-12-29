@@ -1,0 +1,314 @@
+import { DatabaseSync } from "node:sqlite";
+import { errorCode, type FolderCommand, type Terminal } from "@whaleshark/protocol";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { MethodError } from "./method-error.ts";
+import { TestClock } from "./test-sessions.ts";
+import type { EventSender, Terminals } from "./terminals/terminals.ts";
+import { WorktreeSetups } from "./worktree-setups.ts";
+
+function holdLaunch() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
+function scene() {
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+  const clock = new TestClock();
+  const session = "session";
+  const worktree = {
+    id: "worktree",
+    branch: "topic",
+    state: "ready" as const,
+    folder: "/tree",
+    sessionFolder: "/tree/app",
+    repository: "/repo",
+  };
+  const conditions = {
+    command: { name: "Build", line: "make" } as FolderCommand | undefined,
+    available: true,
+    allowed: true,
+    launch: Promise.resolve(),
+  };
+  const all = new Map<string, Terminal>();
+  let send: EventSender;
+  let count = 0;
+  const create = vi.fn<Terminals["create"]>(
+    async (target, size, startedBy, signal, _job, command, check) => {
+      await conditions.launch;
+      signal?.throwIfAborted();
+      check!(worktree.sessionFolder);
+      const terminal: Terminal = {
+        id: "term-" + ++count,
+        target,
+        name: command!.name,
+        command,
+        title: null,
+        folder: worktree.sessionFolder,
+        startedBy,
+        ...size,
+        state: "running",
+        offset: 0,
+        agentInputAt: null,
+        createdAt: clock.now(),
+      };
+      all.set(terminal.id, terminal);
+      return terminal;
+    },
+  );
+  const close = vi.fn(async (id: string) => {
+    all.delete(id);
+    send("terminals.removed", { terminal: id });
+  });
+  const errors: string[] = [];
+  const connect = () =>
+    new WorktreeSetups({
+      db,
+      clock,
+      log: (line) => errors.push(line),
+      approved: () => conditions.command,
+      sessions: {
+        worktreeOf: () => ({
+          project: "project",
+          worktree: conditions.available ? worktree : { ...worktree, state: "missing" },
+        }),
+        inWorktree: (_session, work) => work(),
+        canRunWorktreeSetup: () => conditions.allowed,
+        checkTerminalCreation: () => {},
+      },
+      terminals: {
+        settled: () => Promise.resolve(),
+        watch(listener) {
+          send = listener;
+          return () => {};
+        },
+        list: () => [...all.values()],
+        exitedAt: () => clock.now() - 10,
+        create,
+        close,
+      },
+    });
+  let manager = connect();
+  onTestFinished(() => {
+    manager.stop();
+    expect(errors).toEqual([]);
+  });
+  return {
+    clock,
+    all,
+    conditions,
+    create,
+    close,
+    session,
+    agent: (state: "running" | "succeeded" | "failed") => manager.agent(session, state),
+    restart() {
+      manager.stop();
+      manager = connect();
+    },
+    start(agent = false, checkout?: () => void) {
+      const source = agent
+        ? { session: "caller", signal: new AbortController().signal }
+        : undefined;
+      const permission = manager.permission(source);
+      checkout?.();
+      manager.start(session, worktree.id, "project", permission, clock.now() - 100, [
+        { kind: "checkout", state: "succeeded", elapsedMs: 47 },
+      ]);
+    },
+    exit(id: string, code: number) {
+      const terminal = all.get(id)!;
+      terminal.state = "exited";
+      terminal.exit = { code, signal: null };
+      send("terminals.changed", { terminal });
+    },
+    read: async () => (await manager.read({ session })).setup!,
+    retry: (attempt: string) => manager.retry({ session, attempt }),
+    cancel: (attempt: string) => manager.cancel({ session, attempt }),
+    history: () => db.prepare("SELECT snapshot FROM worktree_setup_attempts ORDER BY rowid").all(),
+  };
+}
+
+test("a terminal outlives the client, its exit outlives the host and the agent starts independently", async () => {
+  const s = scene();
+  expect(await s.read()).toBeNull();
+  s.start();
+  s.start();
+  s.clock.advance(120);
+  s.agent("running");
+  s.clock.advance(8);
+  const running = await s.read();
+  expect(running.steps).toContainEqual({ kind: "agent", state: "running", elapsedMs: 8 });
+  expect(running.steps).toContainEqual({ kind: "setup", state: "running", elapsedMs: 128 });
+  expect(running.steps).toContainEqual({ kind: "checkout", state: "succeeded", elapsedMs: 47 });
+  s.restart();
+  const recovered = await s.read();
+  expect(recovered).toMatchObject({ state: "running", terminal: "term-1" });
+  expect(recovered.steps.at(-1)).toMatchObject({
+    state: "failed",
+    reason: expect.stringMatching(/restarted/),
+  });
+  s.agent("running");
+  s.exit("term-1", 0);
+  const finished = await s.read();
+  expect(finished).toMatchObject({ state: "succeeded", exitCode: 0, ended: s.clock.now() - 10 });
+  expect(finished.steps).toContainEqual({ kind: "setup", state: "succeeded", elapsedMs: 118 });
+  s.clock.advance(72);
+  s.agent("succeeded");
+  s.agent("running");
+  expect((await s.read()).steps).toContainEqual({
+    kind: "agent",
+    state: "succeeded",
+    elapsedMs: 72,
+  });
+  s.all.clear();
+  s.restart();
+  expect(await s.read()).toMatchObject({ state: "succeeded", attempt: running.attempt });
+  expect((await s.read()).terminal).toBeUndefined();
+  expect(s.create).toHaveBeenCalledTimes(1);
+  await expect(s.retry(running.attempt)).rejects.toMatchObject({ code: errorCode.conflict });
+});
+
+test("interrupted setup never reruns on its own, cannot retry on a missing tree and retains every attempt", async () => {
+  const s = scene();
+  s.start();
+  s.agent("succeeded");
+  const first = await s.read();
+  s.all.clear();
+  s.restart();
+  expect(await s.read()).toMatchObject({
+    state: "failed",
+    reason: expect.stringMatching(/interrupted/),
+  });
+  expect(s.create).toHaveBeenCalledTimes(1);
+  s.conditions.available = false;
+  await expect(s.retry(first.attempt)).rejects.toMatchObject({ code: errorCode.worktreeMissing });
+  s.conditions.available = true;
+  s.conditions.command = undefined;
+  await expect(s.retry(first.attempt)).rejects.toMatchObject({ code: errorCode.notAllowed });
+  s.conditions.command = { name: "Prepare", line: "make prepare" };
+  const retry = s.retry(first.attempt);
+  await expect(s.retry(first.attempt)).rejects.toMatchObject({ code: errorCode.conflict });
+  const second = (await retry).setup!;
+  expect(second.command).toEqual(s.conditions.command);
+  expect(second.attempt).not.toBe(first.attempt);
+  await expect(s.cancel(first.attempt)).rejects.toMatchObject({ code: errorCode.conflict });
+  s.exit("term-2", 3);
+  expect(await s.read()).toMatchObject({ state: "failed", exitCode: 3 });
+  await s.retry(second.attempt);
+  const third = await s.read();
+  await s.cancel(third.attempt);
+  expect(s.close).toHaveBeenCalledWith("term-3");
+  expect(await s.read()).toMatchObject({ state: "cancelled" });
+  expect(s.history()).toHaveLength(3);
+  expect(String(s.history()[0]!.snapshot)).toContain(first.attempt);
+  expect(String(s.history()[1]!.snapshot)).toContain('"exitCode":3');
+});
+
+test("a restricted agent cannot run setup and a revoked role cannot slip through during launch", async () => {
+  const blocked = scene();
+  blocked.conditions.allowed = false;
+  blocked.start(true, () => {
+    blocked.conditions.allowed = true;
+  });
+  expect(await blocked.read()).toMatchObject({
+    state: "skipped",
+    reason: expect.stringMatching(/full access/),
+  });
+  expect(blocked.create).not.toHaveBeenCalled();
+  const lowered = scene();
+  lowered.start(true);
+  lowered.conditions.allowed = false;
+  await vi.waitFor(async () =>
+    expect(await lowered.read()).toMatchObject({
+      state: "skipped",
+      reason: expect.stringMatching(/full access/),
+    }),
+  );
+  expect(lowered.all.size).toBe(0);
+  const s = scene();
+  s.start(true);
+  s.conditions.command = undefined;
+  await vi.waitFor(async () =>
+    expect(await s.read()).toMatchObject({
+      state: "failed",
+      reason: expect.stringMatching(/approval changed/),
+    }),
+  );
+  expect(s.all.size).toBe(0);
+});
+
+test("a rejected launch can be retried and cancelled before the host is ready", async () => {
+  const s = scene();
+  s.create.mockRejectedValueOnce(new MethodError(errorCode.tooManyTerminals, "Close one first."));
+  s.start();
+  const failed = await s.read();
+  expect(failed).toMatchObject({ state: "failed", reason: "Close one first." });
+  const pending = holdLaunch();
+  s.conditions.launch = pending.promise;
+  const { setup } = await s.retry(failed.attempt);
+  const cancel = s.cancel(setup!.attempt);
+  await expect(s.cancel(setup!.attempt)).rejects.toMatchObject({ code: errorCode.conflict });
+  pending.release();
+  await expect(cancel).resolves.toMatchObject({ setup: { state: "cancelled" } });
+  expect(s.all.size).toBe(0);
+});
+
+test("a restart during launch never repeats a command with an uncertain outcome", async () => {
+  const s = scene();
+  const host = holdLaunch();
+  s.conditions.launch = host.promise;
+  s.start();
+  const first = await s.read();
+  expect(first.state).toBe("running");
+  expect(first.terminal).toBeUndefined();
+  s.restart();
+  const interrupted = await s.read();
+  expect(interrupted).toMatchObject({
+    attempt: first.attempt,
+    state: "failed",
+    reason: expect.stringMatching(/interrupted/),
+  });
+  host.release();
+  await s.create.mock.results[0]?.value;
+  expect(await s.read()).toEqual(interrupted);
+  expect(s.create).toHaveBeenCalledTimes(1);
+  expect(s.history()).toHaveLength(1);
+});
+
+test("another command in a replacement terminal cannot be adopted or cancelled", async () => {
+  const s = scene();
+  s.start();
+  const first = await s.read();
+  const terminal = s.all.get(first.terminal!)!;
+  s.all.set(terminal.id, { ...terminal, command: { name: "Build", line: "make something-else" } });
+  s.restart();
+  const interrupted = await s.read();
+  expect(interrupted).toMatchObject({
+    attempt: first.attempt,
+    state: "failed",
+    reason: expect.stringMatching(/interrupted/),
+  });
+  expect(interrupted.terminal).toBeUndefined();
+  await expect(s.cancel(first.attempt)).rejects.toMatchObject({ code: errorCode.conflict });
+  expect(s.close).not.toHaveBeenCalled();
+  expect(s.create).toHaveBeenCalledTimes(1);
+});
+
+test("a read detects a lost terminal even when the last host notification was missed", async () => {
+  const s = scene();
+  s.start();
+  const running = await s.read();
+  expect(running.terminal).toBe("term-1");
+  s.all.clear();
+  await vi.waitFor(async () =>
+    expect(await s.read()).toMatchObject({
+      state: "failed",
+      reason: expect.stringMatching(/interrupted/),
+    }),
+  );
+  expect((await s.read()).terminal).toBeUndefined();
+  expect(s.create).toHaveBeenCalledTimes(1);
+});
