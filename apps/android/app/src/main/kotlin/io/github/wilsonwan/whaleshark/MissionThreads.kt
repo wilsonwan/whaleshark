@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.MissionAsk
 import io.github.wilsonwan.whaleshark.protocol.MissionDetail
 import io.github.wilsonwan.whaleshark.protocol.MissionPart
+import io.github.wilsonwan.whaleshark.protocol.MissionThreadState
 import io.github.wilsonwan.whaleshark.protocol.PartState
 import io.github.wilsonwan.whaleshark.protocol.SessionState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -25,10 +26,13 @@ internal enum class ThreadGroup(
     ARCHIVED("archived", "Archived", folded = true),
 }
 
+internal const val STARTS_LATER = "Starts when there is room"
+
 internal enum class ThreadState(val group: ThreadGroup) {
     WAITING(ThreadGroup.WAITING),
     REVIEW(ThreadGroup.REVIEW),
     WORKING(ThreadGroup.WORKING),
+    QUEUED(ThreadGroup.WORKING),
     IDLE(ThreadGroup.IDLE),
     SUGGESTED(ThreadGroup.SUGGESTED),
     RESOLVED(ThreadGroup.RESOLVED),
@@ -45,6 +49,25 @@ internal class ThreadSession(val id: String, val session: EntityData.Session) {
 
 private val oldestFirst = compareBy<ThreadSession>({ it.at }, { it.id })
 
+private val shownStates =
+    mapOf(
+        MissionThreadState.ARCHIVED to ThreadState.ARCHIVED,
+        MissionThreadState.RESOLVED to ThreadState.RESOLVED,
+        MissionThreadState.QUEUED to ThreadState.QUEUED,
+        MissionThreadState.SUGGESTED to ThreadState.SUGGESTED,
+        MissionThreadState.WAITING to ThreadState.WAITING,
+        MissionThreadState.WORKING to ThreadState.WORKING,
+        MissionThreadState.REVIEW to ThreadState.REVIEW,
+        MissionThreadState.IDLE to ThreadState.IDLE,
+    )
+
+internal val EntityData.MissionThread.shownState
+    get() = shownStates.getValue(state)
+
+/** The thread [id] of the project [mission], as the server lists it now. */
+internal fun DirectorySnapshot.threadOf(mission: String, id: String) =
+    missionThread(id)?.takeIf { it.mission == mission }
+
 /** One part of a project with the sessions that work on it. */
 internal class MissionThread(
     val part: MissionPart,
@@ -54,9 +77,13 @@ internal class MissionThread(
     sessions: List<ThreadSession>,
     /** What the coordinator asks about it. */
     val asks: List<MissionAsk>,
+    /** Null for a thread at rest that the server does not list any more. */
+    listed: EntityData.MissionThread?,
 ) {
     val id
         get() = part.id
+
+    val title = listed?.title ?: part.title
 
     /** The sessions that wait for an answer, the longest waiting first. */
     val requests = sessions.filter { it.asks }.sortedWith(oldestFirst)
@@ -70,7 +97,7 @@ internal class MissionThread(
     private val queues =
         session != null && session.state != SessionState.STOPPED && (session.queue?.count ?: 0) > 0
 
-    val state =
+    private val workedOut =
         when {
             own != null && (session == null || session.archivedAt != null) -> ThreadState.ARCHIVED
             part.state == PartState.DONE && !works && asking.isEmpty() -> ThreadState.RESOLVED
@@ -80,6 +107,10 @@ internal class MissionThread(
             session?.pullRequest?.state == "open" || asks.isNotEmpty() -> ThreadState.REVIEW
             else -> ThreadState.IDLE
         }
+
+    val state = listed?.shownState ?: workedOut
+
+    val keepsAsks = workedOut == ThreadState.WAITING || workedOut == ThreadState.REVIEW
 
     val group =
         if (session?.pinnedAt != null && !state.group.folded) ThreadGroup.PINNED else state.group
@@ -100,6 +131,7 @@ internal class MissionThread(
     /** What stands below its name, or null when there is nothing to say. */
     fun line(): Status? {
         if (state == ThreadState.RESOLVED) return null
+        if (state == ThreadState.QUEUED) return Status(STARTS_LATER, ColorTokens.textMuted)
         val asks = requests.firstOrNull()?.session ?: asking.firstOrNull()
         val words =
             session?.line?.text?.oneLine()?.ifBlank { null }
@@ -120,7 +152,7 @@ internal class MissionThread(
     fun label(now: Long): String {
         val age = lasting(now - since).let { if (it == JUST_NOW) it else "$it ago" }
         return listOfNotNull(
-                part.title.oneLine(),
+                title.oneLine(),
                 state.group.title.lowercase(),
                 line()?.words,
                 "unread".takeIf { unread },
@@ -166,9 +198,10 @@ internal fun missionThreads(detail: MissionDetail, directory: DirectorySnapshot)
                 sessions
                     .filter { it.session.parent == null }
                     .maxWithOrNull(compareBy({ it.session.created }, { it.id }))
-            val own = part.session ?: newest?.id
+            val listed = directory.threadOf(mission, part.id)
+            val own = if (listed != null) listed.session else part.session ?: newest?.id
             val session = own?.let(directory::session)?.data as? EntityData.Session
-            MissionThread(part, own, session, sessions, asks[part.id].orEmpty())
+            MissionThread(part, own, session, sessions, asks[part.id].orEmpty(), listed)
         }
     val others =
         byPart
@@ -222,13 +255,11 @@ internal class ThreadSection(val group: ThreadGroup, val rows: List<ThreadRow>) 
             rows.any { row -> row.items.any { it is ThreadItem.Request } }
 }
 
-private fun MissionThread.asksBelow() = state == ThreadState.WAITING || state == ThreadState.REVIEW
-
 private fun MissionThread.row(): ThreadRow {
     val items = buildList {
         add(ThreadItem.Thread(this@row))
         for (asking in requests) add(ThreadItem.Request(asking, this@row))
-        if (asksBelow()) for (ask in asks) add(ThreadItem.Asked(ask, this@row, below = true))
+        if (keepsAsks) for (ask in asks) add(ThreadItem.Asked(ask, this@row, below = true))
     }
     return ThreadRow(if (group == ThreadGroup.WAITING) since else active, id, items)
 }
@@ -244,7 +275,7 @@ internal fun MissionThreads.sections(): List<ThreadSection> {
         add(if (ask.look) ThreadGroup.REVIEW else ThreadGroup.WAITING, ask.row(thread))
     for (thread in threads) {
         add(thread.group, thread.row())
-        if (!thread.asksBelow()) for (ask in thread.asks) add(ask, thread)
+        if (!thread.keepsAsks) for (ask in thread.asks) add(ask, thread)
     }
     for (ask in asks) add(ask, null)
     for (stray in strays) add(

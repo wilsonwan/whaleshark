@@ -102,6 +102,7 @@ class SessionExamplesTest {
                 compareFields(raw["automaticId"], c.automaticId)
                 compareFields((raw["from"] as? JsonObject)?.get("session"), c.from)
                 compareFields(raw["news"], c.news)
+                assertEquals("turn" in raw, c.startsTurn)
                 assertEquals(raw.str("text"), c.text)
                 compareFields(raw["attachments"] ?: JsonArray(emptyList()), c.attachments)
             }

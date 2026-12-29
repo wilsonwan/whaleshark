@@ -32,6 +32,8 @@ sealed interface ItemContent {
         /** Set when the server wrote it to wake the coordinator of a mission. */
         val news: MissionNews? = null,
         val quotes: List<QuoteLink> = emptyList(),
+        /** Whether a turn starts here. Without it the message went into a running turn. */
+        val startsTurn: Boolean = false,
     ) : ItemContent
 
     data class Notice(
@@ -477,6 +479,7 @@ private fun readContent(kind: String, f: Fields): ItemContent =
                             it.count("end").toInt(),
                         )
                     },
+                "turn" in f.json,
             )
         "notice" ->
             ItemContent.Notice(

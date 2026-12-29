@@ -483,18 +483,28 @@ private fun RichText(
                 folder.place(word.item, word.tag == FILE, files)?.let { word.item to it }
             }
             .toMap()
+    val threads = LocalChatThreads.current
+    val linked = rememberLinkedThreads(original, threads)
     val text =
-        remember(original, reveal, places) {
-            original.withoutPathsOf(places.keys).let { if (reveal) markedText(it) else it }
+        remember(original, reveal, places, linked) {
+            original
+                .withoutPathsOf(places.keys)
+                .let { if (reveal) markedText(it) else it }
+                .withSigns(linked.keys)
         }
+    val signs = rememberSigns(linked.keys, threads)
     val color = MaterialTheme.colorScheme.primary
     val formatted =
-        remember(text, color, open, folder, places, named) {
+        remember(text, color, open, folder, places, named, linked) {
             val links =
                 text.getStringAnnotations("address", 0, text.length).map { it to open } +
                     text.fileWords(named).mapNotNull { link ->
                         val place = places[link.item] ?: return@mapNotNull null
                         link to { _: String -> folder.open?.invoke(place) ?: Unit }
+                    } +
+                    text.getStringAnnotations(THREAD, 0, text.length).mapNotNull { link ->
+                        val session = linked[link.item]?.session ?: return@mapNotNull null
+                        link to { _: String -> threads?.open(session) ?: Unit }
                     }
             if (links.isEmpty()) text
             else
@@ -524,7 +534,7 @@ private fun RichText(
             style = conversationText,
             fontWeight = if (title) FontWeight.Bold else null,
             onTextLayout = { arrivals?.layout = it },
-            inlineContent = if (reveal) marks else emptyMap(),
+            inlineContent = if (reveal) marks + signs else signs,
         )
     }
     if (formatted.length <= PROSE_CHUNK_SIZE) piece(formatted)

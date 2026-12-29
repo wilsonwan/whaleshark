@@ -498,6 +498,13 @@ internal fun ShellScreen(shell: Shell) {
             }
         }
     }
+    fun openBeside(machine: Machine, id: String) {
+        val from = session
+        val of = from?.let { machine.sessions?.shownDirectory()?.missionOf(it) }
+        openSession(machine, id)
+        if (from == null || of?.isThread(from) != true || chatPlace?.session != id) return
+        machine.sessions?.place = chatPlace
+    }
     val archived = machines?.find { it.sessions?.archives?.showing == true }
     val page = pages.lastOrNull()
     val visited = subjectMachine?.sessions?.takeIf { it.links.visiting }
@@ -1936,7 +1943,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                     nextRequest,
                                                                     toggle,
                                                                     all.size > 1,
-                                                                    { openSession(current, it) },
+                                                                    { openBeside(current, it) },
                                                                 ) {
                                                                     over = it
                                                                 }
@@ -2015,7 +2022,7 @@ internal fun ShellScreen(shell: Shell) {
                                                                             toggle,
                                                                             all.size > 1,
                                                                             {
-                                                                                openSession(
+                                                                                openBeside(
                                                                                     current,
                                                                                     it,
                                                                                 )

@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -60,7 +61,7 @@ internal fun cutOf(endsWithPath: Boolean, lines: Int = lineLimit) =
 
 /**
  * One grey line between the messages, with an arrow when it [opens] what stands behind it. Without
- * [open] it only tells.
+ * [open] it only tells. [opened] is null when it opens something apart from the conversation.
  */
 @Composable
 internal fun QuietLine(
@@ -72,6 +73,7 @@ internal fun QuietLine(
     opens: Boolean = true,
     problem: Boolean = false,
     endsWithPath: Boolean = false,
+    opened: Boolean? = null,
     end: @Composable RowScope.() -> Unit = {},
     open: (() -> Unit)?,
 ) {
@@ -85,7 +87,10 @@ internal fun QuietLine(
                 else Modifier.clickable(role = Role.Button, onClick = open)
             )
             .testTag(tag)
-            .semantics(mergeDescendants = true) { contentDescription = name },
+            .semantics(mergeDescendants = true) {
+                contentDescription = name
+                if (opened != null) stateDescription = opened.words
+            },
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
@@ -100,15 +105,22 @@ internal fun QuietLine(
             style = quietText,
         )
         end()
-        if (opens && open != null)
-            Icon(
-                LineIcons.chevronRight,
-                contentDescription = null,
-                Modifier.size(16.dp),
-                tint = muted,
-            )
+        if (opens && open != null) Arrow(opened == true)
     }
 }
+
+/** What a screen reader says of something that opens in its place. */
+internal val Boolean.words
+    get() = if (this) "Expanded" else "Collapsed"
+
+@Composable
+internal fun Arrow(opened: Boolean) =
+    Icon(
+        LineIcons.chevronRight,
+        contentDescription = null,
+        Modifier.size(16.dp).rotate(if (opened) 90f else 0f),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 
 @Composable
 internal fun StepsLine(steps: List<TimelineItem>, waiting: Set<String>, open: () -> Unit) {

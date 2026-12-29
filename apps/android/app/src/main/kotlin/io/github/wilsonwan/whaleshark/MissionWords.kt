@@ -50,9 +50,14 @@ internal fun projectName(icon: String, title: String) = "$icon ${title.oneLine()
 internal val EntityData.Mission?.line
     get() = this?.end ?: progressWords(this?.done ?: 0, this?.total ?: 0)
 
-internal fun MissionNews.words() =
+/** Such as "20 or more threads". */
+internal fun threadsCounted(count: Int, orMore: Boolean) =
+    if (orMore) "$count or more threads" else counted(count.toLong(), "thread")
+
+/** With [about] it counts what is named there, and the sessions without it. */
+internal fun MissionNews.words(about: String? = null) =
     joined(
-            reported.takeIf { it > 0 }?.let { "${counted(it, "session")} reported" },
+            reported.takeIf { it > 0 }?.let { "${about ?: counted(it, "session")} reported" },
             merged.takeIf { it > 0 }?.let { "${counted(it, "part")} merged" },
             decided.takeIf { it > 0 }?.let { counted(it, "decision") },
         )
