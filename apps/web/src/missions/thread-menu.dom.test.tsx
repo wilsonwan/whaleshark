@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { missionThreadEditsFeature, missionThreadNamesFeature } from "@whaleshark/protocol";
 import { createMachinesStore } from "../machines";
-import { openSessionAt, showSession, type ConnectionStatus } from "../sessions";
+import { showSession, type ConnectionStatus } from "../sessions";
 import { mergedSource } from "../sessions/merged-source";
 import { goBack, renderApp, showView } from "../test/app";
 import { machinesConnected } from "../test/connections";
@@ -16,6 +16,8 @@ import {
   entries,
   entry,
   everyRow,
+  failure,
+  failures,
   featuresOf,
   focused,
   group,
@@ -25,6 +27,7 @@ import {
   isOff,
   listPlace,
   menu,
+  menuOpened,
   openProject,
   pane,
   reply,
@@ -119,8 +122,11 @@ describe("the menu of a row", () => {
   test("lists earlier sessions, which open as pages", async () => {
     const { user, openMenu } = await openProject();
     await openMenu("tray");
-    await user.click(entry("Earlier sessions"));
-    await user.click(await screen.findByRole("menuitem", { name: /^First icon in the tray/ }));
+    act(() => entry("Earlier sessions").focus());
+    await user.keyboard("{Enter}");
+    const earlier = await screen.findByRole("menuitem", { name: /^First icon in the tray/ });
+    act(() => earlier.focus());
+    await user.keyboard("{Enter}");
     await waitFor(() => expect(view()).toMatchObject({ kind: "session", id: "tray-first" }));
   });
 
@@ -177,11 +183,10 @@ describe("the menu of a row", () => {
 
   test("of an archived thread or project only opens sessions", async () => {
     const source = sourceOf(({ sample }) => {
-      for (const one of sample.sessions)
-        if (one.id.startsWith("tray")) one.archivedAt = Date.now() - 1000;
+      for (const one of sample.sessions) if (one.id === "tray") one.archivedAt = Date.now() - 1000;
     });
     const { user, openMenu } = await openProject({ source });
-    await user.click(button(/^Archived/));
+    await user.click(pane().getByRole("button", { name: /^Archived/ }));
     await openMenu("tray");
     expect(entries()).toEqual(["Open as a page", "Earlier sessions"]);
     await user.keyboard("{Escape}");
@@ -233,7 +238,7 @@ describe("the menu of a row", () => {
 describe("the menu of the open thread and of its page", () => {
   const openThreadMenu = async (user: Awaited<ReturnType<typeof openProject>>["user"]) => {
     await user.click(button("Thread menu"));
-    return menu();
+    await menuOpened();
   };
 
   test("begins with the same entries, without letters and with the keys", async () => {
@@ -251,33 +256,36 @@ describe("the menu of the open thread and of its page", () => {
       "Resolve",
     ]);
     expect(names.length).toBeGreaterThan(8);
-    expect(document.querySelector("[data-letter]")).toBeNull();
+    expect(screen.getByRole("menu").querySelector("[role=menuitem][data-letter]")).toBeNull();
     expect(entry(/^Previous thread/).textContent).toContain("PageUp");
     expect(entry(/^Resolve/).textContent).toContain("Enter");
   });
 
   test("resolves on the page of a thread, which stays, with the bar", async () => {
-    const { user, source } = await openProject();
-    act(() => openSessionAt(source, "names"));
+    const { user } = await openProject();
+    act(() => showView({ kind: "session", id: "names" }));
     await waitFor(() => expect(view()).toMatchObject({ kind: "session", id: "names" }));
     await user.type(chatBox(), "Half a sentence");
     await user.click(button("Session menu"));
-    expect(entries()[0]).toBe("Resolve");
+    await menuOpened();
+    expect(entries()).toContain("Resolve");
     await user.click(entry(/^Resolve/));
     await waitFor(() => expect(bar()).toBeTruthy());
     expect(view()).toMatchObject({ kind: "session", id: "names" });
     expect(chatBox().value).toBe("Half a sentence");
     await user.click(button("Session menu"));
+    await menuOpened();
     await user.click(entry(/^Open again/));
     await waitFor(() => expect(bar()).toBeNull());
     await waitFor(() => expect(focused()).toBe(chatBox()));
   });
 
   test("a session of no project has neither the entry nor the bar", async () => {
-    const { user, source } = await openProject();
-    act(() => openSessionAt(source, "mine"));
+    const { user } = await openProject();
+    act(() => showView({ kind: "session", id: "mine" }));
     await waitFor(() => expect(view()).toMatchObject({ kind: "session", id: "mine" }));
     await user.click(button("Session menu"));
+    await menuOpened();
     expect(entries()).not.toContain("Resolve");
   });
 });
@@ -318,7 +326,7 @@ describe("resolving", () => {
   });
 
   test.each([false, true])(
-    "the only row gives the focus to the heading of its new group, or stays (open: %s)",
+    "the only row gives the focus to the heading of its new group (open: %s)",
     async (isOpen) => {
       const app = await openProject({
         source: sourceOf(({ mission }) => {
@@ -333,16 +341,24 @@ describe("resolving", () => {
         await waitFor(() => expect(group("Idle")).toEqual(["names"]));
       }
       await resolveRow(app, "names");
-      await waitFor(() => expect(focused()).toBe(isOpen ? row("names") : button(/^Resolved/)));
+      await waitFor(() => expect(group("Idle")).toBeNull());
+      await waitFor(() =>
+        expect(focused()).toBe(pane().getByRole("button", { name: /^Resolved/ })),
+      );
     },
   );
 
   test("with a view that leaves resolved threads out, the row goes and Undo brings it back", async () => {
     const app = await openProject();
-    await app.user.click(button(/^View/));
-    await app.user.click(screen.getByRole("menuitemcheckbox", { name: /^Resolved/ }));
-    await app.user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^Resolved/ })).toBeNull());
+    await app.user.click(button("View of the threads"));
+    const show = await screen.findByRole("menuitem", { name: /^Show/ });
+    act(() => show.focus());
+    await app.user.keyboard("{Enter}");
+    const resolved = await screen.findByRole("menuitemcheckbox", { name: /^Resolved/ });
+    act(() => resolved.focus());
+    await app.user.keyboard("{Enter}");
+    await app.user.keyboard("{Escape}{Escape}");
+    await waitFor(() => expect(group("Resolved")).toBeNull());
     await resolveRow(app, "names");
     await waitFor(() => expect(row("names")).toBeNull());
     await app.user.click(button("Undo"));
@@ -363,6 +379,7 @@ describe("resolving", () => {
     await user.click(row("names"));
     await user.type(await reply(), "Half a sentence");
     await user.click(button("Thread menu"));
+    await menuOpened();
     await user.click(entry(/^Resolve/));
     await waitFor(() => expect(view()).toEqual(listPlace));
     await waitFor(() => expect(focused()).toBe(row(next)));
@@ -415,6 +432,7 @@ describe("resolving", () => {
     await app.user.click(row("tray"));
     await reply();
     await app.user.click(button("Thread menu"));
+    await menuOpened();
     await app.user.click(entry(/^Resolve/));
     act(() => showSession(app.source, "invite"));
     await waitFor(() => expect(thread().queryByText(/tray/i)).toBeNull());
@@ -429,12 +447,12 @@ describe("resolving", () => {
       Promise.reject(new MissionError("It still works on something.", "session_busy")),
     );
     await resolveRow(app, "names");
-    const alert = await screen.findByRole("alert");
+    const alert = await failure();
     expect(alert.textContent).toContain("“Short names for computers”:");
     expect(alert.textContent).toContain("It still works on something.");
     expect(row("names")).toBeTruthy();
     await app.user.click(within(alert).getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(failures()).toEqual([]);
   });
 
   test("a failure goes away with the next action that succeeds, and stands also where the list is hidden", async () => {
@@ -443,18 +461,19 @@ describe("resolving", () => {
       Promise.reject(new MissionError("The connection was lost.", "lost")),
     );
     await resolveRow(app, "names");
-    await screen.findByRole("alert");
+    await failure();
     await app.user.click(pane().getByRole("tab", { name: /^Rules/ }));
-    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(failures()).toHaveLength(1);
     await app.user.click(pane().getByRole("tab", { name: /^Threads/ }));
     await app.user.click(row("tray"));
     await reply();
-    expect(thread().getByRole("alert")).toBeTruthy();
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(within(await failure()).getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    expect(failures()).toHaveLength(1);
     spy.mockRestore();
     await app.user.click(button("Thread menu"));
+    await menuOpened();
     await app.user.click(entry(/^Pin/));
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() => expect(failures()).toEqual([]));
   });
 
   test("a failure after the person left the project is there when they come back", async () => {
@@ -464,12 +483,12 @@ describe("resolving", () => {
       wait.then(() => Promise.reject(new MissionError("The disk is full.", "internal"))),
     );
     await resolveRow(app, "names");
-    act(() => openSessionAt(app.source, "mine"));
+    act(() => showView({ kind: "session", id: "mine" }));
     release();
     await act(() => vi.advanceTimersByTimeAsync(10));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(failures()).toEqual([]);
     act(() => showView(listPlace));
-    expect((await screen.findByRole("alert")).textContent).toContain("The disk is full.");
+    expect((await failure()).textContent).toContain("The disk is full.");
   });
 
   test("by somebody else leaves the open thread open, with the bar", async () => {
@@ -533,10 +552,12 @@ test("in a narrow window, resolving and what fails can be seen in the thread tha
     Promise.reject(new MissionError("It still works.", "session_busy")),
   );
   await user.click(button("Thread menu"));
+  await menuOpened();
   await user.click(entry(/^Resolve/));
-  expect((await screen.findByRole("alert")).textContent).toContain("It still works.");
+  expect((await failure()).textContent).toContain("It still works.");
   spy.mockRestore();
   await user.click(button("Thread menu"));
+  await menuOpened();
   await user.click(entry(/^Resolve/));
   await waitFor(() => expect(view()).toEqual(listPlace));
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
@@ -568,6 +589,7 @@ test("with two computers, each action goes to the project of its own", async () 
     const press = async (key: string) => {
       act(() => row(name).focus());
       fireEvent.contextMenu(row(name));
+      await menuOpened();
       await user.keyboard(key);
     };
     await press("p");

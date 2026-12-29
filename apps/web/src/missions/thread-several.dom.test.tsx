@@ -1,7 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { MissionError } from "../sessions/mission-store";
-import { openSessionAt } from "../sessions";
 import { showView } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import { missionId } from "../test/missions";
@@ -11,6 +10,8 @@ import {
   dotsOf,
   entry,
   everyRow,
+  failure,
+  failures,
   focused,
   group,
   held,
@@ -19,6 +20,7 @@ import {
   listPlace,
   openProject,
   pane,
+  pressControl,
   reply,
   row,
   threadPlace,
@@ -42,10 +44,7 @@ async function resolveRow(app: App, name: string) {
 }
 
 async function tick({ user }: App, ...names: readonly string[]) {
-  for (const name of names) {
-    await user.hover(row(name));
-    await user.click(tickOf(name));
-  }
+  for (const name of names) await pressControl(user, name, tickOf);
 }
 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -114,7 +113,7 @@ describe("Undo", () => {
     );
     await waitFor(() => expect(undoButton()).toBeNull());
     await resolveRow(app, "names");
-    act(() => openSessionAt(app.source, "mine"));
+    act(() => showView({ kind: "session", id: "mine" }));
     act(() => showView(listPlace));
     await waitFor(() => expect(row("invite")).toBeTruthy());
     expect(undoButton()).toBeNull();
@@ -151,7 +150,7 @@ describe("several at once", () => {
     await waitFor(() => expect(screen.getByText("Resolved 2 threads.")).toBeTruthy());
     expect(calls).toEqual([idOf("star"), idOf("names")]);
     expect(tickedOnes()).toEqual(["laptop"]);
-    const alert = screen.getByRole("alert");
+    const alert = await failure();
     expect(alert.textContent).toContain("1 could not be resolved");
     expect(alert.textContent).toContain("“Laptop between two networks”:");
     expect(alert.textContent).toContain("It is still at work.");
@@ -181,7 +180,7 @@ describe("several at once", () => {
     );
     await tick(app, "star", "invite", "names");
     await app.user.click(press("Resolve"));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    await waitFor(() => expect(failures()).toHaveLength(1));
     expect(count).toBe(2);
     expect(tickedOnes()).toEqual(expect.arrayContaining(["invite", "names"]));
     expect(screen.getByText("Resolved “Star on the first page”.")).toBeTruthy();

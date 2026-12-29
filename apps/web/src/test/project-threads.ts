@@ -1,7 +1,7 @@
 import { missionsFeature, missionThreadsFeature } from "@whaleshark/protocol";
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { vi } from "vite-plus/test";
-import type { ConnectionStatus, Session } from "../sessions";
+import { expect, vi } from "vite-plus/test";
+import { showSession, type ConnectionStatus, type Session } from "../sessions";
 import { currentView, getHistory, renderApp, showView } from "./app";
 import { busyFriends, missionId } from "./missions";
 import { createMockSource } from "./sessions";
@@ -51,6 +51,20 @@ export function sourceOf(change: (sample: Sample) => void = () => {}) {
   return createMockSource(all.sample, { missions: [all.mission] });
 }
 
+/**
+ * Presses a control of a row that comes with the pointer. The pointer of the test leaves the row for
+ * a moment on its way to the control, so the focus has to keep that there.
+ */
+export async function pressControl(
+  user: ReturnType<typeof renderApp>["user"],
+  name: string,
+  find: (name: string) => HTMLElement,
+) {
+  await user.hover(row(name));
+  act(() => find(name).focus());
+  await user.click(find(name));
+}
+
 /** The project with the threads in every state, at its list or at one of its threads. */
 export async function openProject({
   source = sourceOf(),
@@ -62,26 +76,40 @@ export async function openProject({
   width?: number;
 } = {}) {
   const app = renderApp({ source, ...options });
-  act(() => showView(at));
+  act(() => showView(listPlace));
   await screen.findByText(/^Joining works now/);
-  if (at === listPlace && (options.width ?? 1440) > 1000)
-    await waitFor(() => row("laptop").getBoundingClientRect());
-  else await reply();
+  if ("thread" in at) {
+    act(() => showSession(source, nameOf(at.thread)));
+    await reply();
+  } else await screen.findByRole("searchbox", { name: "Search threads" });
   const { user } = app;
   return {
     ...app,
     source,
     /** Opens the menu of a row with its dots. */
     openMenu: async (name: string) => {
-      await user.hover(row(name));
-      await user.click(dotsOf(name));
-      return menu();
+      await pressControl(user, name, dotsOf);
+      await menuOpened();
     },
     put: (id: string, fields: Partial<Session>) => {
       const session = source.getState()!.sessions.find((one) => one.id === id)!;
       act(() => source.put({ sessions: [{ ...session, ...fields } as Session] }));
     },
   };
+}
+
+/** Waits for a menu that takes letters. */
+export async function menuOpened() {
+  const open = await screen.findByRole("menu");
+  await waitFor(() => expect(open.contains(document.activeElement)).toBe(true));
+}
+
+/** What the app says failed. A message box has an alert of its own, which is empty. */
+export const failures = () =>
+  screen.queryAllByRole("alert").filter(({ textContent }) => textContent !== "");
+export async function failure() {
+  await waitFor(() => expect(failures()).toHaveLength(1));
+  return failures()[0]!;
 }
 
 export const menu = () => within(screen.getByRole("menu"));

@@ -108,14 +108,14 @@ test("a row under the pointer, a tick and a menu draw that row of 200, and no me
     kind: "agent",
     author: "Sample agent",
     model: null,
-    text: `- [Bed 1](thread:${idOf("checking1")}) has light\n- [Bed 2](thread:${idOf("checking2")}) has water`,
+    text: `- [Bed 1](thread:${idOf("checking1")}) gets sun\n- [Bed 2](thread:${idOf("checking2")}) gets rain`,
     streaming: false,
     time: Date.now(),
   } as ItemDraft);
   const source = createMockSource({ ...sample, timelines: { chat } }, { missions: [mission] });
   renderApp({ source });
   act(() => showView({ kind: "mission", machine: "local", id: missionId }));
-  await screen.findByText(/has water/);
+  await screen.findByText(/gets rain/);
   const row = (name: string) =>
     document.querySelector<HTMLElement>(`[data-thread-row="${idOf(name)}"]`)!;
   await waitFor(() => expect(row("working1")).toBeTruthy());
@@ -143,7 +143,7 @@ test("a row under the pointer, a tick and a menu draw that row of 200, and no me
     });
   });
   await waitFor(() =>
-    expect(screen.getByText(/has light/).classList.contains("line-through")).toBe(true),
+    expect(screen.getByText(/gets sun/).classList.contains("line-through")).toBe(true),
   );
   expect(entry).not.toHaveBeenCalled();
   expect(vi.mocked(ReplyText)).not.toHaveBeenCalled();

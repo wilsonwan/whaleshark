@@ -267,8 +267,12 @@ export function busyFriends(now = Date.now()) {
   const { sample, mission } = friends(now);
   const ago = (minutes: number) => now - minutes * minute;
   const part = partsOf(ago(70));
-  const rest = (id: string, title: string, thread: string, fields: Partial<Session> = {}) =>
-    session(id, { title, state: "done", ...inMission(thread), created: ago(80), ...fields });
+  const rest = (
+    id: string,
+    title: string,
+    thread: string,
+    fields: Parameters<typeof session>[1] = {},
+  ) => session(id, { title, state: "done", ...inMission(thread), created: ago(80), ...fields });
   const asked = questionRequest("sound");
   return {
     mission: {

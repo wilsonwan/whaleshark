@@ -7,7 +7,10 @@ import {
   button,
   dotsOf,
   entry,
+  failure,
+  failures,
   focused,
+  menuOpened,
   openProject,
   reply,
   row,
@@ -96,7 +99,7 @@ describe("a new name in the row", () => {
     await user.keyboard("{F2}");
     await field();
     await user.keyboard("Another{Enter}");
-    const alert = await screen.findByRole("alert");
+    const alert = await failure();
     expect(alert.textContent).toContain("“Short names for computers”: The disk is full.");
     expect(nameInRow("names")).toContain("Short names for computers");
   });
@@ -111,7 +114,7 @@ describe("a new name in the row", () => {
     expect((await field()).value).toBe("Short names for computers");
     await user.keyboard("Its own title{Enter}");
     await waitFor(() => expect(nameInRow("names")).toContain("Its own title"));
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(failures()).toEqual([]);
   });
 });
 
@@ -125,6 +128,7 @@ test("the name in the bar of the open thread turns into a field, and gets the fo
     expect(focused()).toBe(thread().getByRole("button", { name: "Short names for computers" })),
   );
   await user.click(button("Thread menu"));
+  await menuOpened();
   await user.click(entry(/^Rename/));
   await waitFor(async () => expect(focused()).toBe(await field()));
   await user.keyboard("Names of three letters{Enter}");

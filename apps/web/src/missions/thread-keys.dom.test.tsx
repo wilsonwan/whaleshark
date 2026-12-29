@@ -2,7 +2,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { recordedKeys, refusal } from "../commands";
 import { writeSavedSetting } from "../saved-settings";
-import { openSessionAt } from "../sessions";
 import { goBack, showView } from "../test/app";
 import { useFastClock } from "../test/fast-clock";
 import {
@@ -10,16 +9,19 @@ import {
   chatBox,
   entry,
   everyRow,
+  failure,
   focused,
-  idOf,
   isOff,
   listPlace,
+  menuOpened,
   nameOf,
   openProject,
+  pressControl,
   reply,
   row,
   sourceOf,
   threadPlace,
+  tickOf,
   view,
 } from "../test/project-threads";
 
@@ -37,9 +39,11 @@ const chooseView = async (
   user: Awaited<ReturnType<typeof openProject>>["user"],
   grouping: string,
 ) => {
-  await user.click(button(/^View/));
-  await user.click(screen.getByRole("menuitemradio", { name: grouping }));
-  await user.keyboard("{Escape}");
+  await user.click(button("View of the threads"));
+  await user.click(await screen.findByRole("menuitem", { name: /^Group by/ }));
+  await user.click(await screen.findByRole("menuitemradio", { name: grouping }));
+  await user.keyboard("{Escape}{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 };
 
 describe("the next and the previous thread", () => {
@@ -51,12 +55,11 @@ describe("the next and the previous thread", () => {
     for (const name of names) {
       await user.keyboard(keys);
       await waitFor(() => expect(shown()).toBe(name));
-      await waitFor(() =>
-        expect(focused()).toBe(document.querySelector(`[data-conversation="${name}"] textarea`)),
-      );
+      await waitFor(async () => expect(focused()).toBe(await reply()));
     }
   };
-  const opening = () => everyRow().filter((name) => !["guide", "clean"].includes(name));
+  /** The rows that open something, in the order of the list. */
+  const opening = () => everyRow().filter((name) => !/^(guide|clean|done\d+)$/.test(name));
 
   test.each(["State", "Date", "None"])(
     "follow the list over its groups to both ends: %s",
@@ -91,8 +94,8 @@ describe("the next and the previous thread", () => {
 
   test("keep to the words of the search", async () => {
     const app = await openProject();
-    await app.user.type(search(), "on ");
-    await waitFor(() => expect(everyRow().length).toBeLessThan(6));
+    await app.user.type(search(), "the ");
+    await waitFor(() => expect(everyRow()).not.toContain("names"));
     const [first, ...others] = opening() as [string, ...string[]];
     expect(others.length).toBeGreaterThan(0);
     await app.user.click(row(first));
@@ -102,14 +105,14 @@ describe("the next and the previous thread", () => {
 
   test("are off in the menu at the end of the list", async () => {
     const app = await openProject();
-    const first = everyRow()[0]!;
+    const [first, second] = everyRow() as [string, string];
     await app.user.click(row(first));
     await app.user.click(button("Thread menu"));
+    await menuOpened();
     expect(isOff(entry(/^Previous thread/))).toBe(true);
     await app.user.click(entry(/^Next thread/));
-    await waitFor(() => expect(shown()).toBe(everyOther(first)));
+    await waitFor(() => expect(shown()).toBe(second));
   });
-  const everyOther = (first: string) => ["windows", "sound", "star"].find((name) => name !== first);
 
   test("do nothing while no thread is open beside the chat", async () => {
     const { user } = await openProject();
@@ -141,18 +144,14 @@ describe("Ctrl+Alt+Enter", () => {
     await user.keyboard(resolveKeys);
     await waitFor(() => expect(view()).toEqual(listPlace));
     expect(chatBox().value).toBe("To the coordinator");
-    expect(focused()).toBe(chatBox());
+    await waitFor(() => expect(focused()).toBeInstanceOf(HTMLButtonElement));
+    expect(everyRow()).toContain(nameOf((focused() as HTMLElement).dataset.thread!));
     expect(send).not.toHaveBeenCalled();
   });
 
   test("on a row acts on that row, and never on the ticked ones", async () => {
     const { user, send } = await open({});
-    await user.hover(row("tray"));
-    await user.click(
-      document.querySelector<HTMLElement>(
-        `[data-thread-row="${idOf("tray")}"] [data-control="tick"]`,
-      )!,
-    );
+    await pressControl(user, "tray", tickOf);
     act(() => row("names").focus());
     await user.keyboard(resolveKeys);
     await waitFor(() => expect(row("names")).toBeNull());
@@ -164,15 +163,15 @@ describe("Ctrl+Alt+Enter", () => {
     const { user, send } = await open({ at: threadPlace("laptop") });
     await user.type(await reply(), "Half a sentence");
     await user.keyboard(resolveKeys);
-    expect((await screen.findByRole("alert")).textContent).toContain("It is still at work.");
+    expect((await failure()).textContent).toContain("It is still at work.");
     expect(view()).toEqual(threadPlace("laptop"));
     expect((await reply()).value).toBe("Half a sentence");
     expect(send).not.toHaveBeenCalled();
   });
 
   test("on the page of a thread resolves it and stays", async () => {
-    const { user, source, send } = await open({});
-    act(() => openSessionAt(source, "names"));
+    const { user, send } = await open({});
+    act(() => showView({ kind: "session", id: "names" }));
     await waitFor(() => expect(view()).toMatchObject({ kind: "session", id: "names" }));
     await user.type(chatBox(), "Half");
     await user.keyboard(resolveKeys);
@@ -182,8 +181,8 @@ describe("Ctrl+Alt+Enter", () => {
   });
 
   test("sends as before where no thread is shown, and while text is composed", async () => {
-    const { user, source, send } = await open({});
-    act(() => openSessionAt(source, "mine"));
+    const { user, send } = await open({});
+    act(() => showView({ kind: "session", id: "mine" }));
     await waitFor(() => expect(view()).toMatchObject({ kind: "session", id: "mine" }));
     await user.type(chatBox(), "Go on");
     await user.keyboard(resolveKeys);
