@@ -3,6 +3,7 @@ export {
   listAgents,
   useAgentList,
   useCapabilities,
+  useKnownAgent,
   useListAgentsWhenShown,
   useOfferedAgents,
 } from "./agents";
@@ -27,5 +28,5 @@ export { askForAutomation, automationRequest, chooseTarget } from "./start";
 export { proposalBlocked, proposeMessage, replacesMessage } from "./propose";
 export { ReplaceMessageDialog } from "./ReplaceMessageDialog";
 export { listModels, useModelList } from "./models";
-export { capabilitiesOf } from "./agents";
+export { capabilitiesOf, knownAgent } from "./agents";
 export { currentAgent, ensureAgents } from "./agents";

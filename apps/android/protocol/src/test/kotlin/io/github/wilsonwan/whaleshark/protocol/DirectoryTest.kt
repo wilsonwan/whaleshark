@@ -87,6 +87,26 @@ class DirectoryTest {
     }
 
     @Test
+    fun aSessionIsBackFromASnoozeUntilItIsReadOrMovesOn() {
+        assertEquals(null, readSession().wokeAt)
+        assertEquals(false, readSession().back)
+        val woken = readSession(""","unread":true,"wokeAt":2""")
+        assertEquals(2L, woken.wokeAt)
+        assertTrue(woken.back)
+        assertEquals(false, woken.copy(unread = false).back)
+        assertEquals(false, woken.copy(lastActivity = 3).back)
+        assertEquals(
+            listOf(5L, 9L),
+            listOf(5L, 1L).map {
+                woken.copy(lastActivity = it, wokeAt = if (it == 5L) 2 else 9).movedAt
+            },
+        )
+        for (bad in listOf("null", "-1", "0.5", "\"1\"")) assertLeftOut(
+            session(""","wokeAt":$bad""")
+        )
+    }
+
+    @Test
     fun archivedCountIsOptionalAndSafe() {
         fun machine(value: String) =
             entity("machine", """{"name":"box","archivedSessions":$value}""")
@@ -248,6 +268,40 @@ class DirectoryTest {
                 """{"kind":"step","text":""}""",
                 """{"kind":"step","text":"${long}a"}""",
             )) assertEquals(null, line(unknown))
+    }
+
+    @Test
+    fun readsTheStepsOfASessionAndLeavesOutWhatIsWrong() {
+        fun plan(json: String) = readSession(""","plan":$json""").plan
+        fun step(text: String, state: String) = """{"text":"$text","state":"$state"}"""
+        assertEquals(
+            listOf(
+                PlanStep("Read it", StepState.DONE),
+                PlanStep("Change it", StepState.DOING),
+                PlanStep("Test it", StepState.TODO),
+                PlanStep("Ship it", StepState.TODO),
+            ),
+            plan(
+                listOf(
+                        step("Read it", "done"),
+                        step("Change it", "doing"),
+                        step("Test it", "todo"),
+                        step("Ship it", "later"),
+                    )
+                    .toString()
+            ),
+        )
+        assertEquals(emptyList<PlanStep>(), readSession().plan)
+        for (wrong in listOf("null", "3", "\"todo\"", "{}")) assertEquals(
+            emptyList<PlanStep>(),
+            plan(wrong),
+        )
+        assertEquals(
+            listOf(PlanStep("Read it", StepState.TODO)),
+            plan("""[4,{"state":"done"},{"text":" "},{"text":7},{"text":"Read it","state":1}]"""),
+        )
+        val many = List(31) { step("Step $it", "todo") }.toString()
+        assertEquals(List(30) { "Step $it" }, plan(many).map { it.text })
     }
 
     @Test
@@ -461,12 +515,16 @@ class DirectoryTest {
                         """{"defaultPermissionMode":"auto","defaultProjectTrust":"trusted",
                         "newSessionAgent":{"agent":"codex","model":"m","thinkingLevel":null,"fast":true},
                         "worktreeFolder":null,"branchPrefix":"","branchNaming":"semantic",
-                        "branchInstructions":"Say why","continueAfterLimit":true,
+                        "branchInstructions":"Say why","gitTextStyle":"custom",
+                        "gitTextRules":"Start with TEA:\n\tIn English.","pullRequestTemplate":true,
+                        "dropAgentCredit":false,"continueAfterLimit":true,
                         "snoozeUntilLimit":false,"promptSuggestions":true,"keepAwake":false,"keepRecord":false,"worktreeSweep":false,
                         "worktreeIdleDays":14,
                         "updateByItself":false,
                         "updateAgents":true,
                         "usageSources":{"codex":true,"pi":false},
+                        "agentDetails":{"codex":{"name":"Night shift","colour":"#7757dc","later":1},
+                        "pi":{"removed":true,"colour":"teal"},"grok":{"later":1},"Bad id":{"removed":true}},
                         "onlyHere":["branchPrefix","later"],"later":1}""",
                     )
                 )
@@ -482,6 +540,10 @@ class DirectoryTest {
                 branchPrefix = "",
                 branchNaming = BranchNaming.SEMANTIC,
                 branchInstructions = "Say why",
+                gitTextStyle = GitTextStyle.CUSTOM,
+                gitTextRules = "Start with TEA:\n\tIn English.",
+                pullRequestTemplate = true,
+                dropAgentCredit = false,
                 continueAfterLimit = true,
                 snoozeUntilLimit = false,
                 promptSuggestions = true,
@@ -493,6 +555,11 @@ class DirectoryTest {
                 updateAgents = true,
                 onlyHere = setOf(FollowedSetting.BRANCH_PREFIX),
                 usageSources = mapOf("codex" to true, "pi" to false),
+                agentDetails =
+                    mapOf(
+                        "codex" to AgentDetail("Night shift", "#7757dc"),
+                        "pi" to AgentDetail(removed = true),
+                    ),
             ),
             full,
         )
@@ -610,6 +677,59 @@ class DirectoryTest {
         )
         assertThrows(IllegalArgumentException::class.java) {
             changeSettings(SettingsChange(onlyModels = mapOf("codex" to List(501) { "m$it" })))
+        }
+    }
+
+    @Test
+    fun theColoursOfAgentsAreTheOnesEveryOtherAppOffers() {
+        assertEquals(
+            ExportedExamples.root.objects("agentColours").map { it.str("name") to it.str("value") },
+            agentColours.map { it.name to it.value },
+        )
+    }
+
+    @Test
+    fun removingAnAgentIsOneChangeOfBothSettings() {
+        val change =
+            SettingsChange(
+                agentPreferences = mapOf("codex" to AgentPreference(off = true)),
+                agentDetails =
+                    mapOf(
+                        "codex" to AgentDetail("Second pair of eyes", "#1c9488", removed = true),
+                        "pi" to AgentDetail(),
+                    ),
+                changed =
+                    mapOf(
+                        "agentPreferences" to listOf("codex/off"),
+                        "agentDetails" to listOf("codex"),
+                    ),
+            )
+        val example =
+            ExportedExamples.table("methods").obj("settings.update").objects("params").single {
+                "agentPreferences" in it && "agentDetails" in it
+            }
+        assertEquals(example, changeSettings(change).params)
+    }
+
+    @Test
+    fun refusesDetailsOfAgentsThatTheServerWouldRefuse() {
+        val name = "é".repeat(39) + "🐋"
+        val good = mapOf("codex" to AgentDetail(name, agentColours.first().value))
+        changeSettings(SettingsChange(agentDetails = good))
+        for (bad in
+            listOf(
+                AgentDetail(name = name + "x"),
+                AgentDetail(name = " x"),
+                AgentDetail(name = "a\tb"),
+                AgentDetail(name = ""),
+                AgentDetail(colour = "#D14343"),
+                AgentDetail(colour = "d14343"),
+            )) assertThrows("$bad", IllegalArgumentException::class.java) {
+            changeSettings(SettingsChange(agentDetails = mapOf("codex" to bad)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            val many = List(65) { "a$it" to AgentDetail(removed = true) }.toMap()
+            changeSettings(SettingsChange(agentDetails = many))
         }
     }
 

@@ -83,7 +83,8 @@ export function offersOf(
   ];
 }
 
-const mention = (path: string) => `@${/\s/u.test(path) ? `"${path}"` : path} `;
+/** A path as the message names it. */
+export const mention = (path: string) => `@${/\s/u.test(path) ? `"${path}"` : path} `;
 
 /** The message with the picked row in place of the word, and where the caret goes. */
 export function put(value: string, word: Word, offer: Offer): { text: string; caret: number } {

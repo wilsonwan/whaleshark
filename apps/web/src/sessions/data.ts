@@ -13,12 +13,14 @@ import type {
   Agent as ProtocolAgent,
   ArchiveAfterMerge,
   BranchNamingChoice,
+  GitTextStyle,
   KnownEvent,
   ListedRepository,
   MachineIcon,
   NewSessionAgent,
   TitleApi,
   TitleWriter,
+  AgentDetails,
   AgentPreferences,
   OnlyModels,
   AgentVariable,
@@ -60,7 +62,7 @@ import type { OfferedMode, PermissionMode, ProjectTrust } from "../permissions";
 import type { Answer, Request } from "../requests/model";
 import type { EditsPage, TimelineItem, TimelinePage } from "../timeline/model";
 import type { SearchInside } from "./conversation-search";
-import type { Project, Session } from "./model";
+import type { MadeProject, Project, Session } from "./model";
 import type { Failure, FolderListing, ListFolderParams, Outcome } from "./project-actions";
 
 export interface MachineSettings {
@@ -81,6 +83,10 @@ export interface MachineSettings {
   branchPrefix?: string;
   branchNaming?: BranchNamingChoice;
   branchInstructions?: string;
+  gitTextStyle?: GitTextStyle;
+  gitTextRules?: string;
+  pullRequestTemplate?: boolean;
+  dropAgentCredit?: boolean;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   displayIcon?: string;
@@ -95,6 +101,8 @@ export interface MachineSettings {
   agentPreferences?: AgentPreferences;
   /** Absent from a server that cannot limit an agent to some models. */
   onlyModels?: OnlyModels;
+  /** Absent from an older server, which must never be sent it. */
+  agentDetails?: AgentDetails;
   quickReplies?: Record<string, boolean>;
   /** Whether usage outside Whaleshark may be read, by agent. Absent from an older server. */
   usageSources?: Record<string, boolean>;
@@ -149,12 +157,17 @@ export type SettingsChange = {
   | { newSessionAgent: NewSessionAgent | null }
   | { titleWriter: TitleWriter | null }
   | { titleApi: TitleApi | null }
-  | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels }
+  | { agentPreferences: AgentPreferences; onlyModels?: OnlyModels; agentDetails?: AgentDetails }
+  | { agentDetails: AgentDetails }
   | { worktreeFolder: string | null }
   | { projectsFolder: string | null }
   | { branchPrefix: string }
   | { branchNaming: BranchNamingChoice }
   | { branchInstructions: string }
+  | { gitTextStyle: GitTextStyle }
+  | { gitTextRules: string }
+  | { pullRequestTemplate: boolean }
+  | { dropAgentCredit: boolean }
   | { displayName: string; displayIcon?: MachineIcon | "" }
   | { defaultPermissionMode: PermissionMode; defaultProjectTrust?: ProjectTrust }
   | { defaultPermissionMode?: PermissionMode; defaultProjectTrust: ProjectTrust }
@@ -379,7 +392,10 @@ export interface Agent {
   tools?: boolean;
   setup?: ProtocolAgent["setup"];
   id: string;
+  /** The person's own name for it, when there is one. */
   name: string;
+  /** The name without the person's choice. Absent while they are the same. */
+  usualName?: string;
   state: AgentState;
   /** Only for `ready`: whether anyone is signed in is not known. */
   signInUnknown?: boolean;
@@ -824,7 +840,11 @@ export interface SessionSource<T extends Scope = []> extends SetupSource<T> {
   ) => Promise<Outcome<ListedRepository>>;
   addProject: (...args: [...T, path: string]) => Promise<Outcome<Project>>;
   /** Makes a folder and adds it as a project. Without a parent the server chooses where it goes. */
-  createProject: (...args: [...T, input: Params<"projects.create">]) => Promise<Outcome<Project>>;
+  createProject: (
+    ...args: [...T, input: Params<"projects.create">]
+  ) => Promise<Outcome<MadeProject>>;
+  /** The name itself, or the first with a number that nothing has where the folder would go. */
+  freeName: (...args: [...T, input: Params<"projects.freeName">]) => Promise<Outcome<string>>;
   /** Gives the computer a project of another one: it is there, or the clone that brings it. */
   bringProject: (
     ...args: [...T, what: Params<"projects.bring">]
@@ -962,14 +982,23 @@ export function useFromSource<T>(
   select: (state: SourceState | undefined) => T,
   same: (before: T, now: T) => boolean = Object.is,
 ): T {
-  const source = useSource();
+  useSource();
+  return useMaybeFromSource(select, same);
+}
+
+/** Like `useFromSource`, for what is also drawn where there is no source. */
+export function useMaybeFromSource<T>(
+  select: (state: SourceState | undefined) => T,
+  same: (before: T, now: T) => boolean = Object.is,
+): T {
+  const source = useContext(SourceContext);
   const last = useRef<{ value: T } | null>(null);
   const read = () => {
-    const value = select(source.getState());
+    const value = select(source?.getState());
     if (!last.current || !same(last.current.value, value)) last.current = { value };
     return last.current.value;
   };
-  return useSyncExternalStore(source.subscribe, read, read);
+  return useSyncExternalStore(source?.subscribe ?? noSubscription, read, read);
 }
 
 /** Whether two lists hold the very same entries in the same order. */

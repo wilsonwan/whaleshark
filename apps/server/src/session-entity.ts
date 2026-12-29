@@ -47,6 +47,10 @@ export function session(
       ...(record.unread && { unreadRevision: record.unread.seq }),
       pinnedAt: record.archivedAt === null ? record.pinnedAt : null,
       snoozedUntil: record.snoozedUntil,
+      ...(record.wokeAt !== undefined &&
+        record.wokeAt >= record.lastActivity &&
+        record.snoozedUntil === null &&
+        record.archivedAt === null && { wokeAt: record.wokeAt }),
       ...((limitWait(record) || !record.pullRequest) && { limitWait: limitWait(record) }),
       ...((record.archivedAt !== null || !record.pullRequest) && { archivedAt: record.archivedAt }),
       pullRequest: record.pullRequest,

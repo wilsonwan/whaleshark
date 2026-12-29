@@ -4,6 +4,7 @@ import {
   maxMessageAttachmentBytes,
   maxFileBytes,
   type Attachment,
+  errorCode,
   type SessionsCommandsResult,
   savedSettingsFeature,
   queueEditsFeature,
@@ -54,7 +55,7 @@ import {
   unsavedText,
 } from "./drafts";
 import { focusComposer, registerComposer, resetComposerFocus } from "./focus";
-import { fullTextLimit, rowTextLimit } from "./WaitingRow";
+import { fullTextLimit, rowTextLimit, stopAndSendHint } from "./WaitingRow";
 import { waitingLine } from "./WaitingMessages";
 import { undoTime } from "./removals";
 import { withExcerpts } from "./excerpts";
@@ -1255,7 +1256,205 @@ describe("the queue", () => {
     cleanup();
     startQueue(three(), "working", { agent: withoutSteer });
     await openQueue();
-    expect(rowButtons(rows()[0]!)).toEqual(["Move, 1 of 3", "Edit", "Remove"]);
+    expect(rowButtons(rows()[0]!)).toEqual(["Move, 1 of 3", "Edit", "Stop and send", "Remove"]);
+  });
+
+  describe("while an agent works that takes no messages", () => {
+    const why = (words: string) =>
+      `sample-ready takes no messages while it works, so ${words} until it has finished.`;
+    const deaf = { agent: withoutSteer };
+    const press = (at = 0) => fireEvent.click(rowButton(rows()[at]!, "Stop and send")!);
+
+    /** A queue whose stop is answered by the test, and that hands over what is sent. */
+    async function startStopping(state: Session = session("a", { state: "working" })) {
+      const { source, user } = startQueue(three(), "working", deaf);
+      act(() => source.put({ sessions: [{ ...state, queue: queueNow(source) } as Session] }));
+      const { stop: end } = source;
+      const answer = deferred<Outcome<void>>();
+      const stop = vi.spyOn(source, "stop").mockImplementation(async (id) => {
+        const outcome = await answer.promise;
+        return outcome.ok ? end(id) : outcome;
+      });
+      source.sendQueued.mockImplementation(async (id, entry) => {
+        source.setQueue(
+          id,
+          three().filter((other) => other.id !== entry),
+        );
+        return done();
+      });
+      await openQueue();
+      return { source, user, stop, answer: (outcome = done()) => answer.resolve(outcome) };
+    }
+    const queueNow = (source: ReturnType<typeof startQueue>["source"]) =>
+      source.getState()!.sessions.find(({ id }) => id === "a")!.queue;
+
+    test("a line says so with its name, and goes when it no longer works", async () => {
+      const { source } = startQueue(three(), "working", deaf);
+      await openQueue();
+      expect(screen.getByText(why("these wait"))).toBeTruthy();
+      await hoverForTooltip(rowButton(rows()[0]!, "Stop and send")!);
+      expect(screen.getByText(stopAndSendHint)).toBeTruthy();
+      act(() => source.setQueue("a", three().slice(0, 1)));
+      expect(await screen.findByText(why("this one waits"))).toBeTruthy();
+      act(() =>
+        source.put({ sessions: [session("a", { state: "stopped", queue: queueNow(source) })] }),
+      );
+      expect(screen.queryByText(why("this one waits"))).toBeNull();
+      expect(screen.getByText(waitingLine)).toBeTruthy();
+      expect(rowButtons(rows()[0]!)).toEqual(["Edit", "Send now", "Remove"]);
+    });
+
+    test("neither the line nor the button is there for an agent that takes them", async () => {
+      startQueue(three(), "working");
+      await openQueue();
+      expect(screen.queryByText(/takes no messages/)).toBeNull();
+      expect(rowButtons(rows()[0]!)).toEqual(["Move, 1 of 3", "Edit", "Send now", "Remove"]);
+    });
+
+    test("neither the line nor the button is there before the agents are listed", async () => {
+      const { source } = startQueue(three(), "working", deaf);
+      const listed = deferred<void>();
+      const list = source.listAgents.getMockImplementation()!;
+      source.listAgents.mockImplementation(async (...args) => {
+        await listed.promise;
+        return list(...args);
+      });
+      await openQueue();
+      expect(screen.queryByText(/takes no messages/)).toBeNull();
+      expect(rowButtons(rows()[0]!)).toEqual(["Move, 1 of 3", "Edit", "Remove"]);
+      await act(async () => listed.resolve());
+      expect(await screen.findByText(why("these wait"))).toBeTruthy();
+      expect(rowButton(rows()[0]!, "Stop and send")).not.toBeNull();
+    });
+
+    test("a server that cannot send a waiting message has the line without the button", async () => {
+      startQueue(three(), "working", { ...deaf, features: [queueEditsFeature] });
+      await openQueue();
+      expect(await screen.findByText(why("these wait"))).toBeTruthy();
+      expect(rowButtons(rows()[0]!)).toEqual(["Edit", "Remove"]);
+    });
+
+    test("the report of a subagent has no button and does not count for the line", async () => {
+      const text = 'Session "New shop" (b) ended its turn: done. The following report comes from';
+      startQueue(
+        [{ ...queueEntry("r1", "follow-up", text), from: { session: "b" } }, queueEntry("f1")],
+        "working",
+        deaf,
+      );
+      await openQueue();
+      expect(await screen.findByText(why("this one waits"))).toBeTruthy();
+      expect(rowButton(rows()[0]!, "Stop and send")).toBeNull();
+      expect(rowButton(rows()[1]!, "Stop and send")).not.toBeNull();
+    });
+
+    test("nothing is stopped for a message that cannot be sent", async () => {
+      const { source, stop } = await startStopping(
+        session("a", { state: "working", worktree: { branch: "work", state: "removed" } }),
+      );
+      const send = rowButton(rows()[0]!, "Stop and send")!;
+      expect(send.getAttribute("aria-disabled")).toBe("true");
+      press();
+      expect(stop).not.toHaveBeenCalled();
+      expect(source.sendQueued).not.toHaveBeenCalled();
+    });
+
+    test("Stop and send sends once the agent has stopped, and leaves the box alone", async () => {
+      const { source, user, stop, answer } = await startStopping();
+      const seen = [{ ...three()[0]!, revision: 4 }, ...three().slice(1)];
+      await act(async () => source.setQueue("a", seen));
+      await user.type(field(), "A draft");
+      press();
+      expect(stop).toHaveBeenCalledExactlyOnceWith("a");
+      expect(source.sendQueued).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(field());
+      const off = (at: number, name: string) => {
+        const button = rowButton(rows()[at]!, name)!;
+        return button.matches(":disabled") || button.getAttribute("aria-disabled") === "true";
+      };
+      for (const name of ["Edit", "Stop and send", "Remove"]) expect(off(0, name)).toBe(true);
+      expect([off(1, "Stop and send"), off(1, "Remove")]).toEqual([true, false]);
+      press();
+      await act(async () => answer());
+      expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", 4);
+      expect(stop).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(texts()).toEqual(["Two", "Three"]));
+      expect(field().value).toBe("A draft");
+    });
+
+    test("a stop that fails says why, and the message stays and is not sent", async () => {
+      const { source, answer } = await startStopping();
+      press();
+      await act(async () => answer(failure("It did not stop.")));
+      expect(await screen.findByText("It did not stop.")).toBeTruthy();
+      expect(source.sendQueued).not.toHaveBeenCalled();
+      expect(texts()).toEqual(["One", "Two", "Three"]);
+      expect(rowButton(rows()[0]!, "Stop and send")!.getAttribute("aria-disabled")).toBe("false");
+    });
+
+    test("a message that cannot be sent after the stop stays, with the reason and Send now", async () => {
+      const { source, answer } = await startStopping();
+      source.sendQueued.mockResolvedValueOnce(failure("The disk is full."));
+      press();
+      await act(async () => answer());
+      expect(await screen.findByText("The disk is full.")).toBeTruthy();
+      expect(texts()).toEqual(["One", "Two", "Three"]);
+      expect(rowButton(rows()[0]!, "Send now")!.getAttribute("aria-disabled")).toBe("false");
+      expect(screen.getByText(waitingLine)).toBeTruthy();
+    });
+
+    test("a message that the agent got before the stop goes away without a failure", async () => {
+      const { source, answer } = await startStopping();
+      source.sendQueued.mockImplementationOnce(async () => {
+        source.setQueue("a", three().slice(1));
+        return failed("That message is no longer waiting.", errorCode.notFound);
+      });
+      press();
+      const reads = source.queue.mock.calls.length;
+      await act(async () => answer());
+      await waitFor(() => expect(texts()).toEqual(["Two", "Three"]));
+      expect(source.queue.mock.calls.length).toBeGreaterThan(reads);
+      expect(screen.queryByText("That message is no longer waiting.")).toBeNull();
+    });
+
+    test("an agent that has just finished is not stopped", async () => {
+      const { source, stop } = await startStopping();
+      const send = rowButton(rows()[0]!, "Stop and send")!;
+      await act(async () => {
+        source.put({ sessions: [session("a", { state: "done", queue: queueNow(source) })] });
+        send.click();
+      });
+      expect(stop).not.toHaveBeenCalled();
+      expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", 0);
+    });
+
+    test("nothing is sent when the connection is lost during the stop", async () => {
+      const { source, answer } = await startStopping();
+      press();
+      act(() => source.disconnect());
+      await act(async () => answer());
+      expect(await screen.findByText(appFailures.not_connected)).toBeTruthy();
+      expect(source.sendQueued).not.toHaveBeenCalled();
+    });
+
+    test("background work is asked about first: Cancel does nothing, and Stop does both", async () => {
+      const hold = { reason: "Build", until: Date.now() + 3_600_000 };
+      const { source, user, stop, answer } = await startStopping(
+        session("a", { state: "working", hold }),
+      );
+      const question = () => screen.findByRole("dialog", { name: "Stop the background work?" });
+      press();
+      await user.click(within(await question()).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(stop).not.toHaveBeenCalled();
+      expect(rowButton(rows()[0]!, "Stop and send")!.getAttribute("aria-disabled")).toBe("false");
+      press();
+      await user.click(within(await question()).getByRole("button", { name: "Stop" }));
+      expect(stop).toHaveBeenCalledExactlyOnceWith("a");
+      expect(source.sendQueued).not.toHaveBeenCalled();
+      await act(async () => answer());
+      expect(source.sendQueued).toHaveBeenCalledExactlyOnceWith("a", "f1", 0);
+      await waitFor(() => expect(document.activeElement).toBe(field()));
+    });
   });
 
   test("a server without the new ways gets only what it knows", async () => {
@@ -2626,8 +2825,11 @@ describe("quote reply", () => {
 
     await user.click(screen.getByRole("button", { name: "Ask about this" }));
     expect(waits()?.textContent).toBe("small");
-    expect(document.activeElement).toBe(messageField());
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Comment" }));
     expect(screen.queryByRole("toolbar", { name: "Selected words" })).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(waits()?.textContent).toBe("small");
+    expect(document.activeElement).toBe(messageField());
 
     await openSession("b");
     expect(waits()).toBeNull();

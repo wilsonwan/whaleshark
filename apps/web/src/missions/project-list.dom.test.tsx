@@ -259,11 +259,12 @@ test("an archived card can only be made quiet or come back, with the pin of befo
   fireEvent.contextMenu(card("Old"));
   const entries = await screen.findAllByRole("menuitem");
   expect(entries.map((entry) => entry.textContent)).toEqual([
+    "Copy linkC",
     "Project settingsS",
     "NotificationsCoordinator and what needs you",
     "Bring backA",
   ]);
-  await user.click(entries[2]!);
+  await user.click(entries.at(-1)!);
   act(() =>
     source.put({
       sessions: [session("Old", { mission: { id: "Old".padEnd(22, "_") }, pinnedAt: 1 })],
@@ -305,7 +306,21 @@ test("the level of notices is chosen from a card, and a failed choice closes the
   expect((await row()).textContent).toBe("NotificationsNothing");
 });
 
-test("while a computer is away its projects can only be opened", async () => {
+test("the link of a card is copied from its menu, and a failure stands at the card", async () => {
+  const { user } = open();
+  fireEvent.contextMenu(card("Old"));
+  await user.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+  await screen.findByText("Copied");
+  expect(await navigator.clipboard.readText()).toBe("whaleshark://project/Old___________________");
+  await user.keyboard("{Escape}");
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("Denied"));
+  fireEvent.contextMenu(card("Letters"));
+  await user.click(await screen.findByRole("menuitem", { name: "Copy link" }));
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(own("Letters").getByText("Could not copy the link.")).toBeTruthy();
+});
+
+test("while a computer is away its projects can only be opened, and their links copied", async () => {
   const { user, source } = open();
   act(() =>
     source.missions!.sync({
@@ -323,6 +338,27 @@ test("while a computer is away its projects can only be opened", async () => {
   fireEvent.contextMenu(card("Letters"));
   for (const entry of await screen.findAllByRole("menuitem"))
     expect(entry.getAttribute("aria-disabled") === "true").toBe(
-      !entry.textContent.startsWith("Project settings"),
+      !/^(Copy link|Project settings)/.test(entry.textContent),
     );
+});
+
+test("a card that is opened loses the mark that a person set", async () => {
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { user, source } = open();
+  const isNew = () => own("Letters").queryByLabelText("Something new") !== null;
+  const setMark = () =>
+    act(async () => {
+      await source.markUnread("Letters");
+    });
+  await setMark();
+  expect(isNew()).toBe(true);
+  await user.click(card("Letters"));
+  act(() => showView({ kind: "missions" }));
+  expect(isNew()).toBe(false);
+  await user.click(card("Letters"));
+  await screen.findByRole("textbox", { name: "Message" });
+  await setMark();
+  act(() => showView({ kind: "missions" }));
+  expect(isNew()).toBe(true);
+  hasFocus.mockRestore();
 });

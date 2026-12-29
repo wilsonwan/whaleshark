@@ -599,6 +599,30 @@ class SideChatTest : ConversationFixture() {
     }
 
     @Test
+    fun aPartOfASideAnswerGoesToTheSideChatAndLeadsBackToItsAnswer() = runTest {
+        val fake = history(0)
+        compose.onNode(hasTestTag("quote-part") and inSheet).performClick()
+        repeat(3) { settle() }
+        tag("comment").performTextInput("Since when?")
+        tag("add-part").performClick()
+        repeat(3) { settle() }
+        box().assertIsFocused()
+        val label = compose.onNode(hasTestTag("excerpt-0") and inSheet)
+        label.assertTextEquals("Since when? · Recent answer").performClick()
+        repeat(3) { settle() }
+        tag("go-to-excerpt").performScrollTo().performClick()
+        repeat(6) { settle() }
+        compose.onNode(hasTestTag("marked-answer") and inSheet).assertExists()
+        tag("send-side-chat").performClick()
+        repeat(3) { settle() }
+        assertEquals(
+            "> Recent answer\n\nSince when?",
+            fake.params("sideChats.send").last().getValue("text").jsonPrimitive.content,
+        )
+        assertEquals(0, fake.count("sessions.send"))
+    }
+
+    @Test
     fun aDictatedQuestionGoesToTheSideChatAndClosingStopsTheMicrophone() = runTest {
         val mic = TestMicrophone()
         shadowOf(compose.activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)

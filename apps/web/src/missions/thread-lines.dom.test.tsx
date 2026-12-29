@@ -166,7 +166,7 @@ describe("the state in a line", () => {
         "Started the thread Windows installer, Waiting on you",
         "Started the thread Laptop between two networks, Working",
         "Started the thread Invite a friend by link, Idle",
-        "Started the thread Thread broken, Failed, working",
+        "Started the thread Thread broken, Failed, waiting on you",
         "Thread Pairing a phone, Resolved",
         "Thread Thread held, Stopped, Idle",
         "Thread First-run guide on the phone, Suggested",
@@ -218,6 +218,24 @@ describe("the state in a line", () => {
     expect(view()).toEqual({ kind: "session", id: "mine" });
   });
 
+  test("a session that was moved in or taken out is told on a line of its own", async () => {
+    const { user } = await open(
+      sourceWith([
+        asks("Go"),
+        says("I look."),
+        about("moved", mention("laptop")),
+        about("left", mention("gone", "Basket", "mine")),
+      ]),
+    );
+    await waitFor(() => line(/^Moved into the project: Laptop between two networks, /));
+    order("I look.", "Laptop between two networks", "Basket");
+    await user.click(line("Left the project: Basket"));
+    expect(view()).toEqual({ kind: "session", id: "mine" });
+    act(() => goBack());
+    await user.click(await waitFor(() => line(/^Moved into the project: Laptop/)));
+    expect(view()).toEqual(threadPlace("laptop"));
+  });
+
   test("before the project was read, a line has the name of that time and opens the thread", async () => {
     const source = sourceWith([asks("Go"), about("put-aside", mention("laptop", "Old name"))]);
     vi.spyOn(source.missions!, "known").mockReturnValue(undefined);
@@ -239,34 +257,6 @@ describe("the state in a line", () => {
     await user.click(await waitFor(() => line(/^Started the thread Laptop between/)));
     expect(view()).toEqual(threadPlace("laptop"));
     expect(chatPane().queryByText(/^Threads work on their own/)).toBeNull();
-  });
-});
-
-describe("suggested threads", () => {
-  test("are lines with the titles that open nothing until there is a session", async () => {
-    const source = sourceWith(
-      [asks("Go"), says("Shall I?"), about("suggested", mention("guide", "Guide", null))],
-      ({ mission }) => {
-        mission.parts = [partOf("guide", "next", { session: null, title: "Guide" })];
-        mission.named = { [idOf("guide")]: { suggestion: { card: "x" } } };
-      },
-    );
-    await open(source);
-    const row = await waitFor(() => chatPane().getByText("Guide"));
-    expect(row.closest("button, a")).toBeNull();
-    expect(row.closest("[data-column]")!.textContent).toContain("Suggested the thread Guide");
-  });
-
-  test("open the thread that was started from them", async () => {
-    const { user } = await open(
-      sourceWith([
-        asks("Go"),
-        says("Shall I?"),
-        about("suggested", mention("laptop", "Laptop", null)),
-      ]),
-    );
-    await user.click(await waitFor(() => line(/^Suggested the thread Laptop/)));
-    expect(view()).toEqual(threadPlace("laptop"));
   });
 });
 

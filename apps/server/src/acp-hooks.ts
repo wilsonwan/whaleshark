@@ -144,6 +144,11 @@ export interface AcpHooks {
   readonly omitInputFields?: readonly string[];
   readonly tool?: AcpToolHook;
   /**
+   * What the program itself says in a whole chunk of the agent's text: something that nobody needs
+   * to read, or that the model gave no answer. Undefined for the model's own words.
+   */
+  readonly programSays?: (chunk: string) => "aside" | "no-answer" | undefined;
+  /**
    * The agent's mode selected in full access: the one that asks least while still asking before it
    * runs a command. Absent: the agent's mode is left as it starts.
    */

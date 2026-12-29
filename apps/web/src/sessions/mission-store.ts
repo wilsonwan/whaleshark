@@ -4,6 +4,7 @@ import {
   missionKeptFilesFeature,
   missionLibraryFeature,
   missionLimitsFeature,
+  missionMessagesFeature,
   missionLooksFeature,
   missionNamesFeature,
   missionPauseFeature,
@@ -87,6 +88,7 @@ export function createMissions(request: Request) {
   let hasPause = false;
   let hasLimits = false;
   let keepsFiles = false;
+  let hasMessages = false;
   let generation = 0;
   const details = new Map<string, MissionDetail>();
   const made = new Map<string, Mission>();
@@ -104,6 +106,8 @@ export function createMissions(request: Request) {
     connection,
     supported,
     hasLooks,
+    /** Whether projects can write to each other here, kept while the connection is away. */
+    hasMessages,
     takesOnlyNames,
     /** Whether threads can be resolved and get a name here, kept while the connection is away. */
     editsThreads,
@@ -113,6 +117,8 @@ export function createMissions(request: Request) {
     undoesRules,
     /** Whether a memory file that is removed is kept, also while the connection is away. */
     keepsFiles,
+    /** Whether a person can start suggested threads here, kept while the connection is away. */
+    startsThreads,
   });
   let missions = read();
   let snapshot = { ...missions, threads };
@@ -133,7 +139,6 @@ export function createMissions(request: Request) {
     hasUsage = hasFeature(status, missionUsageFeature);
     hasPause = hasFeature(status, missionPauseFeature);
     hasLimits = hasFeature(status, missionLimitsFeature);
-    startsThreads = hasFeature(status, missionSuggestionsFeature);
     const next =
       status.source === "sample"
         ? 0
@@ -141,6 +146,7 @@ export function createMissions(request: Request) {
           ? status.state.connection
           : undefined;
     const looks = next === undefined ? hasLooks : hasFeature(status, missionLooksFeature);
+    const messages = next === undefined ? hasMessages : hasFeature(status, missionMessagesFeature);
     const names = next === undefined ? takesOnlyNames : hasFeature(status, missionNamesFeature);
     const has =
       hasFeature(status, missionsFeature) || (next === undefined && supported && rows.size > 0);
@@ -152,27 +158,33 @@ export function createMissions(request: Request) {
     const undoes =
       hasFeature(status, missionRuleChangesFeature) || (next === undefined && undoesRules);
     const keeps = hasFeature(status, missionKeptFilesFeature) || (next === undefined && keepsFiles);
+    const starts =
+      hasFeature(status, missionSuggestionsFeature) || (next === undefined && startsThreads);
     const isSame =
       next === connection &&
       has === supported &&
       looks === hasLooks &&
+      messages === hasMessages &&
       names === takesOnlyNames &&
       edits === editsThreads &&
       threadNames === namesThreads &&
       library === hasLibrary &&
       undoes === undoesRules &&
-      keeps === keepsFiles;
+      keeps === keepsFiles &&
+      starts === startsThreads;
     if (isSame) return;
     if (next !== connection) generation++;
     connection = next;
     supported = has;
     hasLooks = looks;
+    hasMessages = messages;
     takesOnlyNames = names;
     editsThreads = edits;
     namesThreads = threadNames;
     hasLibrary = library;
     undoesRules = undoes;
     keepsFiles = keeps;
+    startsThreads = starts;
     publish();
     if (next !== undefined) for (const id of wanted.keys()) void load(id);
   }
@@ -251,7 +263,8 @@ export function createMissions(request: Request) {
         !takesOnlyNames &&
         isIncomplete(params as Params<"missions.create">)) ||
       (pauseMethods.has(method) && !hasPause) ||
-      ("continueAfterLimit" in params && !hasLimits)
+      ("continueAfterLimit" in params && !hasLimits) ||
+      ("projectMessages" in params && !hasMessages)
     )
       throw new MissionError(tooOld, "unknown_method");
     if (method === "missions.update") {

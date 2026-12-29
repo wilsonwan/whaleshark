@@ -48,6 +48,8 @@ export const projectSide: SideRules = {
 
 /** Below this window width, in pixels, the menu of a session holds the buttons of the panes. */
 export const panesInMenuBelowWidth = 440;
+/** The same where the buttons of the window share the bar. */
+const panesInMenuBesideWindowButtons = 500;
 /** What the centre area keeps beside the tools pane in a window with no room for the sidebar. */
 const centreAlone = 560;
 export const bottomHeights = limitsOf(savedSettings["bottom.height"]);
@@ -109,6 +111,10 @@ export const sidebarOverlay = (window: WindowSize, side = toolsSide) =>
   window.width < side.sidebarOverBelow;
 
 export const panesInMenu = (window: WindowSize) => window.width < panesInMenuBelowWidth;
+
+/** Whether the bar of a thread is too short for its buttons, where it is the only bar of the window. */
+export const threadBarIsShort = (window: WindowSize, desktop: boolean) =>
+  window.width < (desktop ? panesInMenuBesideWindowButtons : panesInMenuBelowWidth);
 
 /** True when the sidebar, the centre area at its minimum and the pane at its minimum fit. */
 function fitsSidebarAndPane(state: LayoutState, window: WindowSize, side: SideRules) {

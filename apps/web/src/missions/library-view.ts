@@ -13,6 +13,9 @@ export const fileKinds: readonly { value: ShownKind; label: string }[] = [
   { value: "other", label: "Other" },
 ];
 
+/** What tells of which kind a file is. */
+export type KindFacts = Pick<MissionLibraryEntry, "kind" | "path" | "mediaType">;
+
 export interface LibraryAsked {
   /** The path of the open folder, empty for all files. */
   folder: string;
@@ -67,7 +70,7 @@ function kindOfType(type: string): FileKind | undefined {
 }
 
 /** The kind of a file, from its media type, and only then from the ending of its name. */
-export function kindOf({ mediaType, path }: MissionLibraryEntry): FileKind {
+export function kindOf({ mediaType, path }: Pick<KindFacts, "mediaType" | "path">): FileKind {
   const ending = /\.([^.]+)$/.exec(nameOf(path))?.[1]?.toLowerCase() ?? "";
   return (
     kindOfType(mediaType ?? "") ??

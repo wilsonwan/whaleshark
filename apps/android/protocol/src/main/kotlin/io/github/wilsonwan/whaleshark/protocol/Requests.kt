@@ -59,6 +59,9 @@ enum class Installation {
     DEVICE_TOOLS
 }
 
+/** The mission that a yes writes to. */
+data class MessageTarget(val mission: String, val title: String)
+
 data class ChosenApproval(val label: String, val allows: Boolean)
 
 data class QuestionOption(val label: String, val description: String?)
@@ -97,6 +100,8 @@ sealed class RequestDetails(val kind: String) {
         val outside: Boolean? = null,
         /** What a yes installs, for which it accepts the terms of the maker. */
         val installs: Installation? = null,
+        /** Then the input of [subject] is a message to that mission. */
+        val message: MessageTarget? = null,
     ) : RequestDetails("approval")
 
     data class Questions(val questions: List<Question>) : RequestDetails("question")
@@ -119,6 +124,22 @@ private fun readSubject(f: Fields): ApprovalSubject =
                 f.orNull("input", ::readString),
             )
         else -> invalid(f.at("kind"), "unknown subject")
+    }
+
+/** Null also for one that cannot be read. The request then shows as that of any other tool. */
+private fun Fields.messageTarget(): MessageTarget? =
+    try {
+        if ("message" !in json) null
+        else
+            fields("message").let {
+                val mission = it.string("mission")
+                val title = it.text("title", MissionLimits.TITLE)
+                MessageTarget(mission, title).takeIf {
+                    isMissionId(mission) && title.isNotBlank() && title.none(Char::isISOControl)
+                }
+            }
+    } catch (_: JsonReadException) {
+        null
     }
 
 private fun readQuestion(f: Fields): Question {
@@ -186,6 +207,7 @@ private fun readDetails(f: Fields): RequestDetails =
                 f.optional("edits", ::readBoolean),
                 f.optional("outside", ::readBoolean),
                 Installation.DEVICE_TOOLS.takeIf { f.textOrNull("installs") == "device-tools" },
+                f.messageTarget(),
             )
         }
         "question" ->

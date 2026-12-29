@@ -10,9 +10,19 @@ import {
 import { z } from "zod";
 import { takenKinds } from "../adapter.ts";
 import { cutString } from "../item-size.ts";
+import { goOnThere, type AskedStart } from "../missions/left-threads.ts";
+import type { StoredStart } from "../missions/suggestion-store.ts";
 import { chooseAnew } from "../missions/suggestions.ts";
+import { quietWords } from "../missions/quiet-words.ts";
 import { threadLink } from "../missions/thread-link.ts";
-import { ActionError, maxForwardedMessageLength, sender, type SentBy } from "../sessions.ts";
+import { waiting } from "../missions/waiting-starts.ts";
+import {
+  ActionError,
+  ListingError,
+  maxForwardedMessageLength,
+  sender,
+  type SentBy,
+} from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import {
   startSession,
@@ -27,8 +37,18 @@ const id = missionIdSchema.length(22);
 
 /** What a message to a thread is made of. */
 const messageInput = {
-  text: textInput(maxForwardedMessageLength).regex(/\S/u).optional(),
-  personsWords: z.boolean().optional(),
+  personsWords: z
+    .boolean()
+    .optional()
+    .describe(
+      "Pass on the person's message with its files, word for word. Set it when their message has one subject.",
+    ),
+  text: textInput(maxForwardedMessageLength)
+    .regex(/\S/u)
+    .optional()
+    .describe(
+      "With personsWords, a note of what the thread cannot know, left out when there is nothing. Without, the whole message in your words.",
+    ),
   begins: z.string().min(3).max(100).regex(/\S/u).optional(),
   wakeMe: z.boolean().optional(),
 };
@@ -65,8 +85,17 @@ interface Prepared {
 
 type PersonsWords = ReturnType<Conversation["missions"]["personMessage"]>;
 
-const linksTo = (server: Conversation, caller: string, { threads }: PersonsWords) =>
-  threads.map(({ id, title }) => threadLink({ id, title: server.scrub(caller, title) })).join(", ");
+const linksTo = (
+  server: Conversation,
+  caller: string,
+  { threads }: Pick<PersonsWords, "threads">,
+  maxTitle: number = missionLimits.partTitle,
+) =>
+  threads
+    .map(({ id, title }) =>
+      threadLink({ id, title: cutString(server.scrub(caller, title), maxTitle) }),
+    )
+    .join(", ");
 
 /** The message for a thread: the coordinator's own, or what the person wrote with its note. */
 function prepare(
@@ -90,6 +119,18 @@ function prepare(
   };
 }
 
+const maxLinks = 20;
+const maxListedTitle = 60;
+
+/** Refuses another thread while one that a changed message had started waits for the new words. */
+function checkGoesOn(server: Conversation, caller: string, asked: AskedStart) {
+  const threads = server.missions.goOnFirst(caller, asked).slice(0, maxLinks);
+  if (!threads.length) return;
+  const links = linksTo(server, caller, { threads }, maxListedTitle);
+  const waits = threads.some(({ id }) => server.missions.isInLine(caller, id));
+  throw new ListingError(errorCode.notAllowed, goOnThere(links, threads.length, waits));
+}
+
 const passedOn = ({ text, passed }: Prepared) =>
   passed && { passedOn: Array.from(text).slice(0, 100).join("") };
 
@@ -102,7 +143,12 @@ async function start(
   started: number,
 ) {
   server.missions.checkMayStart(caller);
-  const { part, title, text, personsWords, begins, wakeMe, ...choices } = given;
+  checkGoesOn(server, caller, given);
+  if (given.part !== undefined && server.missions.isInLine(caller, given.part))
+    return waiting(given.part);
+  const { part, title, text, personsWords, begins, wakeMe, ...chosen } = given;
+  const project = server.missions.coordinated(caller).id;
+  const choices = { ...chosen, folder: server.missions.folderNamed(project, chosen.folder) };
   const kept = part === undefined ? undefined : server.missions.keptSuggestion(caller, part);
   const { agent, model, thinkingLevel, folder, worktree, baseBranch, branch } = kept
     ? chooseAnew(kept.start, choices)
@@ -122,7 +168,7 @@ async function start(
         );
       });
   const note = message.passed?.forwarded.note;
-  const place = server.missions.reserve(caller, {
+  const wanted = {
     part,
     title:
       title && cutString(server.scrub(caller, withThreadTitles(title)), missionLimits.partTitle),
@@ -131,7 +177,18 @@ async function start(
     agent,
     model,
     thinkingLevel,
-  });
+  };
+  if (server.missions.mustWait(caller, part)) {
+    const start: StoredStart = {
+      ...(kept ? chooseAnew(kept.start, choices) : { ...choices, planned: true }),
+      ...(usesTask && kept!.start.changed && { changed: true }),
+      ...(!usesTask && { message: { text: message.text, ...message.passed } }),
+      ...(wakeMe && { wakeMe }),
+    };
+    const thread = await server.missions.putInLine(caller, wanted, start, signal);
+    return { ...waiting(thread), ...passedOn(message) };
+  }
+  const place = server.missions.reserve(caller, wanted);
   let sent = false;
   try {
     const result = await startSession(
@@ -175,6 +232,9 @@ function openQuestion(server: Conversation, session: string): string | undefined
   );
 }
 
+/** Reaches the coordinator at the moment when it would write that it passed something on. */
+const lineNote = `The person sees a line for this. If you have nothing else to tell them, write only ${quietWords}.`;
+
 async function followUp(
   server: Conversation,
   caller: string,
@@ -209,7 +269,7 @@ async function followUp(
       ...(message.passed && { forwarded: message.passed.forwarded }),
     },
   };
-  const result = { thread, session };
+  const result = { thread, session, note: lineNote };
   if (request !== undefined) {
     const written = server.forwarded(caller, message.text, maxWrittenLength);
     const takes = { ...takenKinds(adapter), audio: false };
@@ -255,7 +315,7 @@ export const threadTools = [
   tool({
     name: "mission_start_session",
     title: "Start a thread",
-    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. The task goes in text as the first message. For a suggestion that the person said yes to, its id as part is enough: text and all that you leave out comes from the suggestion. ${personsWordsHelp} The thread gets the goal, rules and memory by itself, and at most your permissions. It uses the agent and model that the person chose for the project; give others only when the person wants them for this task. ${wakeMeHelp} Refused while as many threads work as the person allows: a task with a title is then kept in the plan. You are woken when there is news.`,
+    description: `For the coordinator of a project: start a thread for a new subject with a title, or for work in the plan with its part. When the person's message has one subject, begin the thread with personsWords, also when it says things like “in a new thread”: it gets their latest message with its files, word for word, or with begins, its first words, an earlier one. text is then a note of what else it has to know: what “the first of them” means, how to commit, which files belong to others. Write the task yourself only when the message has several subjects or the work does not come from one. For a suggestion that the person said yes to, its id as part is enough. The thread gets the goal, rules and memory by itself, and at most your permissions. Give another agent or model only when the person wants it for this task. folder takes the name or id of a folder. ${wakeMeHelp} Without room it waits in line and starts by itself. You are woken when there is news.`,
     input: startInput,
     askFirst: true,
     run: start,
@@ -272,7 +332,7 @@ export const threadTools = [
     name: "mission_reports",
     title: "Choose when to report on threads",
     description:
-      "For the coordinator of a project: set each to true when the person wants to hear of each thread as soon as it is done, and to false when they want one message once no thread works any more, which is how it is at first.",
+      "For the coordinator of a project: set each to true when the person wants to hear of each thread as soon as it is done, and to false when they want one message once no thread works any more, which is how it is at first. “Only tell me when something is finished” is a wish for that one message, so leave it as it is.",
     input: z.strictObject({ each: z.boolean() }),
     run(server, caller, { each }) {
       server.missions.setReports(server.missions.coordinated(caller).id, each);
@@ -283,11 +343,15 @@ export const threadTools = [
     name: "mission_close",
     title: "Resolve this thread",
     description:
-      "For a thread of a project: call it when the task is finished and there is nothing to look at, then write your last message. The thread is resolved when this turn ends well. Refused while it has an open pull request.",
-    input: z.strictObject({}),
-    run(server, caller) {
-      server.missions.closeThread(caller);
-      return { resolves: "when this turn ends" };
-    },
+      "For a thread of a project: call it when the task is finished, no file was made or changed, and there is nothing else to look at, then write your last message. The thread is resolved when this turn ends well. It stays open when there is something to look at, and a file is that also when it is committed or merged. Refused while it has an open pull request.",
+    input: z.strictObject({
+      changedFiles: z
+        .boolean()
+        .optional()
+        .describe(
+          "Always say it. true when any file was made, changed, moved or removed in this thread, also with a command, and also when it is committed or merged by now. Files that were only there for the work itself and are gone, or lie in a temporary folder, do not count.",
+        ),
+    }),
+    run: (server, caller, { changedFiles }) => server.missions.closeThread(caller, changedFiles),
   }),
 ];

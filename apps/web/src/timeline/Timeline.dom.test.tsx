@@ -2897,6 +2897,26 @@ describe("the timeline in the app", () => {
       expect(hides).toEqual([true, true, true, true]);
     });
 
+    test("only the message under the pointer or with the focus shows its time and buttons", async () => {
+      setUp({
+        items: [userDraft("u1"), agentDraft("a1", "One"), agentDraft("a2", "Two"), userDraft("u2")],
+      });
+      const region = await open();
+      const lines = [...region.querySelectorAll("[data-meta]")];
+      expect(lines).toHaveLength(3);
+      for (const line of lines) {
+        const own = line.closest("article")!;
+        const groups: Element[] = [];
+        for (let around = line.parentElement; around; around = around.parentElement)
+          if (around.classList.contains("group/message")) groups.push(around);
+        expect(groups).toEqual([own]);
+        expect(own.querySelectorAll("[data-meta]")).toHaveLength(1);
+        const conditions = [...line.classList].filter((name) => /^group-(hover|has)/.test(name));
+        expect(conditions).toHaveLength(2);
+        for (const condition of conditions) expect(condition).toMatch(/\/message:opacity-100$/);
+      }
+    });
+
     test("an answer has no buttons while the agent still works on it", async () => {
       setUp({
         items: [userDraft("u1"), agentDraft("a1", "One")],

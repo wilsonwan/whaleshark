@@ -143,10 +143,10 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
     private fun scrollTo(name: String) =
         tag("overview-list").performScrollToNode(hasTestTag(name)).let { tag(name) }
 
-    private fun TestScope.openWorker() {
+    private fun TestScope.openWorker(beside: Boolean = false) {
         scrollTo("thread-${ScriptedMissions.id("pay")}").performClick()
         settle()
-        assertAt("worker")
+        assertAt("worker", beside)
     }
 
     private fun TestScope.openSubagent(id: String) {
@@ -162,9 +162,9 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         settle()
     }
 
-    private fun assertAt(session: String) {
+    private fun assertAt(session: String, beside: Boolean = false) {
         tag("conversation").assertExists()
-        tag("overview").assertDoesNotExist()
+        if (beside) tag("overview-beside").assertExists() else tag("overview").assertDoesNotExist()
         tag("menu-Session $session").assertExists()
     }
 
@@ -398,12 +398,12 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
     @Config(qualifiers = "w1000dp-h800dp")
     fun aWideWindowLeadsBackByTheSameRule() = runTest {
         open()
-        overview()
-        openWorker()
+        chat()
+        openWorker(beside = true)
         tag("project-$shop").assertIsSelected()
         back()
-        assertOverview()
-        back()
+        assertAt("chat", beside = true)
+        go("project-overview")
         openSubagent("scout")
         back()
         assertChat()
@@ -424,8 +424,8 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         change(missions.add("made-1", "Kite school", icon, session = "coach"))
     }
 
-    private fun assertCoach() {
-        assertAt("coach")
+    private fun assertCoach(beside: Boolean = false) {
+        assertAt("coach", beside)
         compose.onNode(isHeading() and hasText("Kite school", substring = true)).assertExists()
         tag(STARTING).assertDoesNotExist()
     }
@@ -457,9 +457,9 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
     fun theChatOpensDirectlyBesideTheListOfAWideWindow() = runTest {
         val gate = startHeld(open())
         watch { gate.complete(Unit) }
-        assertEquals(setOf("conversation"), seen)
+        assertEquals(setOf("conversation", "overview"), seen)
         assertEquals(1, lists)
-        assertCoach()
+        assertCoach(beside = true)
         tag("project-$made").assertIsSelected()
     }
 
@@ -473,7 +473,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         fillIn()
         watch { tap("project-send") }
         assertEquals(setOf(STARTING), seen)
-        compose.onNode(isHeading() and hasText("🪁 Kite school")).assertExists()
+        compose.onNode(isHeading() and hasText("Kite school")).assertExists()
         compose.onNodeWithText(NOT_STARTED).assertExists()
         tag("message").assertDoesNotExist()
         fake.change(answer)
@@ -633,7 +633,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
             )
         compose.runOnUiThread { repeat(2) { assertTrue(press()) } }
         settle()
-        tag("project-send").assertTextEquals("Starting…").assertIsNotEnabled()
+        tag("project-send").assertTextEquals("Creating…").assertIsNotEnabled()
         tag("project-title").assertIsNotEnabled()
         turn(900, 400)
         settle()
@@ -690,9 +690,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         tag("project-$made").assertIsSelected()
         fake.coordinatorStarts()
         settle()
-        assertOverview()
-        back()
-        assertCoach()
+        assertCoach(beside = true)
         tag("project-$made").assertIsSelected()
         go("project-new")
         tag("project-form").assertExists()
@@ -742,7 +740,7 @@ class ProjectPagesTest : ShellFixture(ConversationClock.rule()) {
         tag(old).assertExists()
         fake.coordinatorStarts()
         settle()
-        assertCoach()
+        assertCoach(beside = true)
         tag(old).assertExists()
         back()
         tag(old).assertExists()

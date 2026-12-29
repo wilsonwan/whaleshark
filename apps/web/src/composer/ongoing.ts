@@ -69,6 +69,12 @@ const boxShown = (draft: Draft) =>
 /** Whether Escape is meant for the box, and not for something in front of it. */
 export const boxInFront = (draft: Draft) => boxShown(draft) && !overlayOpen();
 
+/** The draft that something is dictated or recorded into, in a box in front that `place` holds. */
+export const draftInFrontIn = (place: Element): Draft | undefined =>
+  entries.findLast(
+    ({ draft, over }) => !over && boxInFront(draft) && place.contains(boxes.get(draft)!.element()),
+  )?.draft;
+
 function phaseOf({ draft }: Entry): Away["phase"] | undefined {
   const bar = draft.read().dictation;
   switch (bar?.kind) {
@@ -210,6 +216,9 @@ export function closeBox(draft: Draft, because: string): boolean {
   publish();
   return true;
 }
+
+/** Puts the focus into the box of a draft, while it is drawn. */
+export const focusBox = (draft: Draft) => boxes.get(draft)?.element()?.focus();
 
 /** Tells whether the box is on the screen while it is mounted. `open` brings back what it is in. */
 export function useBox(draft: Draft, field: RefObject<HTMLElement | null>, open?: () => void) {

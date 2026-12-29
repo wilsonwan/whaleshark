@@ -1,4 +1,4 @@
-import type { AgentVariable } from "@whaleshark/protocol";
+import type { AgentVariable, SavedCommand } from "@whaleshark/protocol";
 import { act, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { useFastClock } from "../test/fast-clock";
@@ -177,8 +177,11 @@ describe("Projects page", () => {
       act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [test] }] }));
       await press("Save");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [test],
-        commands: [test, { name: "Build", line: "make" }],
+        expectedCommands: [{ ...test, page: null }],
+        commands: [
+          { ...test, page: null },
+          { name: "Build", line: "make", page: null },
+        ],
       });
     });
 
@@ -202,7 +205,7 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make" }],
+        commands: [{ name: "Build", line: "make", page: null }],
       });
     });
 
@@ -236,7 +239,7 @@ describe("Projects page", () => {
       await press("Save");
       expect(save).toHaveBeenCalledWith("a", {
         expectedCommands: [],
-        commands: [{ name: "Build", line: "make" }],
+        commands: [{ name: "Build", line: "make", page: null }],
       });
       await press("Edit Build");
       await user.type(panel.getByLabelText("Command"), " all");
@@ -244,10 +247,113 @@ describe("Projects page", () => {
       expect(await panel.findByText("make all")).toBeTruthy();
       await press("Remove Build");
       expect(save).toHaveBeenLastCalledWith("a", {
-        expectedCommands: [{ name: "Build", line: "make all" }],
+        expectedCommands: [{ name: "Build", line: "make all", page: null }],
         commands: [],
       });
     });
+    test("the page of a command is saved, changed and cleared", async () => {
+      const { user, panel, press, save } = await openCommands();
+      const field = () => panel.getByLabelText<HTMLInputElement>("Page");
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Dev");
+      await user.type(panel.getByLabelText("Command"), "make dev");
+      await user.type(field(), "5173");
+      await press("Save");
+      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+      expect(save).toHaveBeenLastCalledWith("a", { expectedCommands: [], commands: [dev] });
+      expect(await panel.findByText("localhost:5173")).toBeTruthy();
+
+      await press("Edit Dev");
+      expect(field().value).toBe("localhost:5173");
+      await user.type(field(), "/admin");
+      await press("Save");
+      const admin = { ...dev, page: "http://localhost:5173/admin" };
+      expect(save).toHaveBeenLastCalledWith("a", { expectedCommands: [dev], commands: [admin] });
+      expect(await panel.findByText("localhost:5173/admin")).toBeTruthy();
+
+      await press("Edit Dev");
+      await user.clear(field());
+      await press("Save");
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [admin],
+        commands: [{ ...dev, page: null }],
+      });
+      await waitFor(() => expect(panel.queryByText(/localhost/)).toBeNull());
+    });
+
+    test("a page that changed elsewhere while the form was open is not overwritten", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      const dev = { name: "Dev", line: "make dev", page: "http://localhost:5173/" };
+      const put = (...commands: SavedCommand[]) =>
+        act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands }] }));
+      put(dev);
+      await press("Edit Dev");
+      await user.type(panel.getByLabelText("Command"), " all");
+      const newer = { ...dev, page: "http://localhost:3000/" };
+      put(newer);
+      await press("Save");
+      expect(save).not.toHaveBeenCalled();
+      expect(panel.getByRole("alert").textContent).toBe("This command changed or was removed.");
+      expect(panel.getByLabelText<HTMLInputElement>("Command").value).toBe("make dev all");
+
+      await press("Cancel");
+      await press("Edit Dev");
+      const docs = { name: "Docs", line: "make docs" };
+      put(newer, { ...docs, page: "http://localhost:4000/" });
+      await user.type(panel.getByLabelText("Command"), " all");
+      await press("Save");
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [newer, { ...docs, page: "http://localhost:4000/" }],
+        commands: [
+          { ...newer, line: "make dev all" },
+          { ...docs, page: "http://localhost:4000/" },
+        ],
+      });
+    });
+
+    test("a page on another computer is refused on saving, and the draft stays", async () => {
+      const { user, panel, press, save } = await openCommands();
+      await press("Add command");
+      await user.type(panel.getByLabelText("Name"), "Dev");
+      await user.type(panel.getByLabelText("Command"), "make dev");
+      const field = panel.getByLabelText<HTMLInputElement>("Page");
+      await user.type(field, "example.com:5173");
+      await press("Save");
+      expect(save).not.toHaveBeenCalled();
+      expect(panel.getByRole("alert").textContent).toBe(
+        "The page takes a port or an address on this session’s computer.",
+      );
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(field.value).toBe("example.com:5173");
+      expect(panel.getByLabelText<HTMLInputElement>("Command").value).toBe("make dev");
+      await user.clear(field);
+      expect(field.getAttribute("aria-invalid")).toBe("false");
+      expect(panel.queryByRole("alert")).toBeNull();
+    });
+
+    test("without command-pages there is no page, and none is sent", async () => {
+      const { source, user, panel, press, save } = await openCommands();
+      vi.spyOn(source, "getConnection").mockReturnValue({
+        source: "server",
+        state: connectedState(1, "1", ["folder-commands"]),
+        machine: "Computer",
+        live: true,
+        tooOld: false,
+      });
+      const dev = { name: "Dev", line: "make dev" };
+      const saved = { ...dev, page: "http://localhost:5173/" };
+      act(() => source.put({ projects: [{ ...project("a", "Alpha"), commands: [saved] }] }));
+      expect(panel.queryByText("localhost:5173")).toBeNull();
+      await press("Edit Dev");
+      expect(panel.queryByLabelText("Page")).toBeNull();
+      await user.type(panel.getByLabelText("Command"), " all");
+      await press("Save");
+      expect(save).toHaveBeenLastCalledWith("a", {
+        expectedCommands: [dev],
+        commands: [{ ...dev, line: "make dev all" }],
+      });
+    });
+
     test("Variables changes the project's variables through the source", async () => {
       const { user, source, dialog, open } = await openAlpha();
       const save = vi.spyOn(source, "setProjectVariables");

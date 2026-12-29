@@ -156,11 +156,12 @@ export const forEveryDeviceExamples: readonly {
 
 const price = { agent: null, model: "Large", input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
 
-/** The value that the parts of a setting make on a computer that has `preferences`. */
+/** The value that the parts of a setting make on a computer that has `now`. */
 export const settingOfPartsExamples: readonly {
   setting: FollowedSetting;
   parts: Readonly<Record<string, unknown>>;
-  preferences?: Readonly<Record<string, object>>;
+  /** What the server has before, or none. */
+  now?: Readonly<Record<string, object>>;
   value: unknown;
 }[] = [
   { setting: "branchPrefix", parts: { "": "feat/" }, value: "feat/" },
@@ -172,9 +173,24 @@ export const settingOfPartsExamples: readonly {
   },
   { setting: "onlyModels", parts: { fake: ["b", "a"] }, value: { fake: ["b", "a"] } },
   {
+    setting: "agentDetails",
+    parts: {
+      codex: { name: "Second", colour: "#3a6fe0", later: 1 },
+      fake: { name: "First" },
+      bad: { colour: "blue" },
+      none: { removed: true },
+      "fake/x": { name: "Other" },
+    },
+    now: { fake: { colour: "#d14343", removed: true }, other: { name: "Gone" } },
+    value: {
+      fake: { name: "First", removed: true },
+      codex: { name: "Second", colour: "#3a6fe0" },
+    },
+  },
+  {
     setting: "agentPreferences",
     parts: { fake: { hidden: ["b"] }, "fake/a/new": { name: "New" }, "other/x": {} },
-    preferences: {
+    now: {
       fake: { off: true, hidden: ["a"], order: ["a"], startWith: "a", env: [] },
       third: { hidden: ["c"] },
     },
@@ -270,6 +286,28 @@ export const meetingExamples: readonly {
       [`server.${word}`]: { value: whale(["whale shark", "wale"]) },
       "server.favorites/fake/a": { value: { name: "A" }, at: 0, count: 1 },
       "server.favorites/fake/b": { value: { name: "B" }, at: 0, count: 1 },
+    },
+    differed: {},
+  },
+  {
+    says: "names and colours of agents join without a question",
+    now,
+    computers: [
+      {
+        computer: "kiln",
+        settings: [
+          made("a", "agentDetails/fake", { name: "Night shift" }, now - 2000),
+          made("a", "agentDetails/codex", { colour: "#2e9457" }, now - 2000),
+        ],
+      },
+      {
+        computer: "forge",
+        settings: [made("f", "agentDetails/fake", { name: "Day shift" }, now - 1000)],
+      },
+    ],
+    ends: {
+      "server.agentDetails/fake": { value: { name: "Day shift" }, at: now - 1000, count: 0 },
+      "server.agentDetails/codex": { value: { colour: "#2e9457" }, at: now - 2000, count: 0 },
     },
     differed: {},
   },

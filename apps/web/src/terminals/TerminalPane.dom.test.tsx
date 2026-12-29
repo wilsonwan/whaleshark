@@ -19,6 +19,7 @@ import { getOverlays } from "../shell/overlays";
 import { showToolsTab } from "../shell";
 import { restoreRealTimers } from "../test/timers";
 import { useFastClock } from "../test/fast-clock";
+import { layOutTabs } from "../test/tab-widths";
 
 beforeAll(() => import("./Screen"));
 beforeEach(useFastClock);
@@ -506,13 +507,7 @@ test("terminals whose names do not fit are chosen from a menu, and get the keybo
   await ready();
   await user.click(button("New terminal"));
   await ready("Terminal 2");
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(130);
-  vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(130);
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.dataset.tabSlot || this.role === "tab" ? 90 : 0;
-  });
+  layOutTabs({ bar: 130, tab: () => 90 });
   await user.click(button("New terminal"));
   await ready("Terminal 3");
   expect(within(screen.getByRole("tablist", { name: "Terminals" })).getAllByRole("tab")).toEqual([

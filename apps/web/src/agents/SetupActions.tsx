@@ -5,7 +5,7 @@ import type { Agent } from "../sessions";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/classes";
 import { IconButton } from "../ui/IconButton";
-import { installWords } from "./InstallNote";
+import { installWords, type Look } from "./InstallNote";
 import type { Setups } from "./runs";
 import { offers, titleFor, unattended, type Action } from "./setup";
 import type { Selection } from "./SetupDialog";
@@ -42,7 +42,7 @@ export function SetupActions({
    * its place says itself what an install is doing.
    */
   on?: string;
-  look?: "row" | "card" | "single";
+  look?: Look;
 }) {
   const pressed = useRef(false);
   const cancel = useRef<HTMLButtonElement>(null);

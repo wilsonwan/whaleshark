@@ -56,9 +56,10 @@ export const toolTabKeys: Record<ToolTab, string> = {
   "side-chat": "A",
 };
 
-/** The tab a letter key opens, matched without regard to case. */
-export function tabForKey(key: string): ToolTab | undefined {
-  return toolTabs.find((tab) => toolTabKeys[tab] === key.toUpperCase());
+interface ClosedTab {
+  tab: ToolTab;
+  /** Its index among the open tabs when it was closed. */
+  place: number;
 }
 
 export interface TabArrangement {
@@ -66,6 +67,8 @@ export interface TabArrangement {
   open: readonly ToolTab[];
   /** The one of them that was shown last. */
   selected?: ToolTab;
+  /** The tabs that were closed and not opened again, the last closed one at the end. */
+  closed?: readonly ClosedTab[];
   /** The pane's width for this session, in pixels, once it was resized while the session was shown. */
   width?: number;
 }
@@ -81,6 +84,22 @@ export function isToolTab(value: unknown): value is ToolTab {
   return typeof value === "string" && (toolTabs as readonly string[]).includes(value);
 }
 
+const without = (closed: readonly ClosedTab[] = [], tab: ToolTab) =>
+  closed.filter((one) => one.tab !== tab);
+
+const withClosed = (closed: readonly ClosedTab[]) => (closed.length > 0 ? { closed } : {});
+
+function readClosed(value: unknown, open: readonly ToolTab[]) {
+  let closed: readonly ClosedTab[] = [];
+  for (const entry of Array.isArray(value) ? value : []) {
+    const { tab, place } = (entry ?? {}) as Record<string, unknown>;
+    if (!isToolTab(tab) || open.includes(tab)) continue;
+    if (typeof place !== "number" || !Number.isInteger(place) || place < 0) continue;
+    closed = [...without(closed, tab), { tab, place }];
+  }
+  return withClosed(closed);
+}
+
 function parse(text: string | null): Record<string, TabArrangement> {
   if (text === null) return {};
   let raw: unknown;
@@ -93,12 +112,13 @@ function parse(text: string | null): Record<string, TabArrangement> {
   const result: Record<string, TabArrangement> = {};
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value !== "object" || value === null) continue;
-    const { tabs, selected, width } = value as Record<string, unknown>;
+    const { tabs, selected, width, closed } = value as Record<string, unknown>;
     const open = Array.isArray(tabs) ? [...new Set(tabs.filter(isToolTab))] : [];
     result[key] = {
       open,
       ...(isToolTab(selected) && open.includes(selected) && { selected }),
       ...(typeof width === "number" && Number.isFinite(width) && width > 0 && { width }),
+      ...readClosed(closed, open),
     };
   }
   return result;
@@ -152,21 +172,36 @@ function change(session: string, update: (current: TabArrangement) => TabArrange
 }
 
 export function closeToolTab(session: string, tab: ToolTab) {
-  change(session, ({ selected, ...current }) => ({
-    ...current,
-    open: current.open.filter((t) => t !== tab),
-    ...(selected !== undefined && selected !== tab && { selected }),
-  }));
+  change(session, ({ selected, closed = [], ...current }) => {
+    const place = current.open.indexOf(tab);
+    return {
+      ...current,
+      open: current.open.filter((t) => t !== tab),
+      ...(selected !== undefined && selected !== tab && { selected }),
+      ...withClosed(place === -1 ? closed : [...without(closed, tab), { tab, place }]),
+    };
+  });
+}
+
+/** Opens a closed tab where it was, or at the end of a shorter row, and makes it the selected one. */
+export function reopenToolTab(session: string, tab: ToolTab) {
+  change(session, ({ closed = [], ...current }) => {
+    const place = closed.find((one) => one.tab === tab)?.place ?? current.open.length;
+    const open = current.open.filter((t) => t !== tab);
+    open.splice(place, 0, tab);
+    return { ...current, open, selected: tab, ...withClosed(without(closed, tab)) };
+  });
 }
 
 /** Opens a tab, unless it is open, and makes it the selected one. */
 export function openToolTab(session: string, tab: ToolTab) {
   const { open, selected } = arrangementFor(session);
   if (selected === tab && open.includes(tab)) return;
-  change(session, (current) => ({
+  change(session, ({ closed, ...current }) => ({
     ...current,
     open: open.includes(tab) ? open : [...open, tab],
     selected: tab,
+    ...withClosed(without(closed, tab)),
   }));
 }
 

@@ -214,7 +214,7 @@ internal fun ProjectPage(
             projectSessions(rows, sources, now, several, sheet, sessionsMenu)
             if (reachable.isNotEmpty())
                 item("start") {
-                    Column { ProjectStart(sheet, reachable, keeping, several) }
+                    Column { ProjectStart(sheet, projects, reachable, keeping, several) }
                 }
             for (one in reachable) {
                 if (FOLDER_COMMANDS in one.connection.features)

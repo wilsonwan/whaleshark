@@ -174,8 +174,11 @@ class MissionsTest {
         val mission = whole.obj("mission")
         assertNull(detail().mission.pausedAt)
         assertEquals(true, detail().mission.continueAfterLimit)
-        val before = JsonObject(mission - "pausedAt" - "continueAfterLimit")
-        assertNull(detail(whole.with("mission", before)).mission.continueAfterLimit)
+        assertEquals(true, detail().mission.projectMessages)
+        val before = JsonObject(mission - "pausedAt" - "continueAfterLimit" - "projectMessages")
+        val old = detail(whole.with("mission", before)).mission
+        assertNull(old.continueAfterLimit)
+        assertNull(old.projectMessages)
         assertNotNull(
             Missions.pause(id, true).method.result(results("missions.pause").first()).pausedAt
         )
@@ -380,7 +383,7 @@ class MissionsTest {
     fun aColourIsReadAndAnyOtherValueIsNone() {
         val data = directory.first { it.str("kind") == "mission" }.obj("data")
         fun listed(value: JsonObject) = (entity("mission", value) as EntityData.Mission).color
-        fun read(value: JsonObject) = detail(whole.with("mission", value)).mission.color
+        fun read(value: JsonObject) = detail(whole.with("mission", value)).mission.plan.color
         val raw = whole.obj("mission")
         for (color in MissionColor.entries) {
             assertEquals(color, listed(data.with("color", color.wire)))
@@ -472,8 +475,26 @@ class MissionsTest {
     }
 
     @Test
-    fun theCallsAreThoseOfTheDesktopWithoutColours() {
-        val sent = JsonObject(params("missions.create").first() - "color")
+    fun aColourGoesWithANewProjectAndWithAChange() {
+        val plain = detail().mission.plan.copy(color = null)
+        val red = plain.copy(color = MissionColor.RED)
+        assertFalse("color" in Missions.create(plain).params)
+        assertEquals(JsonPrimitive("red"), Missions.create(red).params["color"])
+
+        fun change(from: MissionPlan, to: MissionPlan) =
+            Missions.change(id, from, to, checkOriginal = true)!!.params
+        val chosen = change(plain, red)
+        assertEquals(JsonPrimitive("red"), chosen["color"])
+        assertEquals(JsonObject(emptyMap()), chosen["ifUnchanged"])
+        val gone = change(red, plain)
+        assertEquals(JsonPrimitive(""), gone["color"])
+        assertEquals(buildJsonObject { put("color", "red") }, gone["ifUnchanged"])
+        assertFalse("color" in change(red, red.copy(title = "Kites")))
+    }
+
+    @Test
+    fun theCallsAreThoseOfTheDesktop() {
+        val sent = params("missions.create").first()
         val mission = detail().mission
         assertEquals(sent, Missions.create(mission.plan.copy(mode = PermissionMode.AUTO)).params)
 
@@ -481,7 +502,10 @@ class MissionsTest {
         assertNull(Missions.change(id, plan, plan.copy(coordinator = MissionAgent("other"))))
         assertEquals(
             params("missions.update").filterNot {
-                "color" in it || "notify" in it || "continueAfterLimit" in it
+                "color" in it ||
+                    "notify" in it ||
+                    "continueAfterLimit" in it ||
+                    "projectMessages" in it
             },
             listOf(
                     plan.copy(rules = "- Decide by yourself."),
@@ -497,6 +521,10 @@ class MissionsTest {
                     val from = if (index < 2) plan else plan.copy(worker = MissionAgent("other"))
                     Missions.change(id, from, next)?.params
                 },
+        )
+        assertEquals(
+            params("missions.update").single { "projectMessages" in it },
+            Missions.messages(id, false).params,
         )
         assertEquals(
             params("missions.archive"),

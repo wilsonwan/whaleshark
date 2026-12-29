@@ -23,9 +23,14 @@ const val MISSION_USAGE = "mission-usage"
 const val MISSION_THREAD_EDITS = "mission-thread-edits"
 const val MISSION_RULE_CHANGES = "mission-rule-changes"
 const val MISSION_THREAD_ITEMS = "mission-thread-items"
+
+/** With it, the name that a person gives the session of a thread is the name of the thread too. */
+const val MISSION_THREAD_NAMES = "mission-thread-names"
+
 const val MISSION_NOTICES = "mission-notices"
 const val MISSION_PAUSE = "mission-pause"
 const val MISSION_LIMITS = "mission-limits"
+const val MISSION_MESSAGES = "mission-messages"
 const val MISSION_SUGGESTIONS = "mission-suggestions"
 
 /** How much a mission notifies. */
@@ -116,12 +121,31 @@ data class ThreadMention(
     val about: String? = null,
 )
 
-/** What happened since the coordinator was woken up last, and the [threads] that it is about. */
+/**
+ * A file that a [thread] made or changed. The [path] is relative to the folder of the [session],
+ * the [size] is the one when it was told, and a null [mediaType] is not known. A [change] that this
+ * version does not know is read as modified.
+ */
+data class NewsFile(
+    val thread: String,
+    val session: String,
+    val path: String,
+    val change: ChangeKind,
+    val size: Long,
+    val mediaType: String?,
+)
+
+/**
+ * What happened since the coordinator was woken up last, the [threads] that it is about, and the
+ * [files] that came out of these. There were [moreFiles] beside those.
+ */
 data class MissionNews(
     val reported: Long,
     val merged: Long,
     val decided: Long,
     val threads: List<ThreadMention> = emptyList(),
+    val files: List<NewsFile> = emptyList(),
+    val moreFiles: Long = 0,
 ) {
     /** Each thread has its first place and is called what it was called last. */
     operator fun plus(other: MissionNews) =
@@ -130,6 +154,8 @@ data class MissionNews(
             merged + other.merged,
             decided + other.decided,
             (threads + other.threads).associateBy { it.id }.values.toList(),
+            files + other.files,
+            moreFiles + other.moreFiles,
         )
 }
 
@@ -156,6 +182,8 @@ data class MissionPlan(
     val rules: String = DEFAULT_MISSION_RULES,
     /** The most that its sessions may have, or null for the default of the computer. */
     val mode: PermissionMode? = null,
+    /** Null for none, and for a word this version does not know. */
+    val color: MissionColor? = null,
 )
 
 /** How the coordinator checked that the goal is reached, and what could come [next]. */
@@ -198,6 +226,8 @@ data class Mission(
      * [MISSION_LIMITS].
      */
     val continueAfterLimit: Boolean? = null,
+    /** Whether it writes to other missions and they to it. Null without [MISSION_MESSAGES]. */
+    val projectMessages: Boolean? = null,
 )
 
 /** A state this version does not know is read as [NEXT]. */
@@ -348,8 +378,27 @@ internal fun readMissionNews(value: JsonElement, path: String): MissionNews {
         f.count("merged"),
         f.count("decided"),
         f.optional("threads") { _, _ -> f.threadMentions() }.orEmpty(),
+        (f.json["files"] as? JsonArray).orEmpty().mapNotNull(::readNewsFile),
+        f.optional("moreFiles", ::readCount) ?: 0,
     )
 }
+
+/** Null for one that cannot be read, so that the message about it stays. */
+private fun readNewsFile(value: JsonElement): NewsFile? =
+    try {
+        val f = Fields(readObject(value, ""), "")
+        val change = f.string("change")
+        NewsFile(
+            readMissionId(f.required("thread"), "thread"),
+            f.text("session", Limits.MAX_ENTITY_ID_LENGTH),
+            f.string("path").also { if (!validFilePath(it)) invalid("path", "expected a path") },
+            if (change == "added") ChangeKind.ADDED else ChangeKind.MODIFIED,
+            f.count("size"),
+            f.nullable("mediaType", ::readString),
+        )
+    } catch (_: JsonReadException) {
+        null
+    }
 
 internal fun Fields.threadMentions() =
     list("threads", min = 1, max = MissionLimits.THREAD_MENTIONS) {
@@ -407,6 +456,7 @@ internal fun readMissionData(f: Fields) =
             }
             .orEmpty(),
         f.optional("newsWaiting", ::readCount) ?: 0,
+        f.libraryState(),
     )
 
 internal fun readMissionThread(f: Fields) =
@@ -456,6 +506,7 @@ private fun readMission(f: Fields) =
             f.boolean("endless"),
             f.count("maxSessions").coerceIn(1, MissionLimits.SESSIONS.toLong()).toInt(),
             f.bounded("rules", MissionLimits.RULES),
+            color = f.missionColor(),
         ),
         f.nullable("reached") { value, path ->
             val reached = Fields(readObject(value, path), path)
@@ -476,6 +527,7 @@ private fun readMission(f: Fields) =
         f.missionColor(),
         f.nullable("pausedAt", ::readCount),
         f.optional("continueAfterLimit") { _, _ -> f.boolean("continueAfterLimit") },
+        f.optional("projectMessages") { _, _ -> f.boolean("projectMessages") },
     )
 
 private fun readPart(f: Fields): MissionPart {
@@ -639,7 +691,8 @@ object Missions {
 
     /**
      * Makes a mission and its coordinator, which begins at once. An empty goal and no folders are
-     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end.
+     * left out, which only a server with [MISSION_NAMES] takes. Without a goal it has no end. Only
+     * a server with [MISSION_LOOKS] takes a color.
      */
     fun create(plan: MissionPlan) =
         SessionCall(
@@ -647,6 +700,7 @@ object Missions {
             buildJsonObject {
                 put("title", plan.title)
                 put("icon", plan.icon)
+                plan.color?.let { put("color", it.wire) }
                 if (plan.goal.isNotEmpty()) put("goal", plan.goal)
                 put("endless", plan.endless || plan.goal.isEmpty())
                 if (plan.folders.isNotEmpty()) putFolders(plan.folders)
@@ -662,7 +716,23 @@ object Missions {
     fun notify(id: String, notices: MissionNotices) =
         SessionCall(updating, call(id) { put("notify", notices.wire) })
 
-    /** Sends what differs from [before], but not the coordinator, or null without a difference. */
+    /**
+     * Lets it write to other missions and they to it, or not. It fails with `conflict` when that
+     * already stands so. Only for a server with [MISSION_MESSAGES].
+     */
+    fun messages(id: String, allowed: Boolean) =
+        SessionCall(
+            updating,
+            call(id) {
+                put("projectMessages", allowed)
+                putJsonObject("ifUnchanged") { put("projectMessages", !allowed) }
+            },
+        )
+
+    /**
+     * Sends what differs from [before], but not the coordinator, or null without a difference. A
+     * color that was none is not checked, because the server may have a word this version ignores.
+     */
     fun change(
         id: String,
         before: MissionPlan,
@@ -683,7 +753,13 @@ object Missions {
         val params =
             call(id) {
                 fields(plan)
-                if (checkOriginal) put("ifUnchanged", buildJsonObject { fields(before) })
+                if (changed { it.color?.wire.orEmpty() }) put("color", plan.color?.wire.orEmpty())
+                if (checkOriginal)
+                    putJsonObject("ifUnchanged") {
+                        fields(before)
+                        if (before.color != null && before.color != plan.color)
+                            put("color", before.color.wire)
+                    }
             }
         return if (params.keys.any { it != "id" && it != "ifUnchanged" })
             SessionCall(updating, params)

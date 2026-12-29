@@ -4,8 +4,11 @@ export {
   panesInMenu,
   projectOverlay,
   subscribeLayout,
+  threadBarIsShort,
   toolsOverlay,
+  updateLayout,
   useLayout,
+  withTools,
 } from "./layout";
 export {
   areThreadsShown,
@@ -20,6 +23,7 @@ export {
   showRules,
   showThreads,
   subscribeProjectPanes,
+  subscribeWayToProject,
   toggleFolded,
   toggleOpened,
   toggleProjectPane,

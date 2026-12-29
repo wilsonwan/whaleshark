@@ -8,6 +8,7 @@ import {
   applyColours,
   chosen,
   derive,
+  markColour,
   presets,
   terminalColours,
   type ColourTheme,
@@ -110,12 +111,23 @@ export function applyAppearance(
   root.dataset.codeFont = appearance.codeFont;
 }
 
+function applyPanelMovement() {
+  const duration = readSavedSetting("panels.duration");
+  document.documentElement.style.setProperty("--motion-panel", `${duration}ms`);
+}
+
 function selectedThemes() {
   return {
     light: readSavedSetting("theme.light"),
     dark: readSavedSetting("theme.dark"),
     own: customThemes(),
   };
+}
+
+/** `colour` as a mark in it is drawn in the light and in the dark theme now chosen. */
+export function useMarkColour(): (colour: string) => string {
+  useAppearance();
+  return (colour) => markColour(colour, themes);
 }
 
 export function terminalTheme() {
@@ -126,11 +138,13 @@ export function terminalTheme() {
 }
 
 let current = readAppearance();
+let themes = selectedThemes();
 let stopWatching: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 function refresh() {
   current = readAppearance();
+  themes = selectedThemes();
   zoomWindow(current.zoom);
   applyAppearance(current);
   for (const listener of listeners) listener();
@@ -158,10 +172,13 @@ export function initAppearance(window?: DesktopZoom) {
     ],
     refresh,
   );
+  const stopMovement = watchSavedSettings(["panels.duration"], applyPanelMovement);
   stopWatching = () => {
     stopZoom();
     stopSettings();
+    stopMovement();
   };
+  applyPanelMovement();
   refresh();
 }
 

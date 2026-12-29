@@ -12,7 +12,7 @@ afterEach(() => {
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal, and Esc closes it; a plain browser's help menu opens the documentation and has no logs folder", async () => {
+test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the terminal and the keys of an open file, and Esc closes it; a plain browser's help menu opens the documentation and has no logs folder", async () => {
   const opened = vi.fn();
   vi.stubGlobal("open", opened);
   const { user } = renderApp();
@@ -25,6 +25,11 @@ test("Ctrl+/ opens the shortcuts sheet from anywhere, its search finds the termi
   expect(within(found).getByText("New terminal")).toBeTruthy();
   expect(within(sheet).queryByText("Go back")).toBeNull();
   expect(within(sheet).getByRole("button", { name: "All shortcuts in Settings" })).toBeTruthy();
+  await user.clear(within(sheet).getByRole("searchbox"));
+  await user.type(within(sheet).getByRole("searchbox"), "last line");
+  const inAFile = within(sheet).getByRole("region", { name: "In an open file" });
+  expect(within(inAFile).getByText("Last line")).toBeTruthy();
+  expect(within(inAFile).queryByText("First line")).toBeNull();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await user.click(await screen.findByRole("button", { name: /^Help/ }));
@@ -132,3 +137,29 @@ test("the sheet shows both keys of a command, and either finds it", async () => 
     expect(git()).toBe("GitPullAltJAltK");
   }
 });
+
+test.each([
+  ["Show keyboard shortcuts", "Keyboard shortcuts", "searchbox"],
+  ["What's new", "What's new", "dialog"],
+  ["Report a problem", "Report a problem", "textbox"],
+])(
+  "“%s” in the search opens a dialog with the focus, which goes back",
+  async (words, title, role) => {
+    const { user } = renderApp();
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    await user.click(message);
+    await user.keyboard("{Control>}k{/Control}");
+    const search = await screen.findByRole("combobox");
+    await waitFor(() => expect(document.activeElement).toBe(search));
+    await user.paste(words);
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: title });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement!.matches(`[role=${role}],input,textarea`)).toBe(true);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(message));
+  },
+);

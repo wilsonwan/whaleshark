@@ -25,6 +25,8 @@ import org.robolectric.annotation.Config
 class HomePaneTest : ShellFixture() {
     private val sources = mutableStateOf(emptyList<HomeSource>())
     private val filter = mutableStateOf(HomeFilter())
+    private val numbered = mutableStateOf(false)
+    private lateinit var view: HomeView
     private val events = mutableListOf<String>()
     private var now = 60000L
 
@@ -51,11 +53,12 @@ class HomePaneTest : ShellFixture() {
             activity.setContent {
                 WhalesharkTheme {
                     val sheet = rememberSideSheet()
+                    view = rememberHomeView()
                     HomePane(
                         Frame(Place.SESSIONS, null, sheet, false) {},
                         sources.value,
                         filter.value,
-                        rememberHomeView(),
+                        view,
                         null,
                         HomeActions(
                             { connection, session, _ -> events += "open $connection $session" },
@@ -71,6 +74,7 @@ class HomePaneTest : ShellFixture() {
                                 events += "project $connection $mission $page"
                             },
                         ),
+                        numbered = numbered.value,
                         currentTime = { now },
                     )
                 }
@@ -239,6 +243,111 @@ class HomePaneTest : ShellFixture() {
         assertEquals(listOf("session-old", "session-older"), shown())
         tap("earlier")
         assertEquals(emptyList<String>(), shown())
+    }
+
+    /** Which rows show a number now, as "a 1". */
+    private fun numbers(): List<String> {
+        val number = SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)
+        return shown().mapNotNull { row ->
+            compose
+                .onAllNodes(
+                    number and
+                        hasAnyAncestor(hasTestTag("row-place")) and
+                        hasAnyAncestor(hasTestTag(row)),
+                    useUnmergedTree = true,
+                )
+                .fetchSemanticsNodes()
+                .firstOrNull()
+                ?.let {
+                    val text = it.config[SemanticsProperties.Text].single().text
+                    "${row.removePrefix("session-")} $text"
+                }
+        }
+    }
+
+    @Test
+    fun theNumbersCountTheRowsOfTheListWithoutThoseBelowOthersOrInAClosedFold() {
+        val studio = "1f0e2d3c-4b5a-4968-8778-695a4b3c2d1e"
+        now = 3 * 24 * 60 * 60 * 1000L
+        show(
+            source(
+                    "studio",
+                    project,
+                    "private" to EntityData.Project("Private", "path", null, withoutFolder = true),
+                    "asks" to session(SessionState.NEEDS_YOU, now),
+                    "top" to session(SessionState.DONE, now),
+                    "alone" to session(SessionState.DONE, now).copy(project = "private"),
+                    "old" to session(SessionState.DONE, 10),
+                    "asleep" to session(SessionState.DONE, now).copy(snoozedUntil = now + 1000),
+                )
+                .copy(computer = studio),
+            source(
+                "attic",
+                project,
+                "below" to
+                    session(SessionState.WORKING, now).copy(startedBy = "away-from:$studio:top"),
+            ),
+        )
+        val list = listOf("asks", "top", "below", "alone").map { "session-$it" }
+        assertEquals(list, shown())
+        val before = tag("session-top").getUnclippedBoundsInRoot()
+        val said =
+            tag("session-top").fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+        assertEquals(emptyList<String>(), numbers())
+        numbered.value = true
+        assertEquals(listOf("asks 1", "top 2", "alone 3"), numbers())
+        assertEquals(before, tag("session-top").getUnclippedBoundsInRoot())
+        assertEquals(
+            said,
+            tag("session-top").fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+        )
+        tap("earlier")
+        tap("snoozed")
+        assertEquals(listOf("asks 1", "top 2", "alone 3", "old 4"), numbers())
+        assertEquals(listOf("asks", "top", "alone", "old"), view.places.map { it.session })
+        filter.value = HomeFilter("attic")
+        assertEquals(listOf("below 1"), numbers())
+    }
+
+    @Test
+    fun onlyTheFirstNineRowsHaveANumberAndNoneDuringASearch() {
+        val rows = (1..11).map { "s$it" to session(SessionState.DONE, 100L - it) }
+        show(source("studio", project, *rows.toTypedArray()))
+        numbered.value = true
+        assertEquals((1..9).map { "s$it $it" }, numbers())
+        tap("search")
+        assertEquals(emptyList<String>(), numbers())
+        tag("session-search").performTextInput("garden")
+        compose.waitForIdle()
+        assertEquals(11, view.places.size)
+        tap("session-search-close")
+        assertEquals(9, numbers().size)
+    }
+
+    @Test
+    @Config(fontScale = 2f, qualifiers = "w320dp-h700dp")
+    fun aRowKeepsItsSizeWithANumberInTheLargestText() {
+        show(
+            source(
+                "studio",
+                project,
+                "asks" to session(SessionState.NEEDS_YOU, 30, title = longTitle),
+                "done" to session(SessionState.DONE, 20, title = longTitle),
+            )
+        )
+        val names = listOf("session-asks", "session-done")
+        fun sizes() = names.map { tag(it).getUnclippedBoundsInRoot() }
+        val before = sizes()
+        numbered.value = true
+        assertEquals(before, sizes())
+        assertEquals(listOf("asks 1", "done 2"), numbers())
+        val marks = compose.onAllNodesWithTag("row-place", useUnmergedTree = true)
+        for ((index, name) in names.withIndex()) {
+            val mark = marks[index].assertIsDisplayed().getUnclippedBoundsInRoot()
+            val row = tag(name).getUnclippedBoundsInRoot()
+            assertTrue(mark.top >= row.top && mark.bottom <= row.bottom)
+            assertTrue(mark.right <= row.right)
+        }
     }
 
     @Test

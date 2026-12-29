@@ -2,6 +2,7 @@ import { draftFor, machineOf, closeMachineDrafts, unsentMessageCount } from "../
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { showView } from "../history";
 import { getLayout, layoutStorageKey } from "../layout/layout";
 import { maxTitleLength, untilWoken, manualWakeFeature, type Result } from "@whaleshark/protocol";
 import { createMachinesStore } from "../machines";
@@ -11,12 +12,12 @@ import { mergedSource } from "./merged-source";
 import { newSessionView, renderApp } from "../test/app";
 import { connectedState, fakeServer, flush, result, sessionEntity, sourceOf } from "../test/server";
 import { day, hour, minute, needing, project, session, T0, useFakeClock } from "../test/sessions";
-import { snoozeChoices } from "./RowMenu";
 import { noticeTime } from "./ActionNotice";
 import type { RowAction, SessionSource, SourceMachine, SourceState } from "./data";
 import { createMockSource, mockArchivedPageSize, type MockOptions } from "./mock";
 import type { Session } from "./model";
 import type { Failure } from "./project-actions";
+import { canWaitForPerson } from "./snooze-times";
 import { restoreRealTimers } from "../test/timers";
 
 const projects = [project("p1", "whaleshark"), project("p2", "api-gateway")];
@@ -815,9 +816,9 @@ describe("session cards", () => {
     const first = session("first");
     const other = session("second", { machine: "other" });
     remote.getConnection = () => studio.connection;
-    expect(snoozeChoices(root, [first]).at(-1)?.label).toBe("Until I wake it");
-    expect(snoozeChoices(root, [other]).at(-1)?.label).toBe("Until Monday at 09:00");
-    expect(snoozeChoices(root, [first, other])).toHaveLength(4);
+    expect(canWaitForPerson(root, [first])).toBe(true);
+    expect(canWaitForPerson(root, [other])).toBe(false);
+    expect(canWaitForPerson(root, [first, other])).toBe(false);
     remote.getConnection = () => ({
       source: "server",
       state: connectedState(1, "1", [manualWakeFeature]),
@@ -825,7 +826,7 @@ describe("session cards", () => {
       live: true,
       tooOld: false,
     });
-    expect(snoozeChoices(root, [first, other]).at(-1)?.label).toBe("Until I wake it");
+    expect(canWaitForPerson(root, [first, other])).toBe(true);
   });
 
   test("leaving an untitled session after another device names it sends no rename", async () => {
@@ -859,13 +860,13 @@ describe("session cards", () => {
     const item = card("Title s1");
     await user.hover(item);
     await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
-    await screen.findByRole("menuitem", { name: "Until Monday at 09:00" });
+    await screen.findByRole("menuitem", { name: "Monday, Mon 09:00" });
     const manual = screen.queryByRole("menuitem", { name: "Until I wake it" });
     if (!supported) {
       expect(manual).toBeNull();
       return;
     }
-    expect(manual).toBe(screen.getAllByRole("menuitem").at(-1));
+    expect(manual).toBe(screen.getAllByRole("menuitem").at(-2));
     await user.click(manual!);
     expect(fake.requests.find(({ method }) => method === "sessions.snooze")?.params).toEqual({
       session: "s1",
@@ -874,13 +875,13 @@ describe("session cards", () => {
     await act(async () => fake.replyTo("sessions.snooze", result({})));
   });
 
-  test("the last choice hides the session until Wake now", async () => {
+  test("Until I wake it hides the session until Wake now", async () => {
     const { source, user } = startCards();
     const item = card("Restore");
     await user.hover(item);
     await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
     const manual = await screen.findByRole("menuitem", { name: "Until I wake it" });
-    expect(screen.getAllByRole("menuitem").at(-1)).toBe(manual);
+    expect(screen.getAllByRole("menuitem").at(-1)?.textContent).toBe("Choose a time…");
     await user.click(manual);
     await waitFor(() =>
       expect(source.getState()!.sessions.find((s) => s.id === "plain")?.snoozedUntil).toBe(
@@ -900,7 +901,7 @@ describe("session cards", () => {
     const item = card("Restore");
     await user.hover(item);
     await user.click(within(item.parentElement!).getByRole("button", { name: "Snooze" }));
-    await user.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^For 1 hour,/ }));
     await screen.findByRole("button", { name: "Undo" });
     await act(async () => {
       await source.snooze("plain", Date.now() + 3 * hour);
@@ -916,7 +917,7 @@ describe("session cards", () => {
     await user.hover(row);
     within(row.parentElement!).getByRole("button", { name: "Snooze" }).focus();
     await user.keyboard("{Enter}");
-    await user.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
+    await user.click(await screen.findByRole("menuitem", { name: /^For 1 hour,/ }));
     await waitFor(() => expect(snooze).toHaveBeenCalledWith("plain", expect.any(Number)));
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     expect(card("Restore")).toBeTruthy();
@@ -1923,7 +1924,7 @@ describe("row actions", () => {
       const wake = vi.spyOn(source, "wake");
       await ctrlClick(user, "a", "b");
       await user.click(barButton("Snooze"));
-      await user.click(await screen.findByRole("menuitem", { name: "For 1 hour" }));
+      await user.click(await screen.findByRole("menuitem", { name: /^For 1 hour,/ }));
       await screen.findByRole("button", { name: "Undo" });
       await act(async () => {
         await source.snooze("a", T0 + 3 * hour);
@@ -2094,4 +2095,244 @@ test("expanding a parent with only snoozed children explains where they are", as
   expect(within(row("Session a")).getByText("In other lists").closest(".sr-only")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Hide subagents of Session a" }));
   expect(within(row("Session a")).queryByText("In other lists")).toBeNull();
+});
+
+describe("the choices to snooze", () => {
+  const rows = [
+    session("a", { title: "One" }),
+    session("b", { title: "Two" }),
+    session("w", { title: "Asking", state: "working" }),
+  ];
+  const menu = [
+    "For 1 hour13:00",
+    "For 3 hours15:00",
+    "This evening18:00",
+    "TomorrowThu 09:00",
+    "MondayMon 09:00",
+    "Until I wake it",
+    "Choose a time…",
+  ];
+  const choices = async () => {
+    await screen.findByRole("menuitem", { name: "Choose a time…" });
+    return screen.getAllByRole("menuitem").map((item) => item.textContent);
+  };
+
+  async function chooseTime(user: ReturnType<typeof start>["user"], title = "One") {
+    fireEvent.contextMenu(row(title));
+    await user.click(await screen.findByRole("menuitem", { name: "Snooze" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Choose a time…" }));
+    return within(await screen.findByRole("dialog", { name: "Snooze until" }));
+  }
+  const dialog = () => screen.queryByRole("dialog", { name: "Snooze until" });
+
+  test("are the same with their times on the row, in its menu and for several", async () => {
+    const { user } = start(rows);
+    await user.hover(row("One"));
+    await user.click(within(row("One").parentElement!).getByRole("button", { name: "Snooze" }));
+    expect(await choices()).toEqual(menu);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    fireEvent.contextMenu(row("One"));
+    await user.click(await screen.findByRole("menuitem", { name: "Snooze" }));
+    expect((await choices()).slice(-menu.length)).toEqual(menu);
+    await user.keyboard("{Escape}{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    await user.keyboard("{Control>}");
+    await user.click(row("One"));
+    await user.click(row("Two"));
+    await user.keyboard("{/Control}");
+    await user.click(
+      within(screen.getByRole("toolbar", { name: "Selected sessions" })).getByRole("button", {
+        name: "Snooze",
+      }),
+    );
+    expect(await choices()).toEqual(menu);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    fireEvent.contextMenu(row("One"));
+    await user.click(await screen.findByRole("menuitem", { name: "Snooze" }));
+    expect((await choices()).slice(-menu.length)).toEqual(menu);
+  });
+
+  test("follow the setting, also while the menu is open", async () => {
+    const { user } = start(rows);
+    act(() => writeSavedSetting("sessions.snoozeTimes", []));
+    await user.hover(row("One"));
+    await user.click(within(row("One").parentElement!).getByRole("button", { name: "Snooze" }));
+    expect(await choices()).toEqual(["Until I wake it", "Choose a time…"]);
+    act(() => writeSavedSetting("sessions.snoozeTimes", [{ after: 40 }]));
+    expect(await choices()).toEqual(["For 40 minutes12:40", "Until I wake it", "Choose a time…"]);
+  });
+
+  test("one of today that passed while the menu was open only draws the menu again", async () => {
+    const { source, user } = start(rows);
+    const snooze = vi.spyOn(source, "snooze");
+    await user.hover(row("One"));
+    await user.click(within(row("One").parentElement!).getByRole("button", { name: "Snooze" }));
+    const evening = await screen.findByRole("menuitem", { name: "This evening, 18:00" });
+    vi.setSystemTime(T0 + 6 * hour);
+    await user.click(evening);
+    expect(snooze).not.toHaveBeenCalled();
+    expect(await choices()).toEqual(["For 1 hour19:00", "For 3 hours21:00", ...menu.slice(3)]);
+    vi.setSystemTime(T0 + 6 * hour + minute);
+    await user.click(screen.getByRole("menuitem", { name: "For 1 hour, 19:00" }));
+    await waitFor(() =>
+      expect(snooze).toHaveBeenCalledExactlyOnceWith("a", T0 + 7 * hour + minute),
+    );
+  });
+
+  test("a date of one's own is sent, with Undo", async () => {
+    const { source, user } = start(rows);
+    const snooze = vi.spyOn(source, "snooze");
+    const page = await chooseTime(user);
+    const field = page.getByLabelText<HTMLInputElement>("Date and time", { selector: "input" });
+    await waitFor(() => expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy());
+    expect(field.value).toBe("2026-03-18T13:00");
+    expect(page.getByRole("status").textContent).toBe("Comes back 13:00");
+    fireEvent.change(field, { target: { value: "2026-03-26T14:00" } });
+    expect(page.getByRole("status").textContent).toBe("Comes back 26 Mar 14:00");
+    fireEvent.change(field, { target: { value: "2026-03-19T14:00" } });
+    expect(page.getByRole("status").textContent).toBe("Comes back Thu 14:00");
+    await user.click(page.getByRole("button", { name: "Snooze" }));
+    await waitFor(() =>
+      expect(snooze).toHaveBeenCalledExactlyOnceWith("a", new Date(2026, 2, 19, 14).getTime()),
+    );
+    await waitFor(() => expect(dialog()).toBeNull());
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(titles("Sessions")).toContain("One"));
+  });
+
+  test("a length of one's own counts from the press, and Enter sends it", async () => {
+    const { source, user } = start(rows);
+    const snooze = vi.spyOn(source, "snooze");
+    const page = await chooseTime(user);
+    await user.click(page.getByRole("button", { name: "For a while" }));
+    expect(page.getByRole("status").textContent).toBe("Comes back 14:00");
+    const count = page.getByRole("textbox", { name: "How long" });
+    await user.clear(count);
+    expect(page.getByRole("status").textContent).toBe("Enter a whole number from 1.");
+    expect(page.getByRole("button", { name: "Snooze" }).hasAttribute("disabled")).toBe(true);
+    await user.type(count, "40");
+    await user.click(page.getByRole("combobox", { name: "Unit" }));
+    await user.click(await screen.findByRole("option", { name: "minutes" }));
+    expect(page.getByRole("status").textContent).toBe("Comes back 12:40");
+    vi.setSystemTime(T0 + 5 * minute);
+    await user.type(count, "{Enter}");
+    await waitFor(() => expect(snooze).toHaveBeenCalledExactlyOnceWith("a", T0 + 45 * minute));
+  });
+
+  test("a time that passed is refused, also while the dialog stood open", async () => {
+    const { source, user } = start(rows);
+    const snooze = vi.spyOn(source, "snooze");
+    const page = await chooseTime(user);
+    const field = page.getByLabelText("Date and time", { selector: "input" });
+    const refusal = "This time has passed. Choose a later one.";
+    fireEvent.change(field, { target: { value: "2026-03-18T11:59" } });
+    expect(page.getByRole("status").textContent).toBe(refusal);
+    expect(page.getByRole("button", { name: "Snooze" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.change(field, { target: { value: "2026-03-18T12:10" } });
+    vi.setSystemTime(T0 + 11 * minute);
+    await user.click(page.getByRole("button", { name: "Snooze" }));
+    expect(page.getByRole("status").textContent).toBe(refusal);
+    await user.click(page.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(dialog()).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(row("One")));
+    expect(snooze).not.toHaveBeenCalled();
+  });
+
+  test("several keep the dialog when the list and the page change, and one gone by is left", async () => {
+    const { source, user } = start(rows);
+    const snooze = vi.spyOn(source, "snooze");
+    await user.keyboard("{Control>}");
+    await user.click(row("One"));
+    await user.click(row("Two"));
+    await user.keyboard("{/Control}");
+    await user.click(
+      within(screen.getByRole("toolbar", { name: "Selected sessions" })).getByRole("button", {
+        name: "Snooze",
+      }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Choose a time…" }));
+    const page = within(await screen.findByRole("dialog", { name: "Snooze until" }));
+    expect(page.getByText("2 sessions")).toBeTruthy();
+    act(() => {
+      source.put({ sessions: [session("b", { title: "Two", archivedAt: T0 })] });
+      showView({ kind: "session", id: "w" });
+    });
+    await user.click(page.getByRole("button", { name: "Snooze" }));
+    await waitFor(() => expect(snooze).toHaveBeenCalledExactlyOnceWith("a", T0 + hour));
+    expect(await screen.findByText("Session snoozed, 1 left as it was")).toBeTruthy();
+  });
+
+  test("the choices can be changed from the dialog", async () => {
+    const { user } = start(rows);
+    const page = await chooseTime(user);
+    await user.click(page.getByRole("button", { name: "Change the choices…" }));
+    expect(await screen.findByRole("region", { name: "Snooze" })).toBeTruthy();
+    expect(dialog()).toBeNull();
+  });
+});
+
+describe("a session back from a snooze", () => {
+  const back = session("back", {
+    title: "Rested",
+    created: 1,
+    lastActivity: T0 - 60 * day,
+    unread: true,
+    wokeAt: T0 - minute,
+  });
+  const others = [
+    session("pin", { title: "Pinned", pinnedAt: T0 - day, created: 2 }),
+    session("early", { title: "Also rested", unread: true, wokeAt: T0 - hour, created: 5 }),
+    session("a", { title: "Active", unread: true, created: 9, lastActivity: T0 }),
+  ].map((one) => (one.id === "early" ? { ...one, lastActivity: T0 - day } : one));
+
+  test.each(["active", "newest", "name"] as const)(
+    "stands below the pinned ones with the word, sorted by %s",
+    (sort) => {
+      writeSavedSetting("sidebar.sort", sort);
+      start([...others, back]);
+      expect(titles("Sessions")).toEqual(["Pinned", "Rested", "Also rested", "Active"]);
+      expect(mark("Rested")).toEqual(["back", "Back from snooze"]);
+      expect(row("Rested").textContent).toContain("Back");
+      expect(row("Rested").getAttribute("aria-label")).toBe(
+        "Rested, whaleshark, Sample agent, Idle, back from snooze",
+      );
+      expect(mark("Active")).toEqual(["unread", "New"]);
+    },
+  );
+
+  test("stands on top inside its group", () => {
+    writeSavedSetting("sidebar.grouping", "project");
+    start([
+      session("x", { title: "Elsewhere", project: "p2", lastActivity: T0 }),
+      session("y", { title: "Newer", lastActivity: T0 }),
+      back,
+    ]);
+    expect(titles("Sessions").indexOf("Rested")).toBe(titles("Sessions").indexOf("Newer") - 1);
+  });
+
+  test("once read it is sorted and folded by its later time, and shows its last activity", () => {
+    const { source } = start([
+      ...others,
+      session("hour", { title: "Hour ago", lastActivity: T0 - 30 * minute }),
+      back,
+    ]);
+    act(() => source.put({ sessions: [{ ...back, unread: false }] }));
+    expect(titles("Sessions")).toEqual(["Pinned", "Also rested", "Active", "Rested", "Hour ago"]);
+    expect(mark("Rested")).toBeUndefined();
+    const time = row("Rested").getAttribute("aria-details")!;
+    expect(document.getElementById(time)?.textContent).toBe("17 Jan");
+    expect(within(sidebar()).queryByRole("button", { name: /^Earlier/ })).toBeNull();
+  });
+
+  test("a request and running work come before the word, and later activity takes it away", () => {
+    const { source } = start([back]);
+    act(() => source.put({ sessions: [{ ...back, state: "working" } as Session] }));
+    expect(mark("Rested")?.[0]).toBe("working");
+    act(() => source.put({ sessions: [{ ...back, lastActivity: T0 } as Session] }));
+    expect(mark("Rested")).toEqual(["unread", "New"]);
+  });
 });

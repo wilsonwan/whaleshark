@@ -163,6 +163,105 @@ test("a node lookup binds the exact thread even outside the first page", async (
   expect(gh.api().every((c) => !c.input.includes("reviewThreads("))).toBe(true);
 });
 
+const ada = "Co-authored-by: Ada <ada@example.com>";
+const claude = "Co-authored-by: Claude <claude@example.com>";
+const agent = "Co-Authored-By: Claude <noreply@anthropic.com>";
+const own = (viewerMergeBodyText: unknown, title = "Fix the count") =>
+  repo({
+    nameWithOwner: "acme/widget",
+    pullRequest: { id: target.id, title, viewerMergeBodyText },
+  });
+
+/** What each change sent, or the variables of a change in GraphQL. */
+const bodies = () =>
+  changes(gh).map(({ body }) => {
+    const sent = body as Record<string, unknown> & { variables?: { input: object } };
+    return (sent.variables?.input ?? sent) as Record<string, unknown>;
+  });
+
+test("credit of an agent is taken out of a given message, and people stay", async () => {
+  gh.credit.drop = true;
+  const send = (message: string) =>
+    gh.forge.merge(repository, 42, { ...squash, title: "Fix", message }, request());
+  await send(`Why it is.\n\n${agent}\n${claude}\n${ada}`);
+  await send(`Why it is.\n\n${ada}\n`);
+  await send("");
+  const body = { sha, merge_method: "squash", commit_title: "Fix" };
+  expect(bodies()).toEqual([
+    { ...body, commit_message: `Why it is.\n\n${claude}\n${ada}` },
+    { ...body, commit_message: `Why it is.\n\n${ada}\n` },
+    { ...body, commit_message: "" },
+  ]);
+  expect(gh.api()).toHaveLength(6);
+  gh.answer({}, { ...answers, MergeText: own("Not this") });
+  await send(agent);
+  expect(bodies().at(-1)).toMatchObject({ commit_message: "Fix the count" });
+});
+
+test("GitHub's own message is asked for and replaced only when it credits an agent", async () => {
+  gh.credit.drop = true;
+  const sent = async (text: string) => {
+    gh.answer({}, { ...answers, MergeText: own(text) });
+    await merge();
+    await enable();
+    const asked = gh.api().filter((call) => call.input.includes("query MergeText"));
+    expect(asked.map((call) => JSON.parse(call.input).variables)).toEqual(
+      Array(asked.length).fill({ owner: "acme", name: "widget", number: 42, method: "SQUASH" }),
+    );
+    const [merged, turnedOn] = bodies().slice(-2);
+    expect(merged).toMatchObject({ sha, merge_method: "squash" });
+    expect(turnedOn).toMatchObject({
+      pullRequestId: target.id,
+      expectedHeadOid: sha,
+      mergeMethod: "SQUASH",
+    });
+    return [merged?.commit_message, turnedOn?.commitBody];
+  };
+  const text = `* Count again\n\n* Say why\n\n---------\n\n${agent}\n${ada}`;
+  const rest = `* Count again\n\n* Say why\n\n---------\n\n${ada}`;
+  expect(await sent(text)).toEqual([rest, rest]);
+  expect(await sent(rest)).toEqual([undefined, undefined]);
+  expect(await sent("")).toEqual([undefined, undefined]);
+  expect(await sent(agent)).toEqual(["Fix the count", "Fix the count"]);
+});
+
+test("nothing is merged or turned on when GitHub does not say its message", async () => {
+  gh.credit.drop = true;
+  for (const wrong of [{ status: 502 }, own(null), own("Text", 7 as never), repo({})]) {
+    gh.answer({}, { ...answers, MergeText: wrong });
+    await expect(merge()).rejects.toMatchObject({
+      message: expect.stringMatching(/^Nothing was merged, because GitHub .+\. .+/),
+    });
+    await expect(enable()).rejects.toMatchObject({
+      message: expect.stringMatching(/^Automatic merging was not turned on, because .+\. .+/),
+    });
+  }
+  expect(changes(gh)).toEqual([]);
+});
+
+test("without the switch, for a rebase and to turn automatic merging off, nothing more is asked or sent", async () => {
+  await gh.forge.merge(repository, 42, { ...squash, message: agent }, request());
+  await merge();
+  await enable();
+  gh.credit.drop = true;
+  await gh.forge.setAutoMerge(repository, 42, { enabled: false }, request());
+  const allowed = {
+    nameWithOwner: "acme/widget",
+    issueOrPullRequest: target,
+    rebaseMergeAllowed: true,
+  };
+  gh.answer({}, { ...answers, PullTarget: repo(allowed) });
+  await gh.forge.merge(repository, 42, { ...head, method: "rebase" }, request());
+  expect(gh.api().some((call) => call.input.includes("MergeText"))).toBe(false);
+  expect(bodies()).toEqual([
+    { sha, merge_method: "squash", commit_message: agent },
+    { sha, merge_method: "squash" },
+    { pullRequestId: target.id, expectedHeadOid: sha, mergeMethod: "SQUASH" },
+    { pullRequestId: target.id },
+    { sha, merge_method: "rebase" },
+  ]);
+});
+
 test("disallowed methods have no fallback, a rebase sends only sha and method and can return no commit", async () => {
   const input = { ...head, method: "rebase" as const };
   const rebase = () => gh.forge.merge(repository, 42, input, request());

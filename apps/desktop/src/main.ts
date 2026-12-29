@@ -69,6 +69,7 @@ import { ServerConnection, connectionNumbers } from "./server-connection";
 import { installSmokeChecks } from "./smoke";
 import { recoverPage, tellStopped } from "./page-recovery";
 import { platformFor } from "./platform";
+import { installQuitKeyBridge, QuitKey, watchQuitKey } from "./quit-key";
 import { AskpassServer } from "./ssh/askpass-server";
 import { killRunningSsh } from "./ssh/carrier";
 import { HubWays } from "./ssh/hub-ways";
@@ -99,7 +100,7 @@ import {
   windowPlace,
 } from "./window";
 import { rememberedPlace, rememberPlace } from "./window-memory";
-import { restartDevExitCode } from "./window-channels";
+import { quitKeyChannels, restartDevExitCode } from "./window-channels";
 import { installWindowControls, reportScreenLock } from "./window-controls";
 
 registerPageScheme();
@@ -181,6 +182,14 @@ const windows =
       )
     : undefined;
 let appWindow: BrowserWindow | undefined;
+const quitKey = new QuitKey({
+  quit: () => app.quit(),
+  hint: (hint) => {
+    if (appWindow && !appWindow.isDestroyed() && !appWindow.webContents.isDestroyed())
+      appWindow.webContents.send(quitKeyChannels.hint, hint);
+  },
+});
+watchQuitKey(app, quitKey);
 const successor = new Successor(process.argv, process.env);
 async function prepareRestart(starting = true) {
   const result: unknown = await appWindow?.webContents
@@ -504,6 +513,7 @@ async function openWindow() {
   checkWhenBack(registry, window, powerMonitor);
   const cancelClose = () => background?.cancelQuit();
   installWindowControls(ipcMain, window, cancelClose, () => void restart());
+  installQuitKeyBridge(ipcMain, window, quitKey);
   async function restart() {
     if (smoke || !(await prepareRestart())) return;
     if (!app.isPackaged && app.commandLine.hasSwitch("web-dev-port")) {

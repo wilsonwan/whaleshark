@@ -76,7 +76,7 @@ fun QueueEntry.subagentWord(): SubagentWord? {
 }
 
 internal val queueId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_QUEUE_ENTRY_ID_LENGTH}}")
-private val attachmentId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_ATTACHMENT_ID_LENGTH}}")
+internal val attachmentId = Regex("[A-Za-z0-9-]{1,${Limits.MAX_ATTACHMENT_ID_LENGTH}}")
 internal val imageTypes = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
 
 internal fun Fields.attachments(): List<Attachment> {

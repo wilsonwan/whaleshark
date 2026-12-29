@@ -178,7 +178,8 @@ export class Pauses {
     const now = clock.now();
     const save = (pausedAt: number | null) => {
       const updatedAt = Math.max(now, mission.updatedAt + 1);
-      store.save({ ...mission, pausedAt, updatedAt });
+      const quietFrom = pausedAt === null ? now : mission.quietFrom;
+      store.save({ ...mission, pausedAt, quietFrom, updatedAt });
     };
     if (paused) {
       const cut = this.#cut(id);

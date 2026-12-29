@@ -127,14 +127,14 @@ describe("the model and thinking pickers of a session", () => {
     expect(source.setModel).toHaveBeenCalledTimes(2);
   });
 
-  test("show the current model's id while the list loads or fails, with Try again reached from the keyboard", async () => {
+  test("say that the models are read, and show the current one's id when that fails, with Try again reached from the keyboard", async () => {
     const { user, source } = startApp({
       sessions: [session("a", { state: "done", model: "large" })],
     });
     const pending = deferred<ReturnType<typeof failure>>();
     source.listModels.mockReturnValue(pending.promise);
     await openSession();
-    await waitFor(() => expect(picker().textContent).toBe("large"));
+    await waitFor(() => expect(picker().textContent).toBe("Loading models"));
     picker().focus();
     await user.keyboard("{Enter}");
     const dialog = await openPicker(user);

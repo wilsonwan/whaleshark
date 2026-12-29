@@ -1,6 +1,7 @@
 import type { NewsDelivery } from "./missions/link.ts";
 import type {
   Forwarded,
+  ItemContent,
   NamedThreads,
   QuoteLink,
   Result,
@@ -17,11 +18,12 @@ import type { GoBack } from "./pages/pages.ts";
 import { GivenSecrets } from "./given-secrets.ts";
 import { MethodError } from "./method-error.ts";
 import { TurnRecord } from "./record/turns.ts";
-import type { OpenRequest } from "./requests.ts";
+import type { OpenRequest, RefusalRequest, StoredClosing } from "./requests.ts";
 import type { QueuedEntry, SessionRecord } from "./session-store.ts";
 import { Timeline } from "./timeline.ts";
 import type { RequestFiles } from "./files-together.ts";
 import { LineFeed } from "./session-line.ts";
+import type { Together, Words } from "./missions/together.ts";
 import { StepText } from "./session-line-text.ts";
 import type { Head, WentBack } from "./going-back/store.ts";
 import { TimelineFeed } from "./timeline-feed.ts";
@@ -36,6 +38,7 @@ export type GivenInput =
       kind: "message";
       automatic?: "limit-reset" | "schedule" | "job-ended" | "watch" | "restart" | "mission";
       news?: NewsDelivery["news"];
+      begins?: NewsDelivery["begins"];
       watch?: WatchDelivery;
       automaticId?: string;
       accepted?: () => void;
@@ -45,6 +48,8 @@ export type GivenInput =
       report?: string;
       key?: string;
       replacingDenial?: boolean;
+      /** What the person answered to the question about a refused step, which it closes. */
+      refusalAnswer?: StoredClosing;
       quotes?: QuoteLink[];
       /** The coordinator of a project passed on the words of the person. */
       forwarded?: Forwarded;
@@ -53,7 +58,7 @@ export type GivenInput =
       text: string;
       attachments: readonly StoredAttachment[];
     }
-  | { kind: "compact" };
+  | { kind: "compact"; again?: { words?: string } };
 
 /** `own` is a turn that the agent began by itself. */
 export type TurnInput = GivenInput | { kind: "own"; after?: BackgroundWork };
@@ -83,6 +88,8 @@ export interface Switch {
 export interface Turn {
   queuedMessage?: { text: string; files: string[]; quotes?: QuoteLink[] };
   quickMessages?: Set<string>;
+  /** Where the person writes to the coordinator of a project: what goes with the first message. */
+  together?: Together;
   /** The messages that automations sent into it before its agent started. */
   joined?: Set<string>;
   browserActions?: AbortController;
@@ -95,6 +102,10 @@ export interface Turn {
   filesNewer: boolean;
   /** What a restart cut off, for an agent that is told with the message of someone else. */
   cutOff?: { text: string; attachments: StoredAttachment[] };
+  /** What the person sent before and no agent got, which stands before the message of this turn. */
+  missed?: Words | undefined;
+  /** What the person sent stays noted as missed until the agent shows that it has it. */
+  mayMiss?: boolean;
   /** The go-backs the agent was told of in this turn, by the queued message that told it or `start`. */
   told: Map<string, GoBack[]>;
   /** The threads that its messages name, found when each was handed over: `start` or a queue id. */
@@ -127,7 +138,11 @@ export interface Turn {
   untaken?: GivenInput;
   /** The agent began it by itself. */
   own: boolean;
+  /** It began with news for a coordinator, which may well have nothing to say to it. */
+  beganWithNews: boolean;
   suggestion?: string;
+  /** The last step that the agent's own check refused, until the agent goes on in another way. */
+  refused?: ItemContent;
   step: StepText;
   record: TurnRecord;
 }
@@ -147,6 +162,18 @@ export const scopesOf = (live: Live): RequestScope[] =>
 
 export const openRequests = (live: Live): OpenRequest[] =>
   scopesOf(live).flatMap(({ requests }) => [...requests.values()]);
+
+export const refusalRequest = (live: Live): RefusalRequest | undefined =>
+  [...(live.beside?.requests.values() ?? [])].find((request) => "refused" in request);
+
+export const hasAgentRequests = (live: Live): boolean =>
+  openRequests(live).some((request) => !("refused" in request));
+
+/** The state of the session without the question about a refused step, which holds nothing up. */
+export const stateBehindRefusal = (live: Live): SessionState =>
+  live.beside && refusalRequest(live) && !hasAgentRequests(live)
+    ? live.beside.state
+    : live.record.state;
 
 /** Whether its turn only waits for answers to questions, and nothing else is at work or queued. */
 export const onlyAsks = ({ turn, replacement, beside, queue, timeline }: Live): boolean =>

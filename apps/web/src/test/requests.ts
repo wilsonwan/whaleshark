@@ -32,6 +32,23 @@ export const toolsRequest = (id = "r1") =>
     ]),
   });
 
+/** An agent asks to write to another project. */
+export const messageRequest = (words: string, mission = "website".padEnd(22, "_"), id = "r1") => {
+  const title = "Allow messages between this project and “The website”?";
+  return approvalRequest(id, {
+    title,
+    asks: title,
+    reason: "What is shared stays in both projects, even if you archive one of them.",
+    subject: { kind: "tool", name: "Message to “The website”", input: words },
+    message: { mission, title: "The website" },
+    choices: approvalChoices([
+      { id: "once", label: "Allow once", allows: true },
+      { id: "always", label: "Always allow", allows: true },
+      { id: "deny", label: "Deny", allows: false },
+    ]),
+  });
+};
+
 export function questionRequest(id = "r1") {
   return {
     id,

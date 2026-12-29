@@ -156,6 +156,7 @@ internal class ComposerState(
             { session()?.agent },
             { place?.project },
             mission = { session()?.takeIf { it.ofProject && it.coordinates }?.mission?.id },
+            go = { machine.place = SessionPlace(id, it.item, it.seq, mark = true) },
         ) { connection ->
             epoch?.let { epoch ->
                 live(connection)?.let {

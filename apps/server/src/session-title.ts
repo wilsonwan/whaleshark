@@ -17,6 +17,10 @@ export const commitText = [
 export const cleanUp =
   "Correct likely misheard terms in the dictated message. Return only the text, keeping everything else exactly as given.";
 
+export function withAdded(instructions: string, added: string | undefined) {
+  return [instructions, added].filter(Boolean).join(" ");
+}
+
 export function shortTextPrompt(message: string) {
   return JSON.stringify({ message });
 }
@@ -74,10 +78,10 @@ const closingMark: Record<string, string> = {
   "*": "*",
 };
 
-export function agentTitle(answer: string): string {
+export function agentTitle(answer: string, keepStop = false): string {
   const lines = prefix(answer, 10_000).split(/[\r\n\u2028\u2029]/u);
   let line = lines.find((part) => part.trim())?.trim() ?? "";
-  let stop = false;
+  let stop = keepStop;
   for (;;) {
     if (/^title:/i.test(line)) line = line.slice(6).trimStart();
     if (!stop && line.endsWith(".")) {

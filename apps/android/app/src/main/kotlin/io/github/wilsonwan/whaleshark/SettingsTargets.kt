@@ -55,6 +55,13 @@ internal class SettingsTargets(
     val first = targets.first()
     val sessions = first.sessions
 
+    /** Those whose settings [have] what a page is about, or null when none do. */
+    fun only(have: (EntityData.Settings) -> Boolean): SettingsTargets? =
+        targets
+            .filter { have(it.settings) }
+            .takeIf { it.isNotEmpty() }
+            ?.let { SettingsTargets(it, all, several) }
+
     private fun sharing(setting: FollowedSetting) = targets.filter { !all || !it.hasOwn(setting) }
 
     /**
@@ -69,6 +76,10 @@ internal class SettingsTargets(
             branchPrefix = shown(FollowedSetting.BRANCH_PREFIX).branchPrefix,
             branchNaming = shown(FollowedSetting.BRANCH_NAMING).branchNaming,
             branchInstructions = shown(FollowedSetting.BRANCH_INSTRUCTIONS).branchInstructions,
+            gitTextStyle = shown(FollowedSetting.GIT_TEXT_STYLE).gitTextStyle,
+            gitTextRules = shown(FollowedSetting.GIT_TEXT_RULES).gitTextRules,
+            pullRequestTemplate = shown(FollowedSetting.PULL_REQUEST_TEMPLATE).pullRequestTemplate,
+            dropAgentCredit = shown(FollowedSetting.DROP_AGENT_CREDIT).dropAgentCredit,
             promptSuggestions = shown(FollowedSetting.PROMPT_SUGGESTIONS).promptSuggestions,
             continueAfterLimit = shown(FollowedSetting.CONTINUE_AFTER_LIMIT).continueAfterLimit,
             snoozeUntilLimit = shown(FollowedSetting.SNOOZE_UNTIL_LIMIT).snoozeUntilLimit,

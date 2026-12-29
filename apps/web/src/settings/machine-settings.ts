@@ -10,6 +10,7 @@ import {
   newProjectsFolder,
   type ArchiveAfterMerge,
   type BranchNamingChoice,
+  type GitTextStyle,
   type NewSessionAgent,
   type TitleWriter,
 } from "@whaleshark/protocol";
@@ -126,6 +127,53 @@ export const branchInstructions: Setting<string> = {
   read: (settings) => settings.branchInstructions,
   change: (value) => ({ branchInstructions: value }),
   show: (value) => value || "No instructions",
+};
+
+const gitText = "gitText";
+
+export const gitTextStyleItems: readonly { value: GitTextStyle; label: string }[] = [
+  { value: "repository", label: "Like this repository" },
+  { value: "conventional", label: "Conventional Commits" },
+  { value: "custom", label: "Your rules" },
+];
+
+export const gitTextStyleName = (style: GitTextStyle) =>
+  gitTextStyleItems.find((item) => item.value === style)!.label;
+
+export const gitTextStyle: Setting<GitTextStyle> = {
+  id: "gitTextStyle",
+  group: gitText,
+  read: (settings) => settings.gitTextStyle,
+  change: (value) => ({ gitTextStyle: value }),
+  show: gitTextStyleName,
+};
+
+const maxShownRules = 60;
+
+export const gitTextRules: Setting<string> = {
+  id: "gitTextRules",
+  group: gitText,
+  read: (settings) => settings.gitTextRules,
+  change: (value) => ({ gitTextRules: value }),
+  show: (value) => {
+    const text = value.trim().replaceAll(/\s+/g, " ");
+    if (!text) return "No rules";
+    return text.length > maxShownRules ? text.slice(0, maxShownRules).trimEnd() + "…" : text;
+  },
+};
+
+export const pullRequestTemplate: Setting<boolean> = {
+  id: "pullRequestTemplate",
+  read: (settings) => settings.pullRequestTemplate,
+  change: (value) => ({ pullRequestTemplate: value }),
+  show: (value) => (value ? "On" : "Off"),
+};
+
+export const dropAgentCredit: Setting<boolean> = {
+  id: "dropAgentCredit",
+  read: (settings) => settings.dropAgentCredit,
+  change: (value) => ({ dropAgentCredit: value }),
+  show: (value) => (value ? "On" : "Off"),
 };
 
 export const worktreeFolder: Setting<string | null> = {

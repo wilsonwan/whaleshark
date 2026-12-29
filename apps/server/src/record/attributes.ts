@@ -90,6 +90,7 @@ export const steps = [
   "environment",
   "worktree_presence",
   "open_agent",
+  "more_messages",
   "send_message",
   "session_move",
 ] as const;
@@ -289,6 +290,7 @@ export const attributes = {
     "mission_files",
     "mission_library",
     "mission_news",
+    "mission_old_parts",
     "mission_parts",
     "mission_rule_changes",
     "mission_sessions",
@@ -372,6 +374,7 @@ export const attributes = {
     "symbolic-ref",
     "update-index",
     "update-ref",
+    "var",
     "worktree",
     "write-tree",
   ]),

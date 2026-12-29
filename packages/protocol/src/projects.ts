@@ -5,7 +5,7 @@ import {
   maxProjectNameLength,
   worktreeBranchSchema,
 } from "./directory.ts";
-import { safeCount } from "./messages.ts";
+import { boundedText, safeCount } from "./messages.ts";
 import { clientPathSchema, realPathSchema } from "./paths.ts";
 import { projectTrustSchema } from "./permissions.ts";
 import { agentVariablesSchema, maxAgentVariables } from "./agent-variables.ts";
@@ -15,6 +15,9 @@ export const projectRemovalCountFeature = "project-removal-count";
 
 export const controlCharacter = /\p{Cc}/u;
 
+/** The longest name of a folder the server makes, in UTF-8. */
+export const maxNewFolderNameBytes = 255;
+
 const encoder = new TextEncoder();
 
 /** The name of a folder the server makes, by `projects.clone` or `projects.create`. */
@@ -23,9 +26,9 @@ export const folderNameSchema = z
   .refine(
     (value) =>
       value.length > 0 &&
-      value.length <= 255 &&
+      value.length <= maxNewFolderNameBytes &&
       !/\p{Cs}/u.test(value) &&
-      encoder.encode(value).length <= 255 &&
+      encoder.encode(value).length <= maxNewFolderNameBytes &&
       !controlCharacter.test(value) &&
       !value.includes("/") &&
       value !== "." &&
@@ -66,11 +69,25 @@ export const projectsAddResultSchema = z.object({
 /** Where `projects.create` makes a folder when the client names no parent. */
 export const newProjectsFolder = "~/projects";
 
+const noCommitSchema = z.object({
+  /**
+    `identity`: Git has no name or no email address for commits there. `no-git`: Git is missing, too
+    old, or could not start in the folder. `failed`: anything else, also what a client does not know.
+  */
+  reason: boundedText(32),
+  /** With `failed`, Git's own reason. */
+  message: boundedText(500).optional(),
+});
+
+/** Why a new folder has no first commit. */
+export type NoCommit = z.output<typeof noCommitSchema>;
+
 export const projectCreationMethods = {
   /**
-    Makes a new folder and adds it as a project, with an empty Git repository in it when the server
-    has a Git that works. Without `parent` the folder goes into the folder for new projects, which is made
-    when it is missing. Fails with `already_exists` when the name is taken.
+    Makes a new folder and adds it as a project. With `first-commit` it holds a README and, when the
+    server has a Git that works, one commit with it. Without `parent` the folder goes into the folder
+    for new projects, which is made when it is missing. Fails with `already_exists` when the name is
+    taken.
   */
   "projects.create": {
     params: z.object({
@@ -79,7 +96,19 @@ export const projectCreationMethods = {
       /** With no-folder, move this session into the folder instead of starting a repository. */
       session: entityIdSchema.optional(),
     }),
-    result: projectsAddResultSchema,
+    result: projectsAddResultSchema.extend({
+      /** Only there when the new folder has no first commit. */
+      noCommit: noCommitSchema.optional(),
+    }),
+  },
+  /**
+    The first of `name`, `name-2` to `name-99` that nothing has in the folder where
+    `projects.create` would make it. It makes nothing. Fails with `already_exists` when all are
+    taken, and for a `parent` as `projects.create` does.
+  */
+  "projects.freeName": {
+    params: z.object({ name: folderNameSchema, parent: clientPathSchema.optional() }),
+    result: z.object({ name: folderNameSchema }),
   },
 };
 

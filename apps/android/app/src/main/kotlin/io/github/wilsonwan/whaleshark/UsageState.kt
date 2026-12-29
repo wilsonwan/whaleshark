@@ -646,6 +646,7 @@ internal fun agentAmounts(
     lines: List<Pair<String, List<Double>>>,
     day: Int?,
     tokens: Boolean,
+    name: (String) -> String = ::usageAgentName,
 ) =
     lines
         .map { (agent, values) ->
@@ -654,7 +655,7 @@ internal fun agentAmounts(
         }
         .sortedWith(
             compareByDescending<Pair<String, Double>> { it.second }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { usageAgentName(it.first) }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { name(it.first) }
         )
 
 private fun period(window: LimitWindow) =
@@ -714,7 +715,10 @@ private fun AccountLimits.reported() =
 private fun Reading.holds() = current && entry.state == LimitState.OK
 
 /** The accounts the readings cover, one plan each, sorted by agent name. */
-internal fun accounts(readings: List<Reading>): List<Plan> {
+internal fun accounts(
+    readings: List<Reading>,
+    name: (String) -> String = ::usageAgentName,
+): List<Plan> {
     class Best(val reading: Reading, val names: MutableList<String>)
     val plans = linkedMapOf<String, Best>()
     for (reading in readings) {
@@ -751,7 +755,7 @@ internal fun accounts(readings: List<Reading>): List<Plan> {
                 best.reading,
             )
         }
-        .sortedBy { usageAgentName(it.agent) }
+        .sortedBy { name(it.agent) }
 }
 
 internal data class ResetCredit(

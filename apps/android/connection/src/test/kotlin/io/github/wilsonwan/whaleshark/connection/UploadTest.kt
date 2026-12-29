@@ -58,7 +58,8 @@ class UploadTest {
 
         val progress = mutableListOf<Long>()
 
-        fun upload(size: Int = bytes.size) = Upload("file", size.toLong(), { this }, progress::add)
+        fun upload(size: Int = bytes.size) =
+            Upload("file", size.toLong(), { this }, progress = progress::add)
     }
 
     private class Peer(val scope: CoroutineScope, lastTransfer: Long = 0) {

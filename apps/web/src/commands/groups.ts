@@ -1,4 +1,5 @@
 import { capsOf } from "../ui/key-caps";
+import { placeIds } from "./choices";
 import type { AppCommand } from "./registry";
 
 const groups: readonly { name: string; names: Readonly<Record<string, string>> }[] = [
@@ -33,6 +34,9 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
     names: {
       "layout.sidebar": "Sidebar",
       "layout.tools": "Side panel",
+      "tools.reopen": "Bring back the closed tab",
+      "focus.next": "Next part of the window",
+      "focus.previous": "Previous part of the window",
       "layout.thread": "Chat or thread",
       "thread.previous": "Previous thread",
       "thread.next": "Next thread",
@@ -60,6 +64,10 @@ const groups: readonly { name: string; names: Readonly<Record<string, string>> }
   {
     name: "Session",
     names: {
+      ...Object.fromEntries(placeIds.map((id, index) => [id, `Go to session ${index + 1}`])),
+      "session.next": "Next session",
+      "session.previous": "Previous session",
+      "session.recent": "Last visited session",
       "session.archive": "Archive the session",
       "session.stop": "Stop the agent",
       "session.switchAgent": "Switch agent",

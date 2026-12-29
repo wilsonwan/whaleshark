@@ -51,6 +51,7 @@ describe("compatibility", () => {
       "saved-settings",
       "kept-filters",
       "new-folder",
+      "first-commit",
       "no-folder",
       "other-computers",
       "git-switch",
@@ -138,6 +139,7 @@ describe("compatibility", () => {
       "project-choices",
       "project-removal-count",
       "folder-commands",
+      "command-pages",
       "folder-pins",
       "going-back",
       "guarded-edits",
@@ -169,7 +171,9 @@ describe("compatibility", () => {
       "mission-names",
       "mission-pause",
       "mission-limits",
+      "mission-moves",
       "mission-kept-files",
+      "mission-messages",
       "mcp-apps",
       "mcp-edits",
       "start-anew",
@@ -180,6 +184,7 @@ describe("compatibility", () => {
       "cli-conversations",
       "usage-choice",
       "schedule-delivery",
+      "git-text-rules",
     ]);
   });
 

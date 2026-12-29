@@ -1,11 +1,5 @@
 import { MoveItem } from "../session-move";
-import {
-  deleteSessionFeature,
-  keepRunsFeature,
-  manualWakeFeature,
-  noFolderFeature,
-  untilWoken,
-} from "@whaleshark/protocol";
+import { deleteSessionFeature, keepRunsFeature, noFolderFeature } from "@whaleshark/protocol";
 import {
   Archive,
   ArchiveRestore,
@@ -33,7 +27,7 @@ import { openTerminals } from "../terminals";
 import { cx } from "../ui/classes";
 import { WorktreeItems } from "../worktrees/SessionWorktree";
 import { MenuItem, MenuSeparator, MenuSubmenu } from "../ui/Menu";
-import { readMark } from "./open";
+import { readMark } from "./opening";
 import { isWithoutFolder, useSourceState, type RowAction, type SessionSource } from "./data";
 import { showDetails } from "./details";
 import type { Section, Session } from "./model";
@@ -43,28 +37,8 @@ import { actAsRow } from "./open-actions";
 import { hasFeature } from "./ready";
 import { ownerOf } from "./owner";
 import { families } from "./subagents";
-import { mondayAtNine, tomorrowAtNine } from "./time";
-
-const hour = 3_600_000;
-
-/** The times the Snooze submenu offers, worked out when an item is chosen. */
-const timedChoices: ReadonlyArray<{ label: string; until: (now: number) => number }> = [
-  { label: "For 1 hour", until: (now) => now + hour },
-  { label: "For 3 hours", until: (now) => now + 3 * hour },
-  { label: "Until tomorrow at 09:00", until: tomorrowAtNine },
-  { label: "Until Monday at 09:00", until: mondayAtNine },
-];
-
-const allChoices = [...timedChoices, { label: "Until I wake it", until: () => untilWoken }];
-
-export function snoozeChoices(source: SessionSource | undefined, sessions?: readonly Session[]) {
-  if (!source) return timedChoices;
-  const supported = (owner: SessionSource) => hasFeature(owner.getConnection(), manualWakeFeature);
-  const manual = sessions
-    ? sessions.every(({ machine }) => supported(source.forMachine?.(machine) ?? source))
-    : supported(source);
-  return manual ? allChoices : timedChoices;
-}
+import { SnoozeItems } from "./SnoozeItems";
+import type { SnoozeUntil } from "./snooze-times";
 
 export type RunAction = (action: RowAction, call: () => Promise<Outcome<void>>) => void;
 
@@ -90,7 +64,7 @@ export function RowMenuItems({
   source: SessionSource;
   busy: boolean;
   run: RunAction;
-  snooze: (until: number) => void;
+  snooze: (until: SnoozeUntil) => void;
   onRename: () => void;
   onMakeFolder: (target: { source: SessionSource; session: string }) => void;
   onDelete?: () => void;
@@ -189,15 +163,7 @@ export function RowMenuItems({
       )}
       {section === "sessions" && own ? (
         <MenuSubmenu label="Snooze" icon={<Clock />} disabled={busy}>
-          {snoozeChoices(source).map((choice) => (
-            <MenuItem
-              key={choice.label}
-              disabled={busy}
-              onClick={() => snooze(choice.until(Date.now()))}
-            >
-              {choice.label}
-            </MenuItem>
-          ))}
+          <SnoozeItems sessions={[session]} disabled={busy} snooze={snooze} />
         </MenuSubmenu>
       ) : null}
       {section === "snoozed" ? (

@@ -31,7 +31,14 @@ internal val ConversationRow.kind: Any
 
 /** The rows that are about another one and move to it, with the key they have. */
 private val movingKinds =
-    setOf(RowPart.TIME, RowPart.NEW, RowPart.THREADS, RowPart.CARD, ItemContent.Threads::class)
+    setOf(
+        RowPart.TIME,
+        RowPart.NEW,
+        RowPart.THREADS,
+        RowPart.CARD,
+        RowPart.MADE,
+        ItemContent.Threads::class,
+    )
 
 /**
  * Keeps what is read in the [list] at its place when the first row on the page is gone or moves

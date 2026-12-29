@@ -24,6 +24,12 @@ internal fun CoverConversation() {
 
 class MainActivity : ComponentActivity() {
     internal var covers by mutableIntStateOf(0)
+    internal val placeKeys = PlaceKeys()
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) placeKeys.leave()
+    }
 
     internal val watch
         get() = (application as WhalesharkApp).watch
@@ -80,6 +86,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        window.callback = KeysFirst(window.callback, placeKeys::take)
         val drafts = (application as WhalesharkApp).drafts
         savedInstanceState?.getString(HALF_ANSWERS)?.let(drafts.answers::restore)
         savedInstanceState?.getString(HALF_WORK)?.let(drafts.work::restore)

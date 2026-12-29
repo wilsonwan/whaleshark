@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { folderBoxAt } from "../composer";
 import type { Desktop } from "../desktop";
 import { ready, type SessionSource } from "../sessions";
 import { openAddProject } from "../shell";
@@ -25,6 +26,8 @@ export function useFolderDrop(
       )
         return;
       event.preventDefault();
+      const box = folderBoxAt(event.target);
+      if (box) return box.drop(transfer.files, desktop);
       const state = source.getState();
       const row =
         event.target instanceof Element

@@ -47,6 +47,12 @@ export function memoryDatabase(): DatabaseSync {
   return db;
 }
 
+const testSearch: NonNullable<HandlerOptions["search"]> = {
+  find: () => Promise.reject(new Error("These tests search no conversations")),
+  refresh: () => {},
+  close: () => Promise.resolve(),
+};
+
 export interface HandlerSetupOptions {
   forwardSocket?: HandlerOptions["forwardSocket"];
   grant?: import("./tools/endpoint.ts").SessionTools["grant"];
@@ -65,6 +71,7 @@ export interface HandlerSetupOptions {
   fail?: (error: unknown) => void;
   maxSessions?: number;
   maxQueued?: number;
+  gatherMs?: number;
   sessionClock?: HandlerOptions["sessionClock"];
   guestLauncher?: HandlerOptions["guestLauncher"];
   guestsOutside?: HandlerOptions["guestsOutside"];
@@ -129,6 +136,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       maxProjects: options.maxProjects ?? maxProjects,
       maxSessions: options.maxSessions ?? maxSessions,
       maxQueued: options.maxQueued,
+      gatherMs: options.gatherMs,
       devices: options.devices,
       ...(options.movePacking && { movePacking: options.movePacking }),
       ...(options.linkedWork && { linkedWork: options.linkedWork }),
@@ -141,6 +149,7 @@ export function setupHandlers(options: HandlerSetupOptions = {}): Handlers {
       environment: options.environment ?? serverEnvironmentReader,
       gitHubTool: options.gitHubTool,
       dictation: fakeDictation,
+      search: testSearch,
       tools: firstTools(),
       ...(options.reader ? { reader: options.reader } : {}),
       ...(options.clock ? { clock: options.clock } : {}),

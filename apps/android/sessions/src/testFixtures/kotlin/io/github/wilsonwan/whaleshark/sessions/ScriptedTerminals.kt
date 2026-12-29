@@ -42,6 +42,7 @@ class ScriptedTerminals(private val machine: FakeMachine) {
         machine.answers("terminals.create") { params ->
             val id = "t${++made}"
             add(id, "Terminal $made")
+            params["command"]?.let { change(id, "command" to it) }
             take(id, params)
         }
         machine.answers("terminals.attach") { params ->
@@ -98,6 +99,9 @@ class ScriptedTerminals(private val machine: FakeMachine) {
         change(id, "cols" to JsonPrimitive(cols), "rows" to JsonPrimitive(rows))
         tell(id)
     }
+
+    /** Lets terminal [id] run the saved [command]. */
+    fun runs(id: String, command: JsonObject) = change(id, "command" to command)
 
     suspend fun exited(id: String, code: Int, command: JsonObject? = null) {
         if (command != null) change(id, "command" to command)

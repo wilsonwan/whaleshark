@@ -601,6 +601,193 @@ class SessionFilesTest {
         assertNull(files.book!!.next)
     }
 
+    private val beginning = 4L * 1048576
+
+    /** Opens a log of 5 MB in two parts beyond its beginning, whose lines have four bytes. */
+    private suspend fun TestScope.openLog(line: Long? = null) {
+        start()
+        val row = "row\n"
+        fake.files.read = { p ->
+            val offset = p["offset"]?.jsonPrimitive?.long ?: 0L
+            val size = 5L * 1048576
+            if ("known" in p) fake.files.page(null, kind = "unchanged", size = size)
+            else {
+                val end = offset + if (offset < beginning) 1048576 else 524288
+                val text = row.repeat((end - offset).toInt() / 4)
+                fake.files.page(text, offset, end.takeIf { it < size }, size = size)
+            }
+        }
+        files.open("build.log", line)
+        testScheduler.runCurrent()
+        while (files.book!!.next != null) {
+            files.nextPage()
+            testScheduler.runCurrent()
+        }
+        assertEquals(4, reads().size)
+    }
+
+    private fun offsets() = reads().drop(4).map { it.getValue("offset").jsonPrimitive.long }
+
+    @Test
+    fun loadingReadsToTheEndAndCanBeStopped() = runTest {
+        openLog()
+        val book = files.book!!
+        val gate = fake.hold("files.read")
+        files.load()
+        testScheduler.runCurrent()
+        assertEquals(Rest.LOADING, book.rest)
+        files.nextPage()
+        files.load()
+        testScheduler.runCurrent()
+        assertEquals(listOf(beginning), offsets())
+        files.stop()
+        assertEquals(Rest.STOPPED, book.rest)
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals(beginning, book.held)
+        files.load()
+        testScheduler.runCurrent()
+        assertEquals(listOf(beginning, beginning, beginning + 524288), offsets())
+        assertEquals(Rest.LOADED, book.rest)
+        assertEquals(5 * 1048576 / 4, book.lines)
+        assertFalse(files.loading)
+    }
+
+    @Test
+    fun aCheckNeitherEndsTheLoadingNorFailsIt() = runTest {
+        openLog()
+        val gate = fake.hold("files.read")
+        files.load()
+        testScheduler.runCurrent()
+        files.refresh()
+        testScheduler.runCurrent()
+        fake.failNext("files.read", "files_busy", "Busy")
+        gate.complete(Unit)
+        testScheduler.runCurrent()
+        assertTrue(reads().any { "known" in it })
+        if (files.failure != null) files.retry()
+        testScheduler.runCurrent()
+        assertEquals(Rest.LOADED, files.book!!.rest)
+        assertEquals(5 * 1048576 / 4, files.book!!.lines)
+        assertNull(files.failure)
+    }
+
+    @Test
+    fun aFailedLoadingGoesOnWithTryAgainAndAChangedFileOnlyWithReload() = runTest {
+        openLog()
+        val book = files.book!!
+        fake.failNext("files.read", "files_busy", "Busy")
+        files.load()
+        testScheduler.runCurrent()
+        assertEquals("Busy", files.failure?.message)
+        assertTrue(files.failsHere)
+        assertEquals(Rest.FAILED, book.rest)
+        val read = fake.files.read
+        fake.files.read = { p ->
+            val end = p.getValue("offset").jsonPrimitive.long + 4
+            if (end == beginning + 4) fake.files.page("more", beginning, end, size = 5L * 1048576)
+            else fake.files.page("new", end - 4, version = "w")
+        }
+        files.retry()
+        testScheduler.runCurrent()
+        assertTrue(book.changed)
+        assertNull(files.failure)
+        assertEquals(beginning + 4, book.held)
+        assertEquals("more", book.line(book.lines - 1))
+        files.load()
+        testScheduler.runCurrent()
+        assertEquals(listOf(beginning, beginning, beginning + 4), offsets())
+        fake.files.read = read
+        files.line = { 1_048_577L }
+        files.reload()
+        testScheduler.runCurrent()
+        assertNull(files.book!!.jump)
+        assertEquals(Rest.UNTOUCHED, files.book!!.rest)
+    }
+
+    @Test
+    fun leavingAndLosingTheConnectionStopTheLoadingForGood() = runTest {
+        openLog()
+        val book = files.book!!
+        for (leave in
+            listOf<suspend () -> Unit>(
+                {
+                    files.observe(false, machine.connection)
+                    testScheduler.runCurrent()
+                },
+                {
+                    fake.drop()
+                    testScheduler.runCurrent()
+                    files.observe(true, null)
+                    files.load()
+                    fake.connect()
+                    testScheduler.runCurrent()
+                },
+            )) {
+            val gate = fake.hold("files.read")
+            files.load()
+            testScheduler.runCurrent()
+            assertEquals(Rest.LOADING, book.rest)
+            leave()
+            assertEquals(Rest.STOPPED, book.rest)
+            files.observe(true, machine.connection)
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertEquals(Rest.STOPPED, book.rest)
+            assertEquals(beginning, book.held)
+            assertTrue("known" in reads().last())
+        }
+        assertNull(files.failure)
+        files.load()
+        testScheduler.runCurrent()
+        assertEquals(Rest.LOADED, book.rest)
+        files.back()
+        assertNull(files.book)
+    }
+
+    @Test
+    fun theWantedLineIsJumpedToUnlessThePersonScrolled() = runTest {
+        for (scrolls in listOf(false, true)) {
+            openLog(1_200_000)
+            val book = files.book!!
+            assertTrue(book.beyond)
+            book.scrolled()
+            assertEquals(1_200_000L, book.jump)
+            val gate = fake.hold("files.read")
+            files.load()
+            testScheduler.runCurrent()
+            if (scrolls) book.scrolled()
+            gate.complete(Unit)
+            testScheduler.runCurrent()
+            assertFalse(book.beyond)
+            assertEquals(if (scrolls) null else 1_200_000L, book.jump)
+        }
+    }
+
+    @Test
+    fun onlyOneFileOfAComputerIsHeldBeyondItsBeginning() = runTest {
+        openLog()
+        files.load()
+        testScheduler.runCurrent()
+        val first = files.book!!
+        assertEquals(Rest.LOADED, first.rest)
+        files = SessionFiles(machine, "s")
+        files.observe(true, machine.connection)
+        files.open("other.log")
+        testScheduler.runCurrent()
+        while (files.book!!.next != null) {
+            files.nextPage()
+            testScheduler.runCurrent()
+        }
+        assertEquals(Rest.LOADED, first.rest)
+        files.load()
+        testScheduler.runCurrent()
+        assertEquals(Rest.LOADED, files.book!!.rest)
+        assertEquals(Rest.UNTOUCHED, first.rest)
+        assertEquals(beginning, first.held)
+        assertEquals(beginning.toInt() / 4, first.lines)
+    }
+
     @Test
     fun hidingBeforeTheSessionWorkerRunsPreventsTheCall() = runTest {
         fake = FakeMachine(backgroundScope)

@@ -112,6 +112,8 @@ test("deleting one archived conversation keeps the folder, branch, worktree and 
   const kept = [
     ["instead:" + session, "Another way"],
     ["turn-recovery:" + session, "{}"],
+    ["compact-again:" + session, "{}"],
+    ["missed-messages:" + session, "[]"],
     ["restored/" + session, "0"],
     ["merged/" + session, "0"],
     ["autoArchive/" + session, "null"],
@@ -180,6 +182,7 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
   await client.client.call("projects.setChoices", {
     project,
     commands: [{ name: "Test", line: "make test" }],
+    gitText: { style: "custom", rules: "Start every title with TEA:" },
   });
   await client.client.call("projects.setSecret", {
     project,
@@ -266,6 +269,7 @@ test("removing a project stops and deletes what it owns, keeps usage and work at
   expect(
     count("SELECT count(*) AS n FROM settings WHERE name = ?", "folder-commands:" + project),
   ).toBe(0);
+  expect(count("SELECT count(*) AS n FROM settings WHERE name = ?", "git-text:" + project)).toBe(0);
   expect(count("SELECT count(*) AS n FROM projects WHERE removed_at IS NOT NULL")).toBe(1);
 
   const removed = changesSince(client, from)

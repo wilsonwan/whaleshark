@@ -17,6 +17,7 @@ export function setup(
     dataDir?: string;
     home?: string;
     maxQueued?: number;
+    gatherMs?: number;
     isFolder?: () => Promise<boolean>;
     worktreeMark?: () => string;
     limit?: number;
@@ -33,12 +34,15 @@ export function setup(
     library?: HandlerOptions["library"];
     /** What the app of `peer` announces. */
     features?: string[];
+    /** The time at which the server starts. */
+    now?: number;
   } = {},
 ) {
   const db = options.db ?? memoryDatabase();
   // Node does not count its memory, so a file with many tests would keep every one of them.
   if (!options.db) onTestFinished(() => db.close());
   const clock = new TestClock();
+  if (options.now !== undefined) clock.time = options.now;
   const logs: string[] = [];
   const log = (line: string) => logs.push(line);
   const agent = testAdapter("test", everyMode, {
@@ -62,8 +66,10 @@ export function setup(
   }
   let optionsForTools!: Omit<ToolCallsOptions, "log">;
   const failed: unknown[] = [];
+  const stops: (() => Promise<void>)[] = [];
   const handlers = setupHandlers({
     db,
+    onStop: (close) => stops.push(close),
     sessionClock: clock,
     dataDir: options.dataDir,
     home: options.home,
@@ -72,6 +78,7 @@ export function setup(
     ...(options.runGit && { runGit: options.runGit }),
     ...(options.library && { library: options.library }),
     maxQueued: options.maxQueued,
+    gatherMs: options.gatherMs,
     log,
     adapters: [
       agent.adapter,
@@ -140,6 +147,8 @@ export function setup(
   return {
     peer,
     handlers,
+    /** What the server does when it stops. */
+    stop: () => Promise.all(stops.map((close) => close())),
     optionsForTools,
     browser: optionsForTools.browser!(),
     high,

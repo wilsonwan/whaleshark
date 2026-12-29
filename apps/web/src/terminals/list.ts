@@ -11,8 +11,12 @@ export function exitText(t: Terminal) {
     : "exited with code " + t.exit?.code;
 }
 
+export const lostText = "This terminal was lost when the terminal host stopped.";
+
 export interface Selection {
   id?: string;
+  /** Called when a saved command was started or already ran, also after the list was left. */
+  started?: (command: FolderCommand, terminal: Terminal) => void;
   inputs?: Map<Terminal, ReturnType<typeof inputQueue>>;
   stopWatching?: () => void;
   report?: (failure: Failure) => void;
@@ -196,6 +200,7 @@ export function terminalList(session: string, selection: Selection) {
     const original = selection.id;
     const before = records;
     const result = await active.create({ cols: 80, rows: 24 }, command);
+    if (result.ok && command) selection.started?.(command, result.value.terminal);
     if (port !== active) return;
     starting = false;
     if (!result.ok) {

@@ -107,31 +107,46 @@ internal fun Action(
         )
 }
 
-/** The main action of a list, which floats over its rows. */
+/**
+ * The main action of a list, which floats over its rows. A [round] one shows only its [icon]. With
+ * [refused], it can be pressed while it is not [enabled], and that answers instead of [onClick].
+ */
 @Composable
 internal fun FloatingAction(
     text: String,
     tag: String,
     icon: ImageVector,
     enabled: Boolean = true,
+    round: Boolean = false,
+    refused: (() -> Unit)? = null,
     onClick: () -> Unit,
-) =
+) {
+    val colors = MaterialTheme.colorScheme
+    val gray = colors.surfaceContainerHighest
+    val quiet = colors.onSurfaceVariant
     Button(
-        onClick,
-        Modifier.heightIn(min = 56.dp).testTag(tag),
-        enabled,
+        { if (enabled) onClick() else refused?.invoke() },
+        if (round) Modifier.size(56.dp).testTag(tag).semantics { contentDescription = text }
+        else Modifier.heightIn(min = 56.dp).testTag(tag),
+        enabled || refused != null,
         colors =
             ButtonDefaults.buttonColors(
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                containerColor = if (enabled) colors.primary else gray,
+                contentColor = if (enabled) colors.onPrimary else quiet,
+                disabledContainerColor = gray,
+                disabledContentColor = quiet,
             ),
         elevation = ButtonDefaults.buttonElevation(4.dp, 4.dp, disabledElevation = 2.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        contentPadding =
+            if (round) PaddingValues() else PaddingValues(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Icon(icon, contentDescription = null, Modifier.size(iconSize))
-        Spacer(Modifier.width(10.dp))
-        Text(text)
+        if (!round) {
+            Spacer(Modifier.width(10.dp))
+            Text(text)
+        }
     }
+}
 
 @Composable
 internal fun IconAction(
@@ -181,11 +196,12 @@ internal fun Disc(
 @Composable
 internal fun AgentIcon(agent: String, modifier: Modifier = Modifier, size: Dp = 20.dp) {
     val mark = agentMarks[agent]
+    val own = ownColor(agent)
     Icon(
-        mark?.image ?: LineIcons.bot,
+        (if (own == null) mark?.image else mark?.plain) ?: LineIcons.bot,
         contentDescription = null,
         modifier.size(size).testTag("agent-icon-$agent"),
-        tint = if (mark?.tinted == false) Color.Unspecified else LocalContentColor.current,
+        tint = own ?: if (mark?.tinted == false) Color.Unspecified else LocalContentColor.current,
     )
 }
 
@@ -583,8 +599,11 @@ internal fun SlimLine(
     announced: Boolean = false,
     enabled: Boolean = true,
     above: Dp = 8.dp,
+    /** Stands below the [text] and is never cut. */
+    under: String? = null,
     onClick: () -> Unit,
 ) {
+    val spoken = Modifier.semantics { if (announced) liveRegion = LiveRegionMode.Polite }
     Row(
         Modifier.fillMaxWidth()
             .padding(start = 16.dp, top = above, end = if (dismiss == null) 16.dp else 4.dp),
@@ -592,13 +611,22 @@ internal fun SlimLine(
         Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, contentDescription = null, Modifier.size(18.dp), tint = color)
-        Text(
-            text,
-            Modifier.weight(1f).semantics { if (announced) liveRegion = LiveRegionMode.Polite },
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                text,
+                spoken,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (under != null)
+                Text(
+                    under,
+                    spoken,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+        }
         Chip(action, tag, enabled = enabled, onClick = onClick)
         if (dismiss != null) IconAction(LineIcons.x, "Dismiss", dismissTag, onClick = dismiss)
     }

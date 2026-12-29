@@ -35,6 +35,8 @@ class Upload(
     val name: String,
     val size: Long,
     private val openSource: () -> InputStream,
+    /** See [io.github.wilsonwan.whaleshark.protocol.uploadAttachment]. */
+    val asFile: Boolean = false,
     val progress: (Long) -> Unit,
 ) {
     suspend fun <T> withSource(block: suspend (InputStream) -> T): T = coroutineScope {

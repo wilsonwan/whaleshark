@@ -1201,6 +1201,10 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     titleWriter: { agent: "fake", model: "fake-large", thinkingLevel: "low" },
     branchNaming: "prefix",
     branchInstructions: "",
+    gitTextStyle: "repository",
+    gitTextRules: "",
+    pullRequestTemplate: true,
+    dropAgentCredit: false,
     continueAfterLimit: true,
     snoozeUntilLimit: false,
     worktreeSweep: false,
@@ -1211,6 +1215,10 @@ const settings = (seq: number, defaultPermissionMode: string, defaultProjectTrus
     updateByItself: true,
     priceOverrides,
     usageSources: { fake: true, codex: false },
+    agentDetails: {
+      fake: { name: "Night shift", colour: "#7757dc" },
+      codex: { colour: "#2e9457", removed: true },
+    },
   },
 });
 
@@ -2031,6 +2039,7 @@ const mission = {
   archivedAt: null,
   pausedAt: null,
   continueAfterLimit: true,
+  projectMessages: true,
 };
 const { notify: _, ...olderMission } = mission;
 const namedMission = {
@@ -2312,6 +2321,7 @@ export const missionExamples = {
       { ...missionKey, color: "light-green", ifUnchanged: { color: "" } },
       { ...missionKey, icon: "", color: "" },
       { ...missionKey, continueAfterLimit: false, ifUnchanged: { continueAfterLimit: true } },
+      { ...missionKey, projectMessages: false, ifUnchanged: { projectMessages: true } },
       { ...missionKey, goal: "The shop is quick.", endless: true, worker: missionWorker },
       { ...missionKey, notify: "nothing" },
       { ...missionKey, notify: "all", ifUnchanged: { notify: "coordinator-and-needs-you" } },
@@ -2330,6 +2340,7 @@ export const missionExamples = {
           goneFolders: [{ id: webId, name: "Website", path: "/home/sam/website" }],
         },
       },
+      { mission: { ...mission, projectMessages: false } },
     ],
   },
   "missions.get": {
@@ -2473,6 +2484,17 @@ export const missionExamples = {
         ifUnchanged: "Give every product a picture.",
       },
     ],
+    result: [{}],
+  },
+  "missions.addSession": {
+    params: [
+      { ...missionKey, session: sessionId },
+      { ...missionKey, session: sessionId, lowerMode: true },
+    ],
+    result: [{ thread: missionPartId }],
+  },
+  "missions.takeOut": {
+    params: [{ ...missionKey, thread: missionPartId }],
     result: [{}],
   },
   "missions.undoRules": {
@@ -2732,6 +2754,7 @@ const scheduleDirectory = [
           startAgent: { agent: "claudecode", model: "opus", thinkingLevel: "high", fast: false },
           startMode: "ask",
           icon: "public/logo.png",
+          gitText: { style: "custom", rules: "Start every title with API:" },
         },
       },
     ],
@@ -2875,7 +2898,21 @@ const projectsCreate = {
       },
     },
     { project: { id: apiId, name: "api", path: "/home/ada/code/api", trust: "ask" } },
+    ...[
+      { reason: "identity" },
+      { reason: "no-git" },
+      { reason: "failed", message: "fatal: The hook allows no commit here." },
+      { reason: "later-reason" },
+    ].map((noCommit) => ({
+      project: { id: apiId, name: "api", path: "/home/ada/code/api", trust: "trusted" },
+      noCommit,
+    })),
   ],
+};
+
+const projectsFreeName = {
+  params: [{ name: "My first app" }, { name: "api", parent: "/home/ada/code" }],
+  result: [{ name: "My first app" }, { name: "api-2" }],
 };
 
 const projectsRename = {
@@ -3023,6 +3060,11 @@ const projectsSetChoices = {
     },
     { project: apiId, startAgent: null, startMode: null, icon: null },
     { project: apiId, icon: "" },
+    {
+      project: apiId,
+      gitText: { style: "custom", rules: "Start every title with API:\nIn English." },
+    },
+    { project: apiId, gitText: { style: "inherit", rules: "" } },
   ],
   result: [{}],
 };
@@ -3207,7 +3249,21 @@ const agentsList = {
   result: [
     {
       agents: [
-        { id: "claudecode", name: "Claude Code", state: "ready", version: "2.1.4", message: null },
+        {
+          id: "claudecode",
+          name: "Claude Code",
+          state: "ready",
+          version: "2.1.4",
+          message: null,
+        },
+        {
+          id: "copilot",
+          name: "Night shift",
+          usualName: "GitHub Copilot",
+          state: "ready",
+          version: "1.0.4",
+          message: null,
+        },
         {
           id: "codex",
           name: "Codex",
@@ -3684,6 +3740,12 @@ const settingsUpdate = {
     { branchPrefix: "" },
     { branchNaming: "semantic" },
     { branchNaming: "custom", branchInstructions: "Start with the issue number." },
+    { gitTextStyle: "conventional" },
+    {
+      gitTextStyle: "custom",
+      gitTextRules: "Start every title with the ticket number\nfrom the branch name.",
+    },
+    { pullRequestTemplate: false, dropAgentCredit: true },
     { displayName: "Studio" },
     { displayName: "" },
     { displayName: "Studio", displayIcon: "laptop" },
@@ -3697,6 +3759,12 @@ const settingsUpdate = {
     { updateByItself: false },
     { onlyModels: { fake: ["fake-small", "fake-large"], other: [] } },
     { onlyModels: {} },
+    {
+      agentPreferences: { codex: { off: true } },
+      agentDetails: { codex: { name: "Second pair of eyes", colour: "#1c9488", removed: true } },
+      changed: { agentPreferences: ["codex/off"], agentDetails: ["codex"] },
+    },
+    { agentDetails: {} },
     {
       usageSources: { claudecode: true, pi: false },
       changed: { usageSources: ["claudecode", "pi"] },
@@ -4308,6 +4376,23 @@ const toolsApproval = {
   ],
 };
 
+const messageApproval = {
+  kind: "approval",
+  title: "Allow messages between this project and “The website”?",
+  reason: "What is shared stays in both projects, even if you archive one of them.",
+  subject: {
+    kind: "tool",
+    name: "Message to “The website”",
+    input: "The new address is live.\nYou can link to it now.",
+  },
+  message: { mission: missionId, title: "The website" },
+  choices: [
+    { id: "once", label: "Allow once", allows: true },
+    { id: "always", label: "Always allow", allows: true },
+    deny,
+  ],
+};
+
 const editsApproval = { ...editApproval, asks: "Edit 2 files?", edits: true };
 
 const toolApproval = {
@@ -4410,6 +4495,8 @@ const threadItems = [
     act: "suggested",
     threads: [{ ...windowsThread, about: "The installer and the first start." }, pairingThread],
   },
+  { ...envelope(795), kind: "threads", act: "moved", threads: [pairingThread] },
+  { ...envelope(796), kind: "threads", act: "left", threads: [pairingThread] },
 ];
 
 const proofItems = [
@@ -4835,6 +4922,21 @@ export const itemExamples: readonly unknown[] = [
     request: "d9e3f7a1-6b8d-4e0f-9a2b-7c9d1e3f5a6b",
     details: toolsApproval,
     outcome: "open",
+  },
+  {
+    ...envelope(385),
+    kind: "request",
+    request: "eaf4a8b2-7c9e-4f1a-8b3c-8d0e2f4a6b7c",
+    details: messageApproval,
+    outcome: "open",
+  },
+  {
+    ...envelope(386, 387),
+    kind: "request",
+    request: "fb05b9c3-8d0f-4a2b-9c4d-9e1f3a5b7c8d",
+    details: messageApproval,
+    outcome: "answered",
+    choice: { label: "Always allow", allows: true },
   },
   {
     ...envelope(39),
@@ -5343,7 +5445,31 @@ const timelineChanged = [
         ...envelope(4),
         kind: "user",
         text: "News from Whaleshark about the sessions of your project.",
-        news: { reported: 2, merged: 0, decided: 0, threads: [windowsThread, pairingThread] },
+        news: {
+          reported: 2,
+          merged: 0,
+          decided: 0,
+          threads: [windowsThread, pairingThread],
+          files: [
+            {
+              thread: pairingThread.id,
+              session: pairingThread.session,
+              path: "docs/pairing.html",
+              change: "added",
+              size: 2048,
+              mediaType: "text/html",
+            },
+            {
+              thread: pairingThread.id,
+              session: pairingThread.session,
+              path: "phone.bin",
+              change: "modified",
+              size: 0,
+              mediaType: null,
+            },
+          ],
+          moreFiles: 3,
+        },
       },
     ],
   },
@@ -5708,6 +5834,11 @@ const sessionRefusals = [
     "The session is working on a turn, so it cannot be archived until the turn ends",
   ),
   refusal(1106, "project_paused", "This project is paused. Resume it to go on."),
+  refusal(
+    1107,
+    "mode_too_high",
+    "This session may do more than the project allows. It can join with a lower permission mode.",
+  ),
 ];
 
 const gitRefusals = [
@@ -7900,7 +8031,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...requests("notifications.subscribe", 150, notificationsSubscribe.params),
     ...requests("folders.list", 200, foldersList.params),
     ...requests("projects.add", 220, projectsAdd.params),
-    ...requests("projects.create", 248, projectsCreate.params),
+    ...requests("projects.create", 98251, projectsCreate.params),
+    ...requests("projects.freeName", 98241, projectsFreeName.params),
     ...requests("folders.repositories", 215, foldersRepositories.params),
     ...requests("server.activity", 216, serverActivity.params),
     ...requests("projects.clone", 225, projectsClone.params),
@@ -8132,7 +8264,8 @@ export const messageExamples: Record<MessageType, readonly unknown[]> = {
     ...replies(150, notificationsSubscribe.result),
     ...replies(200, foldersList.result),
     ...replies(220, projectsAdd.result),
-    ...replies(248, projectsCreate.result),
+    ...replies(98251, projectsCreate.result),
+    ...replies(98241, projectsFreeName.result),
     ...replies(215, foldersRepositories.result),
     ...replies(216, serverActivity.result),
     ...replies(225, projectsClone.result),
@@ -8904,6 +9037,11 @@ const gitWriteMessage = {
   ],
   result: [
     { message: "Add the discount code", generated: true },
+    {
+      message: "TEA: Add the discount code",
+      body: "- Checks the code at checkout\n- Shows why a code is refused",
+      generated: true,
+    },
     { message: "", generated: false },
   ],
 };
@@ -9255,6 +9393,7 @@ export const methodExamples: Record<
   "folders.list": foldersList,
   "projects.add": projectsAdd,
   "projects.create": projectsCreate,
+  "projects.freeName": projectsFreeName,
   "folders.repositories": foldersRepositories,
   "server.activity": serverActivity,
   "forge.repositories": forgeRepositories,

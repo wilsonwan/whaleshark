@@ -37,6 +37,7 @@ export function RequestDock({
   return (
     <div className="mb-2 flex min-h-0 min-w-0 flex-col">
       <RequestCard
+        isAlone={requests.length === 1}
         nextRequest={
           requests.length > 1 && (
             <button

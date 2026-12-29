@@ -27,13 +27,19 @@ import { canCompact } from "../agent-line/compact";
 export { openAfterSend } from "../requests/navigation";
 import { focusRequestAfterPalette, hasNextRequest, openNextRequest } from "../requests/navigation";
 import {
+  chooseVisit,
   commandSource,
   entryNamed,
   families,
   hasFeature,
+  hasListedRows,
   displayTitle,
   isCoordinatorChat,
+  lastVisit,
+  openListed,
   ready,
+  rowAt,
+  rowBeside,
   runningBelow,
 } from "../sessions";
 import { plainText } from "../git";
@@ -102,13 +108,18 @@ import {
   openPalette,
   openSettings,
   openSettingsOnce,
+  reopenedFocus,
+  reopenTab,
 } from "../shell";
 import { openHelp } from "../help/dialogs";
 import { columnFocus } from "../ui/ListDetail";
 import { hasOpenThread, switchChatAndThread } from "./chat-or-thread";
-import { acceptsFocus, overlap } from "./choices";
+import { acceptsFocus, overlap, placeIds } from "./choices";
 import { differentKeys, keysInPlace, sameKeys, type KeyChoices } from "./chosen-keys";
-import { matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
+import { isCovered } from "./covered";
+import { isInDesktopApp } from "./in-desktop";
+import { goToPart } from "./window-parts";
+import { eventKey, matchesShortcut, withoutShift, type KeyEventLike } from "./shortcuts";
 
 export interface Command {
   id: string;
@@ -121,6 +132,12 @@ export interface Command {
   available: () => boolean;
   run: () => void;
   press?: (event: KeyEventLike) => void;
+  /** In place of `run` when Ctrl or Alt is held with its key and their release will be seen. */
+  hold?: (event: KeyEventLike) => void;
+  /** Whether a web page gives the keyboard back to the window when the keys are pressed in it. */
+  release?: true;
+  /** Whether Ctrl+K leaves it out. */
+  unlisted?: true;
   focusAfter?: () => HTMLElement | null;
 }
 
@@ -189,6 +206,42 @@ function pickerCommand(picker: PickerChoice, title: string, shortcut: string): C
   };
 }
 
+function goToSession(id: string | undefined) {
+  if (id === undefined) return;
+  openListed(id, () => {
+    const from = document.activeElement;
+    if (from instanceof HTMLElement && !from.closest('[role="dialog"]')) from.blur();
+    focusComposer(id);
+  });
+}
+
+/** A browser keeps Ctrl+Tab and Ctrl+Shift+Tab for its own tabs. */
+const besideCommand = (id: string, title: string, step: 1 | -1, keys: string): Command => ({
+  id,
+  title,
+  words: ["session", "list", "switch", step === 1 ? "down" : "up"],
+  get shortcut() {
+    return isInDesktopApp() ? keys : undefined;
+  },
+  available: hasListedRows,
+  run: () => goToSession(rowBeside(step)),
+  focusAfter: shownComposer,
+});
+
+/** A browser keeps F6 to reach its own address bar. */
+const partCommand = (id: string, title: string, step: 1 | -1, keys: string): Command => ({
+  id,
+  title,
+  words: ["focus", "sidebar", "conversation", "message box", "side panel", "move"],
+  get shortcut() {
+    return isInDesktopApp() ? keys : undefined;
+  },
+  available: () => !isCovered(),
+  run: () => goToPart(step, shownComposer()),
+  release: true,
+  unlisted: true,
+});
+
 const definitions: readonly Command[] = [
   {
     id: "palette.open",
@@ -228,6 +281,13 @@ const definitions: readonly Command[] = [
     run: () => openSettings("worktrees"),
   },
   {
+    id: "settings.commits",
+    title: "Open commit and pull request settings",
+    words: ["settings", "message", "template", "conventional", "PR"],
+    available: always,
+    run: () => openSettings("commits"),
+  },
+  {
     id: "settings.about",
     title: "Open about",
     words: ["settings", "version", "updates", "releases"],
@@ -241,6 +301,7 @@ const definitions: readonly Command[] = [
     shortcut: "Ctrl+/",
     available: always,
     run: () => openHelp("shortcuts"),
+    focusAfter: () => null,
   },
   {
     id: "help.notes",
@@ -248,6 +309,7 @@ const definitions: readonly Command[] = [
     words: ["help", "release notes", "changelog", "version"],
     available: always,
     run: () => openHelp("notes"),
+    focusAfter: () => null,
   },
   {
     id: "help.report",
@@ -255,6 +317,7 @@ const definitions: readonly Command[] = [
     words: ["help", "bug", "issue", "feedback"],
     available: always,
     run: () => openHelp("report"),
+    focusAfter: () => null,
   },
   {
     id: "update.check",
@@ -294,6 +357,7 @@ const definitions: readonly Command[] = [
     words: ["create", "start", "coordinator", "goal"],
     available: canStartProject,
     run: () => openNewProject(),
+    focusAfter: () => null,
   },
   {
     id: "missions.open",
@@ -345,13 +409,44 @@ const definitions: readonly Command[] = [
     },
     focusAfter: () => composerOf(newSessionKey),
   },
+  ...placeIds.map((id, index) => ({
+    id,
+    title: `Go to session ${index + 1}`,
+    words: ["list", "number", "switch"],
+    shortcut: `Ctrl+${index + 1}`,
+    available: always,
+    run: () => goToSession(rowAt(index + 1)),
+    focusAfter: shownComposer,
+    unlisted: true as const,
+  })),
+  besideCommand("session.next", "Next session", 1, "Ctrl+Tab"),
+  besideCommand("session.previous", "Previous session", -1, "Ctrl+Shift+Tab"),
+  {
+    id: "session.recent",
+    title: "Last visited session",
+    words: ["recent", "back", "switch", "before"],
+    shortcut: "Ctrl+E",
+    available: () => lastVisit() !== undefined,
+    run: () => goToSession(lastVisit()),
+    hold: (event) =>
+      chooseVisit(
+        {
+          ctrl: event.ctrlKey,
+          alt: event.altKey,
+          shift: event.shiftKey,
+          key: eventKey(event),
+        },
+        goToSession,
+      ),
+    focusAfter: shownComposer,
+  },
   {
     id: "session.nextRequest",
     title: "Next request",
     shortcut: "Ctrl+Alt+U",
     words: ["session", "needs you", "waiting", "approval", "question", "trust", "secret"],
     available: hasNextRequest,
-    run: openNextRequest,
+    run: () => openNextRequest(),
     focusAfter: focusRequestAfterPalette,
   },
   {
@@ -378,6 +473,20 @@ const definitions: readonly Command[] = [
     available: () => projectOnPage() !== null || toolsPaneFits(currentView(getHistory())),
     run: () => (projectOnPage() === null ? toggleTools() : toggleProjectPane()),
   },
+  {
+    id: "tools.reopen",
+    title: "Bring back the closed tab",
+    words: ["reopen", "undo", "side", "panel", "tools"],
+    get shortcut() {
+      return isInDesktopApp() ? "Ctrl+Shift+T" : undefined;
+    },
+    available: () => openedSession() !== null && toolsPaneFits(currentView(getHistory())),
+    run: reopenTab,
+    focusAfter: reopenedFocus,
+    release: true,
+  },
+  partCommand("focus.next", "Next part of the window", 1, "F6"),
+  partCommand("focus.previous", "Previous part of the window", -1, "Shift+F6"),
   {
     id: "layout.thread",
     title: "Switch between the chat and the thread",
@@ -862,7 +971,9 @@ export const commands: readonly AppCommand[] = definitions.map((command) => {
     return differentKeys(command.id, choices, usualKeys(command, choices));
   };
   const own: Pick<AppCommand, "normalShortcut" | "shortcut" | "shortcuts"> = {
-    ...(command.shortcut && { normalShortcut: command.shortcut }),
+    get normalShortcut() {
+      return command.shortcut;
+    },
     get shortcut() {
       return shortcuts()[0];
     },

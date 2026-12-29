@@ -1,4 +1,5 @@
 import { joinRequests } from "./joined-requests";
+import { type MadePlaces, withMade } from "./made-files";
 import { lastTime, markRows } from "./marks";
 import type { TimelineItem } from "./model";
 import { groupNews } from "./news";
@@ -12,12 +13,16 @@ export interface ConversationParts {
   mode: Mode;
   /** Whether the agent works or waits. */
   active: boolean;
+  /** The `seq` up to which the turns have ended, also while the agent works again. */
+  rested?: number;
   names?: TurnNames | undefined;
   /** The place of the open request. */
   requestSeq?: number | undefined;
   /** The id of a message that shows in every mode. */
   revealed?: string | undefined;
   pulls?: readonly OpenedPullsRow[];
+  /** The files that stand under messages about threads. */
+  made?: MadePlaces;
   /** What is known of the time before the items, where the conversation says when things were said. */
   moments?: Moments | null;
 }
@@ -36,15 +41,17 @@ export function conversationRows({
   items,
   mode,
   active,
+  rested = -1,
   names,
   requestSeq,
   revealed,
   pulls = [],
+  made = new Map(),
   moments = null,
 }: ConversationParts): readonly TimelineRow[] {
   const isJoined = mode === "Balanced";
   const read = (given: readonly TimelineItem[]) =>
-    withRequest(readerRows(joinRequests(given), mode, active, names, revealed), requestSeq);
+    withRequest(readerRows(joinRequests(given), mode, active, names, revealed, rested), requestSeq);
   const first = read(items);
   const places = placeNotes(first, isJoined);
   const rows = places.size ? read(items.filter(({ id }) => !places.has(id))) : first;
@@ -56,5 +63,5 @@ export function conversationRows({
         seen: moments.seen,
       })
     : all;
-  return leadNews(hangNotes(marked, items, places));
+  return withMade(leadNews(hangNotes(marked, items, places)), made);
 }

@@ -1,8 +1,18 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { errorCode } from "@whaleshark/protocol";
-import { expect, test, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { deferred, openSession, startApp } from "../test/agents";
-import { currentView, getHistory } from "../test/app";
+import {
+  createMockSource,
+  currentView,
+  getHistory,
+  type MockSource,
+  renderApp,
+  showView,
+} from "../test/app";
+import { useFastClock } from "../test/fast-clock";
+import { friendsAsked, missionId } from "../test/missions";
+import { requestCard } from "./navigation";
 import { approvalRequest } from "../test/requests";
 import { needing, openItem, session, T0 } from "../test/sessions";
 
@@ -97,4 +107,111 @@ test("an answer that is taken after the person left offers nothing later", async
   await openSession("a");
   await waitFor(() => expect(allowed()).toBeNull());
   expect(pill()).toBeNull();
+});
+
+describe("in the chat of a project", () => {
+  beforeEach(useFastClock);
+  const project = { kind: "mission", machine: "local", id: missionId } as const;
+  const cardOf = (title: string) =>
+    screen.findByRole("group", { name: new RegExp(`the thread ${title}$`) });
+
+  /** Tells what is in view in place of the browser. */
+  function watchView() {
+    const watched = new Map<Element, (isInView: boolean) => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        #tell: (entries: { isIntersecting: boolean }[]) => void;
+        constructor(tell: (entries: { isIntersecting: boolean }[]) => void) {
+          this.#tell = tell;
+        }
+        observe(element: Element) {
+          if (element.matches("[data-chat-card]"))
+            watched.set(element, (isIntersecting) => this.#tell([{ isIntersecting }]));
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    return (card: HTMLElement, isInView: boolean) => act(() => watched.get(card)!(isInView));
+  }
+
+  async function open(...elsewhere: string[]) {
+    const { sample, mission } = friendsAsked();
+    const request = approvalRequest("chat-r");
+    const sessions = [
+      ...sample.sessions.map((row) =>
+        row.id === "chat"
+          ? needing("chat", "approval", T0, { title: row.title, mission: row.mission! }, request)
+          : row,
+      ),
+      ...elsewhere.map((id) => needing(id)),
+    ];
+    const timelines = { ...sample.timelines };
+    timelines.chat = [...timelines.chat!, openItem(request)];
+    const source: MockSource = createMockSource(
+      { ...sample, sessions, timelines },
+      { missions: [mission], agent: { reply: () => [], followUp: () => [] } },
+    );
+    const app = renderApp({ source });
+    act(() => showView(project));
+    await screen.findByText(/^Joining works now/);
+    await cardOf("Choose the colours");
+    return app;
+  }
+  const answerTheCoordinator = async () => {
+    const own = await waitFor(() => {
+      const card = requestCard("chat");
+      expect(card).toBeTruthy();
+      return card!;
+    });
+    fireEvent.click(within(own).getByRole("button", { name: "Allow" }));
+    await waitFor(() => expect(requestCard("chat")).toBeNull());
+  };
+
+  test("the cards of threads that can be seen are not offered", async () => {
+    await open();
+    await answerTheCoordinator();
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(pill()).toBeNull();
+  });
+
+  test("a session that waits elsewhere is, and the press leads there", async () => {
+    const { user } = await open("elsewhere");
+    await answerTheCoordinator();
+    await waitFor(() => expect(pill()?.textContent).toBe("1 more needs you · Next"));
+    await user.click(pill()!);
+    expect(currentView(getHistory())).toEqual({ kind: "session", id: "elsewhere" });
+  });
+
+  test("a card counts until it is scrolled into view", async () => {
+    const show = watchView();
+    const { user } = await open("elsewhere");
+    const colours = await cardOf("Choose the colours");
+    const windows = await cardOf("Windows installer");
+    show(windows, true);
+    await answerTheCoordinator();
+    await waitFor(() => expect(pill()?.textContent).toBe("2 more need you · Next"));
+    show(colours, true);
+    expect(pill()?.textContent).toBe("1 more needs you · Next");
+    show(colours, false);
+    expect(pill()?.textContent).toBe("2 more need you · Next");
+    show(windows, false);
+    expect(pill()?.textContent).toBe("3 more need you · Next");
+    show(windows, true);
+    await user.click(pill()!);
+    await waitFor(() => expect(document.activeElement).toBe(colours));
+  });
+
+  test("a thread that is open beside the chat is not offered", async () => {
+    const show = watchView();
+    await open();
+    show(await cardOf("Windows installer"), true);
+    act(() => showView({ ...project, thread: "colours".padEnd(22, "_") }));
+    await waitFor(() => expect(requestCard("colours")).toBeTruthy());
+    await answerTheCoordinator();
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    expect(pill()).toBeNull();
+  });
 });

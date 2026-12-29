@@ -24,6 +24,7 @@ import { SettingsGroup } from "../settings";
 import { openProjectSettings, PageHeader } from "../shell";
 import { IconButton } from "../ui/IconButton";
 import { Menu, MenuItem, MenuSeparator } from "../ui/Menu";
+import { GitTextRows } from "./GitTextRows";
 import { IconDialog } from "./IconDialog";
 import { OnComputer, StartRows, useStartTargets } from "./StartRows";
 
@@ -63,6 +64,7 @@ function Page({ entry, sessions }: { entry: JoinedProject } & Pick<ProjectPagePr
         )}
         {sessions(entry)}
         <StartRows entry={entry} isAlone={isAlone} />
+        <GitTextRows entry={entry} />
         {!isAlone && (
           <SettingsGroup title="Computers">
             <ProjectComputers

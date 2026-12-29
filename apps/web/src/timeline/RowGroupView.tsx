@@ -1,7 +1,7 @@
 import { Fragment, memo, type ReactNode } from "react";
 import type { SessionLinks } from "@whaleshark/protocol";
 import { Suggestion } from "../composer";
-import { CardSlot } from "../missions";
+import { CardSlot, MadeFiles } from "../missions";
 import { arrivalWords, requestTitle } from "../requests";
 import type { Session } from "../sessions";
 import { EditCards } from "./EditCards";
@@ -121,6 +121,8 @@ export const RowGroupView = memo(function RowGroupView({
             <OpenedPulls key={rowKey(row)} session={cards.session} row={row} links={cards.links} />
           )
         );
+      case "made":
+        return <MadeFiles key={rowKey(row)} files={row.files} more={row.more} />;
       case "card":
         return <CardSlot key={rowKey(row)} card={row.card.key} />;
       case "files":

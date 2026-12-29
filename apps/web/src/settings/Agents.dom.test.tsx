@@ -816,6 +816,7 @@ describe("Sessions page", () => {
       "New sessions",
       "Sending",
       "Messages",
+      "Snooze",
       "Archive",
       "When a limit stops an agent",
       "Titles and branch names",

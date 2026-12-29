@@ -12,6 +12,9 @@ import io.github.wilsonwan.whaleshark.protocol.*
 
 private const val UNKNOWN_CLONE = "The clone outcome is unknown. Check Folders for recent clones."
 
+private const val STARTS_IN_CLONE =
+    "You can leave this page. The clone goes on, and the folder is chosen for a new session when it is done."
+
 /** The clone that was just started, until it is a project, failed or was cancelled. */
 @Composable
 internal fun FollowedClone(
@@ -19,6 +22,8 @@ internal fun FollowedClone(
     finder: ProjectFinder,
     connection: Connected,
     others: List<Machine>,
+    /** What happens when the person leaves before it is done. */
+    leaving: String = STARTS_IN_CLONE,
 ) {
     val clone = finder.following?.let(machine.clones::find)
     val state = clone?.state
@@ -60,7 +65,7 @@ internal fun FollowedClone(
         if (lost) Action("Back", "clone-back") { finder.follow(null) }
         else if (state !is CloneState.Failed)
             Text(
-                "You can leave this page. The clone goes on, and the folder is chosen for a new session when it is done.",
+                leaving,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )

@@ -345,8 +345,10 @@ class SessionExamplesTest {
                                     fields[it.name] ?: JsonPrimitive(false)
                                 value is StartedSuggestion && it.name == "changed" ->
                                     fields["changed"] ?: JsonPrimitive(false)
-                                value is MissionNews && it.name == "threads" ->
+                                value is MissionNews && it.name in listOf("threads", "files") ->
                                     fields[it.name] ?: JsonArray(emptyList())
+                                value is MissionNews && it.name == "moreFiles" ->
+                                    fields[it.name] ?: JsonPrimitive(0)
                                 value is QuestionAnswer && it.name == "attachments" ->
                                     fields[it.name] ?: JsonArray(emptyList())
                                 value is PullDetail &&
@@ -390,6 +392,8 @@ class SessionExamplesTest {
                                     fields["added"] ?: JsonPrimitive(false)
                                 value is EntityData.Session && it.name == "ultracode" ->
                                     fields["ultracode"] ?: JsonPrimitive(false)
+                                value is EntityData.Session && it.name == "plan" ->
+                                    fields["plan"] ?: JsonArray(emptyList())
                                 (value is MoveChoice || value is MovePreview) &&
                                     it.name in listOf("fast", "ultracode") ->
                                     fields[it.name] ?: JsonPrimitive(false)
@@ -627,7 +631,34 @@ class SessionExamplesTest {
                     p.num("size"),
                     p.num("transfer").toInt(),
                     p["audio"]?.jsonPrimitive?.boolean == true,
+                    p["asFile"]?.jsonPrimitive?.boolean == true,
                 )
+            "missions.library" -> MissionLibrary.list(p.str("id"))
+            "missions.libraryRemoved" ->
+                MissionLibrary.removed(
+                    p.str("id"),
+                    p["before"]?.jsonPrimitive?.long,
+                    p["limit"]?.jsonPrimitive?.int,
+                )
+            "missions.libraryAdd" ->
+                MissionLibrary.add(
+                    p.str("id"),
+                    p.str("attachment"),
+                    p.str("path"),
+                    p["replace"]?.jsonPrimitive?.boolean == true,
+                    p["fromFolder"]?.jsonPrimitive?.boolean == true,
+                )
+            "missions.libraryFolder" -> MissionLibrary.makeFolder(p.str("id"), p.str("path"))
+            "missions.libraryPin" ->
+                MissionLibrary.pin(p.str("id"), p.str("entry"), p.flag("pinned"))
+            "missions.libraryRemove" ->
+                if (p.flag("removed")) MissionLibrary.remove(p.str("id"), p.str("entry"))
+                else
+                    MissionLibrary.bringBack(
+                        p.str("id"),
+                        p.str("entry"),
+                        p["replace"]?.jsonPrimitive?.boolean == true,
+                    )
             "folders.list" ->
                 listFolders(p["path"]?.jsonPrimitive?.content, p["hidden"]?.jsonPrimitive?.boolean)
             "projects.add" -> addProject(p.str("path"))
@@ -637,6 +668,8 @@ class SessionExamplesTest {
                     p["parent"]?.jsonPrimitive?.content,
                     p["session"]?.jsonPrimitive?.content,
                 )
+            "projects.freeName" ->
+                freeFolderName(p.str("name"), p["parent"]?.jsonPrimitive?.content)
             "projects.clone" ->
                 cloneRepository(
                     CloneRequest(
@@ -669,8 +702,18 @@ class SessionExamplesTest {
             "projects.setApart" ->
                 setProjectApart(p.str("project"), p.getValue("apart").jsonPrimitive.boolean)
             "projects.setChoices" ->
-                if (p.keys != setOf("project", "icon")) null
-                else setProjectIcon(p.str("project"), p.str("icon"))
+                when (p.keys - "project") {
+                    setOf("icon") -> setProjectIcon(p.str("project"), p.str("icon"))
+                    setOf("gitText") -> {
+                        val text = p.getValue("gitText").jsonObject
+                        val style = GitTextStyle.of(text.str("style"))
+                        setProjectGitText(
+                            p.str("project"),
+                            ProjectGitText(style, text.str("rules")),
+                        )
+                    }
+                    else -> null
+                }
             "projects.icons" ->
                 if (p["types"] != JsonArray(projectIconTypes.map(::JsonPrimitive))) null
                 else iconChoices(p.str("project"))
@@ -858,8 +901,12 @@ class SessionExamplesTest {
             "media.read" -> {
                 val source = p.obj("source")
                 readMedia(
-                    if ("attachment" in source) MediaSource.Upload(source.str("attachment"))
-                    else MediaSource.File(source.str("session"), source.str("path")),
+                    when {
+                        "attachment" in source -> MediaSource.Upload(source.str("attachment"))
+                        "mission" in source ->
+                            MediaSource.Kept(source.str("mission"), source.str("file"))
+                        else -> MediaSource.File(source.str("session"), source.str("path"))
+                    },
                     p.getValue("offset").jsonPrimitive.long,
                     p.getValue("length").jsonPrimitive.long.toInt(),
                     p["version"]?.jsonPrimitive?.content,
@@ -1179,13 +1226,6 @@ class SessionExamplesTest {
         assertThrows(IllegalArgumentException::class.java) { uploadAttachment(name, 0, 0) }
     }
 
-    private fun isOfAProjectsFiles(method: String, params: JsonObject) =
-        when (method) {
-            "attachments.upload" -> "asFile" in params
-            "media.read" -> "mission" in params.obj("source")
-            else -> false
-        }
-
     @Test
     fun allMethodExamples() {
         val expected =
@@ -1229,6 +1269,7 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.create",
+                "projects.freeName",
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",
@@ -1438,7 +1479,7 @@ class SessionExamplesTest {
                 "devices.toolsOffer",
                 "devices.installTools",
                 "devices.cancelTools",
-            ) + (McpMethods.all + Missions.methods).map { it.name }
+            ) + (McpMethods.all + Missions.methods + MissionLibrary.methods).map { it.name }
         assertEquals(expected, SessionMethods.readers.keys)
         val plansOfSchedules = setOf(SessionMethods.createSchedule, SessionMethods.updateSchedule)
         for ((name, method) in SessionMethods.readers) {
@@ -1446,7 +1487,6 @@ class SessionExamplesTest {
             val table = ExportedExamples.table("methods").obj(name)
             val calls =
                 table.objects("params").mapNotNull { raw ->
-                    if (isOfAProjectsFiles(name, raw)) return@mapNotNull null
                     params(name, raw)?.also {
                         assertEquals(method, it.method)
                         assertEquals(raw, it.params)
@@ -1672,7 +1712,22 @@ class SessionExamplesTest {
                     }
                     is Brought.There -> assertEquals(raw.str("project"), result.project)
                     is Brought.Cloning -> assertEquals(raw.str("clone"), result.clone)
-                    null -> assertEquals(JsonNull, raw["icon"])
+                    null ->
+                        assertEquals(
+                            JsonNull,
+                            raw[if (name == "missions.libraryAdd") "entry" else "icon"],
+                        )
+                    is LibraryListing -> compareFields(raw, result)
+                    is LibraryEntry -> compareFields(raw["entry"], result)
+                    is RemovedPage -> {
+                        val entries = raw.getValue("entries").jsonArray.map { it.jsonObject }
+                        compareFields(JsonArray(entries), result.entries.map { it.entry })
+                        assertEquals(
+                            entries.map { it.num("files") },
+                            result.entries.map { it.files },
+                        )
+                        compareFields(raw["next"], result.next)
+                    }
                     is SetupRun -> compareFields(withWaiting(raw.obj("run")), result)
                     is PhonePairing ->
                         assertEquals(
@@ -1684,6 +1739,7 @@ class SessionExamplesTest {
                             raw.str(
                                 when (name) {
                                     "projects.clone" -> "clone"
+                                    "projects.freeName" -> "name"
                                     "sessions.worktree" -> "sessionFolder"
                                     "sessions.copy",
                                     "sessions.continueCli" -> "session"
@@ -1719,10 +1775,15 @@ class SessionExamplesTest {
                             result.runs.map { it.id },
                         )
                     is KeptWorktrees -> compareFields(raw["kept"], result)
-                    is Project -> {
-                        val project = raw.obj("project")
-                        assertEquals(project.str("id"), result.id)
-                        compareFields(project, result.data)
+                    is Project -> compareProject(raw, result)
+                    is AddedProject -> {
+                        compareProject(raw, result.project)
+                        val noCommit = raw["noCommit"]?.jsonObject
+                        assertEquals(noCommit?.str("reason"), result.noCommit?.reason)
+                        assertEquals(
+                            noCommit?.get("message")?.jsonPrimitive?.content,
+                            result.noCommit?.message,
+                        )
                     }
                     is StartedSession -> {
                         val session = raw.obj("session")
@@ -1942,6 +2003,12 @@ class SessionExamplesTest {
         }
     }
 
+    private fun compareProject(raw: JsonObject, result: Project) {
+        val project = raw.obj("project")
+        assertEquals(project.str("id"), result.id)
+        compareFields(project, result.data)
+    }
+
     @Test
     fun badResultsFailOnlyTheirCallAndBadEventsAreLeftOut() = runTest {
         val other = FakeServer().apply { accept() }
@@ -1959,6 +2026,7 @@ class SessionExamplesTest {
                 "folders.list",
                 "projects.add",
                 "projects.create",
+                "projects.freeName",
                 "projects.clone",
                 "clones.subscribe",
                 "projects.repositories",
@@ -2250,6 +2318,10 @@ private val changeKeys =
         "branchPrefix",
         "branchNaming",
         "branchInstructions",
+        "gitTextStyle",
+        "gitTextRules",
+        "pullRequestTemplate",
+        "dropAgentCredit",
         "continueAfterLimit",
         "archiveAfterMerge",
         "snoozeUntilLimit",
@@ -2261,6 +2333,7 @@ private val changeKeys =
         "updateByItself",
         "allowPortForwardStreams",
         "usageSources",
+        "agentDetails",
         "changed",
         "scope",
     )
@@ -2302,6 +2375,10 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
                 BranchNaming.entries.first { it.wire == wire }
             },
         branchInstructions = text("branchInstructions"),
+        gitTextStyle = text("gitTextStyle")?.let(GitTextStyle::of),
+        gitTextRules = text("gitTextRules"),
+        pullRequestTemplate = flag("pullRequestTemplate"),
+        dropAgentCredit = flag("dropAgentCredit"),
         continueAfterLimit = flag("continueAfterLimit"),
         archiveAfterMerge = text("archiveAfterMerge"),
         snoozeUntilLimit = flag("snoozeUntilLimit"),
@@ -2313,6 +2390,7 @@ private fun settingsChange(p: JsonObject): SettingsChange? {
         updateByItself = flag("updateByItself"),
         allowPortForwardStreams = flag("allowPortForwardStreams"),
         usageSources = p["usageSources"]?.jsonObject?.mapValues { it.value.jsonPrimitive.boolean },
+        agentDetails = p["agentDetails"]?.let(::readAgentDetails),
         changed =
             changed?.mapValues { (_, names) -> names.jsonArray.map { it.jsonPrimitive.content } },
         scope = text("scope")?.let { wire -> SettingsScope.entries.first { it.wire == wire } },

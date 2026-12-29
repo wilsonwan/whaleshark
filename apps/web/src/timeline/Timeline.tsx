@@ -38,6 +38,8 @@ import {
   ChatThreadsContext,
   NewCards,
   ProjectGreeting,
+  SuggestedCards,
+  SuggestedNews,
   ThreadCard,
   threadWords,
   useChatThreads,
@@ -50,6 +52,7 @@ import {
   clearOpeningRead,
   watchVisible,
   connectionId,
+  isBack,
   openSessionAt,
   useConnection,
   useShownPlace,
@@ -60,6 +63,7 @@ import { SubagentStopContext } from "./SubagentLine";
 import { watchScrollIntent, distanceFromEnd, nextFollowing, type FollowInput } from "./follow";
 import { KeepInPlaceContext, ScrollRootContext } from "../ui/keep-in-place";
 import { createRowKeeper } from "./keep-rows";
+import { madeFiles } from "./made-files";
 import { PageError, MessageList, MessageListItem, ownMessages } from "./MessageList";
 import { WayButtons } from "./WayButtons";
 import { ShowRequest } from "./RequestButton";
@@ -67,6 +71,7 @@ import { RequestDock } from "./RequestDock";
 import { SendingMessages, useSendingMessages } from "./SendingMessages";
 import { openedPulls } from "./opened-pulls";
 import { PullsReader } from "./OpenedPulls";
+import { createRestReader } from "./rest";
 import { createRowGrouper, type RowGroup } from "./row-groups";
 import { hasCard, RowGroupView } from "./RowGroupView";
 import { AskContext, QuoteAction } from "./selection";
@@ -87,7 +92,7 @@ import { useNewLine } from "./use-new-line";
 import { itemsOf, type StepRow } from "./work";
 import { useTarget, useQuoteAction, useArrival } from "./use-place";
 import { useFeed, useSubagentStop } from "./use-feed";
-import { pageSize, type TimelineItem } from "./model";
+import { pageSize, type TimelineItem, type UserMessage } from "./model";
 import { keepPlace, keptPlace, type KeptPlace } from "./kept-place";
 
 const intentWindow = 250;
@@ -144,6 +149,19 @@ function seqShown(column: HTMLElement | null, seq: number) {
 export interface TimelineHandle {
   /** Goes to the end at once, and follows it. */
   followEnd(): void;
+  /** What the person wrote in the newest part of the conversation that is loaded. */
+  written(): WrittenMessages;
+  readonly ownMessages: typeof ownMessages;
+  /** The folder the session works in, or null while it is not known. */
+  readonly folder: string | null;
+}
+
+export interface WrittenMessages {
+  /** Newest first. */
+  messages: readonly UserMessage[];
+  /** Where the part begins: Infinity before the first page. */
+  from: number;
+  hasOlder: boolean;
 }
 
 export function Timeline({
@@ -318,6 +336,12 @@ export function Timeline({
   );
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [keepRows] = useState(createRowKeeper);
+  const [restOf] = useState(createRestReader);
+  const rested = useMemo(
+    () => restOf(all, { isActive: active, hasNewer: !!gap }),
+    [restOf, all, active, gap],
+  );
+  const made = useMemo(() => madeFiles(all, rested), [all, rested]);
   const pulls = useMemo(() => (session.links ? openedPulls(items) : []), [session.links, items]);
   const [links, setLinks] = useState<SessionLinks | null>(null);
   const [groupRows] = useState(createRowGrouper);
@@ -363,14 +387,29 @@ export function Timeline({
           items: running.size ? items.filter((item) => !running.has(item)) : items,
           mode,
           active,
+          rested,
           names,
           requestSeq,
           revealed,
           pulls,
+          made,
           moments,
         }),
       ),
-    [keepRows, items, running, mode, active, names, requestSeq, revealed, pulls, moments],
+    [
+      keepRows,
+      items,
+      running,
+      mode,
+      active,
+      rested,
+      names,
+      requestSeq,
+      revealed,
+      pulls,
+      made,
+      moments,
+    ],
   );
   const chatThreads = useChatThreads(session);
   const {
@@ -382,6 +421,7 @@ export function Timeline({
     isLoaded: loaded,
     hasOlder: hasOlder || !!fold,
     hasNewer: !!gap,
+    rested,
   });
   const groups = useMemo(() => groupRows(rows), [groupRows, rows]);
   const greeting = useGreeting(chatThreads);
@@ -682,6 +722,14 @@ export function Timeline({
     );
   }, [source, session.id, session.unread, atLatest, scrollRoot, feed, view.timeline]);
 
+  const before = useRef(session);
+  useEffect(() => {
+    const { id, unread, wokeAt } = before.current;
+    before.current = session;
+    const cameBack = isBack(session) && id === session.id && wokeAt !== session.wokeAt;
+    if (cameBack && !unread && visible && document.hasFocus()) void source.markSeen(id);
+  }, [source, session, visible]);
+
   useEffect(() => {
     const element = scroller.current;
     if (!element || typeof ResizeObserver === "undefined") return;
@@ -852,8 +900,15 @@ export function Timeline({
         const element = scroller.current;
         if (element) element.scrollTop = element.scrollHeight;
       },
+      written: () => ({
+        messages: ownMessages(live),
+        from: gap?.tail ?? view.timeline.from,
+        hasOlder: !!gap || view.timeline.hasOlder,
+      }),
+      ownMessages,
+      folder,
     }),
-    [follow, feed, place, clearNew],
+    [follow, feed, place, clearNew, live, gap, view.timeline, folder],
   );
 
   const machine = machineOf(connection);
@@ -939,7 +994,7 @@ export function Timeline({
   return (
     <>
       <PageError retry={retryArrival} retryNewer={view.retryNewer} />
-      <div className="group relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <PageHeader menu={<MessageListItem onClick={() => setMessagesOpen(true)} />}>
           <MessageList
             open={messagesOpen}
@@ -1035,7 +1090,14 @@ export function Timeline({
                                                     <CardSlotsContext.Provider
                                                       value={cardPlaces.slots}
                                                     >
-                                                      {groups.map(showGroup)}
+                                                      <SuggestedCards
+                                                        chat={chatThreads}
+                                                        session={session}
+                                                        items={items}
+                                                        hasNewer={!!gap}
+                                                      >
+                                                        {groups.map(showGroup)}
+                                                      </SuggestedCards>
                                                     </CardSlotsContext.Provider>
                                                     {chatThreads && cardStore && (
                                                       <ChatCardsView
@@ -1074,6 +1136,7 @@ export function Timeline({
           )}
         </section>
         {chatThreads && cardStore && <NewCards threads={chatThreads} cards={cardStore} />}
+        {chatThreads && <SuggestedNews chat={chatThreads} />}
         {chatThreads && <ThreadCard chat={chatThreads} list={scroller} />}
         <SelectionBar root={scrollRoot} ask={ask} askAside={askAside} />
         <ReadingFollower scroller={scroller} session={session.id} leaveEnd={leaveEnd} />

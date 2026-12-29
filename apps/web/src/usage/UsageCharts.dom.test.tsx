@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
-import { ok, SourceProvider, type SessionSource } from "../sessions";
-import { createMockSource, renderApp } from "../test/app";
+import { ok, SourceProvider, type MachineSettings, type SessionSource } from "../sessions";
+import { createMockSource, renderApp, sampleSettings } from "../test/app";
 import { project, session } from "../test/sessions";
 import { UsageCharts } from "./UsageCharts";
 import type { Report } from "./report";
@@ -42,8 +42,12 @@ const reported: SessionSource["usageReport"] = async ({ buckets }) => {
   });
 };
 
-async function openCost(usageReport: SessionSource["usageReport"]) {
-  const source = createMockSource({ projects: [project("p")], sessions: [session("s")] });
+async function openCost(
+  usageReport: SessionSource["usageReport"],
+  agentDetails: MachineSettings["agentDetails"] = {},
+) {
+  const settings = { ...sampleSettings, agentDetails };
+  const source = createMockSource({ projects: [project("p")], sessions: [session("s")], settings });
   vi.spyOn(source, "usageReport").mockImplementation(usageReport);
   const { user } = renderApp({ source });
   await user.click(await screen.findByRole("button", { name: "Usage" }));
@@ -177,4 +181,17 @@ test("the figures stay while another period is read, and an empty period says so
     expect(screen.getByText("No usage in this period").getAttribute("role")).toBe("status"),
   );
   expect(screen.queryByRole("slider")).toBeNull();
+});
+
+test("an agent has the person's name and colour in its line, rows and filter", async () => {
+  const colour = "#7757dc";
+  const user = await openCost(reported, { codex: { name: "Night shift", colour } });
+  const graph = await screen.findByRole("img", { name: "Cost by agent" });
+  const line = graph.querySelectorAll("path")[1]!;
+  expect(line.getAttribute("stroke")).toContain(colour);
+  expect(line.getAttribute("stroke-dasharray")).toBe("5 3");
+  expect(screen.getAllByText("Night shift").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Codex")).toBeNull();
+  await user.click(screen.getByRole("combobox", { name: "Usage agent" }));
+  expect(await screen.findByRole("option", { name: "Night shift" })).toBeTruthy();
 });

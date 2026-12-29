@@ -165,7 +165,7 @@ class ComposerTest : ConversationFixture() {
     }
 
     @Test
-    fun multilineSendAndOfflineEditsKeepTheReadersPlace() = runTest {
+    fun sendingGoesToTheEndWhileOtherEditsKeepTheReadersPlace() = runTest {
         val machine = open(40)
         await(hasText("message 40"))
         send.assertIsNotEnabled()
@@ -213,9 +213,14 @@ class ComposerTest : ConversationFixture() {
         settle()
         message.assertTextContains("newer edit")
         stop.assertIsEnabled()
+        text("message 40").assertIsDisplayed()
+        tag("jump-latest").assertDoesNotExist()
+        timeline.performScrollToKey("u5")
+        message.performTextReplacement("newer edit\nof two lines")
         text("message 5").assertIsDisplayed()
         machine.drop()
         settle()
+        text("message 5").assertIsDisplayed()
         tag("model").assertIsNotEnabled()
         text("Waiting for connection").assertExists()
         message.performTextReplacement("")

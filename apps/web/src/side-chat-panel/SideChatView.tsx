@@ -14,13 +14,14 @@ import {
   EndButton,
   ExcerptChips,
   finishBeforeSend,
-  joinExcerpts,
   quoteLinks,
   sendHints,
   sendWaits,
   sideChatDraft,
   withExcerpts,
-  type Excerpt,
+  type Ask,
+  putInBox,
+  useBoxSend,
   useSendKey,
 } from "../composer";
 import { newKey, useSource, type Session } from "../sessions";
@@ -54,13 +55,14 @@ export function SideChatView({ session }: { session: Session }) {
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  const addExcerpt = useCallback(
-    (excerpt: Excerpt) => {
-      draft.update({ excerpts: joinExcerpts(draft.read().excerpts, [excerpt]) });
+  const addExcerpt = useCallback<Ask>(
+    (excerpt, comment) => {
+      const asked = putInBox(draft, id, excerpt);
       document.getSelection()?.removeAllRanges();
-      openSideChat();
+      if (comment) comment(asked);
+      else openSideChat();
     },
-    [draft],
+    [draft, id],
   );
   const recording = activeRecording(draft);
   const written = text.trim() !== "" || excerpts.length > 0;
@@ -97,6 +99,7 @@ export function SideChatView({ session }: { session: Session }) {
       side.whileCurrent(() => void deliver()),
     );
   };
+  useBoxSend(draft, send);
 
   return (
     <section
@@ -180,6 +183,9 @@ export function SideChatView({ session }: { session: Session }) {
         {!chat?.deleted && (
           <>
             <ExcerptChips
+              box={draft}
+              session={id}
+              conversation={chat?.id}
               excerpts={excerpts}
               remove={(excerpt) =>
                 draft.update({ excerpts: excerpts.filter((other) => other !== excerpt) })

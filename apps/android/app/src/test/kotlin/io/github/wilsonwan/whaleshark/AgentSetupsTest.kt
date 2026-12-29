@@ -20,6 +20,7 @@ internal fun setupAgents(
     steps: Boolean = false,
     id: String = "future7",
     signInUnknown: Boolean = false,
+    preparation: String? = null,
 ) = buildJsonObject {
     putJsonArray("agents") {
         addJsonObject {
@@ -34,6 +35,7 @@ internal fun setupAgents(
                     put("command", command)
                     put("docs", "https://example.test/docs")
                     if (unattended) put("unattended", true)
+                    if (preparation != null) put("preparation", preparation)
                 }
                 if (sign)
                     putJsonObject("signIn") {

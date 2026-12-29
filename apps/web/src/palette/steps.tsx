@@ -1,4 +1,5 @@
 import { Clock, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { untilWoken } from "@whaleshark/protocol";
 import type { ReactNode } from "react";
 import type { Command } from "../commands/registry";
 import { composerOf, focusComposer } from "../composer/focus";
@@ -11,15 +12,20 @@ import { showProject } from "../projects";
 import { ProjectIcon } from "../projects/ProjectIcon";
 import {
   joinProjects,
+  canWaitForPerson,
+  chooseTime,
+  chooseTimeName,
   type JoinedProject,
+  type openedSession,
   type Project,
   ready,
-  type SessionSource,
+  snoozeChoices,
+  snoozeUntil,
   type SourceState,
+  untilWokenName,
 } from "../sessions";
 import { actOnOpenSession } from "../sessions/open-actions";
-import { snoozeChoices } from "../sessions/RowMenu";
-import { closePalette } from "../shell/overlays";
+import { closePalette, paletteInvoker } from "../shell/overlays";
 import { openSetting, type SettingsItem } from "../settings/search";
 import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import type { Mode } from "../theme";
@@ -176,16 +182,52 @@ const modes: { mode: Mode; title: string; Icon: typeof Sun }[] = [
   { mode: "dark", title: "Dark", Icon: Moon },
 ];
 
-export function snoozeChoiceList(source: SessionSource | undefined): Choice[] {
-  return snoozeChoices(source).map((choice) => ({
-    key: "snooze:" + choice.label,
-    title: choice.label,
-    icon: <Clock aria-hidden className={iconClass} strokeWidth={1.75} />,
-    run: () => {
-      closePalette();
-      actOnOpenSession("snooze", choice.until(Date.now()));
+/** The same as in the Snooze menus. `refresh` draws the list again after one of its times passed. */
+export function snoozeChoiceList(
+  opened: ReturnType<typeof openedSession>,
+  refresh: () => void,
+): Choice[] {
+  if (!opened) return [];
+  const icon = <Clock aria-hidden className={iconClass} strokeWidth={1.75} />;
+  const now = Date.now();
+  const choices = snoozeChoices(readSavedSetting("sessions.snoozeTimes"), now);
+  return [
+    ...choices.map(({ time, name, when }) => ({
+      key: "snooze:" + JSON.stringify(time),
+      title: name,
+      detail: when,
+      icon,
+      run: () => {
+        const until = snoozeUntil(time, Date.now());
+        if (until === undefined) return refresh();
+        closePalette();
+        actOnOpenSession("snooze", until);
+      },
+    })),
+    ...(canWaitForPerson(opened.source, [opened.session])
+      ? [
+          {
+            key: "snooze:woken",
+            title: untilWokenName,
+            icon,
+            run: () => {
+              closePalette();
+              actOnOpenSession("snooze", untilWoken);
+            },
+          },
+        ]
+      : []),
+    {
+      key: "snooze:choose",
+      title: chooseTimeName,
+      icon,
+      run: () => {
+        const invoker = paletteInvoker();
+        closePalette({ focus: () => null });
+        actOnOpenSession("snooze", chooseTime, invoker);
+      },
     },
-  }));
+  ];
 }
 
 export function appearanceChoices(): Choice[] {

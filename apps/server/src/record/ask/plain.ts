@@ -22,6 +22,7 @@ const steps: Record<Step, string> = {
   worktree_presence: "Finding the worktree",
   open_agent: "Starting the agent",
   session_move: "Moving a session",
+  more_messages: "Waiting for more messages of the person",
   send_message: "Handing the message to the agent",
 };
 

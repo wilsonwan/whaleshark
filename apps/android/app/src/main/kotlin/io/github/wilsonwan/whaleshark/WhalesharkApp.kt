@@ -208,6 +208,8 @@ open class WhalesharkApp : Application() {
     private val places = KeptPlaces(scope, this)
     private val folds = KeptFolds(scope, this)
     private val chatCards = KeptCards(scope, this)
+    private val overviews = KeptOverviews(scope, this)
+    private val adding = KeptAdding(scope, this)
     private val proofSound = ProofSound(scope, this)
     internal lateinit var proofVideos: ProofVideos
         private set
@@ -242,10 +244,12 @@ open class WhalesharkApp : Application() {
                 places = places,
                 folds = folds,
                 keptCards = chatCards,
+                overviews = overviews,
                 awake = SleepingClock,
             )
             .also { sessions ->
                 sessions.browsers = browsers
+                sessions.library.kept = adding
                 sessions.costly = getSystemService(ConnectivityManager::class.java).costly()
                 sessions.gitHub.keepOpen = { signInHold.keep(connection) }
                 sessions.setups.keepOpen = { signInHold.keep(connection) }
@@ -259,6 +263,7 @@ open class WhalesharkApp : Application() {
                 sessions.visualNotes = visualNotes
                 sessions.drawSvg = { svg, room -> drawing.draw(svg, room) }
                 sessions.fetchFirst = { phone.fetchBeforeWorktree }
+                sessions.waitForEnd = { phone.waitForEnd }
                 sessions.changesStart = { phone.changesStart }
                 sessions.missingSpeech = { cloud, name ->
                     val wanted = voice.computer(cloud)
@@ -296,6 +301,8 @@ open class WhalesharkApp : Application() {
         scope.launch { places.load() }
         scope.launch { folds.load() }
         scope.launch { chatCards.load() }
+        scope.launch { overviews.load() }
+        scope.launch { adding.load() }
         scope.launch { proofSound.load() }
         reading = ReadingSettings(scope, this, shared = shared)
         voice = VoiceSettings(scope, this, shared = shared)
@@ -323,6 +330,8 @@ open class WhalesharkApp : Application() {
                     places.forget(machine)
                     folds.forget(machine)
                     chatCards.forget(machine)
+                    overviews.forget(machine)
+                    adding.forget(machine)
                 },
                 voice::rename,
                 added,

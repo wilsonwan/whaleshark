@@ -350,6 +350,20 @@ export class Answering {
 
 const kept = new WeakMap<SessionSource, Map<string, Set<Answering>>>();
 
+/** The untouched ones of the cards on the page, so that two cards of one request share one. */
+const fresh = new WeakMap<SessionSource, Map<string, { answering: Answering; cards: number }>>();
+
+/** Counts a card that shows `answering`, until the returned function is called. */
+export function showAnswering(source: SessionSource, place: string, answering: Answering) {
+  const entry = fresh.get(source)?.get(place);
+  if (entry?.answering !== answering) return;
+  entry.cards++;
+  return () => {
+    entry.cards--;
+    if (!entry.cards && fresh.get(source)?.get(place) === entry) fresh.get(source)!.delete(place);
+  };
+}
+
 function matches(item: TimelineItem, { id, seq }: Placed): item is RequestItem {
   return item.kind === "request" && item.request === id && item.seq === seq;
 }
@@ -435,6 +449,10 @@ export function answeringOf(
   const group = bySession.get(place) ?? new Set<Answering>();
   const held = [...group].find((entry) => entry.isAbout(request));
   if (held) return held;
+  const onPage = fresh.get(source) ?? new Map<string, { answering: Answering; cards: number }>();
+  fresh.set(source, onPage);
+  const shared = onPage.get(place)?.answering;
+  if (shared?.request.id === request.id && shared.request.seq === request.seq) return shared;
   let tracked = false;
   const machine = machineOf(source.getConnection());
   const messageBox = () =>
@@ -445,6 +463,7 @@ export function answeringOf(
   const answering = new Answering(machine, session, request, project, messageBox, () => {
     if (tracked) return;
     tracked = true;
+    onPage.delete(place);
     group.add(answering);
     bySession.set(place, group);
     const stops = [source.subscribe(check), source.subscribeConnection(check)];
@@ -499,5 +518,6 @@ export function answeringOf(
       );
     }
   });
+  onPage.set(place, { answering, cards: 0 });
   return answering;
 }

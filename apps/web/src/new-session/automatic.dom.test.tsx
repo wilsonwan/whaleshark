@@ -215,6 +215,22 @@ test("choosing the original computer drops the fetch retry for the automatic cho
   expect(attempts).toHaveBeenCalledOnce();
 });
 
+test("a folder can be named once a computer is chosen", async () => {
+  const h = await start();
+  await waitFor(() => expect(h.connection.textContent).toContain("Automatic"));
+  const entry = async () => {
+    await h.user.click(screen.getByRole("button", { name: "Add to the message" }));
+    return screen.findByRole("menuitem", { name: /^A folder on the computer/ });
+  };
+  const grey = await entry();
+  expect(grey.getAttribute("aria-disabled")).toBe("true");
+  expect(grey.textContent).toContain("Choose a computer first");
+  await h.user.keyboard("{Escape}");
+  await h.user.click(h.connection);
+  await h.user.click(await screen.findByRole("option", { name: "Kiln" }));
+  expect((await entry()).getAttribute("aria-disabled")).toBeNull();
+});
+
 test("it says that it waits in line, goes on by itself, and can be stopped", async () => {
   const h = await start();
   let isChosen: ((choice: Choice) => void) | undefined;

@@ -18,6 +18,7 @@ import { ActionError } from "../sessions.ts";
 import { textInput } from "./catalogue.ts";
 import { missionFile } from "./mission-file.ts";
 import { rulesTool } from "./rules-tool.ts";
+import { messageTool } from "./message-tool.ts";
 import { fitText, pageFrom } from "./session-results.ts";
 import { tool as sessionTool, type Conversation } from "./session-tools.ts";
 import { suggestTool } from "./suggest-tool.ts";
@@ -64,6 +65,7 @@ const partRow = ({
   resolvedBy,
   turnedDownAt,
   isSuggestion,
+  isMovedIn,
 }: MarkedPart) => ({
   id,
   title,
@@ -74,13 +76,14 @@ const partRow = ({
   ...(resolvedBy && { resolvedBy }),
   ...(turnedDownAt !== undefined && { turnedDown: true }),
   ...(isSuggestion && { waitsForThePerson: true }),
+  ...(isMovedIn && { movedInByThePerson: true }),
   ...(detail && { detail: cutString(detail, 1000) }),
 });
 
 const readInput = z
   .strictObject({
     view: z
-      .enum(["overview", "goal", "rules", "parts", "decisions", "memory"])
+      .enum(["overview", "goal", "rules", "parts", "earlier", "decisions", "memory"])
       .meta({ maxLength: 9 })
       .optional(),
     file: fileName.optional(),
@@ -94,7 +97,7 @@ function read(
   { view = "overview", file, offset = 0 }: z.output<typeof readInput>,
 ) {
   const around = server.missions.around(caller);
-  const { mission, folders, parts, asks, decisions, files, running, coordinates } = around;
+  const { mission, folders, parts, earlier, asks, decisions, files, running, coordinates } = around;
   switch (view) {
     case "goal":
       return textFrom(givenGoal(mission) ?? noGoal, offset);
@@ -102,6 +105,11 @@ function read(
       return textFrom(mission.rules, offset);
     case "parts":
       return pageFrom(parts, offset, partRow, (parts, next) => ({ parts, next }));
+    case "earlier":
+      return pageFrom(server.missions.earlierParts(mission.id), offset, partRow, (parts, next) => ({
+        parts,
+        next,
+      }));
     case "decisions":
       return pageFrom(
         decisions,
@@ -132,6 +140,7 @@ function read(
                 .length,
             ]),
           ),
+          ...(earlier > 0 && { earlier }),
           threads: countBy(parts.flatMap(({ thread }) => thread ?? [])),
           decisions: decisions.length,
           memory: files.map(({ name }) => name),
@@ -162,7 +171,7 @@ function changeParts(
 ) {
   const mission = server.missions.coordinated(caller);
   const clean = (text: string, max: number) => plainText(server, caller, text, max);
-  const result = server.missions.changeParts(mission.id, (known) =>
+  const change = (known: Parameters<Parameters<typeof server.missions.changeParts>[1]>[0]) =>
     parts.map(({ part, state, title, detail, note }) => {
       const id = part ?? newId();
       const old = known.get(id);
@@ -182,9 +191,9 @@ function changeParts(
       };
       known.set(id, next);
       return { id, title: cutString(next.title, 60), state: next.state };
-    }),
-  );
-  return { parts: result };
+    });
+  const named = parts.flatMap(({ part }) => part ?? []);
+  return { parts: server.missions.changeParts(mission.id, change, named) };
 }
 
 const askInput = z
@@ -206,7 +215,7 @@ const askInput = z
 
 function knownPart(server: Conversation, caller: string, part: string | undefined) {
   if (part === undefined) return null;
-  if (!server.missions.around(caller).parts.some(({ id }) => id === part))
+  if (!server.missions.hasPart(server.missions.memberOf(caller).mission, part))
     throw new ActionError(errorCode.notFound, "The project has no part with that id");
   return part;
 }
@@ -216,7 +225,7 @@ export const missionTools = [
     name: "mission_read",
     title: "Read the project",
     description:
-      "Read the project that this session coordinates or works in: an overview, its goal, rules, parts, decisions, or the files of its memory. Each part is a thread, and thread says how it stands now. Pass next as offset for more.",
+      "Read the project that this session coordinates or works in: an overview, its goal, rules, parts, decisions, or the files of its memory. Each part is a thread, and thread says how it stands now. The view earlier has the threads that were done or turned down long ago and left the parts. Pass next as offset for more.",
     input: readInput,
     run: read,
   }),
@@ -224,7 +233,7 @@ export const missionTools = [
     name: "mission_part",
     title: "Change the parts of the project",
     description:
-      "For the coordinator of a project: write down work before it starts by adding parts with a title, or change parts by id. A thread that you start with a title needs none of this, and work that the person is to choose from goes into mission_suggest. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part.",
+      "For the coordinator of a project: write down work before it starts by adding parts with a title, or change parts by id. A thread that you start with a title needs none of this, and work that the person is to choose from goes into mission_suggest. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part. done resolves its thread, so what mission_resolve says holds here too: leave a thread open that made or changed a file or has something else to look at.",
     input: z.strictObject({ parts: z.array(changedPart).min(1).max(20) }),
     run: changeParts,
   }),
@@ -232,7 +241,7 @@ export const missionTools = [
     name: "mission_resolve",
     title: "Resolve threads or open them again",
     description:
-      "For the coordinator of a project: resolve threads, which are parts with their session, when nothing is left to do in them, or with resolved false open them again. Give the ids of the parts. A turn that only waits for the answer to a question is stopped and its question closed. Nothing else is stopped, nothing is deleted, and a new message to a session opens its thread again. Refused for all of them when one still works, waits for a permission or never started. Open again what the person resolved, or bring back a suggestion that they turned down, only when they ask for it.",
+      "For the coordinator of a project: resolve threads, which are parts with their session, when nothing is left to do in them, or with resolved false open them again. Leave a thread open that made or changed a file, has something else to look at, has an open pull request or waits for the person. After its pull request was merged, resolve it if nothing is left. Give the ids of the parts. A turn that only waits for the answer to a question is stopped and its question closed. Nothing else is stopped, nothing is deleted, and a new message to a session opens its thread again. Refused for all of them when one still works, waits for a permission or never started. Open again what the person resolved, or bring back a suggestion that they turned down, only when they ask for it.",
     input: z.strictObject({ threads: z.array(id).min(1).max(20), resolved: z.boolean() }),
     async run(server, caller, { threads, resolved }) {
       const mission = server.missions.coordinated(caller);
@@ -283,13 +292,14 @@ export const missionTools = [
     },
   }),
   suggestTool,
+  messageTool,
   ...threadTools,
   rulesTool,
   tool({
     name: "mission_ask",
     title: "Ask the person of the project",
     description:
-      "For the coordinator of a project: put a question for the person beside the chat, or with kind look something to look at, such as an item of a session's conversation. Give up to three choices, the best first. Set blocks only when work stands still without the answer: the person is notified. The answer comes as a message from the person. Pass close with an ask's id to take it back.",
+      "For the coordinator of a project: put a question for the person beside the chat, or with kind look something to look at, such as an item of a session's conversation. Something to look at goes away when its thread is resolved, so such a thread stays open until the person has looked. Give up to three choices, the best first. Set blocks only when work stands still without the answer: the person is notified. The answer comes as a message from the person. Pass close with an ask's id to take it back.",
     input: askInput,
     run(server, caller, { close, kind = "question", text, choices, blocks, part, session, item }) {
       const mission = server.missions.coordinated(caller);
@@ -314,7 +324,7 @@ export const missionTools = [
     name: "mission_reached",
     title: "Say that the goal is reached",
     description:
-      "For the coordinator of a project whose parts are all done: say that its goal is reached, how you checked it, and up to three things that could come next. When it is refused because the person resolved threads, look whether the goal is reached without anything missing there, and pass their part ids in checked. The person is notified. Then wait for the person.",
+      "For the coordinator of a project whose parts are all done: say that its goal is reached, how you checked it, and up to three things that could come next. When it is refused because the person or a quiet week resolved threads, look whether the goal is reached without anything missing there, and pass checked with the part ids that the refusal names, or empty when it names none. The person is notified. Then wait for the person.",
     input: z.strictObject({
       how: words(missionLimits.reached),
       next: z.array(words(missionLimits.ask)).max(missionLimits.choices).optional(),

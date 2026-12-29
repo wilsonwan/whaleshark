@@ -31,6 +31,12 @@ export const settingsItems: readonly SettingsItem[] = [
   { page: "general", name: "Code size", terms: "text px" },
   {
     page: "general",
+    name: "Panel movement",
+    terms:
+      "animation animate motion speed duration slow fast transition slide sidebar pane folded none",
+  },
+  {
+    page: "general",
     name: "Added and removed lines",
     terms:
       "changes diff colours colors red green blue orange colour blind color blindness contrast",
@@ -61,6 +67,12 @@ export const settingsItems: readonly SettingsItem[] = [
     name,
     terms: terms + " confirm question dialog",
   })),
+  {
+    page: "general",
+    name: "Quit with Ctrl+Q",
+    terms: "close exit leave app window shortcut hold keys press twice at once by mistake",
+    systems: ["linux", "windows"],
+  },
   {
     page: "notifications",
     name: "Notifications on this computer",
@@ -104,6 +116,27 @@ export const settingsItems: readonly SettingsItem[] = [
     terms: "remove merged worktrees automatically cleanup",
   },
   {
+    page: "commits",
+    name: "Style",
+    terms:
+      "commit message pull request title description conventional commits like this repository your rules ticket",
+  },
+  {
+    page: "commits",
+    name: "Your rules",
+    terms: "commit message pull request title description instructions custom ticket",
+  },
+  {
+    page: "commits",
+    name: "Use the repository's template",
+    terms: "pull request template description form",
+  },
+  {
+    page: "commits",
+    name: "Leave out agent credit",
+    terms: "co-author co-authored-by attribution merge squash commit message pull request",
+  },
+  {
     page: "windows",
     name: "Keep running in the background",
     terms: "windows wsl tray close window sign in startup autostart phone",
@@ -140,6 +173,11 @@ export const settingsItems: readonly SettingsItem[] = [
     page: "sessions",
     name: "Snooze the session until then",
     terms: "snooze until the limit resets usage",
+  },
+  {
+    page: "sessions",
+    name: "Snooze choices",
+    terms: "remind later this evening tomorrow times menu put away",
   },
   {
     page: "sessions",

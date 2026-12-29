@@ -1,4 +1,5 @@
 import {
+  firstCommitFeature,
   gitFoldersFeature,
   gitHubRepositoriesFeature,
   newFolderFeature,
@@ -16,6 +17,9 @@ export function offers(connection: ConnectionStatus, feature: string): boolean |
 
 /** Whether the server can make a folder. A lost connection keeps the last answer. */
 export const useOffersNewFolder = () => useOffers(newFolderFeature);
+
+/** Whether a new folder starts with a commit, and the server tells which names are free. */
+export const useOffersFirstCommit = () => useOffers(firstCommitFeature);
 
 /** Whether the server can look for Git folders. A lost connection keeps the last answer. */
 export const useOffersGitFolders = () => useOffers(gitFoldersFeature);

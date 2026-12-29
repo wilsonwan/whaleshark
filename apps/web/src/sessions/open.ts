@@ -1,19 +1,19 @@
 import {
   currentView,
   getHistory,
-  placeVisit,
   samePage,
   sameView,
   showView,
   showViewIn,
   type View,
 } from "../history/history";
-import { areThreadsShown, getLayout, pageCovered, sessionCovered, uncoverChat } from "../layout";
+import { areThreadsShown, pageCovered, sessionCovered, uncoverChat } from "../layout";
 import { noteSession } from "../palette/recent";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
 import { ownerOf } from "./owner";
 import { openMission, openThread } from "./open-thread";
+import { opening } from "./opening";
 import { families, type Families } from "./subagents";
 import { projectKey, threadOf, threadSession } from "./thread-session";
 
@@ -85,64 +85,6 @@ export function showSessionPage(source: SessionSource, id: string, onShown?: () 
   showViewIn(place, view, onShown);
 }
 
-export function sameUnreadMark(before: Session, now: Session) {
-  if (before.unreadRevision !== undefined || now.unreadRevision !== undefined)
-    return before.unreadRevision === now.unreadRevision;
-  return before.lastActivity === now.lastActivity && before.state === now.state;
-}
-
-export function readMark(
-  source: SessionSource,
-  { id, unreadRevision }: Pick<Session, "id" | "unreadRevision">,
-) {
-  return unreadRevision === undefined ? source.markRead(id) : source.markRead(id, unreadRevision);
-}
-
-let openedUnread: { id: string; visit: number } | null = null;
-
-/** Whether a session was unread when the person opened the view that shows it now. */
-export const wasOpenedUnread = (id: string) =>
-  openedUnread?.id === id && openedUnread.visit === placeVisit();
-
-const deferredReads = new Map<string, { visit: number; session: Session }>();
-
-function takeOpeningRead(id: string) {
-  const opening = deferredReads.get(id);
-  deferredReads.delete(id);
-  return opening?.visit === placeVisit() ? opening : undefined;
-}
-
-export function clearOpeningRead(id: string) {
-  deferredReads.delete(id);
-}
-
-function markVisible(source: SessionSource, id: string) {
-  if (!document.hasFocus()) return;
-  const opening = takeOpeningRead(id);
-  if (opening) {
-    const current = source.getState()?.sessions.find((row) => row.id === id);
-    if (current?.unread && sameUnreadMark(opening.session, current))
-      void readMark(source, opening.session);
-  } else {
-    void source.markSeen(id);
-  }
-}
-
-const latestVisible = new Map<string, () => boolean>();
-
-export function watchVisible(source: SessionSource, id: string, atLatest: () => boolean) {
-  latestVisible.set(id, atLatest);
-  const see = () => {
-    if (atLatest()) markVisible(source, id);
-  };
-  see();
-  window.addEventListener("focus", see);
-  return () => {
-    if (latestVisible.get(id) === atLatest) latestVisible.delete(id);
-    window.removeEventListener("focus", see);
-  };
-}
-
 export function visitSession(
   source: SessionSource,
   id: string,
@@ -166,20 +108,13 @@ export function openSession(
   onShown?: () => void,
   show = showSession,
 ) {
-  const before = currentView(getHistory());
-  const wasBehind = before.kind === "mission" ? isCovered(before) : getLayout().state.sidebarOver;
+  const read = opening(source, session, isCovered);
   const shown = () => {
     onShown?.();
     const view = currentView(getHistory());
     const isThread =
       view.kind === "mission" && view.thread !== undefined && view.thread === session.mission?.part;
-    if (!session.unread || !(isThread || isPageOf(session.id))) return;
-    const alreadyShown = sameView(before, view);
-    const covered = (alreadyShown && wasBehind) || isCovered(view);
-    if (alreadyShown && !covered && !latestVisible.get(session.id)?.()) return;
-    openedUnread = { id: session.id, visit: placeVisit() };
-    deferredReads.set(session.id, { visit: placeVisit(), session });
-    if (!covered) markVisible(source, session.id);
+    if (isThread || isPageOf(session.id)) read();
   };
   visitSession(source, session.id, shown, show);
 }

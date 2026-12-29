@@ -466,6 +466,35 @@ describe("closing", () => {
     expect(name().value).toBe("");
   });
 
+  test("the question has a backdrop of its own over the form, until Keep editing", async () => {
+    const { user } = await open();
+    const under = dialog("New project");
+    await user.keyboard("Kites{Escape}");
+    const asked = await screen.findByRole("dialog", { name: "Discard this project?" });
+    const backdrops = () => [...document.querySelectorAll(".bg-backdrop")];
+    const follows = (one: Element, other: Element) =>
+      one.compareDocumentPosition(other) === Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(backdrops()).toHaveLength(2);
+    expect(follows(under, backdrops()[1]!)).toBe(true);
+    expect(follows(backdrops()[1]!, asked)).toBe(true);
+    await user.click(within(asked).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(backdrops()).toHaveLength(1));
+    await user.keyboard("{Escape}");
+    await screen.findByRole("dialog", { name: "Discard this project?" });
+    await user.click(backdrops()[1]!);
+    await waitFor(() => expect(question()).toBeNull());
+    expect(name().value).toBe("Kites");
+  });
+
+  test("the button that opened the form gets the focus back", async () => {
+    const { user } = await open();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(focused()).toBe(screen.getByRole("button", { name: "New project" })),
+    );
+  });
+
   test("Keep editing gives the focus and the caret back", async () => {
     const { user } = await open();
     await user.keyboard("Kites{ArrowLeft>2/}{Escape}");
@@ -724,11 +753,43 @@ describe("an older server", () => {
     expect(app.made()).toEqual([]);
   });
 
-  test("one without names alone gets the only folder by itself", async () => {
+  const context = () => within(form().getByRole("region", { name: /^Context/ }));
+  const inContext = () =>
+    context()
+      .queryAllByRole("listitem")
+      .map((one) => one.textContent);
+
+  test("one without names alone gets the only folder by itself, which has no cross", async () => {
     const source = createMockSource({ projects: [trusted("p1", "whale")], sessions: [] });
-    await open(source);
-    expect(rows()).toEqual([]);
+    const { user, made } = await open(source);
+    expect(inContext()).toEqual([]);
     features(source);
+    expect(inContext()).toEqual(["whale"]);
+    expect(rows()).toEqual([]);
+
+    await openChoice({ user }, "Folder");
+    await user.keyboard("{Escape}");
+    expect(inContext()).toEqual(["whale"]);
+    expect(rows()).toEqual([]);
+
+    await user.type(name(), "Kites");
+    await user.type(goal(), "Sell kites.");
+    await user.click(button("Create project"));
+    await isShown();
+    expect(made()).toMatchObject([{ title: "Kites", folders: ["p1"] }]);
+  });
+
+  test("a folder that the person added can be taken out, also as the only one", async () => {
+    const source = empty();
+    const { user } = await open(source);
+    features(source);
+    await addFolder({ user }, "whale");
+    expect(rows()).toEqual(["whale"]);
+    act(() => source.remove({ projects: ["p2"] }));
+    expect(rows()).toEqual(["whale"]);
+    await user.click(form().getByRole("button", { name: "Take out whale" }));
+    expect(inContext()).toEqual([]);
+    await addFolder({ user }, "whale");
     expect(rows()).toEqual(["whale"]);
   });
 

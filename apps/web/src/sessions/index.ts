@@ -10,6 +10,7 @@ export {
   subscribeCurrentConversation,
   useDrawnConversation,
 } from "./conversations";
+export { isTaken, TakeableConversations, useIsTaken, useTakenConversation } from "./one-place";
 export { commandSource, currentConversation, openedSession } from "./current";
 export { agentRunning } from "./running";
 export { checkClone, type Clone, type CloneInput, unknownClone } from "./clones";
@@ -54,6 +55,7 @@ export {
   useClones,
   useConnection,
   useFromSource,
+  useMaybeFromSource,
   useMachineRows,
   sameEntries,
   useSessionReference,
@@ -78,6 +80,7 @@ export {
   sampleLibrary,
 } from "./mock-library";
 export { mockNetwork } from "./mock-network";
+export { machineSettingsError } from "./worktree-actions";
 export { putBack, type Removed, removedFrom } from "./queue-order";
 export { arrivedAt, showAnswer, openSessionAt, useShownPlace } from "./shown-place";
 export { HeaderTitle } from "./HeaderTitle";
@@ -90,6 +93,7 @@ export { linkIssue, rememberIssue, useIssueLink } from "./issue-link";
 export { type LinkedItem, linkedItemIcons, useLinkedItems } from "./linked-items";
 export type { ArchivePart } from "./merged-archive";
 export {
+  isBack,
   moving,
   arrange,
   sectionOf,
@@ -99,6 +103,7 @@ export {
   folderOwner,
   orders,
   type PlanStep,
+  type MadeProject,
   type Project,
   type RequestKind,
   requestLabels,
@@ -116,21 +121,48 @@ export {
   TitleText,
   wordsOf,
 } from "./look";
+export { StateMark } from "./StateMark";
+export {
+  chooseVisit,
+  lastVisit,
+  leaveVisits,
+  markVisit,
+  noteVisits,
+  openVisit,
+  useVisitChoice,
+  visitableSessions,
+  type VisitChoice,
+  visitKeyDown,
+  visitKeyUp,
+} from "./last-visited";
+export {
+  hasListedRows,
+  holdOrder,
+  letOrderGo,
+  openListed,
+  placedRows,
+  rowAt,
+  rowBeside,
+} from "./listed-rows";
+export { arePlaceCapsShown, showPlaceCaps } from "./place-caps";
 export { useMinuteClock } from "./minute-clock";
 export {
-  watchVisible,
   openSession,
-  readMark,
   placeOf as placeOfSession,
   showSession,
   openSessionPage,
   showSessionPage,
   shownAs,
-  clearOpeningRead,
-  wasOpenedUnread,
   placeVisit,
 } from "./open";
-export { leaveThread, openMission, openThread, showOpenThread } from "./open-thread";
+export { clearOpeningRead, readMark, watchVisible, wasOpenedUnread } from "./opening";
+export {
+  leaveThread,
+  openMission,
+  openMissionWithThread,
+  openThread,
+  showOpenThread,
+} from "./open-thread";
 export { coordinatorOf, missionsOf, projectKey, threadOf, threadSession } from "./thread-session";
 export {
   isFocusUnmoved,
@@ -154,6 +186,7 @@ export {
   ok,
   type Outcome,
 } from "./project-actions";
+export { rowsBetween } from "./selection";
 export { linkedPullColor, pullRequestIcons, pullRequestLook } from "./pull-request-look";
 export { connected, connectedForCleanup, hasFeature, ready } from "./ready";
 export { newKey, ReviewReply } from "./message-key";
@@ -169,7 +202,7 @@ export {
   titlesOnly,
 } from "./search";
 export { timelineItem } from "./server-items";
-export { arrangeList } from "./arrangement";
+export { arrangeList, waitingBelow } from "./arrangement";
 export {
   treeLines,
   families,
@@ -181,12 +214,28 @@ export {
 export {
   aheadText,
   agoText,
+  comingText,
   dateTimeText,
   dayText,
+  localDate,
   momentText,
   sinceText,
   untilText,
 } from "./time";
+export { snoozeSetting } from "./SnoozeDialog";
+export {
+  canWaitForPerson,
+  chooseTime,
+  chooseTimeName,
+  lengthParts,
+  lengthUnits,
+  type LengthUnit,
+  snoozeChoices,
+  snoozeName,
+  snoozeUntil,
+  unitMinutes,
+  untilWokenName,
+} from "./snooze-times";
 export { displayTitle, newSessionTitle } from "./title";
 export { WatchActions } from "./watch-actions";
 export { missingMachine, splitId, translated } from "./whole-id";
@@ -203,3 +252,4 @@ export {
 export { useTitleApiState, type ApiStatus } from "./title-api-state";
 export { MediaFile } from "./MediaFile";
 export { QuickReplies, QuickReply, RunningTools } from "./QuickReply";
+export { ThreadLinks } from "./thread-links";

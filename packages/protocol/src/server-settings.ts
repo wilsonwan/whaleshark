@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  agentLookSchema,
+  maxDetailedAgents,
+  type AgentDetail,
+  type AgentDetails,
+} from "./agent-details.ts";
 import { agentIdSchema } from "./agent-identity.ts";
 import {
   agentPreferenceSchema,
@@ -77,6 +83,27 @@ const onlyModels: Followed<OnlyModels | undefined> = {
     ),
 };
 
+/** How an agent is called and drawn. That it was removed stays with its computer. */
+const agentDetails: Followed<AgentDetails | undefined> = {
+  parts: (agents = {}) =>
+    new Map(
+      Object.entries(agents).flatMap(([agent, { name, colour }]): [string, unknown][] =>
+        name || colour ? [[agent, { ...(name && { name }), ...(colour && { colour }) }]] : [],
+      ),
+    ),
+  value: (parts, now = {}) => {
+    const known = [...parts].filter(([key]) => agentIdSchema.safeParse(key).success);
+    const looks = new Map(inOrder(known, [], agentLookSchema));
+    const agents = [...new Set([...Object.keys(now), ...looks.keys()])]
+      .map((agent): [string, AgentDetail] => [
+        agent,
+        { ...looks.get(agent), ...(now[agent]?.removed && { removed: true }) },
+      ])
+      .filter(([, own]) => Object.keys(own).length > 0);
+    return Object.fromEntries(agents.slice(0, maxDetailedAgents));
+  },
+};
+
 const pickerSchema = agentPreferenceSchema.pick({ hidden: true, order: true });
 const addedSchema = addedModelSchema.omit({ id: true });
 
@@ -133,6 +160,10 @@ export const followedSettings = {
   branchPrefix: whole,
   branchNaming: whole,
   branchInstructions: whole,
+  gitTextStyle: whole,
+  gitTextRules: whole,
+  pullRequestTemplate: whole,
+  dropAgentCredit: whole,
   promptSuggestions: whole,
   continueAfterLimit: whole,
   snoozeUntilLimit: whole,
@@ -142,6 +173,7 @@ export const followedSettings = {
   priceOverrides: prices,
   onlyModels,
   agentPreferences,
+  agentDetails,
 } satisfies { [Name in keyof SettingsValues]?: Followed<SettingsValues[Name]> };
 
 export type FollowedSetting = keyof typeof followedSettings;
@@ -174,6 +206,8 @@ export const followedLists = {
   projectAgents: "projectAgents",
   /** Its icon, or false for the one a server finds, by the same key. */
   projectIcons: "projectIcons",
+  /** How its commits and pull requests are written, or false for nothing chosen, by the same key. */
+  projectGitText: "projectGitText",
   /** True for each `sharedKey` whose projects are different ones. */
   projectsApart: "projectsApart",
 } as const;

@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.retain.retain
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wilsonwan.whaleshark.connection.MachineState
+import io.github.wilsonwan.whaleshark.hub.SessionAt
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FoundPlace
 import io.github.wilsonwan.whaleshark.protocol.SESSION_SEARCH
@@ -68,6 +70,7 @@ internal class HomeView(
     search: MutableState<String?>,
     allMissions: MutableState<Boolean>,
     allThreads: MutableState<Boolean>,
+    places: MutableState<List<SessionAt>>,
 ) {
     /** Null until the person opens or closes it, or until it opened as the only group. */
     var earlier by earlier
@@ -79,6 +82,9 @@ internal class HomeView(
 
     var allMissions by allMissions
     var allThreads by allThreads
+
+    /** The sessions of the list as it showed last without a search, from top to bottom. */
+    var places by places
 
     fun search(words: String?) {
         search = words
@@ -97,8 +103,9 @@ internal fun rememberHomeView(): HomeView {
     val search = rememberSaveable { mutableStateOf<String?>(null) }
     val missions = rememberSaveable { mutableStateOf(false) }
     val threads = rememberSaveable { mutableStateOf(false) }
+    val places = retain { mutableStateOf(emptyList<SessionAt>()) }
     return remember(listState) {
-        HomeView(listState, earlier, snoozed, search, missions, threads)
+        HomeView(listState, earlier, snoozed, search, missions, threads, places)
     }
 }
 
@@ -184,6 +191,8 @@ internal fun HomePane(
     selected: String?,
     actions: HomeActions,
     opening: Boolean = false,
+    /** Whether the first rows show the numbers of their keys. */
+    numbered: Boolean = false,
     notice: @Composable () -> Unit = {},
     currentTime: () -> Long = System::currentTimeMillis,
 ) {
@@ -251,6 +260,23 @@ internal fun HomePane(
     SideEffect(onlyEarlier, whole) {
         if (onlyEarlier && whole && view.earlier == null) view.earlier = true
     }
+    val showsEarlier = view.earlier ?: onlyEarlier
+    val inProject = filter.project != null
+    val places =
+        remember(list, showsEarlier, inProject) {
+            val rows =
+                if (inProject) list.waiting + list.recent + list.earlier
+                else
+                    list.waiting +
+                        list.recent +
+                        list.withoutFolder +
+                        if (showsEarlier) list.earlier else emptyList()
+            rows.filter { it.starter == null }.map { it.at }
+        }
+    SideEffect { if (search == null) view.places = places }
+    val numbers =
+        if (!numbered || search != null) emptyMap()
+        else places.take(PLACES).withIndex().associate { (index, at) -> at to index + 1 }
     StayAtTop(view.listState, found.first?.key ?: list.all.firstOrNull()?.key)
     val menu = actions.menu
     val swipes = rememberSwipes(view.listState)
@@ -294,6 +320,7 @@ internal fun HomePane(
             Column(if (composing) Modifier.clearAndSetSemantics {} else Modifier) {
                 for (source in sources) key(source.id) {
                     RowFailure(source.sessions?.rowActions)
+                    ThreadFailure(source.sessions?.missions?.threads)
                 }
                 if (search == null) FilterChips(sources, filter, actions.filter)
                 ListNotices(notice)
@@ -322,6 +349,7 @@ internal fun HomePane(
                                         swipes = swipes,
                                         starter = row.starter,
                                         reason = row.reason,
+                                        number = numbers[row.at].takeIf { row.starter == null },
                                     ) {
                                         actions.open(source.id, it, null)
                                     }
@@ -383,9 +411,8 @@ internal fun HomePane(
                                 } else {
                                     group("Recent", list.recent)
                                     group("Without a folder", list.withoutFolder)
-                                    val open = view.earlier ?: onlyEarlier
-                                    folded("Earlier", "earlier", list.earlier, open) {
-                                        view.earlier = !open
+                                    folded("Earlier", "earlier", list.earlier, showsEarlier) {
+                                        view.earlier = !showsEarlier
                                     }
                                     folded("Snoozed", "snoozed", list.snoozed, view.snoozed) {
                                         view.snoozed = !view.snoozed

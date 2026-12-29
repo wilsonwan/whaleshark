@@ -454,7 +454,12 @@ export class ImportConversation {
         }
       }
       if (!commit) continue;
-      const { handover, leftOut } = buildHandover(store, id, new GivenSecrets());
+      const { handover, leftOut } = buildHandover(
+        store,
+        id,
+        new GivenSecrets(),
+        this.#options.usualAgentName,
+      );
       const agent = (id: string) => ({
         id,
         name: cutString(this.#options.agentName(id) ?? id, maxAgentTextLength),

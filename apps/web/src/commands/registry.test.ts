@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "vite-plus/test";
 import { resetSavedSettings, writeSavedSetting } from "../saved-settings";
 import { freePlace, type KeyChoices, withKeys, withoutKeys, withUsualKeys } from "./chosen-keys";
+import { setInDesktopApp } from "./in-desktop";
 import { commandById, commandForKey, commands } from "./registry";
 import { matchesShortcut, shortcutId } from "./shortcuts";
 
@@ -152,15 +153,40 @@ describe("chosen keys", () => {
     expect(keysOf("session.sendNext")).toEqual(["Alt+J"]);
   });
 
-  test("the usual keys are as they were", () => {
-    const usual = commands.flatMap(({ id, normalShortcut }) =>
+  const usualKeys = () =>
+    commands.flatMap(({ id, normalShortcut }) =>
       normalShortcut ? [`${id} ${normalShortcut}`] : [],
     );
-    expect(usual).toEqual([
+
+  test("the next session, a closed tab and the parts of the window have usual keys only in the desktop app, where no browser takes them", () => {
+    const inBrowser = usualKeys();
+    setInDesktopApp({ platform: "linux" });
+    expect(usualKeys().filter((one) => !inBrowser.includes(one))).toEqual([
+      "session.next Ctrl+Tab",
+      "session.previous Ctrl+Shift+Tab",
+      "tools.reopen Ctrl+Shift+T",
+      "focus.next F6",
+      "focus.previous Shift+F6",
+    ]);
+    const all = commands.flatMap(({ shortcuts }) => shortcuts.map(shortcutId));
+    for (const id of ["tools.reopen", "focus.next", "focus.previous"])
+      expect(all.filter((keys) => keys === shortcutId(keysOf(id)[0]!))).toHaveLength(1);
+    expect(keysOf("session.next")).toEqual(["Ctrl+Tab"]);
+    setInDesktopApp({});
+    expect(usualKeys()).toEqual(inBrowser);
+    expect(keysOf("session.next")).toEqual([]);
+    store({ "session.next": "Alt+J" });
+    expect(keysOf("session.next")).toEqual(["Alt+J"]);
+  });
+
+  test("the usual keys are as they were", () => {
+    expect(usualKeys()).toEqual([
       "palette.open Ctrl+K",
       "settings.open Ctrl+,",
       "help.shortcuts Ctrl+/",
       "session.new Ctrl+N",
+      ...Array.from({ length: 9 }, (_, index) => `session.place${index + 1} Ctrl+${index + 1}`),
+      "session.recent Ctrl+E",
       "session.nextRequest Ctrl+Alt+U",
       "settings.connections Ctrl+Shift+M",
       "layout.sidebar Ctrl+B",

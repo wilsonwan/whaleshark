@@ -1,6 +1,7 @@
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import {
   accessNumberExamples,
+  agentColours,
   agentPreferencesSaveExample,
   cloneCommandExamples,
   threadNameExamples,
@@ -402,6 +403,7 @@ export function exportText(source: ExportSource = packageSource): string {
       meetings: meetingExamples,
     },
     agentPreferencesSave: agentPreferencesSaveExample,
+    agentColours,
     messages: source.messages,
     methods: source.methods,
     events: source.events,

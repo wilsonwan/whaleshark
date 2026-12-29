@@ -1,8 +1,8 @@
 import type { MissionAsk, MissionPart } from "@whaleshark/protocol";
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import type { Session } from "../sessions";
 import { day, minute, needing, session, T0 } from "../test/sessions";
-import { groupThreads, namedLike } from "./thread-groups";
+import { groupThreads, listOfThreads, namedLike, neighbourOf } from "./thread-groups";
 import { defaultView } from "./thread-view";
 import {
   type GivenThreads,
@@ -67,7 +67,6 @@ interface Case {
   sessions?: readonly Session[];
   asks?: MissionAsk[];
   archived?: boolean;
-  coordinator?: string | null;
   unread?: boolean;
   named?: GivenThreads["named"];
   cutOff?: string[];
@@ -76,7 +75,6 @@ interface Case {
 const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenThreads => ({
   mission: {
     id: "shop",
-    session: more.coordinator === undefined ? "chat" : more.coordinator,
     archivedAt: more.archived ? T0 : null,
   },
   parts: [part(parts)],
@@ -93,7 +91,7 @@ const given = ({ parts, sessions = [own()], asks = [], ...more }: Case): GivenTh
 });
 const threadIn = (one: Case) => threadsOf(given(one))[0]!;
 
-const stopped = chat({ state: "stopped" });
+const busy = { state: "working" } as const;
 const waitsForLimit = { limitWait: { resetsAt: null, action: "continue" as const } };
 
 test.each<[string, Thread["state"], Case]>([
@@ -161,38 +159,23 @@ test.each<[string, Thread["state"], Case]>([
   ],
   ["the coordinator asks about another", "idle", { asks: [ask({ part: "till" })] }],
   [
-    "it failed, and the coordinator works",
-    "working",
-    { sessions: [chat({ state: "working" }), failed] },
+    "the coordinator asks about another, and shows something of this one",
+    "idle",
+    { asks: [ask({ part: "till", session: "s" })] },
   ],
-  [
-    "it failed, and the coordinator has something queued",
-    "working",
-    { sessions: [chat({ lastActivity: T0, queue: { count: 1, version: 1 } }), failed] },
-  ],
-  [
-    "it failed, and the coordinator waits for a limit",
-    "working",
-    { sessions: [chat({ state: "error", lastActivity: T0, ...waitsForLimit }), failed] },
-  ],
-  ["it failed, and the coordinator has had no turn since", "working", { sessions: [failed] }],
+  ["it failed, and the coordinator works", "waiting", { sessions: [chat(busy), failed] }],
   [
     "it failed, and the coordinator had a turn since",
     "waiting",
     { sessions: [chat({ lastActivity: T0 }), failed] },
   ],
-  ["it failed, and the coordinator is stopped", "waiting", { sessions: [stopped, failed] }],
+  ["it failed, and the coordinator has had no turn since", "waiting", { sessions: [failed] }],
   [
-    "it failed, and the coordinator failed",
+    "it failed, and the coordinator is stopped",
     "waiting",
-    { sessions: [chat({ state: "error" }), failed] },
+    { sessions: [chat({ state: "stopped" }), failed] },
   ],
-  ["it failed, and there is no coordinator", "waiting", { sessions: [failed], coordinator: null }],
-  [
-    "it failed with a pull request, and the coordinator goes on",
-    "working",
-    { parts: pull("open"), sessions: [failed] },
-  ],
+  ["it failed with a pull request", "waiting", { parts: pull("open"), sessions: [failed] }],
   ["it works", "working", { sessions: [own({ state: "working" })] }],
   [
     "it works with a pull request",
@@ -330,12 +313,53 @@ test("a row says that the pause cut its session off, after a question or a failu
   const stopped = own({ state: "stopped", ...said });
   expect(line({ parts, sessions: [stopped] })).toBe("Stopped by the pause");
   expect(line({ parts, sessions: [own(said)] })).toBe("Stopped by the pause");
-  expect(line({ parts, sessions: [stopped], cutOff: ["chat"] })).toBe("Half of it");
+  expect(line({ parts, sessions: [stopped], cutOff: ["chat"] })).toBe("Stopped");
   expect(line({ sessions: [stopped], asks: [ask()] })).toBe("Which colour?");
   expect(line({ sessions: [needing("s", "approval", 1, inPart())] })).toBe("Approval");
   const failure = own({ state: "error", line: { kind: "answer", text: "No room left" } });
   expect(line({ sessions: [failure] })).toBe("No room left");
   expect(line({ parts: { state: "done" }, sessions: [stopped] })).toBe("");
+});
+
+test("a row says that the person stopped its session before anything else that it said", () => {
+  const line = (one: Case) => threadIn(one).line;
+  const said = { line: { kind: "answer", text: "Half of it" } } as const;
+  const stopped = own({ state: "stopped", ...said });
+  const parts = { note: "Testing", ...pull("open") };
+  expect(line({ sessions: [stopped] })).toBe("Stopped");
+  expect(line({ parts, sessions: [stopped] })).toBe("Stopped");
+  expect(line({ sessions: [own({ state: "stopped", ...said, ...landing() })] })).toBe("Stopped");
+  expect(line({ parts, sessions: [stopped], asks: [ask()] })).toBe("Which colour?");
+  expect(line({ sessions: [stopped, needing("child", "approval", 1, inPart())] })).toBe("Approval");
+  expect(line({ parts, sessions: [stopped], cutOff: ["s"] })).toBe("Stopped by the pause");
+  expect(line({ sessions: [stopped, child({ state: "working" })] })).toBe("Half of it");
+  expect(line({ parts: { state: "done" }, sessions: [stopped] })).toBe("");
+  const goesOn = own({ state: "working", line: { kind: "step", text: "Getting started" } });
+  expect(line({ parts, sessions: [goesOn] })).toBe("Getting started");
+});
+
+test("a thread that works before it has a session shows the note of its part", () => {
+  const named = new Map<string, NamedThread>([
+    [
+      "basket",
+      {
+        mission: "shop",
+        title: "Basket",
+        state: "working",
+        since: T0 - minute,
+        session: null,
+        about: "",
+        createdAt: T0 - minute,
+      },
+    ],
+  ]);
+  const parts = { session: null, note: "Getting started" };
+  expect(threadIn({ named, parts, sessions: [] })).toMatchObject({
+    state: "working",
+    session: null,
+    line: "Getting started",
+    since: T0 - minute,
+  });
 });
 
 test("the secret that a subagent asks for stays hidden", () => {
@@ -359,8 +383,7 @@ test("its age counts from what its state began with", () => {
 });
 
 test("a thread says its state in words, also a failed one and one to look at", () => {
-  const goesOn = threadIn({ sessions: [failed] });
-  expect(threadWords(goesOn)).toBe("Failed, working");
+  expect(threadWords(threadIn({ sessions: [failed] }))).toBe("Failed, waiting on you");
   expect(threadWords(threadIn({ asks: [ask({ kind: "look" })] }))).toBe("Something to look at");
   expect(threadWords(threadIn({ parts: pull("open"), asks: [ask({ kind: "look" })] }))).toBe(
     "Ready for review",
@@ -458,6 +481,45 @@ test("by date and without groups, what has not begun or is over stays last", () 
   ]);
 });
 
+describe("sorted by name", () => {
+  const titled = (id: string, title: string, fields: Partial<Thread> = {}) =>
+    thread(id, "idle", { title, ...fields });
+
+  test("every group goes from A to Z, and the same names from new to old", () => {
+    const threads = [
+      titled("ten", "Step 10"),
+      titled("nine", "Step 9", { created: 1 }),
+      titled("tills", "tills"),
+      titled("basket", "Basket"),
+      titled("old", "tills", { created: 1 }),
+      titled("apples", "apples"),
+      titled("wave", "Wave", { pinned: true }),
+      titled("sea", "sea", { pinned: true, created: 1 }),
+      thread("d", "suggested", { title: "Try it" }),
+      thread("c", "suggested", { title: "Guide" }),
+    ];
+    expect(shown(threads, { sort: "name" })).toEqual([
+      "pinned: sea wave",
+      "idle: apples basket nine ten tills old",
+      "suggested: c d",
+    ]);
+    expect(shown(threads)).toContain("suggested: d c");
+  });
+
+  test("a day is that of the creation, with the names in order", () => {
+    const threads = [
+      titled("b", "B", { active: 1 }),
+      titled("c", "C", { created: T0 - day }),
+      titled("a", "A", { created: T0 - 1, active: 1 }),
+      titled("d", "D", { created: T0 - day - 1 }),
+    ];
+    expect(shown(threads, { group: "date", sort: "name" })).toEqual([
+      "today: a b",
+      "yesterday: c d",
+    ]);
+  });
+});
+
 test("a day begins at midnight", () => {
   const midnight = new Date(T0).setHours(0, 0, 0, 0);
   const threads = [
@@ -471,7 +533,93 @@ test("a search finds names however they are written", () => {
   expect(namedLike([thread("Basket", "idle"), thread("Till", "idle")], " bAS ")).toHaveLength(1);
 });
 
-const busy = { state: "working" } as const;
+const many = (count: number, state: Thread["state"]) =>
+  Array.from({ length: count }, (_, index) =>
+    thread(`${state}${index + 1}`, state, { created: T0 - index }),
+  );
+/** What is on the screen of a list where the groups named in `whole` show all of their rows. */
+function listed(
+  threads: readonly Thread[],
+  {
+    query = "",
+    whole = [],
+    folded = [],
+    ...view
+  }: Partial<typeof defaultView> & {
+    query?: string;
+    whole?: readonly string[];
+    folded?: readonly string[];
+  } = {},
+) {
+  const { groups, rows } = listOfThreads(
+    threads,
+    {
+      query,
+      view: { ...defaultView, ...view },
+      isOpen: (group) => !folded.includes(group),
+      isWhole: (group) => whole.includes(group),
+    },
+    T0,
+  );
+  expect(rows).toEqual(groups.flatMap((group) => group.rows));
+  return groups.map(
+    (group) =>
+      `${group.key} ${group.threads.length}: ${group.rows.length} shown, ${group.left} left` +
+      (group.isLong ? ", long" : ""),
+  );
+}
+
+describe("a long group", () => {
+  const threads = [...many(7, "idle"), ...many(5, "working"), ...many(6, "resolved")];
+
+  test("has its first five threads until the person asks for all of them", () => {
+    const short = "working 5: 5 shown, 0 left";
+    expect(listed(threads)).toEqual([
+      short,
+      "idle 7: 5 shown, 2 left, long",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+    expect(listed(threads, { whole: ["idle"] })).toEqual([
+      short,
+      "idle 7: 7 shown, 0 left, long",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+    expect(listed(threads, { folded: ["idle", "resolved"], whole: ["resolved"] })).toEqual([
+      short,
+      "idle 7: 0 shown, 2 left, long",
+      "resolved 6: 0 shown, 0 left, long",
+    ]);
+    expect(listed(threads, { group: "date" })).toEqual([
+      "today 12: 5 shown, 7 left, long",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+  });
+
+  test("shows every match of a search, and is whole without groups", () => {
+    expect(listed(threads, { query: "idle" })).toEqual(["idle 7: 7 shown, 0 left"]);
+    expect(listed(threads, { group: "none" })).toEqual([
+      "every 12: 12 shown, 0 left",
+      "resolved 6: 5 shown, 1 left, long",
+    ]);
+  });
+
+  test("gives the keys only what is on the screen, and a place to one that is not", () => {
+    const folds = { isOpen: () => true, isWhole: () => false };
+    const { rows } = listOfThreads(threads, { query: "", view: defaultView, ...folds }, T0);
+    expect(
+      rows
+        .map(({ id }) => id)
+        .slice(5)
+        .join(" "),
+    ).toBe("idle1 idle2 idle3 idle4 idle5 resolved1 resolved2 resolved3 resolved4 resolved5");
+    const next = (id: string, step: 1 | -1) =>
+      neighbourOf(id, step, threads, rows, defaultView, T0)?.id;
+    expect(next("idle5", 1)).toBe("resolved1");
+    expect(next("resolved1", -1)).toBe("idle5");
+    expect([next("idle7", -1), next("idle7", 1)]).toEqual(["idle5", "resolved1"]);
+  });
+});
+
 test.each<[string, number, Session[]]>([
   ["nothing runs", 0, [chat(), own()]],
   ["only the coordinator works", 0, [chat(busy), own()]],
@@ -486,8 +634,8 @@ test.each<[string, number, Session[]]>([
   ["two threads work", 2, [chat(), own(busy), session("t", { ...inPart("till"), ...busy })]],
   ["a thread works and asks", 0, [chat(), own(busy), needing("child", "approval", 1, inPart())]],
   ["a thread is archived", 0, [chat(), own({ ...busy, archivedAt: 1 })]],
-  ["a thread failed and the coordinator goes on", 1, [chat(busy), failed]],
-  ["a thread failed and nobody does anything", 0, [chat({ state: "stopped" }), failed]],
+  ["a thread failed and the coordinator goes on", 0, [chat(busy), failed]],
+  ["a thread waits for a usage limit", 1, [chat(), own({ state: "error", ...waitsForLimit })]],
   [
     "a session that a thread started on another computer works",
     1,

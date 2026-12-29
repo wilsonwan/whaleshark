@@ -2,7 +2,9 @@ package io.github.wilsonwan.whaleshark
 
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_PINS
+import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.LETTER_ICON
 import io.github.wilsonwan.whaleshark.protocol.MAX_FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.PROJECT_CHOICES
@@ -129,6 +131,87 @@ class ProjectPageTest : ComputersFixture() {
     private fun command(name: String, line: String) = buildJsonObject {
         put("name", name)
         put("line", line)
+    }
+
+    private fun dev(page: String?, asked: Boolean = false) = buildJsonObject {
+        put("name", "Dev")
+        put("line", "make dev")
+        if (page != null || asked) put("page", page)
+    }
+
+    private val withPages = listOf("folder-commands", "command-pages")
+
+    @Test
+    fun theAddressOfAPageIsSavedChangedAndTakenAway() = runTest {
+        val laptop =
+            shown("laptop" to listOf(folder())) { features = features + withPages }
+                .getValue("laptop")
+        open("add-command")
+        tag("command-name").performTextInput("Dev")
+        tag("command-line").performTextInput("make dev")
+        for ((refused, words) in
+            listOf(
+                "example.com" to "The page takes a port or an address on this session’s computer.",
+                "https://localhost:5173" to "Pages with https do not open here. Try http.",
+            )) {
+            tag("command-page").performTextReplacement(refused)
+            press("save-command")
+            compose.onNodeWithText(words, useUnmergedTree = true).assertExists()
+            tag("command-page").assertTextContains(refused)
+            assertTrue(laptop.chosen().isEmpty())
+        }
+        tag("command-page").performTextReplacement("5173")
+        press("save-command")
+        val first = dev("http://localhost:5173/")
+        assertEquals(JsonArray(listOf(first)), laptop.chosen().last()["commands"])
+
+        laptop.change(folder(first))
+        settle()
+        open("command-0")
+        tag("command-page").assertTextContains("localhost:5173")
+        tag("command-page").performTextReplacement("127.0.0.1:3000/admin")
+        press("save-command")
+        val second = dev("http://127.0.0.1:3000/admin")
+        assertEquals(JsonArray(listOf(first)), laptop.chosen().last()["expectedCommands"])
+        assertEquals(JsonArray(listOf(second)), laptop.chosen().last()["commands"])
+
+        laptop.change(folder(second))
+        settle()
+        open("command-0")
+        tag("command-page").performTextReplacement("")
+        press("save-command")
+        assertEquals(JsonArray(listOf(dev(null, asked = true))), laptop.chosen().last()["commands"])
+    }
+
+    @Test
+    fun anEncryptedPageFromTheDesktopIsKept() = runTest {
+        val page = "https://localhost:5173/"
+        val laptop =
+            shown("laptop" to listOf(folder(dev(page)))) { features = features + withPages }
+                .getValue("laptop")
+        open("command-0")
+        tag("command-page").assertTextContains(page)
+        tag("command-line").performTextReplacement("make start")
+        press("save-command")
+        val saved = laptop.chosen().single().getValue("commands").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(page), saved["page"])
+        assertEquals(JsonPrimitive("make start"), saved["line"])
+    }
+
+    @Test
+    fun withoutTheFeatureThereIsNoFieldForAPage() = runTest {
+        val laptop =
+            shown("laptop" to listOf(folder(dev(null)))) { features = features + "folder-commands" }
+                .getValue("laptop")
+        open("command-0")
+        tag("command-page").assertDoesNotExist()
+        tag("command-line").performTextReplacement("make start")
+        press("save-command")
+        val change = laptop.chosen().single()
+        for (list in listOf("commands", "expectedCommands")) assertEquals(
+            setOf("name", "line"),
+            change.getValue(list).jsonArray.single().jsonObject.keys,
+        )
     }
 
     private fun folder(vararg commands: JsonObject) =
@@ -352,6 +435,91 @@ class ProjectPageTest : ComputersFixture() {
             all.getValue("office").chosen().last()["startMode"],
         )
         assertEquals(1, all.getValue("laptop").chosen().size)
+    }
+
+    private fun FakeMachine.writesTexts() {
+        features = features + GIT_TEXT_RULES
+    }
+
+    private fun gitText(style: String, rules: String) = buildJsonObject {
+        put("style", style)
+        put("rules", rules)
+    }
+
+    @Test
+    fun theFolderHasItsOwnWayToWriteCommitsWhoseRulesStay() = runTest {
+        val laptop =
+            shown(
+                    "laptop" to
+                        listOf(
+                            atlas("a"),
+                            FakeMachine.settings("gitTextStyle" to JsonPrimitive("conventional")),
+                        )
+                ) {
+                    writesTexts()
+                }
+                .getValue("laptop")
+        scrollTo("project-git-text")
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("As set for this computer (Conventional Commits)")
+        tag("project-git-rules").assertDoesNotExist()
+        press("project-git-text")
+        tag("git-text-inherit").assertIsSelected()
+        press("git-text-custom")
+        assertEquals(gitText("custom", ""), laptop.chosen().last()["gitText"])
+        scrollTo("project-git-text")
+            .assertTextContains("until you write a rule below", substring = true)
+        tag("project-git-rules").assertIsFocused().performTextInput("Start with TEA:")
+        compose.activityRule.scenario.recreate()
+        settle()
+        scrollTo("project-git-text")
+        tag("project-git-rules").assert(hasText("Start with TEA:"))
+        laptop.drop()
+        settle()
+        tag("project-git-rules").assertDoesNotExist()
+        laptop.connect()
+        settle()
+        press("project-git-rules-save")
+        val kept = "Start with TEA:"
+        assertEquals(gitText("custom", kept), laptop.chosen().last()["gitText"])
+        press("project-git-text")
+        press("git-text-repository")
+        assertEquals(gitText("repository", kept), laptop.chosen().last()["gitText"])
+        tag("project-git-rules").assertDoesNotExist()
+        press("project-git-text")
+        press("git-text-inherit")
+        assertEquals(gitText("inherit", kept), laptop.chosen().last()["gitText"])
+        assertTrue(laptop.params("settings.update").isEmpty())
+    }
+
+    @Test
+    fun theWayToWriteCommitsGoesToEachComputerThatOffersItAndARefusalIsNamed() = runTest {
+        val all =
+            shown(
+                "laptop" to listOf(atlas("a"), FakeMachine.settings()),
+                "office" to listOf(atlas("b"), FakeMachine.settings()),
+            ) {
+                writesTexts()
+            }
+        val office = all.getValue("office")
+        office.failNext("projects.setChoices", "failed", "The disk is full.")
+        open("project-git-text")
+        press("git-text-conventional")
+        for (fake in all.values) assertEquals(
+            gitText("conventional", ""),
+            fake.chosen().single()["gitText"],
+        )
+        tag("project-rows").performScrollToNode(hasText("office did not change: The disk is full."))
+    }
+
+    @Test
+    fun aFolderWithoutGitOrTheFeatureHasNoWayToWriteCommits() = runTest {
+        shown("laptop" to listOf(atlas("a"), FakeMachine.settings())) {
+            writesTexts()
+            failNext("worktrees.bases", "not_a_repository", "No Git")
+        }
+        scrollTo("project-trust").assertExists()
+        tag("project-git-text").assertDoesNotExist()
     }
 
     @Test

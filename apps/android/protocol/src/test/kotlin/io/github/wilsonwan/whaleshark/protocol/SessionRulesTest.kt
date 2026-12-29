@@ -480,6 +480,31 @@ class SessionRulesTest {
     }
 
     @Test
+    fun aRequestNamesTheMissionThatAYesWritesTo() {
+        val asked = itemExamples.first { "\"message\":{" in it.toString() }
+        fun read(details: JsonObject) =
+            (asked.with("details", details).item().content as ItemContent.Request).details
+                as RequestDetails.Approval
+        val details = asked.obj("details")
+        val message = details.obj("message")
+        assertEquals(
+            MessageTarget(message.str("mission"), "The website"),
+            read(details).message,
+        )
+        for (broken in
+            listOf(
+                JsonNull,
+                JsonPrimitive("The website"),
+                message.with("mission", "../shop"),
+                message.with("title", " "),
+                message.with("title", "a\nb"),
+                message.with("title", "x".repeat(MissionLimits.TITLE + 1)),
+                JsonObject(message - "title"),
+            )) assertNull(read(details.with("message", broken)).message)
+        assertNull(read(JsonObject(details - "message")).message)
+    }
+
+    @Test
     fun onlyARefusalSaysWhatToDoInstead() {
         val refused = itemExamples.first { "instead" in it }
         assertEquals(

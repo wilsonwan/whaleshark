@@ -1,4 +1,3 @@
-import { untilWoken } from "@whaleshark/protocol";
 import { Bot, CloudOff } from "lucide-react";
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { AgentMark } from "../agent-line";
@@ -6,19 +5,19 @@ import { directorySummary, machineDescription } from "../connection";
 import { plainText } from "../git/paths";
 import { useWatched, WatchedMark } from "../guests";
 import { ProjectIcon } from "../projects";
-import type { waitingBelow } from "./arrangement";
 import { cx, openInSidebar } from "../ui/classes";
+import { KeyHint } from "../ui/KeyHint";
 import { Revealed } from "../ui/Revealed";
 import type { SourceMachine } from "./data";
 import { useIssueLink } from "./issue-link";
-import { Dot, rowSentence, stateText, TitleText, type Sentence } from "./look";
+import { rowSentence, stateText, TitleText, type Sentence } from "./look";
 import { TitleField } from "./TitleField";
-import { requestLabels, type Section, type Session } from "./model";
+import { isBack, type Section, type Session } from "./model";
 import { useOrigin } from "./Origin";
 import { pullRequestLook, pullRequestMark } from "./pull-request-look";
 import type { SelectKey } from "./selection";
 import type { SessionFacts } from "./session-facts";
-import { sinceText, untilText } from "./time";
+import { requestText, rowTime, StateMark, type Waiting, waitingText } from "./StateMark";
 import { newSessionTitle } from "./title";
 
 export function rowName(session: Session, project: string): string {
@@ -28,55 +27,11 @@ export function rowName(session: Session, project: string): string {
     session.agentName,
     stateText(session),
     session.hold && `working in the background: ${session.hold.reason}`,
-    session.unread && "unread",
+    session.unread && (isBack(session) ? "back from snooze" : "unread"),
     session.pinnedAt !== null && "pinned",
   ]
     .filter(Boolean)
     .join(", ");
-}
-
-export function rowTime(session: Session, section: Section, now: number): string {
-  if (section === "snoozed" && session.snoozedUntil !== null) {
-    if (session.snoozedUntil === untilWoken) return "Until you wake it";
-    return untilText(session.snoozedUntil, now);
-  }
-  if (section === "archived" && session.archivedAt !== null) {
-    return sinceText(session.archivedAt, now);
-  }
-  return sinceText(session.lastActivity, now);
-}
-
-type Waiting = NonNullable<ReturnType<typeof waitingBelow>>;
-
-function requestText({ first, kind }: Waiting) {
-  return kind === "secret" || first.line?.kind !== "request"
-    ? requestLabels[kind]
-    : rowSentence(first).text;
-}
-
-export function waitingText(waiting: Waiting) {
-  return `A subagent needs you: ${requestText(waiting)}${waiting.more ? ` · ${waiting.more} more` : ""}`;
-}
-
-function StateMark({ session, waiting, section, now, sidebar }: RowLookProps) {
-  if (section === "needs-you" || section === "sessions") {
-    if (waiting || session.request)
-      return (
-        <Dot
-          look="asks"
-          title={
-            waiting
-              ? `${waitingText(waiting)}. This session: ${stateText(session)}`
-              : stateText(session)
-          }
-        />
-      );
-    if (session.state === "working" || session.hold)
-      return <Dot look="working" title={stateText(session)} />;
-    if (session.unread) return <Dot look="unread" title="New" />;
-    if (sidebar) return null;
-  }
-  return <span className="text-meta text-muted">{rowTime(session, section, now)}</span>;
 }
 
 function PullRequests({ session, sidebar }: { session: Session; sidebar: boolean }) {
@@ -146,6 +101,19 @@ interface RowLookProps {
   /** The name of its folder, where nothing else on the screen says which one it is. */
   folder?: string | undefined;
   waiting?: Waiting | undefined;
+  place?: string | undefined;
+}
+
+function PlaceCap({ children }: { children: string }) {
+  return (
+    <span
+      aria-hidden
+      data-place
+      className="pointer-events-none absolute end-0 top-1/2 z-2 flex -translate-y-1/2"
+    >
+      <KeyHint className="min-w-5 justify-center">{children}</KeyHint>
+    </span>
+  );
 }
 
 function Computer({ name, away }: { name: string; away: boolean }) {
@@ -177,7 +145,7 @@ export function PinMark() {
 }
 
 function TitleLine(props: RowLookProps & { children: ReactNode }) {
-  const { session, away, on, children } = props;
+  const { session, away, on, place, children } = props;
   const computer = away ?? on;
   return (
     <span className="flex h-5 w-full items-center gap-1.5">
@@ -188,8 +156,14 @@ function TitleLine(props: RowLookProps & { children: ReactNode }) {
         {!props.sidebar && <WatchedMark session={session.id} />}
         <PullRequests session={session} sidebar={!!props.sidebar} />
       </span>
-      <span className="flex min-w-3.5 shrink-0 justify-end">
+      <span
+        className={cx(
+          "relative flex min-w-3.5 shrink-0 justify-end",
+          place && "[&>[data-mark]]:invisible",
+        )}
+      >
         <StateMark {...props} />
+        {place && <PlaceCap>{place}</PlaceCap>}
       </span>
     </span>
   );
@@ -260,6 +234,8 @@ export interface SessionRowProps {
   onRequest?: (session: Session) => void;
   /** One line unless the session or a subagent has a request. */
   compact?: boolean;
+  /** The key that opens it, while the keys that go with it are held. */
+  place?: string | undefined;
   section: Section;
   now: number;
   current: boolean;
@@ -338,6 +314,7 @@ export function SessionRow({
   showComputer = false,
   showFolder = false,
   compact = false,
+  place,
   section,
   now,
   current,
@@ -366,7 +343,7 @@ export function SessionRow({
   const waiting = subagents?.waiting;
   const on = showComputer ? machine?.name : undefined;
   const folder = showFolder ? project : undefined;
-  const look = { session, sidebar, section, now, away, on, folder, waiting };
+  const look = { session, sidebar, section, now, away, on, folder, waiting, place };
   const stands = session.unread || !!session.request || !!waiting;
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const command = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
@@ -503,6 +480,7 @@ export function RenamingRow({
   sidebar = false,
   showComputer = false,
   compact = false,
+  place,
   section,
   now,
   current,
@@ -524,6 +502,7 @@ export function RenamingRow({
     away: awayFrom(machine),
     on: showComputer ? machine?.name : undefined,
     waiting,
+    place,
   };
   return (
     <div data-row-id={session.id} className={cx(rowBase, waiting && "min-h-12", rowLook(current))}>

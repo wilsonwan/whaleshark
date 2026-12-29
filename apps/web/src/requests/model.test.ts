@@ -2,6 +2,7 @@ import { describe, expect, test } from "vite-plus/test";
 import type { RequestItem } from "../timeline/model";
 import {
   approvalRequest,
+  messageRequest,
   toolsRequest,
   questionRequest,
   secretRequest,
@@ -145,6 +146,22 @@ describe("how a request ended", () => {
     );
     expect(endedWords({ details: tools, outcome: "cancelled" })).toBe(
       "The request about the Android tools ended without an answer",
+    );
+  });
+
+  test("says whether a message to another project was allowed, and for how long", () => {
+    const message = details(messageRequest("The new address is live."));
+    const ended = (label: string, allows: boolean, more = {}) =>
+      endedWords({ details: message, outcome: "answered", choice: { label, allows }, ...more });
+    expect(ended("Allow once", true)).toBe("You allowed the message to The website once");
+    expect(ended("Always allow", true)).toBe("You allowed messages with The website for good");
+    expect(ended("Deny", false)).toBe("You did not allow the message to The website");
+    expect(ended("Deny", false, { instead: "Wait until Monday" })).toBe(
+      "You did not allow the message to The website: “Wait until Monday”",
+    );
+    expect(ended("For a week", true)).toBe("You allowed the message to The website: “For a week”");
+    expect(endedWords({ details: message, outcome: "cancelled" })).toBe(
+      "The request about the message to The website ended without an answer",
     );
   });
 

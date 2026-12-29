@@ -3,10 +3,12 @@ package io.github.wilsonwan.whaleshark
 import io.github.wilsonwan.whaleshark.protocol.Agent
 import io.github.wilsonwan.whaleshark.protocol.AgentState
 import io.github.wilsonwan.whaleshark.protocol.MissionAgent
+import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.protocol.MissionLimits
 import io.github.wilsonwan.whaleshark.protocol.ModeEnforcer
 import io.github.wilsonwan.whaleshark.protocol.OfferedMode
 import io.github.wilsonwan.whaleshark.protocol.PermissionMode
+import io.github.wilsonwan.whaleshark.protocol.StandIn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -41,7 +43,6 @@ class MissionDraftTest {
         assertEquals(MissionField.TITLE, draft().apply { title = " " }.field())
         assertEquals(MissionField.GOAL, draft().apply { goal = "" }.field())
         assertEquals(MissionField.FOLDERS, draft().apply { folders = emptyList() }.field())
-        assertEquals(MissionField.ICON, draft().apply { icon = "a".repeat(99) }.field())
         assertEquals(
             MissionField.RULES,
             draft().apply { rules = "a".repeat(MissionLimits.RULES + 1) }.field(),
@@ -107,5 +108,85 @@ class MissionDraftTest {
         assertNull(change.field { null })
         change.worker = MissionAgent("other")
         assertEquals(MissionField.WORKER, change.field { null })
+    }
+
+    private val cup = MissionLooks("\u2615\uFE0E", MissionColor.PINK)
+
+    @Test
+    fun aNameAloneIsEnoughWhereTheServerFillsInTheRest() {
+        val draft = MissionDraft().apply { title = "Tea" }
+        val plan = draft.plan(fake, fake)
+        assertNull(missionProblem(plan, null, names = true) { READY })
+        assertEquals(MissionField.GOAL, missionProblem(plan, null) { READY }?.field)
+        assertEquals("", plan.goal)
+        assertTrue(plan.folders.isEmpty())
+        assertTrue(plan.endless)
+        assertFalse(draft.apply { goal = "A good cup." }.plan(fake, fake).endless)
+        assertTrue(draft.apply { endless = true }.plan(fake, fake).endless)
+        val folder =
+            MissionDraft().apply {
+                title = "Tea"
+                goal = "A good cup."
+            }
+        assertEquals(
+            MissionField.FOLDERS,
+            missionProblem(folder.plan(fake, fake), null) { READY }?.field,
+        )
+    }
+
+    @Test
+    fun theLookFollowsTheNameUntilThePersonChooses() {
+        val draft = MissionDraft()
+        draft.title = "Tea"
+        assertEquals(cup, draft.looks)
+        draft.title = "Te"
+        assertEquals(MissionLooks(), draft.looks)
+        draft.title = "Tea"
+        assertEquals(cup.color, draft.plan(fake, fake).color)
+        val rocket = missionLookFor("rocket").icon
+        draft.choose(LookChange(icon = rocket))
+        assertEquals(MissionLooks(rocket, MissionColor.PINK), draft.looks)
+        draft.choose(LookChange(color = "green"))
+        draft.title = "Garden"
+        draft.title = ""
+        assertEquals(MissionLooks(rocket, MissionColor.GREEN), draft.looks)
+        assertTrue(draft.changed)
+        draft.choose(LookChange("", ""))
+        assertFalse(draft.changed)
+        draft.title = "Tea"
+        assertEquals(MissionLooks(), draft.looks)
+    }
+
+    private val standIn = setOf(StandIn.GOAL, StandIn.FOLDER)
+
+    @Test
+    fun aChangeKeepsWhatTheServerFilledInAndNeverShowsIt() {
+        val before =
+            draft()
+                .plan(fake, fake)
+                .copy(goal = "New shop", folders = listOf("private"), endless = true)
+        val change = MissionDraft(before, standIn = standIn)
+        assertEquals("", change.goal)
+        assertTrue(change.folders.isEmpty())
+        assertFalse(change.changed)
+        assertNull(change.field())
+        change.title = "Shop"
+        assertEquals(before.copy(title = "Shop"), change.plan(fake, fake))
+        assertEquals(MissionLooks(before.icon, before.color), change.looks)
+        change.add("p")
+        change.goal = "People can order."
+        assertEquals(
+            before.copy(
+                title = "Shop",
+                goal = "People can order.",
+                folders = listOf("private", "p"),
+                endless = false,
+            ),
+            change.plan(fake, fake),
+        )
+        change.goal = " "
+        assertEquals("New shop", change.plan(fake, fake).goal)
+        val given = MissionDraft(before).apply { goal = "" }
+        assertEquals(MissionField.GOAL, given.field())
     }
 }

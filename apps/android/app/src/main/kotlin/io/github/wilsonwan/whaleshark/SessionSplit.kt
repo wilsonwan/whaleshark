@@ -23,6 +23,30 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 private val swipeDistance = 48.dp
+private val narrowest = 208.dp
+
+/** What the list has to respect in its window. */
+internal data class ListBeside(
+    /** The room that must remain right of the list. */
+    val leaves: Dp,
+    /** Its width until the person drags it, or null for half of the window. */
+    val usual: Dp? = null,
+    /** Whether something has taken its place. */
+    val covered: Boolean = false,
+    /** What a page beside the conversation takes of the room right of the list. */
+    val taken: (room: Dp) -> Dp = noRoom,
+)
+
+private val noRoom: (Dp) -> Dp = { 0.dp }
+private val alone = ListBeside(272.dp)
+
+internal fun ListBeside.widest(window: Dp) = maxOf(narrowest, window - railWidth - leaves)
+
+/** The width of a list that the person gave the width [stored], which is 0 until then. */
+internal fun ListBeside.width(window: Dp, stored: Dp): Dp {
+    val wanted = stored.takeIf { it > 0.dp } ?: usual ?: (window / 2 - railWidth + paneGap)
+    return wanted.coerceIn(narrowest, widest(window))
+}
 
 internal class SessionListPreference(hidden: Boolean = false, width: Float = 0f) {
     var hidden by mutableStateOf(hidden)
@@ -38,10 +62,10 @@ internal class SessionListPreference(hidden: Boolean = false, width: Float = 0f)
 }
 
 @Composable
-internal fun rememberSessionSplit(window: Dp): SessionSplit {
+internal fun rememberSessionSplit(window: Dp, beside: ListBeside? = null): SessionSplit {
     val preference =
         rememberSaveable(saver = SessionListPreference.saver) { SessionListPreference() }
-    val split = remember(window) { SessionSplit(preference, window) }
+    val split = remember(window, beside) { SessionSplit(preference, window, beside ?: alone) }
     LaunchedEffect(split, split.hidden, split.dragging, split.releases) {
         if (!split.dragging) split.settle()
     }
@@ -51,13 +75,13 @@ internal fun rememberSessionSplit(window: Dp): SessionSplit {
 @Stable
 internal class SessionSplit(
     private val preference: SessionListPreference,
-    window: Dp,
+    private val window: Dp,
+    private val beside: ListBeside,
 ) {
-    private val minimum = 208.dp
-    private val maximum = maxOf(minimum, window - railWidth - 272.dp)
-    private val default = window / 2 - railWidth + paneGap
+    private val minimum = narrowest
+    private val maximum = beside.widest(window)
     private val preferred
-        get() = (preference.width.dp.takeIf { it > 0.dp } ?: default).coerceIn(minimum, maximum)
+        get() = beside.width(window, preference.width.dp)
 
     var hidden by preference::hidden
     var dragging by mutableStateOf(false)
@@ -73,7 +97,10 @@ internal class SessionSplit(
         private set
 
     val mounted by derivedStateOf { visible > 0.dp || !hidden || dragging }
-    val compact by derivedStateOf { window - railWidth - visible < 360.dp }
+    val compact by derivedStateOf {
+        val room = window - railWidth - if (beside.covered) 0.dp else visible
+        room - beside.taken(room) < 360.dp
+    }
 
     suspend fun settle() {
         val target = if (hidden) 0.dp else preferred

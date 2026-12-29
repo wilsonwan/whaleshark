@@ -399,6 +399,7 @@ class CodexSession implements AdapterSession {
           this.#report({ type: "mode-refused", mode: this.#mode, text: bounded });
           return bounded;
         },
+        reviews: () => this.#mode === "auto",
         receipt: (id) => this.#turn?.steers?.receipt(id),
         rerouted: (model) => {
           if (this.#turn) this.#turn.model = this.#find(model);

@@ -38,8 +38,6 @@ class AutomationWordsTest {
         val (half, whole) = listOf(false, true).map { TimeWords(ZoneOffset.UTC, it) }
         assertEquals("2 Dec 2026, 1:05 PM", half.dated(at))
         assertEquals("2 Dec 2026, 13:05", whole.dated(at))
-        assertEquals("Until tomorrow at 9:00 AM", Snooze.TOMORROW.label(half))
-        assertEquals("Until Monday at 09:00", Snooze.MONDAY.label(whole))
     }
 
     @Test
@@ -75,6 +73,10 @@ class AutomationWordsTest {
         assertEquals("Mon 21 Dec 14:00", words.day(at(21, 14), now))
         assertEquals("Sun 13 Dec 14:00", words.day(at(13, 14), now))
         assertEquals("Today 09:00", words.past(at(14, 9), now))
+        assertEquals("14:00", words.coming(at(14, 14), now))
+        assertEquals("Sun 23:00", words.coming(at(20, 23), now))
+        assertEquals("21 Dec 09:00", words.coming(at(21, 9), now))
+        assertEquals("Thu 2:00 PM", TimeWords(zone, hours24 = false).coming(at(17, 14), now))
         assertEquals("Sun 13 Dec 09:00", words.past(at(13, 9), now))
     }
 

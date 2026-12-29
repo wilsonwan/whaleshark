@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { titleApiSchema } from "@whaleshark/protocol";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { startProvider } from "./dictation/test-cloud.ts";
+import { baseInstructions, commitText, pullRequest } from "./session-title.ts";
 import { temporaryFolder } from "./test-support.ts";
 import { TitleService } from "./title-api.ts";
 
@@ -146,3 +147,39 @@ test("a model check timeout and an in-flight job abort close the requests", asyn
   await h.api.close();
   await expect(h.write()).rejects.toThrow(/Could not reach/);
 });
+
+test.each(["openai", "anthropic"] as const)(
+  "%s gets what is added after the usual instructions, and without it only those",
+  async (kind) => {
+    const told: unknown[] = [];
+    const h = await setup(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += String(chunk);
+      const { system, messages } = JSON.parse(body) as {
+        system?: string;
+        messages: { content: string }[];
+      };
+      told.push([system ?? messages[0]!.content, messages.at(-1)!.content]);
+      res.end(
+        JSON.stringify(
+          kind === "openai"
+            ? { choices: [{ message: { content: "Done" }, finish_reason: "stop" }] }
+            : { content: [{ type: "text", text: "Done" }], stop_reason: "end_turn" },
+        ),
+      );
+    }, kind);
+    for (const [operation, usual] of [
+      ["commitText", commitText],
+      ["pullRequestText", pullRequest],
+    ] as const) {
+      const system = `${baseInstructions}\n${usual}`;
+      const user = JSON.stringify({ message: "Changes" });
+      for (const added of ["", "Start with TEA:"])
+        await h.service.writer(operation, added)("Changes", new AbortController().signal);
+      expect(told.splice(0)).toEqual([
+        [system, user],
+        [system + " Start with TEA:", user],
+      ]);
+    }
+  },
+);

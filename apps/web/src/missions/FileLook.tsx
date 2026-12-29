@@ -1,12 +1,11 @@
-import type { MissionLibraryEntry } from "@whaleshark/protocol";
 import { Check, ClipboardCopy, Download, LoaderCircle } from "lucide-react";
-import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 import { Lines, OpenFile, Shown, useFileView } from "../files";
 import { Stage, type Zoom } from "../pictures";
-import { connectionId, MediaFile, useConnection, type SessionSource } from "../sessions";
+import { connectionId, type Failure as Failed, MediaFile, useConnection } from "../sessions";
 import { Button } from "../ui/Button";
 import { copiedFor } from "../ui/CopyButton";
-import { DialogCloseButton, DialogFrame, DialogTitle } from "../ui/Dialog";
+import { DialogTitle } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import { KindSign } from "./FileSign";
@@ -18,22 +17,27 @@ import {
   maxShownText,
   pictureOf,
   readBytes,
+  ReadError,
   textIn,
-  type FileOfProject,
+  type FileFacts,
+  type ReadableFile,
 } from "./library-read";
 import { nameOf } from "./library-view";
 import { amount, kindName } from "./library-words";
 import { Failure } from "./rows";
 
 type Content =
-  | { kind: "reading" }
   | { kind: "picture"; url: string }
   | { kind: "text"; file: OpenFile }
   | { kind: "media" }
-  | { kind: "none" }
-  | { kind: "failed"; message: string };
+  | { kind: "none" };
 
-async function readContent(file: FileOfProject, signal: AbortSignal): Promise<Content> {
+type Reading =
+  | { kind: "reading" }
+  | { kind: "read"; entry: FileFacts; content: Content }
+  | { kind: "failed"; failure: Failed };
+
+async function readContent(file: ReadableFile, signal: AbortSignal): Promise<Content> {
   const { entry } = file;
   const look = lookOf(entry);
   if (look === "picture") return { kind: "picture", url: await pictureOf(file, signal) };
@@ -54,89 +58,108 @@ async function readContent(file: FileOfProject, signal: AbortSignal): Promise<Co
   return { kind: "text", file: opened };
 }
 
-/** One file of a project, large, over the page. */
+/** What a file holds, under a bar with its name. Give what stays the same as the same objects. */
 export function FileLook({
   source,
-  mission,
+  media,
+  path,
   entry,
-  entries,
-  onOpenNew,
-  opener,
-  onClose,
-}: {
-  source: SessionSource;
-  mission: string;
-  /** The file as it was when it was opened. */
-  entry: MissionLibraryEntry;
-  /** What the project shows now. */
-  entries: readonly MissionLibraryEntry[] | undefined;
-  onOpenNew: (entry: MissionLibraryEntry) => void;
-  /** What gets the focus back. */
-  opener: () => HTMLElement | null;
-  onClose: () => void;
+  find,
+  notice,
+  whenFailed,
+  children,
+}: Pick<ReadableFile, "source" | "media"> & {
+  path: string;
+  /** What is known of the file. Without it, `find` reads it, each time before the content. */
+  entry?: FileFacts;
+  find?: (signal: AbortSignal) => Promise<FileFacts>;
+  /** What stands between the bar and the file. */
+  notice?: ReactNode;
+  /** What stands in place of a reason and "Try again", or nothing for those. */
+  whenFailed?: (failure: Failed) => ReactNode;
+  /** The last buttons of the bar. */
+  children: ReactNode;
 }) {
   const connection = connectionId(useConnection());
-  const file = useMemo(() => ({ source, mission, entry }), [source, mission, entry]);
-  const [content, setContent] = useState<Content>({ kind: "reading" });
+  const [reading, setReading] = useState<Reading>({ kind: "reading" });
   const [attempt, tryAgain] = useReducer((count: number) => count + 1, 0);
-  const isRead = content.kind !== "reading" && content.kind !== "failed";
+  const isRead = reading.kind === "read";
   useEffect(() => {
     if (isRead || connection === null) return;
     const left = new AbortController();
-    readContent(file, left.signal).then(
-      (read) => !left.signal.aborted && setContent(read),
+    const read = async (): Promise<Reading> => {
+      const found = entry ?? (await find!(left.signal));
+      const content = await readContent({ source, media, entry: found }, left.signal);
+      return { kind: "read", entry: found, content };
+    };
+    read().then(
+      (read) => !left.signal.aborted && setReading(read),
       (problem: unknown) => {
-        if (!left.signal.aborted)
-          setContent({ kind: "failed", message: (problem as Error).message });
+        if (left.signal.aborted) return;
+        const failure =
+          problem instanceof ReadError ? problem.failure : { message: (problem as Error).message };
+        setReading({ kind: "failed", failure });
       },
     );
     return () => left.abort();
-  }, [file, connection, attempt, isRead]);
+  }, [source, media, entry, find, connection, attempt, isRead]);
 
-  const name = nameOf(entry.path);
-  const newer =
-    entry.removedAt === null && entries && !entries.some(({ id }) => id === entry.id)
-      ? (entries.find(({ path, kind }) => path === entry.path && kind === "file") ?? null)
-      : undefined;
-  const popup = useRef<HTMLDivElement>(null);
+  const name = nameOf(path);
+  const known = reading.kind === "read" ? reading.entry : entry;
+  const file = useMemo(() => known && { source, media, entry: known }, [source, media, known]);
   return (
-    <DialogFrame
-      open
-      onOpenChange={(open) => !open && onClose()}
-      ref={popup}
-      initialFocus={popup}
-      finalFocus={() => opener() ?? true}
-      className="top-1/2 left-1/2 h-[calc(100dvh-2rem)] w-[min(60rem,calc(100vw-2rem))] -translate-1/2 overflow-hidden"
-    >
-      <Bar file={file} name={name} />
-      {newer !== undefined && (
-        <div role="status" className="flex flex-wrap items-center gap-2 px-4 pb-2 text-small">
-          {newer ? "This file was replaced by a newer one." : "This file was removed."}
-          {newer && (
-            <Button size="small" onClick={() => onOpenNew(newer)}>
-              Open the new one
-            </Button>
+    <>
+      <Bar file={file} name={name}>
+        {children}
+      </Bar>
+      {notice}
+      {file && reading.kind === "read" ? (
+        <Body file={file} name={name} content={reading.content} />
+      ) : (
+        <Middle>
+          {connection === null ? (
+            "Disconnected."
+          ) : reading.kind !== "failed" ? (
+            <LoaderCircle
+              role="img"
+              aria-label="Loading the file"
+              className="size-6 text-muted motion-safe:animate-spin"
+            />
+          ) : (
+            whenFailed?.(reading.failure) || (
+              <>
+                <p role="alert">
+                  <Revealed text={reading.failure.message} />
+                </p>
+                <Button
+                  onClick={() => {
+                    setReading({ kind: "reading" });
+                    tryAgain();
+                  }}
+                >
+                  Try again
+                </Button>
+              </>
+            )
           )}
-        </div>
+        </Middle>
       )}
-      <Body
-        file={file}
-        name={name}
-        content={content}
-        isOffline={connection === null}
-        tryAgain={() => {
-          setContent({ kind: "reading" });
-          tryAgain();
-        }}
-      />
-    </DialogFrame>
+    </>
   );
 }
 
-function Bar({ file, name }: { file: FileOfProject; name: string }) {
-  const copy = useWork(() => copyFile(file));
-  const save = useWork(() => download(file));
-  const copies = copiesAs(file.entry);
+function Bar({
+  file,
+  name,
+  children,
+}: {
+  file: ReadableFile | undefined;
+  name: string;
+  children: ReactNode;
+}) {
+  const copy = useWork(() => copyFile(file!));
+  const save = useWork(() => download(file!));
+  const copies = file && copiesAs(file.entry);
   return (
     <>
       <div className="flex min-w-0 items-center gap-1 py-2 pr-2 pl-4">
@@ -146,7 +169,9 @@ function Bar({ file, name }: { file: FileOfProject; name: string }) {
               <Revealed text={name} />
             </bdi>
           </DialogTitle>
-          <span className="shrink-0 text-small text-muted">{amount(file.entry.size)}</span>
+          {file && (
+            <span className="shrink-0 text-small text-muted">{amount(file.entry.size)}</span>
+          )}
         </div>
         {copies && (
           <WorkButton
@@ -156,8 +181,8 @@ function Bar({ file, name }: { file: FileOfProject; name: string }) {
             work={copy}
           />
         )}
-        <WorkButton label="Download" done="Saved" icon={<Download />} work={save} />
-        <DialogCloseButton />
+        {file && <WorkButton label="Download" done="Saved" icon={<Download />} work={save} />}
+        {children}
       </div>
       {(copy.problem || save.problem) && (
         <div className="px-4 pb-2">
@@ -225,59 +250,18 @@ function WorkButton({
   );
 }
 
-function Body({
-  file,
-  name,
-  content,
-  isOffline,
-  tryAgain,
-}: {
-  file: FileOfProject;
-  name: string;
-  content: Content;
-  isOffline: boolean;
-  tryAgain: () => void;
-}) {
-  const { entry, mission } = file;
+function Body({ file, name, content }: { file: ReadableFile; name: string; content: Content }) {
+  const { media, entry } = file;
   const none = <NotShown file={file} />;
   switch (content.kind) {
-    case "reading":
-      return (
-        <Middle>
-          {isOffline ? (
-            "Disconnected."
-          ) : (
-            <LoaderCircle
-              role="img"
-              aria-label="Loading the file"
-              className="size-6 text-muted motion-safe:animate-spin"
-            />
-          )}
-        </Middle>
-      );
-    case "failed":
-      return (
-        <Middle>
-          <p role="alert">
-            <Revealed text={content.message} />
-          </p>
-          <Button onClick={tryAgain}>Try again</Button>
-        </Middle>
-      );
     case "picture":
       return <Picture url={content.url} name={name} />;
     case "text":
-      return <Text key={entry.id} file={content.file} />;
+      return <Text key={JSON.stringify(media)} file={content.file} />;
     case "media":
       return (
         <Middle>
-          <MediaFile
-            mission={mission}
-            file={entry.id}
-            name={name}
-            version={entry.version ?? undefined}
-            otherwise={none}
-          />
+          <MediaFile {...media} name={name} version={entry.version ?? undefined} otherwise={none} />
         </Middle>
       );
     case "none":
@@ -293,7 +277,7 @@ function Middle({ children }: { children: ReactNode }) {
   );
 }
 
-function NotShown({ file }: { file: FileOfProject }) {
+function NotShown({ file }: { file: ReadableFile }) {
   const save = useWork(() => download(file));
   return (
     <Middle>

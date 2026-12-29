@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,15 +39,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -178,29 +183,57 @@ internal fun ForgeHome(
             pulled = true
             overview.load(toRead, fresh = true)
         }
+    val rows =
+        shown +
+            toRead.filter {
+                overview.repository(it) == null &&
+                    overview.read(it)?.failure != null &&
+                    it !in shown
+            }
+    val entries = overview.entries(rows)
+    val picking = pullPicking(overview, sources, entries)
+    if (picking.selecting) BackBeforePages(overview.picks::clear)
+    ClosingQuestion(overview, picking, sources)
     TabPage(
         frame,
-        listOfNotNull(
-            HeaderAction(
-                    LineIcons.squarePen,
-                    "New issue",
-                    "forge-new",
-                    enabled = reachable.isNotEmpty(),
-                ) {
-                    val machine = machines.find { it.machine.entry.id == only?.machine }
-                    if (only != null && machine != null) create(machine.machine, only)
-                    else overview.sheet = ForgeSheet.Create
-                }
-                .takeIf { tab == ForgeTab.ISSUES },
-            HeaderAction(
-                LineIcons.funnel,
-                if (filtered) "Filters on" else "Filters",
-                "forge-filters",
-                active = filtered,
-                onClick = overview::openFilters,
-            ),
-            HeaderAction(LineIcons.search, "Search", "forge-search-open") { searching = true },
-        ),
+        title = if (picking.selecting) "${picking.ticked.size} selected" else frame.place.label,
+        leading =
+            if (!picking.selecting) null
+            else
+                ({
+                    RoundAction(
+                        LineIcons.x,
+                        "End the selection",
+                        "forge-select-end",
+                        onClick = overview.picks::clear,
+                    )
+                }),
+        actions =
+            if (picking.selecting) listOf(picking.close)
+            else
+                listOfNotNull(
+                    HeaderAction(
+                            LineIcons.squarePen,
+                            "New issue",
+                            "forge-new",
+                            enabled = reachable.isNotEmpty(),
+                        ) {
+                            val machine = machines.find { it.machine.entry.id == only?.machine }
+                            if (only != null && machine != null) create(machine.machine, only)
+                            else overview.sheet = ForgeSheet.Create
+                        }
+                        .takeIf { tab == ForgeTab.ISSUES },
+                    HeaderAction(
+                        LineIcons.funnel,
+                        if (filtered) "Filters on" else "Filters",
+                        "forge-filters",
+                        active = filtered,
+                        onClick = overview::openFilters,
+                    ),
+                    HeaderAction(LineIcons.search, "Search", "forge-search-open") {
+                        searching = true
+                    },
+                ),
         search =
             HeaderSearch(
                     typed,
@@ -229,18 +262,21 @@ internal fun ForgeHome(
                     searching = false
                     typed = ""
                 }
-                .takeIf { searching },
+                .takeIf { searching && !picking.selecting },
         refresh = refresh,
-        switch = {
-            Segments(
-                ForgeTab.entries.map { Segment(it.label, "forge-$it") },
-                ForgeTab.entries.indexOf(tab),
-                Modifier.padding(switchRoom()),
-                fit = true,
-            ) {
-                overview.select(ForgeTab.entries[it])
-            }
-        },
+        switch =
+            if (picking.selecting) null
+            else
+                ({
+                    Segments(
+                        ForgeTab.entries.map { Segment(it.label, "forge-$it") },
+                        ForgeTab.entries.indexOf(tab),
+                        Modifier.padding(switchRoom()),
+                        fit = true,
+                    ) {
+                        overview.select(ForgeTab.entries[it])
+                    }
+                }),
     ) {
         if (searching && searchError != null)
             Text(
@@ -248,14 +284,12 @@ internal fun ForgeHome(
                 Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error,
             )
+        if (tab == ForgeTab.PULLS) ClosingLines(overview, picking, sources)
         ForgeRows(
             machines,
-            shown +
-                toRead.filter {
-                    overview.repository(it) == null &&
-                        overview.read(it)?.failure != null &&
-                        it !in shown
-                },
+            rows,
+            entries,
+            picking,
             shown.size == 1,
             overview,
             addProject,
@@ -335,6 +369,8 @@ private fun ForgeSource.place(machines: List<ForgeMachine>) =
 private fun ForgeRows(
     machines: List<ForgeMachine>,
     shown: List<ForgeSource>,
+    read: List<ForgeEntry>,
+    picking: PullPicking,
     single: Boolean,
     overview: ForgeOverview,
     addProject: (Machine) -> Unit,
@@ -346,7 +382,7 @@ private fun ForgeRows(
 ) {
     val tab = overview.tab
     val runs = remember(overview, tab, overview.filter(), overview.selection) { RunPress() }
-    val all = runs.held ?: overview.entries(shown)
+    val all = runs.held ?: read
     SideEffect { runs.shown = all }
     val entries =
         if (search.isEmpty()) all
@@ -437,6 +473,9 @@ private fun ForgeRows(
                             .joinToString("\n")
                             .forgePlain()
                     }
+                val pick = picking.pick(entry)
+                val ticked = if (picking.selecting && pick != null) pick in picking.ticked else null
+                val able = if (picking.selecting) pick != null else owner?.online == true
                 ForgeItem(
                     entry,
                     badge,
@@ -445,20 +484,37 @@ private fun ForgeRows(
                         .padding(horizontal = 8.dp)
                         .clip(RoundedCornerShape(rowCorner))
                         .heightIn(min = 64.dp)
+                        .alpha(if (picking.selecting && !able) STALE_ALPHA else 1f)
                         .background(
                             if (chosen) MaterialTheme.colorScheme.surfaceBright
-                            else Color.Transparent
+                            else if (ticked == true) fillColor() else Color.Transparent
                         )
                         .testTag("forge-row-${row.key}")
                         .focusRequester(focus)
                         .focusable()
-                        .clickable(enabled = owner?.online == true) {
-                            owner?.let { open(it.machine, source, row.key) }
+                        .combinedClickable(
+                            enabled = able,
+                            onLongClickLabel = "Select".takeIf { ticked == null && pick != null },
+                            onLongClick = pick?.let { { picking.toggle(it) } },
+                        ) {
+                            if (!picking.selecting) owner?.let { open(it.machine, source, row.key) }
+                            else pick?.let(picking.toggle)
                         }
                         .clearAndSetSemantics {
                             contentDescription = revealHidden(description).text
-                            selected = chosen
+                            selected = ticked ?: chosen
+                            if (ticked != null)
+                                stateDescription = if (ticked) "Selected" else "Not selected"
+                            else if (pick != null && !picking.selecting)
+                                customActions =
+                                    listOf(
+                                        CustomAccessibilityAction("Select") {
+                                            picking.toggle(pick)
+                                            true
+                                        }
+                                    )
                         },
+                    ticked,
                 )
             }
         }

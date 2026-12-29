@@ -77,7 +77,22 @@ export function loginOn(source: SessionSource, project: Project, refresh: boolea
 const limited = new Map<string, number>();
 const queues = new Map<string, Queue>();
 
-type Listener = (projects: ReadonlySet<string>, repository: string, origin: ForgeView) => void;
+export interface ForgeChange {
+  project: string;
+  /** The `repositoryKey` of its repository. */
+  repository: string;
+  /** The `pullKey` of a pull request that other pages should read again. */
+  pull?: string;
+}
+interface Changed {
+  /** Those whose lists were read before, and those the change was made through. */
+  projects: ReadonlySet<string>;
+  repositories: ReadonlySet<string>;
+  pulls: ReadonlySet<string>;
+  /** The view that made the change and reads itself again. */
+  origin?: ForgeView;
+}
+type Listener = (changed: Changed) => void;
 const listeners = new Set<Listener>();
 
 export function useForgeChanges(reload: Listener) {
@@ -97,17 +112,20 @@ export function forgetForgeAnswers() {
   limited.clear();
 }
 
-export function invalidateForgeAnswers(repository: string, origin: ForgeView) {
-  const projects = new Set([origin.project]);
+/** Forgets what was read of the repositories, and has every open list of them read them once more. */
+export function invalidateForgeAnswers(changes: readonly ForgeChange[], origin?: ForgeView) {
+  const projects = new Set(changes.map(({ project }) => project));
+  const repositories = new Set(changes.map(({ repository }) => repository));
+  const pulls = new Set(changes.flatMap(({ pull }) => pull ?? []));
   for (const answer of answers.values())
-    if (answer.page && repositoryKey(answer.page.repository) === repository)
+    if (answer.page && repositories.has(repositoryKey(answer.page.repository)))
       projects.add(answer.project);
   for (const [key, answer] of answers)
     if (projects.has(answer.project)) {
       answer.wanted.clear();
       answers.delete(key);
     }
-  for (const listener of listeners) listener(projects, repository, origin);
+  for (const listener of listeners) listener({ projects, repositories, pulls, origin });
 }
 
 function inTurn<T>(machine: string, work: () => Promise<T>) {

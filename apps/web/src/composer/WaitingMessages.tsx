@@ -1,6 +1,7 @@
 import { QuickReply } from "../sessions";
 import { WaitingProgress } from "./WaitingProgress";
 import {
+  errorCode,
   startsWithCommand,
   quickReplyDefault,
   queueActionsFeature,
@@ -19,6 +20,7 @@ import {
   appFailures,
   hasFeature,
   mayHaveArrived,
+  ok,
   putBack,
   ready,
   useConnection,
@@ -29,6 +31,7 @@ import {
   type QueueEntry,
   type Session,
 } from "../sessions";
+import { useKnownAgent } from "../new-session";
 import { cut } from "../ui/cut";
 import { Revealed } from "../ui/Revealed";
 import { useLeaving } from "./leaving";
@@ -47,11 +50,14 @@ import {
 } from "./drafts";
 import type { useQueue } from "./queue";
 import { inConversation, useRemovals, waitForQueue, type Removal } from "./removals";
+import { stopSession } from "./StopDialog";
 import { moved, useReorder } from "../ui/reorder";
 import { waitingWord } from "./waiting-word";
 import { EditedRow, RemovedRow, rowTextLimit, WaitingRow, type RowActions } from "./WaitingRow";
 
 export const waitingLine = "Queued messages wait.";
+export const untilItEndsLine = (agent: string, messages: number) =>
+  `${agent} takes no messages while it works, so ${messages === 1 ? "this one waits" : "these wait"} until it has finished.`;
 
 /** Takes a message out of the queue and into the box or a turn, for servers without a better way. */
 export interface TakingOut {
@@ -94,6 +100,11 @@ export function WaitingMessages({
   const canAct = hasFeature(connection, queueActionsFeature);
   const { failure, expect, reread } = queue;
   const running = agentRunning(session);
+  const agent = useKnownAgent(source, session.agent);
+  /** The message that is sent as soon as the agent stopped for it. */
+  const [stoppingFor, setStoppingFor] = useState<string>();
+  const isStopping = stoppingFor !== undefined;
+  const stopsFirst = !!agent && !agent.capabilities.steer && (running || isStopping);
   const quick = useFromSource((state) => state?.settings?.quickReplies);
   const enabled =
     capabilities.sideChat &&
@@ -234,8 +245,22 @@ export function WaitingMessages({
     }
   };
 
+  const isOnPage = useRef(false);
+  useLayoutEffect(() => {
+    isOnPage.current = true;
+    return () => {
+      isOnPage.current = false;
+    };
+  }, []);
+
+  const isRunning = () => {
+    const now = source.getState()?.sessions.find(({ id }) => id === session.id);
+    return !!now && agentRunning(now);
+  };
+
   const sendNow = (entry: QueueEntry) => {
     if (!canAct) return taking.take(entry, "send");
+    const running = isRunning();
     onSent();
     void run(entry, () => source.sendQueued(session.id, entry.id, entry.revision ?? 0)).then(
       (outcome) => {
@@ -247,6 +272,32 @@ export function WaitingMessages({
         );
       },
     );
+    onDone();
+  };
+
+  const sendAfterStop = async (entry: QueueEntry): Promise<Outcome<void>> => {
+    const stopped = await source.stop(session.id);
+    if (!stopped.ok) return stopped;
+    const now = source.getConnection();
+    if (!ready(now) || machineOf(now) !== machineOf(connection))
+      return { ok: false, failure: { message: appFailures.not_connected } };
+    const sent = await source.sendQueued(session.id, entry.id, entry.revision ?? 0);
+    if (sent.ok || sent.failure.code !== errorCode.notFound) return sent;
+    reread();
+    return ok(undefined);
+  };
+
+  const stopAndSend = (entry: QueueEntry) => {
+    if (!isRunning()) return sendNow(entry);
+    stopSession(source, session.id, () => {
+      setStoppingFor(entry.id);
+      void run(entry, () => sendAfterStop(entry)).then((outcome) => {
+        setStoppingFor(undefined);
+        if (!outcome.ok) return;
+        expect((all) => all.filter(({ id }) => id !== entry.id));
+        if (isOnPage.current) onSent();
+      });
+    });
     onDone();
   };
 
@@ -308,11 +359,15 @@ export function WaitingMessages({
   const actionsOf = (entry: QueueEntry): RowActions | null => {
     if (!waits(entry) || !connected) return null;
     const occupied = draft.occupied ? "Empty the field first to send this message now" : undefined;
+    const isBehind = isStopping && stoppingFor !== entry.id;
+    const behind = isBehind ? "Another message is sent first" : undefined;
     const at = here.indexOf(entry);
     return {
       edit: () => edit(entry),
-      ...((running ? canAct && capabilities.steer : true) && { send: () => sendNow(entry) }),
-      sendBlocked: sendBlocked ?? (canAct ? undefined : occupied),
+      ...(stopsFirst
+        ? canAct && { send: () => stopAndSend(entry), stopsFirst }
+        : (running ? canAct && capabilities.steer : true) && { send: () => sendNow(entry) }),
+      sendBlocked: sendBlocked ?? (canAct ? behind : occupied),
       remove: () => remove(entry),
       ...(canAct &&
         here.length > 1 && {
@@ -332,6 +387,13 @@ export function WaitingMessages({
   const rows = putBack(shown, removals);
   if (rows.length === 0 && !failure) return null;
   const stopped = session.state === "stopped" || session.state === "error";
+  const own = here.filter((entry) => waits(entry) && !entry.from).length;
+  const why =
+    stopsFirst && own > 0
+      ? untilItEndsLine(agent.name, own)
+      : stopped && here.some(waits)
+        ? waitingLine
+        : undefined;
   return (
     <div
       hidden={folded && !protectedRow}
@@ -342,7 +404,7 @@ export function WaitingMessages({
           <Revealed text={cut(failure, rowTextLimit)} />
         </p>
       )}
-      {stopped && here.some(waits) && <p className="text-small text-muted">{waitingLine}</p>}
+      {why && <p className="text-small text-muted">{why}</p>}
       {rows.length > 0 && (
         <ul
           ref={list}

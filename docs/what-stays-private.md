@@ -35,6 +35,7 @@ your own computers.
 - Each computer keeps [a record of what happened](#the-record-of-what-happened) for itself.
 - Dictation with **A model on a computer** turns speech into text on the computer you choose. The
   sound goes no further.
+- **Test microphone** in **Settings** records and plays inside the app, and the recording is not kept.
 - **Read aloud** with **A model on a computer** sends the text to the computer you choose and no
   further.
 - When a computer has no tools for Android, **Device** in the tools pane asks Google for the list of

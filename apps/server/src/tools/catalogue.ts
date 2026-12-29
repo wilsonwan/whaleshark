@@ -33,6 +33,13 @@ const namePattern = new RegExp(`^[a-z][a-z0-9_]{0,${maxNameLength - 1}}$`);
 const areaPattern = /^[a-z]+(?: [a-z]+)*$/;
 const maxAreaLength = 30;
 
+export interface ApprovalAnswer {
+  request: string;
+  /** The id of the choice. */
+  choice: string;
+  allows: boolean;
+}
+
 /** What a tool can do to the sessions. Each acts on the calling session only. */
 export interface ToolSessions {
   /** Throws a `MethodError` when the session has no such page or it was removed. */
@@ -58,7 +65,7 @@ export interface ToolSessions {
     session: string,
     details: Extract<RequestDetails, { kind: "approval" }>,
     signal: AbortSignal,
-  ): Promise<{ request: string; allows: boolean }>;
+  ): Promise<ApprovalAnswer>;
   /**
    * Raises a secret request on the session's running turn and waits for a person. The outcome is
    * the secret as its only text, or a tool error when the person refused or the request cannot

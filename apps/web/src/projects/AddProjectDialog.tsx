@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import type { NoCommit } from "@whaleshark/protocol";
 import { GitHubSignInHost } from "../github";
 import { MachineChoice } from "../machines/MachineChoice";
 import {
@@ -15,6 +16,7 @@ import {
   useConnection,
   useSource,
   useSourceState,
+  type MadeProject,
   type Project,
 } from "../sessions";
 import { closeAddProject, focusAfterClose, getOverlays, useOverlays } from "../shell/overlays";
@@ -23,11 +25,13 @@ import { useAlsoOn } from "./also-on";
 import { useOtherComputers } from "./AlsoOn";
 import { bringTo } from "./bringing";
 import { FindProject } from "./FindProject";
+import { FirstCommitStep } from "./FirstCommitStep";
 import { FolderDialog } from "./FolderDialog";
 import { FollowedClone } from "./FollowedClone";
 import { cloneRepository, goToProject } from "./followed-clones";
 import { useOffersNewFolder, useOffersProjectPlaces, useOffersRepositories } from "./new-folder";
-import { folderReason, NewFolderForm } from "./NewFolderForm";
+import type { MakesFolder } from "./make-folder";
+import { NewFolderForm } from "./NewFolderForm";
 import { useProjectPlaces } from "./project-places";
 import { TrustStep } from "./TrustStep";
 import { asksForTrust } from "./when-listed";
@@ -81,7 +85,13 @@ type View =
   | { kind: "find" }
   | { kind: "new folder" }
   | { kind: "clone"; id: string; revision: number }
+  | { kind: "no commit"; project: string; noCommit: NoCommit }
   | { kind: "trust"; project: string };
+
+const titles: Partial<Record<View["kind"], string>> = {
+  "no commit": "No first commit yet",
+  trust: "Trust this folder?",
+};
 
 const noSubscription = () => () => {};
 const none: readonly Project[] = [];
@@ -116,6 +126,10 @@ function AddDialog({
   const finish = (project: string) =>
     taker ? taker.onFolder(project) : goToProject(project, source);
   const field = useRef<HTMLInputElement>(null);
+  const latestText = useRef(text);
+  useLayoutEffect(() => {
+    latestText.current = text;
+  }, [text]);
   const alsoOn = useAlsoOn(useOtherComputers());
   const state = useSourceState();
   const all = state?.projects ?? none;
@@ -181,10 +195,15 @@ function AddDialog({
     else if (outcome) setProblem(outcome.failure.message);
   }
 
-  async function makeFolder(name: string) {
-    const outcome = await attempt(() => source.createProject({ name }));
-    if (outcome?.ok) void arrive(outcome.value.id);
-    else if (outcome) setProblem(folderReason(outcome.failure, name, places.usual));
+  function takeMade({ project, noCommit }: MadeProject) {
+    if (noCommit) setView({ kind: "no commit", project: project.id, noCommit });
+    else void arrive(project.id);
+  }
+
+  async function makeFolder(make: MakesFolder["make"]) {
+    const outcome = await attempt(make);
+    if (outcome?.ok) takeMade(outcome.value);
+    else if (outcome && latestText.current === text) setProblem(outcome.failure.message);
   }
 
   async function clone(url: string, name: string) {
@@ -237,19 +256,14 @@ function AddDialog({
               onElsewhere={() => setBrowses(true)}
               {...(offersNew && {
                 onNewFolder: () => setView({ kind: "new folder" }),
-                onMake: (name: string) => void makeFolder(name),
+                onMake: (make: MakesFolder["make"]) => void makeFolder(make),
               })}
             />
           </>
         );
       case "new folder":
         return (
-          <NewFolderForm
-            usual={places.usual}
-            onMade={({ id }) => void arrive(id)}
-            onBack={back}
-            browser={browser}
-          />
+          <NewFolderForm usual={places.usual} onMade={takeMade} onBack={back} browser={browser} />
         );
       case "clone":
         return (
@@ -265,6 +279,14 @@ function AddDialog({
             }}
           />
         );
+      case "no commit":
+        return (
+          <FirstCommitStep
+            noCommit={view.noCommit}
+            disabled={isBusy}
+            onGoOn={() => void arrive(view.project)}
+          />
+        );
       case "trust":
         return <TrustStep project={view.project} onDecided={() => finish(view.project)} />;
     }
@@ -272,7 +294,7 @@ function AddDialog({
 
   return (
     <Dialog
-      title={view.kind === "trust" ? "Trust this folder?" : "Add folder"}
+      title={titles[view.kind] ?? "Add folder"}
       size="large"
       open={open}
       onOpenChange={(next) => {

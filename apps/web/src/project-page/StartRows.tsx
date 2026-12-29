@@ -174,6 +174,7 @@ function AgentRow({
           <ComposerPicker
             list={list}
             agent={agent}
+            chosen={shown?.agent}
             models={models}
             model={model}
             level={shown?.level ?? null}

@@ -31,7 +31,7 @@ async function checkRecorder(microphone: Microphone) {
     complete = resolve;
   });
   const stop = await microphone.start(
-    "",
+    [],
     (chunk) => {
       if (chunk.length !== 3200) complete(false);
       else if (++count === 2) complete(true);

@@ -36,6 +36,32 @@ export function resetShowOnly() {
   chooseShowOnly(everything);
 }
 
+type Named = Pick<Session, "machine" | "agent" | "agentName">;
+const keyOf = ({ machine, agent }: Named) => JSON.stringify([machine, agent]);
+
+/** The name of each agent since the first agent was chosen. */
+let chosenAmong = new Map<string, string>();
+
+/** Moves a chosen name of an agent to the name its sessions have now. */
+export function followAgentNames(sessions: readonly Named[]) {
+  if (chosen.agents.size === 0) {
+    chosenAmong = new Map();
+    return;
+  }
+  const now = new Map(chosenAmong);
+  for (const session of sessions) now.set(keyOf(session), session.agentName);
+  const agents = new Set(
+    [...chosen.agents].flatMap((name) => {
+      const moved = [...chosenAmong].flatMap(([key, had]) => (had === name ? now.get(key)! : []));
+      return moved.length > 0 ? moved : name;
+    }),
+  );
+  chosenAmong = now;
+  const isSame =
+    agents.size === chosen.agents.size && [...agents].every((name) => chosen.agents.has(name));
+  if (!isSame) chooseShowOnly({ agents });
+}
+
 function watch(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);

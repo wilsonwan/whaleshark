@@ -141,6 +141,13 @@ internal val settingsEntries =
             "branch names prefix fixed word kind of work semantic your own rules custom instructions fetch first before creating newest cleanup clean up suggest propose remove merged automatically by itself folder",
         ),
         SettingsEntry(
+            "commits",
+            "Commits and PRs",
+            "Agents",
+            LineIcons.gitPullRequest,
+            "commit message pull request text title description style like this repository conventional commits your own rules ticket use the repository's template leave out agent credit co-author co-authored-by attribution merge squash",
+        ),
+        SettingsEntry(
             "hub",
             "Hub",
             "Agents",
@@ -320,6 +327,7 @@ private fun settingsValues(
         if (settings != null && sessions != null && settings.knowsNewSessionAgent)
             put("new-sessions", presetText(sessions, settings.newSessionAgent))
         settings?.branchNaming?.let { put("worktrees", branchNames.getValue(it)) }
+        settings?.gitTextStyle?.let { put("commits", it.label) }
         mcp?.let {
             put(
                 "mcp",

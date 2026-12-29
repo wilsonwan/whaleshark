@@ -231,6 +231,10 @@ class ConversationTest {
                 375 to "Edit 2 files?\nWaiting for you",
                 376 to "Install the Android tools on office?\nWaiting for you",
                 377 to "Stopped by the pause",
+                385 to "Allow messages between this project and “The website”?\nWaiting for you",
+                386 to
+                    "Allow messages between this project and “The website”?\n" +
+                        "You allowed messages with The website for good",
                 39 to "Use lookup_issue\nWaiting for you",
                 42 to "Use lookup_issue\nCancelled",
                 52 to "Declined rm -rf build",
@@ -262,6 +266,8 @@ class ConversationTest {
                 792 to "Started 2 threads: Pair a phone, Check it on Windows",
                 793 to "Thread: Check it on Windows",
                 794 to "Suggested 2 threads: Check it on Windows, Pair a phone",
+                795 to "Moved a session into the project: Pair a phone",
+                796 to "Took a thread out: Pair a phone",
                 80 to "You: Continue where you stopped.",
                 81 to "Subagent: general-purpose, Lamp, Running",
                 82 to "Subagent: Check the build",
@@ -321,6 +327,30 @@ class ConversationTest {
                 if (id == 45) assertTrue(name.contains("Vitest"))
             }
             if (id == 61) await(hasText("The build finished with 2 warnings."))
+        }
+    }
+
+    @Test
+    fun theEndOfAThreadIsOneQuietLine() {
+        val item = examples.first()
+        val ends =
+            listOf(
+                "This thread resolved itself.",
+                "The coordinator resolved this thread.",
+                "This thread was resolved after a week in which nothing happened.",
+            )
+        var words by mutableStateOf(ends.first())
+        show { key(words) { Shown(item.copy(content = ItemContent.Notice(words))) } }
+        val card = compose.onNodeWithContentDescription("Message from", substring = true)
+        for (end in ends) {
+            compose.runOnIdle { words = end }
+            compose.onNodeWithContentDescription(end).assertIsDisplayed()
+            card.assertDoesNotExist()
+            tag("item-${item.id}").assertExists()
+        }
+        for (more in listOf("${ends.first()} Nothing is left to do.", "Done. ${ends[1]}")) {
+            compose.runOnIdle { words = more }
+            card.assertIsDisplayed()
         }
     }
 

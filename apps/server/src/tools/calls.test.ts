@@ -52,8 +52,31 @@ function setup() {
     askForApproval: () => Promise.reject(new Error("Unexpected approval")),
     askForSecret: () => Promise.reject(new Error("These tests ask for no secret")),
   };
+  const taken: unknown[] = [];
+  const typed = defineTool({
+    name: "test_typed",
+    title: "Take typed fields",
+    description: "Takes fields of several types. Only tests serve it.",
+    area: "tests",
+    input: z.strictObject({
+      note: z.string().max(20).optional(),
+      count: z.number().optional(),
+      now: z.boolean().optional(),
+      rows: z
+        .array(z.strictObject({ text: z.string().max(20), count: z.number().optional() }))
+        .max(4)
+        .optional(),
+    }),
+    core: false,
+    askFirst: false,
+    needsTurn: false,
+    run: ({ input }) => {
+      taken.push(input);
+      return { text: "Taken." };
+    },
+  });
   const calls = new ToolCalls({
-    catalogue: catalogueOf(testTools()),
+    catalogue: catalogueOf([...testTools(), typed]),
     sessions: () => sessions,
     clock,
     log: (line) => logs.push(line),
@@ -65,7 +88,8 @@ function setup() {
     const request: CallRequest = { name, args, signal, load: (names) => loads.push([...names]) };
     return calls.call(grant, request);
   };
-  return { clock, logs, notices, holds, turn, grant, token, tokens, call, loads };
+  const callTyped = (args: object) => call("test_typed", args);
+  return { clock, logs, notices, holds, turn, grant, token, tokens, call, callTyped, taken, loads };
 }
 
 const errorOf = (result: CallResult) => ("error" in result ? result.error : undefined);
@@ -202,6 +226,39 @@ describe("a call", () => {
     expect(invalidInputText(["a", "b", "c", "d"].map((key) => ({ path: [key.repeat(200)] })))).toBe(
       `The input does not fit the tool's schema at: ${["a", "b", "c"].map((key) => `${key.repeat(99)}…`).join(", ")}.`,
     );
+  });
+
+  test("takes a number, a yes or no and a list that came as text", async () => {
+    const { callTyped, taken } = setup();
+    expect(await callTyped({ count: "3", now: "true", rows: '[{"text":"One"}]' })).toEqual({
+      text: "Taken.",
+    });
+    expect(taken).toEqual([{ count: 3, now: true, rows: [{ text: "One" }] }]);
+  });
+
+  test("keeps a text that looks like JSON where the schema takes text", async () => {
+    const { callTyped, taken } = setup();
+    for (const note of ["[1]", "true"])
+      expect(textOf(await callTyped({ note, count: "3" }))).toBe("Taken.");
+    expect(taken).toEqual([
+      { note: "[1]", count: 3 },
+      { note: "true", count: 3 },
+    ]);
+  });
+
+  test("whose text for another type does not fit is refused, by its paths alone", async () => {
+    const { callTyped, taken, logs } = setup();
+    const refusal = async (args: object) => errorOf(await callTyped(args));
+    const at = (...paths: string[][]) => invalidInputText(paths.map((path) => ({ path })));
+    expect(await refusal({ count: "three", rows: "[{" })).toBe(at(["count"], ["rows"]));
+    expect(await refusal({ rows: '[{"text":"One"},{"text":"private"},{"text":5}]' })).toBe(
+      at(["rows", "2", "text"]),
+    );
+    expect(await refusal({ count: '"3"' })).toBe(at(["count"]));
+    expect(await refusal({ rows: [{ text: "One", count: "3" }] })).toBe(at(["rows", "0", "count"]));
+    expect(await refusal({ count: "3", other: "4" })).toBe(at([]));
+    expect(taken).toEqual([]);
+    expect(logs.join("\n")).not.toContain("private");
   });
 
   test("of an unknown tool gets MCP's error for an unknown tool, with the name cut to 64 characters", async () => {

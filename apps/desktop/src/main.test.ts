@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { windowChannels } from "./window-channels";
+import { quitKeyChannels, windowChannels } from "./window-channels";
 import { startupSwitch } from "./server-channels";
 import { identity, linuxImage } from "./update/installation";
 import { keptPath, lastingName } from "./update/images";
@@ -448,8 +448,50 @@ test("no key of the packaged app closes or reloads its window", async () => {
   await startPackaged();
   const [menu] = setApplicationMenu.mock.calls[0]![0];
   expect(new Set(menu!.submenu.map(({ role }) => role))).toEqual(
-    new Set(["resetZoom", "zoomIn", "zoomOut", "togglefullscreen", "quit"]),
+    new Set(["resetZoom", "zoomIn", "zoomOut", "togglefullscreen"]),
   );
+});
+
+const ctrlQ = {
+  type: "keyDown",
+  key: "q",
+  code: "KeyQ",
+  isAutoRepeat: false,
+  control: true,
+  shift: false,
+  alt: false,
+  meta: false,
+};
+
+test("one Ctrl+Q in any page of the app is kept from it, quits nothing and shows how to quit", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  const quit = vi.spyOn(app, "quit");
+  await startPackaged();
+  const other = new EventEmitter();
+  for (const page of [contents, other]) app.emit("web-contents-created", {}, page);
+  const press = (page: EventEmitter) => {
+    const preventDefault = vi.fn();
+    page.emit("before-input-event", { preventDefault }, ctrlQ);
+    expect(preventDefault).toHaveBeenCalledOnce();
+  };
+  press(contents);
+  expect(contents.send).toHaveBeenLastCalledWith(quitKeyChannels.hint, "hold");
+  app.emit("browser-window-blur");
+  expect(contents.send).toHaveBeenLastCalledWith(quitKeyChannels.hint, null);
+  press(other);
+  expect(quit).not.toHaveBeenCalled();
+  press(other);
+  expect(quit).toHaveBeenCalledOnce();
+});
+
+test("the page chooses how Ctrl+Q quits", async () => {
+  vi.spyOn(app, "whenReady").mockResolvedValue();
+  await startPackaged();
+  app.emit("web-contents-created", {}, contents);
+  const choose = on.mock.calls.find(([channel]) => channel === quitKeyChannels.set)![1];
+  choose({ sender: contents, senderFrame: contents.mainFrame }, "twice");
+  contents.emit("before-input-event", { preventDefault: vi.fn() }, ctrlQ);
+  expect(contents.send).toHaveBeenLastCalledWith(quitKeyChannels.hint, "twice");
 });
 
 test("the page is loaded again when its process stops", async () => {

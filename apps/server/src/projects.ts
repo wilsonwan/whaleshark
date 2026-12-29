@@ -5,10 +5,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   agentVariablesSchema,
-  folderCommandsSchema,
-  type FolderCommand,
+  savedCommandsSchema,
+  type CommandChoice,
+  type SavedCommand,
   type AgentVariable,
   copyIgnoredSchema,
+  type ProjectGitText,
+  projectGitTextSchema,
   defaultCopyIgnored,
   errorCode,
   maxAgentVariables,
@@ -74,10 +77,11 @@ export interface SharedAs {
 
 /** What a person chose for one project. Each is absent while it follows this server. */
 export interface ProjectChoices {
-  commands?: FolderCommand[];
+  commands?: SavedCommand[];
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
   icon?: string;
+  gitText?: ProjectGitText;
 }
 
 export type StoredProject = Pick<Project, "id" | "name" | "path"> & {
@@ -111,7 +115,8 @@ export class Projects {
     const rows = this.#options.db
       .prepare(
         `SELECT id, name, path, trust, env, start_agent, start_mode, icon,
-          (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands
+          (SELECT value FROM settings WHERE name = 'folder-commands:' || projects.id) AS commands,
+          (SELECT value FROM settings WHERE name = 'git-text:' || projects.id) AS git_text
           FROM projects WHERE removed_at IS NULL ORDER BY rowid`,
       )
       .all();
@@ -238,11 +243,13 @@ export class Projects {
         `${realPath} is already added, as ${existing.name}`,
       );
     }
+    if (!withoutFolder) this.checkRoom(realPath);
+  }
+
+  /** Refuses a folder when the server holds its most projects. */
+  checkRoom(realPath: string): void {
     const { limit } = this.#options;
-    if (
-      !withoutFolder &&
-      this.inOrder().filter((project) => !project.withoutFolder).length >= limit
-    ) {
+    if (this.inOrder().filter((project) => !project.withoutFolder).length >= limit) {
       throw new MethodError(
         errorCode.tooManyProjects,
         `The server already holds ${limit} folders, its most, so ${realPath} cannot be added`,
@@ -371,31 +378,26 @@ export class Projects {
   setChoices({
     project: id,
     expectedCommands,
+    commands,
     ...sent
   }: ParsedParams<"projects.setChoices">): StoredProject {
     const current = this.#byId.get(id);
     if (!current) {
       throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
-    if (
-      sent.commands &&
-      expectedCommands &&
-      !isDeepStrictEqual(current.choices?.commands ?? [], expectedCommands)
-    ) {
+    const saved = current.choices?.commands ?? [];
+    if (commands && expectedCommands && !sameCommands(saved, expectedCommands)) {
       throw new MethodError(errorCode.conflict, "Commands changed. Check the list and try again.");
     }
-    const choices = withoutNull({ ...current.choices, ...sent });
+    const choices = withoutNull({
+      ...current.choices,
+      ...sent,
+      ...(commands && { commands: withPages(commands, saved) }),
+    });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
-      if (sent.commands !== undefined) {
-        const key = "folder-commands:" + id;
-        if (choices.commands)
-          db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
-            key,
-            JSON.stringify(choices.commands),
-          );
-        else db.prepare("DELETE FROM settings WHERE name = ?").run(key);
-      }
+      if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
+      if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
       db.prepare("UPDATE projects SET start_agent = ?, start_mode = ?, icon = ? WHERE id = ?").run(
         choices.startAgent ? JSON.stringify(choices.startAgent) : null,
         choices.startMode ?? null,
@@ -497,11 +499,24 @@ function projectData({ name, path, trust, env, shared, choices, withoutFolder }:
   };
 }
 
+/** A row of the settings with this name, or none for a value that is not there. */
+function keepValue(db: DatabaseSync, name: string, value: object | undefined) {
+  if (value)
+    db.prepare("INSERT OR REPLACE INTO settings(name, value) VALUES (?, ?)").run(
+      name,
+      JSON.stringify(value),
+    );
+  else db.prepare("DELETE FROM settings WHERE name = ?").run(name);
+}
+
+const isNoGitText = ({ style, rules }: ProjectGitText) => style === "inherit" && rules === "";
+
 function withoutNull({
   commands,
   startAgent,
   startMode,
   icon,
+  gitText,
 }: {
   [Name in keyof ProjectChoices]?: ProjectChoices[Name] | null | undefined;
 }): ProjectChoices {
@@ -510,16 +525,45 @@ function withoutNull({
     ...(startAgent && { startAgent }),
     ...(startMode && { startMode }),
     ...(typeof icon === "string" && { icon }),
+    ...(gitText && !isNoGitText(gitText) && { gitText }),
   };
+}
+
+/** Compares the page only of the commands that were sent with one, or with null. */
+function sameCommands(saved: readonly SavedCommand[], expected: readonly CommandChoice[]) {
+  return (
+    saved.length === expected.length &&
+    saved.every(({ name, line, page = null }, i) => {
+      const other = expected[i]!;
+      return (
+        name === other.name &&
+        line === other.line &&
+        (other.page === undefined || other.page === page)
+      );
+    })
+  );
+}
+
+/** The commands to save. One that was sent without `page` keeps the page it had, also when renamed. */
+function withPages(sent: readonly CommandChoice[], saved: readonly SavedCommand[]) {
+  const names = new Set(sent.map(({ name }) => name));
+  return sent.map(({ name, line, page }): SavedCommand => {
+    const before =
+      saved.find((command) => command.name === name) ??
+      saved.find((command) => command.line === line && !names.has(command.name));
+    const kept = page === undefined ? before?.page : page;
+    return { name, line, ...(kept && { page: kept }) };
+  });
 }
 
 /** What a row holds of `ProjectChoices`, without a value that this server cannot read. */
 function storedChoices(row: Record<string, unknown>): ProjectChoices {
   return withoutNull({
-    commands: folderCommandsSchema.safeParse(parseJson(row.commands)).data,
+    commands: savedCommandsSchema.safeParse(parseJson(row.commands)).data,
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,
+    gitText: projectGitTextSchema.safeParse(parseJson(row.git_text)).data,
   });
 }
 

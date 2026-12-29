@@ -1,4 +1,4 @@
-import { dataUrl, readBytes, type FileOfProject } from "./library-read";
+import { dataUrl, ofProject, readBytes, type FileOfProject } from "./library-read";
 
 /** The side of a small picture, twice what a row draws. */
 const side = 72;
@@ -53,7 +53,7 @@ async function photoOf(blob: Blob) {
 async function shrink(file: FileOfProject, signal: AbortSignal): Promise<string> {
   const type = file.entry.mediaType ?? "";
   const isDrawing = type === "image/svg+xml";
-  const blob = new Blob([await readBytes(file, signal)], { type });
+  const blob = new Blob([await readBytes(ofProject(file), signal)], { type });
   const { drawn, width, height } = await (isDrawing ? drawingOf(blob) : photoOf(blob));
   const canvas = document.createElement("canvas");
   canvas.width = side;

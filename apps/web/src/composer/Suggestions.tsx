@@ -276,6 +276,7 @@ export function useSuggestions(
   return {
     open: shown,
     threads,
+    close,
     start,
     keyDown,
     props: {

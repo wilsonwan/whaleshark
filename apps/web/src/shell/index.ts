@@ -1,4 +1,4 @@
-export { PageHeader, useHeaderLayout, useHeaderPlaces } from "./PageHeader";
+export { PageHeader, useHeaderLayout, useHeaderPlaces, useShortHeader } from "./PageHeader";
 export {
   type AddProjectFrom,
   type Overlays,
@@ -16,6 +16,7 @@ export {
   closePalette,
   closeSettings,
   focusAfterClose,
+  focusBackTo,
   getOverlays,
   openAddProject,
   openComputerReady,
@@ -29,13 +30,22 @@ export {
   subscribeOverlays,
   useOverlays,
 } from "./overlays";
+export { reopenedFocus, reopenTab } from "./reopen-tab";
 export { toolTabIcons, type ToolTab } from "./tool-tabs";
-export { hideToolsPane, showToolsTab, ToolsPaneBeside, useToolsPaneBeside } from "./tools-tab";
+export {
+  getToolsTab,
+  hideToolsPane,
+  selectToolsTab,
+  showToolsTab,
+  ToolsPaneBeside,
+  useToolsPaneBeside,
+} from "./tools-tab";
 export { setToolsWide } from "../layout";
 export { resetToolTabs } from "./tool-tabs";
 export {
   canStartProject,
   closeNewProject,
+  focusAfterNewProject,
   openNewProject,
   setCanStartProject,
   useNewProjectOpen,

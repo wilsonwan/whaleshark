@@ -29,7 +29,7 @@ internal fun waiting(since: Long, now: Long) =
     lasting(now - since).let { if (now - since < MINUTE) it else "waiting $it" }
 
 internal fun progressWords(done: Long, total: Long) =
-    if (total == 0L) "No parts yet" else "$done of ${counted(total, "part")} done"
+    if (total == 0L) "No threads yet" else "$done of ${counted(total, "thread")} done"
 
 /** Null while it goes on. */
 internal val EntityData.Mission.end
@@ -40,11 +40,14 @@ internal val EntityData.Mission.end
             else -> null
         }
 
-/** The title with the picture that the person gave the project. */
+/** The title with the emoji that the person gave the project. A line icon is no part of a text. */
 internal val EntityData.Mission.name
     get() = projectName(icon, title)
 
-internal fun projectName(icon: String, title: String) = "$icon ${title.oneLine()}".trim()
+internal fun projectName(icon: String, title: String): String {
+    val name = title.oneLine()
+    return if (missionPicture(icon) == null) "$icon $name".trim() else name
+}
 
 /** How far it is. Null is a project that the list does not have yet. */
 internal val EntityData.Mission?.line
@@ -67,11 +70,14 @@ internal fun MissionNews.words(about: String? = null) =
 internal fun ItemContent.Threads.words(): String {
     val one = threads.size == 1
     val count = if (one) "a thread" else counted(threads.size.toLong(), "thread")
+    val sessions = if (one) "a session" else counted(threads.size.toLong(), "session")
     val what =
         when (act) {
             STARTED -> "Started $count"
             SENT -> "Wrote to $count"
             SUGGESTED_ACT -> "Suggested $count"
+            MOVED_ACT -> "Moved $sessions into the project"
+            LEFT_ACT -> "Took $count out"
             else -> if (one) "Thread" else "Threads"
         }
     return "$what: ${threads.joinToString { it.title }}"

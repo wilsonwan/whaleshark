@@ -136,11 +136,10 @@ internal data class KnownNames(
 
 internal fun FoundFiles.matches(): Suggestions {
     val rows = paths.map { path ->
-        val mention = if (path.any { it.space() }) "@\"$path\" " else "@$path "
         Suggestion(
             SuggestionKind.FILE,
             path.substringAfterLast('/'),
-            mention,
+            mention(path),
             path.substringBeforeLast('/', "").ifEmpty { null },
         )
     }

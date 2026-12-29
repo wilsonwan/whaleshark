@@ -106,11 +106,13 @@ class ComputerReadyTest : ComputersFixture() {
             agents = setupAgents("missing", unattended = true)
             setupStart = setupRun(action = SetupAction.INSTALL)
         }
+        tag("install-command-future7").assertExists()
         pressIn("setup-install-future7")
         tag("agent-busy-future7").assertTextEquals("Installing…")
         office.agents = setupAgents("signed-out", unattended = true)
         office.setupChange(setupRun(action = SetupAction.INSTALL, state = "succeeded"))
         settle()
+        tag("install-command-future7").assertDoesNotExist()
         pressIn("setup-signIn-future7")
         tag("agent-setup").assertExists()
         press("setup-cancel")

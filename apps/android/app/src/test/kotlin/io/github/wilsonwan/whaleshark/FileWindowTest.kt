@@ -78,8 +78,8 @@ class FileWindowTest : ConversationFixture() {
         compose.runOnUiThread {
             activity.setContent { WhalesharkTheme { FilesScreen(files, "Session") {} } }
         }
-        text("The rest of this file (5 MB) is not shown on the phone.").assertIsDisplayed()
-        text("This line is beyond what can be shown on the phone.").assertIsDisplayed()
+        text("Large file: 5 MB. Only the first 4 MB are shown.").assertIsDisplayed()
+        text("Line 2 is not loaded yet.").assertIsDisplayed()
     }
 
     @Test fun searchRetriesInTheChosenFolder() = retryInChosenFolder(search = true)

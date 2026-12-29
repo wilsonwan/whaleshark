@@ -1,7 +1,7 @@
 import { reviewOf, resetReviews } from "../proofs";
 import { markWords } from "../test/selection";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { currentView, getHistory, renderApp, showView } from "../test/app";
 import { approvalRequest, questionRequest } from "../test/requests";
 import {
@@ -13,12 +13,13 @@ import {
   session,
   useFakeClock,
 } from "../test/sessions";
-import { openSessionAt, type Session, showSession } from "../sessions";
+import { openSessionAt, openThread, type Session, showSession } from "../sessions";
 import { queryChatCard, settledCard } from "../test/cards";
 import { restoreRealTimers } from "../test/timers";
 import { agentWith, createAgentSource, deferred } from "../test/agents";
 import { coordinatorProblem, unable } from "./AgentLine";
 import { friends, friendsSource, largeProject, missionId } from "../test/missions";
+import { showMore } from "../test/project-threads";
 import { ThreadSign } from "./ThreadSign";
 
 vi.mock("./ThreadSign", { spy: true });
@@ -117,6 +118,8 @@ test("a large project shows its open parts, and a line of one session leaves the
     within(await pane.findByRole("region", { name })).getAllByText(
       new RegExp(`^Bed \\d+, ${state}$`),
     );
+  await screen.findByRole("button", { name: "Show more · 11" });
+  for (const name of ["Working", "Suggested"]) await showMore(user, name);
   expect(await rowsOf("working", "Working")).toHaveLength(16);
   expect(await rowsOf("next", "Suggested")).toHaveLength(10);
   const last = await screen.findByText("Bed 30 is ready.");
@@ -278,6 +281,43 @@ test("a thread opens as a page, and Back leads to the project", async () => {
     machine: "local",
     id: missionId,
     thread: "laptop".padEnd(22, "_"),
+  });
+});
+
+describe("the name of the project above the session of a thread", () => {
+  async function openWithMark(width: number) {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    onTestFinished(() => focus.mockRestore());
+    const source = friendsSource();
+    const { user } = renderApp({ source, width });
+    const setMark = () =>
+      act(async () => {
+        await source.markUnread("chat");
+      });
+    await setMark();
+    act(() => showView({ kind: "session", id: "invite" }));
+    const marked = vi.spyOn(source, "markRead");
+    await user.click(await screen.findByRole("button", { name: `Project: ${title}` }));
+    expect(view()).toMatchObject({ kind: "mission", thread: "invite".padEnd(22, "_") });
+    const isMarked = () => source.getState()!.sessions.find(({ id }) => id === "chat")!.unread;
+    return { user, setMark, isMarked, marked: () => marked.mock.calls.map(([id]) => id) };
+  }
+
+  test("takes away the mark of the chat, and another thread there does not", async () => {
+    const { setMark, isMarked, marked } = await openWithMark(1280);
+    expect(isMarked()).toBe(false);
+    expect(marked()).toEqual(["chat"]);
+    await setMark();
+    act(() => openThread("local", missionId, "laptop".padEnd(22, "_")));
+    expect(isMarked()).toBe(true);
+  });
+
+  test("keeps the mark in a narrow window until the thread does not cover the chat", async () => {
+    const { user, isMarked, marked } = await openWithMark(600);
+    expect(isMarked()).toBe(true);
+    await user.click(await screen.findByRole("button", { name: "Show the chat" }));
+    await waitFor(() => expect(isMarked()).toBe(false));
+    expect(marked()).toEqual(["chat"]);
   });
 });
 
@@ -741,12 +781,48 @@ test("what is folded and how the threads are shown stays after another page, and
   expect(view().kind).toBe("session");
   await user.click(sidebar().getByRole("button", { name: title }));
   expect(await screen.findByRole("region", { name: "Threads" })).toBeTruthy();
-  expect(rowsIn("Resolved")).toHaveLength(14);
+  expect(rowsIn("Resolved")).toHaveLength(5);
 
   await user.click(button("View of the threads"));
   await user.click(await screen.findByRole("menuitem", { name: "Reset to defaults" }));
   expect(await screen.findByRole("button", { name: /^Working · 1/ })).toBeTruthy();
   expect(rowsIn("Working")).toEqual([]);
+});
+
+test("the threads can be sorted by name, which stays after a restart and can be reset", async () => {
+  const { user, source, unmount } = await open();
+  await user.click(await screen.findByRole("button", { name: /^Resolved · 14/ }));
+  const first = "Join the hub with a code";
+  expect(rowsIn("Resolved")[0]).toBe(first);
+  await user.click(button("View of the threads"));
+  await chooseIn(user, /^Sort by.*Date created/, "menuitemradio", "Name");
+  await user.keyboard("{Escape}{Escape}");
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  expect(rowsIn("Resolved")).toEqual([
+    "Find a session",
+    "First start without an account",
+    "Icons of the installers",
+    "Installer for Linux",
+    "Installer for macOS",
+  ]);
+  expect(rowsIn("Suggested")).toEqual([
+    "First-run guide on the phone",
+    "Try it on a clean computer",
+  ]);
+  change(source, session("laptop", { ...inLaptop(source), state: "done" }));
+  expect(rowsIn("Idle")).toEqual(["Invite a friend by link", laptop]);
+  await act(() => source.rename("laptop", "Between two networks", laptop));
+  await waitFor(() =>
+    expect(rowsIn("Idle")).toEqual(["Between two networks", "Invite a friend by link"]),
+  );
+
+  unmount();
+  const again = await open();
+  await again.user.click(await screen.findByRole("button", { name: "View of the threads" }));
+  expect(await screen.findByRole("menuitem", { name: /^Sort by.*Name/ })).toBeTruthy();
+  await again.user.click(screen.getByRole("menuitem", { name: "Reset to defaults" }));
+  await again.user.click(button("View of the threads"));
+  expect(await screen.findByRole("menuitem", { name: /^Sort by.*Date created/ })).toBeTruthy();
 });
 
 test("the view leaves out the resolved threads when they are switched off", async () => {
@@ -850,8 +926,10 @@ test("a new line of one session draws one of 200 rows again", async () => {
     { ...sample, sessions: [sample.sessions[0]!, ...many.map((one) => one.session)] },
     { missions: [{ ...mission, asks: [], needsYou: 0, parts: many.map((one) => one.part) }] },
   );
-  await open({ source });
-  await waitFor(() => expect(rowsIn("Working")).toHaveLength(200));
+  const { user } = await open({ source });
+  await waitFor(() => expect(rowsIn("Working")).toHaveLength(5));
+  await showMore(user, "Working");
+  expect(rowsIn("Working")).toHaveLength(200);
   const signs = vi.mocked(ThreadSign);
   signs.mockClear();
   const line = { kind: "step", text: "Reading the shop" } as const;

@@ -100,6 +100,7 @@ private fun EntityData.Session.sentence() =
 internal enum class RowMark {
     NEEDS_YOU,
     WORKING,
+    BACK,
     NEW,
     TIME,
 }
@@ -141,6 +142,7 @@ internal data class SessionRow(
         when {
             session.state == SessionState.NEEDS_YOU -> RowMark.NEEDS_YOU
             session.state == SessionState.WORKING -> RowMark.WORKING
+            session.back -> RowMark.BACK
             session.unread -> RowMark.NEW
             subagents > 0 -> RowMark.WORKING
             else -> RowMark.TIME
@@ -179,7 +181,7 @@ internal data class SessionRow(
                             else -> ""
                         }
                 } ?: "") +
-            (if (session.unread) ", unread" else "") +
+            (if (session.back) ", back from snooze" else if (session.unread) ", unread" else "") +
             (if (session.pinnedAt != null) ", pinned" else "") +
             (session.hold?.let { ", working in the background: ${revealHidden(it.reason).text}" }
                 ?: "")
@@ -211,7 +213,7 @@ internal fun DirectorySnapshot.sessions(all: Boolean = false) =
     entities.values
         .mapNotNull(::sessionRow)
         .filter { all || it.owner == null }
-        .sortedWith(compareByDescending<SessionRow> { it.session.lastActivity }.thenBy { it.id })
+        .sortedWith(compareByDescending<SessionRow> { it.session.movedAt }.thenBy { it.id })
 
 internal fun ago(at: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
     val minutes = (now - at) / 60000

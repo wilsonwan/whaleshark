@@ -52,9 +52,9 @@ private suspend fun AnswerGuard.settle(keyboard: () -> Int) {
 }
 
 /**
- * Whether a card among other rows has stood still on the screen, so that a press is meant for it.
- * It moves when both its edges do, unless the person scrolls. It stays known while the card is off
- * the page.
+ * Whether a card or a panel among other rows has stood still on the screen, so that a press is
+ * meant for it. It moves when both its edges do, unless the person scrolls. It stays known while
+ * the card is off the page.
  */
 @Stable
 internal class CardRest {

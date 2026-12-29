@@ -2,7 +2,10 @@ package io.github.wilsonwan.whaleshark
 
 import io.github.wilsonwan.whaleshark.protocol.cloudProviders
 import io.github.wilsonwan.whaleshark.saved.SettingNames
+import io.github.wilsonwan.whaleshark.saved.SnoozeDay
+import io.github.wilsonwan.whaleshark.saved.SnoozeTime
 import io.github.wilsonwan.whaleshark.theme.ChangeColours
+import java.time.LocalTime
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -91,6 +94,7 @@ private val freeOfValues =
         .toSet() - setOf("readAloud.service", "readAloud.skipCode") +
         "readAloud.deviceVoice" +
         setOf("forge.issueFilters", "forge.pullRequestFilters", "theme.light", "theme.dark") +
+        "sessions.snoozeTimes" +
         setOf("dictation.modelComputer", "dictation.cloudComputer", "dictation.computer")
 
 /** Settings of the shared list that this app has too. */
@@ -111,6 +115,7 @@ private val stateNames =
                 "changesStart" to setOf("changes.start"),
                 "askArchive" to setOf("ask.archive"),
                 "waitForEnd" to setOf("sessions.waitForEnd"),
+                "snoozeTimes" to setOf("sessions.snoozeTimes"),
                 "fetchBeforeWorktree" to setOf("newSession.fetchFirst"),
                 "fullScreenSessions" to emptySet(),
             ),
@@ -227,6 +232,24 @@ class SavedSettingsTest {
             here - "sidebar.order" - "sidebar.pinnedFolders" - freeOfValues,
             settings.keys,
         )
+    }
+
+    @Test
+    fun theSnoozeChoicesStartAsOnTheDesktop() {
+        val initial =
+            shared("sessions.snoozeTimes").getValue("initial").jsonArray.map {
+                val entry = it.jsonObject
+                fun text(key: String) = entry.getValue(key).jsonPrimitive.content
+                if ("after" in entry) SnoozeTime.After(text("after").toInt())
+                else
+                    SnoozeTime.At(
+                        SnoozeDay.entries.single { day ->
+                            day.name.lowercase().startsWith(text("day"))
+                        },
+                        LocalTime.parse(text("at")),
+                    )
+            }
+        assertEquals(initial, phone.snoozeTimes)
     }
 
     @Test

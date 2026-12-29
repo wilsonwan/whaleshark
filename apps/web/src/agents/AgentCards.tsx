@@ -111,7 +111,13 @@ export function AgentCards({
             />
           )}
         </div>
-        <InstallNote agent={agent} setups={setups} className="basis-full" />
+        <InstallNote
+          agent={agent}
+          setups={setups}
+          look="single"
+          hasActions={!off}
+          className="basis-full"
+        />
       </div>
     );
   };

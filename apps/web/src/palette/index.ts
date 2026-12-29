@@ -1,1 +1,1 @@
-export { openedSessions } from "./recent";
+export { noteSession, openedSessions, recentSessions } from "./recent";

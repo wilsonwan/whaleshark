@@ -189,3 +189,47 @@ test("two devices that answer for different agents at once both count, also afte
     { agent: "claudecode", state: "missing", choice: "no" },
   ]);
 });
+
+test("the names and colours that two devices give at once both count, also after a restart", async () => {
+  expect((await settings(one)).agentDetails).toEqual({});
+  const reef = { name: "Reef", colour: "#d14343" };
+  await Promise.all([
+    change(one, { agentDetails: { fake: reef }, changed: { agentDetails: ["fake"] } }),
+    change(two, {
+      agentPreferences: { claudecode: { off: true } },
+      agentDetails: { claudecode: { removed: true } },
+      changed: { agentPreferences: ["claudecode/off"], agentDetails: ["claudecode"] },
+    }),
+  ]);
+  const both = { fake: reef, claudecode: { removed: true } };
+  expect((await settings(one)).agentDetails).toEqual(both);
+  await stop(server);
+  await start();
+  const next = await connect();
+  expect((await settings(next)).agentDetails).toEqual(both);
+
+  const listed = async (id: string) =>
+    (await next.client.call("agents.list", {})).agents.find((agent) => agent.id === id);
+  const fake = await listed("fake");
+  expect(fake).toMatchObject({ name: "Reef", usualName: expect.any(String) });
+  expect(await listed("claudecode")).not.toHaveProperty("usualName");
+  await change(next, { agentDetails: {}, changed: { agentDetails: ["fake"] } });
+  expect(await listed("fake")).toMatchObject({ name: fake?.usualName });
+  expect(await listed("fake")).not.toHaveProperty("usualName");
+  expect((await settings(next)).agentDetails).toEqual({ claudecode: { removed: true } });
+});
+
+test.each([
+  { name: "" },
+  { name: " Reef" },
+  { name: "Re\u0007ef" },
+  { name: "r".repeat(41) },
+  { colour: "red" },
+  { colour: "#D14343" },
+])("details of an agent such as %j are refused and change nothing", async (own) => {
+  const reef = { fake: { name: "Reef" } };
+  await change(one, { agentDetails: reef, changed: { agentDetails: ["fake"] } });
+  const update = { agentDetails: { fake: own }, changed: { agentDetails: ["fake"] } };
+  expect(await refusal(change(two, update))).toMatchObject({ code: "invalid_params" });
+  expect((await settings(one)).agentDetails).toEqual(reef);
+});

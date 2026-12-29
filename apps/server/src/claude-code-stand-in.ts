@@ -613,7 +613,10 @@ async function answerTitle(prompt: string): Promise<void> {
   const instruction = Array.isArray(titleInstructions) ? titleInstructions[0] : undefined;
   const pullRequest = instruction?.startsWith("Write a pull request ");
   const cleanUp = instruction?.startsWith("Correct likely misheard terms ");
-  const knownTitle = pullRequest || instruction?.startsWith("Name the task described ");
+  const knownTitle =
+    pullRequest ||
+    instruction?.startsWith("Write the text of a commit ") ||
+    instruction?.startsWith("Name the task described ");
   const isolated =
     isolatedTitle &&
     !sdkArguments.some((arg) => arg === "--mcp-config" || arg.startsWith("--mcp-config=")) &&

@@ -19,6 +19,8 @@ import io.github.wilsonwan.whaleshark.protocol.Hello
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_LOOKS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PREAMBLE
 import io.github.wilsonwan.whaleshark.protocol.ParsedMessage
@@ -71,9 +73,37 @@ import kotlinx.serialization.json.putJsonObject
 private fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.content
 
 /** What a list becomes when a change names the entries it [changed], or [value] without names. */
-private fun merged(before: JsonElement?, value: JsonElement, changed: JsonElement?): JsonElement {
+/** The answer of a server that gives each agent the name in the settings. */
+private fun named(answer: JsonObject, details: JsonObject?): JsonObject {
+    val listed = answer["agents"] as? JsonArray ?: return answer
+    return answer.updated {
+        putJsonArray("agents") {
+            for (agent in listed.map { it.jsonObject }) {
+                val name = (details?.get(agent.string("id")) as? JsonObject)?.get("name")
+                add(
+                    if (name == null) agent
+                    else
+                        agent.updated {
+                            put("name", name)
+                            put("usualName", agent.getValue("name"))
+                        }
+                )
+            }
+        }
+    }
+}
+
+private fun merged(
+    setting: String,
+    before: JsonElement?,
+    value: JsonElement,
+    changed: JsonElement?,
+): JsonElement {
     if (changed == null || before !is JsonObject || value !is JsonObject) return value
-    val names = changed.jsonArray.map { it.jsonPrimitive.content }.toSet()
+    val entries = changed.jsonArray.map { it.jsonPrimitive.content }
+    val names =
+        (if (setting == "agentPreferences") entries.map { it.substringBefore('/') } else entries)
+            .toSet()
     return JsonObject(before - names + value.filterKeys { it in names })
 }
 
@@ -116,6 +146,7 @@ class FakeMachine(
             sharedKey: String? = null,
             address: String? = null,
             apart: Boolean = false,
+            withoutFolder: Boolean = false,
         ) = buildJsonObject {
             put("id", id)
             put("seq", 1)
@@ -127,6 +158,7 @@ class FakeMachine(
                 if (sharedKey != null) put("sharedKey", sharedKey)
                 if (address != null) put("address", address)
                 if (apart) put("apart", true)
+                if (withoutFolder) put("withoutFolder", true)
                 if (secrets.isNotEmpty())
                     putJsonArray("env") {
                         for (name in secrets) addJsonObject {
@@ -174,6 +206,10 @@ class FakeMachine(
                         put("branchPrefix", "whaleshark/")
                         put("branchNaming", "prefix")
                         put("branchInstructions", "")
+                        put("gitTextStyle", "repository")
+                        put("gitTextRules", "")
+                        put("pullRequestTemplate", true)
+                        put("dropAgentCredit", false)
                         put("continueAfterLimit", false)
                         put("archiveAfterMerge", "off")
                         put("snoozeUntilLimit", false)
@@ -499,6 +535,9 @@ class FakeMachine(
 
     val folders = mutableMapOf<String?, JsonObject>()
     var publishProjects = true
+
+    /** Why the folders that it makes have no first commit. */
+    var noCommit: JsonObject? = null
     var cancelledListings = 0
         private set
 
@@ -659,12 +698,13 @@ class FakeMachine(
         uploads.run(connection) {
             upload.progress(0)
             val number = ++transfer
-            val request = uploadAttachment(upload.name, upload.size, number)
+            val request = uploadAttachment(upload.name, upload.size, number, asFile = upload.asFile)
             var file = ByteArray(0)
             upload.withSource { source ->
                 upload.stream(source, number) { frame, _ -> file += frame.drop(FRAME_HEAD_BYTES) }
             }
             uploaded += file
+            missions.uploaded["upload-$number"] = file
             callOn(connection, request.method.name, request.params)
         }
 
@@ -1103,12 +1143,29 @@ class FakeMachine(
             if (changed != null) change(changed)
             return ok(result)
         }
+        if (call.method == "missions.changeThread") {
+            val mission = params.getValue("id").jsonPrimitive.content
+            val thread = params.getValue("thread").jsonPrimitive.content
+            val resolved = params.getValue("resolved").jsonPrimitive.boolean
+            if (!missions.changeThread(mission, thread, resolved)) return refused("not_found")
+            resolveThread(thread, resolved)
+            return ok()
+        }
         if (call.method.startsWith("missions.")) {
             val (result, changed) =
-                missions.respond(call.method, params) ?: return refused("not_found")
+                try {
+                    missions.respond(call.method, params, MISSION_NAMES in features)
+                        ?: return refused("not_found")
+                } catch (e: ScriptedLibrary.Refused) {
+                    return Reply.Failure(call.id, ReplyError(e.code, e.message.orEmpty()))
+                }
             if (changed != null) change(changed)
             return ok(result)
         }
+        if (call.method == "media.read")
+            missions.media(params)?.let {
+                return ok(it)
+            }
         when (call.method) {
             "ping" -> return ok()
             "dictation.subscribe" -> return ok(dictation.state)
@@ -1193,7 +1250,7 @@ class FakeMachine(
                             "data",
                             data.updated {
                                 chosen.forEach { (name, value) ->
-                                    put(name, merged(data[name], value, changed?.get(name)))
+                                    put(name, merged(name, data[name], value, changed?.get(name)))
                                 }
                                 if (onlyHere != null) put("onlyHere", JsonArray(onlyHere.toList()))
                             },
@@ -1314,6 +1371,9 @@ class FakeMachine(
                                 put("id", entity.string("id"))
                             },
                         )
+                        noCommit
+                            ?.takeIf { call.method == "projects.create" }
+                            ?.let { put("noCommit", it) }
                     }
                 )
             }
@@ -1393,7 +1453,16 @@ class FakeMachine(
                     ?: refused("unsupported")
             "agents.setupInput",
             "agents.setupStop" -> return ok()
-            "agents.list" -> return ok(agents)
+            "agents.list" ->
+                return ok(
+                    named(
+                        agents,
+                        entries[EntityKey("settings", "machine")]
+                            ?.get("data")
+                            ?.jsonObject
+                            ?.get("agentDetails") as? JsonObject,
+                    )
+                )
             "files.list",
             "files.read",
             "files.search" -> {
@@ -1453,6 +1522,7 @@ class FakeMachine(
                 return ok(
                     buildJsonObject {
                         put("message", files.commitText)
+                        files.commitBody?.let { put("body", it) }
                         put("generated", files.commitText.isNotEmpty())
                     }
                 )
@@ -1659,8 +1729,10 @@ class FakeMachine(
                 archive(id, value)
             }
             "sessions.rename" -> {
-                if (params["title"] != data(id)["title"])
+                if (params["title"] != data(id)["title"]) {
                     update(id) { put("title", params.getValue("title")) }
+                    nameThread(id, params.getValue("title"))
+                }
             }
             "sessions.keep" ->
                 update(id) { put("kept", params.getValue("kept").jsonPrimitive.boolean) }
@@ -1949,6 +2021,49 @@ class FakeMachine(
                     put("entities", JsonArray(listOf(next)))
                 },
             )
+        )
+    }
+
+    /** Resolves the listed thread [id] as the server does, or opens it again. */
+    suspend fun resolveThread(id: String, resolved: Boolean) {
+        val thread = entries[EntityKey("mission-thread", id)] ?: return
+        val own =
+            thread
+                .getValue("data")
+                .jsonObject["session"]
+                ?.jsonPrimitive
+                ?.takeIf { it != JsonNull }
+                ?.content
+        val works = own != null && data(own).string("state") == "working"
+        change(
+            thread.updated {
+                put(
+                    "data",
+                    thread.getValue("data").jsonObject.updated {
+                        put(
+                            "state",
+                            if (resolved) "resolved" else if (works) "working" else "idle",
+                        )
+                        put("resolvedAt", if (resolved) directorySeq + 1 else null)
+                        put("resolvedBy", if (resolved) "user" else null)
+                    },
+                )
+            }
+        )
+    }
+
+    /** Gives the listed thread of the session [own] its new name too. */
+    private suspend fun nameThread(own: String, title: JsonElement) {
+        if (MISSION_THREAD_NAMES !in features) return
+        val thread =
+            entries.values.find {
+                it.string("kind") == "mission-thread" &&
+                    it.getValue("data").jsonObject["session"] == JsonPrimitive(own)
+            } ?: return
+        change(
+            thread.updated {
+                put("data", thread.getValue("data").jsonObject.updated { put("title", title) })
+            }
         )
     }
 

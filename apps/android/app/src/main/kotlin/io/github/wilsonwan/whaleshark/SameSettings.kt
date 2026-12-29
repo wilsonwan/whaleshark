@@ -209,22 +209,28 @@ internal fun MeetingNotices(machines: List<Machine>) {
     key(one.computer) { MetNotice(one, machine, shared) }
 }
 
-private val followedNames =
-    mapOf(
-        FollowedSetting.NEW_SESSION_AGENT to "agent for new sessions",
-        FollowedSetting.BRANCH_PREFIX to "fixed word of branch names",
-        FollowedSetting.BRANCH_NAMING to "branch names",
-        FollowedSetting.BRANCH_INSTRUCTIONS to "rules for branch names",
-        FollowedSetting.PROMPT_SUGGESTIONS to "prompt suggestions",
-        FollowedSetting.CONTINUE_AFTER_LIMIT to "continuing after a limit",
-        FollowedSetting.SNOOZE_UNTIL_LIMIT to "snoozing until a limit resets",
-        FollowedSetting.WORKTREE_SWEEP to "removing merged worktrees",
-        FollowedSetting.WORKTREE_IDLE_DAYS to "days until a worktree is proposed",
-        FollowedSetting.UPDATE_BY_ITSELF to "updating by itself",
-        FollowedSetting.PRICE_OVERRIDES to "prices",
-        FollowedSetting.ONLY_MODELS to "models shown",
-        FollowedSetting.AGENT_PREFERENCES to "models shown",
-    )
+private val FollowedSetting.words
+    get() =
+        when (this) {
+            FollowedSetting.NEW_SESSION_AGENT -> "agent for new sessions"
+            FollowedSetting.BRANCH_PREFIX -> "fixed word of branch names"
+            FollowedSetting.BRANCH_NAMING -> "branch names"
+            FollowedSetting.BRANCH_INSTRUCTIONS -> "rules for branch names"
+            FollowedSetting.GIT_TEXT_STYLE -> "style of commits and pull requests"
+            FollowedSetting.GIT_TEXT_RULES -> "rules for commits and pull requests"
+            FollowedSetting.PULL_REQUEST_TEMPLATE -> "using a pull request template"
+            FollowedSetting.DROP_AGENT_CREDIT -> "leaving out agent credit"
+            FollowedSetting.PROMPT_SUGGESTIONS -> "prompt suggestions"
+            FollowedSetting.CONTINUE_AFTER_LIMIT -> "continuing after a limit"
+            FollowedSetting.SNOOZE_UNTIL_LIMIT -> "snoozing until a limit resets"
+            FollowedSetting.WORKTREE_SWEEP -> "removing merged worktrees"
+            FollowedSetting.WORKTREE_IDLE_DAYS -> "days until a worktree is proposed"
+            FollowedSetting.UPDATE_BY_ITSELF -> "updating by itself"
+            FollowedSetting.PRICE_OVERRIDES -> "prices"
+            FollowedSetting.ONLY_MODELS -> "models shown"
+            FollowedSetting.AGENT_PREFERENCES -> "models shown"
+            FollowedSetting.AGENT_DETAILS -> "names and colours of agents"
+        }
 
 @Composable
 private fun MetNotice(met: Met, machine: Machine, shared: SharedSettings) {
@@ -233,7 +239,7 @@ private fun MetNotice(met: Met, machine: Machine, shared: SharedSettings) {
     var failure by remember { mutableStateOf<String?>(null) }
     val connected = machine.state() as? MachineState.Connected
     val settings = machine.directory().settings()
-    val what = met.had.keys.map(followedNames::getValue).distinct().joinToString(", ")
+    val what = met.had.keys.map { it.words }.distinct().joinToString(", ")
     val undo: (() -> Unit)? =
         if (connected == null || settings == null) null
         else {

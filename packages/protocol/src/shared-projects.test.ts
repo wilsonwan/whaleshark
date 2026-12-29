@@ -39,11 +39,17 @@ test("only settings of projects that no computer has, unchanged for a month, are
     setting(nameOf("github.com/acme/fresh"), "Fresh", 2),
     setting(nameOf("github.com/acme/removed"), null, 90),
     setting(serverSettingName("projectsApart", folderKey("notes")), true, 90),
+    setting(
+      serverSettingName("projectGitText", "github.com/acme/gone"),
+      { style: "custom", rules: "TEA:" },
+      90,
+    ),
     setting(serverSettingName("favorites", "fake/one"), {}, 90),
   ];
   expect(unusedProjectSettings(settings, new Set(["github.com/acme/here"]), now)).toEqual([
     nameOf("github.com/acme/gone"),
     serverSettingName("projectsApart", folderKey("notes")),
+    serverSettingName("projectGitText", "github.com/acme/gone"),
   ]);
 });
 

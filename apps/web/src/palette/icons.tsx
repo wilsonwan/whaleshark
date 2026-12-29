@@ -39,6 +39,8 @@ import {
   GitMerge,
   GitPullRequest,
   Globe,
+  Hash,
+  History,
   Info,
   Keyboard,
   MessageSquare,
@@ -70,6 +72,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { isPlace } from "../commands";
 
 const byArea: Record<string, LucideIcon> = {
   settings: Settings,
@@ -114,6 +117,9 @@ const own: Record<string, LucideIcon> = {
   "bots.open": Bot,
   "session.cli": SquareTerminal,
   "session.new": Plus,
+  "session.next": ArrowDown,
+  "session.previous": ArrowUp,
+  "session.recent": History,
   "session.nextRequest": BellDot,
   "session.sendNext": SendHorizontal,
   "session.moveToWorktree": FolderTree,
@@ -130,6 +136,9 @@ const own: Record<string, LucideIcon> = {
   "session.dictate": Mic,
   "layout.sidebar": PanelLeft,
   "layout.tools": PanelRight,
+  "tools.reopen": History,
+  "focus.next": ArrowRight,
+  "focus.previous": ArrowLeft,
   "layout.thread": ArrowLeftRight,
   "thread.previous": ArrowUp,
   "thread.next": ArrowDown,
@@ -173,6 +182,7 @@ const own: Record<string, LucideIcon> = {
 
 /** The icon of a command: its own, or that of the area its id names before the first dot or colon. */
 export function iconFor(id: string): LucideIcon | undefined {
+  if (isPlace(id)) return Hash;
   return own[id] ?? byArea[id.split(/[.:]/)[0]!];
 }
 

@@ -146,6 +146,33 @@ test("prices, shown models, favorites and words merge, and a removed one stays a
   }
 });
 
+test("the name and colour of an agent follow, and that it was removed stays with its computer", () => {
+  const [one, two] = [computer(), computer()];
+  const reef = { name: "Reef", colour: "#d14343" };
+  two.settings.update("person", {
+    agentPreferences: { fake: { off: true } },
+    agentDetails: { fake: { removed: true } },
+  });
+  one.settings.update("person", { agentDetails: { fake: reef, other: { colour: "#3a6fe0" } } });
+  carry(one, two);
+  expect(two.values().agentDetails).toEqual({
+    fake: { ...reef, removed: true },
+    other: { colour: "#3a6fe0" },
+  });
+  expect(computer(two.db).values().agentDetails).toEqual(two.values().agentDetails);
+  expect(two.logs.join()).not.toContain("Reef");
+  two.settings.update("person", {
+    agentDetails: { fake: { removed: true } },
+    changed: { agentDetails: ["fake"] },
+  });
+  carry(two, one);
+  expect(one.values().agentDetails).toEqual({ other: { colour: "#3a6fe0" } });
+  expect(two.values().agentDetails).toEqual({
+    fake: { removed: true },
+    other: { colour: "#3a6fe0" },
+  });
+});
+
 test("deleting the older of two offline renames leaves the other word on both computers", () => {
   const [one, two] = [computer(), computer()];
   const { id } = one.words.write({ project: null, term: "Mercury", heardAs: [] });
@@ -287,6 +314,10 @@ test("a value it cannot use is kept and passed on, and counts as nothing chosen"
   expect(one.values()).toMatchObject({
     branchPrefix: defaultBranchPrefix,
     branchInstructions: "",
+    gitTextStyle: "repository",
+    gitTextRules: "",
+    pullRequestTemplate: true,
+    dropAgentCredit: false,
     onlyModels: { other: ["a"] },
   });
   carry(one, two);

@@ -1,10 +1,12 @@
 import { displayTitle } from "./title";
 import type {
   AgentVariable,
-  FolderCommand,
+  SavedCommand,
   SessionSearch,
   LinksSummary,
   NewSessionAgent,
+  NoCommit,
+  ProjectGitText,
   SessionBackground,
   SessionEntity,
   PullRequestSummary,
@@ -18,6 +20,12 @@ import type { RequestSummary } from "../requests/model";
 /*
   Times are milliseconds since the epoch.
 */
+
+/** A project whose folder was just made, and why that has no first commit when it has none. */
+export interface MadeProject {
+  project: Project;
+  noCommit?: NoCommit;
+}
 
 export interface Project {
   machine: string;
@@ -39,7 +47,9 @@ export interface Project {
   startAgent?: NewSessionAgent;
   /** The permission mode chosen for its new sessions, for this computer alone. */
   startMode?: string;
-  commands?: FolderCommand[];
+  commands?: SavedCommand[];
+  /** How its commits and pull requests are written. Absent while the computer's settings count. */
+  gitText?: ProjectGitText;
   /** The picture chosen as its icon, by its path, or empty for its letter. */
   icon?: string;
 }
@@ -104,6 +114,8 @@ interface SessionFields {
   pinnedAt: number | null;
   snoozedUntil: number | null;
   archivedAt: number | null;
+  /** When its snooze last ended by the clock. Absent otherwise, and from older servers. */
+  wokeAt?: number;
   created: number;
   /** When the user last sent it a message, a turn last ended, or it was created. */
   lastActivity: number;
@@ -190,6 +202,17 @@ function requestTime(session: Session) {
   return session.state === "needs-you" ? session.request.at : 0;
 }
 
+/** Its snooze ended and it was not opened since. */
+export const isBack = ({ unread, wokeAt, lastActivity }: Session) =>
+  unread && wokeAt !== undefined && wokeAt >= lastActivity;
+
+/** The time it is sorted by where the order is by activity: a snooze that ended counts too. */
+export const movedAt = ({ lastActivity, wokeAt }: Session) => Math.max(lastActivity, wokeAt ?? 0);
+
+const backAt = (session: Session) => (isBack(session) ? session.wokeAt! : 0);
+
+const byBack = (a: Session, b: Session) => backAt(b) - backAt(a);
+
 export const orders: Record<Section, (a: Session, b: Session) => number> = {
   "needs-you": (a, b) => requestTime(a) - requestTime(b) || byId(a, b),
   sessions: (a, b) => {
@@ -197,7 +220,7 @@ export const orders: Record<Section, (a: Session, b: Session) => number> = {
     if (a.pinnedAt !== null && b.pinnedAt !== null) return pinned || byId(a, b);
     if (a.pinnedAt !== null) return -1;
     if (b.pinnedAt !== null) return 1;
-    return b.lastActivity - a.lastActivity || byId(a, b);
+    return byBack(a, b) || movedAt(b) - movedAt(a) || byId(a, b);
   },
   snoozed: (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0) || byId(a, b),
   archived: (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || byId(b, a),
@@ -212,11 +235,14 @@ const sorts: Record<SortBy, (a: Session, b: Session) => number> = {
     displayTitle(a.title).localeCompare(displayTitle(b.title), undefined, { numeric: true }),
 };
 
-/** Pinned sessions come first, in their own order, however the rest is sorted. */
+/**
+  Pinned sessions come first, in their own order, then those back from a snooze, the latest first,
+  however the rest is sorted.
+*/
 export function sessionOrder(sort: SortBy) {
   return (a: Session, b: Session) =>
     a.pinnedAt === null && b.pinnedAt === null
-      ? sorts[sort](a, b) || orders.sessions(a, b)
+      ? byBack(a, b) || sorts[sort](a, b) || orders.sessions(a, b)
       : orders.sessions(a, b);
 }
 
@@ -227,9 +253,9 @@ export function arrange(sessions: readonly Session[], now: number): Arranged {
   return arranged;
 }
 
-/** By last activity, newest first. */
+/** By last activity or the end of a snooze, newest first. */
 export function byLastActivity(sessions: readonly Session[]): Session[] {
-  return [...sessions].sort((a, b) => b.lastActivity - a.lastActivity || byId(a, b));
+  return [...sessions].sort((a, b) => movedAt(b) - movedAt(a) || byId(a, b));
 }
 
 export function moving({ move }: Session) {

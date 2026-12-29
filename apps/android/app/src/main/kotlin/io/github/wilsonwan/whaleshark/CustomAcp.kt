@@ -409,7 +409,9 @@ internal fun AcpActions(
     }
     if (removing)
         Confirm(
-            "Remove $name from $computer? Your conversations will stay.",
+            "Remove $name from $computer?\n\n" +
+                "Its command, its variables and your settings for it are removed from " +
+                "$computer. Its program and your conversations stay. You can add it again.",
             "Remove",
             { removing = false },
         ) {

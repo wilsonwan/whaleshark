@@ -117,6 +117,50 @@ test("skips newer texts outside the project before counting search candidates", 
   expect(searcher.find("build", "q").places).toMatchObject([{ session: "older" }]);
 });
 
+const threadId = "3f2c9d51-7a8e";
+const wetWindow = `The [\\[new\\] window](thread:${threadId}) is **wet**.`;
+
+function expectOnlyTheTitle() {
+  for (const query of ["window", "wet"]) {
+    const lines = searcher.find(query).places.map(({ line }) => line.map(({ text }) => text));
+    expect(lines.map((pieces) => pieces.join(""))).toEqual(["The [new] window is wet."]);
+  }
+  for (const query of [threadId, "thread"]) expect(places(query)).toEqual([]);
+}
+
+test("knows a link to a thread by its title, and not by its address", () => {
+  session("a");
+  write("a", agent(wetWindow));
+  expectOnlyTheTitle();
+});
+
+test("shows the title also for a text that is in the index with the link", () => {
+  session("a");
+  const seq = write("a", agent(wetWindow));
+  expect(searcher.find("window").complete).toBe(true);
+  index.put("a", seq, [{ seq, time: clock, text: wetWindow }]);
+  expectOnlyTheTitle();
+});
+
+test("knows the threads in a question and its answer by their titles", () => {
+  session("a");
+  const thread = "[Pay page](thread:one)";
+  write("a", {
+    kind: "request",
+    request: "r",
+    details: {
+      kind: "question",
+      questions: [
+        { text: `Ship the ${thread}?`, header: null, options: [], multiple: false, written: true },
+      ],
+    },
+    outcome: "answered",
+    answers: [{ chosen: [], written: `After the ${thread} is tested` }],
+  });
+  expect(places("pay tested")).toEqual(["a:1"]);
+  expect(places("thread")).toEqual([]);
+});
+
 const shop = "S".repeat(22);
 const other = "O".repeat(22);
 
@@ -290,6 +334,54 @@ test("reads what people and agents wrote, and nothing else", () => {
   expect(places("hidden")).toEqual([]);
   expect(places("colour")).toEqual(["a:5"]);
   expect(places("turquoise")).toEqual(["a:5"]);
+});
+
+const news = (text: string): ItemContent => ({
+  kind: "user",
+  text,
+  news: { reported: 1, merged: 0, decided: 0 },
+});
+
+test("never finds what the server told a coordinator", () => {
+  session("a");
+  session("b");
+  write("a", news("The thread waits for an instruction"));
+  write("b", user("Follow the instruction"));
+  write("b", news("The thread waits for an instruction"));
+  expect(places("instruction")).toEqual(["b:1"]);
+  for (const word of ["thread", "waits"]) expect(places(word)).toEqual([]);
+});
+
+test("finds a message behind many news that an earlier index holds", () => {
+  session("a");
+  const texts = [user("Follow the instruction"), ...Array(10).fill(news("An instruction"))];
+  for (const content of texts) write("a", content);
+  const stored = Array.from({ length: 11 }, (_, i) => ({
+    seq: i + 1,
+    time: i,
+    text: "instruction",
+  }));
+  index.put("a", 11, stored);
+  close();
+  const previous = new DatabaseSync(join(folder, searchFileName));
+  previous.exec("PRAGMA user_version = 3");
+  previous.close();
+  open();
+  expect(places("instruction")).toEqual(["a:1"]);
+});
+
+test("finds what the person, the coordinator and a thread wrote to one another", () => {
+  const contents: ItemContent[] = [
+    user("The fern is red"),
+    agent("The fern is red"),
+    { kind: "user", text: "The fern is red", from: { session: "chief" } },
+    { kind: "user", text: "The fern is red", forwarded: {} },
+  ];
+  contents.forEach((content, i) => {
+    session(`s${i}`);
+    write(`s${i}`, content);
+  });
+  expect(places("fern").sort()).toEqual(["s0:1", "s1:1", "s2:1", "s3:1"]);
 });
 
 test("takes a text when it is finished, and its later version in place of the earlier", () => {

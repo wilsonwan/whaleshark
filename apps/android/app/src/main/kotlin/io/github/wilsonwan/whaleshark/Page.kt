@@ -289,6 +289,9 @@ internal fun Header(
     menuFocus: FocusRequester? = null,
     compactActions: Boolean = false,
     large: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+    /** Stands before the title, as the icon of a project does. */
+    mark: (@Composable () -> Unit)? = null,
 ) {
     if (search != null) {
         SearchHeader(search)
@@ -309,19 +312,25 @@ internal fun Header(
                 ConnectionIcon(icon, Modifier.padding(start = 4.dp))
             }
         Column(Modifier.weight(1f).padding(horizontal = if (compactActions) 2.dp else 4.dp)) {
-            Text(
-                title.orEmpty(),
-                if (title == null) Modifier else Modifier.semantics { heading() },
-                color = MaterialTheme.colorScheme.onSurface,
-                style =
-                    when {
-                        large -> pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp)
-                        detail == null -> MaterialTheme.typography.titleLarge
-                        else -> MaterialTheme.typography.titleMedium
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                mark?.invoke()
+                Text(
+                    title.orEmpty(),
+                    if (title == null) Modifier else Modifier.semantics { heading() },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style =
+                        when {
+                            large -> pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp)
+                            detail == null -> MaterialTheme.typography.titleLarge
+                            else -> MaterialTheme.typography.titleMedium
+                        },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             detail?.invoke()
         }
         if (menu.isEmpty()) HeaderActions(actions)
@@ -330,13 +339,15 @@ internal fun Header(
         else
             BoxWithConstraints {
                 val titleRoom = if (title == null) 0.dp else touchTarget
-                val slots = ((maxWidth - titleRoom) / touchTarget).toInt()
+                val trailingRoom = if (trailing == null) 0.dp else touchTarget + 8.dp
+                val slots = ((maxWidth - titleRoom - trailingRoom) / touchTarget).toInt()
                 val visible = (slots - 1).coerceIn(0, actions.size)
                 val entries = menu + actions.drop(visible).mapNotNull { it.entry }
                 HeaderActions(actions.take(visible)) {
                     HeaderMenu(title.orEmpty(), entries, it, menuFocus)
                 }
             }
+        trailing?.invoke()
     }
 }
 
@@ -573,7 +584,7 @@ internal fun PageGround(
                             slide.then(if (bottom == null) Modifier.bottomInset() else Modifier)
                         ) {
                             head()
-                            content()
+                            if (LocalPageMoves.current) FoundAnywhere { content() } else content()
                         }
                     },
                 ),
@@ -619,7 +630,10 @@ internal fun Page(
     menuFocus: FocusRequester? = null,
     compactActions: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
     bottom: (@Composable (room: Dp) -> Unit)? = null,
+    /** See [Header]. */
+    mark: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     PageGround(
@@ -635,6 +649,8 @@ internal fun Page(
                 leading = leading,
                 menuFocus = menuFocus,
                 compactActions = compactActions,
+                trailing = trailing,
+                mark = mark,
             )
         },
         modifier,

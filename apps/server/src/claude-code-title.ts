@@ -2,10 +2,10 @@ import { UserMessages } from "./claude-code-input.ts";
 import { claudeCodeModels } from "./claude-code-models.ts";
 import { titleModelChoice } from "./title-model.ts";
 import { query, type EffortLevel } from "@anthropic-ai/claude-agent-sdk";
-import type { TitleOptions } from "./adapter.ts";
+import type { GitTextOptions, TitleOptions } from "./adapter.ts";
 import type { ClaudeCodeProgram } from "./claude-code.ts";
 import { isolatedClaudeProcess } from "./claude-code-process.ts";
-import { shortTextPrompt } from "./session-title.ts";
+import { shortTextPrompt, withAdded } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const titleModel = "haiku";
@@ -86,7 +86,7 @@ export function claudeCodeCleanUp(
 
 export function claudeCodePullRequest(
   program: ClaudeCodeProgram,
-  request: TitleOptions,
+  request: GitTextOptions,
   clock?: SessionClock,
 ) {
   return shortText(program, request, pullInstructions, clock);
@@ -94,7 +94,7 @@ export function claudeCodePullRequest(
 
 export function claudeCodeCommitText(
   program: ClaudeCodeProgram,
-  request: TitleOptions,
+  request: GitTextOptions,
   clock?: SessionClock,
 ) {
   return shortText(program, request, commitInstructions, clock);
@@ -102,11 +102,11 @@ export function claudeCodeCommitText(
 
 async function shortText(
   program: ClaudeCodeProgram,
-  request: TitleOptions,
+  request: GitTextOptions,
   systemPrompt: string,
   clock?: SessionClock,
 ) {
-  const { signal, folder, env, text } = request;
+  const { signal, folder, env, text, added } = request;
   signal.throwIfAborted();
   const input =
     request.model !== undefined || request.thinkingLevel !== undefined
@@ -130,7 +130,7 @@ async function shortText(
         abortController: controller,
         model: request.model ?? titleModel,
         ...(request.thinkingLevel && { effort: request.thinkingLevel as EffortLevel }),
-        systemPrompt: `${systemPrompt} ${messageOnly}`,
+        systemPrompt: withAdded(`${systemPrompt} ${messageOnly}`, added),
         maxTurns: 1,
         tools: [],
         settingSources: [],

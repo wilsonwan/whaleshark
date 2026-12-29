@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark.saved
 
 import io.github.wilsonwan.whaleshark.protocol.ForgeTab
 import io.github.wilsonwan.whaleshark.protocol.Hub
+import java.time.LocalTime
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -134,6 +135,17 @@ object Settings {
     val changesStart = word("changes.start", "auto", "auto", "open", "folded")
     val askArchive = yesNo("ask.archive", true)
     val waitForEnd = yesNo("sessions.waitForEnd", false)
+
+    /** What the snooze menus offer, besides a time of one's own. */
+    val snoozeTimes =
+        snoozeTimes(
+            "sessions.snoozeTimes",
+            SnoozeTime.After(60),
+            SnoozeTime.After(180),
+            SnoozeTime.At(SnoozeDay.TODAY, LocalTime.of(18, 0)),
+            SnoozeTime.At(SnoozeDay.TOMORROW, LocalTime.of(9, 0)),
+            SnoozeTime.At(SnoozeDay.MONDAY, LocalTime.of(9, 0)),
+        )
     val fetchFirst = yesNo("newSession.fetchFirst", true)
 
     /** Reads as every name that is stored, also one unknown here, and then the names missing. */
@@ -253,6 +265,7 @@ object Settings {
                 changesStart,
                 askArchive,
                 waitForEnd,
+                snoozeTimes,
                 issueFilters,
                 pullRequestFilters,
                 fetchFirst,
@@ -291,6 +304,7 @@ object SettingNames {
             "interfaceSize",
             "messageTextSize",
             "codeTextSize",
+            "panels.duration",
             "reader.mode",
             "reader.expandReasoning",
             "sidebar.width",
@@ -310,6 +324,7 @@ object SettingNames {
             "dictation.microphone",
             "readAloud.deviceVoice",
             "proofs.aloud",
+            "window.quitKey",
             "notify.on",
             "notify.approval",
             "notify.question",

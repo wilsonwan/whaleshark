@@ -48,11 +48,11 @@ if ! node_is_enough; then
   echo "Downloading Node.js ${version} from nodejs.org"
   rm -rf "$pi_node"/.partial-*
   node_partial="$pi_node/.partial-$$"
+  trap 'rm -rf "$node_partial"' EXIT
   mkdir -p "$node_partial"
   curl -fsSL --connect-timeout 20 "${dist}/v${version}/$node_name.tar.gz" -o "$node_partial/node.tar.gz"
   if ! echo "$node_sha256  $node_partial/node.tar.gz" | sha256sum -c --status -; then
     echo "The checksum of the downloaded Node.js is wrong" >&2
-    rm -rf "$node_partial"
     exit 1
   fi
   tar -xzf "$node_partial/node.tar.gz" -C "$node_partial"
@@ -61,6 +61,7 @@ if ! node_is_enough; then
   ln -s "$node_name" "$node_partial/current"
   mv -fT "$node_partial/current" "$pi_node/current"
   rm -rf "$node_partial"
+  trap - EXIT
   export PATH="$pi_node/current/bin:$PATH"
   if ! node_is_enough; then
     echo "The downloaded Node.js does not run on this computer" >&2
@@ -72,3 +73,5 @@ fi
 }
 
 export const nodeForPi = nodeScript(nodeDownload);
+
+export const nodeForPiWords = `First gets Node.js ${nodeDownload.version} from nodejs.org, only for Pi, if this computer has no Node.js ${oldestNodeForPi.join(".")} or newer with npm.`;

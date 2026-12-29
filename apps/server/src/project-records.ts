@@ -66,6 +66,7 @@ export function deleteProjectRecords(
   const files = deleteRecords(db, ofProject, project);
   db.prepare("DELETE FROM worktrees WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = 'folder-commands:' || ?").run(project);
+  db.prepare("DELETE FROM settings WHERE name = 'git-text:' || ?").run(project);
   db.prepare("DELETE FROM word_list_terms WHERE project_id = ?").run(project);
   db.prepare("DELETE FROM settings WHERE name = ?").run(projectIdentityKey(project));
   db.prepare("DELETE FROM settings WHERE name GLOB ?").run(previousFolderKey(project, "*"));
@@ -153,9 +154,10 @@ function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: st
     run(`DELETE FROM settings WHERE name IN (
       SELECT '${kind}' || json_array(session_id,id) FROM queue_entries WHERE session_id IN (${selected})
     )`);
-  run(
-    `DELETE FROM settings WHERE name IN (SELECT 'turn-recovery:' || id FROM sessions WHERE id IN (${selected}))`,
-  );
+  for (const kind of ["turn-recovery:", "compact-again:", "missed-messages:"])
+    run(
+      `DELETE FROM settings WHERE name IN (SELECT '${kind}' || id FROM sessions WHERE id IN (${selected}))`,
+    );
   run(`DELETE FROM settings WHERE name GLOB 'discarded-message:*' AND value IN (${selected})`);
   for (const kind of ["restored/", "merged/", "autoArchive/"])
     run(
@@ -165,6 +167,8 @@ function deleteRecords(db: DatabaseSync, selected: string, key: string, sent: st
   run(`DELETE FROM timeline_items WHERE session_id IN (${selected})`);
   run(`UPDATE sessions SET worktree_id = NULL WHERE id IN (${selected})`);
   run(`UPDATE worktrees SET session_id = NULL WHERE session_id IN (${selected})`);
+  run(`UPDATE mission_asks SET item = NULL, part = (SELECT part FROM mission_sessions s
+    WHERE s.session = mission_asks.session) WHERE part IS NULL AND session IN (${selected})`);
   run(`DELETE FROM sessions WHERE id IN (${selected})`);
   return { attachments: deleteUnshared(db, [...sent, ...attachments]), pages };
 }

@@ -18,6 +18,9 @@ export interface MenuProps {
   finalFocus?: () => HTMLElement | boolean;
 }
 
+/** Gives the focus back to the trigger, unless an item of the menu opened a dialog. */
+export const unlessInDialog = () => !document.activeElement?.closest('[role="dialog"]');
+
 const popup = "floating-layer min-w-52 overflow-y-auto rounded-card p-1";
 
 const widest = (wide: boolean) =>

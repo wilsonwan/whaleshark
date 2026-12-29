@@ -3,8 +3,8 @@ import { useCallback } from "react";
 import { capabilitiesOf, ensureAgents, useCapabilities } from "../new-session";
 import { ready, type Session, type SessionSource, useConnection, useSource } from "../sessions";
 import { addFiles, fileKind } from "./attachments";
-import { activeRecording, sendsWhenReady } from "./dictate";
-import { type Draft, isCurrentDraft, machineOf, sessionDraft, usableChips } from "./drafts";
+import { busyReason } from "./busy";
+import { isCurrentDraft, machineOf, sessionDraft, usableChips } from "./drafts";
 import { focusComposer } from "./focus";
 
 /**
@@ -41,15 +41,21 @@ export function useAttach(
   return canAttach ? attach : null;
 }
 
-function available(draft: Draft) {
-  return !draft.read().taking && !activeRecording(draft) && !sendsWhenReady(draft.read().dictation);
+/** The page of a session shows its box, which takes files for an archived one as well. */
+interface Place {
+  onItsPage?: boolean;
 }
 
-export function canDropFiles(source: SessionSource, session: Session, items: DataTransferItemList) {
-  if (session.archivedAt !== null || !ready(source.getConnection())) return false;
+export function canDropFiles(
+  source: SessionSource,
+  session: Session,
+  items: DataTransferItemList,
+  { onItsPage = false }: Place = {},
+) {
+  if ((session.archivedAt !== null && !onItsPage) || !ready(source.getConnection())) return false;
   const draft = sessionDraft(source, session.id);
   const hasRoom = () =>
-    available(draft) && usableChips(draft.read().chips).length < maxMessageAttachments;
+    !busyReason(draft) && usableChips(draft.read().chips).length < maxMessageAttachments;
   if (!hasRoom()) return false;
   const kinds = Array.from(items ?? [])
     .filter((item) => item.kind === "file")
@@ -64,26 +70,38 @@ export function canDropFiles(source: SessionSource, session: Session, items: Dat
   return ensureAgents(source)?.then(accepts) ?? accepts();
 }
 
-export async function dropFiles(source: SessionSource, session: Session, files: File[]) {
+export async function dropFiles(
+  source: SessionSource,
+  session: Session,
+  files: File[],
+  { onItsPage = false }: Place = {},
+) {
   const { id } = session;
   const machine = machineOf(source.getConnection());
   const draft = sessionDraft(source, id);
-  if (!available(draft)) return;
-  focusComposer(id, "end");
-  if (session.archivedAt === null && ready(source.getConnection())) {
+  const isBusy = () => {
+    const failure = busyReason(draft, files.length);
+    if (failure) draft.update({ failure });
+    return !!failure;
+  };
+  if (isBusy()) return;
+  focusComposer(id, onItsPage ? undefined : "end");
+  if ((session.archivedAt === null || onItsPage) && ready(source.getConnection())) {
     const pending = ensureAgents(source);
     if (pending) await pending;
   }
   if (!isCurrentDraft(machine, id, draft) || machineOf(source.getConnection()) !== machine) return;
   const current = source.getState()?.sessions.find((row) => row.id === id);
-  if (!current || !available(draft)) return;
+  if (!current || isBusy()) return;
   const name =
     source.getState()?.machines.find((row) => row.id === session.machine)?.name ?? "This computer";
   const failure =
-    current.archivedAt !== null
+    current.archivedAt !== null && !onItsPage
       ? "This session is archived."
       : !ready(source.getConnection())
         ? name + " is not connected. Attach files when it is."
-        : addFiles(source, draft, files, capabilitiesOf(source, current.agent));
+        : files.length
+          ? addFiles(source, draft, files, capabilitiesOf(source, current.agent))
+          : "What was dropped has no file that can be read.";
   draft.update({ failure: failure || null });
 }

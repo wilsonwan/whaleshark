@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import type { ListedRepository } from "@whaleshark/protocol";
 import { getMemory } from "../new-session";
 import { writeSavedSetting } from "../saved-settings";
-import { failed } from "../sessions";
+import { failed, ok } from "../sessions";
 import { closeAddProject, getOverlays, openAddProject, openSettings } from "../shell";
 import {
   createMockSource,
@@ -22,6 +22,7 @@ import { connectedState, fakeServer, result, sourceOf } from "../test/server";
 import { project } from "../test/sessions";
 import { fakeSignIn, signInFrom } from "../test/sign-in";
 import { restoreRealTimers } from "../test/timers";
+import { freeNameDelayMs } from "./make-folder";
 import { lookupDelayMs } from "./repository-lookup";
 
 const dialog = () => screen.getByRole("dialog", { name: "Add folder" });
@@ -213,6 +214,67 @@ describe("a folder", () => {
       { path: "/home/u/projects/lighthouse", trust: "trusted" },
     ]);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("whose name is taken is offered with a number once that is known, below the one that is there", async () => {
+    const { source } = await open();
+    const ask = vi.spyOn(source, "freeName");
+    type("recipes");
+    noList("New folder");
+    await wait(freeNameDelayMs);
+    expect(ask).toHaveBeenCalledExactlyOnceWith({ name: "recipes", parent: undefined });
+    expect(rowsOf("Folders")).toEqual(["recipes"]);
+    expect(rowsOf("New folder")).toEqual(["Make a new folder recipes-2"]);
+    expect(detail(row("Make a new folder recipes-2"))).toBe("~/projects/recipes-2");
+    await act(async () => enter());
+    expect(source.getState()!.projects).toMatchObject([{ path: "/home/u/projects/recipes" }]);
+  });
+
+  test("that somebody else makes first is refused, and the second press makes the free one", async () => {
+    const { source } = await open();
+    type("site");
+    await wait(freeNameDelayMs);
+    const make = vi.spyOn(source, "createProject");
+    await act(async () => {
+      await source.createProject({ name: "site" });
+    });
+    await click(row("Make a new folder site"));
+    expect(form().getByRole("alert").textContent).toBe(
+      "There is already something named site in ~/projects. Press again to make site-2.",
+    );
+    expect(field().value).toBe("site");
+    await click(row("Make a new folder site-2"));
+    expect(make.mock.calls.map(([{ name }]) => name)).toEqual(["site", "site", "site-2"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("keeps a refusal to itself when another text was typed meanwhile", async () => {
+    const { source } = await open();
+    let refuse = () => {};
+    vi.spyOn(source, "createProject").mockReturnValueOnce(
+      new Promise((resolve) => (refuse = () => resolve(failed("The disk is full.")))),
+    );
+    type("site");
+    await click(row("Make a new folder site"));
+    type("other");
+    await act(async () => refuse());
+    expect(form().getByRole("alert").textContent).toBe("");
+    expect(row("Make a new folder other").disabled).toBe(false);
+  });
+
+  test("without a first commit says so before the new session opens", async () => {
+    const { source } = await open();
+    const create = source.createProject;
+    vi.spyOn(source, "createProject").mockImplementation(async (input) => {
+      const made = await create.call(source, input);
+      return made.ok ? ok({ ...made.value, noCommit: { reason: "no-git" } }) : made;
+    });
+    type("site");
+    await click(row("Make a new folder site"));
+    const step = within(screen.getByRole("dialog", { name: "No first commit yet" }));
+    await click(step.getByRole("button", { name: "Go on" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(getMemory().project).toBe(source.getState()!.projects[0]!.id);
   });
 });
 
@@ -511,6 +573,14 @@ describe("a server", () => {
     expect(asked("projects.toTrust")).toEqual([{ project: "p1" }]);
     await act(async () => fake.replyTo("projects.toTrust", result({ holds: false })));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("that makes folders without a commit is not asked for a free name", async () => {
+    const { asked } = await connected(["project-places", "new-folder"]);
+    type("site");
+    await wait(freeNameDelayMs);
+    expect(row("Make a new folder site")).toBeTruthy();
+    expect(asked("projects.freeName")).toEqual([]);
   });
 
   test("from before that shows its Git folders, looks nothing up and leaves the question to the session", async () => {

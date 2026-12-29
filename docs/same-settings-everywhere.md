@@ -14,9 +14,11 @@ Someone who only ever used one computer sees no difference.
   [how changed files start](working-in-a-session.md#see-what-changed).
 - What the sidebar shows, including which folders you pin and in which order.
 - What the app asks before it does it.
+- What the [snooze menu](working-in-a-session.md#keep-order) offers.
 - How dictation, voice conversations and **Read aloud** work, and which computer does the work.
 - Your starred models, your saved prompts, and your personal word list for dictation.
 - The agent and model for new sessions, and which models each agent shows.
+- The [name and colour](agents.md#name-and-colour) you give an agent.
 - The names of your [folders](get-started.md#one-folder-on-several-computers), and whether their
   sessions start in a worktree.
 - How branches are named, and when worktrees are cleaned up.
@@ -65,9 +67,12 @@ change colours a program sets by RGB value or by number from 16 to 255.
 ## What stays on each device
 
 - Sizes: the zoom, the text sizes and the width of each part of the window.
+- How fast panels move. Set it on the web or desktop in **Settings → General → Look → Panel movement**,
+  from none to 400 ms. If your system asks for less movement, panels never move, whatever you choose.
 - The code font of the phone, which has fonts of its own, and whether it shows **Usage**.
-- The microphone, the dictation shortcut and the voices that belong to the device.
+- The microphones and their order, the dictation shortcut and the voices that belong to the device.
 - [Keyboard shortcuts](working-in-a-session.md#keep-order) on the desktop.
+- How **Ctrl+Q** quits the desktop app.
 - Notifications.
 - Whether **Changes** ignores whitespace.
 - Which computers a folder is still to be added to.

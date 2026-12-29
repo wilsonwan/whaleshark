@@ -1,8 +1,8 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { getLayout, toolsOverlay } from "./layout";
 
 let wide = false;
-let fullScreenDialogs = 0;
+const fullScreenDialogs: object[] = [];
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -29,18 +29,22 @@ function notify() {
   for (const listener of listeners) listener();
 }
 
+/** Says that a dialog covers the page. Gives whether no other one lies over it. */
 export function useFullScreenDialog() {
+  const [self] = useState(() => ({}));
   useLayoutEffect(() => {
-    fullScreenDialogs++;
+    fullScreenDialogs.push(self);
     notify();
     return () => {
-      fullScreenDialogs--;
+      fullScreenDialogs.splice(fullScreenDialogs.indexOf(self), 1);
       notify();
     };
-  }, []);
+  }, [self]);
+  const isOnTop = () => fullScreenDialogs.at(-1) === self;
+  return useSyncExternalStore(subscribe, isOnTop, isOnTop);
 }
 
-const dialogOpen = () => fullScreenDialogs > 0;
+const dialogOpen = () => fullScreenDialogs.length > 0;
 
 export function useFullScreenDialogOpen() {
   return useSyncExternalStore(subscribe, dialogOpen, dialogOpen);

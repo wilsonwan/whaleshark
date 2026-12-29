@@ -23,9 +23,9 @@ class MissionWordsTest {
 
     @Test
     fun theProgressCountsParts() {
-        assertEquals("No parts yet", progressWords(0, 0))
-        assertEquals("0 of 1 part done", progressWords(0, 1))
-        assertEquals("14 of 19 parts done", progressWords(14, 19))
+        assertEquals("No threads yet", progressWords(0, 0))
+        assertEquals("0 of 1 thread done", progressWords(0, 1))
+        assertEquals("14 of 19 threads done", progressWords(14, 19))
     }
 
     @Test
@@ -48,6 +48,13 @@ class MissionWordsTest {
         assertEquals("Wrote to 2 threads: Basket, Till", words("sent", "Basket", "Till"))
         assertEquals("Suggested a thread: Basket", words("suggested", "Basket"))
         assertEquals("Suggested 3 threads: A, B, C", words("suggested", "A", "B", "C"))
+        assertEquals("Moved a session into the project: Basket", words("moved", "Basket"))
+        assertEquals(
+            "Moved 2 sessions into the project: Basket, Till",
+            words("moved", "Basket", "Till"),
+        )
+        assertEquals("Took a thread out: Basket", words("left", "Basket"))
+        assertEquals("Took 2 threads out: Basket, Till", words("left", "Basket", "Till"))
         assertEquals("Thread: Basket", words("put-aside", "Basket"))
         assertEquals("Threads: Basket, Till", words("put-aside", "Basket", "Till"))
     }

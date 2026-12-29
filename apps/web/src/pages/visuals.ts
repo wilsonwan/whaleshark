@@ -14,6 +14,7 @@ import type { TimelineItem } from "../timeline/model";
 import type { DesktopPages, PageKey, PageStatus, PageWords } from "./desktop";
 import { echoMs, ReplyHeight } from "./reply-height";
 import { Surface } from "./surface";
+import { hasTurn, leaveTurns, takeTurn } from "./turns";
 
 interface Summary {
   page: string;
@@ -111,6 +112,9 @@ export class Visuals {
   #source: SessionSource | undefined;
   /** Whether the side panel was opened only to show a visual. */
   #openedPanel = false;
+  /** Whether its visuals stand still while those of another conversation run. */
+  isWaiting = false;
+  isVisible = true;
   private readonly raw: string;
   constructor(machine: string, session: string, desktop?: DesktopPages, raw = session) {
     this.raw = raw;
@@ -197,6 +201,25 @@ export class Visuals {
     visual.near = element;
     this.#rankSoon();
   }
+  rankSoon = () => this.#rankSoon();
+  /** Tells whether the person can see the conversation, and not only what covers it. */
+  see(isVisible: boolean) {
+    if (this.isVisible === isVisible) return;
+    this.isVisible = isVisible;
+    this.#rankSoon();
+  }
+  #takeTurn() {
+    takeTurn(this);
+    if (!this.isWaiting) return;
+    this.isWaiting = false;
+    this.#rankSoon();
+  }
+  giveWay() {
+    for (const visual of this.#visuals.values()) if (live(visual)) this.#reset(visual);
+    this.isWaiting = true;
+    this.#publish();
+    this.#rankSoon();
+  }
   #rankSoon() {
     clearTimeout(this.#ranking);
     if (this.#attached) this.#ranking = setTimeout(() => this.#rank(), rankMs);
@@ -217,8 +240,10 @@ export class Visuals {
       .sort((a, b) => a.distance - b.distance)
       .slice(0, Math.max(0, maxLive - kept.length))
       .map(({ visual }) => visual);
-    const running = new Set([...kept, ...wanted]);
-    let changed = false;
+    const waits = !hasTurn(this, kept.length + wanted.length > 0);
+    const running = new Set(waits ? [] : [...kept, ...wanted]);
+    let changed = this.isWaiting !== waits;
+    this.isWaiting = waits;
     for (const visual of all)
       if (live(visual) && !running.has(visual)) {
         this.#reset(visual);
@@ -229,6 +254,7 @@ export class Visuals {
   }
   load(visual: Visual) {
     if (!this.desktop || visual.removed) return;
+    this.#takeTurn();
     this.#release(visual);
     const { machine } = this;
     const session = this.raw;
@@ -310,12 +336,14 @@ export class Visuals {
   openFull(visual: Visual) {
     const from = visual.places[this.#placeOf(visual)]?.getBoundingClientRect() ?? null;
     this.full = { visual, from, closing: false };
+    this.#takeTurn();
     this.#moved(visual);
     this.#publish();
   }
   /** Gives a visual the room of the review of a proof, until the function returned is called. */
   review(visual: Visual) {
     this.full = { visual, from: null, closing: false, isReviewed: true };
+    this.#takeTurn();
     this.#moved(visual);
     this.#publish();
     return () => {
@@ -423,9 +451,8 @@ export class Visuals {
       this.#rankSoon();
     }
   }
-  attach(source: SessionSource) {
-    this.#attached = true;
-    this.#source = source;
+  /** Follows the tools pane, which a visual can move to. */
+  #followPane() {
     if (this.#beside.some((visual) => visual.value === this.selected))
       selectToolsTab(this.selected!);
     const unselect = subscribeToolsTab(() => {
@@ -442,6 +469,16 @@ export class Visuals {
       this.#openedPanel = false;
       for (const visual of this.#beside) this.bringBack(visual);
     });
+    return () => {
+      unlayout();
+      unselect();
+    };
+  }
+  /** Follows the session. Only the page of a session has the tools pane beside it. */
+  attach(source: SessionSource, hasPane = true) {
+    this.#attached = true;
+    this.#source = source;
+    const leavePane = hasPane ? this.#followPane() : undefined;
     const unwatch = source.subscribeTimeline(this.session, {
       item: (item) => {
         this.#changed(item);
@@ -488,7 +525,7 @@ export class Visuals {
             else this.#focusControls(visual);
           } else {
             const combo = registered[event.shortcut];
-            if (combo) nativeCommand(combo);
+            if (combo) nativeCommand(combo, visual.surface?.element);
           }
           return;
         case "attach":
@@ -537,8 +574,7 @@ export class Visuals {
       this.#source = undefined;
       clearTimeout(this.#ranking);
       unwatch();
-      unlayout();
-      unselect();
+      leavePane?.();
       stopKeys();
       unlisten?.();
       this.full = null;
@@ -549,8 +585,10 @@ export class Visuals {
           this.#reset(visual);
         }
       }
+      this.isWaiting = false;
       this.#publish();
-      selectToolsTab("git");
+      leaveTurns(this);
+      if (hasPane) selectToolsTab("git");
     };
   }
   /** Takes the focus out of a page and gives it to the app's own buttons for it. */

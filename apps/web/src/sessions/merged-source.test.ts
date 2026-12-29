@@ -224,9 +224,11 @@ test("all session and project calls strip only the owning prefix", async () => {
     session: key,
   });
   expect(start).toHaveBeenLastCalledWith({ ...request, project: "no-folder" });
-  const promote = vi.spyOn(target, "createProject").mockResolvedValue(ok(project(raw)));
+  const promote = vi
+    .spyOn(target, "createProject")
+    .mockResolvedValue(ok({ project: project(raw), noCommit: { reason: "identity" } }));
   expect(await source.createProject(forgeId, { session: key, name: "Notes" })).toMatchObject({
-    value: { machine: forgeId, id: key },
+    value: { project: { machine: forgeId, id: key }, noCommit: { reason: "identity" } },
   });
   expect(promote).toHaveBeenCalledExactlyOnceWith({ session: raw, name: "Notes" });
   expect((await source.createProject(forgeId, { session: "local/" + raw, name: "Notes" })).ok).toBe(
@@ -781,9 +783,22 @@ test("the same run id and settings on different machines stay with their bound s
   expect(there.getState()?.settings?.branchPrefix).toBe("remote/");
   expect(here.getState()?.settings?.branchPrefix).toBe("local/");
   expect(source.getState()?.settings).toBe(there.getState()?.settings);
-  const write = there.updateSettings({ branchPrefix: "remote/" });
+  const write = there.updateSettings({ branchPrefix: "changed/" });
+  b.changed(1, "e1", 2, 3, [
+    {
+      kind: "settings",
+      id: "machine",
+      seq: 3,
+      data: {
+        defaultPermissionMode: "default",
+        defaultProjectTrust: "ask",
+        branchPrefix: "changed/",
+      },
+    },
+  ]);
   b.replyTo("settings.update", result({}));
   expect(await write).toEqual(ok(undefined));
+  expect(there.getState()?.settings?.branchPrefix).toBe("changed/");
   expect(a.waiting()).toEqual([]);
   off();
   leave();

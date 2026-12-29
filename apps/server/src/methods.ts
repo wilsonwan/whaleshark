@@ -95,6 +95,7 @@ import { Favicons } from "./favicons.ts";
 import { Images } from "./images.ts";
 import { computerReader } from "./computer-use.ts";
 import { listSessionPorts } from "./session-ports.ts";
+import { gitTextRules } from "./git-text-rules.ts";
 import { GitReader } from "./git.ts";
 import { gitRunner, type RunGit } from "./git-run.ts";
 import { GitTargets } from "./git-target.ts";
@@ -201,6 +202,7 @@ import type { ToolEntry } from "./tools/catalogue.ts";
 import type { Conversation, ConversationMethods } from "./tools/session-tools.ts";
 import type { ToolsEndpoint } from "./tools/endpoint.ts";
 import { catalogueOf } from "./tools/find-tools.ts";
+import { LoadedTools } from "./tools/loaded-tools.ts";
 
 export interface Call {
   requester?: ClientRequester;
@@ -288,10 +290,14 @@ export interface HandlerOptions {
   maxSessions: number;
   /** The production limit when absent. */
   maxQueued?: number;
+  /** How long a message to the coordinator of a project waits for more of the person. Not at all when absent. */
+  gatherMs?: number;
   /** What stands in for the links to other computers in a test. */
   linkedWork?: (work: LinkedWork) => Pick<ComputerLinks, "computers" | "awaySessions">;
   /** What runs Git. A runner of the server's own unless a test gives a fake. */
   runGit?: RunGit;
+  /** What searches the conversations. A thread of the server's own unless a test gives a stand-in. */
+  search?: Pick<ConversationSearch, "find" | "refresh" | "close">;
   /** The clock of the sessions. The system's unless a test gives a fake. */
   sessionClock?: SessionClock;
   idleCloseMs: number;
@@ -626,6 +632,20 @@ function serverHandlers(
     limits.forget(agent);
     setups.modelsChanged(agent);
   }
+  const ownName = (agent: string) => settings.values.agentDetails?.[agent]?.name;
+  const usualName = (id: string) => options.adapters.find((adapter) => adapter.id === id)?.name;
+  const wasRemoved = (agent: string) =>
+    settings.values.agentDetails?.[agent]?.removed === true &&
+    settings.values.agentPreferences?.[agent]?.off === true;
+  const agentsByUsualName = async (): Promise<Result<"agents.list">> => ({
+    agents: (await checks.list()).map((agent) =>
+      custom.describe(
+        agent,
+        settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
+      ),
+    ),
+    removed: custom.removed(),
+  });
   function refuseTurnedOff(agent: string) {
     if (settings.values.agentPreferences?.[agent]?.off === true)
       throw new ActionError(errorCode.agentUnavailable, turnedOffText);
@@ -717,6 +737,7 @@ function serverHandlers(
         signal: AbortSignal.any([stopCli.signal, AbortSignal.timeout(20000)]),
       };
     },
+    ownName,
   );
   const attachments = new Attachments({
     db: parts.db,
@@ -733,7 +754,7 @@ function serverHandlers(
     schedules,
     missions,
     projects,
-    agents: conversation()["agents.list"],
+    agents: agentsByUsualName,
     models: conversation()["agents.models"],
     start: conversation()["sessions.start"],
     send: conversation()["sessions.send"],
@@ -751,8 +772,9 @@ function serverHandlers(
     readSettings: (from, names) => settings.read(sessions.settingsScrub(from), names),
     updateSettings: (from, values) => settings.update(sessions.settingsCaller(from), values),
   });
+  const catalogue = catalogueOf(options.tools);
   const sessionTools = parts.tools.serve({
-    catalogue: catalogueOf(options.tools),
+    catalogue,
     browser: () => browser,
     visuals: () => visuals,
     forge: () => toolForge,
@@ -762,12 +784,14 @@ function serverHandlers(
     screenshots: () => screenshots,
     recordings: () => recordings,
     sessions: () => sessions,
+    loaded: new LoadedTools(parts.db),
     clock: sessionClock,
   });
   let sideChats: SideChats | undefined;
   let folderFiles: FolderFiles | undefined;
   const sessions: Sessions = new Sessions({
     removedAgent: (id) => custom.removedName(id),
+    ownAgentName: ownName,
     restoreFolder: (id) => restorePrivateFolder(projects.get(id)),
     moves: {
       preflight: (project, signal, started) => moves.preflight(project, signal, started),
@@ -777,8 +801,11 @@ function serverHandlers(
     limitSettings: (session) => missions.limitSettings(session, settings.values),
     computerName: () => parts.machine.shown.name,
     linkedName: (id) => linkedWork.computers.nameOf?.(id),
+    toolTitle: (tool) => catalogue.entries.get(tool)?.title,
+    threadTitle: (session, thread) => missions.threadTitle(session, thread),
     titleWriter: () => settings.values.titleWriter,
     titleApi,
+    gitText: (project) => gitTextRules(projects.get(project)?.choices?.gitText, settings.values),
     writerChecks: checks,
     agentReady: async (adapter) => {
       refuseTurnedOff(adapter.id);
@@ -815,6 +842,7 @@ function serverHandlers(
     processes: parts.processes,
     idleCloseMs: options.idleCloseMs,
     maxQueued: options.maxQueued ?? maxQueued,
+    gatherMs: options.gatherMs,
     models,
     clock: sessionClock,
     attachments,
@@ -909,6 +937,7 @@ function serverHandlers(
     environment: () => environments.get(),
     clock: sessionClock,
     log: parts.log,
+    dropAgentCredit: () => settings.values.dropAgentCredit ?? false,
   });
   const cloneWays = gitHubCloneWays(gitHub, () => forges.request());
   const clones = new Clones({
@@ -1019,6 +1048,7 @@ function serverHandlers(
     forges,
     writer: gitWriter,
     slots: gitSlots,
+    template: () => settings.values.pullRequestTemplate ?? true,
     clock: sessionClock,
     log: parts.log,
     fail: parts.fail,
@@ -1334,7 +1364,9 @@ function serverHandlers(
     answered: (session, request) => notifications.answered(session, request),
     quieted: (mission) => notifications.quiet(mission),
     library: { dataDir: parts.dataDir, uid: parts.uid, attachments, ...options.library },
+    newsFiles: { files, folder: (session) => gitTargets.folder({ session }) },
     projects,
+    attachments,
     undoStart: async (session) => {
       if (sessions.conversation().session(session).data.worktree) await undoWorktree(session);
       await sessions.archive({ session, archived: true });
@@ -1390,13 +1422,15 @@ function serverHandlers(
     now: () => sessionClock.now(),
     log: parts.log,
   });
-  const search = new ConversationSearch({
-    dataDir: parts.dataDir,
-    clock: sessionClock,
-    log: parts.log,
-    sessions: (ids) => sessions.read({ sessions: ids }),
-    epoch: () => parts.directory.epoch,
-  });
+  const search =
+    options.search ??
+    new ConversationSearch({
+      dataDir: parts.dataDir,
+      clock: sessionClock,
+      log: parts.log,
+      sessions: (ids) => sessions.read({ sessions: ids }),
+      epoch: () => parts.directory.epoch,
+    });
   parts.onStop(() => search.close());
   const schedules = new Schedules({
     ...parts,
@@ -1446,7 +1480,8 @@ function serverHandlers(
   };
   const packing = options.movePacking?.({
     choose,
-    agentName: (id) => options.adapters.find((adapter) => adapter.id === id)?.name,
+    agentName: (id) => ownName(id) ?? usualName(id),
+    usualAgentName: usualName,
     log: parts.log,
     git: pointsGit,
     db: parts.db,
@@ -1535,6 +1570,7 @@ function serverHandlers(
     db: parts.db,
     adapters: options.adapters,
     enabled: () => settings.values.updateAgents === true,
+    removed: wasRemoved,
     signInEnvironment,
     limits,
     models,
@@ -1756,27 +1792,25 @@ function serverHandlers(
     },
     ...notifications.handlers,
     ...handlers,
-    "projects.create": async (params) => ({
-      project: clientProject(
-        await (
-          params.session
-            ? movePrivateFolder(params.session, params, projects, sessions, folders).then(
-                (project) => {
-                  missions.folderChanged(project.id);
-                  return project;
-                },
-              )
-            : createProject(params, {
-                home: parts.home,
-                folders,
-                projectsFolder,
-                projects,
-                runGit,
-                clock: sessionClock,
-                log: parts.log,
-              })
-        ).then((project) => shared.joined(project)),
-      ),
+    "projects.create": async (params) => {
+      if (params.session) {
+        const moved = await movePrivateFolder(params.session, params, projects, sessions, folders);
+        missions.folderChanged(moved.id);
+        return { project: clientProject(await shared.joined(moved)) };
+      }
+      const { project, ...made } = await createProject(params, {
+        home: parts.home,
+        folders,
+        projectsFolder,
+        projects,
+        runGit,
+        clock: sessionClock,
+        log: parts.log,
+      });
+      return { project: clientProject(await shared.joined(project)), ...made };
+    },
+    "projects.freeName": async ({ name, parent }) => ({
+      name: await folders.freeName(name, parent),
     }),
     "projects.add": async (params) => {
       const project = projects.add(await folders.checkProjectFolder(params.path));
@@ -1908,28 +1942,38 @@ function serverHandlers(
           errorCode.invalidParams,
           "Stop the running turn before removing this agent.",
         );
-      return custom.change(params, env, variables, (id) => {
-        if (params.action === "remove") {
-          const agentPreferences = { ...settings.values.agentPreferences };
-          delete agentPreferences[id];
-          settings.update("person", {
-            agentPreferences,
-            ...(settings.values.newSessionAgent?.agent === id && { newSessionAgent: null }),
-          });
-        }
-        recheck(id);
-        reopenAgentSessions(id);
-      });
+      return custom.change(
+        params,
+        env,
+        variables,
+        (id) => {
+          if (params.action === "remove") {
+            const agentPreferences = { ...settings.values.agentPreferences };
+            delete agentPreferences[id];
+            const agentDetails = { ...settings.values.agentDetails };
+            delete agentDetails[id];
+            settings.update("person", {
+              agentPreferences,
+              agentDetails,
+              ...(settings.values.newSessionAgent?.agent === id && { newSessionAgent: null }),
+            });
+          }
+          recheck(id);
+          reopenAgentSessions(id);
+        },
+        ownName,
+      );
     },
-    "agents.list": async () => ({
-      agents: (await checks.list()).map((agent) =>
-        custom.describe(
-          agent,
-          settings.values.agentPreferences?.[agent.id]?.env?.map(({ name }) => name) ?? [],
-        ),
-      ),
-      removed: custom.removed(),
-    }),
+    "agents.list": async () => {
+      const { agents, removed } = await agentsByUsualName();
+      return {
+        agents: agents.map((agent) => {
+          const name = ownName(agent.id);
+          return name ? { ...agent, name, usualName: agent.name } : agent;
+        }),
+        removed,
+      };
+    },
     "agents.models": async (params) => ({
       models: await models.list(sessions.adapter(params.agent), params.refresh),
     }),
@@ -1982,7 +2026,7 @@ function serverHandlers(
           errorCode.unsupported,
           "This connection cannot send files with an answer.",
         );
-      return sessions.answer(params);
+      return sessions.answer(params).pending ?? {};
     },
     "sessions.queue": (params) => sessions.queue(params),
     "sessions.unqueue": (params) => sessions.unqueue(params),
@@ -2349,6 +2393,8 @@ function serverHandlers(
     "missions.changeThread": (params) => missions.changeThread(params),
     "missions.startThreads": (params) => missions.startThreads(params),
     "missions.changeTask": (params) => missions.changeTask(params),
+    "missions.addSession": (params) => missions.moves.add(params),
+    "missions.takeOut": (params) => missions.moves.takeOut(params),
     "missions.undoRules": (params) => missions.undoRules(params),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),

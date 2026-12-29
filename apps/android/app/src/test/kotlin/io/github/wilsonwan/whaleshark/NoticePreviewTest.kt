@@ -266,4 +266,21 @@ class NoticePreviewTest {
         assertEquals("Use a tool (lookup)", tool.noticePreview().short)
         assertEquals("lookup", tool.copy(title = "lookup").noticePreview().short)
     }
+
+    @Test
+    fun aMessageToAnotherProjectIsShownInItsWords() {
+        val example = details(385) as RequestDetails.Approval
+        val asked = example.copy(asks = example.title)
+        val lines = asked.noticePreview()
+        assertEquals(example.title, lines.short)
+        assertEquals(
+            "${example.title}\nThe new address is live. You can link to it now.",
+            lines.expanded,
+        )
+        assertEquals(listOf("Deny"), lines.buttons.map { it.label })
+        val line = ApprovalSubject.ToolCall("Message to “The website”", "{\"a\": 1}")
+        val preview = asked.copy(subject = line).noticePreview()
+        assertEquals("${example.title}\n{\"a\": 1}", preview.expanded)
+        assertEquals(listOf("Allow once", "Deny"), preview.buttons.map { it.label })
+    }
 }

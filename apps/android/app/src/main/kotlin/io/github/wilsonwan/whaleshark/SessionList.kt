@@ -113,23 +113,27 @@ internal data class HomeList(
 private const val EARLIER_AFTER = 24 * 60 * 60 * 1000L
 
 private fun EntityData.Session.earlier(now: Long) =
-    !unread &&
-        pinnedAt == null &&
-        state != SessionState.WORKING &&
-        lastActivity <= now - EARLIER_AFTER
+    !unread && pinnedAt == null && state != SessionState.WORKING && movedAt <= now - EARLIER_AFTER
 
 private val byPlace = compareBy<HomeRow>({ it.row.id }, { it.connection })
 
-private val newest = compareByDescending<HomeRow> { it.row.session.lastActivity }.then(byPlace)
+private val newest = compareByDescending<HomeRow> { it.row.session.movedAt }.then(byPlace)
 
 private val firstPinnedThenNewest =
     compareByDescending<HomeRow> { it.row.session.pinnedAt ?: Long.MIN_VALUE }.then(newest)
 
+private val firstPinnedThenBack =
+    compareByDescending<HomeRow> { it.row.session.pinnedAt ?: Long.MIN_VALUE }
+        .thenByDescending { row -> row.row.session.run { if (back) wokeAt else null } ?: 0L }
+        .then(newest)
+
 /**
- * In every group pinned sessions come first, then the others by their last activity. A search also
- * finds the sessions of subagents, and shows each by itself. A session that one of another computer
- * started stands below it in the same section. One that belongs to something else through its
- * starter is left out, unless it needs the person.
+ * In every group pinned sessions come first, then those back from a snooze, the latest first, and
+ * then the others by their last activity or the end of a snooze. Among those that need the person
+ * the ones back from a snooze have no place of their own. A search also finds the sessions of
+ * subagents, and shows each by itself. A session that one of another computer started stands below
+ * it in the same section. One that belongs to something else through its starter is left out,
+ * unless it needs the person.
  */
 internal fun homeList(
     all: List<HomeRow>,
@@ -146,7 +150,7 @@ internal fun homeList(
     val below =
         listed
             .filter { it.key in starters }
-            .sortedWith(firstPinnedThenNewest)
+            .sortedWith(firstPinnedThenBack)
             .groupBy { starters.getValue(it.key).key }
     fun List<HomeRow>.withThoseBelow() = flatMap { row ->
         listOf(row) + below[row.key].orEmpty().map { it.copy(starter = row.row.title) }
@@ -154,7 +158,7 @@ internal fun homeList(
     val sections = listed.filter { it.key !in starters }.groupBy { it.row.session.section(now) }
     fun HomeRow.isEarlier() = row.subagents == 0 && row.session.earlier(now)
     val (earlier, recent) =
-        sections[Section.SESSIONS].orEmpty().sortedWith(firstPinnedThenNewest).partition {
+        sections[Section.SESSIONS].orEmpty().sortedWith(firstPinnedThenBack).partition {
             it.isEarlier() && below[it.key].orEmpty().all { row -> row.isEarlier() }
         }
     val (privateRows, ordinary) = recent.partition { words.isEmpty() && it.withoutFolder }

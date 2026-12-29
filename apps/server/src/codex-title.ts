@@ -10,6 +10,7 @@ import {
   pullRequest,
   commitText,
   cleanUp,
+  withAdded,
 } from "./session-title.ts";
 import type { SessionClock } from "./timeline.ts";
 import { titleModelChoice } from "./title-model.ts";
@@ -46,8 +47,8 @@ export function codexWriter(
   return {
     title: (options) => write(options, title),
     branchName: (options) => write(options, options.instructions),
-    pullRequestText: (options) => write(options, pullRequest),
-    commitText: (options) => write(options, commitText),
+    pullRequestText: (options) => write(options, withAdded(pullRequest, options.added)),
+    commitText: (options) => write(options, withAdded(commitText, options.added)),
     cleanUp: (options) => write(options, cleanUp),
   };
 }

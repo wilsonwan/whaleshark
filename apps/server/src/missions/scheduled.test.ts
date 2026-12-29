@@ -5,15 +5,18 @@ import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { errorCode, missionLimits, type ScheduleRun } from "@whaleshark/protocol";
 import { goOnAfterMs } from "../cut-off.ts";
 import { MethodError } from "../method-error.ts";
+import { fullPlan } from "./old-parts.ts";
 import { MissionStore } from "./store.ts";
 import {
   addParts,
   agent,
   begin,
   type Harness,
+  holdNextSession,
   launchPart,
   settle,
   setup,
+  writeParts,
 } from "./test-missions.ts";
 
 const minute = 60_000;
@@ -127,6 +130,32 @@ test("each run is a new thread, and the coordinator runs only when it ends", asy
     ["Check the dependencies", "working"],
   ]);
   expect(turns(h, chief)).toHaveLength(before + 1);
+});
+
+test("the thread of a run is in the list while its folder is being made", async () => {
+  const h = setup();
+  const { id, schedule } = await automated(h);
+  const held = holdNextSession(h);
+  await runNow(h, schedule);
+  const at = h.clock.now();
+  const [part] = await partsOf(h, id);
+  expect(part).toMatchObject({
+    title: "Check the dependencies",
+    state: "working",
+    note: "Getting started",
+    session: null,
+  });
+  const { entities } = await h.ask("directory.subscribe", {});
+  expect(entities.find((entity) => entity.id === part!.id)).toMatchObject({
+    kind: "mission-thread",
+    data: { state: "working", session: null, origin: "schedule", about: "", createdAt: at },
+  });
+  h.clock.advance(5000);
+  held.resolve();
+  await settle();
+  expect(await threadsOf(h, id)).toMatchObject([
+    { id: part!.id, state: "working", origin: "schedule", createdAt: at },
+  ]);
 });
 
 test("a long task is cut in the plan and whole in the message", async () => {
@@ -550,19 +579,30 @@ test("a run fails without a thread when its folder left the project", async () =
   expect((await runNow(h, schedule)).outcome).toBe("started");
 });
 
-test("a run fails when the project has as many threads as it can have", async () => {
+test("a run fails when the project has as many open threads as it can have", async () => {
   const h = setup();
   const { id, chief, schedule } = await automated(h);
-  const store = new MissionStore(h.db);
-  const part = { detail: "", state: "done", note: "", updatedAt: h.clock.now() };
-  for (let n = 0; n < missionLimits.parts; n++)
-    store.savePart(id, { id: String(n).padStart(22, "0"), title: `Part ${n}`, ...part });
+  const open = writeParts(h, id, fullPlan, { state: "next" });
   expect(await runNow(h, schedule)).toMatchObject({
     outcome: "failed",
     session: null,
     reason: "the project has as many threads as it can have",
   });
+  expect((await partsOf(h, id)).map((part) => part.id)).toEqual(open);
   expect(linesOf(h, chief)).toEqual([]);
+});
+
+test("a run in a full plan makes room by the thread that was finished first", async () => {
+  const h = setup();
+  const { id, chief, schedule } = await automated(h);
+  const [, ...later] = writeParts(h, id, fullPlan);
+  const run = await runNow(h, schedule);
+  expect(run).toMatchObject({ outcome: "started", reason: null });
+  const parts = await partsOf(h, id);
+  expect(parts.slice(0, -1).map((part) => part.id)).toEqual(later);
+  expect(parts.at(-1)).toMatchObject({ session: run.session, state: "working" });
+  expect(new MissionStore(h.db).thread(id, parts.at(-1)!.id)).toMatchObject({ origin: "schedule" });
+  expect(linesOf(h, chief)).toEqual(["started Check the dependencies"]);
 });
 
 test("a session that cannot be made leaves no part, and the place is free", async () => {

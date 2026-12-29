@@ -4,6 +4,7 @@ import {
   maxOnlyModels,
   maxPreferredModels,
   modelIdSchema,
+  type AgentDetails,
   type AgentPreference,
   type AgentPreferences,
   type AgentVariable,
@@ -20,6 +21,8 @@ export const addedGroup = "Added by you";
 export interface AgentChoices {
   agentPreferences: AgentPreferences;
   onlyModels?: OnlyModels;
+  /** Absent from an older server. A change carries it only when it changes. */
+  agentDetails?: AgentDetails;
   /** What a change made of these choices changes. */
   changed?: ChangedEntries;
 }

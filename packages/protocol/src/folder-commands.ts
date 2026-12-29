@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 export const folderCommandsFeature = "folder-commands";
+export const commandPagesFeature = "command-pages";
 export const maxFolderCommands = 20;
+export const maxCommandPageLength = 2048;
 
 const singleLine = (limit: number) =>
   z
@@ -15,10 +17,57 @@ export const folderCommandSchema = z.object({
 });
 export type FolderCommand = z.output<typeof folderCommandSchema>;
 
-export const folderCommandsSchema = z
-  .array(folderCommandSchema)
-  .max(maxFolderCommands)
-  .refine(
-    (commands) => new Set(commands.map((command) => command.name)).size === commands.length,
-    "Choose a different name.",
-  );
+const fullAddress =
+  /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::([0-9]{1,5}))?(?:[/?#][!-[\]-~]*)?$/;
+const typedAddress =
+  /^(?:(https?):\/\/)?(localhost|0\.0\.0\.0|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?([/?#][^\s\p{Cc}\\]*)?$/iu;
+
+const commandPageSchema = z
+  .string()
+  .max(maxCommandPageLength)
+  .refine((text) => {
+    const address = fullAddress.exec(text);
+    const port = Number(address?.[1] ?? 80);
+    return address !== null && port >= 1 && port <= 65535;
+  });
+
+/**
+ * The full address of a page on the session's computer from what a person types, which may be only a
+ * port. Undefined for every other host and for what is no address.
+ */
+export function readCommandPage(text: string): string | undefined {
+  const typed = text.trim();
+  const parts = typedAddress.exec(/^[0-9]{1,5}$/.test(typed) ? "localhost:" + typed : typed);
+  if (!parts) return undefined;
+  const [, scheme = "http", name, port = "", rest = ""] = parts;
+  const host = name === "0.0.0.0" ? "localhost" : name;
+  const address = `${scheme}://${host}${port}${rest}`;
+  const page = URL.canParse(address) ? new URL(address).href : undefined;
+  return commandPageSchema.safeParse(page).data;
+}
+
+export const savedCommandSchema = folderCommandSchema.extend({
+  /** The address of its page, absent when it has none. One that cannot be read is left out. */
+  page: commandPageSchema.optional().catch(undefined),
+});
+export type SavedCommand = z.output<typeof savedCommandSchema>;
+
+const commandList = <T extends z.ZodType<FolderCommand>>(command: T) =>
+  z
+    .array(command)
+    .max(maxFolderCommands)
+    .refine(
+      (commands) => new Set(commands.map(({ name }) => name)).size === commands.length,
+      "Choose a different name.",
+    );
+
+export const savedCommandsSchema = commandList(savedCommandSchema);
+
+/** A command as `projects.setChoices` takes it. */
+export const commandChoicesSchema = commandList(
+  folderCommandSchema.extend({
+    /** Null for no page. Left out by a client that does not know this field. */
+    page: commandPageSchema.nullable().optional(),
+  }),
+);
+export type CommandChoice = z.output<typeof commandChoicesSchema>[number];

@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 
 internal val HomeSource.takesMissions
@@ -225,6 +226,15 @@ internal fun MissionsScreen(
         refresh = refresh,
     ) {
         for ((changes, failure) in failures) Problem(failure.text, changes::dismissFailure)
+        if (bare && sources.none { it.directory.cursor != null }) {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().testTag("projects").refreshes(refresh),
+                contentPadding = PaddingValues(top = 8.dp),
+            ) {
+                if (sources.isEmpty()) nothing("No connections yet.") else connections(sources)
+            }
+            return@TabPage
+        }
         if (bare) {
             val show = { view.filter = MissionFilter.ARCHIVED }
             NoMissions(
@@ -240,7 +250,16 @@ internal fun MissionsScreen(
         }
         ListWithAction(
             if (view.search != null || selecting) null
-            else ({ FloatingAction("New project", "project-new", LineIcons.plus, able, create) })
+            else
+                ({
+                    FloatingAction(
+                        "New project",
+                        "project-new",
+                        LineIcons.plus,
+                        able,
+                        onClick = create,
+                    )
+                })
         ) { below ->
             LazyColumn(
                 Modifier.fillMaxSize().testTag("projects").refreshes(refresh).follows(rest),
@@ -323,6 +342,11 @@ private fun ColumnScope.ListWithAction(
 private val HomeSource.tooOld
     get() = sessions?.missions?.old == true
 
+/** Whether it says which projects there are, now or from the last time. */
+private val HomeSource.listsMissions
+    get() =
+        directory.cursor != null || directory.entities.values.any { it.data is EntityData.Mission }
+
 private val HomeSource.needsWords
     get() = connected == null || tooOld
 
@@ -339,7 +363,7 @@ private fun LazyListScope.connections(sources: List<HomeSource>) {
             ) {
                 if (sources.size > 1) Caption(source.name)
                 if (source.connected == null)
-                    ConnectionStatus(source.state, source.directory.cursor != null)
+                    ConnectionStatus(source.state, stale = source.listsMissions)
                 if (old) {
                     Text(
                         MISSIONS_UPDATE,

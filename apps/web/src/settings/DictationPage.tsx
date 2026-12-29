@@ -9,7 +9,6 @@ import {
   shortcutModeLines,
   shortcutModes,
 } from "../dictation/display";
-import { Select, type SelectItem } from "../ui/SearchSelect";
 import {
   DictationProvider,
   useDictation,
@@ -27,6 +26,7 @@ import { KeyHint } from "../ui/KeyHint";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { Revealed } from "../ui/Revealed";
+import { Microphones } from "./Microphones";
 import { ModelList } from "./ModelList";
 import { Transcription } from "./Transcription";
 import { SpeechRows, useSpeechPlaces, type SpeechPlaces } from "./SpeechPlace";
@@ -128,7 +128,7 @@ function ConnectionDictation({
 function OptionsGroup({ children }: { children?: ReactNode }) {
   return (
     <SettingsGroup title="Options">
-      <MicrophoneRow />
+      <Microphones />
       <ShortcutRow />
       <SettingsRow
         name="Word list"
@@ -353,49 +353,6 @@ function DeviceStatus({
         {failure}
       </p>
     </div>
-  );
-}
-
-function MicrophoneRow() {
-  const { microphone } = useDictationSource();
-  const [chosen, choose] = useSavedSetting("dictation.microphone");
-  const [inputs, setInputs] = useState<SelectItem<string>[]>();
-  useEffect(() => {
-    let generation = 0;
-    const refresh = () => {
-      const current = ++generation;
-      void microphone
-        .inputs()
-        .catch(() => [])
-        .then((devices) => {
-          if (current === generation) setInputs(devices);
-        });
-    };
-    refresh();
-    const unwatch = microphone.watchInputs(refresh);
-    return () => {
-      generation++;
-      unwatch();
-    };
-  }, [microphone]);
-  const missing = chosen !== "" && inputs && !inputs.some((input) => input.value === chosen);
-  return (
-    <SettingsRow
-      name="Microphone"
-      description={
-        missing ? "The one you chose is not connected. The system default is used." : undefined
-      }
-      control={(id) => (
-        <Select
-          aria-labelledby={id}
-          key={missing ? "fallback" : "available"}
-          className="max-w-60"
-          items={[{ value: "", label: "System default" }, ...(inputs ?? [])]}
-          value={missing || !inputs ? "" : chosen}
-          onValueChange={choose}
-        />
-      )}
-    />
   );
 }
 

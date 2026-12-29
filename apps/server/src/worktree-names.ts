@@ -38,8 +38,16 @@ export function branchSlug(hint: string): string {
   return words.slice(0, cut > 0 ? cut : maxSlugBytes);
 }
 
-/** The names tried in turn: the name itself, then `-2` to `-99` after it. */
-export function* suffixed(name: string): Generator<string> {
+/**
+ * The names tried in turn: the name itself, then `-2` to `-99` after it. With `maxBytes`, whole
+ * characters are cut from the end of the name where a number would make it longer than that.
+ */
+export function* suffixed(name: string, maxBytes = Infinity): Generator<string> {
   yield name;
-  for (let suffix = 2; suffix <= maxNameSuffix; suffix++) yield `${name}-${suffix}`;
+  const characters = Array.from(name);
+  for (let suffix = 2; suffix <= maxNameSuffix; suffix++) {
+    const fits = () => Buffer.byteLength(`${characters.join("")}-${suffix}`) <= maxBytes;
+    while (characters.length > 1 && !fits()) characters.pop();
+    yield `${characters.join("")}-${suffix}`;
+  }
 }

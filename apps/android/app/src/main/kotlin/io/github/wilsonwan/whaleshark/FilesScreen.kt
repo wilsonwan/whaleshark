@@ -12,6 +12,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.*
@@ -125,7 +129,13 @@ internal fun FilesRoute(
                 }
             else ->
                 CompositionLocalProvider(LocalQuotes provides sessions.quoteActions(id, back)) {
-                    FilesScreen(files, project?.name ?: title, changes, row?.session?.project, back)
+                    FilesScreen(
+                        files,
+                        project?.name ?: title,
+                        changes,
+                        row?.session?.project,
+                        close = back,
+                    )
                 }
         }
     }
@@ -139,6 +149,8 @@ internal fun FilesScreen(
     place: String,
     changes: SessionChanges? = null,
     project: String? = null,
+    /** For the page of one file of a thread: opens that, or null when there is none to open. */
+    thread: ThreadOfFile? = null,
     close: () -> Unit,
 ) {
     val book = files.book
@@ -148,6 +160,7 @@ internal fun FilesScreen(
     BackHandler(book != null || files.returning != null || files.searching) { back() }
     val context = LocalContext.current
     val contents = book?.let { key(it) { rememberContentsCopy(files, it) } }
+    val hasBar = book != null && !book.fitsInMemory && showsLines(files, book)
     val opened = book?.path ?: (files.returning ?: files.first)?.path
     Page(
         opened?.let { fileLabel(it.substringAfterLast('/')).text } ?: "Files",
@@ -163,6 +176,7 @@ internal fun FilesScreen(
                     }
                 },
                 contents?.action(large = !book.fitsInMemory),
+                thread?.action(),
             ),
         detail = {
             Text(
@@ -183,12 +197,16 @@ internal fun FilesScreen(
         ) {
             if (opened == null) FileField(files)
             contents?.Problem()
-            files.failure?.let {
-                Column(Modifier.padding(8.dp)) {
-                    MessageLine(files.message(it))
-                    Action("Try again", "files-retry") { files.retry() }
+            val gone = thread?.takeIf { files.failure?.code in goneFiles }
+            files.failure
+                ?.takeUnless { hasBar && files.failsHere && gone == null }
+                ?.let {
+                    Column(Modifier.padding(8.dp)) {
+                        if (gone != null) return@Column gone.Gone()
+                        MessageLine(files.message(it))
+                        Action("Try again", "files-retry") { files.retry() }
+                    }
                 }
-            }
             if (project != null)
                 RelocateFolder(
                     files.machine,
@@ -200,13 +218,17 @@ internal fun FilesScreen(
                     },
                     files::retry,
                 )
-            if (files.loading && (opened != null || files.searching && files.search == null))
+            if (
+                files.loading &&
+                    book?.rest != Rest.LOADING &&
+                    (opened != null || files.searching && files.search == null)
+            )
                 Caption(
                     if (opened != null) "Loading…" else "Searching…",
                     Modifier.padding(8.dp).testTag("files-loading"),
                 )
             when {
-                book != null -> key(book) { FileLines(files, book) }
+                book != null -> key(book) { FileLines(files, book, thread != null) }
                 opened != null -> Unit
                 files.searching -> FileResults(files, results, changes)
                 else -> FileBrowser(files, browser, changes)
@@ -215,16 +237,35 @@ internal fun FilesScreen(
     }
 }
 
+/** The view that the file can have beside its lines. */
 @Composable
-private fun FileLines(files: SessionFiles, book: FileBook) {
+private fun offeredView(files: SessionFiles, book: FileBook): FileView? {
+    val connection = files.pictures.connection
+    return book.view()?.takeIf {
+        FILE_VIEWS in connection?.features.orEmpty() &&
+            (it != FileView.Svg || files.pictures.offers(connection))
+    }
+}
+
+@Composable
+private fun isMedia(files: SessionFiles, book: FileBook) =
+    book.version != null &&
+        isMediaName(book.path) &&
+        MEDIA in files.pictures.connection?.features.orEmpty()
+
+@Composable
+private fun showsLines(files: SessionFiles, book: FileBook) =
+    book.version != null &&
+        book.kind == ContentKind.TEXT &&
+        !isMedia(files, book) &&
+        offeredView(files, book)?.let { book.isRaw(it) } != false
+
+@Composable
+private fun FileLines(files: SessionFiles, book: FileBook, tries: Boolean) {
     val state = rememberLazyListState()
     val store = files.pictures
     val connection = store.connection
-    val view =
-        book.view()?.takeIf {
-            FILE_VIEWS in connection?.features.orEmpty() &&
-                (it != FileView.Svg || store.offers(connection))
-        }
+    val view = offeredView(files, book)
     val shown = view?.takeUnless { fileViewChoice(book, it) }
     DisposableEffect(files, state, shown) {
         files.line = { if (shown == null) state.firstVisibleItemIndex + 1L else null }
@@ -232,9 +273,10 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
     }
     if (book.changed && shown != FileView.Html) {
         Text("This file changed on disk.")
-        Action("Reload", "file-reload") { files.reload() }
+        Action(if (tries) "Try again" else "Reload", "file-reload") { files.reload() }
     }
-    if (book.version != null && isMediaName(book.path) && MEDIA in connection?.features.orEmpty()) {
+    if (shown != null) LaunchedEffect(book) { files.stop() }
+    if (isMedia(files, book)) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             MediaFile(
                 files.machine,
@@ -282,11 +324,24 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
         }
         return
     }
+    FileText(files, book, state) { if (!book.fitsInMemory) LoadBar(files, book, state) }
+}
+
+/**
+ * The lines of a text file, with more of them while the person scrolls. Above them, [rest] says how
+ * it is with what comes after the beginning of a large file.
+ */
+@Composable
+internal fun FileText(
+    files: FileReading,
+    book: FileBook,
+    state: LazyListState,
+    rest: @Composable () -> Unit,
+) {
     LaunchedEffect(book) { book.colours.follow(files.machine.worker) }
     if (book.colours.tooLarge) Caption("This file is too large for colours.")
-    if (book.beyond) Text("This line is beyond what can be shown on the phone.")
-    if (book.clipped)
-        Text("The rest of this file (${fileSize(book.size)}) is not shown on the phone.")
+    if (book.beyond) MissingLine(book)
+    rest()
     if (book.lines == 0 && book.revision > 0 && book.next == null) Text("This file is empty.")
     LaunchedEffect(book.lines, book.jump) {
         val line = book.jump ?: return@LaunchedEffect
@@ -303,11 +358,14 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
     }
     val revision = book.revision
     val palette = LocalWhalesharkColors.current
-    val digits = book.lines.toString().length
+    val digits = if (book.fitsInMemory) book.lines.toString().length else LARGE_FILE_DIGITS
     val complete = book.quotable && !files.loading && files.failure == null
     val content: @Composable () -> Unit = {
         LazyColumn(
-            Modifier.fillMaxSize().testTag("file-lines").horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxSize()
+                .nestedScroll(remember(book) { ScrollWatch(book::scrolled) })
+                .testTag("file-lines")
+                .horizontalScroll(rememberScrollState()),
             state,
         ) {
             items(book.lines) { index ->
@@ -352,6 +410,26 @@ private fun FileLines(files: SessionFiles, book: FileBook) {
     }
     if (complete) Selectable(source = { fileSource(book.path, it) }, content = content)
     else SelectionContainer(content = content)
+}
+
+/** Room for the numbers of all lines that fit, so that the lines stay where they are. */
+private const val LARGE_FILE_DIGITS = 7
+
+private class ScrollWatch(private val scrolled: () -> Unit) : NestedScrollConnection {
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && available.y != 0f) scrolled()
+        return Offset.Zero
+    }
+}
+
+@Composable
+private fun MissingLine(book: FileBook) {
+    when (book.rest) {
+        Rest.LOADED -> Unit
+        Rest.FULL,
+        Rest.NOT_TEXT -> Text("This line is beyond what can be shown on the phone.")
+        else -> Text("Line ${book.target?.grouped()} is not loaded yet.")
+    }
 }
 
 internal val FileBook.quotable

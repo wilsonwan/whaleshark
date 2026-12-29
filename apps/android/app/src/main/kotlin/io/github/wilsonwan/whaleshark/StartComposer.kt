@@ -268,6 +268,11 @@ internal fun StartComposer(
             room,
             enabled = !busy || !options,
             attachable = agent?.files == true || agent?.images == true,
+            folder =
+                choices.project
+                    ?.id
+                    ?.takeUnless { it == NO_FOLDER || form.worktree.worktree }
+                    ?.let { directory.project(it)?.path },
             open = opened,
             activate = actions.open.takeUnless { opened },
             launcher = !options,

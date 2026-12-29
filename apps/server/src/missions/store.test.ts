@@ -15,7 +15,7 @@ test("a notice can carry the id of every ask", () => {
   }
 });
 
-test("the tables of threads and of removed files come without a new database number and leave the others alone", () => {
+test("the tables of threads, removed files and old parts come without a new database number and leave the others alone", () => {
   const db = memoryDatabase();
   onTestFinished(() => db.close());
   const read = () => ({
@@ -23,7 +23,8 @@ test("the tables of threads and of removed files come without a new database num
     tables: db
       .prepare(
         `SELECT name, sql FROM sqlite_schema
-        WHERE tbl_name NOT IN ('mission_threads','mission_files_removed') ORDER BY name`,
+        WHERE tbl_name NOT IN ('mission_threads', 'mission_files_removed', 'mission_old_parts')
+        ORDER BY name`,
       )
       .all(),
   });
@@ -51,6 +52,9 @@ test("the tables of threads and of removed files come without a new database num
     "created",
     "updated",
   ]);
+  const columns = (table: string) => db.prepare(`PRAGMA table_info(${table})`).all();
+  const moved = { cid: 8, name: "moved_at", type: "INTEGER", notnull: 1, dflt_value: null, pk: 0 };
+  expect(columns("mission_old_parts")).toEqual([...columns("mission_parts"), moved]);
 });
 
 function addMission(store: MissionStore) {

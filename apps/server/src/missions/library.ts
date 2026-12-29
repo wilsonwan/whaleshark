@@ -65,6 +65,8 @@ export interface LibraryOptions {
   free?: typeof freeSpace;
 }
 
+type Titles = Pick<ReadonlyMap<string, string>, "get">;
+
 interface Around extends LibraryOptions {
   db: DatabaseSync;
   clock: SessionClock;
@@ -73,8 +75,8 @@ interface Around extends LibraryOptions {
   find: (mission: string) => void;
   /** Throws when the mission may not change. */
   active: (mission: string) => void;
-  /** The titles of the threads that are in the plan. */
-  titles: (mission: string) => ReadonlyMap<string, string>;
+  /** The titles of the threads of a mission, by their id. */
+  titles: (mission: string) => Titles;
   changed: (mission: string) => void;
 }
 

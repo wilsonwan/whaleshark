@@ -61,10 +61,13 @@ export function claimed(input: Input, bindings: Shortcut[]) {
   return index === -1 ? undefined : index;
 }
 
-function matches(input: Input, shortcut: Shortcut) {
+export function matches(
+  input: Pick<Input, "key" | "code" | "control" | "alt" | "shift" | "meta">,
+  shortcut: Shortcut,
+): boolean {
   return (
     (input.meta
-      ? !input.control && shortcut.commandF && shortcut.key === "f"
+      ? !input.control && !!shortcut.commandF && shortcut.key === "f"
       : input.control === shortcut.ctrl) &&
     input.shift === shortcut.shift &&
     input.alt === shortcut.alt &&

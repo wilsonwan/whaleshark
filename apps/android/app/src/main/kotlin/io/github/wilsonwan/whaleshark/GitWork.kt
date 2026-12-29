@@ -140,6 +140,9 @@ internal class PullDraft(base: String, message: String, var branch: String?) {
     }
 }
 
+/** A branch is named after the first line of a message. */
+private fun String.branchHint() = trim().lineSequence().first().trim()
+
 private const val NOT_CONNECTED = "Not connected"
 private const val BUSY = "Another Git action is running"
 private const val NO_REMOTE = "This repository has no remote"
@@ -777,7 +780,7 @@ internal class GitWork(
             if (selection !== messageSelection) return@launch
             when (result) {
                 is SessionResult.Success -> {
-                    val text = result.value.message
+                    val text = result.value.text
                     if (before != edits || text.isEmpty()) return@launch
                     if (typed) replaced = message.takeIf { it != text && it.isNotBlank() }
                     typed = false
@@ -979,7 +982,7 @@ internal class GitWork(
                 }
         }
         val started =
-            when (val made = startBranch(order.message)) {
+            when (val made = startBranch(order.message.branchHint())) {
                 is SessionResult.Failure -> return made
                 is SessionResult.Success -> made.value
             }
@@ -1031,7 +1034,7 @@ internal class GitWork(
                 if (expected != null) send(gitPush(target, id, expected))
                 else pushChecked(before) { send(gitPush(target, id, checkout = it)) }
             GitStep.SWITCH -> error("Choose a branch first")
-            GitStep.BRANCH -> startBranch(message.ifBlank { "Changes" })
+            GitStep.BRANCH -> startBranch(message.ifBlank { "Changes" }.branchHint())
             GitStep.PUBLISH -> error("A pull request has its own form")
         }
 

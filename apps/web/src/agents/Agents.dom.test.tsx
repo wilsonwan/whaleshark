@@ -9,6 +9,7 @@ import {
   type Agent,
   type MachineSettings,
   type Model,
+  type Outcome,
   failed,
   ok,
 } from "../sessions";
@@ -87,7 +88,7 @@ async function manyAgentsPage() {
 
 test("Settings show the machine’s agents in order, with their messages, versions and only offered actions", async () => {
   const { page } = await manyAgentsPage();
-  const rows = await page.findAllByRole("group");
+  const rows = await page.findAllByRole("group", { name: /./ });
   const names = (agents: readonly Agent[]) => agents.map((a) => a.name);
   expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
     ...names(sampleAgents.filter((a) => a.state !== "missing")),
@@ -96,7 +97,7 @@ test("Settings show the machine’s agents in order, with their messages, versio
     "Manual",
   ]);
   const absent = within(page.getByRole("region", { name: "Not installed" }));
-  expect(absent.getAllByRole("group")).toHaveLength(2);
+  expect(absent.getAllByRole("group", { name: /./ })).toHaveLength(2);
   for (const [index, state] of [
     "Ready",
     "Ready",
@@ -470,6 +471,100 @@ test("one press installs in the row, with the output only in the closed details,
   expect(screen.queryByText("Details")).toBeNull();
 });
 
+const willRun = () => screen.queryByText("What will run")?.closest("details") ?? null;
+const prepared: Agent = {
+  ...missing,
+  setup: {
+    ...sampleSetup,
+    install: { ...sampleSetup.install, preparation: "First gets a runtime from example.org." },
+  },
+};
+
+test("the command of an install is there before it, closed, and reading and copying it asks nothing", async () => {
+  const { fake, user } = await pageWith(prepared);
+  await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+  expect(willRun()?.open).toBe(false);
+  expect(willRun()?.querySelector("summary")?.getAttribute("aria-label")).toBe(
+    "What will run: Install Future",
+  );
+  const sent = fake.requests.length;
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await user.click(screen.getByText("What will run"));
+  expect(willRun()?.open).toBe(true);
+  expect([...willRun()!.querySelectorAll("p")].map((each) => each.textContent)).toEqual([
+    "First gets a runtime from example.org.",
+    "sample install",
+  ]);
+  expect(screen.getByRole("link", { name: "Instructions for Future" })).toBeTruthy();
+  await user.click(button("Copy"));
+  expect(write).toHaveBeenCalledWith("sample install");
+  await user.click(screen.getByText("What will run"));
+  expect(willRun()?.open).toBe(false);
+  expect(fake.requests).toHaveLength(sent);
+});
+
+test.each([true, false])(
+  "What will run becomes Details and comes back after Cancel, and stays as it was (open %s)",
+  async (open) => {
+    const { fake, user, run, output } = await pageWith(prepared);
+    await act(async () => fake.replyTo("agents.setupRuns", result({ runs: [] })));
+    if (open) await user.click(screen.getByText("What will run"));
+    const line = willRun();
+    const isSame = (now: HTMLDetailsElement | null) => {
+      expect(now).toBe(line);
+      expect(now!.open).toBe(open);
+      expect(screen.getAllByText("sample install")).toHaveLength(1);
+      expect(screen.getAllByText("First gets a runtime from example.org.")).toHaveLength(1);
+    };
+    await user.click(button("Install Future"));
+    expect(fake.requests[0]?.params).toStrictEqual({ agent: "future", action: "install" });
+    expect(willRun()).toBeNull();
+    isSame(details());
+    await act(async () => fake.replyTo("agents.setupStart", result({ run })));
+    output("working");
+    isSame(details());
+    expect(details().textContent).toContain("working");
+    await user.click(cancel());
+    await act(async () => fake.replyTo("agents.setupStop", result({})));
+    changed(fake, { ...run, state: "stopped", check: "missing", ended: 9 });
+    isSame(details());
+    await act(async () => fake.replyTo("agents.list", result({ agents: [prepared] })));
+    expect(screen.queryByText("Details")).toBeNull();
+    isSame(willRun());
+    expect(willRun()!.textContent).not.toContain("working");
+  },
+);
+
+test("an agent that needs an update shows the command of the update", async () => {
+  const install = { ...sampleSetup.install, command: "future update" };
+  await pageWith({ ...missing, state: "outdated", setup: { ...sampleSetup, install } });
+  expect(willRun()?.textContent).toContain("future update");
+  expect(willRun()?.querySelector("summary")?.getAttribute("aria-label")).toBe(
+    "What will run: Update Future",
+  );
+});
+
+test("an older server's installer is shown too, and an agent in an unknown state where it can be installed", async () => {
+  await pageWith({ ...asking, state: "unknown" });
+  expect(button("Install Future").disabled).toBe(true);
+  expect(willRun()?.textContent).toContain("sample install");
+});
+
+test.each<[string, Agent]>([
+  ["is ready", { ...missing, state: "ready", message: null }],
+  ["is signed out", target],
+  [
+    "has only documentation",
+    {
+      ...missing,
+      setup: { install: { command: null, docs: "https://example.org/how" }, signIn: null },
+    },
+  ],
+])("nothing will run for an agent that %s", async (_, agent) => {
+  await pageWith(agent);
+  expect(willRun()).toBeNull();
+});
+
 test("an installed agent whose sign-in is unknown offers Sign in in its row until it is ready", async () => {
   const installed = { ...target, state: "ready", message: null, signInUnknown: true } as const;
   const { fake, source } = await pageWith(installed);
@@ -504,6 +599,7 @@ test("a failed install says why in the row, keeps its log closed, and tries agai
   await act(async () => fake.replyTo("agents.list", result({ agents: [missing] })));
   expect(screen.getByRole("alert").textContent).toBe(reason);
   expect(details().open).toBe(false);
+  expect(willRun()).toBeNull();
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   await user.click(screen.getByText("Details"));
   await user.click(button("Copy"));
@@ -562,6 +658,7 @@ test("a refused install says why in the row, without details, and can be tried a
   );
   expect(screen.getByRole("alert").textContent).toBe(message);
   expect(screen.queryByText("Details")).toBeNull();
+  expect(willRun()?.textContent).toContain("sample install");
   await user.click(button("Try again: Install Future"));
   await act(async () => fake.replyTo("agents.setupStart", result({ run })));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -1512,6 +1609,8 @@ describe("the agents of several computers", () => {
     both = false,
     own = false,
     different = false,
+    remoteSettings = {} as Partial<MachineSettings>,
+    everySettings = {} as Partial<MachineSettings>,
     size = {},
   } = {}) {
     const local = localSummary(
@@ -1572,6 +1671,8 @@ describe("the agents of several computers", () => {
                           },
                         }
                       : {},
+                    ...everySettings,
+                    ...(fake === b && remoteSettings),
                   },
                 },
               ]
@@ -1600,6 +1701,90 @@ describe("the agents of several computers", () => {
     message: null,
     capabilities: { ...noCapabilities, models: true },
   };
+
+  test("a name is saved on every computer that keeps it, and the older one is named", async () => {
+    const { user, a, b, listed } = await start({
+      both: true,
+      remoteSettings: { agentDetails: undefined },
+    });
+    await listed([capable], true);
+    expect(await screen.findByText(new RegExp(`^${long} shows the usual name until`))).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "Name for Future" }), "Night shift{Enter}");
+    expect(a.requests.findLast((r) => r.method === "settings.update")?.params).toEqual({
+      agentDetails: { future: { name: "Night shift" } },
+      changed: { agentDetails: ["future"] },
+      scope: "everywhere",
+    });
+    expect(b.waiting()).not.toContain("settings.update");
+    expect(button("Remove on desk")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove on " + long })).toBeNull();
+  });
+
+  test("a computer that went away does not decide the name and the colour shown", async () => {
+    const { a, b, listed } = await start({
+      both: true,
+      everySettings: { agentDetails: { future: { name: "Old", colour: "#d14343" } } },
+    });
+    await listed([{ ...capable, capabilities: noCapabilities }], true);
+    const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Name for Future" });
+    await waitFor(() => expect(field().value).toBe("Old"));
+    act(() => a.setState({ ...onLocal, state: "not-running", connectedBefore: true }));
+    const settings = {
+      ...sampleSettings,
+      agentDetails: { future: { name: "New", colour: "#3a6fe0" } },
+    };
+    await act(async () =>
+      b.changed(1, "e", 1, 2, [{ kind: "settings", id: "machine", seq: 2, data: settings }]),
+    );
+    await waitFor(() => expect(field().value).toBe("New"));
+    expect(screen.getByRole("radio", { checked: true })).toBe(
+      screen.getByRole("radio", { name: "Blue" }),
+    );
+  });
+
+  test("the row says where an agent is turned off or removed", async () => {
+    const { user, a, b, listed } = await start({
+      both: true,
+      remoteSettings: {
+        agentPreferences: { future: { off: true }, other: { off: true } },
+        agentDetails: { other: { removed: true } },
+      },
+    });
+    await listed([capable, { ...capable, id: "other", name: "Other" }]);
+    expect(button(/^Future/).textContent).toBe(`Future Turned off on ${long}`);
+    expect(button(/^Other/).textContent).toBe(`Other Removed on ${long}`);
+    await user.click(button(/^Other/));
+    await user.click(await screen.findByRole("button", { name: "Add back on " + long }));
+    expect(a.waiting()).not.toContain("settings.update");
+    expect(b.requests.findLast((r) => r.method === "settings.update")?.params).toMatchObject({
+      agentPreferences: { future: { off: true } },
+      agentDetails: {},
+    });
+  });
+
+  test("Add back brings an agent that was removed everywhere back on both, and Update all leaves it", async () => {
+    const { user, a, b, listed } = await start({
+      both: true,
+      everySettings: {
+        agentPreferences: { future: { off: true } },
+        agentDetails: { future: { colour: "#7757dc", removed: true } },
+      },
+    });
+    await listed([{ ...target, state: "outdated", setup: sampleSetup }]);
+    const group = () => within(screen.getByRole("region", { name: "Removed" }));
+    expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
+    await user.click(group().getByRole("button", { name: "Future" }));
+    expect(
+      await screen.findByText(new RegExp(`^You removed this agent on desk and ${long}\\.`)),
+    ).toBeTruthy();
+    await user.click(button("Back to agents"));
+    await user.click(group().getByRole("button", { name: "Add back Future" }));
+    for (const fake of [a, b])
+      expect(fake.requests.findLast((r) => r.method === "settings.update")?.params).toMatchObject({
+        agentPreferences: {},
+        agentDetails: { future: { colour: "#7757dc" } },
+      });
+  });
 
   test("adding a shared model preserves each computer's variables and other choices", async () => {
     const { user, a, b, listed } = await start({ both: true, different: true });
@@ -1921,6 +2106,11 @@ describe("the agents of several computers", () => {
     const missing = { ...target, state: "missing" as const, setup: sampleSetup };
     await listed([missing], true);
     expect(await screen.findByRole("heading", { name: "Future" })).toBeTruthy();
+    expect(
+      screen
+        .getAllByText("What will run")
+        .map((line) => line.closest("summary")!.getAttribute("aria-label")),
+    ).toEqual(["desk", long].map((name) => `What will run: Install Future on ${name}`));
     await user.click(button("Install"));
     const desk = screen.getByRole<HTMLInputElement>("checkbox", { name: "desk" });
     expect(desk.checked).toBe(true);
@@ -2282,6 +2472,220 @@ describe("the agents of several computers", () => {
     );
     await user.click(notice.getByRole("button", { name: "Try again" }));
     expect(machines.mocks.retry).toHaveBeenCalledWith(forgeId);
+  });
+});
+
+describe("the name and the colour of an agent", () => {
+  const ready = (id: string, name: string): Agent => ({
+    ...target,
+    id,
+    name,
+    state: "ready",
+    message: null,
+  });
+
+  async function pageOf(
+    settings: Partial<MachineSettings> = {},
+    agents = [ready("future", "Future"), ready("other", "Other")],
+  ) {
+    const source = createMockSource(
+      { projects: [], sessions: [], settings: { ...sampleSettings, ...settings } },
+      { agents },
+    );
+    const update = vi.spyOn(source, "updateSettings");
+    const { user } = renderApp({ source });
+    act(() => openAgentSettings("future", undefined));
+    await screen.findByRole("heading", {
+      name: settings.agentDetails?.["future"]?.name ?? agents[0]!.name,
+    });
+    return { user, source, update };
+  }
+  const field = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Name for Future" });
+  const colour = (name: string) => screen.getByRole("radio", { name });
+
+  test("Enter saves a trimmed name, which the title takes, and an empty field takes it back", async () => {
+    const { user, update } = await pageOf();
+    expect(field().value).toBe("");
+    expect(field().placeholder).toBe("Future");
+    await user.type(field(), "  Night shift {Enter}");
+    expect(update).toHaveBeenLastCalledWith({
+      agentDetails: { future: { name: "Night shift" } },
+      changed: { agentDetails: ["future"] },
+      scope: "everywhere",
+    });
+    await screen.findByRole("heading", { name: "Night shift" });
+    expect(screen.getByText("Future")).toBeTruthy();
+    expect(field().value).toBe("Night shift");
+    await user.clear(field());
+    await user.tab();
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ agentDetails: {} }));
+    await screen.findByRole("heading", { name: "Future" });
+  });
+
+  test("Escape puts back what was saved and leaves Settings open", async () => {
+    const { user, update } = await pageOf({ agentDetails: { future: { name: "Night shift" } } });
+    await user.type(field(), " two");
+    await user.keyboard("{Escape}");
+    expect(field().value).toBe("Night shift");
+    await user.tab();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test("the usual name typed in is no name of one's own", async () => {
+    const { user, update } = await pageOf();
+    await user.type(field(), "Future{Enter}");
+    expect(update).not.toHaveBeenCalled();
+    expect(field().value).toBe("");
+  });
+
+  test.each([
+    ["x".repeat(41), "Use a name of 40 characters at most."],
+    ["oTHER", "Another agent already has this name."],
+    ["Night\tshift", "Use a name without line breaks, tabs and other control characters."],
+  ])("%j stays as typed with the reason, and is not saved", async (name, reason) => {
+    const { user, update } = await pageOf();
+    await user.click(field());
+    await user.paste(name);
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("alert").textContent).toBe(reason);
+    expect(field().value).toBe(name);
+    expect(field().getAttribute("aria-invalid")).toBe("true");
+    await user.tab();
+    expect(field().value).toBe(name);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  test("a refused name is said, and the field shows what is saved", async () => {
+    const { user, update } = await pageOf();
+    update.mockResolvedValueOnce(failed("The disk is full."));
+    await user.type(field(), "Night shift{Enter}");
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("disk is full"));
+    expect(field().value).toBe("");
+  });
+
+  test("the arrow keys move between the colours, and a choice is saved and taken back", async () => {
+    const { user, update } = await pageOf();
+    act(() => colour("Red").focus());
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+    expect(document.activeElement).toBe(colour("Violet"));
+    expect(update).not.toHaveBeenCalled();
+    await user.keyboard("{Enter}");
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ agentDetails: { future: { colour: "#7757dc" } } }),
+    );
+    await waitFor(() => expect(colour("Violet").getAttribute("aria-checked")).toBe("true"));
+    expect(colour("Violet").querySelector("svg")).toBeTruthy();
+    await user.click(button("Usual colour"));
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ agentDetails: {} }));
+    await waitFor(() => expect(colour("Violet").getAttribute("aria-checked")).toBe("false"));
+  });
+
+  const reef = { name: "Reef" };
+  test.each<{ first: Outcome<void>; said: string }>([
+    { first: ok(undefined), said: "is saved" },
+    { first: failed("The disk is full."), said: "is refused" },
+  ])(
+    "colours pressed before the name $said follow it, and none is lost with it",
+    async ({ first }) => {
+      const { user, update } = await pageOf();
+      let answer = () => {};
+      update.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = () => resolve(first);
+        }),
+      );
+      await user.type(field(), "Reef");
+      await user.click(colour("Red"));
+      await user.click(colour("Blue"));
+      await user.click(colour("Red"));
+      expect(update).toHaveBeenCalledOnce();
+      expect(update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agentDetails: { future: reef } }),
+      );
+      await act(async () => answer());
+      await waitFor(() => expect(colour("Red").getAttribute("aria-checked")).toBe("true"));
+      expect(update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ agentDetails: { future: { ...reef, colour: "#d14343" } } }),
+      );
+      expect(field().value).toBe("Reef");
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
+
+  test("another colour is saved once, when the person is done", async () => {
+    const { update } = await pageOf();
+    const other = screen.getByLabelText("Other colour");
+    for (const value of ["#112233", "#123456"]) fireEvent.input(other, { target: { value } });
+    expect(update).not.toHaveBeenCalled();
+    await act(async () => other.dispatchEvent(new Event("change", { bubbles: true })));
+    expect(update).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ agentDetails: { future: { colour: "#123456" } } }),
+    );
+    expect(other.getAttribute("aria-description")).toBe("Chosen");
+  });
+
+  test("an older server has neither rows nor Remove", async () => {
+    await pageOf({ agentDetails: undefined });
+    expect(screen.queryByRole("textbox", { name: "Name for Future" })).toBeNull();
+    expect(screen.queryByRole("radiogroup", { name: "Colour" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+
+  test("Remove asks, takes the agent out of the list, and Add back brings all of it back", async () => {
+    const look = { name: "Night shift", colour: "#7757dc" };
+    const { user, update } = await pageOf({
+      agentDetails: { future: look },
+      agentPreferences: { future: { hidden: ["small"] } },
+    });
+    await user.click(button("Remove"));
+    const question = within(await screen.findByRole("dialog", { name: "Remove Night shift?" }));
+    expect(question.getByText(/its sign-in, your settings for it and your conversations stay/));
+    await user.click(question.getByRole("button", { name: "Remove agent" }));
+    expect(update).toHaveBeenLastCalledWith({
+      agentPreferences: { future: { hidden: ["small"], off: true } },
+      agentDetails: { future: { ...look, removed: true } },
+      changed: { agentPreferences: ["future/off"], agentDetails: ["future"] },
+    });
+    const group = within(await screen.findByRole("region", { name: "Removed" }));
+    const row = within(group.getByRole("group", { name: "Night shift" }));
+    expect(row.queryByText("1.2")).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(row.getByRole("button", { name: "Night shift" })),
+    );
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText(/^You removed this agent from this computer/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    await user.click(button("Back to agents"));
+    await user.click(button("Add back Night shift"));
+    expect(update).toHaveBeenLastCalledWith({
+      agentPreferences: { future: { hidden: ["small"] } },
+      agentDetails: { future: look },
+      changed: { agentPreferences: ["future/off"], agentDetails: ["future"] },
+    });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Removed" })).toBeNull());
+    expect(document.activeElement).toBe(button("Night shift"));
+  });
+
+  test("the agent that new sessions start with cannot be removed, and says why", async () => {
+    await pageOf({
+      newSessionAgent: { agent: "future", model: null, thinkingLevel: null, fast: false },
+    });
+    expect(button("Remove").disabled).toBe(true);
+    expect(screen.getByText(/^New sessions start with it/)).toBeTruthy();
+  });
+
+  test("one that an older app turned on is not removed, and stays so when it is turned off", async () => {
+    const { user, update } = await pageOf({ agentDetails: { future: { removed: true } } });
+    await user.click(button("Actions for Future"));
+    await user.click(await screen.findByRole("menuitem", { name: "Turn off" }));
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        agentPreferences: { future: { off: true } },
+        agentDetails: {},
+      }),
+    );
   });
 });
 

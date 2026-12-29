@@ -285,3 +285,27 @@ test("a new line of one session of 1,000 draws at most one card and one row agai
   expect(drawn.mock.calls.length).toBeLessThanOrEqual(2);
   expect(drawn).toHaveBeenCalled();
 });
+
+test("opening a project takes away the mark that a person set, and a mark set there stays", async () => {
+  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { user, source } = open();
+  const mark = () => row("Bikes").querySelector<HTMLElement>("[data-mark]")?.dataset.mark;
+  const setMark = () =>
+    act(async () => {
+      await source.markUnread("Bikes");
+    });
+  await setMark();
+  expect(mark()).toBe("unread");
+  await user.click(row("Bikes"));
+  expect(mark()).toBeUndefined();
+  await screen.findByRole("textbox", { name: "Message" });
+  await setMark();
+  for (const isFocused of [false, true]) {
+    hasFocus.mockReturnValue(isFocused);
+    act(() => void window.dispatchEvent(new Event(isFocused ? "focus" : "blur")));
+  }
+  expect(mark()).toBe("unread");
+  await user.click(row("Bikes"));
+  expect(mark()).toBeUndefined();
+  hasFocus.mockRestore();
+});

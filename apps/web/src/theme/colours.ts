@@ -102,6 +102,9 @@ function adjust(value: string, towards: string, passes: (hex: string) => boolean
   return mix(value, towards, high);
 }
 
+/** The least contrast of a mark with its ground, from WCAG 2.2, 1.4.11. */
+const markContrast = 3;
+
 const black = originals.dark["--paper-black-background"]!;
 const white = originals.light["--bg-sheet"]!;
 
@@ -234,6 +237,49 @@ export function derive(theme: ColourTheme, colours: ChangeColours = "red-green")
   }
   const adjusted = { ...theme, background, surface, text, accent };
   return { tokens, adjusted, changed: fields.some((key) => adjusted[key] !== theme[key]) };
+}
+
+const grounds = [
+  "--bg-window",
+  "--bg-sheet",
+  "--bg-float",
+  "--bg-window-hover",
+  "--bg-window-chosen",
+  "--bg-fill",
+  "--bg-fill-strong",
+  "--bar-track",
+  "--accent-soft",
+];
+const groundLevels = new Map<string, number>();
+
+/** How light the ground is that a mark stands out from least, in one theme. */
+function groundLevel(theme: ColourTheme) {
+  const { scheme, background, surface, text, accent, border } = theme;
+  const key = JSON.stringify([scheme, background, surface, text, accent, border]);
+  let level = groundLevels.get(key);
+  if (level === undefined) {
+    const tokens = theme === presets[scheme][0] ? originals[scheme] : derive(theme).tokens;
+    const levels = grounds.map((token) => luminance(tokens[token]!));
+    level = scheme === "dark" ? Math.max(...levels) : Math.min(...levels);
+    if (groundLevels.size >= 16) groundLevels.clear();
+    groundLevels.set(key, level);
+  }
+  return level;
+}
+
+/**
+ * A colour a person chose, as a mark in it is drawn: made darker in the light theme and lighter in
+ * the dark one, only as far as it takes to stand out from every ground.
+ */
+export function markColour(value: string, themes: Themes) {
+  const drawn = (scheme: Scheme) =>
+    readable(
+      value,
+      scheme === "dark" ? white : black,
+      groundLevel(chosen(themes, scheme)),
+      markContrast,
+    );
+  return `light-dark(${drawn("light")}, ${drawn("dark")})`;
 }
 
 export function applyColours(

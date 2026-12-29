@@ -35,6 +35,8 @@ export interface CardPlace {
   at: number;
   /** Whether it is shown also when its place is not on the page. */
   isOpen: boolean;
+  /** For one that is not open: the last item of the chat that may give it its place, if known. */
+  told?: number | undefined;
 }
 
 export type AnsweredQuestion = { id: string } & Extract<
@@ -81,6 +83,8 @@ export interface ChatCards {
   subscribe: (listener: () => void) => () => void;
   /** Puts a card away here, or brings it back. The one who asked hears nothing of it. */
   setAway: (key: string, isAway: boolean) => void;
+  /** Keeps which item gave each open question its place, so that it stays there once answered. */
+  remember: (placed: readonly { card: CardPlace; told: number | null }[]) => void;
   /** Reads the answer to a question from the conversation of its session, once. */
   readAnswer: (key: string) => void;
   /** What was read of a request, for as long as the app runs. */
@@ -204,7 +208,14 @@ function createCards({ source, machine, mission }: ChatThreads, chat: string): C
 
   const answeredCard = (key: string, card: KeptCard): ChatCard => ({
     about: "request",
-    place: { key, about: "request", thread: card.thread, at: card.at, isOpen: false },
+    place: {
+      key,
+      about: "request",
+      thread: card.thread,
+      at: card.at,
+      isOpen: false,
+      told: card.told,
+    },
     state: "answered",
     session: card.session!,
     machine: machineOfSession(card.session!),
@@ -248,7 +259,7 @@ function createCards({ source, machine, mission }: ChatThreads, chat: string): C
     return cards;
   }
 
-  const keptOf = ({ state, place: { at, thread }, ...card }: ChatCard): KeptCard => ({
+  const keptOf = ({ state, place: { key, at, thread }, ...card }: ChatCard): KeptCard => ({
     ...(card.about === "ask"
       ? { kind: "ask", session: null, id: card.ask.id, seq: 0 }
       : {
@@ -260,6 +271,7 @@ function createCards({ source, machine, mission }: ChatThreads, chat: string): C
     at,
     thread,
     isAway: state === "away",
+    told: kept.get(key)?.told,
   });
 
   /** Whether it is certain that a card that is not there any more was answered or taken back. */
@@ -382,6 +394,15 @@ function createCards({ source, machine, mission }: ChatThreads, chat: string): C
       else kept.delete(key);
       changeKeptCards(chatKey, isKept ? { keep: [now] } : { drop: [now] });
       changed();
+    },
+    remember(placed) {
+      const keep = placed.flatMap(({ card: { key, isOpen }, told }) => {
+        const card = kept.get(key);
+        const isNew = card?.kind === "question" && told !== null && told > (card.told ?? -1);
+        return isOpen && isNew ? [{ ...card, told }] : [];
+      });
+      for (const card of keep) kept.set(keyOf(card), card);
+      changeKeptCards(chatKey, { keep });
     },
     readAnswer: (key) => void readAnswer(key),
     details,

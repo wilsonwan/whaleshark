@@ -5,6 +5,7 @@ import {
   type SessionBackground,
   type SessionState,
 } from "@whaleshark/protocol";
+import { isCompactCommand } from "./claude-code-mapping.ts";
 import { cutString } from "./item-size.ts";
 import type { SentWords } from "./missions/named.ts";
 import { markedText, type MessageMarks } from "./missions/passed-on.ts";
@@ -196,6 +197,22 @@ export function cutOffPrompt(cut: CutOff, message?: string, beside = 0): string 
   return space > 0 ? head + cutString(message, space) : told;
 }
 
+export const compactAgainNotice =
+  "Whaleshark restarted before the conversation was compacted, so it is compacted again.";
+
+/** A compaction that a person asked for, which waits to be done again or is being done. */
+interface CompactAgain {
+  lastActivity: number;
+  /** The message that asked for it, when it was not `sessions.compact`. */
+  words?: string;
+  /** While it is being done, a `seq` of the session that comes before the end of that turn. */
+  turn?: number;
+  /** It is being done again because the server had crashed. */
+  afterCrash?: true;
+  /** Who ended it: the person, or the server because it was told to stop. */
+  stop?: "person" | "server";
+}
+
 const wentOnValue = { afterCrash: 1, stopped: 2, compacting: 3 };
 
 /** Keeps what runs in the background of each session, for the start after a restart. */
@@ -208,6 +225,7 @@ export class CutOffStore {
   #turns = new Map<string, CutTurn>();
   #instead = new Map<string, string>();
   #compacting = new Set<string>();
+  #again = new Map<string, CompactAgain>();
   /** The sessions whose last turn was begun because the server had crashed. */
   #wentOn = new Set<string>();
   /** The sessions that were cut off by a stop that the server was told to make. */
@@ -238,6 +256,27 @@ export class CutOffStore {
     this.#db.prepare("DELETE FROM settings WHERE name = ?").run("turn-recovery:" + session);
   }
 
+  /**
+   * The `seq` of each message that the person sent to a coordinator and that no agent is known to
+   * have, once several went together. They go before the next message.
+   */
+  missed(session: string): number[] {
+    const value = this.#db
+      .prepare("SELECT value FROM settings WHERE name = ?")
+      .get("missed-messages:" + session)?.value;
+    return typeof value === "string" ? (JSON.parse(value) as number[]) : [];
+  }
+
+  saveMissed(session: string, messages: readonly number[]): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO settings (name,value) VALUES (?,?)")
+      .run("missed-messages:" + session, JSON.stringify(messages));
+  }
+
+  clearMissed(session: string): void {
+    this.#db.prepare("DELETE FROM settings WHERE name = ?").run("missed-messages:" + session);
+  }
+
   /** Reads what the last run of the server left. */
   load(): void {
     for (const row of this.#db
@@ -256,6 +295,124 @@ export class CutOffStore {
       if (row.went_on === wentOnValue.compacting) this.#compacting.add(id);
       if (row.turn !== null) this.#turns.set(id, String(row.turn) as CutTurn);
     }
+    this.#loadAgain();
+  }
+
+  #loadAgain(): void {
+    const rows = this.#db
+      .prepare("SELECT name, value FROM settings WHERE name GLOB 'compact-again:*'")
+      .all();
+    for (const row of rows) {
+      const id = String(row.name).slice("compact-again:".length);
+      const again = JSON.parse(String(row.value)) as CompactAgain;
+      this.#again.set(id, again);
+      const counts = this.#compacting.has(id) ? this.#isRunning(id, again) : this.#waits(id, again);
+      if (!counts) this.forgetCompaction(id);
+    }
+  }
+
+  #isRunning(session: string, { turn }: CompactAgain): boolean {
+    if (turn === undefined) return false;
+    const ended = this.#db
+      .prepare(
+        `SELECT 1 FROM timeline_items WHERE session_id = ? AND seq > ?
+         AND json_extract(body, '$.kind') = 'turn-end' LIMIT 1`,
+      )
+      .get(session, turn);
+    return ended === undefined;
+  }
+
+  #waits(session: string, { lastActivity, afterCrash, stop }: CompactAgain): boolean {
+    const row = this.#db
+      .prepare("SELECT state, last_activity FROM sessions WHERE id = ?")
+      .get(session);
+    return (
+      row?.state === "stopped" &&
+      row.last_activity === lastActivity &&
+      !afterCrash &&
+      stop !== "person"
+    );
+  }
+
+  #saveAgain(session: string, again: CompactAgain): void {
+    this.#again.set(session, again);
+    this.#db
+      .prepare("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)")
+      .run("compact-again:" + session, JSON.stringify(again));
+  }
+
+  /** Notes who ended the compaction that runs. */
+  #endsBy(session: string, stop: "person" | "server"): void {
+    const row = this.#db
+      .prepare("SELECT seq, last_activity FROM sessions WHERE id = ?")
+      .get(session)!;
+    const before = this.#again.get(session);
+    this.#saveAgain(session, {
+      lastActivity: Number(row.last_activity),
+      words: before?.words,
+      turn: Number(row.seq),
+      stop: before?.stop === "person" ? "person" : stop,
+    });
+  }
+
+  /** The compaction that is to be done again, with the message that asked for it. */
+  compactsAgain(session: string): { words?: string } | undefined {
+    const again = this.#again.get(session);
+    return again && { words: again.words };
+  }
+
+  get compactions(): string[] {
+    return [...this.#again.keys()];
+  }
+
+  forgetCompaction(session: string): void {
+    if (this.#again.delete(session))
+      this.#db.prepare("DELETE FROM settings WHERE name = ?").run("compact-again:" + session);
+  }
+
+  /** The person or a pause stops the session, so that its compaction is not done again. */
+  stopCompaction(session: string): void {
+    if (this.#compacting.has(session)) this.#endsBy(session, "person");
+    else this.forgetCompaction(session);
+  }
+
+  /**
+   * Notes that a compaction which the restart cut off is to be done again, if it may be. `isManual`
+   * says that an item of one was open. Gives whether the turn was a compaction that a person asked
+   * for.
+   */
+  recoverCompaction(
+    { id, lastActivity, reference }: { id: string; lastActivity: number; reference?: string },
+    { isManual, stopping }: { isManual: boolean; stopping: boolean },
+  ): boolean {
+    const before = this.#again.get(id);
+    const isTurn = this.endCompaction(id);
+    if (!isTurn && !isManual) return false;
+    const words = isTurn ? before?.words : this.#compactMessage(id);
+    const isUsedUp = isTurn ? before?.afterCrash : this.#wentOn.has(id);
+    const isStopped = isTurn ? before?.stop === "server" : this.#stopped.has(id);
+    if (
+      (isTurn || words !== undefined) &&
+      reference !== undefined &&
+      !stopping &&
+      !isUsedUp &&
+      before?.stop !== "person"
+    )
+      this.#saveAgain(id, { lastActivity, words, ...(isStopped && { stop: "server" }) });
+    return true;
+  }
+
+  /** The newest message of the session, if it asks to compact and has nothing attached. */
+  #compactMessage(session: string): string | undefined {
+    const row = this.#db
+      .prepare(
+        `SELECT body FROM timeline_items WHERE session_id = ?
+         AND json_extract(body, '$.kind') = 'user' ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(session);
+    if (!row) return undefined;
+    const { text = "", attachments } = JSON.parse(String(row.body)) as CutItem;
+    return isCompactCommand(text) && !attachments?.length ? text : undefined;
   }
 
   /**
@@ -266,6 +423,7 @@ export class CutOffStore {
     for (const session of sessions) {
       this.#wentOn.delete(session);
       this.#stopped.add(session);
+      if (this.#compacting.has(session)) this.#endsBy(session, "server");
       this.#write(session);
     }
   }
@@ -305,7 +463,8 @@ export class CutOffStore {
   }
 
   get sessions(): string[] {
-    return [...new Set([...this.#left.keys(), ...this.#turns.keys(), ...this.#instead.keys()])];
+    const kept = [this.#left, this.#turns, this.#instead, this.#again];
+    return [...new Set(kept.flatMap((sessions) => [...sessions.keys()]))];
   }
 
   /** Whether something of the session would be cut off now, or was before and is not told yet. */
@@ -340,12 +499,14 @@ export class CutOffStore {
   }
 
   endCompaction(session: string): boolean {
+    this.forgetCompaction(session);
     if (!this.#compacting.delete(session)) return false;
     this.#write(session);
     return true;
   }
 
   recoverStop(session: string): void {
+    this.forgetCompaction(session);
     this.clearInstead(session);
     const hadWork = this.#left.delete(session);
     if (this.#turns.get(session) === "goes-on") this.setTurn(session, "told");
@@ -377,14 +538,24 @@ export class CutOffStore {
     this.#write(session);
   }
 
-  /** Notes a turn that begins. `told` says that it tells the agent what was left. */
+  /**
+   * Notes a turn that begins. `told` says that it tells the agent what was left. `compact` is there
+   * for a turn that compacts, with the `lastActivity` that the session gets.
+   */
   turnBegins(
     session: string,
-    { goesOn, told, compact }: { goesOn: boolean; told: boolean; compact: boolean },
+    {
+      goesOn,
+      told,
+      compact,
+    }: { goesOn: boolean; told: boolean; compact?: { lastActivity: number } },
   ): void {
+    const again = this.#again.get(session);
     const turn = this.#turns.get(session);
-    const afterCrash = goesOn && !this.#stopped.has(session);
+    const afterCrash = goesOn && !this.#stopped.has(session) && again?.stop !== "server";
     const isNoted = !this.#stopped.delete(session) && this.#wentOn.has(session) === afterCrash;
+    if (compact && goesOn) this.#repeats(session, compact.lastActivity, afterCrash);
+    else this.forgetCompaction(session);
     if (compact) this.#compacting.add(session);
     else if (!told && !turn && isNoted) return;
     if (told) this.#left.delete(session);
@@ -393,6 +564,16 @@ export class CutOffStore {
     if (afterCrash) this.#wentOn.add(session);
     else this.#wentOn.delete(session);
     this.#write(session);
+  }
+
+  #repeats(session: string, lastActivity: number, afterCrash: boolean): void {
+    const row = this.#db.prepare("SELECT seq FROM sessions WHERE id = ?").get(session)!;
+    this.#saveAgain(session, {
+      lastActivity,
+      words: this.#again.get(session)?.words,
+      turn: Number(row.seq),
+      ...(afterCrash && { afterCrash }),
+    });
   }
 
   #write(session: string): void {

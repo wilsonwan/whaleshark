@@ -7,11 +7,11 @@ import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-internal class FolderBrowser(private val machine: MachineSessions) {
+internal class FolderBrowser(private val machine: MachineSessions, start: String? = null) {
     private var source by mutableStateOf<Connected?>(null)
     private var epoch by mutableStateOf<String?>(null)
     private var wait: Job? = null
-    private var requested: String? = null
+    private var requested = start?.takeIf(::validClientPath)
     private var listed by mutableStateOf<FolderListing?>(null)
     var duplicate by mutableStateOf<String?>(null)
         private set
@@ -123,6 +123,11 @@ internal class FolderBrowser(private val machine: MachineSessions) {
         if (!uncertain) dismissAddError()
         duplicate = null
         request(path)
+    }
+
+    /** Goes to the home folder, also before the computer said where it is. */
+    fun goHome() {
+        home?.let(::navigate) ?: request(null)
     }
 
     fun showHidden(value: Boolean) {

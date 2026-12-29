@@ -103,7 +103,7 @@ class ConversationHeaderTest : ConversationFixture() {
         )
         menu()
         tag("menu-Snooze").performClick()
-        tag("snooze-${Snooze.entries.first().name}").assertExists()
+        tag("snooze-own").assertExists()
         tag("menu-back").performClick()
         tag("menu-Details").performClick()
         tag("details").assertExists()

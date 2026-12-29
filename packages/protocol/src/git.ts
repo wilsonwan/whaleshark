@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { entityIdSchema } from "./directory.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { maxPathLength, realPathSchema } from "./paths.ts";
+import { gitPathSchema, isGitPath, maxPathLength, realPathSchema } from "./paths.ts";
 import { fileChangeSchema } from "./timeline.ts";
+
+export { gitPathSchema, isGitPath };
 
 export const maxGitStatusEntries = 1000;
 /** Measured on the entries encoded as JSON. */
@@ -26,24 +28,6 @@ function longerThan(text: string, max: number): boolean {
   }
   return false;
 }
-
-/** Whether a path follows the rules of `gitPathSchema`, apart from its length. */
-export function isGitPath(path: string): boolean {
-  if (path.includes("\u0000")) return false;
-  return path
-    .split("/")
-    .every((part) => part !== "" && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
-}
-
-/**
- * A file's path from the repository's top-level folder: 1 to 4,096 characters with no NUL, made of
- * parts joined by single `/`, with no empty part, no part `.` or `..`, and no part `.git` in any
- * case.
- */
-export const gitPathSchema = boundedText(maxPathLength).refine(
-  isGitPath,
-  "expected a relative path inside the repository",
-);
 
 export const gitOperations = ["merge", "rebase", "cherry-pick", "revert", "bisect"] as const;
 export const gitStagedChanges = [
@@ -420,6 +404,7 @@ export const gitWriteMessageParamsSchema = z.object({
 
 /** In characters. */
 export const maxGitWrittenMessageLength = 200;
+export const maxGitWrittenBodyLength = 4000;
 
 export const gitWriteMessageResultSchema = z.object({
   /** One line, empty when there is nothing to describe. */
@@ -429,6 +414,15 @@ export const gitWriteMessageResultSchema = z.object({
       (message) => !longerThan(message, maxGitWrittenMessageLength) && !/[\r\n]/.test(message),
       `expected one line of at most ${maxGitWrittenMessageLength} characters`,
     ),
+  /** What stands below the message, an empty line apart. Absent when there is nothing. */
+  body: z
+    .string()
+    .min(1)
+    .refine(
+      (body) => !longerThan(body, maxGitWrittenBodyLength) && !/(?![\n\t])\p{Cc}/u.test(body),
+      `expected at most ${maxGitWrittenBodyLength} characters without control characters except line feeds and tabs`,
+    )
+    .optional(),
   /** False when no model wrote it, and it is the title of the session. */
   generated: z.boolean(),
 });

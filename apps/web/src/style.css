@@ -577,3 +577,8 @@
 .sidebar-metrics svg.lucide {
   stroke-width: var(--sidebar-stroke);
 }
+
+::highlight(asked-words) {
+  background-color: Highlight;
+  color: HighlightText;
+}

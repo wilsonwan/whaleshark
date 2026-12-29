@@ -73,6 +73,7 @@ import {
   quickRepliesFeature,
   usageChoiceFeature,
   deleteSessionWorktreeFeature,
+  gitTextRulesFeature,
   settingsEntityId,
   type AppWork,
   messageKeysFeature,
@@ -223,6 +224,7 @@ function sessionOf(
     pinnedAt: data.pinnedAt ?? null,
     snoozedUntil: data.snoozedUntil ?? null,
     archivedAt: data.archivedAt ?? null,
+    ...(data.wokeAt !== undefined && { wokeAt: data.wokeAt }),
     created: data.created,
     lastActivity: data.lastActivity,
     ...(data.workingSince !== undefined && { workingSince: data.workingSince }),
@@ -265,6 +267,7 @@ function agentOf({
   acp,
   id,
   name,
+  usualName,
   state,
   signInUnknown,
   version,
@@ -279,6 +282,7 @@ function agentOf({
     ...(acp && { acp }),
     id,
     name,
+    ...(usualName !== undefined && { usualName }),
     state: Object.hasOwn(agentStates, state) ? agentStates[state]! : "unknown",
     ...(signInUnknown && { signInUnknown }),
     version,
@@ -364,6 +368,14 @@ const pageOf = ({ items, older }: Result<"timeline.fetch">): TimelinePage => ({
 
 const sameCursor = (a: Cursor, b: Cursor | undefined) => a.epoch === b?.epoch && a.seq === b.seq;
 
+const gitTextSettings = [
+  "gitTextStyle",
+  "gitTextRules",
+  "pullRequestTemplate",
+  "dropAgentCredit",
+] as const;
+const updateForGitText = "Update the server to choose how commits and pull requests are written.";
+
 type SharedFields = {
   [
     Name in
@@ -375,6 +387,7 @@ type SharedFields = {
       | "startMode"
       | "icon"
       | "commands"
+      | "gitText"
   ]?: Project[Name] | undefined;
 };
 
@@ -387,6 +400,7 @@ const sharing = ({
   startMode,
   commands,
   icon,
+  gitText,
 }: SharedFields): Partial<Project> => ({
   ...(withoutFolder && { withoutFolder }),
   ...(sharedKey !== undefined && { sharedKey }),
@@ -396,6 +410,7 @@ const sharing = ({
   ...(commands && { commands }),
   ...(startMode !== undefined && { startMode }),
   ...(icon !== undefined && { icon }),
+  ...(gitText && { gitText }),
 });
 
 export function createServerSource(
@@ -585,6 +600,10 @@ export function createServerSource(
     const before = sessions.get(session.id);
     if (JSON.stringify(before) === JSON.stringify(session)) return undefined;
     sessions.set(session.id, session);
+    // A snooze that ends makes the session unread without moving its timeline.
+    const follow = follows.get(session.id);
+    if (follow && session.wokeAt !== undefined && session.wokeAt !== before?.wokeAt)
+      follow.marked = undefined;
     if (before?.request && before.request.id !== session.request?.id) details.delete(session.id);
     return session;
   }
@@ -671,6 +690,10 @@ export function createServerSource(
           branchPrefix,
           branchNaming,
           branchInstructions,
+          gitTextStyle,
+          gitTextRules,
+          pullRequestTemplate,
+          dropAgentCredit,
           displayName,
           displayIcon,
           worktreeIdleDays,
@@ -688,6 +711,7 @@ export function createServerSource(
           snoozeUntilLimit,
           agentPreferences,
           onlyModels,
+          agentDetails,
           quickReplies,
           usageSources,
           promptSuggestions,
@@ -708,6 +732,10 @@ export function createServerSource(
           ...(branchPrefix !== undefined && { branchPrefix }),
           ...(branchNaming !== undefined && { branchNaming }),
           ...(branchInstructions !== undefined && { branchInstructions }),
+          ...(gitTextStyle !== undefined && { gitTextStyle }),
+          ...(gitTextRules !== undefined && { gitTextRules }),
+          ...(pullRequestTemplate !== undefined && { pullRequestTemplate }),
+          ...(dropAgentCredit !== undefined && { dropAgentCredit }),
           ...(displayName !== undefined && { displayName }),
           ...(displayIcon !== undefined && { displayIcon }),
           ...(worktreeIdleDays !== undefined && { worktreeIdleDays }),
@@ -724,6 +752,7 @@ export function createServerSource(
           ...(continueAfterLimit !== undefined && { continueAfterLimit }),
           ...(agentPreferences !== undefined && { agentPreferences }),
           ...(onlyModels !== undefined && { onlyModels }),
+          ...(agentDetails !== undefined && { agentDetails }),
           ...(snoozeUntilLimit !== undefined && { snoozeUntilLimit }),
           ...(quickReplies && announces(quickRepliesFeature) && { quickReplies }),
           ...(usageSources && announces(usageChoiceFeature) && { usageSources }),
@@ -735,7 +764,11 @@ export function createServerSource(
           ...(onlyHere !== undefined && { onlyHere }),
         };
         if (JSON.stringify(settings) !== JSON.stringify(next)) changedSettings = next;
+        const isRenamed =
+          settings !== null &&
+          JSON.stringify(settings.agentDetails) !== JSON.stringify(next.agentDetails);
         settings = next;
+        if (isRenamed) void listAgents(true);
       }
     }
     if (entities.some(({ kind }) => kind === "schedule"))
@@ -2345,8 +2378,10 @@ export function createServerSource(
     relocateProject: (project, path, confirm) =>
       call("projects.relocate", { project, path, ...(confirm && { confirm }) }, (result) => result),
     holdsSomethingToTrust: (project) => call("projects.toTrust", { project }, ({ holds }) => holds),
-    setProjectChoices: (project, change) =>
-      call("projects.setChoices", { project, ...change }, () => undefined),
+    setProjectChoices: async (project, change) =>
+      change.gitText && !announces(gitTextRulesFeature)
+        ? failed(updateForGitText, errorCode.unsupported)
+        : call("projects.setChoices", { project, ...change }, () => undefined),
     listProjectIcons: (project) =>
       call("projects.icons", { project, types: [...iconTypes] }, ({ icons }) =>
         icons.map(({ path, type, data }) => ({ path, url: `data:${type};base64,${data}` })),
@@ -2436,10 +2471,13 @@ export function createServerSource(
       const { changed, ...values } = change;
       if ("usageSources" in change && !announces(usageChoiceFeature))
         return failed("Update the server to choose what Usage reads.", errorCode.unsupported);
+      if (gitTextSettings.some((name) => name in change && settings?.[name] === undefined))
+        return failed(updateForGitText, errorCode.unsupported);
       const feature = changed?.quickReplies ? changedQuickRepliesFeature : changedSettingsFeature;
+      const takesChanged = changed?.agentDetails ? settings?.agentDetails : announces(feature);
       return error
         ? failed(error, "invalid_params")
-        : call("settings.update", changed && announces(feature) ? change : values, done);
+        : call("settings.update", changed && takesChanged ? change : values, done);
     },
     followSharedSettings: (names) => call("settings.follow", { names }, done),
     setAgentSecret: (agent, name, value, replace) => {
@@ -2538,7 +2576,12 @@ export function createServerSource(
       if (invalid) return Promise.resolve({ ok: false, failure: invalid });
       return call("projects.add", { path }, addedProject);
     },
-    createProject: (input) => call("projects.create", input, addedProject),
+    createProject: (input) =>
+      call("projects.create", input, ({ project, noCommit }) => ({
+        project: addedProject({ project }),
+        ...(noCommit && { noCommit }),
+      })),
+    freeName: (input) => call("projects.freeName", input, ({ name }) => name),
     bringProject: (what) => call("projects.bring", what, (brought) => brought, 60_000),
     setProjectApart: (project, apart) => call("projects.setApart", { project, apart }, done),
     renameProject: (id, name) => {

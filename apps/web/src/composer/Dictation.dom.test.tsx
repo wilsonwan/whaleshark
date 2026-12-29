@@ -3,7 +3,7 @@ import { readSavedSetting, writeSavedSetting } from "../saved-settings/store";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { browserMicrophone, type Microphone } from "../dictation/microphone";
-import { encodeWav } from "../dictation";
+import { addMicrophone, encodeWav, usedMicrophone } from "../dictation";
 import { readDesktop } from "../desktop";
 import { createMachinesStore } from "../machines";
 import { fakeMachines, sshSummary } from "../test/machines";
@@ -353,12 +353,13 @@ test("a refused paste keeps dictated words after deleting the original", async (
 
 test("the button toggles and each pause replaces the saved selection then advances the caret", async () => {
   const { tick, release, start } = await setup(["First", ",", "second"]);
-  writeSavedSetting("dictation.microphone", "usb");
+  addMicrophone({ id: "usb", name: "USB microphone" });
+  addMicrophone({ id: "desk", name: "Desk microphone" });
   change("/fix @file old.next");
   field().setSelectionRange(11, 14);
   field().scrollTop = 17;
   await click("Dictate");
-  expect(start.mock.calls[0]?.[0]).toBe("usb");
+  expect(start.mock.calls[0]?.[0]).toEqual(["usb", "desk"]);
   expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
   expect(field().readOnly).toBe(true);
   expect([field().selectionStart, field().selectionEnd]).toEqual([11, 14]);
@@ -2083,35 +2084,102 @@ describe("the browser microphone", () => {
     return close;
   }
 
-  test("a saved microphone id is opaque and at most 512 characters, and the selector lists labelled inputs and falls back after removal", async () => {
+  test("a saved microphone id is opaque and at most 512 characters", () => {
     for (const length of [512, 513]) {
       const saved = "a".repeat(length);
       writeSavedSetting("dictation.microphone", "");
       writeSavedSetting("dictation.microphone", saved);
       expect(readSavedSetting("dictation.microphone")).toBe(length === 512 ? saved : "");
     }
-    writeSavedSetting("dictation.microphone", "");
-    const dictation = createMockDictationSource({ ticker: () => () => {} });
-    let refresh: () => void;
-    dictation.microphone.watchInputs = (listener) => {
-      refresh = listener;
-      return () => {};
+  });
+
+  function stubDevices(enumerateDevices: () => Promise<{ kind: string; deviceId: string }[]>) {
+    const opened = vi.fn(async (_constraints: { audio: { deviceId?: { exact: string } } }) => ({
+      active: true,
+      getTracks: () => [{ stop: () => {} }],
+    }));
+    const ask = vi.fn(enumerateDevices);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: opened, enumerateDevices: ask } });
+    stubAudio({});
+    const start = async (devices: string[], signal = new AbortController().signal) => {
+      await browserMicrophone.start(devices, vi.fn(), vi.fn(), signal);
+      return opened.mock.calls.at(-1)?.[0].audio.deviceId?.exact;
     };
-    const { user } = renderApp({ dictation });
-    act(() => openSettings("dictation"));
-    await screen.findByRole("combobox", { name: "Microphone" });
-    const chooser = () => screen.getByRole("combobox", { name: "Microphone" });
-    expect(chooser().textContent).toBe("System default");
-    dictation.microphone.inputs = async () => [{ value: "opaque", label: "USB microphone" }];
-    await act(async () => refresh());
-    await user.click(chooser());
-    await user.click(await screen.findByRole("option", { name: "USB microphone" }));
-    expect(readSavedSetting("dictation.microphone")).toBe("opaque");
-    expect(chooser().textContent).toBe("USB microphone");
-    dictation.microphone.inputs = async () => [];
-    await act(async () => refresh());
-    expect(chooser().textContent).toBe("System default");
-    expect(screen.getByText(/The one you chose is not connected/)).toBeTruthy();
+    return { ask, opened, start };
+  }
+
+  test("the recorder opens the first microphone that is connected, or else the first", async () => {
+    let present = ["desk", "headset"];
+    const { start } = stubDevices(async () => [
+      { kind: "audiooutput", deviceId: "speaker" },
+      ...present.map((deviceId) => ({ kind: "audioinput", deviceId })),
+    ]);
+    expect(await start(["headset", "desk"])).toBe("headset");
+    present = ["desk"];
+    expect(await start(["headset", "desk"])).toBe("desk");
+    expect(await start(["speaker", "desk"])).toBe("desk");
+    present = [];
+    expect(await start(["headset", "desk"])).toBe("headset");
+  });
+
+  test("the recorder opens the first microphone when it cannot ask, and asks nothing for one or none", async () => {
+    const { ask, start } = stubDevices(() => Promise.reject(new Error("refused")));
+    expect(await start(["headset"])).toBe("headset");
+    expect(await start([])).toBeUndefined();
+    expect(ask).not.toHaveBeenCalled();
+    expect(await start(["headset", "desk"])).toBe("headset");
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  test("the recorder opens the system's default when the microphone is gone, and nothing once it is aborted", async () => {
+    const { opened, start } = stubDevices(async () => []);
+    const gone = Object.assign(new Error("Gone"), { name: "OverconstrainedError" });
+    opened.mockRejectedValueOnce(gone);
+    expect(await start(["headset", "desk"])).toBeUndefined();
+    expect(opened.mock.calls.map(([{ audio }]) => audio.deviceId)).toEqual([
+      { exact: "headset" },
+      undefined,
+    ]);
+    const controller = new AbortController();
+    opened.mockImplementationOnce(async () => {
+      controller.abort();
+      throw gone;
+    });
+    await expect(start(["headset"], controller.signal)).rejects.toThrow();
+    expect(opened).toHaveBeenCalledTimes(3);
+    opened.mockRejectedValueOnce(new DOMException("No", "NotAllowedError"));
+    await expect(start(["headset"])).rejects.toThrow("No");
+    expect(opened).toHaveBeenCalledTimes(4);
+  });
+
+  test("the recorder opens nothing when it is aborted while it asks", async () => {
+    const reply = deferred<{ kind: string; deviceId: string }[]>();
+    const { opened, start } = stubDevices(() => reply.promise);
+    const controller = new AbortController();
+    const starting = start(["headset", "desk"], controller.signal);
+    controller.abort();
+    reply.resolve([{ kind: "audioinput", deviceId: "desk" }]);
+    await expect(starting).rejects.toThrow();
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  test("an unplugged microphone ends the dictation with its words, and the next one uses the next microphone", async () => {
+    const { start, tick, unplug } = await setup(["Hello"]);
+    addMicrophone({ id: "headset", name: "Headset" });
+    addMicrophone({ id: "desk", name: "Desk microphone" });
+    const usedBy = (call: number, connected: string[]) =>
+      usedMicrophone(start.mock.calls[call]![0], connected);
+    await click("Dictate");
+    await tick();
+    await unplug();
+    await tick();
+    expect(field().value).toBe("Hello");
+    expect(bar().textContent).toContain("The microphone stopped.");
+    expect(start).toHaveBeenCalledOnce();
+    expect(usedBy(0, ["desk", "headset"])).toBe("headset");
+    await click("Dictate");
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(usedBy(1, ["desk"])).toBe("desk");
   });
 
   test.each([
@@ -2132,7 +2200,7 @@ describe("the browser microphone", () => {
         },
       });
       const recording = browserMicrophone.start(
-        "usb",
+        ["usb"],
         vi.fn(),
         vi.fn(),
         new AbortController().signal,
@@ -2146,7 +2214,7 @@ describe("the browser microphone", () => {
           echoCancellation: cancelEcho,
           noiseSuppression: cancelEcho,
           autoGainControl: false,
-          deviceId: { ideal: "usb" },
+          deviceId: { exact: "usb" },
         },
       });
       expect(stop).toHaveBeenCalledOnce();
@@ -2188,7 +2256,7 @@ describe("the browser microphone", () => {
         drain: () => void step("drain"),
       });
       const controller = new AbortController();
-      const starting = browserMicrophone.start("", vi.fn(), vi.fn(), controller.signal);
+      const starting = browserMicrophone.start([], vi.fn(), vi.fn(), controller.signal);
       void starting.catch(() => {});
       if (stall === "drain") void (await starting)();
       await stalled.promise;
@@ -2228,14 +2296,34 @@ test("the row takes no drop while dictation listens or writes the last words", a
     expect(row.textContent).not.toContain("Drop to attach");
     fireEvent.drop(row, drag);
     expect(upload).not.toHaveBeenCalled();
+    expect(screen.getByText(why)).toBeTruthy();
   };
+  let why = /the box is recording\. Drop the file again/;
   await click("Dictate");
   hearing();
   refused();
   await click("Stop dictation");
   writing();
+  why = /the box is still writing down what you said\. Drop the file again/;
   refused();
   await tick();
   fireEvent.dragOver(row, drag);
   expect(row.textContent).toContain("Drop to attach");
+});
+
+test("why a drop was refused while the words went out stays until the next message", async () => {
+  const { user, send, tick } = await setup();
+  const why = /a message is being sent\. Drop the file again/;
+  await click("Dictate");
+  await tick();
+  await click("Send");
+  fireEvent.drop(field(), {
+    dataTransfer: { types: ["Files"], files: [new File(["abc"], "notes.txt")] },
+  });
+  expect(screen.getByText(why)).toBeTruthy();
+  await tick(3);
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(screen.getByText(why)).toBeTruthy();
+  await user.type(field(), "Next");
+  expect(screen.queryByText(why)).toBeNull();
 });

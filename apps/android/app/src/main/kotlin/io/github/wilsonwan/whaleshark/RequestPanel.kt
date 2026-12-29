@@ -23,7 +23,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -82,6 +84,8 @@ internal class Ask(
     val open: Int = 1,
     /** The requests about files that are asked as one with [request], itself among them. */
     val files: List<WaitingFile> = emptyList(),
+    /** Whether the session belongs to a project, where a press answers a single question. */
+    val inProject: Boolean = false,
 ) {
     val live = connection?.takeIf { request?.closed == false }
     val read = if (live == null) null else request?.details(live)
@@ -95,11 +99,13 @@ internal class Ask(
     val known = details != null || files.isNotEmpty()
 }
 
+/** With [scrolls], which says whether the person moves the page, it waits again when it moved. */
 @Composable
 internal fun RequestPanel(
     ask: Ask,
     room: Dp,
     files: TogetherAnswers? = null,
+    scrolls: (() -> Boolean)? = null,
     collapse: () -> Unit,
 ) {
     val request = ask.request
@@ -118,7 +124,10 @@ internal fun RequestPanel(
     val fixed = place.of(fits, writing = request?.instead?.input?.focused == true)
 
     val ids = ask.files.map { it.id }
-    val guard = rememberAnswerGuard(request to ids)
+    val rest = remember(request, ids) { CardRest() }
+    SideEffect { if (ask.inProject) rest.shows(details.single != null) }
+    rest.Settles()
+    val guard = rest.guard
     val joined = remember(request) { JoinedRows() }
     LaunchedEffect(joined, ids) {
         if (request != null) joined.see(ids.ifEmpty { listOf(request.summary.id) })
@@ -138,7 +147,7 @@ internal fun RequestPanel(
             else if (details is RequestDetails.Approval) ApprovalAnswer(details, request, live)
             else if (details != null)
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    RequestButtons(details, request, live, dispatch)
+                    RequestButtons(details, request, live, dispatch, ask.inProject)
                 }
         }
     }
@@ -155,6 +164,14 @@ internal fun RequestPanel(
         Modifier.fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .heightIn(max = room)
+            .then(
+                if (scrolls == null) Modifier
+                else
+                    Modifier.onGloballyPositioned {
+                        val top = it.positionInWindow().y
+                        rest.placed(top, top + it.size.height, scrolls())
+                    }
+            )
             .testTag("request")
             .semantics {
                 contentDescription = "Request from the agent"
@@ -224,7 +241,7 @@ private fun RequestBody(
                 if (read.message != NEWER_REQUEST)
                     Action("Try again", "retry-request") { request.retry(live) }
             }
-            if (details != null) RequestBody(details, request)
+            if (details != null) RequestBody(details, request, live, ask.inProject)
         }
         if (guard.covered) MessageLine(COVERED)
     }
@@ -271,7 +288,7 @@ private fun RequestTop(ask: Ask, color: Color, announce: Boolean, collapse: () -
         ) {
             Icon(ask.icon, contentDescription = null, Modifier.size(20.dp), tint = color)
             Text(
-                remember(ask.title) { revealHidden(ask.title) },
+                shownTitle(ask),
                 Modifier.weight(1f).semantics {
                     heading()
                     if (announce) liveRegion = LiveRegionMode.Polite
@@ -390,8 +407,11 @@ private fun Ask.short(): Pair<String, String> =
                 val answered =
                     asked.questions.indices.count { index ->
                         val response = request?.responses?.getOrNull(index) ?: return@count false
+                        val given =
+                            if (inProject && asked.single != null) response.withoutChoice()
+                            else response
                         !request.waitingForFiles(index) &&
-                            response.answer().fits(asked.questions[index])
+                            given.answer().fits(asked.questions[index])
                     }
                 (if (count == 1) "A question" else "$count questions") to
                     (if (answered == 0) asked.brief() else "$answered of $count answered")
@@ -454,7 +474,12 @@ internal fun Explained(text: String) =
 
 /** What [details] ask for, in full. Questions are answered in it. */
 @Composable
-internal fun RequestBody(details: RequestDetails, request: PendingRequest) {
+internal fun RequestBody(
+    details: RequestDetails,
+    request: PendingRequest,
+    live: Connected? = null,
+    inProject: Boolean = false,
+) {
     when (details) {
         is RequestDetails.Secret -> {
             ProvideTextStyle(requestTitle) { Revealed(details.label) }
@@ -462,6 +487,7 @@ internal fun RequestBody(details: RequestDetails, request: PendingRequest) {
             Explained("The agent gets the value. This app does not keep it.")
         }
         is RequestDetails.Approval if details.installsTools -> ToolsAsked(details, request)
+        is RequestDetails.Approval if details.message != null -> MessageAsked(details)
         is RequestDetails.Approval -> {
             details.agentWords()?.let { Explained(it) }
             Subject(details.subject)
@@ -477,9 +503,22 @@ internal fun RequestBody(details: RequestDetails, request: PendingRequest) {
             Wrapped(details.folder)
             details.why?.let { Explained(it) }
         }
+        is RequestDetails.Questions if inProject && details.single != null -> {
+            val question = details.questions.single()
+            QuestionBox(question, 0) {
+                SingleChoices(question, request, live) { field -> field(Modifier) }
+            }
+        }
         is RequestDetails.Questions ->
             details.questions.forEachIndexed { index, question ->
-                QuestionGroup(request, question, index, request.responses[index], !request.busy) {
+                QuestionGroup(
+                    request,
+                    question,
+                    index,
+                    request.responses[index],
+                    !request.busy,
+                    inProject,
+                ) {
                     request.update(index, it)
                 }
             }
@@ -518,6 +557,7 @@ internal fun RequestButtons(
     request: PendingRequest,
     connection: Connected,
     dispatch: SecretDispatch,
+    inProject: Boolean = false,
 ) {
     val enabled = !request.busy
     fun submit(answer: Answer) = request.answer(connection, answer)
@@ -541,24 +581,39 @@ internal fun RequestButtons(
                     submit(Answer.Trust(true))
                 }
             }
-        is RequestDetails.Questions ->
+        is RequestDetails.Questions -> {
+            val pressed = details.single?.takeIf { inProject }
             ButtonPair {
                 AnswerButton("Dismiss", "dismiss-request", enabled) { submit(Answer.Dismiss) }
-                SendAnswers(details, request, connection, Modifier.fillMaxWidth())
+                if (pressed == null || request.takesWords(pressed))
+                    SendAnswers(
+                        details,
+                        request,
+                        connection,
+                        Modifier.fillMaxWidth(),
+                        inWords = pressed != null,
+                    )
+                else Spacer(Modifier)
             }
+        }
     }
 }
 
-/** Sends what the person chose and wrote, once every question has an answer. */
+/**
+ * Sends what the person chose and wrote, once every question has an answer. With [inWords] it sends
+ * only what they wrote.
+ */
 @Composable
 internal fun SendAnswers(
     details: RequestDetails.Questions,
     request: PendingRequest,
     connection: Connected,
     modifier: Modifier = Modifier,
+    inWords: Boolean = false,
 ) {
     val responses = request.responses
-    val answer = Answer.Questions(responses.map { it.answer() })
+    val answer =
+        Answer.Questions(responses.map { (if (inWords) it.withoutChoice() else it).answer() })
     val disabled =
         when {
             request.busy -> "Sending the answer."
@@ -574,6 +629,7 @@ internal fun SendAnswers(
         disabled == null,
         Look.FILLED,
     ) {
+        if (inWords) request.update(0) { it.withoutChoice() }
         request.answer(connection, answer)
     }
 }
@@ -728,13 +784,11 @@ private fun ApprovalButtons(
 }
 
 @Composable
-private fun QuestionGroup(
-    request: PendingRequest,
+private fun QuestionBox(
     question: Question,
     index: Int,
-    response: Response,
-    enabled: Boolean,
-    update: ((Response) -> Response) -> Unit,
+    modifier: Modifier = Modifier,
+    answers: @Composable () -> Unit,
 ) {
     val title = remember(question) { revealHidden(question.text) }
     Column(
@@ -744,7 +798,7 @@ private fun QuestionGroup(
                 contentDescription = title.text
                 isTraversalGroup = true
             }
-            .then(if (question.multiple) Modifier else Modifier.selectableGroup())
+            .then(modifier)
     ) {
         question.header?.let { Explained(it) }
         Text(
@@ -753,11 +807,33 @@ private fun QuestionGroup(
             inlineContent = marks,
             style = requestTitle,
         )
+        answers()
+    }
+}
+
+@Composable
+private fun QuestionGroup(
+    request: PendingRequest,
+    question: Question,
+    index: Int,
+    response: Response,
+    enabled: Boolean,
+    inProject: Boolean,
+    update: ((Response) -> Response) -> Unit,
+) {
+    QuestionBox(
+        question,
+        index,
+        if (question.multiple) Modifier else Modifier.selectableGroup(),
+    ) {
         if (question.multiple && question.minItems == null && question.maxItems == null)
             Explained("Choose one or more")
         for ((i, option) in question.options.withIndex()) {
             val selected = option.label in response.selected
-            val label = remember(option) { revealHidden(option.label) }
+            val words =
+                remember(option, inProject) {
+                    if (inProject) choiceWords(option.label) else ChoiceWords(option.label, false)
+                }
             val description = remember(option) { option.description?.let(::revealHidden) }
             if (i > 0) HorizontalDivider()
             val choose = { update { it.choose(option.label, question.multiple) } }
@@ -773,18 +849,14 @@ private fun QuestionGroup(
                     .then(action)
                     .semantics {
                         contentDescription =
-                            listOfNotNull(label, description).joinToString("\n") { it.text }
+                            listOfNotNull(words.spoken, description?.text).joinToString("\n")
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (question.multiple) Checkbox(selected, null, enabled = enabled)
                 else RadioButton(selected, null, enabled = enabled)
                 Column(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp)) {
-                    Text(
-                        label,
-                        Modifier.clearAndSetSemantics { text = label },
-                        inlineContent = marks,
-                    )
+                    ChoiceLabel(words)
                     description?.let {
                         Text(
                             it,

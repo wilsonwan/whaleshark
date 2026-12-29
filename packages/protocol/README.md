@@ -94,7 +94,8 @@ An app that can draw a page of a session out of sight, and whose carrier reports
 | `mode_unavailable`       | The agent does not offer the mode, or its agent refused the switch. For `sessions.start` and `sessions.setMode`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `too_many_sessions`      | The server already holds its most sessions that are not archived, 2,000. For a `sessions.start`, a `sessions.archive` with `archived` `false`, and a `sessions.send` to an archived session.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `session_archived`       | A `sessions.pin` with `pinned` `true`, a `sessions.snooze` with a time, or a `sessions.compact`, for an archived session.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `project_paused`         | A message, an answer, a start, `missions.startThreads`, `missions.changeTask`, `missions.goOn` or `missions.tellNews` in a mission that is paused. Its message is written for people and agents: "This project is paused. Resume it to go on." See [Missions](#missions).                                                                                                                                                                                                                                                                                                                           |
+| `project_paused`         | A message, an answer, a start, `missions.startThreads`, `missions.changeTask`, `missions.addSession`, `missions.goOn` or `missions.tellNews` in a mission that is paused. Its message is written for people and agents: "This project is paused. Resume it to go on." See [Missions](#missions).                                                                                                                                                                                                                                                                                                    |
+| `mode_too_high`          | A `missions.addSession` without `lowerMode` for a session whose permission mode is higher than that of the coordinator. A client can ask the person and call again with `lowerMode` `true`.                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `too_many_subscriptions` | A `timeline.subscribe` for a new session on a connection that already follows 100 timelines.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `queue_full`             | A `sessions.send` with `delivery` `queue` or `steer` while a turn runs and the session's queue holds 20 entries, or the server's queues hold 1,000.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `unsupported`            | A `sessions.send` with `delivery` `steer` while a turn runs, for an agent that does not offer steering. An `agents.models`, a `sessions.start` with a `model` or a `sessions.setModel`, for an agent that does not declare `models`. A `sessions.compact` for an agent that does not declare `compact`. A `sessions.send` with an attachment of a kind the agent does not take: it does not declare `images` or `files`.                                                                                                                                                                            |
@@ -163,7 +164,7 @@ The server also treats any message of a known type other than `hello` before the
 - Each side sends its preamble and hello as soon as the connection is open, without waiting for the other's.
 - The protocol major version is `protocolMajor` in `src/version.ts`, starting at 1. There is no minor version.
 - Two peers can talk when their major versions are equal. Nothing else is compared. When they differ, the side that sees it sends `bye` with `incompatible` and closes. The peer has still received this side's hello, so it knows the other version and can offer an update.
-- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). With `hub-devices`, a person can [approve a device at the hub](#devices-of-the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). With `guests-outside` it can let guests in from outside of its computer, see [Guests from outside](#guests-from-outside). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, and with `mission-conversation-search` inside those of one mission, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-pair`, it pairs with a phone by a code, see [Pairing with a phone](#pairing-with-a-phone). With `device-tools`, it installs the tools for devices, see [Installing the tools](#installing-the-tools). With `builds`, its agents offer builds and it opens them on devices, see [Builds to try](#builds-to-try). With `build-files`, it also sends the file of a build. With `proofs`, its agents show finished work, see [Finished work](#finished-work). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). One that announces `going-back` lets a session go back to an earlier message, see [Going back to a message](#going-back-to-a-message). One that announces `keep-runs` answers `sessions.keep`, see [Sessions of automations](#sessions-of-automations). One that announces `missions` keeps streams of work with a coordinator, see [Missions](#missions). With `mission-notices`, a person chooses how much each of them notifies, see [Notifications of a mission](#notifications-of-a-mission). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
+- Each side announces the feature flags it supports. A feature is used on a connection only when both sides announced it: `featuresInUse` computes them from the two hellos. `dictation` says that the server transcribes speech, with the methods in [Dictation](#dictation). A server that announces `schedule-checks` runs [schedule checks](#schedule-checks) before delivering prompts. One that announces `project-icons` answers [`projects.icon`](#a-projects-icon). With `automation-notifications`, it also notifies about failed automation runs, see [Automation notifications](#automation-notifications). One that announces `git-folders` finds repositories, see [Git folders](#git-folders). `favorites` says that the server keeps the starred models, see [Favorite models](#favorite-models). One that announces `read-aloud` reads text aloud, see [Read aloud](#read-aloud). One that announces `session-links` links several pull requests and issues to a session, see [Session links](#session-links). One that announces `phones` lets phones in with a code, see [Phones](#phones). With `phone-names`, a phone tells it its name, see [Phones](#phones). With `audio-attachments`, a client can send [recordings](#recordings). One that announces `saved-settings` keeps a copy of the settings that follow a person, see [Keeping settings the same](#keeping-settings-the-same). A client that announces `grown-items` takes [grown items](#grown-items). One that announces `timeline-edits` gives [only the edits](#fetching-only-the-edits) of a timeline. A server that announces `github-sign-in` signs in to GitHub, see [Sign in to GitHub](#sign-in-to-github). A server that announces `new-folder` makes folders for new projects, and with `first-commit` they start with a commit, see [Making a new folder](#making-a-new-folder). One that announces `github-repositories` lists the repositories of the signed-in GitHub account and chooses where a clone goes, see [Repositories on GitHub](#repositories-on-github). One that announces `other-computers` describes its computer for the other devices and carries their requests for access, see [The person's computers](#the-persons-computers). One that announces `hub` can collect the notices of the person's other computers, see [The hub](#the-hub). With `hub-devices`, a person can [approve a device at the hub](#devices-of-the-hub). One that announces `hub-reach` lets devices reach computers through the hub, see [Reaching computers through the hub](#reaching-computers-through-the-hub). One that announces `guests` can let a guest watch a session in a browser, see [Guests](#guests), and with `guest-notices` it also notifies about that. With `change-notices` it notifies about what changed on the person's computers, see [Notifications about changes](#notifications-about-changes). With `guest-loans` it lends sessions to its hub for that, see [Sessions of other computers](#sessions-of-other-computers). With `guests-outside` it can let guests in from outside of its computer, see [Guests from outside](#guests-from-outside). One that announces `image-read` gives the pictures of a session to a client that shows them, see [Pictures](#pictures). One that announces `session-ports` lists the ports of a session's programs, see [The ports of a session](#the-ports-of-a-session). One that announces `queue-edits` changes a queued message in its place, see [The follow-up queue](#the-follow-up-queue). One that announces `message-keys` takes a message that is sent twice only once, see [Sending a message once](#sending-a-message-once). One that announces `conversation-search` finds words inside conversations, and with `mission-conversation-search` inside those of one mission, see [Searching conversations](#searching-conversations). One that announces `shared-projects` tells which projects are the same on several computers, see [One project on several computers](#one-project-on-several-computers). One that announces `file-names` says which files the names in a text mean, see [`files.locate`](#fileslocate). One that announces `project-places` says where projects may come from, see [Where projects come from](#where-projects-come-from). One that announces `project-choices` keeps what was chosen for one project, see [Choices of a project](#choices-of-a-project). With `git-text-rules`, it writes commits and pull requests as the person says, see [Settings](#settings). One that announces `devices` shows the devices of its computer, see [Devices](#devices). One that announces `device-input` takes touches for them, see [Touching a device](#touching-a-device). With `device-pair`, it pairs with a phone by a code, see [Pairing with a phone](#pairing-with-a-phone). With `device-tools`, it installs the tools for devices, see [Installing the tools](#installing-the-tools). With `builds`, its agents offer builds and it opens them on devices, see [Builds to try](#builds-to-try). With `build-files`, it also sends the file of a build. With `proofs`, its agents show finished work, see [Finished work](#finished-work). With `device-use`, it says which agent uses a device, see [Agents and the person](#agents-and-the-person). One that announces `going-back` lets a session go back to an earlier message, see [Going back to a message](#going-back-to-a-message). One that announces `keep-runs` answers `sessions.keep`, see [Sessions of automations](#sessions-of-automations). One that announces `missions` keeps streams of work with a coordinator, see [Missions](#missions). With `mission-notices`, a person chooses how much each of them notifies, see [Notifications of a mission](#notifications-of-a-mission). A phone that announces `agent-fields` sends back the fields of `agentPreferences` that it does not know, and so the variables of each agent. When an Android app without it saves `agentPreferences`, the server keeps each agent's variables as they are.
 
 ## Methods and events
 
@@ -175,7 +176,8 @@ The server also treats any message of a known type other than `hello` before the
 | `folders.repositories`    | `place`.                                                                                          | `home`, `folders`, `complete` and `windows`. See [Git folders](#git-folders).                                                     |
 | `server.activity`         | None.                                                                                             | `busy`, `midStep`. See [What a restart would interrupt](#what-a-restart-would-interrupt).                                         |
 | `projects.add`            | `path`: a path.                                                                                   | `project`: the new project's `id`, `name` and `path`. See [Projects](#projects).                                                  |
-| `projects.create`         | `name` and optional `parent`. See [Making a new folder](#making-a-new-folder).                    | `project`: the new project's `id`, `name` and `path`.                                                                             |
+| `projects.create`         | `name` and optional `parent`. See [Making a new folder](#making-a-new-folder).                    | `project`: the new project's `id`, `name` and `path`. `noCommit`, if it has no first commit.                                      |
+| `projects.freeName`       | `name` and optional `parent`. See [Making a new folder](#making-a-new-folder).                    | `name`: the first one that nothing has there.                                                                                     |
 | `projects.clone`          | `url` and optional `parent` and `name`. See [Cloning a project](#cloning-a-project).              | `clone`, the job's UUID.                                                                                                          |
 | `projects.repositories`   | None.                                                                                             | `projects`: those cloned from GitHub. See [Repositories on GitHub](#repositories-on-github).                                      |
 | `projects.bring`          | `address` or `folder`. See [One project on several computers](#one-project-on-several-computers). | `project`, the id of the one that is there, or `clone`, the UUID of the job that brings it.                                       |
@@ -184,7 +186,7 @@ The server also treats any message of a known type other than `hello` before the
 | `projects.missing`        | `project`: a project's id.                                                                        | `missing`: whether its path no longer names a folder.                                                                             |
 | `projects.relocate`       | `project`, `path` and, after a warning, `confirm`.                                                | `warning` and `confirm` are empty after the change. `missing` names the worktree folders Git could not find.                      |
 | `projects.toTrust`        | `project`: a project's id.                                                                        | `holds`: whether its folder holds something to trust. See [Project trust](#project-trust).                                        |
-| `projects.setChoices`     | `project` and one or more of `startAgent`, `startMode` and `icon`.                                | An empty object. See [Choices of a project](#choices-of-a-project).                                                               |
+| `projects.setChoices`     | `project` and one or more of `startAgent`, `startMode`, `icon`, `commands` and `gitText`.         | An empty object. See [Choices of a project](#choices-of-a-project).                                                               |
 | `projects.icons`          | `project` and optional `types`.                                                                   | `icons`: the pictures that may be its icon. See [Choices of a project](#choices-of-a-project).                                    |
 | `projects.setApart`       | `project`: a project's id. `apart`: a boolean.                                                    | An empty object. See [One project on several computers](#one-project-on-several-computers).                                       |
 | `clones.subscribe`        | None.                                                                                             | `clones`, the running and recently ended clones.                                                                                  |
@@ -552,11 +554,15 @@ The server looks in the project's folder first, then in folders with names such 
 
 A server that has this announces `project-choices`. With an older server, a client does not offer them.
 
-`projects.setChoices` takes `{ project, startAgent?, startMode?, icon?, commands? }`, at least one of them, and replies with an empty object. `null` takes a choice back, and one left out stays. The project's `data` in the directory carries each choice that was made.
+`projects.setChoices` takes `{ project, startAgent?, startMode?, icon?, commands?, gitText? }`, at least one of them, and replies with an empty object. `null` takes a choice back, and one left out stays. The project's `data` in the directory carries each choice that was made.
 
 - With `folder-commands`, `commands` holds up to 20 pairs of `name` and `line` on this computer. Names are distinct and at most 32 characters. Each line holds one command of up to 1,024 characters. An empty list clears them.
+  - `expectedCommands` is the list that the person changed. When the saved one has another order, name or line, the server answers `conflict` and changes nothing.
+  - With `command-pages`, each command can have a `page`: the address of its web page on the session's computer, for example `http://localhost:5173/admin`. It is `http` or `https` on `localhost`, `127.0.0.1` or `[::1]`, in at most 2,048 printable ASCII characters without a space or a backslash. `readCommandPage` makes it from what a person types. In the directory it is absent when there is none, and a client that cannot read it leaves out only this field.
+  - A client that knows `page` sends it for each command in both lists, with `null` for none. One that leaves it out does not know it: the command then keeps the page of the saved command with its name, or else that of the saved command with its line, unless that one's name is still in the list. In `expectedCommands` the server compares `page` only where it is present.
 - `startAgent` is the agent and model of the project's new sessions, in the form of the setting [`newSessionAgent`](#settings). It counts before that setting, on every computer of the person. A client starts with the setting of the computer where that agent or model is not available, and leaves the choice as it is.
 - `startMode` is the [permission mode](#permission-modes) of its new sessions on this computer. `sessions.start` without a `mode` takes it before `defaultPermissionMode`. It stays with its computer.
+- With `git-text-rules`, `gitText` is `{ style, rules }` for the commits and pull requests of the project, on every computer of the person. `style` is `inherit` or a value of [`gitTextStyle`](#settings), and `rules` is as `gitTextRules`. With `inherit`, as without a `gitText`, the settings of the computer count. Otherwise both come from the project. `rules` stays with every style, so a client sends what is there when it changes only the style.
 - `icon` is a picture by its path in the project, with `/` between the names, at most 1,024 bytes, or an empty string for the project's letter. `projects.icon` then gives that picture. When the picture is not there or the client cannot draw it, it gives the best other one.
 
 `projects.icons` takes `{ project, types? }`, as `projects.icon` does, and returns `{ icons }`: at most 12 pictures from the places where the server looks for an icon, the best first and each once. Each has its `path`, `version`, `type` and `data`. Together they have at most 512 KiB, and a picture that no longer fits is left out. Only these pictures can be the icon.
@@ -582,10 +588,24 @@ With `no-folder`, `sessions.start` takes `"no-folder"` as the project for a fres
 `projects.create` takes `{ name, parent? }`, makes the folder and adds it as a project. It returns `{ project }`. A server that has it announces `new-folder`. With an older server, a client does not offer it.
 
 - Without `parent`, the folder goes into the [folder for new projects](#where-projects-come-from), which the server makes when it is missing. A `parent` must exist and be writable.
-- The name follows the rules for the folder of a [clone](#cloning-a-project). An existing entry of any kind gives `already_exists` and stays as it is.
+- The name follows the rules for the folder of a [clone](#cloning-a-project). An existing entry of any kind gives `already_exists` and stays as it is. So does a name that a project has there, also when its folder is gone.
 - The project is `trusted` from the start, because its folder is new and empty. Only a folder made inside a project that is not trusted gets the default trust, like one that existed before.
 - The checks of `projects.add` hold too. When one refuses the new folder, the server removes the folder again.
-- The server then runs `git init` in the folder, for at most 5 seconds, and makes no commit. When Git is missing or fails, the project stays without Git and the request still succeeds.
+- The server then writes a `README.md` with the name of the folder as its heading and runs `git init`, for at most 5 seconds. When Git is missing or fails, the project stays without Git and the request still succeeds.
+
+A server that announces `first-commit` also makes the first commit, for every client, before it adds the project. The commit holds only `README.md` and has the message `First commit`. The person's settings count, also signing and hooks. Git has 10 seconds for it.
+
+When there is no commit, the request still succeeds and the result has `noCommit`, `{ reason, message? }`:
+
+| `reason`   | Meaning                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `identity` | Git has no name or no email address for commits there. The server never lets Git make one up. The README stays untracked. |
+| `no-git`   | Git is missing, too old, or could not start in the folder.                                                                |
+| `failed`   | Anything else, such as a hook, signing or the time limit. `message` has Git's own reason, at most 500 characters.         |
+
+A client treats a reason that it does not know as `failed`.
+
+`projects.freeName` takes `{ name, parent? }`, with the rules of `projects.create` for both, and returns `{ name }`: the first of `name`, `name-2` to `name-99` that nothing has there. A file, a link that leads nowhere and the missing folder of a project count too. Where a number would make the name longer than 255 bytes, characters are cut from the end of the name first. It makes nothing: when the folder for new projects is missing, the name is free. It fails with `already_exists` when all are taken. `projects.create` never chooses another name, so a client sends the name that it shows. With a server that does not announce `first-commit`, a client does not call it.
 
 ### Repositories on GitHub
 
@@ -658,7 +678,7 @@ The server reads the remotes when the first app connects, again when one connect
 
 Only `https` and `ssh` addresses are taken. The server takes the address apart and clones the one it puts together itself. Everything else gives `invalid_url`. A port counts for the clone but not for the key.
 
-The name of a project, its icon, the agent and model of its new sessions and whether they start in a worktree are the same on every computer. The server keeps them among the [saved settings](#keeping-settings-the-same), as `projectNames`, `projectIcons`, `projectAgents` and `projectWorktrees`, for example `server.projectNames/<sharedKey>`, and clients carry them from server to server. `projects.rename`, `projects.setChoices` and `projects.setWorktreeSettings` change them. An icon or agent that was taken back is kept as `false`. A server that meets a project for the first time takes the shared value. When there is none, it offers its own, if a person chose it, with a stamp of no date and the time the project was last used. So a dated change always wins, and otherwise the computer that was used last. Trust, permissions and variables are never among them.
+The name of a project, its icon, the agent and model of its new sessions, whether they start in a worktree and how its commits and pull requests are written are the same on every computer. The server keeps them among the [saved settings](#keeping-settings-the-same), as `projectNames`, `projectIcons`, `projectAgents`, `projectWorktrees` and `projectGitText`, for example `server.projectNames/<sharedKey>`, and clients carry them from server to server. `projects.rename`, `projects.setChoices` and `projects.setWorktreeSettings` change them. An icon, an agent or a `gitText` that was taken back is kept as `false`. A server that meets a project for the first time takes the shared value. When there is none, it offers its own, if a person chose it, with a stamp of no date and the time the project was last used. So a dated change always wins, and otherwise the computer that was used last. Trust, permissions and variables are never among them.
 
 A client removes the shared settings of a key that no computer of the person has any more, once they are unchanged for 30 days, and only while every computer it knows is connected. Servers and clients forget such a removal after 180 days.
 
@@ -669,7 +689,8 @@ A client removes the shared settings of a key that no computer of the person has
 | Field             | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`              | The agent's id, as `sessions.start` takes it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `name`            | Its display name, for people.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `name`            | Its display name, for people: the person's own in `agentDetails`, or else the usual one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `usualName`       | The name without the person's choice, only with an own `name`. Texts about the program itself, such as `message`, use this one. Absent from an older server.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `state`           | `ready`, `missing`, `outdated`, `signed-out` or `unknown`, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `signInUnknown`   | `true` only with `ready`, when the server could not learn whether anyone is signed in. The agent can start a session. A client shows it as installed and offers the sign-in. Absent otherwise, and from an older server.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `version`         | The agent's version as the check read it, or `null`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -700,7 +721,7 @@ A later version adds a key to `capabilities` by growth. A client ignores a key i
 
 ### Agent setup
 
-An agent without `setup` offers neither action. In `setup`, `install` and `signIn` are each an object or `null`. Both have `command` (up to 500 characters) and `docs` (an HTTPS address of up to 300). A null install command offers the documentation alone. Sign-in may have null documentation. Its `provider` boolean says whether the person must supply the name shown as `<provider>`. `unattended: true` in `install` means that an install never asks anything: a client starts it with one press and shows no input. Without it, as from an older server, the installer may ask, and a client offers input.
+An agent without `setup` offers neither action. In `setup`, `install` and `signIn` are each an object or `null`. Both have `command` (up to 500 characters) and `docs` (an HTTPS address of up to 300). A null install command offers the documentation alone. `preparation` in `install`, up to 300 characters for people, says what the server does before it runs the command, and is absent when there is nothing and from older servers. Sign-in may have null documentation. Its `provider` boolean says whether the person must supply the name shown as `<provider>`. `unattended: true` in `install` means that an install never asks anything: a client starts it with one press and shows no input. Without it, as from an older server, the installer may ask, and a client offers input.
 
 Only a connected app can call `agents.setupStart`. Use action `install` for a missing, outdated or unknown agent, or `signIn` for an agent that is neither missing nor outdated. Supply `provider` only when required, as 1 to 64 ASCII letters, digits, dots, underscores or hyphens starting with a letter or digit. Up to four runs share the machine, one per agent and one install in total. Another install is accepted and waits for the one before it. It takes none of the four places until it starts. A second start of an install that runs or waits gives the same run. An agent that is there is updated with its own updater, once no turn of that agent is running.
 
@@ -741,16 +762,16 @@ A list holds at most 100 models, and the server keeps the first 100. The schema 
 
 A session is a conversation with one agent, in one project's folder. The server owns it, runs its agent, and keeps its timeline. A client sees sessions only through the directory, as entities of the kind `session`, and reads a timeline with `timeline.fetch`. Closing a client stops nothing.
 
-| `state`     | Meaning                                                                              |
-| ----------- | ------------------------------------------------------------------------------------ |
-| `idle`      | Started, and no turn has run yet.                                                    |
-| `working`   | A turn is running, and waits on no request.                                          |
-| `needs-you` | A turn is running and waits on at least one open request, see [Requests](#requests). |
-| `done`      | The last turn ended normally.                                                        |
-| `stopped`   | The last turn was stopped by the user, or cut by a server stop or crash.             |
-| `error`     | The last turn failed, or the agent could not start or ended during the turn.         |
+| `state`     | Meaning                                                                                                                                                          |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idle`      | Started, and no turn has run yet.                                                                                                                                |
+| `working`   | A turn is running, and waits on no request.                                                                                                                      |
+| `needs-you` | At least one request is open, see [Requests](#requests). A turn runs and waits on it, or no turn runs and something in the background or the server itself asks. |
+| `done`      | The last turn ended normally.                                                                                                                                    |
+| `stopped`   | The last turn was stopped by the user, or cut by a server stop or crash.                                                                                         |
+| `error`     | The last turn failed, or the agent could not start or ended during the turn.                                                                                     |
 
-A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn.
+A later version adds a state by growth. A client that meets a `state` it does not know treats the session as `idle`, and `sessionStateSchema` reads it as `idle`. A client that meets `needs-you` knows it. `needs-you` counts as a running turn wherever this document speaks of `working`: a send fails with `session_busy`, and a stop ends the turn. When no turn runs, a send starts one, and a stop cancels the server's question.
 
 - A session’s `startedBy` is the id of the session whose agent started it. It is `null` for a session a person started. Read a missing field from an older server as `null`. A top-level session started by an agent belongs to the user, and the turns that the agent starts there report to it (see [Sessions that an agent starts](#sessions-that-an-agent-starts)). A subagent has a `parent` equal to its `startedBy`. Treat an absent or null `parent` as top-level. A subagent inherits its parent’s working folder unless it owns a worktree. Its permission mode cannot exceed its parent’s current mode. Its turn result goes to the parent. It never continues automatically after a usage limit.
 - Three integer settings limit subagents. `subagentDepth` counts all launcher links (1 to 8, default 4), `subagentsRunning` limits running direct children including holds (1 to 16, default 4), and `subagentFailures` stops further starts after consecutive failures (1 to 10, default 3).
@@ -825,7 +846,7 @@ pending record.
 
 ### Quoted answers
 
-With `quote-places`, `sessions.send`, `sessions.editQueued` and `sideChats.send` can carry `quotes`, up to 64 places in the same session or side chat. Each names the answer by `item` and `seq` and covers the quote in `text` from `start` to just before `end`, counting UTF-16 units from zero, including the quote marks. The `user` item keeps the places that still exist. The agent gets the same text as before.
+With `quote-places`, `sessions.send`, `sessions.editQueued` and `sideChats.send` can carry `quotes`, up to 64 places in the same session or side chat. Each names the answer by `item` and `seq` and covers the quote in `text` from `start` to just before `end`, counting UTF-16 units from zero, including the quote marks. The `user` item keeps the places that still exist. The agent gets the same text as before. What the person says about one quote is ordinary text right below it, a paragraph of its own, outside `start` and `end`.
 
 ### Sending a message once
 
@@ -928,7 +949,7 @@ With `held-messages`, a follow-up with `held: true` may already have reached the
 - Before delivering an agent’s queued message or deferred steer, the server checks that the target’s permission mode is no higher than the sender’s mode both now and when it sent the message. If the check fails, the server holds the message back and adds a notice.
 - A held message appears as a `follow-up` and can be removed. The server skips it when draining the queue, even after a restart.
 - After a turn that ends in any other way, stopped, failed or interrupted, the queue waits and nothing is sent. The next turn that ends normally drains it again.
-- After a server restart, the queue waits too: nothing is sent on its own, and a turn that ended normally before the restart is not settled again.
+- After a server restart, the queue waits too: nothing is sent on its own, and a turn that ended normally before the restart is not settled again. A turn that goes on after the restart, or a [compaction](#compaction) that is done again, drains the queue when it ends normally.
 - Draining needs no client.
 - When the next turn cannot start, as when the agent's program is missing, the turn fails and the queue waits.
 
@@ -977,6 +998,12 @@ A conversation is compacted when its agent summarises it to free context. `sessi
 
 A compaction, asked for or done by the agent on its own, is a `compaction` item on the timeline, see [Timeline items](#timeline-items). The server adds it as `running` and changes it when the compaction ends. The settling of a turn changes every `compaction` item still `running` to `cancelled`.
 
+A compaction that a person asked for, with `sessions.compact` or with a message that begins with `/compact` and has no attachments, is done again when a restart of the server cut it off:
+
+- The session is held as `working` for about 15 seconds after the start. Then a new turn begins with a `notice` item that has `startsTurn`, and the agent compacts, or gets the same `/compact` message once more without a second `user` item. The queue drains after it as after any turn. The item of the first try stays `cancelled`.
+- After a stop that the server was told to make, as for an update, this happens at each start. After a crash it happens once: when a crash cuts off that repeat too, the session stays `stopped` and the queue waits.
+- Stopping the session, pausing its project, or any other turn that begins ends the wait for good. So does a start after which the compaction cannot be repeated, as when the session is archived. One that a person was stopping when the server ended is not done again.
+
 ### The plan
 
 A session's `plan` is the to-do list its agent keeps: its steps in order, each with a `text` and a `state` of `todo`, `doing` or `done`. Each list the agent reports replaces the one before. The server reads it from what each agent reports: an ACP agent's `plan` updates, Codex's `turn/plan/updated` notifications and an older Claude Code's TodoWrite calls. The field is absent while the agent has reported none, and from older servers. The server keeps at most 30 steps, each at most 200 characters, and drops control characters. A later server may send a state that is not in this list: read it as `todo`. The plan stays with the session across restarts.
@@ -1023,7 +1050,7 @@ A list holds at most 500 commands, and the server keeps the first 500. A command
 
 Each session has one read mark, on the server, which every client sees: `unread` in the directory.
 
-- **Unread by activity.** A turn's end, whatever its outcome, including a turn the server records as interrupted at start, and the session becoming `needs-you`, make the session unread, in the same transaction. The server remembers the session's timeline `seq` after the change.
+- **Unread by activity.** A turn's end, whatever its outcome, including a turn the server records as interrupted at start, and the session becoming `needs-you`, make the session unread, in the same transaction. The server remembers the session's timeline `seq` after the change. A snooze that ends by the clock does the same with the present `seq`, see [Snoozes](#snoozes).
 - **Unread by the user.** `sessions.markUnread` makes the session unread as the user's own mark. Activity on a session the user marked unread keeps the user's mark.
 - **Read.** `sessions.markRead` without `seq` makes the session read, whatever made it unread. A client sends it when the user opens the session. With `seq`, the `seq` up to which the client has shown the session's timeline, it makes the session read only when activity at or below that `seq` made it unread; it leaves the user's own mark, and activity after the `seq`. A successful `sessions.send` from a person makes the session read. An agent’s message or answer leaves the mark alone.
 - A call that leaves the mark as it was makes no directory change. Starting, archiving, unarchiving, pinning, snoozing and renaming leave the mark as it is.
@@ -1047,6 +1074,8 @@ Each session has one read mark, on the server, which every client sees: `unread`
 - Snoozing an archived session fails with `session_archived`. A session may be snoozed in any state, and while pinned.
 - A snoozed session wakes when the server's clock reaches `snoozedUntil`, when one of its turns ends, when a person’s `sessions.send` succeeds, and when it is woken. Needing the user and starting a turn do not wake it.
 - The server checks snoozes at their time and at least once a minute, so a clock that jumps, or a machine that slept, wakes them within a minute. At start, before it listens, it wakes every session whose time passed while it was stopped; that change is in the snapshot, and no event is sent for it.
+- When a snooze ends by the clock, that same change makes the session unread by activity and sets `wokeAt`, the time it ended, in milliseconds since the epoch. `lastActivity` stays. This is only for sessions in the person's own list: not for one with a `parent` or a `mission`, and for one with a `schedule` only when it is `kept`. Waking a session in any other way sets no `wokeAt`. The field is absent while the session is snoozed or archived, once `lastActivity` is later than it, and from older servers. No notification is sent for it.
+- An app shows a session as back from its snooze while it has a `wokeAt` not before `lastActivity` and is unread. Reading the session ends that, as any [read mark](#read-marks).
 
 ### Archiving
 
@@ -1152,6 +1181,10 @@ The machine's default settings are one entity of the kind `settings`, with the i
 | `branchPrefix`          | The prefix of formed branch names. `whaleshark/` at first.  |
 | `branchNaming`          | How branch names are formed. `prefix` at first.             |
 | `branchInstructions`    | What `custom` branch names follow. Empty at first.          |
+| `gitTextStyle`          | How commits and pull requests read. `repository` at first.  |
+| `gitTextRules`          | What `custom` commits and pull requests follow. Empty.      |
+| `pullRequestTemplate`   | Whether the repository's template is used. `true` at first. |
+| `dropAgentCredit`       | Whether merges lose credit for agents. `false` at first.    |
 | `displayName`           | The name people see for the machine. Not set at first.      |
 | `displayIcon`           | The icon people see for the machine. Not set at first.      |
 
@@ -1160,6 +1193,7 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - `keepRecord` is an optional boolean, `true` at first and absent from older servers. While it is on, the server keeps a record of what happened and how long it took in `record` in its data folder: at most 32 MiB, on that computer only, with no messages, names, paths or error texts. Setting it to `false` deletes the record. Only a person can read or change it.
 - `updateByItself` is an optional boolean, `true` at first and absent from older servers. While it is on, an app that carries a newer release of the same channel may update the server without a press, once nothing runs there. The server itself never looks for a release, and no method starts an update: an app does that through its SSH access. Agents cannot change it.
 - `onlyModels` limits agents to some of their models. It has a list of model ids for each agent it names, at most 500, and takes at most 32 KiB encoded. It is `{}` at first and absent from older servers, and a client sends it only to a server that gives it. For an agent with a list, pickers show only the models in it, without those in the agent's `hidden` of `agentPreferences`, so a model the agent adds later is left out. For an agent without one they show all but the `hidden` ones. A model that a session uses is always shown. `onlyModels` is a setting of its own because a client reads `agentPreferences` strictly: with a field it does not know in there it could not read the settings, and it would drop the field when it saves. A client that does not know `onlyModels` shows more models than were chosen, and leaves the lists as they are.
+- `agentDetails` has what a person chose for an agent beside its preferences, by agent id: `name`, 1 to 40 characters without control characters or white space at the ends; `colour`, `#` and six lower-case hexadecimal digits; and `removed`, always `true`, after the person took the agent out of the list on this computer. Each may be absent, for the usual name, the usual look and an agent that was not removed, and an agent without any is left out. It holds at most 64 agents and takes at most 8 KiB encoded. It is `{}` at first and absent from older servers, and a client sends it only to a server that gives it, always with `changed.agentDetails`, the ids of the agents that it changed, so that two devices can change different agents at once. A reader ignores fields that it does not know. Only a person can read or change it. An agent counts as removed only while it is also `off` in `agentPreferences`, so a client that does not know the setting shows it as turned off and brings it back when it turns it on. Nothing is uninstalled. The colours that both apps offer are `agentColours` in `src/agent-details.ts`. What a client draws is moved lighter or darker until it stands out from its ground.
 - `settings.update` takes one or more settings by name and replies with an empty object. A name this version does not know, a value that is not allowed, and an empty object each fail with `invalid_params` and change nothing. It is one directory change, made before the reply.
 - The `data` of the entity takes at most 64 KiB encoded, `maxSettingsBytes`, and later settings keep to it.
 - A client reads `defaultPermissionMode` as an open string, and a `defaultProjectTrust` it does not know as `ask`.
@@ -1175,6 +1209,11 @@ The machine's default settings are one entity of the kind `settings`, with the i
 - `branchPrefix` is at most 50 bytes that form a valid branch name with a slug after them, and may be empty.
 - `branchNaming` is `prefix`, `semantic` or `custom`. With `prefix`, a formed name is `branchPrefix` and a short description, such as `whaleshark/add-search`. With `semantic`, it is the kind of work and a short description, such as `feat/add-search`. With `custom`, it is the whole name a model gives when it follows `branchInstructions`, at most 480 bytes with no control character except line feeds and tabs. With `custom` and no instructions, it is the description alone. An agent's change to `branchInstructions` always requires confirmation.
 - `newSessionAgent`, `worktreeFolder`, `branchPrefix`, `branchNaming` and `branchInstructions` are absent from older servers.
+- `gitTextStyle`, `gitTextRules`, `pullRequestTemplate` and `dropAgentCredit` come with `git-text-rules` and are absent from older servers. A client shows and sends each only for a server that gives it. An agent's change to any of them always requires confirmation.
+  - `gitTextStyle` is `repository`, `conventional` or `custom`. With `repository`, `git.writeMessage` follows the earlier commits. With `conventional`, that message and the title of `pullRequests.generate` have the form `type: what it does` or `type(scope): what it does`. With `custom`, both methods follow `gitTextRules`, and without any text in them they write as with `repository`. A [choice of the project](#choices-of-a-project) counts first.
+  - `gitTextRules` is at most 2,000 bytes with no control character except line feeds and tabs.
+  - With `pullRequestTemplate`, `pullRequests.generate` fills in the template of the repository.
+  - With `dropAgentCredit`, `forge.merge` and `forge.setAutoMerge` leave the lines that credit an agent out of the message of a merge or a squash.
 - `displayName` is at most 64 characters with no control character and no white space at either end. Empty, or absent, means that it is not set. While it is set, the directory gives it as the `name` of the machine, and the change of the machine comes just before the change of the settings. It changes no host name, address, id or path. An agent's change to it always requires confirmation. A server that takes this setting gives its machine a `hostName` in the directory, and a client tells by that whether it can rename the machine.
 - `displayIcon` is one of `server`, `cloud`, `desktop`, `laptop`, `mini-pc`, `workstation`, `linux`, `board` (a Raspberry Pi or other single-board computer) and `container`. Empty, or absent, means that it is not set. The directory gives it as the `icon` of the machine, in one change with `displayName` when both are set at once, just before the change of the settings. An agent's change to it always requires confirmation. A server that takes this setting gives its machine an `icon` in the directory, if only an empty one.
 - Only a person can read or change `agentSettingsAccess` and `agentAnswerScope`. Both are optional on the wire. A missing or invalid stored value uses the default.
@@ -1185,8 +1224,9 @@ The machine's default settings are one entity of the kind `settings`, with the i
 
 Some settings of a server are the same on every computer of the person. `followedSettings` in `src/server-settings.ts` lists them:
 
-- `newSessionAgent`, `branchPrefix`, `branchNaming`, `branchInstructions`, `promptSuggestions`, `continueAfterLimit`, `snoozeUntilLimit`, `worktreeSweep`, `worktreeIdleDays` and `updateByItself`, each as one value.
+- `newSessionAgent`, `branchPrefix`, `branchNaming`, `branchInstructions`, `gitTextStyle`, `gitTextRules`, `pullRequestTemplate`, `dropAgentCredit`, `promptSuggestions`, `continueAfterLimit`, `snoozeUntilLimit`, `worktreeSweep`, `worktreeIdleDays` and `updateByItself`, each as one value.
 - `priceOverrides` price by price and `onlyModels` agent by agent.
+- Of `agentDetails`, `name` and `colour` agent by agent. `removed` stays with the computer. The apps never give this setting the scope `here`.
 - Of `agentPreferences`, only which models an agent shows: `hidden` and `order` agent by agent, and `added` model by model. `off`, `startWith` and `env` stay with the computer.
 
 The [favorite models](#favorite-models) and the personal [word list](#dictation) follow too, entry by entry. Everything else stays with its computer: its name and icon, its folders, keys, and all that decides what an agent may do there.
@@ -1588,7 +1628,7 @@ An item is never removed, and its `seq` never changes. A newer version of it has
 | `page`       | `page` is the page id. The item also holds the page's `title`, `size` and `removed` flag. See [Pages](#pages).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `build`      | `build`: the id of a build that the agent offers. `name` and `about`: one line each for people. `platform`: `android` or `ios`. `app`: the name of the app in its system. `size` in bytes. `state`: `ready`, `replaced` or `gone`. See [Builds to try](#builds-to-try).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `proof`      | `proof`: the id of finished work that the agent shows. `title`: what it is, 1 to 80 characters. `advice`: what the agent recommends, 1 to 300 characters. Both are one line. `shows`: an object described in [Finished work](#finished-work). `state`: `ready` or `gone`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one, `suggested` when it suggested them; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. One that was suggested can have `about`, one line of 1 to 200 characters. See [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                            |
+| `threads`    | `act`: `started` when the coordinator of a mission started a session for them, `sent` when it wrote to one, `suggested` when it suggested them, `moved` when the person moved a session into the mission, `left` when they took it out; an open word of 1 to 32 characters. `threads`: 1 to 20 threads, each with its `id`, its `session` or `null`, and its `title` at that moment. One that was suggested can have `about`, one line of 1 to 200 characters. See [Missions](#missions).                                                                                                                                                                                                                                                                                    |
 | `notice`     | `text`: a message an agent shows the user, Markdown, 1 to 4,000 characters, counted as Unicode code points. `startsTurn`: `true`, present only when a turn that the agent began by itself starts here. `rules`: present on the line about a change that the coordinator made to the rules of its mission, see [Missions](#missions).                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `request`    | `request`: the request's id. `details`: the request, see [Requests](#requests). `outcome`: `open`, `answered`, `dismissed` or `cancelled`. `choice` and `answers`, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
@@ -1637,12 +1677,12 @@ A person answers through `sessions.answer`. Only a person can answer approvals, 
 
 `details` is an object with a `kind`, and the fields of that kind:
 
-| `kind`     | Fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `approval` | `title`: what the agent wants to do, such as "Run a command", 1 to 200 characters. `reason`: why it asks, as the agent gives it, 1 to 4,000 characters, or `null`. `subject`: what it is for, below. `choices`: 2 to 8 choices, in order, each with an `id` of 1 to 64 characters, a `label` of 1 to 100 characters and `allows`, a boolean. At least one choice allows and at least one denies. Choice ids are unique within the request. `installs`: `device-tools` when a yes accepts the terms of what `devices.toolsOffer` offers now and installs it. A client then shows those terms. |
-| `question` | `questions`: 1 to 8 questions. Each has `text`, 1 to 4,000 characters; `header`, 1 to 100 characters, or `null`; `options`, 0 to 16, each with a `label` of 1 to 200 characters, unique within the question, and a `description` of 1 to 4,000 characters or `null`; `multiple`, whether more than one option may be chosen; and `written`, whether the user may write their own answer. A question with no options has `written` set to `true`.                                                                                                                                             |
-| `trust`    | `folder`: the project's folder, 1 to 4,096 characters. `why`: what trusting it allows, 1 to 4,000 characters, or `null`. Only the server asks it, never an agent.                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `secret`   | `label`: what the secret is, such as "Package registry token", 1 to 100 characters. `reason`: why the agent needs it, 1 to 1,000 characters, or `null`. Only the server raises it, for an agent's tool call, never an agent's adapter. A person answers it with the secret, or refuses.                                                                                                                                                                                                                                                                                                      |
+| `kind`     | Fields                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `approval` | `title`: what the agent wants to do, such as "Run a command", 1 to 200 characters. `reason`: why it asks, as the agent gives it, 1 to 4,000 characters, or `null`. `subject`: what it is for, below. `choices`: 2 to 8 choices, in order, each with an `id` of 1 to 64 characters, a `label` of 1 to 100 characters and `allows`, a boolean. At least one choice allows and at least one denies. Choice ids are unique within the request. `installs`: `device-tools` when a yes accepts the terms of what `devices.toolsOffer` offers now and installs it. A client then shows those terms. `message`: the mission that a yes writes to, with its id as `mission` and its `title`. `subject.input` is then the message, to the letter, and a client shows it as plain text. |
+| `question` | `questions`: 1 to 8 questions. Each has `text`, 1 to 4,000 characters; `header`, 1 to 100 characters, or `null`; `options`, 0 to 16, each with a `label` of 1 to 200 characters, unique within the question, and a `description` of 1 to 4,000 characters or `null`; `multiple`, whether more than one option may be chosen; and `written`, whether the user may write their own answer. A question with no options has `written` set to `true`.                                                                                                                                                                                                                                                                                                                             |
+| `trust`    | `folder`: the project's folder, 1 to 4,096 characters. `why`: what trusting it allows, 1 to 4,000 characters, or `null`. Only the server asks it, never an agent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `secret`   | `label`: what the secret is, such as "Package registry token", 1 to 100 characters. `reason`: why the agent needs it, 1 to 1,000 characters, or `null`. Only the server raises it, for an agent's tool call, never an agent's adapter. A person answers it with the secret, or refuses.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 The `subject` of an approval has a `kind`:
 
@@ -1727,6 +1767,15 @@ When the answer passes, the server closes the item with its outcome and what the
 | The agent withdraws it                                                                               | `cancelled`                                                   | as above                                        |
 | The turn ends in any way: normally, failed, stopped, the agent's process exits, or too many requests | `cancelled`                                                   | as the turn's ending says                       |
 | The server stops or crashes while it is open                                                         | `cancelled` at the next start, with an `interrupted` turn end | `stopped`                                       |
+
+The server can also ask a question itself, after a turn that ended: when the agent's own check refused a step in the mode `auto` and the agent stopped for it. The item has `background` `true`. No agent answers it, and it outlives the agent's process. It ends in these ways:
+
+| What happens                                                                                                      | The question                 | The session                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------------------------------------------------------- |
+| A person answers                                                                                                  | `answered`, with the answers | `working`: the agent gets the answer as a message from the person |
+| A person dismisses it                                                                                             | `dismissed`                  | `done`                                                            |
+| A new turn starts in any way                                                                                      | `cancelled`                  | `working`                                                         |
+| The session is stopped or archived, its conversation goes back to before the question, or the server starts again | `cancelled`                  | `done`                                                            |
 
 A trust request cancelled by a stop or by the turn ending leaves the project's trust as it was.
 
@@ -2077,7 +2126,7 @@ Stage and unstage are allowed during an operation: staging a conflicted file is 
 - With `git-create-branch`, `git.createBranch` takes `target` and `name` and returns `status`. It switches to a new local branch at the current commit, keeping uncommitted work. An existing name fails. The same agent and operation guards apply as for switching.
 - With `git-switch`, `git.branches` takes `target` and returns `branches` in last-used order, then remote branches without a local name. Each has `name`, `remote` (null for local) and `inUse` for another worktree. `git.switchBranch` takes `target`, `name` and `remote` and returns `status`. A remote choice creates a tracking branch. The server refuses the switch if an agent is working there, the branch lacks the working folder or Git would overwrite changes.
 - **`git.startBranch`** makes the name from the hint's first words and the server's setting for branch names, without a model. It adds `-2` to `-99` when a local branch or a known remote branch has the name. The changes and what is staged come along. It is refused while an operation is in progress. An older server answers `unknown_method`.
-- **`git.writeMessage`** takes `session` and a boolean `staged`, and changes nothing. It returns `message`, one line of at most 200 characters, and `generated`. The title writer writes it from the changes, the first request of the session and the subjects of the last 10 commits. With `staged` it describes only the index, with `paths` (1 to 1,000) only those files, otherwise every change with untracked files. When no model wrote it, `generated` is false and `message` is the title of the session, which can be empty. Without changes `message` is empty. The server keeps the last text of each session, so asking again about the same changes asks no model. An older server answers `unknown_method`. It never reads a file that likely holds a secret.
+- **`git.writeMessage`** takes `session` and a boolean `staged`, and changes nothing. It returns `message`, one line of at most 200 characters, `generated`, and sometimes `body`, at most 4,000 characters with line feeds that stand an empty line below the message. A `body` comes only with `gitTextStyle` `custom`, when the rules ask for it, and is absent when there is none. The title writer writes it from the changes, the first request of the session and the subjects of the last 10 commits. With `staged` it describes only the index, with `paths` (1 to 1,000) only those files, otherwise every change with untracked files. When no model wrote it, `generated` is false and `message` is the title of the session, which can be empty. Without changes `message` is empty. The server keeps the last text of each session, so asking again about the same changes with the same rules asks no model. An older server answers `unknown_method`. It never reads a file that likely holds a secret.
 - **Paths** travel on Git's input, never on its command line, so 1,000 long paths fit. A path that Git does not know and that matches nothing fails with `git_failed` with Git's reason, and nothing is staged. A path that names a folder holding a change fails with `not_found`, because Git would take every change in the folder. A staged rename is unstaged by naming both its paths. A path Git ignores is never staged, and `all` never stages an ignored file.
 - **The message** is trimmed at both ends; an empty one fails with `invalid_params`, "Write a commit message first." The server never changes or adds to it: no trailer, no footer, no co-author line. What is committed is what is staged. There is no "commit all".
 - **Commit.** With `git-commit-checkout`, `git.commit` accepts an optional `checkout` with the displayed `root`, `branch` (null when detached) and `head` (null before the first commit). The server checks all three before staging or committing in the same write slot. Separate staging calls can pass the same values as `expected`. With older servers the app checks status before committing. With `git-commit-index`, status includes an opaque `index` value. Send it in the checkout for staging, committing or publishing to reject a change to the staged files. After a staging call use the value from its returned status.
@@ -2782,7 +2831,7 @@ A server runs shells on its machine, in terminals that go on running when every 
 | `terminals.removed` | `terminal`: the id of a closed terminal. Sent to a connection that listed with `watch`.                   |
 | `terminals.resync`  | `transfer`, `offset`, `snapshotBytes`: a new snapshot and the output after it follow, as after an attach. |
 
-With `folder-commands`, a session terminal can start with a `command` from its [project](#choices-of-a-project). Its name and line must still match a saved pair. The terminal carries the pair as `command` and takes its name. If that line still runs in the session, the server returns its terminal.
+With `folder-commands`, a session terminal can start with a `command` from its [project](#choices-of-a-project). Its name and line must still match a saved pair. A `page` is not part of it. The terminal carries the pair as `command` and takes its name. If that line still runs in the session, the server returns its terminal.
 
 A terminal has `id` (1 to 64 ASCII letters, digits and hyphens), `target`, `name` (`Terminal 3`), `title` (the title its programs set, or `null`), `folder` (the real path it started in), `startedBy` (`user` or `agent`), `cols`, `rows`, `state` (`running`, `exited` or `lost`), `exit` (`code` and `signal`, each possibly `null`, present exactly when the state is `exited`), `offset` (the bytes of output printed since the shell started), `agentInputAt` (milliseconds since the epoch, or `null`) and `createdAt`. A `terminals.list` with `watch: true` subscribes the connection to the events above. There is no cursor: a client that reconnects lists again. Every terminal method answers `not_found` for an id the server does not know.
 
@@ -3344,19 +3393,26 @@ and `endless` for one without an end.
   values of the fields it edits. If any differ, the server returns `conflict`
   and saves none of the changes. Older clients omit this check.
 - `missions.get` returns the mission with its `parts`, `decisions`, `asks` and
-  the names of the `files` of its memory. `parts` leaves out the suggestions
-  that the person turned down.
-- `missions.threads` returns every thread of the mission, see below.
+  the names of the `files` of its memory. `parts` is the plan, with at most 200
+  parts. It leaves out the suggestions that the person turned down. When
+  something is added to a plan of 180 parts, those at rest longest leave it: a
+  part that is done with nothing running, or a suggestion that was turned down.
+  They keep their sessions. `asks` leaves out those that rest in a resolved
+  thread, see below.
+- `missions.threads` returns every thread of the mission, also those that left
+  the plan, see below.
 - `missions.changeThread` changes one thread, see below.
 - `missions.startThreads` and `missions.changeTask` are for threads that have not
   started, see [Suggestions](#suggestions).
+- `missions.addSession` makes a session of the person a thread, and
+  `missions.takeOut` takes it out again, see [Moved sessions](#moved-sessions).
 - `missions.undoRules` takes back a change of the rules, see below.
 - `missions.usage` returns what each thread used, see below.
 - `missions.archive` stops its sessions and archives them with it, or brings
   them back. Nothing is deleted.
 - `missions.answer` closes an ask. With a `text`, the coordinator gets the ask
-  and the answer as a message of the person. An ask that is closed already
-  gives `not_found`.
+  and the answer as a message of the person. An ask that is closed already, or
+  that rests in a resolved thread, gives `not_found`.
 - `missions.keepDecision` clears `differs` of a decision, and `missions.seen`
   moves `seenAt`.
 - `missions.readFile` and `missions.writeFile` read and change a file of the
@@ -3371,6 +3427,12 @@ server, at most 20. `folders` leaves them out, and nothing starts in them. An
 update of `folders` stores the list it is given, so they leave the mission with
 it. Absent when there are none, and from an older server. They are not in the
 entity `mission`.
+
+The `icon` is one of three things. An emoji of the table in `mission-icons.ts`
+followed by U+FE0E is the line icon of that row, which the apps draw in the
+colour of the mission. Any other text is drawn as it is, so an emoji that the
+person chose keeps its own colours. Empty is the icon of all missions. The
+server does not look at it, and an app from before shows the emoji.
 
 A server that announces `mission-looks` also keeps a `color`: a word of
 lower-case letters and hyphens, at most 32, or empty for none. The apps know
@@ -3411,17 +3473,21 @@ they are not in the entity `mission`.
 | `begins`  | The first mission of this computer, with a goal or a folder: one turn by itself. |
 
 A client that announces `mission-names` says that it shows something useful in a
-mission whose coordinator is silent. The web app and the desktop app do, with a
-greeting above the chat. The phone app does not yet. A mission has `opening`
-when such a client made it, or when it was made without a goal or folders. The
-turn of `begins` comes five seconds after the mission was made, unless the
-person writes first. Until the person has written, or a thread has a session,
-the coordinator of a mission with `opening` cannot start sessions.
+mission whose coordinator is silent. The apps do, with a greeting above the
+chat. A mission has `opening` when such a client made it, or when it was made
+without a goal or folders. The turn of `begins` comes five seconds after the
+mission was made, unless the person writes first. Until the person has written,
+or a thread has a session, the coordinator of a mission with `opening` cannot
+start sessions.
 
 The entity `mission` says in short how it stands. `total` counts the `parts` of
-`missions.get`, so not what was turned down, and `done` those of them that are
-done. `needsYou` counts the open asks and the open requests of all its sessions.
-A new `updatedAt` says that `missions.get` returns something else.
+`missions.get` and those that were done when they left the plan, so not what was
+turned down. `done` counts those of them that are done. `needsYou` counts the
+`asks` of `missions.get`, the open requests of all its sessions, and each thread
+that is `waiting` because its session failed, unless one of those asks or requests
+is about it. It is 0 in an archived mission. A new `updatedAt` says that
+`missions.get` returns something else, so a failure alone changes `needsYou` and
+leaves `updatedAt` as it is.
 
 A server that announces `mission-pause` can **pause** a mission: all its work
 ends at once and nothing starts until it is resumed. Only a person does this;
@@ -3481,6 +3547,17 @@ mission, which `missions.update` changes. It is on until someone turns it off,
 and decides for the coordinator and the threads in place of the setting of the
 computer. Turning it off takes back their waits.
 
+A server that announces `mission-messages` lets the coordinator of a mission
+write to another mission of the same computer, with the agent tool
+`mission_message`. The person is asked each time, with an approval that has
+`message`. Its choices are `once`, `always` and `deny`. After `always` the two
+missions write to each other without asking, until `projectMessages` of one of
+them is turned off with `missions.update`. It is on until someone turns it off,
+and while it is off the mission neither sends nor gets such messages. A message
+is a `notice` in the chat that gets it, and also in the one that sent it when
+the person was not asked. A client needs the feature only to show and change
+`projectMessages`.
+
 A server that announces `mission-threads` also says where each **thread** of a
 mission stands. A thread is a part of the plan together with the session that
 works on it, and its id is that of the part. The coordinator is not a thread.
@@ -3510,17 +3587,23 @@ The first of these states that fits is the one it has:
 | `archived`  | Its session was archived alone, not with the mission.                                                                                                                  | When it was archived.                                      |
 | `resolved`  | The part is done and nothing runs.                                                                                                                                     | `resolvedAt`.                                              |
 | `archived`  | It was turned down before it started. Its `session` is `null`, and this holds in an archived mission too.                                                              | When it was turned down.                                   |
-| `queued`    | A person asked to start it, and there was no room.                                                                                                                     | When they asked.                                           |
+| `queued`    | A person or the coordinator started it, and there was no room.                                                                                                         | When that was.                                             |
 | `suggested` | It has no session.                                                                                                                                                     | `createdAt`.                                               |
-| `waiting`   | Its session or a subagent of it has an open request, an ask that is not a `look` names it, or its session failed and the coordinator does not deal with that any more. | The oldest of these.                                       |
-| `working`   | A turn or a subagent runs, a queued message will go out by itself, it waits for a usage limit, or the coordinator still deals with a failure.                          | `workingSince` of its session, or else its `lastActivity`. |
+| `waiting`   | Its session or a subagent of it has an open request, an open ask that is not a `look` is about it, or its session failed and does not wait until the usage limit ends. | The oldest of these.                                       |
+| `working`   | A turn or a subagent runs, a queued message will go out by itself, or it waits for a usage limit.                                                                      | `workingSince` of its session, or else its `lastActivity`. |
 | `landing`   | It has an open pull request, and each open one that is not a draft merges without anyone, as `landing` of a session says.                                              | `lastActivity` of its session.                             |
-| `review`    | It has an open pull request that is neither a draft nor landing, or a `look` names it.                                                                                 | `lastActivity` of its session.                             |
+| `review`    | It has an open pull request that is neither a draft nor landing, or an open `look` is about it.                                                                        | `lastActivity` of its session.                             |
 | `idle`      | Anything else.                                                                                                                                                         | `lastActivity` of its session.                             |
 
-The coordinator deals with a failure from the moment it happens until a turn
-that was told of it ended well, as long as the coordinator is neither archived,
-stopped nor failed. In an archived mission nothing runs and nothing waits.
+A failed thread waits from the moment of the failure, whatever the coordinator
+does about it, until it is started again. In an archived mission nothing runs and
+nothing waits.
+
+A thread that the coordinator or an automation starts is `working` from that
+moment, also before its session is made, unless it waits for something else than
+an earlier failure. `since` is then the moment of the start. A new one is not in
+`missions.threads` before its session is made, and `missions.get` shows it with
+`session` `null` and a note. It is removed when the start does not come about.
 
 The directory holds the threads of missions that are not archived. When a
 mission is put there, those are all that are neither `resolved` nor `archived`,
@@ -3534,7 +3617,8 @@ because of what its session does, leaves `updatedAt` of its mission as it is.
 which is also the default). It returns `threads`, each with its `id` and the
 data above, the one made last first, and `next`: pass it as `before` for the
 page after it. It is `null` on the last page. The method also gives threads
-that the directory does not hold, and those of an archived mission.
+that left the plan or that the directory does not hold, and those of an archived
+mission.
 
 With `mission-thread-edits`, `missions.changeThread` takes `id`, the `thread` and
 exactly one of these:
@@ -3551,11 +3635,32 @@ deletes a session, and it leaves its branch, its worktree and its pull requests
 as they are. The coordinator hears of it with its next message and is not woken
 for it. A new message to a session of a resolved thread opens the thread too.
 
+A thread that left the plan comes back to it when it is opened, brought back or
+started. While 200 others are open, that gives `limit_reached`. A message to its
+session is never refused for this: it is taken, and the thread stays resolved.
+
 Resolving stops a session in one case. When all that keeps the thread at work is
 a turn that waits for the answer to a request of the kind `question`, that turn
 ends as with `sessions.stop`: the request is `cancelled`, the agent gets no
 answer, and `needsYou` no longer counts it. Then the thread is resolved, and the
 reply comes after that. The coordinator is not woken for this stop.
+
+An ask is about the thread that its `part` names, or without one about the thread
+of its `session`. When a thread is resolved, these asks about it **rest**, if they
+were made before that or at the same moment:
+
+- each `look`, whoever resolved the thread;
+- all others too, if `resolvedBy` is `person`.
+
+An ask that rests is not in `asks` of `missions.get`, `needsYou` does not count it,
+a notification about it ends, and an answer to it gives `not_found`. It is kept,
+and it is open again, as it was and without a new notification, when the thread is
+opened again in any way. An ask that is made while the thread is resolved is open.
+A card that the server made of a question at the end of a turn is closed instead.
+At most 50 asks are open. When opened threads bring back more, the newest are, and
+the others rest until there is room.
+
+A thread cannot resolve itself while an open ask is about it.
 
 | Refused                                                                                                                | Code               |
 | ---------------------------------------------------------------------------------------------------------------------- | ------------------ |
@@ -3565,6 +3670,7 @@ reply comes after that. The coordinator is not woken for this stop.
 | Resolve a thread without a session                                                                                     | `not_allowed`      |
 | Turn down a thread that has a session or is resolved                                                                   | `not_allowed`      |
 | Turn down a thread while a session is started for it                                                                   | `session_busy`     |
+| Open or bring back a thread that left the plan while 200 others are open                                               | `limit_reached`    |
 | The disk is full                                                                                                       | `storage_full`     |
 
 With `mission-thread-names`, a name that a person gives with `sessions.rename` or
@@ -3656,13 +3762,29 @@ decisions were `decided` since the last one. A client shows it as one line.
 and at most 20, in the order in which the news names them first. The `session` of
 each is the one of its latest news.
 
+`files`, when it is there, names the files that these threads made or changed, at
+most 20, and `moreFiles` counts the others. They come only with the news that a
+thread ended its turn, stopped or failed, and only from the edits of its own agent
+that took effect: not from a command or a subagent. Each edit is told once. News
+of a coordinator’s turn that did not end well is told again with its files. A file
+stands once, as it was left: `change` is `added` for one that the thread made,
+also when it changed it later, and `modified` for every other; an unknown word is
+read as `modified`. A renamed file has its new path, and a deleted one is left out,
+as is one that the server could not read, or outside of the folder of its
+`session`. The files stand in the order of `threads`, and of each thread those it
+made come first. `size` and `mediaType` are those of that moment, and the item
+never changes: a client reads the file as it is now, with `media.read` or
+`files.read` and the `session` and `path`. When the files took too long to find,
+the news has none, and the next one about the thread names them.
+
 That a session of a part ended its turn is told when no part works any more. A
 part works while a session of it has a turn that waits for nobody, a subagent
 that runs, or a queued message that goes out by itself, and while it is `queued`. An end is told without
 waiting for the others when the person asked the coordinator for each one, when
 the coordinator said that it goes on after this part, when the plan has a part
-that can begin and is neither a suggestion nor `queued`, and when a start or a message of the coordinator was refused for
-lack of room since its last news. A question, a failure, a word to the
+that can begin and is neither a suggestion nor `queued`, and when a message of
+the coordinator was refused for lack of room since its last news. A start without
+room is not refused: the thread is `queued`. A question, a failure, a word to the
 coordinator and news of a pull request never wait for that. The coordinator is
 woken two seconds after the latest news that can be told, ten seconds after the
 first at most, and never during its turn.
@@ -3670,10 +3792,22 @@ first at most, and never during its turn.
 With `resolvedBy` `thread`, the session of the part said that nothing is left to
 do, and its turn ended well.
 
-When a session is started for a thread, or when the coordinator writes to one or
-suggests some, the timeline of the coordinator gets an item of the kind `threads`. Like the ones in `news`, its threads
+With `resolvedBy` `quiet`, nothing happened in the thread for seven days. The
+server resolves one by itself when its mission is `endless`, neither archived nor
+paused, and the thread is `idle`. Its session is then not pinned, no pull request
+of it is a draft, no pause cut it off, no message is in its queue and no
+automation that is on will write into it. One without a `nextDueAt` does so only
+while a run of it goes on. The seven days count from the last activity
+or change of the thread, and begin anew when the mission is resumed, brought back
+or made `endless`. The session gets an item of the kind `notice` that says so. No
+turn starts and nobody is notified.
+
+When a session is started for a thread, when the coordinator writes to one or
+suggests some, or when a session is moved in or taken out, the timeline of the coordinator gets an item of the kind `threads`. Like the ones in `news`, its threads
 are called what they were called at that moment, and the item never changes. It
-starts no turn and wakes nobody. A client that does not announce
+starts no turn and wakes nobody. A thread that the coordinator started and that
+waits for room has `session` `null` there, and no second item comes when it
+starts. A client that does not announce
 `mission-thread-items` gets a `notice` in its place, with the same words as the
 line of the item, such as `Started a thread: Pair a phone`.
 
@@ -3711,8 +3845,9 @@ A card never changes. How its rows stand comes from the entities:
 them into a line and answers before any session is made, with the `state` of each
 in the order asked. As many as there is room for start at once, and the others
 when a thread ends its turn or `maxSessions` rises. The one that waits longest
-comes first, and all of them come before what the coordinator starts. The line is
-kept over a restart. It costs the coordinator no turn. A thread that started or
+comes first. What the coordinator starts without room waits in the same line, and
+until it is empty nothing else starts. The line is kept over a restart. It costs
+the coordinator no turn. A thread that started or
 waits already is returned as it stands, so the call can be repeated. It also
 starts a part that the coordinator only planned, and one that was turned down.
 
@@ -3731,6 +3866,51 @@ The task is the `detail` of the part.
 | Change the task of a thread that has a session, is `queued`, is being started, is resolved or was turned down | `not_allowed`      |
 | The task is not `ifUnchanged` any more                                                                        | `conflict`         |
 | The disk is full                                                                                              | `storage_full`     |
+
+#### Moved sessions
+
+With `mission-moves`, a person moves a session of theirs into a mission. The
+session itself becomes the thread and keeps its messages, folder, agent, model
+and turn. Only its permission mode may have to be lower. The thread has the
+`origin` `moved`, and only such a thread can be taken out again.
+
+`missions.addSession` takes `id`, `session` and optionally `lowerMode`, and
+returns the id of the `thread`. A session that is a thread of this mission
+already is returned as it is, so the call can be repeated. When the mode of the
+session is higher than that of the coordinator, the call fails with
+`mode_too_high`. A client asks the person and calls again with `lowerMode`
+`true`. When something else changed while the mode was being lowered, the call is
+refused, and the mode may stay low. `sessions.setMode` can fail too, and its error is the
+reply then.
+
+| `missions.addSession` is refused when                                                                                                  | Code               |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| There is no such mission or session                                                                                                    | `not_found`        |
+| The mission is archived or being archived, or the session is archived                                                                  | `session_archived` |
+| The mission is paused                                                                                                                  | `project_paused`   |
+| It is a subagent, the coordinator of a mission, a session of another mission, or one that another computer asked for                   | `not_allowed`      |
+| Its agent has no mode as low as that of the coordinator                                                                                | `not_allowed`      |
+| Its running turn works for the session that started it, its mode is changing, or it is on its way to another computer or being deleted | `session_busy`     |
+| Its mode is higher than that of the coordinator, without `lowerMode`                                                                   | `mode_too_high`    |
+| The mission has its most threads                                                                                                       | `limit_reached`    |
+| The disk is full                                                                                                                       | `storage_full`     |
+
+`missions.takeOut` takes `id` and `thread`. All sessions of the thread leave
+together, whatever they do, and the thread is `removed`. It can be called while
+the mission is paused. A thread that has left already is no error. When the
+session comes back later, its thread has its old id, unless another one has it.
+
+| `missions.takeOut` is refused when                                    | Code               |
+| --------------------------------------------------------------------- | ------------------ |
+| There is no such mission, or it never had such a thread               | `not_found`        |
+| The mission is archived or being archived                             | `session_archived` |
+| The thread was not moved in                                           | `not_allowed`      |
+| A session is being started for it, or is being stopped to be resolved | `session_busy`     |
+| The disk is full                                                      | `storage_full`     |
+
+The timeline of the session gets a `notice`, and that of the coordinator an item
+`threads` with the act `moved` or `left`. Neither starts a turn. The two agents
+are told with their next message, whoever it comes from.
 
 #### Notifications of a mission
 

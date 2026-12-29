@@ -847,6 +847,26 @@ describe("denied tools", () => {
     expect(run.drops).toEqual([]);
   });
 
+  test("only a refusal by the check of auto mode marks the step", () => {
+    const run = start();
+    run.feed(
+      assistant(
+        "m1",
+        ["a", "b", "c", "d"].map((id) => toolUse(id, "Bash", { command: "ls" })),
+      ),
+      { ...denied("a"), decision_reason_type: "classifier" },
+      { ...denied("b"), decision_reason_type: "rule" },
+      denied("c"),
+      { ...denied("d"), decision_reason_type: "classifier", agent_id: "sub" },
+    );
+    const declined = toolItem(commandTool("ls", "No one can approve this"), "declined");
+    expect(run.events.slice(4)).toEqual([
+      { ...changed("tool/a", declined), refusedByAgent: true },
+      changed("tool/b", declined),
+      changed("tool/c", declined),
+    ]);
+  });
+
   test("a denial for an unknown id is dropped, and one from a subagent is dropped silently", () => {
     const run = start();
     run.feed(

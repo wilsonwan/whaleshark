@@ -100,3 +100,34 @@ test("the logs folder is read only when it can be opened, and a failure is alway
   }).logs;
   expect(await refused?.open()).toBe("The logs folder could not be opened.");
 });
+
+describe("the quit key", () => {
+  test("is missing in a browser, and when a function is missing", () => {
+    expect(readDesktop({}).quitKey).toBeUndefined();
+    expect(readDesktop({ quitKey: { set: vi.fn() } }).quitKey).toBeUndefined();
+    expect(readDesktop({ quitKey: { onHint: vi.fn() } }).quitKey).toBeUndefined();
+  });
+
+  test("sends the choice, and an unknown hint is none", () => {
+    let forward: (value: unknown) => void = () => {};
+    const unsubscribe = vi.fn();
+    const set = vi.fn();
+    const quitKey = readDesktop({
+      quitKey: {
+        set,
+        onHint: (listener: (value: unknown) => void) => {
+          forward = listener;
+          return unsubscribe;
+        },
+      },
+    }).quitKey!;
+    quitKey.set("twice");
+    expect(set).toHaveBeenCalledExactlyOnceWith("twice");
+    const listener = vi.fn();
+    const stop = quitKey.onHint(listener);
+    for (const hint of ["hold", "twice", "release", "later", 1, null]) forward(hint);
+    expect(listener.mock.calls.flat()).toEqual(["hold", "twice", "release", null, null, null]);
+    stop();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+});

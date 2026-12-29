@@ -30,8 +30,7 @@ test.each(forEveryDeviceExamples)("$name as $value", ({ name, value, everywhere 
 
 test.each(settingOfPartsExamples)(
   "$setting is made of its parts",
-  ({ setting, parts, preferences, value }) => {
-    const now = setting === "agentPreferences" ? preferences : undefined;
+  ({ setting, parts, now, value }) => {
     expect(settingOfParts(setting, new Map(Object.entries(parts)), now as never)).toEqual(value);
   },
 );

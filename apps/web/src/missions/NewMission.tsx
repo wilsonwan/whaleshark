@@ -24,6 +24,7 @@ import { useAgentName, useModelName } from "../new-session";
 import { isPermissionMode, modeItems, type PermissionMode } from "../permissions";
 import { FieldError, Line } from "../schedules";
 import { SourceProvider, splitId, useSource, useSourceState } from "../sessions";
+import { focusAfterNewProject } from "../shell";
 import { Button } from "../ui/Button";
 import { cx, fieldLook } from "../ui/classes";
 import { Dialog } from "../ui/Dialog";
@@ -52,6 +53,8 @@ interface Draft {
   /** Null while it follows the name. */
   look: Look | null;
   context: Context;
+  /** Whether the person took a folder out, so that none is filled in again. */
+  tookOut: boolean;
   coordinator: MissionAgent | null;
   work: Work;
   mode: PermissionMode | undefined;
@@ -63,6 +66,7 @@ const emptyDraft: Draft = {
   goal: "",
   look: null,
   context: noContext,
+  tookOut: false,
   coordinator: null,
   work: { worker: null, maxSessions: defaultMissionSessions, endless: false },
   mode: undefined,
@@ -126,6 +130,7 @@ export function NewMission({
           setDraft((before) => ({
             ...before,
             context: { ...before.context, folders: [], clones: [] },
+            tookOut: false,
             coordinator: null,
             work: { ...before.work, worker: null },
             mode: undefined,
@@ -188,7 +193,7 @@ function NewMissionDialog({
   const { failure, call } = useCall(store);
 
   const { title, goal, context, work, mode, rules } = draft;
-  const only = !isShort && projects.length === 1 ? [projects[0]!.id] : [];
+  const only = !isShort && !draft.tookOut && projects.length === 1 ? [projects[0]!.id] : [];
   const folders = context.folders.length ? context.folders : only;
   const hasGoal = goal.trim() !== "";
   const look = draft.look ?? missionLookFor(title);
@@ -300,7 +305,7 @@ function NewMissionDialog({
       open
       title="New project"
       initialFocus={titleField}
-      finalFocus={() => !isDone.current}
+      finalFocus={() => !isDone.current && focusAfterNewProject()}
       onOpenChange={(next) => !next && leave()}
       footer={
         <>
@@ -355,6 +360,7 @@ function NewMissionDialog({
         />
         <AddContext
           value={{ ...context, folders }}
+          filledIn={context.folders.length ? undefined : only[0]}
           projects={projects}
           error={problems.folders}
           cloneError={problems.clones}
@@ -363,7 +369,16 @@ function NewMissionDialog({
             setDraft((before) => {
               const { folders: own } = before.context;
               const shown = { ...before.context, folders: own.length ? own : only };
-              return { ...before, context: next(shown) };
+              const context = next(shown);
+              const { folders, clones } = context;
+              return {
+                ...before,
+                context:
+                  folders === shown.folders && clones === shown.clones
+                    ? { ...context, folders: own }
+                    : context,
+                tookOut: before.tookOut || folders.length < shown.folders.length,
+              };
             });
             report((before) => without(without(before, "folders"), "clones"));
           }}

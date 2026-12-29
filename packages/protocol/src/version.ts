@@ -1,3 +1,4 @@
+import { gitTextRulesFeature } from "./git-text.ts";
 import { hubDevicesFeature } from "./hub-devices.ts";
 import { moveSettingsFeature, moveHistoryFeature, sessionMoveFeature } from "./session-move.ts";
 import { webhooksFeature } from "./webhooks.ts";
@@ -24,6 +25,8 @@ import {
   missionKeptFilesFeature,
   missionLimitsFeature,
   missionLooksFeature,
+  missionMessagesFeature,
+  missionMovesFeature,
   missionNamesFeature,
   missionNoticesFeature,
   missionPauseFeature,
@@ -70,7 +73,7 @@ import {
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
-import { folderCommandsFeature } from "./folder-commands.ts";
+import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
 import { projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
@@ -120,6 +123,7 @@ export const portForwardFamilyFeature = "portForwardFamily";
 export const phoneDoorFeature = "phoneDoor";
 export const noFolderFeature = "no-folder";
 export const newFolderFeature = "new-folder";
+export const firstCommitFeature = "first-commit";
 export const gitStatusPagesFeature = "git-status-pages";
 export const gitInitFeature = "git-init";
 export const gitCommitIndexFeature = "git-commit-index";
@@ -189,6 +193,7 @@ export const supportedFeatures: readonly string[] = [
   savedSettingsFeature,
   keptFiltersFeature,
   newFolderFeature,
+  firstCommitFeature,
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
@@ -275,6 +280,7 @@ export const supportedFeatures: readonly string[] = [
   projectChoicesFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  commandPagesFeature,
   folderPinsFeature,
   goingBackFeature,
   guardedEditsFeature,
@@ -306,6 +312,7 @@ export const supportedFeatures: readonly string[] = [
   missionPauseFeature,
   missionLimitsFeature,
   missionKeptFilesFeature,
+  missionMessagesFeature,
   missionNamesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
@@ -320,6 +327,7 @@ export const supportedFeatures: readonly string[] = [
   cliConversationsFeature,
   usageChoiceFeature,
   scheduleDeliveryFeature,
+  gitTextRulesFeature,
 ];
 
 /**
@@ -454,6 +462,8 @@ export const androidAppName = "whaleshark-android";
  * `file-names`: it says which files the names in a text mean with `files.locate`.
  * `cancel-upload`: `attachments.cancelUpload` discards an unfinished transfer on this connection.
  * `media`: it gives parts of files and attachments with `media.read`.
+ * `first-commit`: a new folder gets a README and a first commit, `projects.create` says why when it
+ * has none, and `projects.freeName` gives a name that is not taken.
  * `project-places`: it says where projects may come from with `projects.places`, looks up one
  * repository with `forge.repository`, has the setting `projectsFolder`, and asks about trust only
  * for a folder that holds something an agent reads by itself.
@@ -461,6 +471,7 @@ export const androidAppName = "whaleshark-android";
  * with `projects.relocate`.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
+ * `command-pages`: a saved command has the address of its page in `page`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
@@ -507,11 +518,19 @@ export const androidAppName = "whaleshark-android";
  * `missions.tellNews` and the fields `pausedAt`, `cutOff` and `newsWaiting`.
  * `mission-limits`: a mission keeps whether its sessions go on by themselves after a usage limit, as
  * `continueAfterLimit`.
+ * `mission-moves`: a person makes a session a thread of a mission, with `missions.addSession`, and
+ * takes it out again, with `missions.takeOut`. The chat of a mission holds `threads` items with the
+ * acts `moved` and `left`.
  * `mission-kept-files`: a memory file that `missions.writeFile` removes is kept in the database.
+ * `mission-messages`: missions write to each other after a yes of the person, and each keeps whether
+ * it takes part, as `projectMessages`.
  * `usage-choice`: it reads usage outside Whaleshark only of the agents that `usageSources` allows,
  * takes `changed.usageSources`, and lists what can be read with `usage.sources`.
  * `schedule-delivery`: the `self` target of a schedule takes `delivery`, to join the running turn or to
  * start the agent anew for each run.
+ * `git-text-rules`: commits and pull requests are written as the person says, with the settings
+ * `gitTextStyle`, `gitTextRules`, `pullRequestTemplate` and `dropAgentCredit`, and with `gitText` in
+ * `projects.setChoices` for one project.
  * `browserPreview`: the desktop can share a page at a chosen size and colour scheme.
  * `browserFilm`: with `browserActions` also in use, it may ask the client to film the browser that is
  * shared for use, with the client method `browser.film`.
@@ -564,6 +583,7 @@ export const serverFeatures: readonly string[] = [
   savedSettingsFeature,
   keptFiltersFeature,
   newFolderFeature,
+  firstCommitFeature,
   noFolderFeature,
   otherComputersFeature,
   gitSwitchFeature,
@@ -651,6 +671,7 @@ export const serverFeatures: readonly string[] = [
   projectChoicesFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  commandPagesFeature,
   folderPinsFeature,
   goingBackFeature,
   guardedEditsFeature,
@@ -682,7 +703,9 @@ export const serverFeatures: readonly string[] = [
   missionNamesFeature,
   missionPauseFeature,
   missionLimitsFeature,
+  missionMovesFeature,
   missionKeptFilesFeature,
+  missionMessagesFeature,
   mcpAppsFeature,
   mcpEditsFeature,
   startAnewFeature,
@@ -693,6 +716,7 @@ export const serverFeatures: readonly string[] = [
   cliConversationsFeature,
   usageChoiceFeature,
   scheduleDeliveryFeature,
+  gitTextRulesFeature,
 ];
 
 /** Whether two peers can talk: only their major versions are compared. */

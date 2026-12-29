@@ -4,11 +4,9 @@ import {
   isBranchName,
   maxThreadMentions,
   maxTitleLength,
-  missionLimits,
   type ParsedParams,
   type PermissionMode,
   type Result,
-  type StartedSuggestion,
   type ThreadMention,
 } from "@whaleshark/protocol";
 import { requireDurableWrite } from "../full-disk.ts";
@@ -16,13 +14,17 @@ import { cutString } from "../item-size.ts";
 import { MethodError } from "../method-error.ts";
 import { ActionError, sender, type SentBy, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
+import { takenKinds } from "../adapter.ts";
 import {
   checkValues,
   resolveWorktree,
   startMode,
+  withPassedFiles,
   type Conversation,
+  type StoredFiles,
 } from "../tools/session-tools.ts";
 import { missionLink, type MissionLink } from "./link.ts";
+import type { PlanRoom } from "./old-parts.ts";
 import {
   newId,
   type MissionStore,
@@ -32,6 +34,7 @@ import {
 } from "./store.ts";
 import { isSuggested, readStart, SuggestionStore, type StoredStart } from "./suggestion-store.ts";
 import type { ThreadAct } from "./untold.ts";
+import { couldNotStart, marksOf, onlyChoices, withoutMessage } from "./waiting-starts.ts";
 
 /** How long the line rests after a start for which the computer had no room. */
 export const roomRetryMs = 30_000;
@@ -49,6 +52,7 @@ interface Host {
   sessions: Sessions;
   store: MissionStore;
   projects: Conversation["projects"];
+  attachments: StoredFiles;
   check: (params: ParsedParams<"sessions.start">) => Promise<void>;
   start: (
     params: ParsedParams<"sessions.start"> & SentBy & { [missionLink]: MissionLink },
@@ -59,7 +63,8 @@ interface Host {
   /** Throws while nothing of the project may start. */
   active: (mission: string) => StoredMission;
   coordinator: (mission: string) => string | undefined;
-  parts: (mission: string) => StoredPart[];
+  parts: (mission: string, ids?: Iterable<string>) => StoredPart[];
+  room: PlanRoom;
   isStarting: (mission: string, part: string) => boolean;
   freePlaces: (mission: string) => number;
   hold: (mission: string, part: string) => Place;
@@ -77,6 +82,8 @@ interface Host {
   changed: (mission: string, parts: Iterable<string>, added?: Iterable<string>) => void;
   states: (mission: string, parts: ReadonlySet<string>) => { id: string; state: string }[];
   noteStarted: (coordinator: string, session: string) => void;
+  /** Tells the coordinator the next end of the thread at once. */
+  wake: (mission: string, part: string) => void;
   background: (work: Promise<void>) => void;
 }
 
@@ -105,26 +112,16 @@ const refusal = (code: string, { id, title }: SavedPart, text: string) =>
 
 /** What was kept with what is given now. What depends on a choice goes with that choice. */
 export function chooseAnew(kept: StoredStart, given: StoredStart): StoredStart {
-  const {
-    model,
-    thinkingLevel,
-    baseBranch,
-    branch,
-    worktree,
-    changed: _,
-    planned: __,
-    ...rest
-  } = kept;
+  const { model, thinkingLevel, baseBranch, branch, worktree, ...rest } = onlyChoices(kept);
   const isOther = (key: "agent" | "model" | "folder") =>
     given[key] !== undefined && given[key] !== kept[key];
   const keepsBranch = !isOther("folder") && given.worktree !== false;
-  const { changed: ___, planned: ____, ...chosen } = given;
   return withoutOpen({
     ...rest,
     ...(!isOther("agent") && !isOther("model") && { model, thinkingLevel }),
     ...(!isOther("folder") && { worktree }),
     ...(keepsBranch && { baseBranch, branch }),
-    ...withoutOpen(chosen),
+    ...withoutOpen(onlyChoices(given)),
   });
 }
 
@@ -133,7 +130,7 @@ const withoutOpen = (start: StoredStart): StoredStart =>
 
 /**
  * The threads that the coordinator suggests, the card in its chat that shows them, and the line of
- * those that a person started. No other thread of the project starts before the line is empty.
+ * those that wait for room. No other thread of the project starts before the line is empty.
  */
 export class Suggestions {
   readonly #host: Host;
@@ -176,7 +173,7 @@ export class Suggestions {
     };
   }
 
-  /** The parts that a person started and that wait for room. */
+  /** The parts that were started and wait for room. */
   line(mission: string): string[] {
     return this.#store.line(mission);
   }
@@ -188,8 +185,8 @@ export class Suggestions {
 
   /** What the coordinator suggested for a thread that has not started. */
   kept(mission: string, key: string): { task: string; start: StoredStart } | undefined {
-    const row = this.#host.store.threads(mission).get(key);
-    const part = this.#host.parts(mission).find(({ id }) => id === key);
+    const row = this.#host.store.thread(mission, key);
+    const [part] = this.#host.parts(mission, [key]);
     if (!part || part.session !== null || part.state === "done" || !isSuggested(row))
       return undefined;
     return { task: part.detail || part.title, start: readStart(row!.start)! };
@@ -224,15 +221,12 @@ export class Suggestions {
     const checked: SuggestedThread[] = [];
     for (const { thread, ...one } of threads) {
       const { start } = this.#planned(mission, { thread, ...one });
-      checked.push({ thread, ...one, start: await this.#check(mission, coordinator, start) });
+      checked.push({ thread, ...one, start: await this.check(mission, coordinator, start) });
     }
     const made = checked.map((one) => ({ ...this.#planned(mission, one), isNew: !one.thread }));
     const added = made.filter(({ isNew }) => isNew).map(({ part }) => part.id);
-    if (store.parts(mission).length + added.length > missionLimits.parts)
-      throw new ActionError(
-        errorCode.limitReached,
-        `A project has at most ${missionLimits.parts} threads. Drop parts that are no longer needed with mission_part`,
-      );
+    const change = { adds: added.length, back: named };
+    this.#host.room.check(mission, change);
     const cards = this.#store.cards(coordinator);
     const rows = store.threads(mission);
     const dismissed = store.dismissed(mission);
@@ -262,6 +256,7 @@ export class Suggestions {
     const now = clock.now();
     let settled: (() => void)[] = [];
     const isWritten = sessions.addThreads(coordinator, "suggested", card, () => {
+      this.#host.room.make(mission, change);
       settled = made.map(({ part, start }) => {
         store.savePart(mission, part);
         store.keepThread(mission, part, now);
@@ -291,10 +286,10 @@ export class Suggestions {
     const updatedAt = clock.now();
     const part = { title, detail: task, state: "next", note: "", updatedAt } as const;
     if (thread === undefined) return { part: { id: newId(), ...part }, start };
-    const { session = null, ...old } = parts(mission).find(({ id }) => id === thread) ?? {};
+    const { session, ...old } = parts(mission, [thread])[0] ?? {};
     if (!("id" in old))
       throw new ActionError(errorCode.notFound, `The project has no thread ${thread}`);
-    const row = store.threads(mission).get(thread);
+    const row = store.thread(mission, thread);
     if (session !== null || old.state === "done")
       throw refusal(errorCode.notAllowed, old, "has started or is resolved. Go on in that thread");
     if (row?.waitsSince != null || isStarting(mission, thread))
@@ -310,7 +305,7 @@ export class Suggestions {
   }
 
   /** Refuses what a start would refuse for good. Gives the choices as they are to be kept. */
-  async #check(id: string, coordinator: string, start: StoredStart): Promise<StoredStart> {
+  async check(id: string, coordinator: string, start: StoredStart): Promise<StoredStart> {
     const mission = this.#host.active(id);
     const conversation = this.#host.sessions.conversation();
     const { agent, model, thinkingLevel, baseBranch, branch } = start;
@@ -345,18 +340,49 @@ export class Suggestions {
     return this.#host.sessions.conversation().session(coordinator).mode;
   }
 
+  /** Puts a thread that the coordinator starts into the line, and its line into the chat. */
+  enter(id: string, coordinator: string, part: SavedPart, start: StoredStart, isNew: boolean) {
+    const { store, sessions, clock, db } = this.#host;
+    requireDurableWrite(db);
+    const now = clock.now();
+    const line = [this.#host.mention(coordinator, { ...part, session: null }, null)];
+    let settle = () => {};
+    const change = { adds: isNew ? 1 : 0, back: [part.id], named: [part.id] };
+    const isWritten = sessions.addThreads(coordinator, "started", line, () => {
+      this.#host.room.make(id, change);
+      store.savePart(id, part);
+      store.keepThread(id, part, now);
+      store.reopenThread(id, part.id, now);
+      this.#store.setStart(id, part.id, { ...start, fromCoordinator: true }, now);
+      this.#store.enter(id, part.id, now);
+      settle = this.#host.noteEdit(id, part.id, "suggested");
+      this.#host.save(store.get(id), true);
+    });
+    if (!isWritten)
+      throw new ActionError(errorCode.sessionBusy, "This chat is being moved. Try again later");
+    settle();
+    this.#host.changed(id, [part.id], isNew ? [part.id] : []);
+  }
+
+  /** Forgets the message that a thread was to begin with, as its task in the plan is new. */
+  forgetMessage(id: string, part: string): void {
+    const start = readStart(this.#host.store.thread(id, part)?.start);
+    if (start?.message)
+      this.#store.setStart(id, part, withoutMessage(start), this.#host.clock.now());
+  }
+
   /** Puts threads into the line, as a person's wish. It never waits for a session. */
   startThreads({
     id,
     threads,
   }: ParsedParams<"missions.startThreads">): Result<"missions.startThreads"> {
     const { store, clock } = this.#host;
-    const parts = new Map(this.#host.parts(id).map((part) => [part.id, part]));
+    const parts = new Map(this.#host.parts(id, threads).map((part) => [part.id, part]));
     for (const thread of threads)
       if (!parts.has(thread))
         throw new MethodError(errorCode.notFound, "The project has no such thread.");
     const mission = this.#host.active(id);
-    const rows = store.threads(id);
+    const rows = store.threads(id, threads);
     const wanted = threads.flatMap((thread) => {
       const part = parts.get(thread)!;
       const isOpen = part.session === null && part.state !== "done";
@@ -365,8 +391,11 @@ export class Suggestions {
     if (wanted.length) {
       const now = clock.now();
       const settled = this.#host.durable(() => {
+        this.#host.room.make(id, { back: wanted.map(idOf), named: threads });
         const settled = wanted.map((part) => {
           store.keepThread(id, part, now);
+          const { fromCoordinator, ...start } = readStart(rows.get(part.id)?.start) ?? {};
+          if (fromCoordinator) this.#store.setStart(id, part.id, start, now);
           this.#store.enter(id, part.id, now);
           return this.#host.noteEdit(id, part.id, "started");
         });
@@ -389,11 +418,11 @@ export class Suggestions {
     ifUnchanged,
   }: ParsedParams<"missions.changeTask">): Result<"missions.changeTask"> {
     const { store, clock } = this.#host;
-    const found = this.#host.parts(id).find((part) => part.id === thread);
+    const [found] = this.#host.parts(id, [thread]);
     if (!found) throw new MethodError(errorCode.notFound, "The project has no such thread.");
     const mission = this.#host.active(id);
     const { session, ...part } = found;
-    const row = store.threads(id).get(thread);
+    const row = store.thread(id, thread);
     const refused =
       session !== null
         ? "This thread has started, so its task stays as it is. Write to it instead."
@@ -401,7 +430,7 @@ export class Suggestions {
           ? "This thread is being started, so its task stays as it is."
           : part.state === "done"
             ? "This thread is resolved, so its task stays as it is."
-            : store.dismissed(id).has(thread)
+            : store.dismissed(id, [thread]).has(thread)
               ? "This suggestion was turned down. Bring it back to change its task."
               : undefined;
     if (refused) throw new MethodError(errorCode.notAllowed, refused);
@@ -413,7 +442,7 @@ export class Suggestions {
       store.savePart(id, { ...part, detail: task, updatedAt: now });
       store.keepThread(id, part, now);
       const start = readStart(row?.start) ?? { planned: true as const };
-      this.#store.setStart(id, thread, { ...start, changed: true }, now);
+      this.#store.setStart(id, thread, { ...withoutMessage(start), changed: true }, now);
       this.#host.save(mission, false);
       return this.#host.noteEdit(id, thread, "changed");
     });
@@ -467,11 +496,11 @@ export class Suggestions {
     try {
       const mission = this.#host.active(id);
       const coordinator = this.#host.coordinator(id);
-      const part = this.#host.parts(id).find((one) => one.id === key);
+      const [part] = this.#host.parts(id, [key]);
       if (!coordinator || !part)
         throw new MethodError(errorCode.sessionBusy, "The project has no coordinator now.");
       const conversation = this.#host.sessions.conversation();
-      const start = readStart(this.#host.store.threads(id).get(key)?.start) ?? {};
+      const start = readStart(this.#host.store.thread(id, key)?.start) ?? {};
       const folder = this.#host.folder(mission, start.folder);
       if (!folder)
         throw new MethodError(errorCode.notFound, "Its folder no longer belongs to the project.");
@@ -481,13 +510,11 @@ export class Suggestions {
       const mode = startMode(conversation, worker.agent, ceiling);
       const { worktree, base } = resolveWorktree(this.#host, folder.id, start);
       const title = cutString(conversation.scrub(coordinator, part.title), maxTitleLength);
-      const suggestion: StartedSuggestion = start.changed ? { changed: true } : {};
       const from: SentBy = {
         [sender]: {
           session: coordinator,
           signal,
-          suggestion,
-          isPersonsWish: true,
+          ...marksOf(start),
           check: () => void this.#host.active(id),
         },
       };
@@ -501,8 +528,20 @@ export class Suggestions {
       });
       session = made.session.id;
       this.#host.sessions.rename({ session, title });
-      from[sender].accepted = () => this.#host.noteStarted(coordinator, made.session.id);
-      await this.#host.send({ session, text: part.detail || part.title, ...from });
+      from[sender].accepted = () => {
+        if (start.wakeMe) this.#host.wake(id, key);
+        if (!start.fromCoordinator) this.#host.noteStarted(coordinator, made.session.id);
+      };
+      const { text = part.detail || part.title, files } = start.message ?? {};
+      const takes = takenKinds(conversation.adapter(worker.agent));
+      await withPassedFiles(this.#host, from, files, takes, false, (attachments) =>
+        this.#host.send({
+          session: made.session.id,
+          text,
+          ...(attachments && { attachments, again: true }),
+          ...from,
+        }),
+      );
     } catch (error) {
       try {
         const isOtherMode = ceiling !== undefined && this.#modeOf(id) !== ceiling;
@@ -539,11 +578,20 @@ export class Suggestions {
     if (noRoom.has(code)) return this.#rest(id);
     const problem = this.#host.sessions.hideGiven(problemWords(error));
     try {
-      this.#host.durable(() => this.#store.fail(id, part, problem, this.#host.clock.now()));
+      this.#host.durable(() => this.#leave(id, part, problem));
     } catch (error) {
       if (!(error instanceof MethodError)) throw error;
       this.#rest(id);
     }
+  }
+
+  #leave(id: string, key: string, problem: string): void {
+    const { store, clock } = this.#host;
+    const at = clock.now();
+    this.#store.fail(id, key, problem, at);
+    const part = store.parts(id).find((one) => one.id === key);
+    if (part && readStart(store.thread(id, key)?.start)?.fromCoordinator)
+      store.addNews(id, { kind: "failed", session: null, text: couldNotStart(part, problem), at });
   }
 
   async #undo(session: string): Promise<void> {

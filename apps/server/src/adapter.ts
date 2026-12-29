@@ -31,6 +31,8 @@ export interface AgentInstall {
   env?: Readonly<Record<string, string>>;
   /** A Bash script that gets what the agent needs. `command` or the update runs in its shell. */
   before?: string;
+  /** What `before` does, for people. Goes with `before`. */
+  preparation?: string;
 }
 
 /** What an adapter says itself. Whether its agent has side chats follows from the adapter. */
@@ -100,8 +102,9 @@ export interface AgentAdapter {
   title?(options: TitleOptions): Promise<string>;
   /** The same for a branch's name. `instructions` say what to write about the text. */
   branchName?(options: TitleOptions & { instructions: string }): Promise<string>;
-  pullRequestText?: IsolatedTextOperation;
-  commitText?: IsolatedTextOperation;
+  /** `added` goes to the model after the adapter's own instructions, as instructions too. */
+  pullRequestText?: GitTextOperation;
+  commitText?: GitTextOperation;
   cleanUp?: IsolatedTextOperation;
   /**
    * The models the agent offers now, in its order, each checked by the server against the
@@ -168,6 +171,12 @@ export interface TitleOptions extends CheckOptions {
   folder: string;
   processes: AgentProcessRecorder;
 }
+
+export interface GitTextOptions extends TitleOptions {
+  added?: string;
+}
+
+type GitTextOperation = (options: GitTextOptions) => Promise<string>;
 
 export interface CheckOptions {
   env: AgentEnvironment;
@@ -531,6 +540,9 @@ export type AdapterEvent =
       outputPending?: boolean;
       replacesSubagent?: string;
       omittedSubagents?: number;
+      refusedByAgent?: true;
+      /** A notice that the agent ended its turn without a word. */
+      noAnswer?: true;
     }
   /**
    * The whole new content of an item it added. With `keepOutput`, a tool keeps the output that the
@@ -544,6 +556,8 @@ export type AdapterEvent =
       /** The message or thinking text continues the streamed text instead of replacing it. */
       appendText?: boolean;
       outputPending?: boolean;
+      /** The agent's own automatic check refused the step, and not a rule, a hook or the person. */
+      refusedByAgent?: true;
     }
   /** Text added to the end of an item's growing text: a message's, thinking's or a tool's output. */
   | { type: "text-appended"; key: string; text: string }

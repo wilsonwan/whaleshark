@@ -23,12 +23,16 @@ internal enum class StartPart {
     PLACE,
     TRUST,
     ICON,
+    GIT_TEXT,
 }
 
 /** The open page of a project. [alone] tells that it was not opened from the list of projects. */
 internal class ProjectEditor(val id: String, val epoch: String, val alone: Boolean = false) {
     var rename by mutableStateOf<Draft?>(null)
     var error by mutableStateOf<String?>(null)
+
+    /** Why computers did not change how texts are written in the folder. */
+    val gitTextFailures = mutableStateListOf<String>()
 
     var choosing by mutableStateOf<StartPart?>(null)
     val agents = AgentSheetState()
@@ -97,6 +101,9 @@ internal class MachineProjects(private val machine: MachineSessions) {
         get() = machine.link.directory.snapshot.value
 
     val commandEdits = mutableStateMapOf<String, CommandEdit>()
+
+    /** Rules for texts that were typed and not saved, by the project they are for. */
+    val gitTextDrafts = mutableStateMapOf<String, String>()
 
     private val changes = mutableStateMapOf<String, Unit>()
 
@@ -206,6 +213,13 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     /** Leaves the page that adds a project for [project], chosen for the next session. */
     fun goTo(project: String) {
+        val view = adder
+        if (view?.taken != null) {
+            if (directory.project(project)?.withoutFolder == true)
+                return view.finder.refused("Only one session or project can use this folder.")
+            closeAdder()
+            return view.taken(project)
+        }
         startsSession = adder?.opensSession == true
         closeAdder()
         if (startsSession || machine.newSession.draft.empty) machine.newSession.startIn(project)
@@ -250,7 +264,7 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     fun openFolder(path: String, epoch: String) {
         val id = directory.projectAt(path) ?: return
-        open(id, epoch)
+        if (adder?.taken != null) goTo(id) else open(id, epoch)
     }
 
     fun askRemoval(id: String, sheet: ProjectEditor? = editor) {
@@ -365,10 +379,14 @@ internal class MachineProjects(private val machine: MachineSessions) {
     var startsSession by mutableStateOf(false)
 
     /** Opens the page that adds a project. New session follows it with [opensSession]. */
-    fun add(opensSession: Boolean = true, typed: String = "") {
+    fun add(
+        opensSession: Boolean = true,
+        typed: String = "",
+        taken: ((String) -> Unit)? = null,
+    ) {
         if (adder != null || machine.connection == null || directory.cursor == null) return
         editor = null
-        adder = ProjectAdder(machine, opensSession, typed).also { it.folders.observe() }
+        adder = ProjectAdder(machine, opensSession, typed, taken).also { it.folders.observe() }
     }
 
     /** Renames the project here, and in the [others] where it is on another computer too. */
@@ -433,10 +451,16 @@ internal class MachineProjects(private val machine: MachineSessions) {
         expected: List<FolderCommand>,
         failed: (String) -> Unit,
         done: () -> Unit,
-    ) = send(id, setFolderCommands(id, commands, expected), failed, done)
+    ) {
+        val pages = COMMAND_PAGES in machine.connection?.features.orEmpty()
+        send(id, setFolderCommands(id, commands, expected, pages), failed, done)
+    }
 
     fun setMode(id: String, mode: PermissionMode?, failed: (String) -> Unit) =
         send(id, setProjectMode(id, mode), failed)
+
+    fun setGitText(id: String, text: ProjectGitText, failed: (String) -> Unit) =
+        send(id, setProjectGitText(id, text), failed)
 
     fun setIcon(id: String, icon: String, failed: (String) -> Unit) =
         send(id, setProjectIcon(id, icon), failed)
@@ -498,15 +522,36 @@ internal class MachineProjects(private val machine: MachineSessions) {
             }
         }
 
-    /** Makes a folder called [name] and adds it. */
-    fun create(connection: Connected, name: String) {
+    /** Makes a folder called [typed], or with the next free name that the page shows for it. */
+    fun create(connection: Connected, typed: String) {
         val finder = adder?.finder ?: return
+        val text = finder.typed
+        val place = finder.usual
+        val name = finder.freeName(typed) ?: typed
         make(connection, createProject(name)) {
-            finder.refused(
-                if (it.code == ErrorCodes.ALREADY_EXISTS)
-                    "There is already something named $name in ${finder.usual}. Choose another name."
-                else it.projectMessage()
-            )
+            finder.forgetFreeName()
+            if (it.code != ErrorCodes.ALREADY_EXISTS)
+                return@make finder.refused(it.projectMessage(), text)
+            if (NEW_FOLDER_COMMIT in connection.features) finder.askFreeName(connection, typed)
+            val free = finder.freeName(typed)
+            val next = if (free == null) "Choose another name." else "Press again to make $free."
+            finder.refused("There is already something named $name in $place. $next", text)
+        }
+    }
+
+    /** Goes on to a new folder that has no first commit. */
+    fun goOn(connection: Connected) {
+        val view = adder ?: return
+        val made = view.withoutCommit ?: return
+        if (adding) return
+        adding = true
+        machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                arrive(connection, made.project.id)
+                view.withoutCommit = null
+            } finally {
+                adding = false
+            }
         }
     }
 
@@ -532,10 +577,10 @@ internal class MachineProjects(private val machine: MachineSessions) {
 
     private fun make(
         connection: Connected,
-        call: SessionCall<Project>,
+        call: SessionCall<AddedProject>,
         others: List<String> = emptyList(),
         eligible: () -> Boolean = { true },
-        refused: (SessionResult.Failure) -> Unit,
+        refused: suspend (SessionResult.Failure) -> Unit,
     ) {
         val view = adder ?: return
         val epoch = directory.cursor?.epoch ?: return
@@ -551,12 +596,14 @@ internal class MachineProjects(private val machine: MachineSessions) {
             try {
                 when (val result = machine.actions.changeProject(connection, call, ::current)) {
                     is SessionResult.Success -> {
-                        val id = result.value.id
-                        if (view.opensSession || machine.newSession.draft.empty)
-                            machine.newSession.startIn(id)
+                        val id = result.value.project.id
+                        val forSession = view.opensSession || machine.newSession.draft.empty
+                        if (view.taken == null && forSession) machine.newSession.startIn(id)
                         alsoOn[id] = others
                         bringAdded()
-                        if (view === adder) arrive(connection, id)
+                        if (view !== adder) return@launch
+                        if (result.value.noCommit == null) arrive(connection, id)
+                        else view.withoutCommit = result.value
                     }
                     is SessionResult.Failure -> if (view === adder) refused(result)
                     null -> Unit

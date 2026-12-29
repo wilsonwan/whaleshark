@@ -2,8 +2,10 @@ import { entityIdSchema, linkWordSchema, maxEntityIdLength, missionIdSchema } fr
 import { sessionMoveSchema } from "./session-move.ts";
 import { mcpDirectorySchema } from "./mcp.ts";
 import { agentVariablesSchema } from "./agent-variables.ts";
+import { agentDetailsSchema } from "./agent-details.ts";
 import { agentIdSchema, agentText } from "./agent-identity.ts";
-import { folderCommandsSchema } from "./folder-commands.ts";
+import { savedCommandsSchema } from "./folder-commands.ts";
+import { gitTextRulesSchema, gitTextStyleSchema, projectGitTextSchema } from "./git-text.ts";
 import { z } from "zod";
 import { titleApiSchema } from "./title-api.ts";
 import { boundedText, jsonObject, safeCount } from "./messages.ts";
@@ -307,7 +309,10 @@ export function priceRowsSchema(limit: number) {
 export const maxPriceOverrides = 200;
 export const priceOverridesSchema = priceRowsSchema(maxPriceOverrides);
 
-/** `needs-you`: a turn runs and waits on at least one open request. */
+/**
+ * `needs-you`: at least one request is open. A turn runs and waits on it, or no turn runs and
+ * something in the background or the server itself asks.
+ */
 export const sessionStates = ["idle", "working", "needs-you", "done", "stopped", "error"] as const;
 export type SessionState = (typeof sessionStates)[number];
 
@@ -624,7 +629,7 @@ export const entityKinds = {
          * The agent and model chosen for its new sessions, on all of the person's computers. Absent
          * while they follow the settings of the machine, and from older servers.
          */
-        commands: folderCommandsSchema.optional(),
+        commands: savedCommandsSchema.optional(),
         startAgent: newSessionAgentSchema.optional(),
         /** The permission mode chosen for its new sessions on this machine: an open string. */
         startMode: boundedText(maxModeIdLength).optional(),
@@ -633,6 +638,11 @@ export const entityKinds = {
          * while it has the one `projects.icon` finds, and from older servers.
          */
         icon: z.string().max(maxProjectIconLength).optional(),
+        /**
+         * How its commits and pull requests are written, on all of the person's computers. Absent
+         * while nobody chose it, and from older servers.
+         */
+        gitText: projectGitTextSchema.optional(),
       }),
     ]),
   },
@@ -729,6 +739,8 @@ export const entityKinds = {
           .optional(),
         /** Wake time in epoch milliseconds, or `untilWoken` for no timer. Read absence as null. */
         snoozedUntil: safeCount().nullable().optional(),
+        /** When its snooze last ended by the clock, in milliseconds since the epoch. Absent otherwise, and from older servers. */
+        wokeAt: safeCount().optional(),
         /** When it was archived, in milliseconds since the epoch. Absent from older servers: read as null. */
         archivedAt: safeCount().nullable().optional(),
         /**
@@ -779,6 +791,14 @@ export const entityKinds = {
       branchNaming: branchNamingSchema.optional(),
       /** What a name follows while `branchNaming` is `custom`. Absent from older servers. */
       branchInstructions: z.string().max(maxPathLength).optional(),
+      /** How commits and pull requests are written. Absent from older servers, as the next three. */
+      gitTextStyle: gitTextStyleSchema.optional(),
+      /** What they follow while `gitTextStyle` is `custom`. */
+      gitTextRules: gitTextRulesSchema.optional(),
+      /** Whether a written description follows the template of its repository. */
+      pullRequestTemplate: z.boolean().optional(),
+      /** Whether merge and squash messages lose the lines that credit an agent. */
+      dropAgentCredit: z.boolean().optional(),
       /** Absent or empty while the machine goes by its host name. */
       displayName: z.string().max(maxMachineNameLength).optional(),
       /** Absent or empty while the machine has its detected icon. */
@@ -810,6 +830,8 @@ export const entityKinds = {
       agentPreferences: agentPreferencesSchema.optional(),
       /** Absent from older servers. */
       onlyModels: onlyModelsSchema.optional(),
+      /** Absent from older servers. */
+      agentDetails: agentDetailsSchema.optional(),
       /**
        * The settings that follow the person and have a value for this computer only. Absent from
        * older servers, whose settings do not follow.
@@ -844,7 +866,10 @@ export const entityKinds = {
       session: entityIdSchema.nullable(),
       done: safeCount(),
       total: safeCount(),
-      /** How many things wait for the person: what the coordinator asks, and requests of sessions. */
+      /**
+       * How many things wait for the person: what the coordinator asks, requests of sessions, and
+       * failed threads that none of these is about.
+       */
       needsYou: safeCount(),
       /** How many decisions that the person may see differently were not seen yet. */
       newDecisions: safeCount(),

@@ -9,18 +9,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState
@@ -31,8 +37,6 @@ import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.PRIVATE_FILES
 import io.github.wilsonwan.whaleshark.protocol.ProtocolLimits
 import io.github.wilsonwan.whaleshark.protocol.START_ANEW
-import io.github.wilsonwan.whaleshark.protocol.SUGGEST_NAME
-import io.github.wilsonwan.whaleshark.protocol.TitleWriter
 import io.github.wilsonwan.whaleshark.protocol.fitsTitleInput
 import io.github.wilsonwan.whaleshark.protocol.folderName
 import io.github.wilsonwan.whaleshark.protocol.hideKeys
@@ -66,6 +70,7 @@ internal enum class MenuStep(val title: String?) {
     RENAME("Rename"),
     FOLDER("Make it a folder"),
     SNOOZE("Snooze"),
+    SNOOZE_UNTIL("Snooze until"),
     DETAILS("Details"),
 }
 
@@ -97,10 +102,13 @@ internal class OpenSessionMenu(
     val subagents: (() -> Unit)?,
     /** Null where the agent or the server cannot have one. */
     val sideChat: (() -> Unit)?,
+    /** Whether it belongs to a project that is archived, so that nothing can be sent to it. */
+    val archivedProject: Boolean = false,
 )
 
-private val menuRow = 54.dp
+internal val menuRow = 54.dp
 private val tileGap = 8.dp
+private const val OFF_ALPHA = 0.38f
 
 /**
  * The menu of a session, in the list and in the session itself. The [target] is null while there is
@@ -131,22 +139,35 @@ internal fun SessionMenu(
             !row.session.move.blocksWriting &&
             !target.machine.moving.busy(row.id)
     val agent = target?.let { it.machine.agents.agent(it.connection, row.session.agent) }
+    val thread = rememberOwnThread(sessions, row)
+    fun act(act: ThreadAct) {
+        if (thread != null) sessions?.missions?.threads?.act(act, thread.now.mission, thread.now.id)
+    }
     fun submit(action: RowAction, title: String = "", until: Long? = null) {
         dismiss()
+        if (action == RowAction.SUGGEST && thread != null) return act(ThreadAct.SUGGEST)
         if (target != null) actions?.choose(target, action, title, until, inside != null)
     }
     val controls = inside?.controls
     val canStart =
         controls != null &&
+            !inside.archivedProject &&
             target != null &&
             !row.session.move.blocksWriting &&
             START_ANEW in target.connection.features &&
             row.session.switchBlock(startAnew = true) == null &&
             !controls.busy(Operation.AGENT)
-    Sheet(step.title ?: original.title, dismiss, heading = false) {
-        val back = { if (start == MenuStep.MAIN) go(MenuStep.MAIN) else dismiss() }
+    val title = if (step == MenuStep.RENAME && thread != null) RENAME_THREAD else step.title
+    Sheet(title ?: original.title, dismiss, heading = false) {
+        val back = {
+            when {
+                step == MenuStep.SNOOZE_UNTIL -> go(MenuStep.SNOOZE)
+                start == MenuStep.MAIN -> go(MenuStep.MAIN)
+                else -> dismiss()
+            }
+        }
         BackHandler(step != MenuStep.MAIN, back)
-        step.title?.let { SheetHeader(it, LineIcons.arrowLeft, "Back", "menu-back", back) }
+        title?.let { SheetHeader(it, LineIcons.arrowLeft, "Back", "menu-back", back) }
         when (step) {
             MenuStep.MAIN ->
                 Main(
@@ -158,6 +179,11 @@ internal fun SessionMenu(
                     enabled,
                     open,
                     inside,
+                    thread,
+                    {
+                        dismiss()
+                        act(it)
+                    },
                     dismiss,
                     if (canStart) ({ go(MenuStep.ANEW) }) else null,
                     { go(MenuStep.FOLDER) },
@@ -281,6 +307,10 @@ internal fun SessionMenu(
                     }
                 }
             MenuStep.RENAME -> {
+                if (thread != null && sessions != null) {
+                    ThreadName(sessions.missions.threads, thread, dismiss)
+                    return@Sheet
+                }
                 val before = rememberSaveable { original.session.title }
                 var conflict by rememberSaveable { mutableStateOf(false) }
                 val changed = conflict || before != row.session.title
@@ -300,19 +330,17 @@ internal fun SessionMenu(
             }
             MenuStep.SNOOZE ->
                 Rows {
-                    val time = rememberTimeWords()
-                    SheetGroup {
-                        for (choice in Snooze.entries) {
-                            if (choice == Snooze.MANUAL && target?.manualWake != true) continue
-                            SheetRow(
-                                choice.label(time),
-                                "snooze-${choice.name}",
-                                opens(enabled) { submit(RowAction.SNOOZE, until = choice.until()) },
-                                height = menuRow,
-                            )
-                        }
+                    SnoozeChoices(
+                        phone.snoozeTimes,
+                        manual = target?.manualWake == true,
+                        enabled,
+                        own = { go(MenuStep.SNOOZE_UNTIL) },
+                    ) {
+                        submit(RowAction.SNOOZE, until = it)
                     }
                 }
+            MenuStep.SNOOZE_UNTIL ->
+                Rows { OwnSnoozeTime(enabled) { submit(RowAction.SNOOZE, until = it) } }
             MenuStep.DETAILS ->
                 SessionDetails(row, name, sessions, agent, inside?.controls, dismiss)
         }
@@ -330,6 +358,8 @@ private fun ColumnScope.Main(
     enabled: Boolean,
     open: (SessionView) -> Unit,
     inside: OpenSessionMenu?,
+    thread: ThreadShown?,
+    act: (ThreadAct) -> Unit,
     dismiss: () -> Unit,
     anew: (() -> Unit)?,
     promote: () -> Unit,
@@ -371,6 +401,7 @@ private fun ColumnScope.Main(
             sessions?.shownDirectory()?.project(row.session.project)?.withoutFolder == true
         if (sessions != null) Tiles(privateFolder) { visit(it) }
         SheetGroup {
+            if (thread != null) ThreadRows(thread, act)
             inside?.nextRequest?.let { next ->
                 MenuRow(
                     "Next request",
@@ -418,22 +449,14 @@ private fun ColumnScope.Main(
                     show()
                 }
             }
-            val settings =
-                target?.machine?.link?.directory?.snapshot?.collectAsState()?.value?.settings()
-            if (
-                target != null &&
-                    SUGGEST_NAME in target.connection.features &&
-                    settings?.titleWriter == TitleWriter.Api
-            ) {
-                LaunchedEffect(target, settings.titleApi, settings.titleKeySet) {
-                    target.apiReady = false
-                    val state = target.machine.actions.titleApi(target.connection)
-                    target.apiReady = state is SessionResult.Success && state.value.canWriteTitles
+            if (target != null)
+                LearnsTitleApi(target.machine, target.connection) {
+                    target.apiReady = it
+                    target.machine.missions.threads.apiReady = it
                 }
-            }
-            val choices = original.choices(section, target)
-            for (action in choices) {
+            for (action in original.choices(section, target)) {
                 if (action == RowAction.ARCHIVE && row.session.running) continue
+                if (thread != null && !thread.keeps(action)) continue
                 MenuRow(action.label, action.icon, "menu-${action.label}", enabled) {
                     choose(action)
                 }
@@ -483,7 +506,7 @@ private fun ColumnScope.Main(
 }
 
 @Composable
-private fun ColumnScope.Rows(content: @Composable ColumnScope.() -> Unit) =
+internal fun ColumnScope.Rows(content: @Composable ColumnScope.() -> Unit) =
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
@@ -496,41 +519,59 @@ private fun ColumnScope.Rows(content: @Composable ColumnScope.() -> Unit) =
 @Composable
 private fun Tiles(privateFolder: Boolean, open: (SessionView) -> Unit) {
     val shown = if (privateFolder) tiles - SessionView.CHANGES else tiles
-    val inOneLine = if (LocalDensity.current.fontScale > LARGE_TEXT) 2 else shown.size
+    Tiles(shown) { place, modifier ->
+        Tile(place.label, place.icon, place.tag, modifier) { open(place) }
+    }
+}
+
+/** What a menu has at its top, in one line where the text leaves the room. */
+@Composable
+internal fun <T> Tiles(shown: List<T>, tile: @Composable (T, Modifier) -> Unit) {
+    val inOneLine = if (LocalDensity.current.fontScale > LARGE_TEXT) 2 else maxOf(shown.size, 1)
     Column(verticalArrangement = Arrangement.spacedBy(tileGap)) {
         for (line in shown.chunked(inOneLine)) Row(
             horizontalArrangement = Arrangement.spacedBy(tileGap)
         ) {
-            for (place in line) Tile(place, Modifier.weight(1f)) { open(place) }
+            for (one in line) tile(one, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun Tile(place: SessionView, modifier: Modifier, open: () -> Unit) {
+internal fun Tile(
+    label: String,
+    icon: ImageVector,
+    tag: String,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    lines: Int = 1,
+    open: () -> Unit,
+) {
     Column(
         modifier
             .clip(RoundedCornerShape(cardCorner))
-            .clickable(role = Role.Button, onClick = open)
-            .testTag(place.tag)
+            .clickable(enabled, role = Role.Button, onClick = open)
+            .testTag(tag)
             .rowFill()
+            .alpha(if (enabled) 1f else OFF_ALPHA)
             .heightIn(min = 76.dp)
             .padding(horizontal = 4.dp, vertical = 12.dp),
         Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally,
     ) {
-        Icon(place.icon, contentDescription = null, Modifier.size(iconSize))
+        Icon(icon, contentDescription = null, Modifier.size(iconSize))
         Text(
-            place.label,
-            maxLines = 1,
+            label,
+            maxLines = lines,
             overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelLarge,
         )
     }
 }
 
 @Composable
-private fun MenuRow(
+internal fun MenuRow(
     label: String,
     icon: ImageVector,
     tag: String,
@@ -555,7 +596,7 @@ private fun MenuRow(
     )
 
 @Composable
-private fun Aside(text: String, tag: String = "aside", warns: Boolean = false) =
+internal fun Aside(text: String, tag: String = "aside", warns: Boolean = false) =
     Text(
         text,
         Modifier.testTag(tag),
@@ -610,13 +651,38 @@ private fun ColumnScope.MakeFolder(sessions: MachineSessions, id: String, dismis
     }
 }
 
+private val nameSaver =
+    listSaver<TextFieldValue, Any>(
+        { listOf(hideKeys(it.text), it.selection.start, it.selection.end) },
+        { (text, start, end) ->
+            TextFieldValue(text as String, TextRange(start as Int, end as Int))
+        },
+    )
+
+/**
+ * A field with the name of [before]. With [selected] it has the focus at once and all of the name
+ * is selected. [below] stands under the field, and [differs] says whether there is anything to
+ * save.
+ */
 @Composable
-private fun ColumnScope.Rename(before: String, enabled: Boolean, save: (String) -> Unit) {
+internal fun ColumnScope.Rename(
+    before: String,
+    enabled: Boolean,
+    selected: Boolean = false,
+    differs: (String) -> Boolean = { true },
+    below: @Composable () -> Unit = {},
+    save: (String) -> Unit,
+) {
     var title by
-        rememberSaveable(stateSaver = Saver({ hideKeys(it) }, { it })) {
-            mutableStateOf(before.takeIf(::fitsTitleInput).orEmpty())
+        rememberSaveable(stateSaver = nameSaver) {
+            val first = before.takeIf(::fitsTitleInput).orEmpty()
+            mutableStateOf(
+                TextFieldValue(first, TextRange(if (selected) 0 else first.length, first.length))
+            )
         }
     var oversized by rememberSaveable { mutableStateOf(!fitsTitleInput(before)) }
+    val focus = remember { FocusRequester() }
+    if (selected) LaunchedEffect(focus) { focus.requestFocus() }
     Column(
         Modifier.weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
@@ -627,29 +693,31 @@ private fun ColumnScope.Rename(before: String, enabled: Boolean, save: (String) 
         OutlinedTextField(
             title,
             {
-                oversized = !fitsTitleInput(it)
+                oversized = !fitsTitleInput(it.text)
                 if (!oversized) title = it
             },
             label = { Text("Title") },
-            modifier = Modifier.fillMaxWidth().testTag("session-title"),
-            isError = oversized || sessionTitle(title) == null,
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("session-title"),
+            isError = oversized || sessionTitle(title.text) == null,
         )
         if (oversized)
             Text(
                 "Enter at most 1,000 characters before trimming. The longer title was not accepted."
             )
-        else if (sessionTitle(title) == null)
+        else if (sessionTitle(title.text) == null)
             Text(
                 "Enter 1 to ${ProtocolLimits.MAX_TITLE_LENGTH} characters after trimming, without control characters or invalid Unicode."
             )
+        below()
         Action(
             "Save",
             "save-title",
-            enabled = enabled && !oversized && sessionTitle(title) != null,
+            enabled =
+                enabled && !oversized && sessionTitle(title.text) != null && differs(title.text),
             look = Look.FILLED,
             modifier = Modifier.align(Alignment.End),
         ) {
-            save(title)
+            save(title.text)
         }
     }
 }

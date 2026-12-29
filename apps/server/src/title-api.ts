@@ -17,6 +17,7 @@ import {
   pullRequest,
   shortTextPrompt,
   title,
+  withAdded,
 } from "./session-title.ts";
 
 type Endpoint = Omit<TitleApi, "model">;
@@ -193,12 +194,16 @@ export class TitleService {
     throw failure("The model API returned too many pages.");
   }
 
-  writer(operation: Operation, branchName: string) {
+  /** `added` is all that is said for a branch name, and stands after what is said for the others. */
+  writer(operation: Operation, added: string) {
     const saved = this.#saved();
     const system =
       baseInstructions +
       "\n" +
-      { title, branchName, pullRequestText: pullRequest, commitText, cleanUp }[operation];
+      withAdded(
+        { title, branchName: "", pullRequestText: pullRequest, commitText, cleanUp }[operation],
+        added,
+      );
     return async (text: string, signal: AbortSignal) => {
       if (!saved || !matches(this.#saved(), saved)) throw failure(missing);
       const key = this.#access.readKey("title-api");

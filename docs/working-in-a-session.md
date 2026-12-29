@@ -62,6 +62,9 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - A message you did not send stays in the box, also after you close the app.
   On your phone, the draft keeps its folder choice when you reconnect. If the folder was removed
   or **No folder** is no longer available, choose a folder before sending.
+- On the web and desktop, press Up in an empty message box to bring back your last message with its
+  files. Press Up again for the ones before it and Down for the newer ones. Change it and send it as
+  a new message. The conversation stays as it is.
 - Press **+**, then **Keep for later** to put the message and its files aside on this device.
   In **Kept messages**, press one to bring it back and keep what is in the box in its place, or
   remove one to make room when you have 20 in this session.
@@ -87,8 +90,15 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
   On the web and desktop, you can choose up to ten files at once. Four upload at a time.
   If you reopen the app after an upload failed or stopped, remove the failed attachment before
   sending. To include the file, attach it again.
+  You can also drop files anywhere on the conversation: on its messages, in the empty space or on the
+  message box. A frame shows that they will be attached. In a project, the chat and the thread beside
+  it each take their own. If a file cannot be attached, the reason is under the message box.
   On the desktop, drop files on a session in the sidebar to open it with the files in the message box.
-  Drop a folder on the app to open **Add folder** with its path filled in, only on this computer.
+- Press **+**, then **A folder on the computer** to name a folder outside the folder of the session.
+  Only its path goes into the message, and the agent reads the folder where it is. Nothing is copied
+  or added to Whaleshark. On the desktop, you can also drop one folder on the message box, if the
+  agent works on this computer. Dropped anywhere else in the app, it opens **Add folder** with its
+  path filled in.
 - A paste of more than 5,000 characters or more than 80 lines becomes a file called **Pasted text**
   if the agent takes files and there is room. Open it to read it or choose **Put in the message**,
   or paste straight into the box with Ctrl+Shift+V (Cmd+Shift+V on Mac).
@@ -129,11 +139,11 @@ OpenCode continues the same conversation there. Pi keeps each conversation in it
 - If the desktop app cannot open a web or email link, choose **Copy address** to paste it into
   another app.
 - **Your message** takes you back to what you asked, when it has scrolled away.
-  **Jump to latest** takes you to the end. If you’re reading older messages, new replies
-  stay unread until you reach the end.
+  **Jump to latest** takes you to the end, and so does sending a message. If you’re reading older
+  messages, new replies stay unread until you reach the end.
 - On the desktop, answers and Markdown files show formulas like `\(x^2\)` or `$x^2$` in a line
   and `\[x^2\]` or `$$x^2$$` on their own. **Copy** keeps the formula as the agent wrote it.
-- Under the last part of an answer you find **Copy**. On the desktop, point at the answer to see it.
+- Under the last part of an answer you find **Copy**. On the desktop, point at that part to see it.
 - Press **Copy table** to paste a table into a spreadsheet or a document, or as Markdown into a text
   box. On the phone, hold a word in the table and choose **Copy table** for Markdown.
 
@@ -147,6 +157,15 @@ Select some words of an answer. On the phone, hold a word and pull the handles, 
 paragraphs. Above the words you find **Copy** and **Ask about this**. The second puts the words into the
 message box as a small label. Add more if you want, write your question and send. The agent gets the
 words as a quote above your question. Press the cross on a label to leave it out.
+
+You can say something about each quote, for example "Why?" on one passage and "Make this shorter" on
+another. On the desktop, a field opens at the words you selected. Write there and press Enter, or
+leave it empty. The pencil on a label opens the field again. On the phone, tap a label and write
+under **Comment**. Send whenever you like, also with an empty message box: one message goes out, with each
+comment under its own quote.
+
+On the phone you can also quote without selecting words. Under an answer, tap **Quote a part**, choose
+a paragraph, an entry of a list, a block of code or a table, and tap **Add to message**.
 
 Press a quote in your sent message to go back to the answer. Whaleshark loads earlier messages if
 it needs to and marks the answer for a moment. This works in a side chat too.
@@ -236,6 +255,7 @@ Secrets are never saved.
 
 After your answer you see how many other sessions need you, for example **2 more need you · Next**,
 above the message box. Press it to open the next one, also when that is on another computer.
+What you can see on the page already is not counted, such as a card in the chat of a project.
 It goes away when you write or leave the session.
 
 - **Approval:** the agent wants to run a command or change a file. The title says in one sentence what
@@ -248,7 +268,8 @@ It goes away when you write or leave the session.
   Remove the tick of a file to refuse it. Each command keeps an approval of its own.
   While background work waits for approval, other commands can keep running. Their timers keep counting.
 - **Question:** choose an answer or write your own, then press **Send answer**, or **Send answers** when
-  there are several. If you need to pick a certain number of choices, the question says how many.
+  there are several. In a project, one press on a choice is the answer.
+  If you need to pick a certain number of choices, the question says how many.
   You can send once you have the right number. A written answer counts as one choice.
   If the agent takes attachments, you can add a picture or file to each written
   answer. Paste it, drop it or use the paperclip, or tap **+** on the phone to pick a file or take a photo.
@@ -270,7 +291,8 @@ The end of the conversation says why the agent stopped. **Details** has the word
 
 ## Steer, queue and stop
 
-You can write while the agent works. **Stop** is available only while connected.
+You can write while the agent works. **Stop** is available only while connected. On the phone it
+stays beside Send while you write, and pressing it keeps your words.
 Here is what Send does by default.
 
 | What you want                      | Desktop      | Phone                                      |
@@ -283,6 +305,9 @@ In **Settings → Sessions → Messages while the agent works**, choose **Wait f
 **Tell it at once** for Send and its keyboard shortcut. For the other choice, press Alt+Enter or
 hold Send on the phone. The same setting applies to line comments and proof reviews. On the web
 and desktop, it also applies to spoken messages.
+
+A message you send right after another one is treated the same way, as the agent has begun with the
+first one.
 
 Choose **Send and go to next** from the menu beside Send (hold Send on the phone). When Return
 sends, you can also press Ctrl+Shift+Enter. This opens the first request in list order across
@@ -305,6 +330,8 @@ or remove it.
 
 - Press a row to change its text. It keeps its place.
 - **Send now** gives it to the agent at once. It is missing while an agent works that cannot be corrected.
+  On the desktop, a line above the rows then tells you so, and **Stop and send** stops the agent and
+  sends that message at once. What the agent has done so far stays.
 - The cross removes it. The row then says **Removed** and offers **Undo** for a few seconds.
   If you remove a message while offline, later messages in that session wait until you press
   **Undo** or the offer ends.
@@ -445,6 +472,10 @@ places on the same page. When the file changes, the page is drawn again by itsel
 
 **Copy contents** copies the whole file, next to **Copy path**.
 
+A large file shows its beginning and says how large it is. **Load all** loads the rest, which you can
+stop and go on with later. On mobile data the phone says so first, with the amount. On the web and
+desktop, Ctrl+End (Cmd+Down on a Mac) goes to the last line.
+
 ## Commit, push and open a pull request
 
 If the folder has no remote, press **Put on GitHub** and choose an owner and a name. The repository is private unless you choose **Public**, which lets everyone read all the files and their history.
@@ -461,6 +492,11 @@ again before you commit or publish. Nothing is pushed when this check stops a co
 another branch or push to a fork, you can still be ahead of the branch you pull from after a push.
 If someone else pushed to your branch, bring their commits into your branch before opening a PR.
 
+To have these texts written your way, open **Settings**, then **Commits and PRs**, on either device.
+Choose **Conventional Commits**, or choose **Your rules** and write them, such as "Start every title with
+the ticket number". The page of a folder has the same choice for that folder alone, and what you choose
+there comes first. You can still change each text before it is used.
+
 On either device, press **Stop** during a push, pull or fetch, even during the push after a commit.
 Git shows what the remote took or where the pull left the folder, without undoing anything.
 
@@ -468,8 +504,15 @@ Git shows what the remote took or where the pull left the folder, without undoin
 2. The button becomes **Open a PR**. The title and the description are written for you too.
 3. The pull request then stands there with its checks.
 
+If the repository has a pull request template, the suggested description fills it in. Turn this off with
+**Use the repository's template** in the same settings.
+
+**Leave out agent credit**, also there, takes lines that credit an agent out of the message when
+Whaleshark merges or squashes a pull request. People who are named in the message stay. The commits
+themselves do not change, so a rebase keeps them as they are, and so does everything already in a branch.
+
 The arrow beside the button has the other ways: only commit, commit on a new branch, do all of it in one
-go, or choose files. **Commit on a new branch** makes a branch that is named after the message and commits
+go, or choose files. **Commit on a new branch** makes a branch named after the first line of the message and commits
 there. The branch you were on stays as it was, and nothing is pushed. If the session works on the main
 branch, the button says so, and **Start a branch** moves the changes to a new branch first.
 
@@ -581,6 +624,20 @@ folder, or to see its terminal if it is still running.
 After a command finishes, you can return to its terminal to see the output and exit code
 until you close it or the server restarts.
 The palette hides these commands while the terminal list loads or a terminal starts.
+
+If a command starts a server with a web page, write its address in **Page**: a port such as `5173`,
+or an address on the session’s computer such as `localhost:5173/admin`. Leave it empty for no page.
+
+- **On the desktop**, starting the command opens **Browser** beside the conversation. It loads the page
+  as soon as the server answers. Until then it says what it waits for. If another port of the
+  session answers, you can open that one instead. If the command ends first, you see its exit
+  code, **Run again** and **Show terminal**. Starting the command again uses the same tab.
+- **On the phone**, a line above the running terminal says whether the page is ready.
+  **Open page** shows it in the session’s **Browser**, and **Back** returns to the terminal. The phone
+  cannot show pages with `https`, but it keeps such an address when you edit something else.
+
+Whaleshark waits for a program that works in the session’s folder. It cannot see a server
+elsewhere, such as one in a container. For that, press **Open anyway** once the server is up.
 
 ## Open a link in the terminal
 
@@ -867,6 +924,19 @@ You can also find a session by its folder,
 part of its branch name or the title or number of a linked pull request or issue. An exact branch
 name or number, like `142` or `#142`, comes first.
 
+Hold Ctrl to see a number on the first nine sessions of the list, and press Ctrl and a number to
+open one. In the desktop app, Ctrl+Tab goes to the next session and Ctrl+Shift+Tab to the previous
+one. A browser keeps these two keys for its own tabs, so there you can choose others in **Settings**,
+then **Keyboard shortcuts**. Press Ctrl+E for the session you visited last, or keep Ctrl down to
+choose from a list with E and open one by letting go. Ctrl and a number also work on your phone when
+a keyboard is connected to it.
+
+In the desktop app, Ctrl+Shift+T brings back the tab you closed last in the side pane, and pressed
+again the one before it. Right-click a tab, or press Shift+F10 on it, to close the others, those to
+the right or all of them. F6 goes from the sidebar to the conversation, the message box and the side
+pane, and Shift+F6 goes the other way. A browser keeps these keys for itself, so there you can choose
+others in **Settings**, then **Keyboard shortcuts**.
+
 On your phone, tap a computer below the search box to search only that computer. Tap **All**
 to search every computer again.
 
@@ -887,9 +957,25 @@ shortcut** in the menu of a row, a command gets a second key, and up to four. If
 the key, you can move it or choose **Use for both**. Both rows then say who shares the key, and which
 command runs when both can.
 
+A short **Ctrl+Q** does not quit the desktop app, in case you meant another key. Hold it until the app
+says **Let go to quit**, or press it twice quickly. To quit only with two presses, or with one, open
+**Settings**, then **General**, and change **Quit with Ctrl+Q**.
+
 The menu of a session has **Pin**, **Snooze** and **Archive**. If you unpin a session, choose
-**Undo** to put it back in its old place. Choose **Until I wake it** to snooze without a timer.
-Choose **Wake now** to bring it back, or write to it. Archive keeps the session.
+**Undo** to put it back in its old place. Archive keeps the session.
+
+**Snooze** hides a session until a time. Each choice shows the clock time it means. For any other
+time, choose **Choose a time…** and enter a date and time, or a length such as 40 minutes. It can be
+up to 365 days ahead. Choose **Until I wake it** to snooze without a timer. Choose **Wake now** to
+bring the session back earlier, or write to it.
+
+When the time comes, the session stands at the top of the list, below your pinned sessions, with the
+word **Back**. The word stays on all your devices until you open the session or choose
+**Mark as read**. You get no notification for it.
+
+To change the choices in the menu, open **Settings** on the desktop, then **Sessions**, and look for
+**Snooze choices**. Your phone shows the same choices.
+
 If a session starts another on a different computer, you can snooze or archive
 one without hiding the other on Android.
 On Android, a shortcut you pinned to your home screen still opens the archived session.

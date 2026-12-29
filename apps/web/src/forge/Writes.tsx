@@ -266,7 +266,8 @@ export function Writes({
       if (here() && (confirmed || failure?.uncertain || conflict || partial)) {
         for (const cancel of reads ?? []) cancel();
       }
-      if (confirmed || partial) invalidateForgeAnswers(repo, view);
+      if (confirmed || partial)
+        invalidateForgeAnswers([{ project: view.project, repository: repo }], view);
       if (submitted?.form === "revertPullRequest" && result.ok && "number" in result.value) {
         const sameDraft = unchanged();
         if (sameDraft) entry.drafts.delete(submitted.form);

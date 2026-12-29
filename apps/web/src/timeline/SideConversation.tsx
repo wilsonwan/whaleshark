@@ -1,7 +1,7 @@
 import { watchScrollIntent } from "./follow";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { type Excerpt, SelectionBar } from "../composer";
+import { type Ask, SelectionBar } from "../composer";
 import { arrivedAt, useShownPlace, type Session } from "../sessions";
 import { WorkingIndicator } from "./Items";
 import { rowKey } from "./keep-rows";
@@ -31,7 +31,7 @@ export function SideConversation({
   /** Whether the agent is answering. */
   working: boolean;
   session: Session;
-  ask: (excerpt: Excerpt) => void;
+  ask: Ask;
   /** What shows in place of the messages while there are none. */
   children?: ReactNode;
 }) {

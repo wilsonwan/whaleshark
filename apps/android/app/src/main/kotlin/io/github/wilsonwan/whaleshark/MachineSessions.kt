@@ -54,6 +54,7 @@ internal class MachineSessions(
     places: KeptPlaces = KeptPlaces(),
     val folds: KeptFolds = KeptFolds(),
     keptCards: KeptCards = KeptCards(),
+    val overviews: KeptOverviews = KeptOverviews(),
 ) {
     /** What messages call this connection. */
     var name by mutableStateOf(name)
@@ -70,6 +71,9 @@ internal class MachineSessions(
 
     /** Whether a new worktree from a remote branch fetches it first, as this phone is set. */
     var fetchFirst: () -> Boolean = { true }
+
+    /** Whether messages wait for the end of a turn, as this person set it. */
+    var waitForEnd: () -> Boolean = { false }
 
     /** How files in Changes start, as this person set it. */
     var changesStart: () -> String = { Settings.changesStart.initial }
@@ -152,6 +156,7 @@ internal class MachineSessions(
     val automations = AutomationBook(this)
     val missions = MissionBook(this)
     val cards = CardBook(this, keptCards)
+    val library = LibraryBook(this)
     val rowActions = RowActions(this)
     val identity = IdentityChange(this)
     val serverSettings = ServerSettings(this)
@@ -292,6 +297,7 @@ internal class MachineSessions(
                 links.observe()
                 automations.observe()
                 missions.observe()
+                library.observe()
                 archives.observe()
                 moving.observe(snapshot)
                 unseen.observe()
@@ -477,6 +483,13 @@ internal class AgentList(private val machine: MachineSessions, private val clock
         if (connection == null) return
         if (connection !== source || opened) {
             refresh(connection)
+        } else if (
+            snapshot !== previous &&
+                previous.settings()?.agentDetails.let {
+                    it != null && it != snapshot.settings()?.agentDetails
+                }
+        ) {
+            update(connection)
         } else if (
             snapshot !== previous &&
                 nextExtra.hasPassedNow() &&

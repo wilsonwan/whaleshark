@@ -51,7 +51,7 @@ class MissionSessionsTest {
         assertEquals(listOf("mine"), directory.widgetSessions("m", 0).map { it.target.id })
         assertEquals(listOf("mine"), recentSessions(listOf("m" to directory), 9).map { it.id })
         assertEquals(
-            setOf("mine"),
+            setOf("mine", "chat"),
             directory.forTheList().entities.values.map { it.id }.toSet() - "shop",
         )
     }
@@ -102,7 +102,7 @@ class MissionSessionsTest {
     fun theLineUnderTheTitleSaysHowFarTheProjectIsOrWhichOneItIs() {
         val directory = snapshot("shop" to mission(icon = "🌱"), *sessions)
         fun line(id: String) = directory.missionLine(checkNotNull(directory.missionOf(id)), id)
-        assertEquals("1 of 3 parts done", line("chat"))
+        assertEquals("1 of 3 threads done", line("chat"))
         assertEquals("🌱 New shop", line("worker"))
         assertEquals("🌱 New shop", line("helper"))
         val reached = snapshot("shop" to mission(reached = true), *sessions)

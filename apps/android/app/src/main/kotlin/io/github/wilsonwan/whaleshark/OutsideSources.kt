@@ -105,7 +105,9 @@ internal fun ReadOutside(sessions: MachineSessions, connection: Connected?) {
     val agents = sessions.agents.listed(connection)
     val off = sessions.agentPreferences.current.orEmpty().filterValues { it.off }.keys
     LaunchedEffect(sessions, connection, agents, off) {
-        val about = agents?.let { all -> all.map { it.id to it.state } to off }
+        val about = agents?.let { all ->
+            all.map { Triple(it.id, it.displayName, it.state) } to off
+        }
         sessions.outside.read(connection, about)
     }
     LaunchedEffect(sessions, connection) {

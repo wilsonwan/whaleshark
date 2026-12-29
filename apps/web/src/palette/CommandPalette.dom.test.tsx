@@ -96,6 +96,7 @@ describe("command palette", () => {
       "Open keyboard shortcuts in Settings",
       "Open folder settings",
       "Open worktree settings",
+      "Open commit and pull request settings",
       "Open about",
       "Show keyboard shortcuts",
       "What's new",
@@ -217,7 +218,7 @@ describe("command palette", () => {
     await user.keyboard("{ArrowDown}");
     expect(highlighted()).toBe("Open worktree settings");
     await user.hover(screen.getByRole("option", { name: /Open about/ }));
-    await user.keyboard("{ArrowUp}{ArrowUp}");
+    await user.keyboard("{ArrowUp}{ArrowUp}{ArrowUp}");
     expect(highlighted()).toBe("Open folder settings");
     await user.clear(within(dialog).getByRole("combobox"));
     await user.paste("op");
@@ -312,6 +313,22 @@ describe("the palette before anything is typed", () => {
 });
 
 describe("the palette while typing", () => {
+  test("has the ways to the session beside and to the last one, and not those to a place in the list", async () => {
+    const { user } = start([session("a"), session("b")]);
+    const dialog = await openPalette(user);
+    await user.paste(">go to session");
+    expect(within(dialog).queryAllByRole("option")).toEqual([]);
+    await user.clear(within(dialog).getByRole("combobox"));
+    await user.paste(">switch session");
+    await waitFor(() =>
+      expect(options(dialog, "Commands")).toEqual([
+        "Next session",
+        "Previous session",
+        "Last visited session",
+      ]),
+    );
+  });
+
   test("sessions match every word in the title or the project's name ignoring case, > limits it to commands, and Enter opens the highlighted session, marks it read and closes the palette", async () => {
     const { user } = start([
       session("a", { title: "Settings copy" }),
@@ -513,18 +530,55 @@ describe("session commands", () => {
   });
 
   test("snoozing until Monday uses the day the choice is made", async () => {
+    writeSavedSetting("sessions.snoozeTimes", [{ day: "mon", at: "09:00" }]);
     const { user, snooze } = startWith([session("a", { title: "Finished task" })]);
     await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
     await openPalette(user);
     await user.paste("snooze this");
     vi.setSystemTime(new Date(2026, 11, 27, 23, 59));
     await user.keyboard("{Enter}");
-    const monday = await screen.findByRole("option", { name: /Until Monday/ });
+    const monday = await screen.findByRole("option", { name: /Monday/ });
     vi.setSystemTime(new Date(2026, 11, 28, 0, 1));
     fireEvent.click(monday);
     await waitFor(() =>
       expect(snooze).toHaveBeenCalledWith("a", new Date(2027, 0, 4, 9).getTime()),
     );
+  });
+
+  test("the snooze step shows the clock times, draws them again when one passed, and takes a time of one's own", async () => {
+    vi.setSystemTime(new Date(2026, 11, 29, 10));
+    const { user, snooze } = startWith([session("a", { title: "Finished task" })]);
+    await user.click(screen.getByRole("button", { name: /^Finished task,/ }));
+    await openPalette(user);
+    await user.paste("snooze this");
+    await user.keyboard("{Enter}");
+    const evening = await screen.findByRole("option", { name: /This evening/ });
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "For 1 hour11:00",
+      "For 3 hours13:00",
+      "This evening18:00",
+      "TomorrowWed 09:00",
+      "MondayMon 09:00",
+      "Until I wake it",
+      "Choose a time…",
+    ]);
+    vi.setSystemTime(new Date(2026, 11, 29, 18));
+    fireEvent.click(evening);
+    await waitFor(() => expect(screen.queryByRole("option", { name: /This evening/ })).toBeNull());
+    expect(snooze).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("option", { name: "Choose a time…" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Snooze until" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
+    );
+    fireEvent.change(dialog.getByLabelText("Date and time", { selector: "input" }), {
+      target: { value: "2026-12-31T14:00" },
+    });
+    await user.click(dialog.getByRole("button", { name: "Snooze" }));
+    await waitFor(() =>
+      expect(snooze).toHaveBeenCalledExactlyOnceWith("a", new Date(2026, 11, 31, 14).getTime()),
+    );
+    expect(await screen.findByText("Session snoozed")).toBeTruthy();
   });
 
   test("the command menu archives the open session, never preselected, with Undo in the sidebar, and snoozes it for a chosen time, with Undo", async () => {
@@ -551,7 +605,12 @@ describe("session commands", () => {
     await user.paste("snooze this");
     await user.keyboard("{Enter}");
     await screen.findByRole("option", { name: /For 1 hour/ });
-    expect(screen.getAllByRole("option").at(-1)?.textContent).toContain("Until I wake it");
+    expect(
+      screen
+        .getAllByRole("option")
+        .slice(-2)
+        .map((option) => option.textContent),
+    ).toEqual(["Until I wake it", "Choose a time…"]);
     const before = Date.now();
     await user.paste("1 hour");
     await user.keyboard("{Enter}");

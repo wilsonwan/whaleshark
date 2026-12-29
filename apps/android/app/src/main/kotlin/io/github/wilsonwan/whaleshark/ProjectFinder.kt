@@ -54,7 +54,11 @@ internal fun List<FoundFolder>.matching(typed: String): List<FoundFolder> {
 }
 
 /** What a person typed to add a project, and what the computer knows about it. */
-internal class ProjectFinder(private val machine: MachineSessions) {
+internal class ProjectFinder(
+    private val machine: MachineSessions,
+    /** Whether a clone becomes the folder of the next session. */
+    private val forSession: Boolean = true,
+) {
     val list = RepositoryList(machine)
     val text = TextFieldState()
 
@@ -85,8 +89,28 @@ internal class ProjectFinder(private val machine: MachineSessions) {
     /** Why what was asked for with [typed] did not work. */
     fun problem(typed: String) = problem?.takeIf { it.first == typed }?.second
 
-    fun refused(message: String) {
-        problem = typed to message
+    fun refused(message: String, text: String = typed) {
+        problem = text to message
+    }
+
+    private data class FreeName(val typed: String, val place: String, val name: String?)
+
+    private var freeName by mutableStateOf<FreeName?>(null)
+
+    /** Whether the computer has answered which name is free for [name] in the usual place. */
+    fun askedFor(name: String) = freeName?.let { it.typed == name && it.place == usual } == true
+
+    /** The name that nothing has there yet, or null while the computer has given none. */
+    fun freeName(name: String) = freeName?.takeIf { askedFor(name) }?.name
+
+    suspend fun askFreeName(connection: Connected, name: String) {
+        val place = usual
+        val reply = machine.actions.clones(connection, freeFolderName(name))
+        freeName = FreeName(name, place, (reply as? SessionResult.Success)?.value)
+    }
+
+    fun forgetFreeName() {
+        freeName = null
     }
 
     fun follow(clone: String?) {
@@ -158,7 +182,7 @@ internal class ProjectFinder(private val machine: MachineSessions) {
         problem = null
         machine.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                when (val reply = machine.clones.begin(connection, request)) {
+                when (val reply = machine.clones.begin(connection, request, forSession)) {
                     is SessionResult.Success -> {
                         following = reply.value
                         machine.bringing.list.bring(

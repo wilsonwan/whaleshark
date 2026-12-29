@@ -92,7 +92,10 @@ export interface MovePackingOptions {
     wanted: MoveOffer["wanted"],
     refreshed?: Set<string>,
   ) => Promise<MoveOffer["wanted"] | undefined>;
+  /** As the person calls it. */
   agentName: (id: string) => string | undefined;
+  /** Its name without the person's choice, for what goes to a model. */
+  usualAgentName?: (id: string) => string | undefined;
   log: (line: string) => void;
   git: RunGit;
   dataDir: string;

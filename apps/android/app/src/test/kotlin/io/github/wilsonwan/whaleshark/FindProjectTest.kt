@@ -537,6 +537,183 @@ class FindProjectTest : ShellFixture() {
         newSessionIn("My game")
     }
 
+    /** A computer whose usual folder holds [taken], and that says which names are free there. */
+    private suspend fun TestScope.openNaming(
+        vararg taken: String,
+        prepare: FakeMachine.() -> Unit = {},
+    ) =
+        openAdding(features = features + NEW_FOLDER_COMMIT) {
+            answers("projects.places") {
+                places(inUsual = taken.map { folder("/home/projects/$it") })
+            }
+            answers("projects.freeName") { params ->
+                val name = params.getValue("name").jsonPrimitive.content
+                val free = (sequenceOf(name) + (2..99).asSequence().map { "$name-$it" })
+                buildJsonObject { put("name", free.first { it !in taken }) }
+            }
+            prepare()
+        }
+
+    private fun FakeMachine.made() =
+        params("projects.create").map { it.getValue("name").jsonPrimitive.content }
+
+    @Test
+    fun aTakenNameIsOfferedWithANumberOnceThatIsKnown() = runTest {
+        val fake = openNaming("site", "site-2")
+        type("sit")
+        type("site")
+        tag("make-folder").assertDoesNotExist()
+        assertTrue(fake.params("projects.freeName").isEmpty())
+        pause()
+        tag("found-/home/projects/site").assertExists()
+        tag("make-folder")
+            .assertTextContains("Make a new folder site-3")
+            .assertTextContains("~/projects/site-3")
+        pause()
+        assertEquals(
+            listOf(buildJsonObject { put("name", "site") }),
+            fake.params("projects.freeName"),
+        )
+        tap("make-folder")
+        settle()
+        assertEquals(listOf("site-3"), fake.made())
+        newSessionIn("site-3")
+    }
+
+    @Test
+    fun aRefusedNameIsMadeWithANumberByTheSecondPress() = runTest {
+        val fake =
+            openNaming("site") {
+                answers("projects.places") { places() }
+                failNext("projects.create", "already_exists", "Taken")
+            }
+        type("site")
+        tap("make-folder")
+        settle()
+        said("There is already something named site in ~/projects. Press again to make site-2.")
+            .assertExists()
+        tag("find").assertTextContains("site")
+        tag("make-folder").assertTextContains("~/projects/site-2")
+        tap("make-folder")
+        settle()
+        assertEquals(listOf("site", "site-2"), fake.made())
+        newSessionIn("site-2")
+    }
+
+    @Test
+    fun withoutAFreeNameTheTypedOneStands() = runTest {
+        val fake = openNaming()
+        fake.failNext("projects.freeName", "already_exists", "All are taken")
+        type("site")
+        pause()
+        tag("make-folder").assertTextContains("~/projects/site")
+        fake.failNext("projects.create", "already_exists", "Taken")
+        fake.failNext("projects.freeName", "already_exists", "All are taken")
+        tap("make-folder")
+        settle()
+        said("There is already something named site in ~/projects. Choose another name.")
+            .assertExists()
+    }
+
+    @Test
+    fun aLateAnswerForAnOlderNameChangesNothing() = runTest {
+        val fake = openNaming("site")
+        val gate = fake.hold("projects.freeName")
+        type("site")
+        pause()
+        type("other")
+        gate.complete(Unit)
+        settle()
+        tag("make-folder").assertTextContains("~/projects/other")
+        pause()
+        tag("make-folder").assertTextContains("~/projects/other")
+        type("site")
+        tag("make-folder").assertDoesNotExist()
+    }
+
+    private suspend fun TestScope.goOnWithoutACommit(
+        reason: String,
+        vararg words: String,
+        message: String? = null,
+    ) {
+        val fake = openNaming {
+            noCommit = buildJsonObject {
+                put("reason", reason)
+                if (message != null) put("message", message)
+            }
+        }
+        type("site")
+        tap("make-folder")
+        settle()
+        compose.onNodeWithText("No first commit yet").assertExists()
+        for (part in words) said(part).assertExists()
+        assertControls()
+        fake.drop()
+        settle()
+        tag("first-commit-go-on").assertIsNotEnabled()
+        for (part in words) said(part).assertExists()
+        fake.connect()
+        settle()
+        tap("first-commit-go-on")
+        settle()
+        newSessionIn("site")
+    }
+
+    @Test
+    fun aNewFolderWithoutGitSaysSoBeforeTheSessionOpens() = runTest {
+        goOnWithoutACommit("no-git", "Git is missing or did not start on office.")
+    }
+
+    @Test
+    fun aNewFolderWhoseCommitWasRefusedSaysWhyBeforeTheSessionOpens() = runTest {
+        val words = "Git could not make the first commit"
+        goOnWithoutACommit("failed", words, "error: not today", message = "error: not today")
+    }
+
+    @Test
+    fun aReasonFromANewerServerIsShownAsAFailure() = runTest {
+        goOnWithoutACommit("from-later", "Git could not make the first commit")
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-mdpi", fontScale = 2f)
+    fun withoutANameForGitTheCommandsAreWithinReachAndTrustComesAfter() = runTest {
+        val fake = openNaming {
+            noCommit = buildJsonObject { put("reason", "identity") }
+            answers("projects.toTrust") { buildJsonObject { put("holds", true) } }
+        }
+        type("site")
+        tag("find-project").performScrollToNode(hasTestTag("make-folder"))
+        tap("make-folder")
+        settle()
+        said("Git on office does not know your name and email address").assertExists()
+        for ((copy, command) in
+            listOf(
+                "copy-git-name" to "git config --global user.name \"Your Name\"",
+                "copy-git-address" to "git config --global user.email \"you@example.com\"",
+            )) {
+            tag(copy).performScrollTo().assertIsDisplayed().performClick()
+            val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+            assertEquals(command, clipboard.primaryClip!!.getItemAt(0).text)
+        }
+        tag("first-commit-go-on").performScrollTo().assertIsDisplayed().performClick()
+        settle()
+        compose.onNodeWithText("Trust this folder?").assertExists()
+        assertEquals(listOf("site"), fake.made())
+    }
+
+    @Test
+    fun goingBackFromAFolderWithoutACommitLeavesItInTheList() = runTest {
+        val fake = openNaming { noCommit = buildJsonObject { put("reason", "identity") } }
+        type("site")
+        tap("make-folder")
+        settle()
+        tap("back")
+        settle()
+        tag("project-row-${fake.added}").assertExists()
+        tag("new-project").assertDoesNotExist()
+    }
+
     @Test
     fun aWrongAddressSaysSoAndOffersNothing() = runTest {
         openAdding()
@@ -727,6 +904,8 @@ class FindProjectTest : ShellFixture() {
         assertTrue(fake.params("forge.repository").isEmpty())
         row("other").assertExists()
         type("My game")
+        pause()
+        assertTrue(fake.params("projects.freeName").isEmpty())
         tap("make-folder")
         settle()
         assertTrue(fake.params("projects.toTrust").isEmpty())

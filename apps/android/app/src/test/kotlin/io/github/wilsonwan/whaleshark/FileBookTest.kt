@@ -259,4 +259,154 @@ class FileBookTest {
         assertEquals("ab", book.line(0))
         assertEquals("cd\r", book.line(1))
     }
+
+    /** Reads [bytes] as the server gives them, a page of whole lines at a time. */
+    private fun FileBook.read(bytes: ByteArray, load: Boolean) {
+        fun page(from: Int): FilePage {
+            var end = minOf(bytes.size, from + ProtocolLimits.MAX_FILE_PAGE_BYTES)
+            if (end < bytes.size) {
+                val line = (end - 1 downTo from).firstOrNull { bytes[it] == '\n'.code.toByte() }
+                if (line != null) end = line + 1
+                else while (bytes[end].toInt() and 0xc0 == 0x80) end--
+            }
+            val next = if (end < bytes.size) end.toLong() else null
+            val text = bytes.decodeToString(from, end)
+            return FilePage(
+                "v",
+                bytes.size.toLong(),
+                from.toLong(),
+                next,
+                FileContent(ContentKind.TEXT, text),
+            )
+        }
+        if (!load) {
+            var offset: Long? = 0
+            while (offset != null) {
+                assertTrue(accept(page(offset.toInt()), offset, false))
+                offset = next
+            }
+            return
+        }
+        startLoading()
+        while (rest == Rest.LOADING) {
+            val found = page(held.toInt())
+            assertTrue(extend(found, held, FilePiece(found.content.text!!)))
+        }
+    }
+
+    @Test
+    fun loadingGoesOnExactlyWhereTheTextWasCut() {
+        val row = "x".repeat(63) + "\n"
+        val cuts = listOf(Triple("wh", "é", 1), Triple("whale\r", "\n", 0), Triple("wh", "ale", 0))
+        for ((before, after, short) in cuts) {
+            val lead = before.toByteArray().size + short
+            val rows = (HELD_BYTES - lead) / 64
+            val rest = HELD_BYTES - lead - (rows - 1) * 64 - 1
+            val text =
+                row.repeat(rows - 1) +
+                    "y".repeat(rest) +
+                    "\n$before$after shark\r\n" +
+                    row.repeat(20_000) +
+                    "the end"
+            val bytes = text.toByteArray()
+            val book = FileBook("a.log")
+            book.read(bytes, load = false)
+            assertEquals((HELD_BYTES - short).toLong(), book.held)
+            assertTrue(book.clipped && book.canLoad)
+            val beginning = book.contents.toString()
+            val lines = book.lines
+            book.read(bytes, load = true)
+            assertEquals(Rest.LOADED, book.rest)
+            assertEquals(bytes.size.toLong(), book.held)
+            val expected = text.split("\n").map { it.removeSuffix("\r") }
+            assertEquals(expected.size, book.lines)
+            for (i in (rows - 3..rows + 3) + (book.lines - 3 until book.lines)) assertEquals(
+                expected[i],
+                book.line(i),
+            )
+            assertTrue(beginning.contentEquals(book.contents))
+            assertTrue(book.clipped)
+            assertFalse(book.quotable)
+            book.release()
+            assertEquals(Rest.UNTOUCHED, book.rest)
+            assertEquals(lines, book.lines)
+            assertEquals((HELD_BYTES - short).toLong(), book.held)
+            assertTrue(beginning.contentEquals(book.contents))
+        }
+    }
+
+    /** A book whose beginning is one line of `a`. */
+    private fun clippedBook(size: Long, target: Long? = null, most: Int = 64 * 1024 * 1024) =
+        FileBook("a.log", target, target != null, most).also {
+            val text = FileContent(ContentKind.TEXT, "a".repeat(HELD_BYTES))
+            it.accept(FilePage("v", size, 0, HELD_BYTES.toLong(), text), 0, false)
+            it.startLoading()
+        }
+
+    private fun FileBook.extend(text: String?, next: Long?, version: String = "v"): Boolean {
+        val kind = if (text == null) ContentKind.BINARY else ContentKind.TEXT
+        val page = FilePage(version, size, held, next, FileContent(kind, text))
+        return extend(page, held, text?.let(::FilePiece))
+    }
+
+    @Test
+    fun aLineOverSeveralPagesCountsItsCharacters() {
+        val size = HELD_BYTES + 3_000_004L
+        val book = clippedBook(size)
+        book.extend("é".repeat(500_000), HELD_BYTES + 1_000_000L)
+        book.extend("b".repeat(1_000_000), HELD_BYTES + 2_000_000L)
+        assertEquals(1, book.lines)
+        book.extend("c".repeat(1_000_000) + "\nend", null)
+        assertEquals(Rest.LOADED, book.rest)
+        assertEquals(2, book.lines)
+        val more = HELD_BYTES + 2_500_000 - 5000
+        assertEquals("a".repeat(5000) + "… $more more characters", book.line(0))
+        assertEquals("end", book.line(1))
+    }
+
+    @Test
+    fun aBookHoldsOnlySoManyBytesAndLines() {
+        val size = 300L * 1024 * 1024
+        val most = HELD_BYTES + 5
+        val full = clippedBook(size, 9, most)
+        assertEquals(most.toLong(), full.reach)
+        full.extend("b\nééé", HELD_BYTES + 8L)
+        assertEquals(Rest.FULL, full.rest)
+        assertEquals(HELD_BYTES + 4L, full.held)
+        assertEquals("é", full.line(1))
+        assertTrue(full.beyond)
+        assertFalse(full.canLoad)
+        val tall = clippedBook(size)
+        tall.extend("\n".repeat(1_400_000), HELD_BYTES + 1_400_000L)
+        assertEquals(Rest.LOADING, tall.rest)
+        tall.extend("\n".repeat(200_000), HELD_BYTES + 1_600_000L)
+        assertEquals(Rest.FULL, tall.rest)
+        assertEquals(1_500_000, tall.lines)
+        assertEquals(HELD_BYTES + 1_500_000L, tall.held)
+    }
+
+    @Test
+    fun whatIsNotTextEndsTheLoadingAndKeepsTheRest() {
+        val book = clippedBook(HELD_BYTES + 100L)
+        book.extend("\nmore\n", HELD_BYTES + 6L)
+        assertTrue(book.extend(null, HELD_BYTES + 50L))
+        assertEquals(Rest.NOT_TEXT, book.rest)
+        assertEquals(ContentKind.TEXT, book.kind)
+        assertEquals("more", book.line(1))
+        assertEquals(HELD_BYTES + 6L, book.held)
+    }
+
+    @Test
+    fun loadingNeverMixesVersionsOrParts() {
+        val book = clippedBook(HELD_BYTES + 100L)
+        val other = FilePage("v", 0, HELD_BYTES + 9L, null, FileContent(ContentKind.TEXT, "no"))
+        assertFalse(book.extend(other, book.held, FilePiece("no")))
+        assertFalse(book.extend(other.copy(start = book.held), 9, FilePiece("no")))
+        assertFalse(book.extend("no", book.held + 9))
+        assertTrue(book.extend("new", null, version = "w"))
+        assertTrue(book.changed)
+        assertEquals(Rest.STOPPED, book.rest)
+        assertFalse(book.canLoad)
+        assertEquals(HELD_BYTES.toLong(), book.held)
+    }
 }

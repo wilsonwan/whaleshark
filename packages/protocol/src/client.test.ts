@@ -112,6 +112,7 @@ describe("client connection", () => {
           "saved-settings",
           "kept-filters",
           "new-folder",
+          "first-commit",
           "no-folder",
           "other-computers",
           "git-switch",
@@ -198,6 +199,7 @@ describe("client connection", () => {
           "project-choices",
           "project-removal-count",
           "folder-commands",
+          "command-pages",
           "folder-pins",
           "going-back",
           "guarded-edits",
@@ -229,6 +231,7 @@ describe("client connection", () => {
           "mission-pause",
           "mission-limits",
           "mission-kept-files",
+          "mission-messages",
           "mission-names",
           "mcp-apps",
           "mcp-edits",
@@ -243,6 +246,7 @@ describe("client connection", () => {
           "cli-conversations",
           "usage-choice",
           "schedule-delivery",
+          "git-text-rules",
           ...(preview
             ? [
                 "portForwardStreams",

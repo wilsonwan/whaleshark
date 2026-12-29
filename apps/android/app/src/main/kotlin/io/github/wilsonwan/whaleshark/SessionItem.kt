@@ -15,11 +15,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.retain.retain
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -167,6 +167,8 @@ internal fun SessionItem(
     starter: String? = null,
     reason: String? = null,
     fromArchive: Boolean = false,
+    /** The number of the key that opens it, shown in place of the time. */
+    number: Int? = null,
     leading: (@Composable () -> Unit)? = null,
     open: (String) -> Unit,
 ) {
@@ -291,7 +293,7 @@ internal fun SessionItem(
                 leading?.invoke()
                 Column(Modifier.weight(1f)) {
                     if (move != null) Text(move, style = MaterialTheme.typography.bodyMedium)
-                    Headline(row, wake ?: ago(found?.time ?: row.at, now), stale, watched)
+                    Headline(row, wake ?: ago(found?.time ?: row.at, now), stale, watched, number)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Sentence(
                             row,
@@ -327,6 +329,7 @@ private fun Headline(
     time: String,
     stale: Boolean,
     watched: Boolean,
+    number: Int?,
 ) {
     val colors = MaterialTheme.colorScheme
     val calls = row.session.state == SessionState.NEEDS_YOU || row.session.unread
@@ -350,11 +353,30 @@ private fun Headline(
         row.linked
             ?.takeUnless { it.issuesOnly }
             ?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
-        EndMark(
-            row.mark,
-            time,
-            still = stale,
-            Modifier.padding(start = 12.dp),
+        Box(Modifier.padding(start = 12.dp)) {
+            EndMark(row.mark, time, stale, Modifier.alpha(if (number == null) 1f else 0f))
+            if (number != null)
+                PlaceNumber(
+                    number,
+                    Modifier.matchParentSize()
+                        .wrapContentSize(Alignment.CenterEnd, unbounded = true),
+                )
+        }
+    }
+}
+
+@Composable
+private fun PlaceNumber(number: Int, modifier: Modifier) {
+    Surface(
+        modifier.testTag("row-place"),
+        RoundedCornerShape(4.dp),
+        MaterialTheme.colorScheme.surfaceContainerHighest,
+        MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            "$number",
+            Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+            style = MaterialTheme.typography.bodySmall,
         )
     }
 }
@@ -392,6 +414,14 @@ private fun EndMark(mark: RowMark, time: String, still: Boolean, modifier: Modif
                 style = MaterialTheme.typography.bodySmall,
             )
         RowMark.NEEDS_YOU -> Dot(colors[ColorTokens.highlightIcon], modifier.testTag("row-needs"))
+        RowMark.BACK ->
+            Text(
+                "Back",
+                modifier.testTag("row-back"),
+                color = colors[ColorTokens.statusWorking],
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.bodySmall,
+            )
         RowMark.NEW -> Dot(colors[ColorTokens.statusWorking], modifier.testTag("row-new"))
         RowMark.WORKING -> {
             val working = modifier.testTag("row-working")
@@ -498,18 +528,14 @@ internal fun RowFailure(actions: RowActions?) {
     }
 }
 
-private const val UNDO_MS = 8000L
+/** How long the line about a session or a thread stands, in milliseconds. */
+internal const val LINE_MS = 8000L
 
 @Composable
 internal fun UndoLine(machine: MachineSessions) {
     val actions = machine.rowActions
     val done = actions.done ?: return
-    val shown =
-        LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
-            UNDO_MS,
-            containsText = true,
-            containsControls = true,
-        ) ?: UNDO_MS
+    val shown = undoTime(LINE_MS)
     LaunchedEffect(done, shown) {
         delay(shown)
         actions.dismissDone()

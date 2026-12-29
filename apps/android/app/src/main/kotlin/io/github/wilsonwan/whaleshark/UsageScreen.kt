@@ -71,7 +71,16 @@ internal val agentColors =
 
 @Composable
 internal fun agentColor(agent: String): Color =
-    LocalWhalesharkColors.current[agentColors[agent] ?: ColorTokens.textMuted]
+    ownColor(agent) ?: LocalWhalesharkColors.current[agentColors[agent] ?: ColorTokens.textMuted]
+
+/** The names of agents in Usage: the person's own, or the usual ones. */
+@Composable
+private fun usageNames(): (String) -> String {
+    val details = LocalAgentDetails.current
+    return remember(details) {
+        { agent -> details[agent]?.name?.marked() ?: usageAgentName(agent) }
+    }
+}
 
 private class MixPart(
     val label: String,
@@ -139,7 +148,7 @@ internal fun UsageScreen(frame: Frame, state: UsageState, sources: List<UsageSou
                 }
             }
     }
-    val words = if (asking.isEmpty()) outside.countedWords(state.agent) else null
+    val words = if (asking.isEmpty()) outside.countedWords(state.agent, usageNames()) else null
     val counted: LazyListScope.() -> Unit = {
         if (words != null) item("usage-outside") { OutsideLine(words) { choosing = true } }
     }
@@ -398,7 +407,7 @@ private fun Headline(state: UsageState, answers: List<UsageAnswer.Report>) {
             Chart(lines, buckets, tokens, day, hourly) {
                 state.day = if (it == day) null else buckets[it]
             }
-            for ((agent, value) in agentAmounts(lines, day, tokens)) AgentAmount(
+            for ((agent, value) in agentAmounts(lines, day, tokens, usageNames())) AgentAmount(
                 agent,
                 format(value, tokens),
             )
@@ -424,7 +433,7 @@ private fun AgentAmount(agent: String, value: String) {
         Box(Modifier.size(10.dp).background(agentColor(agent), swatch))
         AgentIcon(agent, size = 20.dp)
         Text(
-            usageAgentName(agent),
+            usageNames()(agent),
             Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -444,6 +453,7 @@ private fun Chart(
 ) {
     val time = rememberTimeWords()
     val colors = lines.map { agentColor(it.first) }
+    val name = usageNames()
     val guide = MaterialTheme.colorScheme.outlineVariant
     val marker = MaterialTheme.colorScheme.onSurfaceVariant
     val high = lines.maxOf { (_, values) -> values.maxOrNull() ?: 0.0 }
@@ -502,7 +512,7 @@ private fun Chart(
                             time.day(buckets[i], hourly) +
                                 ": " +
                                 lines.joinToString(", ") { (agent, values) ->
-                                    usageAgentName(agent) + " " + format(values[i], tokens)
+                                    name(agent) + " " + format(values[i], tokens)
                                 }
                         Box(
                             Modifier.weight(1f)
@@ -763,7 +773,8 @@ private fun Limits(
         }
     }
     val readings = all.filter { state.agent == null || it.entry.agent == state.agent }
-    val plans = accounts(readings)
+    val name = usageNames()
+    val plans = accounts(readings, name)
     val failures = readings.filter { it.entry.state == LimitState.FAILED }
     plans
         .find { it.key == state.account }
@@ -789,7 +800,7 @@ private fun Limits(
         for (failure in failures) {
             val entry = failure.entry
             val message = entry.message?.takeIf { it.isNotBlank() } ?: "Could not read plan limits."
-            note { MessageLine("${failure.name} · ${usageAgentName(entry.agent)} · $message") }
+            note { MessageLine("${failure.name} · ${name(entry.agent)} · $message") }
         }
         val rows = if (split) plans.chunked(2) else plans.map { listOf(it) }
         itemsIndexed(rows, { _, row -> row.joinToString { it.key } }) { index, row ->
@@ -818,7 +829,7 @@ private fun PlanPart(plan: Plan, now: Long, modifier: Modifier) {
             Alignment.CenterVertically,
         ) {
             AgentIcon(plan.agent)
-            Text(usageAgentName(plan.agent), style = MaterialTheme.typography.titleMedium)
+            Text(usageNames()(plan.agent), style = MaterialTheme.typography.titleMedium)
             planName(plan.agent, plan.limits.plan)?.let { Muted(it) }
             Spacer(Modifier.weight(1f))
             RowEnd()
@@ -840,7 +851,7 @@ private fun AccountSheet(plan: Plan, now: Long, state: UsageState, source: Usage
     val time = rememberTimeWords()
     val account =
         plan.limits.accountLabel ?: plan.limits.accountKey?.let { "account ${it.take(10)}" }
-    val agent = usageAgentName(plan.agent)
+    val agent = usageNames()(plan.agent)
     val unavailable = state.unavailable(plan, source)
     val available = credits(plan, now)
     var choice by
@@ -904,8 +915,9 @@ private fun AccountSheet(plan: Plan, now: Long, state: UsageState, source: Usage
 
 @Composable
 private fun UsageFilter(state: UsageState, sources: List<UsageSource>) {
+    val name = usageNames()
     val names = sources.flatMap { s -> s.sessions.agents.cached.map { it.id } }
-    val agents = (usageAgents + names).distinct().sortedBy(::usageAgentName)
+    val agents = (usageAgents + names).distinct().sortedBy(name)
     Sheet("Show usage for", { state.filtering = false }) {
         Column(
             Modifier.weight(1f, fill = false)
@@ -939,7 +951,7 @@ private fun UsageFilter(state: UsageState, sources: List<UsageSource>) {
                     state.agent = null
                 }
                 for (agent in agents) Chip(
-                    usageAgentName(agent),
+                    name(agent),
                     "usage-agent-$agent",
                     icon = { AgentIcon(agent, size = 18.dp) },
                     selected = state.agent == agent,

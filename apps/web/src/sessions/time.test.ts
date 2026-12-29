@@ -1,15 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { day, hour, minute, T0 } from "../test/sessions";
-import {
-  agoText,
-  aheadText,
-  dayText,
-  mondayAtNine,
-  sinceText,
-  tomorrowAtNine,
-  momentText,
-  untilText,
-} from "./time";
+import { agoText, aheadText, dayText, momentText, sinceText, untilText } from "./time";
 
 const at = (...parts: [number, number, number, number?, number?]) =>
   new Date(parts[0], parts[1], parts[2], parts[3] ?? 0, parts[4] ?? 0).getTime();
@@ -65,29 +56,11 @@ describe("time until", () => {
     expect(untilText(at(2026, 2, 23, 9), T0)).toBe("until Mon 09:00");
     expect(untilText(at(2026, 2, 19, 7, 30), T0)).toBe("until Thu 07:30");
   });
-});
 
-test("a moment is a clock time today, and has its date on another day", () => {
-  expect(momentText(at(2026, 2, 18, 9, 5), T0)).toBe("09:05");
-  expect(momentText(at(2026, 2, 12, 14, 20), T0)).toBe("12 Mar 14:20");
-  expect(momentText(at(2025, 11, 31, 14, 20), T0)).toBe("31 Dec 2025 14:20");
-});
-
-describe("snooze times", () => {
-  test("tomorrow at 09:00 is the next calendar day", () => {
-    expect(tomorrowAtNine(T0)).toBe(at(2026, 2, 19, 9));
-    expect(tomorrowAtNine(at(2026, 2, 18, 23, 59))).toBe(at(2026, 2, 19, 9));
-    expect(tomorrowAtNine(at(2026, 2, 31, 23, 59))).toBe(at(2026, 3, 1, 9));
-  });
-
-  test("Monday at 09:00 is the next Monday after today", () => {
-    expect(mondayAtNine(T0)).toBe(at(2026, 2, 23, 9));
-    expect(mondayAtNine(at(2026, 2, 22, 23, 59))).toBe(at(2026, 2, 23, 9));
-  });
-
-  test("on a Monday, it is next week's Monday", () => {
-    expect(mondayAtNine(at(2026, 2, 23, 7))).toBe(at(2026, 2, 30, 9));
-    expect(mondayAtNine(at(2026, 2, 23, 10))).toBe(at(2026, 2, 30, 9));
+  test("from the seventh day on it shows the date", () => {
+    expect(untilText(at(2026, 2, 24, 23, 59), T0)).toBe("until Tue 23:59");
+    expect(untilText(at(2026, 2, 25, 0, 0), T0)).toBe("until 25 Mar 00:00");
+    expect(untilText(at(2027, 0, 12, 9), T0)).toBe("until 12 Jan 09:00");
   });
 });
 
@@ -110,4 +83,10 @@ describe("near dates", () => {
   ])("%i reads %s", (time, text) => {
     expect(aheadText(time, T0)).toBe(text);
   });
+});
+
+test("a moment is a clock time today, and has its date on another day", () => {
+  expect(momentText(at(2026, 2, 18, 9, 5), T0)).toBe("09:05");
+  expect(momentText(at(2026, 2, 12, 14, 20), T0)).toBe("12 Mar 14:20");
+  expect(momentText(at(2025, 11, 31, 14, 20), T0)).toBe("31 Dec 2025 14:20");
 });

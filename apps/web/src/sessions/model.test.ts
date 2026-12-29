@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { hour, minute, needing, session, T0 } from "../test/sessions";
+import { day, hour, minute, needing, session, T0 } from "../test/sessions";
 import { arrange, byLastActivity, placement, type Session } from "./model";
 
 const ids = (sessions: readonly Session[]) => sessions.map((entry) => entry.id);
@@ -56,6 +56,31 @@ describe("ordering", () => {
       T0,
     );
     expect(ids(arranged.sessions)).toEqual(["pinned-late", "pinned-early", "new", "old"]);
+  });
+
+  test("those back from a snooze follow the pinned ones, the latest first, until they are read", () => {
+    const rows = [
+      session("active", { lastActivity: T0 }),
+      session("back", { lastActivity: T0 - day, unread: true, wokeAt: T0 - hour }),
+      session("later", { lastActivity: T0 - 2 * day, unread: true, wokeAt: T0 - minute }),
+      session("pinned", { pinnedAt: T0 - hour, lastActivity: T0 - day }),
+      session("worked", { lastActivity: T0 - minute, unread: true, wokeAt: T0 - hour }),
+    ];
+    expect(ids(arrange(rows, T0).sessions)).toEqual([
+      "pinned",
+      "later",
+      "back",
+      "active",
+      "worked",
+    ]);
+    const read = rows.map((row) => ({ ...row, unread: false }) as Session);
+    expect(ids(arrange(read, T0).sessions)).toEqual([
+      "pinned",
+      "active",
+      "later",
+      "worked",
+      "back",
+    ]);
   });
 
   test("Snoozed is ordered by wake time, soonest first, and Archived by archived at, newest first", () => {

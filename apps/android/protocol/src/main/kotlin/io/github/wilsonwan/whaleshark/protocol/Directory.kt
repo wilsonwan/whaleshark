@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -63,6 +64,7 @@ sealed interface EntityData {
         val startMode: String? = null,
         val icon: String? = null,
         val commands: List<FolderCommand>? = null,
+        val gitText: ProjectGitText? = null,
     ) : EntityData {
         override val kind: String
             get() = "project"
@@ -127,9 +129,21 @@ sealed interface EntityData {
         val limitAction: LimitAction? = null,
         val wentBack: WentBack? = null,
         val move: SessionMove? = null,
+        /** The steps that its agent wants to do, in their order. */
+        val plan: List<PlanStep> = emptyList(),
+        /** When its snooze last ended by the clock. Null otherwise, and from older servers. */
+        val wokeAt: Long? = null,
     ) : EntityData {
         override val kind: String
             get() = "session"
+
+        /** Its snooze ended and it was not opened since. */
+        val back
+            get() = unread && wokeAt != null && wokeAt >= lastActivity
+
+        /** What the order by activity goes by: the end of a snooze counts too. */
+        val movedAt
+            get() = maxOf(lastActivity, wokeAt ?: 0L)
 
         /** What the agent runs in the background and did not end. */
         val runningBackground
@@ -173,6 +187,11 @@ sealed interface EntityData {
         val branchPrefix: String? = null,
         val branchNaming: BranchNaming? = null,
         val branchInstructions: String? = null,
+        val gitTextStyle: GitTextStyle? = null,
+        /** Followed only while [gitTextStyle] is [GitTextStyle.CUSTOM]. */
+        val gitTextRules: String? = null,
+        val pullRequestTemplate: Boolean? = null,
+        val dropAgentCredit: Boolean? = null,
         val continueAfterLimit: Boolean? = null,
         val archiveAfterMerge: String? = null,
         val snoozeUntilLimit: Boolean? = null,
@@ -198,6 +217,8 @@ sealed interface EntityData {
          * answered. Null for an older server.
          */
         val usageSources: Map<String, Boolean>? = null,
+        /** What the person chose for agents by their ids. Null for an older server. */
+        val agentDetails: Map<String, AgentDetail>? = null,
     ) : EntityData {
         override val kind: String
             get() = "settings"
@@ -260,6 +281,8 @@ sealed interface EntityData {
          * leaves [updatedAt] as it is.
          */
         val newsWaiting: Long = 0,
+        /** Null from a server without [MISSION_LIBRARY]. */
+        val library: MissionLibraryState? = null,
     ) : EntityData {
         override val kind: String
             get() = "mission"
@@ -337,6 +360,16 @@ enum class SessionLineKind(val wire: String) {
  * that each only read, or only edit, files: how many files they are about together.
  */
 data class SessionLine(val kind: SessionLineKind, val text: String, val files: Long? = null)
+
+enum class StepState(internal val wire: String) {
+    TODO("todo"),
+    DOING("doing"),
+    DONE("done"),
+}
+
+private const val MAX_PLAN_STEPS = 30
+
+data class PlanStep(val text: String, val state: StepState)
 
 /** What the server does with a session when its usage limit ends. */
 enum class LimitAction {
@@ -460,6 +493,10 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                         data.optional("branchInstructions") { value, path ->
                             readBounded(value, path, ProtocolLimits.MAX_PATH_LENGTH)
                         },
+                    gitTextStyle = data.optional("gitTextStyle", ::readGitTextStyle),
+                    gitTextRules = data.optional("gitTextRules", ::readGitTextRules),
+                    pullRequestTemplate = data.optional("pullRequestTemplate", ::readBoolean),
+                    dropAgentCredit = data.optional("dropAgentCredit", ::readBoolean),
                     continueAfterLimit = data.optional("continueAfterLimit", ::readBoolean),
                     archiveAfterMerge = data.optional("archiveAfterMerge", ::readString),
                     snoozeUntilLimit = data.optional("snoozeUntilLimit", ::readBoolean),
@@ -485,6 +522,8 @@ private val entityDataReaders: Map<String, (Fields) -> EntityData> =
                             ?.limitedTo(data.optional("onlyModels", ::readOnlyModels).orEmpty()),
                     quickReplies = data.optional("quickReplies", ::readAgentSwitches),
                     usageSources = data.optional("usageSources", ::readAgentSwitches),
+                    agentDetails =
+                        data.optional("agentDetails") { value, _ -> readAgentDetails(value) },
                     onlyHere =
                         data.optional("onlyHere") { value, path ->
                             readArray(value, path)
@@ -526,9 +565,17 @@ internal fun readProject(data: Fields) =
         commands =
             data.optional("commands") { _, _ ->
                 data.list("commands", max = MAX_FOLDER_COMMANDS) {
-                    FolderCommand(it.text("name", 32), it.text("line", 1024))
+                    FolderCommand(
+                        it.text("name", 32),
+                        it.text("line", 1024),
+                        (it.json["page"] as? JsonPrimitive)
+                            ?.takeIf { page -> page.isString }
+                            ?.content
+                            ?.takeIf(::validCommandPage),
+                    )
                 }
             },
+        gitText = data.optional("gitText", ::readProjectGitText),
         startAgent = data.optional("startAgent", ::readNewSessionAgent),
         startMode =
             data.optional("startMode") { value, path ->
@@ -573,6 +620,7 @@ internal fun readSession(data: Fields): EntityData.Session {
         state = SessionState.entries.firstOrNull { it.wire == state } ?: SessionState.IDLE,
         created = data.count("created"),
         lastActivity = data.count("lastActivity"),
+        wokeAt = data.optional("wokeAt", ::readCount),
         request = data.nullable("request", ::readSessionRequest),
         mode =
             data.optional("mode") { value, path ->
@@ -627,8 +675,30 @@ internal fun readSession(data: Fields): EntityData.Session {
             data.nullable("wentBack") { _, _ ->
                 WentBack(data.fields("wentBack").boolean("files"))
             },
+        plan = readPlan(data.json["plan"]),
     )
 }
+
+/** Leaves out each step without words, and every step after the last that a list can have. */
+private fun readPlan(value: JsonElement?): List<PlanStep> =
+    (value as? JsonArray)
+        .orEmpty()
+        .mapNotNull { step ->
+            fun word(name: String) =
+                ((step as? JsonObject)?.get(name) as? JsonPrimitive)
+                    ?.takeIf { it.isString }
+                    ?.content
+            val state = word("state")
+            word("text")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { text ->
+                    PlanStep(
+                        text,
+                        StepState.entries.find { it.wire == state } ?: StepState.TODO,
+                    )
+                }
+        }
+        .take(MAX_PLAN_STEPS)
 
 /** Null for a line this version does not know. */
 private fun readSessionLine(value: JsonElement?): SessionLine? {

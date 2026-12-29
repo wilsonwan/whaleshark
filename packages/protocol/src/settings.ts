@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { titleApiSchema, type TitleApi } from "./title-api.ts";
+import { agentDetailsSchema, type AgentDetails } from "./agent-details.ts";
 import {
   archiveAfterMergeSchema,
   type ArchiveAfterMerge,
@@ -24,6 +25,7 @@ import {
   priceOverridesSchema,
   type PriceRow,
 } from "./directory.ts";
+import { gitTextRulesSchema, gitTextStyleSchema, type GitTextStyle } from "./git-text.ts";
 import { permissionModeSchema, projectTrustSchema } from "./permissions.ts";
 import type { PermissionMode, ProjectTrust } from "./permissions.ts";
 import { controlCharacter } from "./projects.ts";
@@ -72,6 +74,10 @@ export type SettingsValues = {
   branchPrefix: string;
   branchNaming?: BranchNamingChoice;
   branchInstructions?: string;
+  gitTextStyle?: GitTextStyle;
+  gitTextRules?: string;
+  pullRequestTemplate?: boolean;
+  dropAgentCredit?: boolean;
   /** Absent or empty while the machine goes by its host name. */
   displayName?: string;
   /** Absent or empty while the machine has its detected icon. */
@@ -91,6 +97,7 @@ export type SettingsValues = {
   agentAnswerScope?: z.output<typeof agentAnswerScopeSchema>;
   agentPreferences?: AgentPreferences;
   onlyModels?: OnlyModels;
+  agentDetails?: AgentDetails;
   quickReplies?: Record<string, boolean>;
   usageSources?: Record<string, boolean>;
   promptSuggestions?: boolean;
@@ -115,14 +122,16 @@ const entryNames = z.array(z.string().max(512)).max(500).optional();
  * taken from the list, one that the list leaves out is removed, and every other entry stays as the
  * server has it. A list that is not named here is replaced whole. A server that takes it announces
  * `changed-settings`. Entries of `priceOverrides` are named as `priceEntryName` does, and those of
- * `onlyModels`, `quickReplies` and `usageSources` by the agent. `quickReplies` requires
- * `changed-quick-replies`, and `usageSources` requires `usage-choice`.
+ * `onlyModels`, `agentDetails`, `quickReplies` and `usageSources` by the agent. `quickReplies`
+ * requires `changed-quick-replies`, `usageSources` requires `usage-choice`, and `agentDetails` a
+ * server that gives that setting.
  * An entry of `agentPreferences` is one field of an agent,
  * `<agent>/<field>`, or one of its variables, `<agent>/env/<name>`.
  */
 export const changedEntriesSchema = z.strictObject({
   priceOverrides: entryNames,
   onlyModels: entryNames,
+  agentDetails: entryNames,
   quickReplies: entryNames,
   usageSources: entryNames,
   agentPreferences: entryNames,
@@ -144,6 +153,11 @@ export const settingsUpdateParamsSchema = z
     branchPrefix: branchPrefixSchema.optional(),
     branchNaming: branchNamingSchema.optional(),
     branchInstructions: branchInstructionsSchema.optional(),
+    /** This and the next three require `git-text-rules`. */
+    gitTextStyle: gitTextStyleSchema.optional(),
+    gitTextRules: gitTextRulesSchema.optional(),
+    pullRequestTemplate: z.boolean().optional(),
+    dropAgentCredit: z.boolean().optional(),
     /** Empty restores the host name. */
     displayName: displayNameSchema.optional(),
     /** Empty restores the detected icon. */
@@ -165,6 +179,8 @@ export const settingsUpdateParamsSchema = z
     agentPreferences: agentPreferencesSchema.optional(),
     /** Replaces the lists of every agent. */
     onlyModels: onlyModelsSchema.optional(),
+    /** Replaces the details of every agent. Only for a server that gives this setting. */
+    agentDetails: agentDetailsSchema.optional(),
     quickReplies: quickRepliesSchema.optional(),
     /** Replaces the answers of every agent. Requires `usage-choice`. */
     usageSources: usageSourcesSchema.optional(),
@@ -196,6 +212,10 @@ export const settingsUpdateParamsSchema = z
       params.branchPrefix !== undefined ||
       params.branchNaming !== undefined ||
       params.branchInstructions !== undefined ||
+      params.gitTextStyle !== undefined ||
+      params.gitTextRules !== undefined ||
+      params.pullRequestTemplate !== undefined ||
+      params.dropAgentCredit !== undefined ||
       params.displayName !== undefined ||
       params.displayIcon !== undefined ||
       params.allowPortForwardStreams !== undefined ||
@@ -204,6 +224,7 @@ export const settingsUpdateParamsSchema = z
       params.agentAnswerScope !== undefined ||
       params.agentPreferences !== undefined ||
       params.onlyModels !== undefined ||
+      params.agentDetails !== undefined ||
       params.quickReplies !== undefined ||
       params.usageSources !== undefined ||
       params.promptSuggestions !== undefined ||

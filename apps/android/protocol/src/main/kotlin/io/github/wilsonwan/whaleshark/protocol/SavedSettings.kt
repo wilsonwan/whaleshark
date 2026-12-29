@@ -168,6 +168,10 @@ enum class FollowedSetting(val wire: String) {
     BRANCH_PREFIX("branchPrefix"),
     BRANCH_NAMING("branchNaming"),
     BRANCH_INSTRUCTIONS("branchInstructions"),
+    GIT_TEXT_STYLE("gitTextStyle"),
+    GIT_TEXT_RULES("gitTextRules"),
+    PULL_REQUEST_TEMPLATE("pullRequestTemplate"),
+    DROP_AGENT_CREDIT("dropAgentCredit"),
     PROMPT_SUGGESTIONS("promptSuggestions"),
     CONTINUE_AFTER_LIMIT("continueAfterLimit"),
     SNOOZE_UNTIL_LIMIT("snoozeUntilLimit"),
@@ -176,7 +180,8 @@ enum class FollowedSetting(val wire: String) {
     UPDATE_BY_ITSELF("updateByItself"),
     PRICE_OVERRIDES("priceOverrides"),
     ONLY_MODELS("onlyModels"),
-    AGENT_PREFERENCES("agentPreferences");
+    AGENT_PREFERENCES("agentPreferences"),
+    AGENT_DETAILS("agentDetails");
 
     companion object {
         fun of(wire: String) = entries.find { it.wire == wire }
@@ -203,17 +208,19 @@ data class ServerSettingName(val setting: String, val part: String) {
 
 /**
  * The value that the [parts] of a setting make, as `settings.update` takes it, or null when they
- * make none. What stays with a computer in its [preferences] is kept as it is there.
+ * make none. What stays with a computer in its [preferences] and [details] is kept as it is there.
  */
 fun settingOfParts(
     setting: FollowedSetting,
     parts: Map<String, JsonElement>,
     preferences: Map<String, AgentPreference>,
+    details: Map<String, AgentDetail> = emptyMap(),
 ): JsonElement? =
     when (setting) {
         FollowedSetting.PRICE_OVERRIDES -> JsonArray(parts.toSortedMap().values.toList())
         FollowedSetting.ONLY_MODELS -> JsonObject(parts.toSortedMap())
         FollowedSetting.AGENT_PREFERENCES -> agentPreferencesOf(parts, preferences)
+        FollowedSetting.AGENT_DETAILS -> agentDetailsOf(parts, details)
         else -> parts[""]
     }
 

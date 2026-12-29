@@ -6,18 +6,22 @@ import {
   useMemo,
   useRef,
   useState,
+  type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
 import { displayTitle, sinceText, useSourceState, type Project } from "../sessions";
 import { Button } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
 import { cx } from "../ui/classes";
 import { useHoverCard } from "../ui/hover-card";
 import { moveAmongRows, useListBeside } from "../ui/ListDetail";
 import { Revealed } from "../ui/Revealed";
 import { SectionHeading } from "../ui/SectionHeading";
-import type { Grouped } from "./groups";
+import type { Found, Grouped } from "./groups";
 import { tabs, type ForgeView, type Row, type Tab } from "./navigation";
+import type { Picks } from "./picks";
 import { RowCard } from "./RowCard";
 import { date, RowIcon } from "./Rows";
 import { rowDescription, rowMarks, rowName, type Mark } from "./row-words";
@@ -32,10 +36,8 @@ function Marks({ marks }: { marks: readonly Mark[] }) {
   ));
 }
 
-export interface Listed {
+export interface Listed extends Found {
   key: string;
-  row: Row;
-  project: Project;
   asked: boolean;
   id: string;
   view: ForgeView;
@@ -95,9 +97,27 @@ interface ForgeRowProps {
   tabbable: boolean;
   /** The row last used, which takes the focus on the way back to the list. */
   current: boolean;
-  onOpen: (key: string) => void;
+  /** Whether it is ticked. Undefined when it cannot be. */
+  ticked: boolean | undefined;
+  /** Whether any row is ticked, so that every one that can be shows its box. */
+  picking: boolean;
+  onPress: (key: string, event: MouseEvent) => void;
+  onTick: (key: string, range: boolean) => void;
   onUse: (key: string) => void;
 }
+
+const boxLook = cx(
+  "absolute top-2.5 left-2.5 after:absolute after:-inset-1 after:content-['']",
+  "[@media(hover:none)]:top-8",
+);
+const boxAtRest = cx(
+  "[@media(hover:hover)]:opacity-0 group-hover/pick:opacity-100",
+  "[@media(hover:hover)]:group-focus-within/pick:opacity-100",
+);
+const iconUnderBox = cx(
+  "group-hover/pick:opacity-0",
+  "[@media(hover:hover)]:group-focus-within/pick:opacity-0",
+);
 
 const ForgeRow = memo(function ForgeRow({
   itemKey,
@@ -110,58 +130,86 @@ const ForgeRow = memo(function ForgeRow({
   chosen,
   tabbable,
   current,
-  onOpen,
+  ticked,
+  picking,
+  onPress,
+  onTick,
   onUse,
 }: ForgeRowProps) {
   const time = "workflow" in row ? row.createdAt : row.updatedAt;
+  const name = rowName(row, { project: project.name, asked, unread });
   return (
-    <button
-      type="button"
-      data-row={id}
-      data-card={itemKey}
-      data-current={current ? "" : undefined}
-      tabIndex={tabbable ? 0 : -1}
-      aria-current={chosen || undefined}
-      aria-label={rowName(row, { project: project.name, asked, unread })}
-      aria-description={description}
-      className={cx(
-        "flex w-full min-w-0 cursor-default items-start gap-2.5 rounded-row px-2.5 py-2 text-left outline-offset-[-2px] transition-colors select-none",
-        chosen ? "bg-chosen" : "hover:bg-hover",
-      )}
-      onFocus={() => onUse(itemKey)}
-      onClick={() => onOpen(itemKey)}
-    >
-      <RowIcon row={row} asked={asked} className="mt-0.5" />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-h-5 items-center gap-1.5">
-          <span
-            className={cx(
-              "line-clamp-2 min-w-0 flex-1 text-ui wrap-anywhere",
-              unread && "font-semibold",
+    <>
+      <button
+        type="button"
+        data-row={id}
+        data-card={itemKey}
+        data-current={current ? "" : undefined}
+        tabIndex={tabbable ? 0 : -1}
+        aria-current={chosen || undefined}
+        aria-label={ticked ? name + " · selected" : name}
+        aria-description={description}
+        className={cx(
+          "flex w-full min-w-0 cursor-default items-start gap-2.5 rounded-row px-2.5 py-2 text-left outline-offset-[-2px] transition-colors select-none",
+          ticked && "shadow-[inset_0_0_0_1px_var(--accent-border)]",
+          chosen ? "bg-chosen" : ticked ? "bg-accent-soft" : "hover:bg-hover",
+        )}
+        onFocus={() => onUse(itemKey)}
+        onClick={(event) => onPress(itemKey, event)}
+      >
+        <RowIcon
+          row={row}
+          asked={asked}
+          className={cx(
+            "mt-0.5",
+            ticked !== undefined && (picking ? "[@media(hover:hover)]:opacity-0" : iconUnderBox),
+          )}
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-h-5 items-center gap-1.5">
+            <span
+              className={cx(
+                "line-clamp-2 min-w-0 flex-1 text-ui wrap-anywhere",
+                unread && "font-semibold",
+              )}
+            >
+              <Revealed controls text={row.title} />
+            </span>
+            {unread && (
+              <span aria-hidden data-unread className="size-2 shrink-0 rounded-full bg-working" />
             )}
-          >
-            <Revealed controls text={row.title} />
+            <span className="shrink-0 text-meta text-muted" title={date(time)}>
+              {sinceText(time, Date.now())}
+            </span>
           </span>
-          {unread && (
-            <span aria-hidden data-unread className="size-2 shrink-0 rounded-full bg-working" />
-          )}
-          <span className="shrink-0 text-meta text-muted" title={date(time)}>
-            {sinceText(time, Date.now())}
+          <span className="flex min-h-4.5 items-center gap-2 text-small text-muted">
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              <Revealed controls text={secondLine(row, project.name)} />
+            </span>
+            {"status" in row && row.result === "needs-action" && (
+              <span className="shrink-0 text-appr-badge-fg">Waits for your yes</span>
+            )}
+            <Marks marks={rowMarks(row, asked)} />
           </span>
         </span>
-        <span className="flex min-h-4.5 items-center gap-2 text-small text-muted">
-          <span className="min-w-0 flex-1 wrap-anywhere">
-            <Revealed controls text={secondLine(row, project.name)} />
-          </span>
-          {"status" in row && row.result === "needs-action" && (
-            <span className="shrink-0 text-appr-badge-fg">Waits for your yes</span>
-          )}
-          <Marks marks={rowMarks(row, asked)} />
-        </span>
-      </span>
-    </button>
+      </button>
+      {ticked !== undefined && (
+        <Checkbox
+          tabIndex={-1}
+          aria-label={`#${row.number} ${row.title}`}
+          checked={ticked}
+          className={cx(boxLook, !picking && boxAtRest)}
+          onCheckedChange={(_, { event }) =>
+            onTick(itemKey, "shiftKey" in event && !!event.shiftKey)
+          }
+        />
+      )}
+    </>
   );
 });
+
+const rowUnder = (event: KeyboardEvent<HTMLElement>) =>
+  (event.target as HTMLElement).closest<HTMLElement>("[data-card]")?.dataset.card;
 
 function GroupHeading({ group }: { group: Grouped<Listed> }) {
   const { Icon, title, count, items } = group;
@@ -190,6 +238,7 @@ export function RowList({
   listRef,
   chosen: opened,
   previewed,
+  picks,
   moreOpen,
   moreEnded,
 }: {
@@ -201,6 +250,8 @@ export function RowList({
   chosen?: string;
   /** The key of the item that stands beside the list without being opened, where there is room. */
   previewed?: string;
+  /** What is ticked, in a list whose rows can be. */
+  picks?: Picks;
   /** What follows the open items, and what follows those that ended. */
   moreOpen?: ReactNode;
   moreEnded?: ReactNode;
@@ -216,15 +267,58 @@ export function RowList({
   useSeen();
   const titles = useSessionTitles();
   const items = new Map(groups.flatMap((group) => group.items.map((item) => [item.key, item])));
-  const latest = useRef(items);
-  useLayoutEffect(() => {
-    latest.current = items;
-  });
-  const [open] = useState(() => (key: string) => latest.current.get(key)?.open());
-  const tabbable = used !== undefined && items.has(used) ? used : items.keys().next().value;
+  const picking = !!picks?.pulls.length;
   const root = useRef<HTMLDivElement>(null);
+  function focusRow(key: string) {
+    const all = root.current?.querySelectorAll<HTMLElement>("[data-card]") ?? [];
+    [...all].find((element) => element.dataset.card === key)?.focus();
+  }
+  const takesTicks = (key: string) => !!picks && (picking || picks.canPick(key));
+  function press(key: string, event: MouseEvent) {
+    const command = event.ctrlKey || event.metaKey;
+    if (picks && event.shiftKey) return void picks.extend(key, chosen ?? key);
+    if (command && takesTicks(key)) return picks?.toggle(key);
+    picks?.clear();
+    items.get(key)?.open();
+  }
+  function tick(key: string, range: boolean) {
+    if (range) picks?.extend(key, chosen ?? key);
+    else picks?.toggle(key);
+    focusRow(key);
+  }
+  /** Returns whether the key was for what is ticked. */
+  function pickByKey(event: KeyboardEvent<HTMLElement>) {
+    if (!picks) return false;
+    const { key, shiftKey } = event;
+    const command = event.ctrlKey || event.metaKey;
+    if (key === "Escape" && picking && !command && !shiftKey && !event.altKey) {
+      picks.clear();
+      return true;
+    }
+    const row = rowUnder(event);
+    if (row === undefined || event.altKey) return false;
+    if (command && !shiftKey && (key === " " || key === "Enter")) {
+      if (!takesTicks(row)) return false;
+      if (!event.repeat) picks.toggle(row);
+      return true;
+    }
+    if (command || !shiftKey || (key !== "ArrowUp" && key !== "ArrowDown")) return false;
+    const next = picks.next(row, key === "ArrowUp" ? -1 : 1);
+    if (next !== undefined && picks.extend(next, row)) focusRow(next);
+    return true;
+  }
+  const handlers = { press, tick };
+  const latest = useRef(handlers);
+  useLayoutEffect(() => {
+    latest.current = handlers;
+  });
+  const [onPress] = useState(
+    () => (key: string, event: MouseEvent) => latest.current.press(key, event),
+  );
+  const [onTick] = useState(() => (key: string, range: boolean) => latest.current.tick(key, range));
+  const tabbable = used !== undefined && items.has(used) ? used : items.keys().next().value;
   const { shown, stay, leave } = useHoverCard(root);
-  const carded = shown && items.get(shown.id);
+  const carded = shown && !picking && items.get(shown.id);
   return (
     <div ref={root}>
       <ul
@@ -233,7 +327,15 @@ export function RowList({
         ref={listRef}
         aria-label={`${tabs[tab]} (${count})`}
         className="flex flex-col outline-none"
-        onKeyDown={moveAmongRows}
+        onKeyDown={(event) => {
+          if (pickByKey(event)) event.preventDefault();
+          else moveAmongRows(event);
+        }}
+        onKeyUp={(event) => {
+          // Space presses a button when it is released.
+          const row = event.key === " " && (event.ctrlKey || event.metaKey) && rowUnder(event);
+          if (row && takesTicks(row)) event.preventDefault();
+        }}
       >
         {groups.flatMap((group) => [
           group.done && moreOpen && (
@@ -245,7 +347,7 @@ export function RowList({
             <GroupHeading group={group} />
           </li>,
           ...group.items.map(({ key, id, row, project, asked }) => (
-            <li key={key}>
+            <li key={key} className="group/pick relative">
               <ForgeRow
                 itemKey={key}
                 id={id}
@@ -262,7 +364,10 @@ export function RowList({
                 chosen={key === chosen}
                 tabbable={key === tabbable}
                 current={key === used}
-                onOpen={open}
+                ticked={picks?.canPick(key) ? picks.has(key) : undefined}
+                picking={picking}
+                onPress={onPress}
+                onTick={onTick}
                 onUse={setUsed}
               />
             </li>

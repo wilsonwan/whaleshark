@@ -469,6 +469,34 @@ class NoticeAnswersTest {
         assertFalse(notice().extras.toString().contains(value.takeLast(20)))
     }
 
+    @Test
+    fun aReplyToAPausedProjectSaysSoIsKeptAndCanBeSentAgain() = runTest {
+        open()
+        ask(Turn.QUESTION)
+        fake.failNext("sessions.answer", ErrorCodes.PROJECT_PAUSED, "server words")
+        notices.answer(reply("private answer"))
+        testScheduler.runCurrent()
+        assertEquals("This project is paused. Resume it to go on.", text())
+        assertFalse(notice().extras.toString().contains("private answer"))
+        assertFalse(notice().extras.toString().contains("server words"))
+        checkPrivacy(notice())
+        assertEquals("Reply", notice().actions.single().title)
+        val request = checkNotNull(machine.composerFor("s1", snapshot.cursor!!.epoch).request)
+        assertEquals("private answer", request.responses.single().written.text)
+        assertEquals(1, machine.drafts.answers.writtenCount("m"))
+        notices.answer(reply("second answer"))
+        testScheduler.runCurrent()
+        assertEquals(
+            listOf("private answer", "second answer"),
+            answers.map {
+                val given = it.getValue("answer").jsonObject.getValue("answers").jsonArray
+                given.single().jsonObject.getValue("written").jsonPrimitive.content
+            },
+        )
+        assertEquals("Working", text())
+        assertEquals(0, machine.drafts.answers.writtenCount("m"))
+    }
+
     private fun result(cause: String, serial: String = "result") =
         notices.show(
             "m",

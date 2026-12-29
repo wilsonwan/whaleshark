@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -36,12 +37,15 @@ import { AttachmentChips } from "./AttachmentChips";
 import { KeyDialog, type PastedKey } from "./KeyDialog";
 import { retryRecording } from "./recording";
 import { addFiles } from "./attachments";
+import { busyReason } from "./busy";
 import { ongoingSound, useUnheard } from "../dictation";
 import { activeRecording, hearsMicrophone, micBusy } from "./dictate";
 import { archivedText, type Chip, type Draft } from "./drafts";
+import { HasDropSignAround } from "./drop-sign";
 import { ExcerptChips } from "./ExcerptChips";
 import { LiveWords, useLiveWords } from "./LiveWords";
 import { NamedWords } from "./NamedWords";
+import { type FolderPlace, useNamedFolder } from "./named-folder";
 import { useSuggestions } from "./Suggestions";
 import type { ThreadsToName } from "./thread-offers";
 import { registerComposer } from "./focus";
@@ -69,6 +73,8 @@ export function MessageField({
   onChange,
   onSend,
   onAltArrowUp,
+  onArrow,
+  folderPlace,
   name = "Message",
   placeholder,
   prediction,
@@ -89,6 +95,10 @@ export function MessageField({
   onSend: (alt: boolean) => void;
   /** Called for Alt+Up. Returns whether it used the key. */
   onAltArrowUp?: () => boolean;
+  /** Called for a key that no list and no input method takes. Returns whether it used the key. */
+  onArrow?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** Where the folders are that the message can name. */
+  folderPlace: FolderPlace;
   name?: string | undefined;
   placeholder: string;
   /** A suggested message, shown while the field is empty, that Tab or Right arrow puts in it. */
@@ -124,6 +134,7 @@ export function MessageField({
   const restore = useRef<typeof insertion>(undefined);
   const chooser = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const hasSignAround = useContext(HasDropSignAround);
   const connection = useConnection();
   const lists = hasFeature(connection, skillsFeature);
   const startsLine = useReturnStartsLine();
@@ -157,6 +168,16 @@ export function MessageField({
     (PastedKey & { text: string; start: number; end: number }) | null
   >(null);
   const caret = useRef<number | undefined>(undefined);
+  const folders = useNamedFolder(field, {
+    draft,
+    value,
+    onChange,
+    caret,
+    place: folderPlace,
+    readOnly: !!readOnly,
+    offline,
+    closeList: suggestions.close,
+  });
   const insertPasted = (text: string) => {
     if (!pastedKey) return;
     const { start, end } = pastedKey;
@@ -172,8 +193,11 @@ export function MessageField({
     caret.current = start.length;
     onChange(start + (/^\S/u.test(after) ? "\n" : "") + after, undefined, element.selectionStart);
   };
-  const add = (files: FileList | null) => {
-    if (!files?.length || readOnly || taking !== null) return;
+  const add = (files: FileList | null, verb?: Parameters<typeof busyReason>[2]) => {
+    if (!files?.length) return;
+    const busy = busyReason(draft, files.length, verb);
+    if (busy) return draft.update({ failure: busy });
+    if (readOnly) return;
     const error = offline
       ? `${offline}. Attach files when it is.`
       : addFiles(source, draft, files, capabilities);
@@ -285,6 +309,10 @@ export function MessageField({
       if (!event.repeat && onAltArrowUp?.()) event.preventDefault();
       return;
     }
+    if (!suggestions.open && !readOnly && onArrow?.(event)) {
+      suggestions.close();
+      return;
+    }
     submitOnReturn(
       event,
       startsLine,
@@ -296,11 +324,12 @@ export function MessageField({
   return (
     <div className="flex flex-col gap-1.5">
       <div
+        ref={folders.box}
         className={`focus-within:composer-surface @container flex max-h-[calc(var(--composer-height)-var(--spacing)*2)] flex-col gap-1 rounded-sheet border bg-fill p-1.5 ${dragging || hears ? "border-accent" : "border-line-strong focus-within:border-accent"}`}
         onDragOver={(event) => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
-          setDragging(canAttach && !readOnly);
+          setDragging(canAttach && !readOnly && !hasSignAround);
         }}
         onDragLeave={(event) => {
           if (!(
@@ -318,6 +347,9 @@ export function MessageField({
         {suggestions.list}
         {dragging && <span className="px-2 text-small text-accent">Drop to attach</span>}
         <ExcerptChips
+          box={draft}
+          session={focusKey}
+          conversation={target?.session}
           excerpts={excerpts}
           disabled={readOnly}
           remove={(excerpt) => {
@@ -369,7 +401,7 @@ export function MessageField({
               if (paste.paste(event)) return;
               if (event.clipboardData.files.length) {
                 event.preventDefault();
-                add(event.clipboardData.files);
+                add(event.clipboardData.files, "Paste");
                 return;
               }
               const text = event.clipboardData.getData("text/plain");
@@ -434,7 +466,7 @@ export function MessageField({
               multiple
               disabled={readOnly}
               onChange={(event) => {
-                add(event.currentTarget.files);
+                add(event.currentTarget.files, "Choose");
                 event.currentTarget.value = "";
               }}
             />
@@ -460,6 +492,7 @@ export function MessageField({
                 {threads ? "A thread or a file" : "A file from the folder"}
               </MenuItem>
             )}
+            {folders.item}
             {target && skilled && (
               <MenuItem icon={<WandSparkles />} disabled={!!offline} onClick={() => write("/")}>
                 Skills
@@ -492,6 +525,7 @@ export function MessageField({
             onOpenChange={setKeptOpen}
             box={field}
           />
+          {folders.dialog}
           <SavedPrompts
             open={prompts}
             onOpenChange={setPrompts}

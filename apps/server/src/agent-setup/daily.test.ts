@@ -5,6 +5,8 @@ import { TestClock } from "../test-sessions.ts";
 import { DailyUpdates } from "./daily.ts";
 import { setupAdapter } from "./test-adapter.ts";
 
+const day = 86_400_000;
+
 test("a restart keeps the daily limit and the failed version on that computer alone", async () => {
   const db = memoryDatabase();
   const clock = new TestClock();
@@ -16,6 +18,7 @@ test("a restart keeps the daily limit and the failed version on that computer al
     home: "/nonexistent/home",
     adapters: [setupAdapter],
     enabled: () => true,
+    removed: () => false,
     busy: () => false,
   };
   const first = new DailyUpdates(options);
@@ -61,6 +64,7 @@ test("a restart between updates resumes with the next agent", async () => {
     home: "/nonexistent/home",
     adapters: [setupAdapter, { ...setupAdapter, id: "other" }],
     enabled: () => true,
+    removed: () => false,
     busy: () => false,
   };
   for (let i = 0; i < 3; i++) {
@@ -94,11 +98,35 @@ test.each([
     home: "/nonexistent/home",
     adapters: [setupAdapter],
     enabled: () => true,
+    removed: () => false,
     busy: () => false,
   });
   updates.schedule();
   clock.advance(60_000);
   await Promise.resolve();
   expect(attempt.mock.calls).toEqual(calls);
+  updates.close();
+});
+
+test("a removed agent is skipped, and one that is added back is not", async () => {
+  const removed = new Set([setupAdapter.id, "third"]);
+  const clock = new TestClock();
+  const attempt = vi.fn(async (_agent: string) => true);
+  const updates = new DailyUpdates({
+    db: memoryDatabase(),
+    clock,
+    attempt,
+    home: "/nonexistent/home",
+    adapters: ["", "other", "third"].map((id) => ({ ...setupAdapter, id: id || setupAdapter.id })),
+    enabled: () => true,
+    removed: (agent) => removed.has(agent),
+    busy: () => false,
+  });
+  updates.schedule();
+  clock.advance(60_000);
+  await vi.waitFor(() => expect(attempt.mock.calls).toEqual([["other"]]));
+  removed.delete(setupAdapter.id);
+  clock.advance(day);
+  await vi.waitFor(() => expect(attempt.mock.calls).toEqual([["other"], [setupAdapter.id]]));
   updates.close();
 });

@@ -54,6 +54,40 @@ class ProjectChoicesTest {
     }
 
     @Test
+    fun howTextsAreWrittenIsReadAndSentWithItsRules() {
+        fun read(style: String) =
+            entity(
+                    buildJsonObject {
+                        putJsonObject("gitText") {
+                            put("style", style)
+                            put("rules", "Start with TEA:")
+                        }
+                    }
+                )
+                .gitText
+        for (style in listOf(null) + GitTextStyle.entries) {
+            val text = ProjectGitText(style, "Start with TEA:")
+            assertEquals(text, read(style?.wire ?: "inherit"))
+            assertEquals(
+                read(style?.wire ?: "inherit"),
+                entity(JsonObject(setProjectGitText("p", text).params - "project")).gitText,
+            )
+        }
+        assertNull(read("a-later-style"))
+        assertNull(entity(JsonObject(emptyMap())).gitText)
+        val most = "é".repeat(1000)
+        setProjectGitText("p", ProjectGitText(null, most))
+        for (bad in listOf(most + "a", "a\u0000")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                setProjectGitText("p", ProjectGitText(null, bad))
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                changeSettings(SettingsChange(gitTextRules = bad))
+            }
+        }
+    }
+
+    @Test
     fun eachChoiceIsSentAloneAndNullTakesItBack() {
         val agent = setProjectAgent("p", opus).params
         assertEquals(setOf("project", "startAgent"), agent.keys)

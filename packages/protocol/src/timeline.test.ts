@@ -454,6 +454,25 @@ describe("approval limits", () => {
     );
   });
 
+  test("the mission that a message goes to is kept, and one that cannot be read is left out", () => {
+    const read = (message: unknown) => requestDetailsSchema.parse(approval({ message }));
+    const mission = "m".repeat(22);
+    expect(read({ mission, title: "The website", later: 1 })).toHaveProperty("message", {
+      mission,
+      title: "The website",
+    });
+    for (const broken of [
+      { mission: "m", title: "The website" },
+      { mission, title: "" },
+      { mission, title: "Two\nlines" },
+      { mission, title: "x".repeat(101) },
+      { mission },
+      "website",
+      null,
+    ])
+      expect(read(broken)).toMatchObject({ title: "Run a command", message: undefined });
+  });
+
   test("a subject of an unknown kind, or an edit with no changes, fails", () => {
     expect(valid({ subject: { kind: "network", host: "a" } })).toBe(false);
     expect(valid({ subject: { kind: "edit", changes: [], changesOmitted: 0 } })).toBe(false);

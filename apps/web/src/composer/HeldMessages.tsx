@@ -14,6 +14,7 @@ import {
   type Draft,
   type KeptWhy,
 } from "./drafts";
+import { hasComment, nameOfExcerpts } from "./excerpts";
 import { useLeaving } from "./leaving";
 import {
   arrivedAs,
@@ -37,6 +38,12 @@ const isRow = (message: Shown) => canChange(message) || message.delivery === "qu
 
 export const heldRows = (order: readonly Shown[], entries: readonly QueueEntry[]) =>
   order.filter((message) => isRow(message) && !entries.some((entry) => arrivedAs(message, entry)));
+
+/** What names a message that was sent with nothing in its box but a comment on quoted words. */
+export const nameOfHeld = (message: Shown | undefined) =>
+  message && !message.text && hasComment(message.excerpts)
+    ? nameOfExcerpts(message.excerpts)
+    : undefined;
 
 const asEntry = (message: UnsentMessage): QueueEntry => ({
   id: message.key,
@@ -201,7 +208,7 @@ export function HeldMessages({
             );
           const text = (
             <span id={ids + key} className="min-w-0 flex-1 truncate">
-              <Revealed text={cut(fullText(message), rowTextLimit)} />
+              <Revealed text={cut(nameOfHeld(message) ?? fullText(message), rowTextLimit)} />
             </span>
           );
           return (

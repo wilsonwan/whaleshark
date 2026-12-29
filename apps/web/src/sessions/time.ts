@@ -56,6 +56,13 @@ export function dayText(time: number, now: number): string {
   return days < 14 ? "last week" : dateText(new Date(time), now);
 }
 
+/** A time as a `datetime-local` field takes it. Empty for none. */
+export function localDate(at: number) {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Date(at - date.getTimezoneOffset() * minute).toISOString().slice(0, 16);
+}
+
 const midnight = (time: number) => new Date(time).setHours(0, 0, 0, 0);
 
 /**
@@ -77,31 +84,23 @@ export function aheadText(time: number, now: number): string {
   return `${dateText(date, now)} ${clock}`;
 }
 
-/** "until 18:00" today, otherwise "until Mon 09:00". */
-export function untilText(time: number, now: number): string {
+/** "18:00" today, "Mon 09:00" for the next six days, and then a date such as "12 Jan 09:00". */
+export function comingText(time: number, now: number): string {
   const date = new Date(time);
   const clock = clockText(date);
-  return sameDay(date, new Date(now))
-    ? `until ${clock}`
-    : `until ${weekdays[date.getDay()]} ${clock}`;
+  const days = Math.round((midnight(time) - midnight(now)) / day);
+  if (days === 0) return clock;
+  return days > 0 && days < 7
+    ? `${weekdays[date.getDay()]} ${clock}`
+    : `${date.getDate()} ${months[date.getMonth()]} ${clock}`;
 }
+
+/** "until 18:00", "until Mon 09:00" or "until 12 Jan 09:00", as `comingText` gives the time. */
+export const untilText = (time: number, now: number) => `until ${comingText(time, now)}`;
 
 /** "14:20" today, otherwise "12 Mar 14:20". */
 export function momentText(time: number, now: number): string {
   const date = new Date(time);
   const clock = clockText(date);
   return sameDay(date, new Date(now)) ? clock : `${dateText(date, now)} ${clock}`;
-}
-
-/** 09:00 on the next calendar day. */
-export function tomorrowAtNine(now: number): number {
-  const date = new Date(now);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 9).getTime();
-}
-
-/** 09:00 on the next Monday after today. On a Monday, next week's. */
-export function mondayAtNine(now: number): number {
-  const date = new Date(now);
-  const ahead = (1 - date.getDay() + 7) % 7 || 7;
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + ahead, 9).getTime();
 }

@@ -457,6 +457,7 @@ export function Editor({
                 <ComposerPicker
                   list={list}
                   agent={entry}
+                  chosen={agent ?? undefined}
                   models={models.list}
                   model={model}
                   level={level}

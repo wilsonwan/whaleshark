@@ -2,6 +2,7 @@ import { releaseKind } from "../../../../scripts/release-manifest";
 import { MoveDialogs } from "../session-move";
 import { AwayBar, composerOf, focusComposer, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
+import { useFocusAfterSettings } from "./focus-after-settings";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
 import {
@@ -18,12 +19,14 @@ import { AutomationOf, runWords, useOpenRuns } from "../schedules";
 import { SchedulesView } from "../schedules/SchedulesView";
 import {
   type DrawThread,
+  FileBesideChat,
   MissionMenu,
   MissionOf,
   MissionsPage,
   MissionView,
   MissionTitle,
   NewProject,
+  ProjectLinks,
   ProjectPane,
   ProjectSettings,
   SidebarMissions,
@@ -102,6 +105,7 @@ import {
   families,
   ownerOf,
   projectKey,
+  TakeableConversations,
   threadOf,
   wantedThreadFocus,
   type SessionSource,
@@ -129,7 +133,7 @@ import { JoinedNotice, MetNotice, UnsavedNotice, useSavedSetting } from "../save
 import { SortFilterButton } from "../sidebar-filter";
 import { SidebarNavigation } from "./SidebarNavigation";
 import { ToolsPane } from "./ToolsPane";
-import { toolsPaneFits } from "./tools-tab";
+import { takeQuietOpening, toolsPaneFits } from "./tools-tab";
 import { usePanelTransition } from "./usePanelTransition";
 import { WindowControls } from "./WindowControls";
 
@@ -659,7 +663,10 @@ function useFocusRescue(
       [...root.current!.querySelectorAll<HTMLElement>(selector)].find(
         (element) => !element.closest("[inert]"),
       );
-    const toggle = seen(`[data-toggle="${region}"]`) ?? seen("[data-session-menu]");
+    const toggle =
+      seen(`[data-toggle="${region}"]`) ??
+      seen("[data-session-menu]") ??
+      (region === "bottom" ? seen("[data-thread-menu]") : undefined);
     if (!toggle || toggle === active) return;
     noteReturnedFocus(toggle);
     toggle.focus();
@@ -677,15 +684,19 @@ function AskingTerminals({ session }: { session: Session | null }) {
   return <TerminalPane session={session} ask={useAsk(session)} RelocateFolder={RelocateFolder} />;
 }
 
-const drawThread: DrawThread = (session, visible, inPlaceOfComposer) => (
-  <SessionView
-    key={session.id}
-    session={session}
-    visible={visible}
-    as="thread"
-    inPlaceOfComposer={inPlaceOfComposer}
-  />
-);
+const drawAs =
+  (as: "chat" | "thread"): DrawThread =>
+  (session, visible, inPlaceOfComposer) => (
+    <SessionView
+      key={session.id}
+      session={session}
+      visible={visible}
+      as={as}
+      inPlaceOfComposer={inPlaceOfComposer}
+    />
+  );
+const drawChat = drawAs("chat");
+const drawThread = drawAs("thread");
 
 export function Shell({
   settings,
@@ -759,7 +770,7 @@ export function Shell({
   useLayoutEffect(() => {
     const opened = tools && !toolsOpened.current;
     toolsOpened.current = tools;
-    if (!toolsOver) return;
+    if ((opened && takeQuietOpening()) || !toolsOver) return;
     const pane = root.current?.querySelector<HTMLElement>('aside[data-region="tools"]');
     if (!pane || (!opened && pane.contains(document.activeElement))) return;
     const focusTab = () =>
@@ -801,6 +812,7 @@ export function Shell({
       focusComposer(view.id);
     focusComposerOnReturn.current = null;
   }, [view]);
+  useFocusAfterSettings(view);
   useEffect(() => {
     const width = sessionKey ? arrangementFor(sessionKey).width : undefined;
     if (width !== undefined && width !== getLayout().state.toolsWidth)
@@ -815,16 +827,19 @@ export function Shell({
   const column =
     window.width >= 1920 &&
     (header.layout === "empty-automations" ? "basis-280 px-2.5" : headerColumns[view.kind]);
-  const cluster = (
+  const clusterWith = (inMenu: boolean) => (
     <ControlCluster
       tools={tools}
       toolsFit={toolsFit}
       small={small}
-      inMenu={(!!shown || inProject) && !tools && !projectShown && panesInMenu(window)}
+      inMenu={inMenu}
       bottom={state.bottom}
       desktopWindow={desktopWindow}
       project={inProject && mission ? { view: mission, shown: projectShown, narrow } : null}
     />
+  );
+  const cluster = clusterWith(
+    (!!shown || inProject) && !tools && !projectShown && panesInMenu(window),
   );
   const keptPage = client ? (
     loaded && <FirstConnection />
@@ -838,15 +853,9 @@ export function Shell({
     <MissionView
       key={projectKey(workspace)}
       view={workspace}
-      chat={(session, inPlaceOfComposer) => (
-        <SessionView
-          key={session.id}
-          session={session}
-          visible={conversationVisible}
-          as="chat"
-          inPlaceOfComposer={inPlaceOfComposer}
-        />
-      )}
+      chat={(session, inPlaceOfComposer) =>
+        drawChat(session, conversationVisible, inPlaceOfComposer)
+      }
     />
   ) : null;
   const layout = (
@@ -1131,7 +1140,7 @@ export function Shell({
                     visible={projectShown && pageVisible}
                     conversation={drawThread}
                     start={covers && !beside ? <HiddenSidebarToggle view={view} /> : null}
-                    controls={projectShown || projectMoves ? cluster : null}
+                    controls={projectShown || projectMoves ? clusterWith : null}
                   />
                 </Activity>
               </Region>
@@ -1172,7 +1181,14 @@ export function Shell({
       </SourceProvider>
       <GettingStarted gitFor={gitFor} />
       <WorktreeDialogs gitFor={gitFor} view={shown?.session.id}>
-        <MoveDialogs source={directory ?? scope}>{layout}</MoveDialogs>
+        <ProjectLinks source={directory ?? scope}>
+          <MoveDialogs source={directory ?? scope}>
+            <TakeableConversations>{layout}</TakeableConversations>
+            {project !== null && mission && (
+              <FileBesideChat key={project} view={mission} chat={drawChat} thread={drawThread} />
+            )}
+          </MoveDialogs>
+        </ProjectLinks>
       </WorktreeDialogs>
     </PageProvider>
   );

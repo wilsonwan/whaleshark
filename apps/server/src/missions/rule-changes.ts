@@ -212,6 +212,9 @@ interface Options {
   clock: SessionClock;
 }
 
+/** The kinds of items that Whaleshark itself writes into a chat. */
+const ours: ReadonlySet<unknown> = new Set(["notice", "turn-end"]);
+
 /** The changes that coordinators made to the rules, with every earlier text of them. */
 export class RuleChanges {
   readonly #options: Options;
@@ -234,31 +237,41 @@ export class RuleChanges {
     ) STRICT;`);
   }
 
-  /** The message of the person that the coordinator works on. It throws when it is not one. */
+  /**
+   * The messages of the person that the coordinator works on, the newest first: the last one, and
+   * those before it with nothing of the agent or of anybody else in between. It throws when the
+   * last one is not of the person.
+   */
   #asking(session: string) {
-    const row = this.#options.db
+    const rows = this.#options.db
       .prepare(
         `SELECT id, json_extract(body, '$.kind') AS kind, json_extract(body, '$.text') AS text,
           json_extract(body, '$.quotes') AS quotes,
           coalesce(json_extract(body, '$.from'), json_extract(body, '$.automatic'),
-            json_extract(body, '$.news')) AS other
+            json_extract(body, '$.news'), json_extract(body, '$.startsTurn')) AS other,
+          json_extract(body, '$.details.kind') AS asks
         FROM timeline_items WHERE session_id=?
-          AND ((json_extract(body, '$.kind') = 'user'
-              AND coalesce(json_extract(body, '$.automatic'), '') <> 'limit-reset')
-            OR (json_extract(body, '$.kind') = 'notice' AND json_extract(body, '$.startsTurn')))
-        ORDER BY seq DESC LIMIT 1`,
+          AND coalesce(json_extract(body, '$.automatic'), '') <> 'limit-reset'
+        ORDER BY seq DESC`,
       )
-      .get(session);
-    const text = String(row?.text ?? "");
-    if (row?.kind !== "user" || row.other !== null || startsWithCommand(text))
+      .iterate(session);
+    const messages: { id: string; text: string; quotes: QuoteLink[] }[] = [];
+    for (const { id, kind, text, quotes, other, asks } of rows) {
+      if (kind === "user" && other === null) {
+        const links = quoteLinksSchema.safeParse(
+          typeof quotes === "string" ? JSON.parse(quotes) : [],
+        );
+        messages.push({ id: String(id), text: String(text), quotes: links.data ?? [] });
+      } else if (kind === "user" || (kind === "notice" && other !== null)) break;
+      else if (messages.length && !(ours.has(kind) || (kind === "request" && asks === "trust")))
+        break;
+    }
+    if (!messages.length || startsWithCommand(messages[0]!.text))
       throw new ActionError(
         errorCode.notAllowed,
         "Only the person can ask for this, in their last message. Tell them in the chat which rule you would write, and change it when they say yes",
       );
-    const quotes = quoteLinksSchema.safeParse(
-      typeof row.quotes === "string" ? JSON.parse(row.quotes) : [],
-    );
-    return { id: String(row.id), text, quotes: quotes.data ?? [] };
+    return messages.filter(({ text }) => !startsWithCommand(text));
   }
 
   /** Writes the rules, the change and the line about it together, and gives the new rules. */
@@ -269,16 +282,16 @@ export class RuleChanges {
     edits: readonly RuleEdit[],
   ): string {
     const { db, store, sessions, clock } = this.#options;
-    const message = this.#asking(session);
-    if (!asksWith(asked, message.text, message.quotes))
+    const asking = this.#asking(session).filter(({ text, quotes }) =>
+      asksWith(asked, text, quotes),
+    );
+    if (!asking.length)
       throw invalid(
         "The words in asked are not the person's own in their last message. Quoted text, code and the question of a card do not count",
       );
-    if (
-      db
-        .prepare("SELECT 1 FROM mission_rule_changes WHERE mission=? AND message=?")
-        .get(mission, message.id)
-    )
+    const changed = db.prepare("SELECT 1 FROM mission_rule_changes WHERE mission=? AND message=?");
+    const message = asking.find(({ id }) => !changed.get(mission, id));
+    if (!message)
       throw new ActionError(
         errorCode.notAllowed,
         "This message has already changed the rules. For another change the person has to write again",

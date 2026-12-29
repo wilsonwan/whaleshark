@@ -79,7 +79,13 @@ internal fun ProjectsScreen(
         }
     else if (adder != null) {
         val trusting = adder.trusting?.let { id -> directory.project(id)?.let { id to it } }
-        val title = if (trusting == null) "Add a folder" else "Trust this folder?"
+        val withoutCommit = adder.withoutCommit?.noCommit
+        val title =
+            when {
+                withoutCommit != null -> "No first commit yet"
+                trusting != null -> "Trust this folder?"
+                else -> "Add a folder"
+            }
         val place: @Composable () -> Unit = { PlaceLine("on ${machine.name}", null) }
         Page(
             title,
@@ -90,6 +96,14 @@ internal fun ProjectsScreen(
             val connection = machine.state() as? Connected
             if (connection == null || epoch == null)
                 Column(statusRoom) { ConnectionStatus(machine.state(), epoch != null) }
+            if (withoutCommit != null)
+                return@Page FirstCommitStep(
+                    withoutCommit,
+                    machine.name,
+                    connection != null && !projects.adding,
+                ) {
+                    connection?.let(projects::goOn)
+                }
             if (trusting != null) {
                 val (id, project) = trusting
                 return@Page TrustStep(projects, id, project, connection != null)
@@ -108,7 +122,15 @@ internal fun ProjectsScreen(
             key(machine.entry.id) {
                 if (adder.looksElsewhere)
                     FolderScreen(adder.folders, machine.sessions, connection, directory, others)
-                else FindProject(adder, machine, connection, directory, others)
+                else
+                    FindProject(
+                        adder,
+                        machine.sessions,
+                        machine.name,
+                        connection,
+                        directory,
+                        others,
+                    )
             }
         }
     } else ProjectRows(machine, machines, joined, list, chosen, pick, back)

@@ -2,6 +2,7 @@ package io.github.wilsonwan.whaleshark
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +77,8 @@ internal fun ThreadFace.heard(act: String): String {
             STARTED -> "Started the thread $name"
             SENT -> "Wrote to the thread $name"
             SUGGESTED_ACT -> "Suggested the thread $name"
+            MOVED_ACT -> "Moved into the project: $name"
+            LEFT_ACT -> "Left the project: $name"
             REPORTED -> "News from the thread $name"
             else -> "Thread $name"
         }
@@ -86,7 +89,7 @@ private val ThreadState.words
     get() = if (this == ThreadState.QUEUED) STARTS_LATER.lowercase() else group.title.lowercase()
 
 @Composable
-private fun rememberFace(threads: ChatThreads, thread: ThreadMention): ThreadFace {
+internal fun rememberFace(threads: ChatThreads, thread: ThreadMention): ThreadFace {
     DisposableEffect(threads, thread.id) {
         val hide = threads.show(thread.id)
         onDispose(hide)
@@ -111,8 +114,18 @@ internal fun ThreadLineRow(
         modifier
             .clip(MaterialTheme.shapes.small)
             .then(
-                if (session == null) Modifier
-                else Modifier.clickable(role = Role.Button) { threads.open(session) }
+                if (session == null && !face.hasMenu) Modifier
+                else
+                    Modifier.combinedClickable(
+                        role = Role.Button,
+                        onLongClickLabel = OPEN_THREAD_MENU.takeIf { face.hasMenu },
+                        onLongClick = { if (face.hasMenu) threads.menu.open(line.thread.id) },
+                        hapticFeedbackEnabled = face.hasMenu,
+                        onClick = {
+                            if (session != null) threads.open(session)
+                            else threads.menu.open(line.thread.id)
+                        },
+                    )
             )
             .testTag(tag)
             .clearAndSetSemantics { contentDescription = label }

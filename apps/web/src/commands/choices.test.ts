@@ -1,5 +1,13 @@
 import { expect, test } from "vite-plus/test";
-import { acceptsFocus, acceptsNative, overlap, recordedKeys, refusal } from "./choices";
+import {
+  acceptsFocus,
+  acceptsNative,
+  goesToSession,
+  overlap,
+  placeIds,
+  recordedKeys,
+  refusal,
+} from "./choices";
 import { matchesShortcut } from "./shortcuts";
 import { commands } from "./registry";
 
@@ -30,8 +38,6 @@ test.each([
   "Ctrl+Q",
   "Ctrl+Shift+W",
   "Ctrl+F4",
-  "Ctrl+Tab",
-  "Ctrl+Shift+Tab",
   "Ctrl+Shift+=",
   "Ctrl+Shift+I",
   "F12",
@@ -50,6 +56,10 @@ test.each([
   "Ctrl+Alt+Delete",
 ])("%s is reserved", (keys) => {
   expect(refusal(keys)).toContain("reserved");
+});
+test("any command can have Ctrl+Tab and Ctrl+Shift+Tab, and no other key with Tab", () => {
+  for (const keys of ["Ctrl+Tab", "Ctrl+Shift+Tab"]) expect(refusal(keys)).toBeUndefined();
+  for (const keys of ["Tab", "Shift+Tab"]) expect(refusal(keys)).toBeTruthy();
 });
 test("every default can be restored", () => {
   for (const command of commands)
@@ -85,12 +95,22 @@ test("a sign typed with Shift still belongs to the same action unless Shift has 
   expect(recordedKeys(event, ["Ctrl+/", "Ctrl+Shift+/"])).toBe("Ctrl+Shift+/");
 });
 
-test("Close terminal works in and outside the terminal, which keeps the other keys without a usual one", () => {
+test("Close terminal, the closed tab and the ways through the sessions work in and outside the terminal, which keeps the other keys without a usual one", () => {
+  const inBoth = ["terminal.close", "tools.reopen", "session.next", "session.previous"];
   for (const { id, normalShortcut } of commands) {
     if (normalShortcut) continue;
     expect(acceptsFocus(id, false), id).toBe(true);
-    expect(acceptsFocus(id, true), id).toBe(id === "terminal.close");
+    expect(acceptsFocus(id, true), id).toBe(inBoth.includes(id));
   }
+  for (const id of placeIds) expect(acceptsFocus(id, true) && acceptsFocus(id, false)).toBe(true);
+  expect(acceptsFocus("session.recent", true)).toBe(false);
+});
+
+test("a web page gives the app every key that goes to a session", () => {
+  const going = commands.filter(({ id }) => goesToSession(id));
+  expect(going).toHaveLength(12);
+  for (const place of ["browser", "page"] as const)
+    expect(going.every(({ id }) => acceptsNative(id, place))).toBe(true);
 });
 
 test("a web page gives the app the keys that open the Forge, and not those for what the Forge shows", () => {

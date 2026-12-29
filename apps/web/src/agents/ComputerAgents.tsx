@@ -38,15 +38,26 @@ import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
 import { AgentDetail } from "./AgentDetail";
 import { AgentModels } from "./AgentModels";
+import { isRemoved, turned } from "./details";
 import { installWords, InstallNote } from "./InstallNote";
+import { LookRows } from "./LookRows";
 import { leaveAgent, openAgentSettings, useAgentsPlace, wayBack } from "./open";
 import {
   agentChoices,
   agentPreferences,
   agentSetup,
+  isOff,
   withSetup,
   type AgentSetup,
 } from "./preferences";
+import {
+  isDefaultOn,
+  isRemovedFrom,
+  RemoveAgent,
+  RemovedAgents,
+  RemovedNotice,
+  shownAgent,
+} from "./Removal";
 import { offers, stateWords, unattended } from "./setup";
 import { checkAgent, SetupActions } from "./SetupActions";
 import { SetupDialog, type Selection } from "./SetupDialog";
@@ -78,10 +89,20 @@ function Listing({ publish }: { publish: Dispatch<SetStateAction<Listings>> }) {
   return null;
 }
 
+/** The state of an agent on each computer. */
 function summary(copies: Copy[]) {
   const groups = new Map<string, string[]>();
-  for (const { agent, name } of copies) {
-    const state = agent.state === "outdated" ? "Update" : stateWords(agent);
+  for (const { agent, name, settings } of copies) {
+    const state =
+      agent.state === "missing"
+        ? stateWords(agent)
+        : isRemoved(settings, agent.id)
+          ? "Removed"
+          : isOff(settings?.agentPreferences, agent.id)
+            ? "Turned off"
+            : agent.state === "outdated"
+              ? "Update"
+              : stateWords(agent);
     groups.set(state, [...(groups.get(state) ?? []), name]);
   }
   if (groups.size === 1 && groups.has("Ready"))
@@ -208,7 +229,7 @@ export function ComputerAgents() {
   const updates = computers.map((c) => ({
     c,
     agents: hasFeature(c.connection, agentUpdatesFeature)
-      ? availableUpdates(c.setups, c.agents)
+      ? availableUpdates(c.setups, c.agents, c.settings)
       : [],
   }));
   for (const c of computers)
@@ -218,6 +239,9 @@ export function ComputerAgents() {
       rows.set(agent.id, row);
     }
   const copies = page ? rows.get(page) : undefined;
+  const groups = [...rows.values()];
+  const removed = groups.filter(isRemovedFrom);
+  const names = groups.map(shownAgent);
   return (
     <div ref={root} className="flex flex-col gap-4 wrap-anywhere">
       {computers.map((c) => (
@@ -259,7 +283,7 @@ export function ComputerAgents() {
         );
       })}
       {page ? (
-        copies && <Detail key={page} copies={copies} />
+        copies && <Detail key={page} copies={copies} agents={names} computers={computers} />
       ) : (
         <>
           <Automatic computers={computers} away={away} />
@@ -287,36 +311,39 @@ export function ComputerAgents() {
               Check again
             </Button>
           </div>
-          {Array.from(rows, ([id, group]) => (
-            <div key={id}>
-              <button
-                type="button"
-                className="flex w-full items-center gap-3 rounded-row p-3 text-left hover:bg-hover"
-                data-agent-focus={id}
-                onClick={() => openAgentSettings(id, undefined)}
-              >
-                <AgentMark agent={id} />
-                <span className="min-w-0 flex-1">
-                  {group[0]!.agent.name}{" "}
-                  <span className="block truncate text-small text-muted">{summary(group)}</span>
-                </span>
-              </button>
-              {group.map((c) => {
-                const words =
-                  installWords(c.setups, c.agent, c.agents) ??
-                  (c.setups.installFailure(id)
-                    ? (c.setups.installFailure(id)?.reason ?? "Install failed")
-                    : undefined);
-                return (
-                  words && (
-                    <p role="status" key={c.machine}>
-                      {c.name} · {words}
-                    </p>
-                  )
-                );
-              })}
-            </div>
-          ))}
+          {Array.from(rows, ([id, group]) =>
+            removed.includes(group) ? null : (
+              <div key={id}>
+                <button
+                  type="button"
+                  className="flex w-full items-center gap-3 rounded-row p-3 text-left hover:bg-hover"
+                  data-agent-focus={id}
+                  onClick={() => openAgentSettings(id, undefined)}
+                >
+                  <AgentMark agent={id} />
+                  <span className="min-w-0 flex-1">
+                    {shownAgent(group).name}{" "}
+                    <span className="block truncate text-small text-muted">{summary(group)}</span>
+                  </span>
+                </button>
+                {group.map((c) => {
+                  const words =
+                    installWords(c.setups, c.agent, c.agents) ??
+                    (c.setups.installFailure(id)
+                      ? (c.setups.installFailure(id)?.reason ?? "Install failed")
+                      : undefined);
+                  return (
+                    words && (
+                      <p role="status" key={c.machine}>
+                        {c.name} · {words}
+                      </p>
+                    )
+                  );
+                })}
+              </div>
+            ),
+          )}
+          <RemovedAgents rows={removed} list={root} combined />
         </>
       )}
     </div>
@@ -327,7 +354,15 @@ export function ownsModels(c: SettingsTarget) {
   return c.settings?.onlyHere?.some((id) => id === "agentPreferences" || id === "onlyModels");
 }
 
-function Detail({ copies }: { copies: Copy[] }) {
+function Detail({
+  copies,
+  agents,
+  computers,
+}: {
+  copies: Copy[];
+  agents: readonly Agent[];
+  computers: readonly Computer[];
+}) {
   const { machine } = useAgentsPlace();
   const shared = copies.filter((c) => !ownsModels(c));
   const preferences = useTargetSetting(agentPreferences, shared);
@@ -336,12 +371,16 @@ function Detail({ copies }: { copies: Copy[] }) {
     copies.find((c) => c.agent.capabilities.models) ??
     copies[0]!;
   const { agent } = host;
+  const { name: shownName, usualName } = shownAgent(copies);
   const value = agentChoices(preferences.targets[0]?.settings);
   const setup = agentSetup(value, agent.id);
-  const enabled = preferences.targets.filter(
+  const kept = shared.filter((c) => !isRemoved(c.settings, agent.id));
+  const power = useTargetSetting(agentPreferences, kept);
+  const enabled = power.targets.filter(
     (t) => !agentSetup(agentChoices(t.settings), agent.id).off,
   ).length;
-  const allOn = enabled === preferences.targets.length;
+  const allOn = enabled === power.targets.length;
+  const removedAt = copies.filter((c) => isRemoved(c.settings, agent.id));
   const [chosen, choose] = useState<SettingsTarget[] | null>(null);
   const selected = (c: Copy) =>
     chosen?.some((t) => t.source === c.source && t.connection === c.connection);
@@ -358,24 +397,30 @@ function Detail({ copies }: { copies: Copy[] }) {
   }
   return (
     <>
-      <h3 className="text-title">
-        {copies.find((c) => c.machine === machine)?.agent.name ?? agent.name}
-      </h3>
-      {value && (
+      <div>
+        <h3 className="text-title">
+          {usualName !== undefined
+            ? shownName
+            : (copies.find((c) => c.machine === machine)?.agent.name ?? agent.name)}
+        </h3>
+        {usualName !== undefined && <p className="text-small text-muted">{usualName}</p>}
+      </div>
+      {isRemovedFrom(copies) && <RemovedNotice copies={removedAt} combined />}
+      {value && kept.length > 0 && !isRemovedFrom(copies) && (
         <Switch
           label="Turned on"
           checked={allOn}
           mixed={enabled > 0 && !allOn}
-          disabled={
-            preferences.disabled ||
-            (allOn && shared.some((c) => c.settings?.newSessionAgent?.agent === agent.id))
-          }
+          disabled={power.disabled || (allOn && kept.some((c) => isDefaultOn(c, agent.id)))}
           onCheckedChange={(on) =>
-            void change((current) => ({ ...current, off: !on || undefined }))
+            void power.write({ agentPreferences: {} }, (target) =>
+              turned(agentChoices(target.settings), agent.id, on ? "on" : "off"),
+            )
           }
         />
       )}
       {preferences.failure && <p role="alert">{preferences.failure}</p>}
+      <LookRows agent={agent} agents={agents} targets={computers} />
       {agent.capabilities.models && (
         <SourceProvider source={host.source}>
           <AgentModels
@@ -439,10 +484,18 @@ function Computer({ copy: c }: { copy: Copy }) {
   const [selection, select] = useState<Selection | null>(null);
   const on = " on " + name;
   const own = ownsModels(c);
+  const removed = isRemoved(c.settings, agent.id);
+  const off = isOff(c.settings?.agentPreferences, agent.id);
+  const words = [
+    removed ? "Removed" : off && "Turned off",
+    stateWords(agent),
+    agent.version,
+    agent.message,
+  ];
   return (
     <section aria-label={name} className="flex flex-col gap-2 border-t border-line pt-3">
       <h4 className="font-semibold">{name}</h4>
-      <p>{[stateWords(agent), agent.version, agent.message].filter(Boolean).join(" · ")}</p>
+      <p>{words.filter(Boolean).join(" · ")}</p>
       <div className="flex flex-wrap gap-2">
         <SetupActions {...{ agent, agents, setups, select, on }} />
         {agent.state === "ready" &&
@@ -462,22 +515,18 @@ function Computer({ copy: c }: { copy: Copy }) {
       </div>
       <InstallNote agent={agent} setups={setups} computer={name} />
       <CustomActions agent={agent} />
-      {own && (
+      {removed && <RemovedNotice copies={[c]} on={on} />}
+      <RemoveAgent copy={c} on={on} />
+      {own && !removed && (
         <Switch
           label={"Turned on · " + name}
           checked={!agentSetup(preferences.value, agent.id).off}
           disabled={
             preferences.disabled ||
-            (c.settings?.newSessionAgent?.agent === agent.id &&
-              !agentSetup(preferences.value, agent.id).off)
+            (isDefaultOn(c, agent.id) && !agentSetup(preferences.value, agent.id).off)
           }
           onCheckedChange={(value) =>
-            void preferences.write(
-              withSetup(preferences.value, agent.id, (current) => ({
-                ...current,
-                off: !value || undefined,
-              })),
-            )
+            void preferences.write(turned(preferences.value, agent.id, value ? "on" : "off"))
           }
         />
       )}

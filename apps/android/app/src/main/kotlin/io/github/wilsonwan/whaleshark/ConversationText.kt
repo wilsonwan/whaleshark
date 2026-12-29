@@ -311,6 +311,9 @@ internal fun LinkDialog(url: String, open: (() -> Unit)? = null, dismiss: () -> 
     )
 }
 
+/** Whether the lines of code break at the edge, for what is to be read and not only looked at. */
+internal val LocalWrapsCode = staticCompositionLocalOf { false }
+
 @Composable
 internal fun CodeBlock(
     block: MarkdownBlock.Code,
@@ -349,8 +352,11 @@ internal fun CodeBlock(
             Box(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
                 if (wrap)
                     Text(
-                        block.words,
+                        remember(block, reveal) {
+                            if (reveal) markedText(block.words) else block.words
+                        },
                         Modifier.testTag(tag),
+                        inlineContent = marks,
                         style = codeStyle(MaterialTheme.typography.bodyMedium),
                     )
                 else Monospace(block.words, reveal = reveal)
@@ -384,22 +390,25 @@ internal fun MarkdownBlocks(
             )
         }
         is MarkdownBlock.Indented ->
-            Row {
-                DisableSelection {
-                    Text(
-                        if (reveal) revealHidden(block.marker) else AnnotatedString(block.marker),
-                        Modifier.padding(start = 6.dp, end = 12.dp),
-                        inlineContent = marks,
-                        style = conversationText,
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    MarkdownBlocks(block.body, reveal, named, picture = picture, open = open)
+            ThreadEntry(block) {
+                Row {
+                    DisableSelection {
+                        Text(
+                            if (reveal) revealHidden(block.marker)
+                            else AnnotatedString(block.marker),
+                            Modifier.padding(start = 6.dp, end = 12.dp),
+                            inlineContent = marks,
+                            style = conversationText,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MarkdownBlocks(block.body, reveal, named, picture = picture, open = open)
+                    }
                 }
             }
         MarkdownBlock.Rule -> HorizontalDivider()
         is MarkdownBlock.Picture -> picture(block)
-        is MarkdownBlock.Code -> CodeBlock(block, reveal)
+        is MarkdownBlock.Code -> CodeBlock(block, reveal, LocalWrapsCode.current)
         is MarkdownBlock.Table ->
             Column(Modifier.testTag("markdown-table").horizontalScroll(rememberScrollState())) {
                 val folder = LocalSessionFolder.current
@@ -470,12 +479,19 @@ private fun AnnotatedString.withoutPathsOf(opened: Set<String>): AnnotatedString
 internal fun AnnotatedString.withLinks(
     links: List<Pair<AnnotatedString.Range<String>, (String) -> Unit>>,
     color: Color,
+    struck: Boolean = false,
 ): AnnotatedString =
     if (links.isEmpty()) this
     else
         buildAnnotatedString {
             append(this@withLinks)
-            val style = TextLinkStyles(SpanStyle(color, textDecoration = TextDecoration.Underline))
+            val lines =
+                listOfNotNull(
+                    TextDecoration.Underline,
+                    TextDecoration.LineThrough.takeIf { struck },
+                )
+            val style =
+                TextLinkStyles(SpanStyle(color, textDecoration = TextDecoration.combine(lines)))
             for ((link, follow) in links) addLink(
                 LinkAnnotation.Clickable(link.item, style) { follow(link.item) },
                 link.start,
@@ -511,9 +527,11 @@ private fun RichText(
                 .withSigns(linked.keys)
         }
     val signs = rememberSigns(linked.keys, threads)
-    val color = MaterialTheme.colorScheme.primary
+    val struck = LocalStruck.current
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val color = if (struck) quiet else MaterialTheme.colorScheme.primary
     val formatted =
-        remember(text, color, open, folder, places, named, linked) {
+        remember(text, color, open, folder, places, named, linked, struck) {
             val links =
                 text.getStringAnnotations("address", 0, text.length).map { it to open } +
                     text.fileWords(named).mapNotNull { link ->
@@ -524,17 +542,22 @@ private fun RichText(
                         val session = linked[link.item]?.session ?: return@mapNotNull null
                         link to { _: String -> threads?.open(session) ?: Unit }
                     }
-            text.withLinks(links, color)
+            text.withLinks(links, color, struck)
         }
     @Composable
     fun piece(value: AnnotatedString) {
         Text(
             value,
-            (if (title) Modifier.semantics { heading() } else Modifier).then(
-                if (arrivals == null || value.length < formatted.length) Modifier
-                else Modifier.fadesIn(arrivals, value.length)
-            ),
-            style = conversationText,
+            (if (title) Modifier.semantics { heading() }
+                else if (struck) Modifier.semantics { stateDescription = "Resolved" } else Modifier)
+                .then(
+                    if (arrivals == null || value.length < formatted.length) Modifier
+                    else Modifier.fadesIn(arrivals, value.length)
+                ),
+            style =
+                if (struck)
+                    conversationText.copy(quiet, textDecoration = TextDecoration.LineThrough)
+                else conversationText,
             fontWeight = if (title) FontWeight.Bold else null,
             onTextLayout = { arrivals?.layout = it },
             inlineContent = if (reveal) marks + signs else signs,

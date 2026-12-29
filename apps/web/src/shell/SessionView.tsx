@@ -1,7 +1,9 @@
-import { useVisibleSession } from "../notifications";
-import { useThreadsToName } from "../missions";
+import { sight, useVisibleSession } from "../notifications";
+import { ProjectLinkContext } from "../markdown";
+import { ProjectLink, useThreadsToName } from "../missions";
 import { QuickReplies } from "../sessions";
 import { MoveStatus } from "../session-move";
+import { FolderDialog } from "../projects";
 import { ConversationSchedules } from "../schedules";
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WorktreeNotice } from "../worktrees/SessionWorktree";
@@ -13,18 +15,22 @@ import { useReadAloud, PlayerBar } from "../read-aloud";
 import { useConversationSession } from "../conversation";
 import { useListAgentsWhenShown } from "../new-session/agents";
 import { visitedProject } from "../new-session/memory";
-import { arrivalWords, NextPill } from "../requests";
+import { VisualsInProject } from "../pages";
+import { arrivalWords, NextPill, useBoxAnswer } from "../requests";
 import {
   ConversationProject,
   ConversationSession,
   noteConversationUsed,
   type Session,
   useDrawnConversation,
+  useIsTaken,
   useSource,
 } from "../sessions";
 import { Timeline, type TimelineHandle } from "../timeline/Timeline";
 import { SummaryPage } from "../session-summary";
 import { useAnswerLock } from "../ui/AnswerLock";
+import { ConversationDrop, DropRefusal } from "./ConversationDrop";
+import { PageHeader } from "./PageHeader";
 import { ToolsPaneBeside } from "./tools-tab";
 
 const announcementsKept = 3;
@@ -52,13 +58,22 @@ interface SessionViewProps {
   inPlaceOfComposer?: ReactNode;
 }
 
-/** The conversation of a session. Several may be on one page, each of another session. */
-export const SessionView = memo(function SessionView({
-  session,
-  visible,
-  as = "page",
-  inPlaceOfComposer,
-}: SessionViewProps) {
+/**
+ * The conversation of a session. Several may be on one page, each of another session. While a
+ * window over the page has it, its place stays empty.
+ */
+export const SessionView = memo(function SessionView(props: SessionViewProps) {
+  return useIsTaken(props.session.id) ? <EmptyPlace /> : <SessionHere {...props} />;
+});
+
+const EmptyPlace = () => (
+  <>
+    <PageHeader menu={<></>} />
+    <div className="min-h-0 min-w-0 flex-1" />
+  </>
+);
+
+function SessionHere({ session, visible, as = "page", inPlaceOfComposer }: SessionViewProps) {
   const source = useSource();
   const { machine, id } = session;
   const key = source.forMachine ? id : machine + "/" + id;
@@ -66,6 +81,16 @@ export const SessionView = memo(function SessionView({
   useDrawnConversation({ session: id, visible, coordinates: as === "chat" });
   const use = () => noteConversationUsed(id);
   const devicesSession = useMemo(() => ({ machine, id }), [machine, id]);
+  const conversation = (
+    <ProjectLinkContext.Provider value={ProjectLink}>
+      <Conversation
+        session={session}
+        as={as}
+        visible={visible}
+        inPlaceOfComposer={inPlaceOfComposer}
+      />
+    </ProjectLinkContext.Provider>
+  );
   return (
     <ConversationProject.Provider value={session.project}>
       <DevicesSession.Provider value={devicesSession}>
@@ -75,21 +100,22 @@ export const SessionView = memo(function SessionView({
           <QuickReplies key={id} session={id}>
             <ConversationSession.Provider value={id}>
               <ToolsPaneBeside.Provider value={as === "page"}>
-                <div
-                  data-conversation={id}
-                  className="contents"
-                  onFocusCapture={use}
-                  onPointerDownCapture={use}
-                >
-                  <SessionPauseLock session={session}>
-                    <Conversation
-                      session={session}
-                      as={as}
-                      visible={visible}
-                      inPlaceOfComposer={inPlaceOfComposer}
-                    />
-                  </SessionPauseLock>
-                </div>
+                <SessionPauseLock session={session}>
+                  <ConversationDrop
+                    session={session}
+                    hasBox={!inPlaceOfComposer}
+                    onFocusCapture={use}
+                    onPointerDownCapture={use}
+                  >
+                    {as === "page" ? (
+                      conversation
+                    ) : (
+                      <VisualsInProject session={session} visible={visible}>
+                        {conversation}
+                      </VisualsInProject>
+                    )}
+                  </ConversationDrop>
+                </SessionPauseLock>
               </ToolsPaneBeside.Provider>
             </ConversationSession.Provider>
           </QuickReplies>
@@ -97,7 +123,7 @@ export const SessionView = memo(function SessionView({
       </DevicesSession.Provider>
     </ConversationProject.Provider>
   );
-});
+}
 
 const boxWords = {
   page: {},
@@ -131,6 +157,7 @@ function Conversation({
   const readAloud = useReadAloud();
   useEffect(() => () => readAloud?.player.leave(session.id), [readAloud, session.id]);
   const threads = useThreadsToName(session);
+  const answer = useBoxAnswer(session);
   const isChat = as === "chat";
   const Page = isChat ? ChatPage : SummaryPage;
   return (
@@ -146,12 +173,16 @@ function Conversation({
           {...(as === "thread" &&
             session.state === "working" && { emptyText: "Getting the thread ready…" })}
         />
-        <div className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+        <div
+          data-message-box=""
+          className="flex max-h-(--composer-height) [--composer-height:45cqh] shrink-0 flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges]"
+        >
           <div data-column className={`${composerColumn} flex flex-col pb-2`}>
-            <NextPill session={session} />
+            <NextPill session={session} sight={sight} />
             {inPlaceOfComposer ? (
               <>
                 {conversing ? null : <PlayerBar session={session.id} />}
+                <DropRefusal />
                 {inPlaceOfComposer}
               </>
             ) : (
@@ -162,6 +193,9 @@ function Conversation({
                       session={session}
                       {...boxWords[as]}
                       threads={threads}
+                      answer={answer}
+                      timeline={timeline}
+                      FolderDialog={FolderDialog}
                       onSent={() => {
                         dismiss();
                         timeline.current?.followEnd();

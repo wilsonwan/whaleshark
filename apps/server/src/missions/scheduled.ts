@@ -11,6 +11,7 @@ import { DeliveryBlockedByMove, type DeliverySessions } from "../schedules/deliv
 import { ActionError, type Sessions } from "../sessions.ts";
 import type { SessionClock } from "../timeline.ts";
 import { missionLink } from "./link.ts";
+import { TooManyThreads } from "./old-parts.ts";
 import { isPaused } from "./pause.ts";
 import type { MissionStore, StoredMission, StoredPart } from "./store.ts";
 import { problemWords, type Place } from "./suggestions.ts";
@@ -20,15 +21,6 @@ type SavedPart = Omit<StoredPart, "session">;
 type NewSession = Extract<Schedule["target"], { kind: "new" }>;
 type Origin = Pick<Schedule, "target" | "createdBy">;
 type Worker = Pick<ParsedParams<"sessions.start">, "agent" | "model" | "thinkingLevel">;
-
-export class TooManyThreads extends ActionError {
-  constructor() {
-    super(
-      errorCode.limitReached,
-      `A project has at most ${missionLimits.parts} threads. Drop parts that are no longer needed with mission_part`,
-    );
-  }
-}
 
 /** The project has no room, so the run waits as it does for a move, with what its script found. */
 export class WaitsForRoom extends DeliveryBlockedByMove {}
@@ -42,7 +34,7 @@ interface Host {
   /** The project that the session coordinates. */
   coordinates: (session: string) => string | undefined;
   isArchiving: (mission: string) => boolean;
-  /** How many threads may start now, after those that the person started. */
+  /** How many threads may start now, after those in line. */
   room: (mission: string) => number;
   folder: (mission: StoredMission, folder: string | undefined) => { id: string } | undefined;
   folders: (mission: StoredMission) => readonly { id: string; name: string }[];
@@ -125,9 +117,7 @@ export class ScheduledThreads {
       detail: cutString(conversation.scrub(coordinator, prompt), missionLimits.detail),
     };
     const place = this.#host.hold(id, part, () => {
-      const now = clock.now();
-      store.keepThread(id, part, now, "schedule");
-      untold.add(id, part.id, { act: "started", by: "schedule", at: now });
+      untold.add(id, part.id, { act: "started", by: "schedule", at: clock.now() });
     });
     let session: string | undefined;
     return {

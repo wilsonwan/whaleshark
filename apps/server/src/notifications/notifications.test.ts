@@ -167,6 +167,25 @@ test("a snoozed turn wakes for a follow-up, and a finish stands through work and
   expect(snapshot().notifications).toEqual([sent[1]]);
 });
 
+test.each(["done", "error", "needs-you"] as const)(
+  "a session that comes back from a snooze as %s sends nothing and brings no old one back",
+  (state) => {
+    const { put, clock, snapshot, sent } = setup();
+    put(session("working"));
+    put(session(state));
+    expect(sent).toHaveLength(1);
+    put(session(state, { snoozedUntil: clock.now() + 1 }));
+    expect(snapshot().notifications).toEqual([]);
+    clock.advance(1);
+    put(session(state, { snoozedUntil: null, wokeAt: clock.now() }));
+    put(session(state, { unread: false, snoozedUntil: clock.now() + 1 }));
+    clock.advance(1);
+    put(session(state, { snoozedUntil: null, wokeAt: clock.now() }));
+    expect(sent).toHaveLength(1);
+    expect(snapshot().notifications).toEqual([]);
+  },
+);
+
 test("all 101 are sent and only the oldest is dropped from the next snapshot", () => {
   const { put, snapshot, sent } = setup();
   for (let i = 0; i < 101; i++) {

@@ -158,6 +158,41 @@ function keptFilters(filter: typeof issueFilter | typeof pullFilter) {
   };
 }
 
+const maxSnoozeTimes = 12;
+export const maxSnoozeMinutes = 525_600;
+export const snoozeDays = [
+  "today",
+  "tomorrow",
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+  "sat",
+  "sun",
+] as const;
+export type SnoozeDay = (typeof snoozeDays)[number];
+/** A length in minutes, or a clock time of a day by the calendar of the device. */
+export type SnoozeTime = { after: number } | { day: SnoozeDay; at: string };
+
+export const snoozeTimeSchema = z.union([
+  z.strictObject({ after: z.int().min(1).max(maxSnoozeMinutes) }),
+  z.strictObject({
+    day: z.enum(snoozeDays),
+    at: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/),
+  }),
+]);
+
+function snoozeTimes(initial: readonly SnoozeTime[]) {
+  const schema = z.array(snoozeTimeSchema).max(maxSnoozeTimes);
+  return {
+    kind: "snooze-times" as const,
+    max: maxSnoozeTimes,
+    initial,
+    read: (value: unknown): readonly SnoozeTime[] | undefined => schema.safeParse(value).data,
+  };
+}
+
 function computers() {
   return {
     kind: "computers" as const,
@@ -238,6 +273,9 @@ export const savedSettings = {
     sizeFrom({ min: 10, max: 20 }, { small: 11, default: 13, large: 14, larger: 16 }, 13),
   ),
 
+  /** How long panels take to open and close, in milliseconds. */
+  "panels.duration": onDevice(numberFrom({ min: 0, max: 400, whole: true }, 190)),
+
   "sidebar.pinnedFolders": everywhere(orderOf([], 1024, 512)),
   /** The ids of missions. It orders only those that are pinned, which their sessions say. */
   "sidebar.projectOrder": everywhere(orderOf([], 1024)),
@@ -289,8 +327,20 @@ export const savedSettings = {
   "ask.deleteAutomation": everywhere(yesNo(true)),
   "ask.stopAgent": everywhere(yesNo(true)),
   "ask.closeTerminal": everywhere(yesNo(true)),
+  /** How Ctrl+Q quits the desktop app: held down, pressed twice, or at the first press. */
+  "window.quitKey": onDevice(oneOf(["hold", "twice", "once"], "hold")),
 
   "sessions.waitForEnd": everywhere(yesNo(false)),
+  /** What the snooze menus offer, besides a time of one's own. */
+  "sessions.snoozeTimes": everywhere(
+    snoozeTimes([
+      { after: 60 },
+      { after: 180 },
+      { day: "today", at: "18:00" },
+      { day: "tomorrow", at: "09:00" },
+      { day: "mon", at: "09:00" },
+    ]),
+  ),
   "newSession.fetchFirst": everywhere(yesNo(true)),
 
   /**

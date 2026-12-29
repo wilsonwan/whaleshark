@@ -19,7 +19,7 @@ export function keptSources(source: SessionSource, connection: number | undefine
 
 /**
  * What a computer could read outside Whaleshark. It is asked again with a new `again`, on a new
- * connection and when its agents change. Undefined until it answers, or without a `connection`.
+ * connection and when its agents or their names change. Undefined until it answers, or without a `connection`.
  */
 export function useUsageSources(
   source: SessionSource,
@@ -30,7 +30,9 @@ export function useUsageSources(
   const { list } = useAgentList(source);
   const installed =
     list.status === "listed"
-      ? list.agents.map(({ id, state }) => (state === "missing" ? "" : id)).join(" ")
+      ? JSON.stringify(
+          list.agents.filter(({ state }) => state !== "missing").map(({ id, name }) => [id, name]),
+        )
       : undefined;
   const off = useMemo(
     () =>

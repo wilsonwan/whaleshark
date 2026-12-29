@@ -1,5 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { timelineItemSchema, type TimelineItem } from "@whaleshark/protocol";
+import { timelineItemSchema, withThreadTitles, type TimelineItem } from "@whaleshark/protocol";
 import { busyTimeoutMs, readNumber } from "../database.ts";
 import type { IndexedText } from "./index-file.ts";
 
@@ -13,10 +13,18 @@ export interface StoredSession {
 const searchedKinds = "('user', 'agent', 'request')";
 const maxStepItems = 200;
 
-/** What a person or an agent wrote in an item, or null. Never anything about a secret. */
+/**
+ * What a person or an agent wrote in an item, with the titles of threads in place of the links to
+ * them, or null. Never anything about a secret.
+ */
 export function writtenText(item: TimelineItem): string | null {
+  const text = markdownOf(item);
+  return text === null ? null : withThreadTitles(text);
+}
+
+function markdownOf(item: TimelineItem): string | null {
   if (item.kind === "agent") return item.text;
-  if (item.kind === "user") return item.automatic === undefined ? item.text : null;
+  if (item.kind === "user") return item.automatic || item.news ? null : item.text;
   if (item.kind !== "request" || item.details.kind !== "question") return null;
   return item.details.questions
     .flatMap(({ text }, index) => {

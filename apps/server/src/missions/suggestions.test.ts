@@ -8,10 +8,21 @@ import { goOnAfterMs } from "../cut-off.ts";
 import { PatientDatabase, refuseWhenFull } from "../full-disk.ts";
 import { MethodError } from "../method-error.ts";
 import { migrations } from "../migrations.ts";
+import { findMatches } from "../tools/find-tools.ts";
 import { newsQuietMs } from "./hold.ts";
+import { fullPlan } from "./old-parts.ts";
 import { newId } from "./store.ts";
 import { problemWords, roomRetryMs } from "./suggestions.ts";
-import { addParts, begin, type Harness, launchPart, settle, setup } from "./test-missions.ts";
+import {
+  addParts,
+  begin,
+  type Harness,
+  launchPart,
+  settle,
+  setup,
+  withFolders,
+  writeParts,
+} from "./test-missions.ts";
 
 interface Row {
   id: string;
@@ -83,6 +94,23 @@ async function suggested(h: Harness, changes: object, ...titles: string[]) {
   await h.end(chief);
   return { id, chief, threads };
 }
+
+test("a coordinator that knows only the line of the search suggests at its first call", async () => {
+  const h = setup();
+  const { chief } = await begin(h);
+  const entries = [...h.optionsForTools.catalogue.entries.values()];
+  const line = findMatches("mission_suggest", entries).text.split("\n")[0];
+  expect(line).toMatch(/^mission_suggest: /);
+  for (const field of ["threads", "title", "about", "text"])
+    expect(line).toMatch(new RegExp(`\\b${field}\\b`));
+  const threads = JSON.stringify([work("One"), work("Two")]);
+  expect(await h.result("mission_suggest", { threads }, chief)).toMatchObject({
+    threads: [
+      { title: "One", state: "suggested" },
+      { title: "Two", state: "suggested" },
+    ],
+  });
+});
 
 test("suggestions stand on one card in the chat, and nothing starts", async () => {
   const h = setup();
@@ -277,7 +305,7 @@ test("one bad folder, model or branch writes none of them", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
   for (const [bad, reason] of [
-    [{ folder: "elsewhere" }, /no folder with that id/],
+    [{ folder: "elsewhere" }, /no folder with that name, path or id/],
     [{ model: "no-such-model" }, /model/],
     [{ agent: "nobody" }, /agent/],
     [{ agent: "missing" }, /Install it/],
@@ -301,17 +329,10 @@ test("one bad folder, model or branch writes none of them", async () => {
   expect(lines(h, chief)).toEqual([]);
 });
 
-test("only the coordinator suggests, and at most 200 parts fit", async () => {
+test("only the coordinator suggests, and at most 180 open ones fit", async () => {
   const h = setup();
   const { id, chief } = await begin(h);
-  for (let made = 0; made < missionLimits.parts - 1; made += 20)
-    await addParts(
-      h,
-      chief,
-      ...Array.from({ length: Math.min(20, missionLimits.parts - 1 - made) }, (_, i) =>
-        String(made + i),
-      ),
-    );
+  writeParts(h, id, fullPlan - 1, { state: "next" });
   expect(await refusedSuggestion(h, chief, work("One"), work("Two"))).toMatch(/^limit_reached/);
   expect(cardsOf(h, chief)).toEqual([]);
   const [last] = await suggest(h, chief, "Last");
@@ -505,9 +526,10 @@ test("while its session is made a thread is queued, starting, and cannot be take
       parts.delete(thread);
     }),
   ).toThrow(/works on this part/);
-  expect(await refused(h, chief, "mission_start_session", { part: thread })).toMatch(
-    /started this thread already|works on this part/,
-  );
+  expect(await h.result("mission_start_session", { part: thread }, chief)).toMatchObject({
+    thread,
+    waits: true,
+  });
   go();
   await settle();
   expect((await threadOf(h, id, thread)).state).toBe("working");
@@ -588,17 +610,17 @@ test("a raised limit moves the line, and the coordinator waits behind it", async
   const missions = h.optionsForTools.conversation!().missions;
   const free = vi.spyOn(missions.suggestions, "next").mockImplementation(() => {});
   await h.ask("missions.update", { id, maxSessions: 2 });
-  const first = /The person started threads that wait for room/;
-  expect(await refused(h, chief, "mission_start_session", { title: "Mine", text: "Go" })).toMatch(
-    first,
-  );
+  const input = { title: "Mine", text: "Go" };
+  const mine = await h.result<{ thread: string }>("mission_start_session", input, chief);
+  expect(mine).toMatchObject({ waits: true });
   expect(await refused(h, chief, "mission_follow_up", { thread: rested, text: "Go on" })).toMatch(
-    first,
+    /Other threads wait for room/,
   );
   free.mockRestore();
   await h.ask("missions.update", { id, maxSessions: 3 });
   await settle();
-  expect(await statesOf(h, id, one, two)).toEqual(["working", "working"]);
+  expect(await statesOf(h, id, one, two, mine.thread)).toEqual(["working", "working", "working"]);
+  await h.ask("missions.update", { id, maxSessions: 4 });
   await h.result("mission_follow_up", { thread: rested, text: "Go on" }, chief);
   await settle();
   expect(h.data(old).state).toBe("working");
@@ -930,9 +952,10 @@ test("a yes in the chat starts a suggestion with what it was suggested with", as
   expect(h.chat(second)[0]!.suggestion).toEqual({});
   await h.ask("missions.update", { id, maxSessions: 2 });
   await start(h, id, three);
-  expect(await refused(h, chief, "mission_start_session", { part: three })).toMatch(
-    /started this thread already/,
-  );
+  expect(await h.result("mission_start_session", { part: three }, chief)).toMatchObject({
+    thread: three,
+    waits: true,
+  });
   expect(await refused(h, chief, "mission_follow_up", { thread: three, text: "Go" })).toMatch(
     /begins when there is room/,
   );
@@ -974,7 +997,7 @@ test("a dropped suggestion is gone, and secrets and links stay out of a card", a
   expect(idsOf(await suggest(h, chief, "Three"))).toEqual([two, expect.any(String)]);
 });
 
-test("a start that fails after its worktree was made takes the worktree away", async () => {
+function gitFolder() {
   const dataDir = mkdtempSync(join(tmpdir(), "ws-suggestions-"));
   onTestFinished(() => rmSync(dataDir, { recursive: true, force: true }));
   const folder = join(dataDir, "shop");
@@ -988,6 +1011,11 @@ test("a start that fails after its worktree was made takes the worktree away", a
   writeFileSync(join(folder, "a.txt"), "a");
   git("add", ".");
   git("-c", "commit.gpgsign=false", "commit", "-m", "One");
+  return { dataDir, folder, git };
+}
+
+test("a start that fails after its worktree was made takes the worktree away", async () => {
+  const { dataDir, folder, git } = gitFolder();
   const h = setup({ dataDir, folder });
   const { id, chief } = await begin(h);
   const rows = await suggest(h, chief, work("One", { worktree: true, branch: "shop/one" }));
@@ -1012,4 +1040,30 @@ test("a start that fails after its worktree was made takes the worktree away", a
   expect(git("branch", "--list", "shop/one")).toBe("");
   expect(git("worktree", "list").trim().split("\n")).toHaveLength(1);
   expect(membersOf(h)).toBe(0);
+});
+
+test("a suggestion keeps the id of a folder that is named, and its branch when it starts", async () => {
+  const { dataDir, folder, git } = gitFolder();
+  const h = withFolders({ dataDir }, ["shop", "Shop", folder]);
+  const { chief } = await begin(h, { folders: ["p", "shop"] });
+  const kept = work("Till", { folder: "shop ", branch: "till", worktree: true });
+  const [till] = await suggest(h, chief, kept);
+  const starts = () =>
+    h.db
+      .prepare("SELECT start FROM mission_threads")
+      .all()
+      .map(({ start }) => JSON.parse(String(start)) as object);
+  expect(starts()).toMatchObject([{ folder: "shop", branch: "till", worktree: true }]);
+  expect(await refusedSuggestion(h, chief, work("Bad", { folder: "Another" }))).toMatch(
+    /^not_found: .*“Shop”, .*, id shop/,
+  );
+  await suggest(h, chief, { ...work("Till"), thread: till!.id, folder: "Shop" });
+  expect(starts()).toMatchObject([{ folder: "shop", branch: "till", worktree: true }]);
+  const { session } = await h.result<{ session: { id: string } }>(
+    "mission_start_session",
+    { part: till!.id, folder: "SHOP" },
+    chief,
+  );
+  expect(h.data(session.id)).toMatchObject({ project: "shop", worktree: { branch: "till" } });
+  expect(git("branch", "--list", "till")).toContain("till");
 });

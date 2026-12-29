@@ -18,6 +18,7 @@ import {
 import { fileVersionSchema } from "./files.ts";
 import { boundedText, safeCount } from "./messages.ts";
 import { realPathSchema } from "./paths.ts";
+import { maxMissionTitleLength, missionTitleSchema } from "./names.ts";
 import { permissionModeSchema } from "./permissions.ts";
 import { itemIdSchema } from "./timeline.ts";
 import { usageFiguresSchema } from "./usage.ts";
@@ -52,14 +53,18 @@ export const defaultMissionNotices = "coordinator-and-needs-you";
 export const missionLibraryFeature = "mission-library";
 export const missionPauseFeature = "mission-pause";
 export const missionLimitsFeature = "mission-limits";
+/** A person makes a session a thread, and takes it out again. */
+export const missionMovesFeature = "mission-moves";
 /** A server that announces it keeps a memory file that is removed. An older one deletes it for good. */
 export const missionKeptFilesFeature = "mission-kept-files";
+/** A server that announces it takes, sends and applies `projectMessages`. An app shows and changes it. */
+export const missionMessagesFeature = "mission-messages";
 
 /** An app that announces it shows something useful in a mission whose coordinator is silent. */
 export const missionNamesFeature = "mission-names";
 
 export const missionLimits = {
-  title: 100,
+  title: maxMissionTitleLength,
   icon: 32,
   goal: 4000,
   rules: 8000,
@@ -102,12 +107,29 @@ export const missionLimits = {
   libraryPage: 100,
 } as const;
 
+const threadLink = /\[((?:\\.|[^[\]\\]|\[(?:\\.|[^[\]\\])*\])+)\]\(thread:([^()\s]*)\)/gsu;
+const linkTitle = (title: string) => title.replace(/\\([[\]\\])/gu, "$1");
+
 /** A text for a place that shows no Markdown: each link to a thread is only its title. */
 export const withThreadTitles = (text: string) =>
-  text.replace(
-    /\[((?:\\.|[^[\]\\]|\[(?:\\.|[^[\]\\])*\])+)\]\(thread:[^()\s]*\)/gsu,
-    (_link, title: string) => title.replace(/\\([[\]\\])/gu, "$1"),
-  );
+  text.replace(threadLink, (_link, title: string) => linkTitle(title));
+
+/**
+ * Cuts a text that is no Markdown where the links to threads in it begin and end. The text of a
+ * link is its title, and its `address` is what follows "thread:", which may be no valid id. The
+ * `address` is null for the words between the links.
+ */
+export function threadPieces(text: string): { text: string; address: string | null }[] {
+  const pieces: { text: string; address: string | null }[] = [];
+  let start = 0;
+  for (const { 0: link, 1: title = "", 2: address = "", index } of text.matchAll(threadLink)) {
+    if (index > start) pieces.push({ text: text.slice(start, index), address: null });
+    pieces.push({ text: linkTitle(title), address });
+    start = index + link.length;
+  }
+  if (start < text.length) pieces.push({ text: text.slice(start), address: null });
+  return pieces;
+}
 
 export const defaultMissionSessions = 4;
 /** The file of the memory that every session starts with. */
@@ -155,8 +177,8 @@ export const missionColors = [
 export type MissionColor = (typeof missionColors)[number];
 
 const definition = z.object({
-  title: oneLine(missionLimits.title),
-  /** An emoji, or empty for none. */
+  title: missionTitleSchema,
+  /** An emoji, or empty for none. One of `missionIcons` followed by U+FE0E is that line icon. */
   icon: freeText(missionLimits.icon),
   /** One of `missionColors`, or a word of a later app. Absent and empty are both none. */
   color: missionColorSchema.optional(),
@@ -232,6 +254,11 @@ export const missionSchema = definition.extend({
    * `mission-limits`.
    */
   continueAfterLimit: z.boolean().optional(),
+  /**
+   * Whether it and other missions may write to each other, each time after a yes of the person.
+   * Absent from a server without `mission-messages`.
+   */
+  projectMessages: z.boolean().optional(),
 });
 export type Mission = z.output<typeof missionSchema>;
 
@@ -368,7 +395,11 @@ const missionUsageFigures = usageFiguresSchema.extend({
 });
 const edits = definition
   .omit({ coordinator: true })
-  .extend({ notify: z.enum(missionNoticeLevels), continueAfterLimit: z.boolean() })
+  .extend({
+    notify: z.enum(missionNoticeLevels),
+    continueAfterLimit: z.boolean(),
+    projectMessages: z.boolean(),
+  })
   .partial();
 
 export const missionMethods = {
@@ -410,7 +441,10 @@ export const missionMethods = {
     params: one,
     result: z.object({
       mission: missionSchema,
-      /** In the order of the plan, without the suggestions that the person turned down. */
+      /**
+       * In the order of the plan, without the suggestions that the person turned down. In a long
+       * mission those at rest longest leave the plan, and `missions.threads` still has them.
+       */
       parts: z.array(missionPartSchema).max(missionLimits.parts),
       /** The newest first. */
       decisions: z.array(missionDecisionSchema).max(missionLimits.decisions),
@@ -419,8 +453,8 @@ export const missionMethods = {
     }),
   },
   /**
-   * Every thread of the mission, the one made last first, also those that the directory does not
-   * hold and those of an archived mission.
+   * Every thread of the mission, the one made last first, also those that left the plan or that the
+   * directory does not hold, and those of an archived mission.
    */
   "missions.threads": {
     params: one.extend({
@@ -513,6 +547,20 @@ export const missionMethods = {
       /** The task that the change was made from. Fails with `conflict` when it is another. */
       ifUnchanged: freeText(missionLimits.detail).optional(),
     }),
+    result: z.object({}),
+  },
+  /** Makes a session of the person a thread. One that is a thread of this mission already is returned as it is. */
+  "missions.addSession": {
+    params: one.extend({
+      session: entityIdSchema,
+      /** Whether its permission mode may be lowered to one that the mission allows. */
+      lowerMode: z.boolean().optional(),
+    }),
+    result: z.object({ thread: missionIdSchema }),
+  },
+  /** Takes a thread that was moved in out of the mission. Its sessions stay as they are. */
+  "missions.takeOut": {
+    params: one.extend({ thread: missionIdSchema }),
     result: z.object({}),
   },
   /**

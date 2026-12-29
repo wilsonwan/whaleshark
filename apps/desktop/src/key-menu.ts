@@ -15,7 +15,6 @@ export function keyMenu(developer: boolean): MenuItemConstructorOptions[] {
     { role: "zoomIn", accelerator: "CommandOrControl+numadd" },
     { role: "zoomOut", accelerator: "CommandOrControl+numsub" },
     { role: "togglefullscreen" },
-    { role: "quit" },
   ];
   if (developer) submenu.push({ role: "reload" }, { role: "toggleDevTools" });
   return [{ label: "Whaleshark", submenu }];

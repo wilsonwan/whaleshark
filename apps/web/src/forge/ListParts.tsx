@@ -99,6 +99,7 @@ export function ListFrame({
   filters,
   refresh,
   create,
+  foot,
   children,
 }: {
   tab: Tab;
@@ -113,6 +114,8 @@ export function ListFrame({
   refresh: { run: () => void; disabled: boolean };
   /** A button that makes a new item. */
   create?: ReactNode;
+  /** What stays at the foot of the column, below the rows. */
+  foot?: ReactNode;
   children: ReactNode;
 }) {
   const shortcut = useCommandShortcut("forge.refresh");
@@ -173,6 +176,7 @@ export function ListFrame({
         <FilterChips tab={tab} fields={fields} change={change} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-3">{children}</div>
+      {foot}
     </>
   );
 }

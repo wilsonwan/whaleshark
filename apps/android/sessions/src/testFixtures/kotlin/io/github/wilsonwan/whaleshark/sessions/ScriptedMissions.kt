@@ -7,10 +7,15 @@ class ScriptedMissions {
     private val details = linkedMapOf<String, JsonObject>()
     private val counts = mutableMapOf<String, JsonObject>()
     private val texts = mutableMapOf<Pair<String, String>, String>()
+    private val libraries = mutableMapOf<String, ScriptedLibrary>()
+    internal val uploaded = mutableMapOf<String, ByteArray>()
     private var clock = 10L
     private var made = 0
 
     companion object {
+        /** The folder of a mission that was made without one. */
+        const val PRIVATE = "private"
+
         fun id(name: String) = name.padEnd(22, '_')
 
         fun part(
@@ -130,6 +135,9 @@ class ScriptedMissions {
         createdAt: Long = ++clock,
         notify: String? = "coordinator-and-needs-you",
         color: String? = null,
+        standIn: List<String> = emptyList(),
+        opening: String? = null,
+        projectMessages: Boolean? = null,
     ): JsonObject {
         val id = id(name)
         val updatedAt = ++clock
@@ -154,6 +162,9 @@ class ScriptedMissions {
                 put("updatedAt", updatedAt)
                 put("archivedAt", archivedAt)
                 if (notify != null) put("notify", notify)
+                if (standIn.isNotEmpty()) putJsonArray("standIn") { standIn.forEach(::add) }
+                if (opening != null) put("opening", opening)
+                if (projectMessages != null) put("projectMessages", projectMessages)
             }
             put("parts", JsonArray(parts))
             put("decisions", JsonArray(decisions))
@@ -174,6 +185,17 @@ class ScriptedMissions {
     }
 
     fun detail(name: String) = details[id(name)]
+
+    /** Gives a mission files and returns its entity as it is now. */
+    fun keeps(name: String, library: ScriptedLibrary): JsonObject {
+        libraries[id(name)] = library
+        return entity(id(name))
+    }
+
+    internal fun media(params: JsonObject): JsonObject? {
+        val mission = params["source"]?.jsonObject?.get("mission")?.jsonPrimitive?.content
+        return libraries[mission]?.media(params)
+    }
 
     private fun entity(id: String) = buildJsonObject {
         val detail = details.getValue(id)
@@ -198,6 +220,7 @@ class ScriptedMissions {
             put("done", parts.count { it["state"] == JsonPrimitive("done") })
             put("total", parts.size)
             counts.getValue(id).forEach(::put)
+            libraries[id]?.let { put("library", it.state()) }
         }
     }
 
@@ -230,22 +253,69 @@ class ScriptedMissions {
     /** The rules before each change that the coordinator made to them. */
     val rulesBefore = mutableMapOf<String, String>()
 
-    /** What a call answers, with the entity it changes. Null when the mission is gone. */
-    internal fun respond(method: String, params: JsonObject): Pair<JsonObject, JsonObject?>? {
+    /** Resolves the part [thread], or opens it again. False when there is no such part. */
+    internal fun changeThread(id: String, thread: String, resolved: Boolean): Boolean {
+        val detail = details[id] ?: return false
+        val parts = detail.getValue("parts").jsonArray.map { it.jsonObject }
+        if (parts.none { it["id"] == JsonPrimitive(thread) }) return false
+        val state = JsonPrimitive(if (resolved) "done" else "working")
+        val next = parts.map {
+            if (it["id"] != JsonPrimitive(thread)) it else JsonObject(it + ("state" to state))
+        }
+        details[id] = JsonObject(detail + ("parts" to JsonArray(next)))
+        change(id, emptyMap())
+        return true
+    }
+
+    /**
+     * What a call answers, with the entity it changes. Null when the mission is gone. A server with
+     * [names] says how a mission began and what it filled in.
+     */
+    internal fun respond(
+        method: String,
+        params: JsonObject,
+        names: Boolean,
+    ): Pair<JsonObject, JsonObject?>? {
         if (method == "missions.create") {
+            val filled =
+                listOfNotNull(
+                    "goal".takeIf { "goal" !in params },
+                    "folder".takeIf { "folders" !in params },
+                )
+            val first = details.isEmpty() && filled.size < 2
             val name = "made-${++made}"
-            add(name)
+            add(
+                name,
+                goal = params.getValue("title").jsonPrimitive.content,
+                folders = listOf(PRIVATE),
+                standIn = filled.takeIf { names }.orEmpty(),
+                opening = if (!names) null else if (first) "begins" else "waits",
+            )
             change(id(name), params - "mode")
             return mission(id(name)) to entity(id(name))
         }
         val id = params.getValue("id").jsonPrimitive.content
         val detail = details[id] ?: return null
+        if (method.startsWith("missions.library")) {
+            val library = libraries[id] ?: return null
+            val before = library.changedAt
+            val result = library.answer(method, params, uploaded::getValue)
+            return result to entity(id).takeIf { library.changedAt != before }
+        }
         val nothing = JsonObject(emptyMap())
         val file = params["name"]?.jsonPrimitive?.content.orEmpty()
         return when (method) {
             "missions.get" -> detail to null
             "missions.update" -> {
                 change(id, params - "id" - "ifUnchanged")
+                val filled = mission(id)["mission"]?.jsonObject?.get("standIn")?.jsonArray
+                if (filled != null && "goal" in params)
+                    change(
+                        id,
+                        mapOf(
+                            "standIn" to JsonArray(filled.filter { it != JsonPrimitive("goal") })
+                        ),
+                    )
                 mission(id) to entity(id)
             }
             "missions.undoRules" -> {

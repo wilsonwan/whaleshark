@@ -19,8 +19,9 @@ import {
   Reply,
   BookBookmark,
 } from "lucide-react";
-import { memo, useContext, useState, useEffect, type ReactNode } from "react";
-import { Markdown } from "../markdown";
+import { memo, useContext, useState, useEffect, type ReactElement, type ReactNode } from "react";
+import { PlainText } from "../markdown";
+import { SentParts } from "./SentParts";
 import { MessageMenu } from "../going-back";
 import { ReadAloudButton } from "../read-aloud";
 import { cx } from "../ui/classes";
@@ -28,6 +29,7 @@ import {
   outcomeLabel,
   type AgentMessage,
   type PageItem,
+  type ThreadsItem,
   type TimelineItem,
   type TurnEnd,
   type TurnOutcome,
@@ -36,14 +38,14 @@ import {
 import { PassedOn } from "./PassedOn";
 import { FailedEnd, LimitEnd } from "./FailedEnd";
 import { offerPrompt, sourceOf } from "../composer";
-import { FirstThreads, RulesLine, type ThreadNote } from "../missions";
+import { FirstThreads, RulesLine, SuggestedPlace, type ThreadNote } from "../missions";
 import { MoveLine } from "../session-move";
 import { AgentSwitchLine } from "./AgentSwitchLine";
 import { AskContext, QuoteAction } from "./selection";
 import { SignedOutEnd } from "./SignedOutEnd";
 import { UntrustedEnd } from "./UntrustedEnd";
 import { NewsLine, NewsText } from "./NewsLine";
-import { notesOf } from "./thread-notes";
+import { isSuggested, notesOf } from "./thread-notes";
 import { LineAbove, ThreadLines } from "./ThreadLines";
 import { CompactionLine } from "./CompactionLine";
 import { CoordinatorContext, CoordinatorMessage, suggestionWords } from "./CoordinatorMessage";
@@ -67,7 +69,7 @@ function SentMessage({ item }: { item: UserMessage }) {
   const action = useContext(QuoteAction);
   const { text, quotes, names } = item;
   const named = { names, ThreadLink: useContext(ThreadLinks)?.Link };
-  const parts: ReactNode[] = [];
+  const parts: (string | ReactElement)[] = [];
   let start = 0;
   for (const link of quotes ?? []) {
     const go = link.seq < item.seq && action(link);
@@ -79,10 +81,9 @@ function SentMessage({ item }: { item: UserMessage }) {
       !text.startsWith("> ", link.start)
     )
       continue;
-    const before = text.slice(start, link.start);
-    if (before.trim()) parts.push(<Markdown key={start} text={before} breaks {...named} />);
     const words = text.slice(link.start, link.end).replace(/^> /gm, "");
     parts.push(
+      text.slice(start, link.start),
       <button
         key={link.start}
         type="button"
@@ -95,13 +96,7 @@ function SentMessage({ item }: { item: UserMessage }) {
     );
     start = link.end;
   }
-  if (!start) return <Markdown text={text} breaks {...named} />;
-  return (
-    <div className="flex min-w-0 flex-col gap-2.5 text-prose wrap-anywhere">
-      {parts}
-      {start < text.length && <Markdown text={text.slice(start)} breaks {...named} />}
-    </div>
-  );
+  return <SentParts parts={[...parts, text.slice(start)]} {...named} />;
 }
 
 function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { target: boolean }) {
@@ -138,7 +133,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         onShowChat={coordinator.showChat}
       >
         <p data-quote-body="" className="max-w-full whitespace-pre-wrap text-primary wrap-anywhere">
-          <Revealed text={withThreadTitles(item.text)} controls />
+          <PlainText text={withThreadTitles(item.text)} />
         </p>
         {item.attachments && <SentFiles item={item.id} files={item.attachments} />}
         <QuickReply message={item.id} />
@@ -149,7 +144,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
   return (
     <article
       aria-label={automatic ?? (sender ? `Message from ${sender.name}` : "You")}
-      className="group flex flex-col items-end gap-1"
+      className="group/message flex flex-col items-end gap-1"
     >
       <div className="max-w-[85%] min-w-0 rounded-card rounded-br-mark bg-user-msg px-3.5 py-2.5">
         {automatic && (
@@ -159,7 +154,7 @@ function UserMessageView({ item, now, target }: MessageProps<UserMessage> & { ta
         <div data-quote-body="">
           {sender ? (
             <p className="whitespace-pre-wrap wrap-anywhere">
-              <Revealed text={withThreadTitles(item.text)} controls />
+              <PlainText text={withThreadTitles(item.text)} />
             </p>
           ) : notes ? (
             <SentNotes sent={notes} />
@@ -211,7 +206,7 @@ function MessageMeta({
         "flex min-h-6 items-center gap-1.5 text-meta text-muted transition-opacity duration-(--motion-fast)",
         !isStill && "-mb-2 [@media(hover:hover)]:-mb-5",
         !isStill &&
-          "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
+          "group-hover/message:opacity-100 group-has-[:focus-visible]/message:opacity-100 has-[[aria-pressed=true]]:opacity-100 has-[[role=alert]]:opacity-100 has-[[data-popup-open]]:opacity-100 [@media(hover:hover)]:opacity-0",
       )}
     >
       {item.time > 0 && (
@@ -281,7 +276,7 @@ function AgentMessageView({
       aria-label={item.author}
       data-item={item.id}
       data-answer={item.seq}
-      className="group flex min-w-0 flex-col gap-1"
+      className="group/message flex min-w-0 flex-col gap-1"
     >
       <div data-body data-quote-body="" className="conversation-text min-w-0">
         <ReplyText item={item.id} text={item.text} streaming={item.streaming} />
@@ -363,6 +358,7 @@ export const TimelineEntry = memo(function TimelineEntry({
   closing = false,
   above,
   below,
+  suggested,
   firstSince = null,
   now,
 }: {
@@ -384,6 +380,8 @@ export const TimelineEntry = memo(function TimelineEntry({
   above?: readonly ThreadNote[] | undefined;
   /** The threads that were started with a message. */
   below?: readonly ThreadNote[] | undefined;
+  /** The cards with threads that were suggested with a message. */
+  suggested?: readonly ThreadsItem[] | undefined;
   /**
    * When the person wrote last, in milliseconds since the epoch, where the first threads of a
    * project may stand here. Null elsewhere.
@@ -413,6 +411,11 @@ export const TimelineEntry = memo(function TimelineEntry({
                 {afterLines}
               </div>
             )}
+            {suggested?.map((card) => (
+              <div key={card.id} className="py-1.5">
+                <SuggestedPlace item={card} />
+              </div>
+            ))}
           </AgentMessageView>
         </>
       );
@@ -458,7 +461,7 @@ export const TimelineEntry = memo(function TimelineEntry({
         <div
           role="note"
           aria-label="Session notice"
-          className="min-w-0 rounded-row border-l-2 border-line-strong bg-fill px-3 py-2"
+          className="min-w-0 rounded-row border-l-2 border-line-strong bg-fill px-3 py-2 [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere"
         >
           <ReplyText item={item.id} text={item.text} reveal />
         </div>
@@ -474,7 +477,9 @@ export const TimelineEntry = memo(function TimelineEntry({
       content = <ProofCard item={item} />;
       break;
     case "threads":
-      content = (
+      content = isSuggested(item) ? (
+        <SuggestedPlace item={item} />
+      ) : (
         <>
           <ThreadLines notes={notesOf(item)} />
           {afterLines}
@@ -489,11 +494,11 @@ export const TimelineEntry = memo(function TimelineEntry({
     <div
       data-seq={item.seq}
       data-target={target ? "" : undefined}
-      data-loose={item.kind === "threads" ? "" : undefined}
+      data-loose={item.kind === "threads" ? (isSuggested(item) ? "card" : "line") : undefined}
       className={cx(
         "min-w-0 rounded-card outline-2 outline-offset-4 transition-[outline-color] duration-(--motion-panel)",
         tight && "-mt-[12px]",
-        item.kind === "threads" && "[[data-loose]+&]:-mt-[16px]",
+        item.kind === "threads" && !isSuggested(item) && "[[data-loose=line]+&]:-mt-[16px]",
         inWork && "work-step",
         target ? "outline-accent-border" : "outline-transparent",
       )}

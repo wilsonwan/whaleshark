@@ -1,5 +1,11 @@
 import type { SavedSettingValue } from "@whaleshark/protocol";
-import { startsTurn, type TimelineItem, type ToolCall, type UserMessage } from "./model";
+import {
+  startsTurn,
+  type ThreadsItem,
+  type TimelineItem,
+  type ToolCall,
+  type UserMessage,
+} from "./model";
 import type { ThreadNote } from "../missions";
 import type { EditCall } from "./EditCards";
 import type { RowMark } from "./marks";
@@ -20,6 +26,8 @@ export type ReaderRow =
       above?: readonly ThreadNote[];
       /** The threads that were started with the message. */
       below?: readonly ThreadNote[];
+      /** The cards with suggested threads that stand after those. */
+      suggested?: readonly ThreadsItem[];
     }
   | { kind: "files"; calls: FileCall[]; tight: boolean }
   | { kind: "changes"; edits: EditCall[] };
@@ -77,6 +85,7 @@ export function readerRows(
   active: boolean,
   names: TurnNames = noNames,
   revealed?: string,
+  rested = -1,
 ) {
   const rows: ReaderRow[] = [];
   const closing = closingAnswers(items, active);
@@ -99,7 +108,7 @@ export function readerRows(
     if (item.kind === "agent") lastAnswer = item;
     if (item.kind === "tool" || item.kind === "thinking") lastAnswer = undefined;
   }
-  if (lastAnswer && !active) finalAnswers.add(lastAnswer);
+  if (lastAnswer && (!active || lastAnswer.seq <= rested)) finalAnswers.add(lastAnswer);
   function finish() {
     if (edits.length) rows.push({ kind: "changes", edits });
     edits = [];

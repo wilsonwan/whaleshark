@@ -6,7 +6,7 @@ import {
   settingsEntityId,
   type Entity,
 } from "@whaleshark/protocol";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import { readDesktop } from "../desktop/desktop";
 import { currentView, getHistory } from "../history/history";
@@ -135,6 +135,93 @@ describe("settings window", () => {
     expect(readSavedSetting("sessions.waitForEnd")).toBe(false);
   });
 
+  describe("the snooze choices", () => {
+    async function open() {
+      const { user } = renderApp();
+      act(() => openSettings("sessions", "Snooze choices"));
+      const region = await screen.findByRole("region", { name: "Snooze" });
+      const page = within(region);
+      const row = (number: number) => within(page.getByRole("group", { name: `Choice ${number}` }));
+      const chosen = async (button: HTMLElement, option: string) => {
+        await user.click(button);
+        await user.click(await screen.findByRole("option", { name: option }));
+      };
+      return { user, page, row, chosen, saved: () => readSavedSetting("sessions.snoozeTimes") };
+    }
+    const count = (page: ReturnType<typeof within>) =>
+      page.queryAllByRole("group", { name: /^Choice \d+$/ }).length;
+
+    test("are added, changed, removed and reset", async () => {
+      const { user, page, row, chosen, saved } = await open();
+      const before = saved();
+      expect(count(page)).toBe(before.length);
+      expect(page.queryByRole("button", { name: "Reset" })).toBeNull();
+      await user.click(page.getByRole("button", { name: "Add a choice" }));
+      expect(saved()).toEqual([...before, { after: 30 }]);
+      expect(row(6).getByText("For 30 minutes")).toBeTruthy();
+      await user.click(row(6).getByRole("button", { name: "Choice 6: length: larger" }));
+      expect(saved().at(-1)).toEqual({ after: 35 });
+      await chosen(row(6).getByRole("combobox", { name: "Choice 6: unit" }), "hours");
+      expect(saved().at(-1)).toEqual({ after: 35 * 60 });
+      await chosen(row(6).getByRole("combobox", { name: "Choice 6: when" }), "Thursday");
+      expect(saved().at(-1)).toEqual({ day: "thu", at: "09:00" });
+      fireEvent.change(row(6).getByLabelText("Choice 6: time"), { target: { value: "14:00" } });
+      expect(saved().at(-1)).toEqual({ day: "thu", at: "14:00" });
+      expect(page.getByText(/^In the menu now: .*Thursday/)).toBeTruthy();
+      await user.click(row(1).getByRole("button", { name: "Remove choice 1" }));
+      expect(saved()).toEqual([...before.slice(1), { day: "thu", at: "14:00" }]);
+      expect(document.activeElement).toBe(row(1).getByRole("button", { name: "Remove choice 1" }));
+      await user.click(page.getByRole("button", { name: "Reset" }));
+      expect(saved()).toEqual(before);
+      expect(page.queryByRole("button", { name: "Reset" })).toBeNull();
+    });
+
+    test("a field that cannot be used keeps what it has and saves nothing", async () => {
+      const { page, row, chosen, saved, user } = await open();
+      const before = saved();
+      const time = row(3).getByLabelText<HTMLInputElement>("Choice 3: time");
+      fireEvent.change(time, { target: { value: "" } });
+      expect(row(3).getByRole("alert").textContent).toBe("Enter a time.");
+      expect(time.value).toBe("");
+      expect(saved()).toEqual(before);
+      await user.click(row(1).getByRole("button", { name: "Choice 1: length: larger" }));
+      expect(saved()).toEqual([{ after: 120 }, ...before.slice(1)]);
+      expect(row(3).getByRole("alert")).toBeTruthy();
+      fireEvent.change(time, { target: { value: "20:15" } });
+      expect(saved()[2]).toEqual({ day: "today", at: "20:15" });
+      act(() => writeSavedSetting("sessions.snoozeTimes", [{ after: 400 * 60 }]));
+      expect(count(page)).toBe(1);
+      await chosen(row(1).getByRole("combobox", { name: "Choice 1: unit" }), "days");
+      expect(row(1).getByRole("alert").textContent).toBe("Choose at most 365 days.");
+      expect(saved()).toEqual([{ after: 400 * 60 }]);
+    });
+
+    test("can be none and at most twelve", async () => {
+      const { user, page, saved } = await open();
+      while (count(page)) await user.click(page.getByRole("button", { name: "Remove choice 1" }));
+      expect(saved()).toEqual([]);
+      const add = page.getByRole("button", { name: "Add a choice" });
+      expect(document.activeElement).toBe(add);
+      expect(page.getByText("The menu has only Until I wake it and Choose a time…")).toBeTruthy();
+      for (let added = 0; added < 12; added++) await user.click(add);
+      expect(saved()).toHaveLength(12);
+      expect(add.getAttribute("aria-disabled")).toBe("true");
+      await user.click(add);
+      expect(saved()).toHaveLength(12);
+    });
+
+    test("one of today that passed says so, and the search finds them", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 29, 19) });
+      const { page, row } = await open();
+      expect(row(3).getByText("Passed for today")).toBeTruthy();
+      expect(
+        page.getByText("In the menu now: For 1 hour, For 3 hours, Tomorrow, Monday"),
+      ).toBeTruthy();
+      for (const query of ["snooze", "remind", "later", "this evening"])
+        expect(findSettings(query, "linux").map(({ name }) => name)).toContain("Snooze choices");
+    });
+  });
+
   test("a page opens at its top, whatever was scrolled on the page before, and so does an agent's page", async () => {
     const { user } = renderApp();
     act(() => openSettings("general"));
@@ -177,6 +264,7 @@ describe("settings window", () => {
       "Dictation and voice",
       "Folders",
       "Worktrees",
+      "Commits and PRs",
       "Connections",
       "Hub",
       "Agents",
@@ -327,6 +415,45 @@ describe("a window too narrow for the list beside the page", () => {
 });
 
 describe("General page", () => {
+  test("in the desktop app, how Ctrl+Q quits is the last row of Ask first and says what it does", async () => {
+    const quitKey = { set: vi.fn(), onHint: () => () => {} };
+    const { user } = renderApp({ desktop: { platform: "linux", quitKey } });
+    act(() => openSettings("general", "Quit with Ctrl+Q"));
+    const group = await screen.findByRole("region", { name: "Ask first" });
+    const rows = [...group.querySelectorAll<HTMLElement>("[data-setting-name]")];
+    const row = rows.at(-1)!;
+    expect(row.dataset.settingName).toBe("Quit with Ctrl+Q");
+    const choice = within(row).getByRole("combobox", { name: "Quit with Ctrl+Q" });
+    expect(choice.textContent).toBe("Hold");
+    expect(within(row).getByText("Two quick presses quit too")).toBeTruthy();
+    for (const [label, value, words] of [
+      ["Press twice", "twice", "Holding does not quit"],
+      ["At once", "once", "One press quits"],
+      ["Hold", "hold", "Two quick presses quit too"],
+    ]) {
+      await user.click(choice);
+      await user.click(await screen.findByRole("option", { name: label }));
+      expect(readSavedSetting("window.quitKey")).toBe(value);
+      expect(quitKey.set).toHaveBeenLastCalledWith(value);
+      expect(within(row).getByText(words!)).toBeTruthy();
+    }
+  });
+
+  test("how Ctrl+Q quits is not there in a browser, and only the desktop apps find it", async () => {
+    renderApp();
+    act(() => openSettings("general"));
+    await screen.findByRole("region", { name: "Ask first" });
+    expect(screen.queryByText("Quit with Ctrl+Q")).toBeNull();
+    for (const query of ["quit ctrl+q", "close window", "exit", "shortcut quit", "hold"]) {
+      const on = (system?: "linux" | "windows" | "macos") =>
+        findSettings(query, system).map((item) => item.name);
+      expect(on("linux")).toContain("Quit with Ctrl+Q");
+      expect(on("windows")).toContain("Quit with Ctrl+Q");
+      expect(on("macos")).not.toContain("Quit with Ctrl+Q");
+      expect(on()).not.toContain("Quit with Ctrl+Q");
+    }
+  });
+
   test("Minimal disables reasoning without losing the saved choice", async () => {
     const { user } = renderApp({ source: createMockSource({ projects: [], sessions: [] }) });
     await user.click(screen.getByRole("button", { name: "Settings" }));
@@ -445,6 +572,22 @@ describe("Keyboard shortcuts page", () => {
     await user.keyboard("{Enter}");
     await waitFor(() => expect(found(page, "Settings")).toBe(true));
   });
+});
+
+test("the next and the previous session have a key in the desktop app and none in a browser", async () => {
+  const keysOf = async (name: string) =>
+    (await screen.findByRole("button", { name: `Change shortcut for ${name}` })).textContent;
+  const { unmount } = renderApp({ desktop: { platform: "linux" } });
+  act(() => openSettings("shortcuts"));
+  expect(await keysOf("Next session")).toBe("CtrlTab");
+  expect(await keysOf("Previous session")).toBe("CtrlShiftTab");
+  unmount();
+  renderApp();
+  act(() => openSettings("shortcuts"));
+  expect(await keysOf("Next session")).toBe("None");
+  expect(await keysOf("Previous session")).toBe("None");
+  expect(await keysOf("Go to session 4")).toBe("Ctrl4");
+  expect(await keysOf("Last visited session")).toBe("CtrlE");
 });
 
 test("the search of Settings leaves out commands without a key, and a row it opens is shown although the page is searched", async () => {
@@ -683,6 +826,94 @@ describe("Notifications page", () => {
   });
 });
 
+describe("Commits and PRs page", () => {
+  async function page(settings = {}) {
+    const source = createMockSource({
+      projects: [],
+      sessions: [],
+      settings: { ...sampleSettings, ...settings },
+    });
+    const save = vi.spyOn(source, "updateSettings");
+    const { user } = renderApp({ source });
+    act(() => openSettings("commits"));
+    const commits = within(await screen.findByRole("group", { name: "Commits and PRs" }));
+    const style = () => commits.getByRole("combobox", { name: "Style" });
+    const choose = async (name: string) => {
+      await user.click(style());
+      await user.click(await screen.findByRole("option", { name }));
+      await waitFor(() => expect(style().textContent).toBe(name));
+    };
+    const rules = () => commits.queryByRole<HTMLTextAreaElement>("textbox", { name: "Your rules" });
+    return { user, save, commits, choose, rules };
+  }
+  const everywhere = { scope: "everywhere" };
+
+  test("each choice says what it does, and the rules come and go with theirs and keep their text", async () => {
+    const { user, save, commits, choose, rules } = await page();
+    expect(commits.getByText("You can still change each text before it is used.")).toBeTruthy();
+    expect(commits.getByText("Written like the earlier commits")).toBeTruthy();
+    await choose("Conventional Commits");
+    expect(save).toHaveBeenLastCalledWith({ gitTextStyle: "conventional", ...everywhere });
+    expect(commits.getByText(/like feat: add search/)).toBeTruthy();
+    expect(rules()).toBeNull();
+    await choose("Your rules");
+    expect(commits.getByText(/until you write a rule below/)).toBeTruthy();
+    const text = "Start every title with TEA:\n\tIn English.";
+    await user.click(rules()!);
+    await user.paste(text);
+    await user.tab();
+    expect(save).toHaveBeenLastCalledWith({ gitTextRules: text, ...everywhere });
+    expect(await commits.findByText("Written the way your rules say")).toBeTruthy();
+    await choose("Like this repository");
+    expect(rules()).toBeNull();
+    await choose("Your rules");
+    expect(rules()!.value).toBe(text);
+  });
+
+  test("rules that are too long are counted in bytes and stay in the field with the reason", async () => {
+    const { user, save, commits, rules } = await page({ gitTextStyle: "custom" });
+    const long = "é".repeat(1001);
+    await user.click(rules()!);
+    await user.paste(long);
+    await user.tab();
+    expect((await commits.findByRole("alert")).textContent).toContain("at most 2,000 UTF-8 bytes");
+    expect(rules()!.value).toBe(long);
+    expect(save).not.toHaveBeenCalled();
+    await user.clear(rules()!);
+    await user.paste(long.slice(1));
+    await user.tab();
+    expect(save).toHaveBeenLastCalledWith({ gitTextRules: long.slice(1), ...everywhere });
+    expect(commits.queryByRole("alert")).toBeNull();
+  });
+
+  test("the template and the credit are switches, on and off at first", async () => {
+    const { user, save, commits } = await page();
+    for (const [name, id, first] of [
+      ["Use the repository's template", "pullRequestTemplate", true],
+      ["Leave out agent credit", "dropAgentCredit", false],
+    ] as const) {
+      const control = commits.getByRole("switch", { name });
+      expect(control.getAttribute("aria-checked")).toBe(String(first));
+      await user.click(control);
+      expect(save).toHaveBeenLastCalledWith({ [id]: !first, ...everywhere });
+    }
+  });
+
+  test.each([
+    ["commit message", 3],
+    ["pull request", 4],
+    ["conventional", 1],
+    ["template", 1],
+    ["ticket", 2],
+    ["co-author", 1],
+    ["attribution", 1],
+  ])("the search finds it by %s", (query, rows) => {
+    expect(findSettings(query, undefined).filter((item) => item.page === "commits")).toHaveLength(
+      rows,
+    );
+  });
+});
+
 describe("Applies to, with two connections", () => {
   type Settings = Record<string, unknown>;
   const { onlyHere: _onlyHere, ...older } = sampleSettings;
@@ -877,6 +1108,30 @@ describe("Applies to, with two connections", () => {
     await user.click(screen.getByRole("combobox", { name }));
     await user.click(await screen.findByRole("option", { name: "After a day" }));
     expect([updates(a), updates(b)]).toEqual([[], [{ archiveAfterMerge: "day" }]]);
+  });
+
+  test("a computer without the choices for commits and pull requests gets none, and one that is alone says so", async () => {
+    const old = {
+      gitTextStyle: undefined,
+      gitTextRules: undefined,
+      pullRequestTemplate: undefined,
+      dropAgentCredit: undefined,
+    };
+    const { user, a, b } = await start({ harbor: old });
+    const commits = await page("commits", "Commits and PRs");
+    expect(commits.getAllByText(/The server on harbor is too old for this setting/)).toHaveLength(
+      3,
+    );
+    await user.click(commits.getByRole("switch", { name: "Leave out agent credit" }));
+    expect([updates(a), updates(b)]).toEqual([[{ dropAgentCredit: true }], []]);
+    await choose(user, "harbor");
+    expect(
+      commits.getByText(
+        "Update the server on harbor to choose how commits and pull requests are written.",
+      ),
+    ).toBeTruthy();
+    expect(commits.queryByRole("switch")).toBeNull();
+    expect(commits.queryByRole("combobox", { name: "Style" })).toBeNull();
   });
 
   test("a shared setting changes everywhere, but not where a connection has its own", async () => {

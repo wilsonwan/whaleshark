@@ -1,14 +1,22 @@
 import type { MissionPart } from "@whaleshark/protocol";
-import { beforeEach, describe, expect, test } from "vite-plus/test";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vite-plus/test";
 import { currentView, getHistory, goBack, resetHistory, showView } from "../history";
-import { areThreadsShown, projectPaneOf, resetProjectPanes } from "../layout";
+import {
+  areThreadsShown,
+  coverChat,
+  projectPaneOf,
+  resetProjectPanes,
+  uncoverChat,
+} from "../layout";
 import { initLayout, setWindowSize } from "../test/app";
 import { friends, missionId } from "../test/missions";
 import { createMockSource, session } from "../test/sessions";
+import { setCommandSource } from "./current";
 import type { SessionSource } from "./data";
 import type { Session } from "./model";
 import { openSession, openSessionPage, showSession, shownAs } from "./open";
 import { leaveThread, openMission, openThread } from "./open-thread";
+import { watchVisible } from "./opening";
 
 const idOf = (name: string) => name.padEnd(22, "_");
 const list = { kind: "mission", machine: "local", id: missionId } as const;
@@ -166,4 +174,110 @@ test("opening an unread thread marks it read under the rules of a page", () => {
   openSession(watched, unread);
   expect(marked).toEqual(["invite"]);
   document.hasFocus = hasFocus;
+});
+
+describe("the mark of the chat of a project", () => {
+  async function setup(change?: Parameters<typeof friends>[0], session: string | null = "chat") {
+    const { sample, mission } = friends(change);
+    mission.mission.session = session;
+    const sessions = sample.sessions.map((row) =>
+      row.id === "chat" || row.id === "invite" ? { ...row, unread: true } : row,
+    );
+    const source = createMockSource({ ...sample, sessions }, { missions: [mission] });
+    await expect.poll(() => source.missions!.snapshot().rows.size).toBe(1);
+    const marked = vi.spyOn(source, "markRead");
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    setCommandSource(source);
+    onTestFinished(() => {
+      setCommandSource(null);
+      focus.mockRestore();
+      uncoverChat();
+    });
+    const chat = () => source.getState()!.sessions.find(({ id }) => id === "chat")!;
+    const see = (isAtEnd = () => true) => onTestFinished(watchVisible(source, "chat", isAtEnd));
+    return { source, marked: () => marked.mock.calls.map(([id]) => id), focus, chat, see };
+  }
+  type App = Awaited<ReturnType<typeof setup>>;
+  const returnToWindow = ({ focus }: App) => {
+    focus.mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+  };
+
+  describe.each<[string, (app: App) => void]>([
+    ["the project", () => openMission("local", missionId)],
+    ["its session", ({ source, chat }) => openSession(source, chat())],
+  ])("when %s is opened", (_name, open) => {
+    test("goes once, and the thread beside it keeps its own", async () => {
+      const app = await setup();
+      openThread("local", missionId, idOf("invite"));
+      showView({ kind: "usage" });
+      open(app);
+      expect(view()).toEqual(threadPlace("invite"));
+      expect(app.marked()).toEqual(["chat"]);
+    });
+
+    test("waits for the focus of the window", async () => {
+      const app = await setup();
+      app.focus.mockReturnValue(false);
+      open(app);
+      app.see();
+      expect(app.marked()).toEqual([]);
+      returnToWindow(app);
+      expect(app.marked()).toEqual(["chat"]);
+    });
+
+    test("stays when it changed before the window got the focus", async () => {
+      const app = await setup();
+      app.focus.mockReturnValue(false);
+      open(app);
+      app.see();
+      app.source.put({ sessions: [{ ...app.chat(), lastActivity: Date.now() + 1 } as Session] });
+      returnToWindow(app);
+      expect(app.marked()).toEqual([]);
+    });
+  });
+
+  test("waits until the pane does not cover the chat, and is dropped at another place", async () => {
+    const app = await setup();
+    setWindowSize(600);
+    coverChat(project);
+    openMission("local", missionId);
+    expect(app.marked()).toEqual([]);
+    uncoverChat();
+    app.see();
+    expect(app.marked()).toEqual(["chat"]);
+    app.source.put({ sessions: [{ ...app.chat(), unread: true }] });
+    coverChat(project);
+    showView({ kind: "usage" });
+    openMission("local", missionId);
+    showView({ kind: "usage" });
+    showView(list);
+    app.see();
+    expect(app.marked()).toEqual(["chat"]);
+  });
+
+  test("goes while the project is open only when the chat is at its end", async () => {
+    const app = await setup();
+    await app.source.markUnread("chat");
+    let isAtEnd = false;
+    showView(list);
+    app.see(() => isAtEnd);
+    openMission("local", missionId);
+    expect(app.marked()).toEqual([]);
+    isAtEnd = true;
+    returnToWindow(app);
+    expect(app.marked()).toEqual([]);
+    openMission("local", missionId);
+    expect(app.marked()).toEqual(["chat"]);
+  });
+
+  test.each([
+    ["without a coordinator", null],
+    ["whose chat is not listed yet", "later"],
+  ])("a project %s opens and sends nothing", async (_name, session) => {
+    const app = await setup(undefined, session);
+    openMission("local", missionId);
+    expect(view()).toEqual(list);
+    expect(app.marked()).toEqual([]);
+  });
 });

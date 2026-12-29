@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
+import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
@@ -62,6 +63,7 @@ import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_CHECKOUT
 import io.github.wilsonwan.whaleshark.protocol.GIT_PUSH_EXPECTED
 import io.github.wilsonwan.whaleshark.protocol.GIT_STATUS_PAGES
 import io.github.wilsonwan.whaleshark.protocol.GIT_SWITCH
+import io.github.wilsonwan.whaleshark.protocol.GIT_TEXT_RULES
 import io.github.wilsonwan.whaleshark.protocol.GOING_BACK
 import io.github.wilsonwan.whaleshark.protocol.GO_ON
 import io.github.wilsonwan.whaleshark.protocol.GROWN_ITEMS
@@ -83,6 +85,8 @@ import io.github.wilsonwan.whaleshark.protocol.MEDIA
 import io.github.wilsonwan.whaleshark.protocol.MESSAGE_KEYS
 import io.github.wilsonwan.whaleshark.protocol.MISSIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_EDITS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_MESSAGES
+import io.github.wilsonwan.whaleshark.protocol.MISSION_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_PAUSE
 import io.github.wilsonwan.whaleshark.protocol.MISSION_RULE_CHANGES
@@ -90,8 +94,10 @@ import io.github.wilsonwan.whaleshark.protocol.MISSION_SUGGESTIONS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREADS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_EDITS
 import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_ITEMS
+import io.github.wilsonwan.whaleshark.protocol.MISSION_THREAD_NAMES
 import io.github.wilsonwan.whaleshark.protocol.MISSION_USAGE
 import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER
+import io.github.wilsonwan.whaleshark.protocol.NEW_FOLDER_COMMIT
 import io.github.wilsonwan.whaleshark.protocol.NO_FOLDER
 import io.github.wilsonwan.whaleshark.protocol.OtherServerException
 import io.github.wilsonwan.whaleshark.protocol.PORT_FAMILY
@@ -236,9 +242,12 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         MISSION_THREAD_EDITS,
         MISSION_RULE_CHANGES,
         MISSION_THREAD_ITEMS,
+        MISSION_THREAD_NAMES,
         MISSION_NOTICES,
         MISSION_PAUSE,
+        MISSION_MESSAGES,
         MISSION_SUGGESTIONS,
+        MISSION_NAMES,
         MCP_EDITS,
         START_ANEW,
         COMPUTER_USE,
@@ -290,12 +299,14 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         CHANGED_QUICK_REPLIES,
         USAGE_CHOICE,
         SCHEDULE_DELIVERY,
+        GIT_TEXT_RULES,
         GITHUB_SIGN_IN,
         GITHUB_TOOL,
         "forge-confirmation",
         "forge-issue-version",
         GITHUB_REVERT,
         NEW_FOLDER,
+        NEW_FOLDER_COMMIT,
         "review-requests",
         "pull-chains",
         "forge-check-run",
@@ -311,6 +322,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PROJECT_CHOICES,
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
+        COMMAND_PAGES,
         FOLDER_PINS,
         SavedSettings.FEATURE,
         SavedSettings.KEPT_FILTERS,
@@ -498,7 +510,13 @@ internal class ProtocolSession(
         val transfer = transfers.incrementAndGet()
         if (transfer > ProtocolLimits.MAX_UPLOAD_TRANSFER)
             throw CallException(CallFailure.TooManyWaiting)
-        val call = uploadAttachment(upload.name, upload.size, transfer.toInt())
+        val call =
+            uploadAttachment(
+                upload.name,
+                upload.size,
+                transfer.toInt(),
+                asFile = upload.asFile,
+            )
         coroutineScope {
             val ended =
                 launch(start = CoroutineStart.UNDISPATCHED) {

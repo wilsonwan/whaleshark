@@ -21,6 +21,7 @@ describe("a value that is not allowed", () => {
     ["changes.start", ["closed", null, true]],
     ["changes.ignoreWhitespace", ["true", 1, null]],
     ["interfaceSize", [49, 201, 92.5, "huge", "toString", null]],
+    ["panels.duration", [-1, 401, 12.5, "190", null]],
     ["tools.width", [319, 500.5, Number.NaN, "500"]],
     ["dictation.computer", ["", 7, "a".repeat(513)]],
     ["computers.hidden", ["1", ["not an id"], [7]]],
@@ -42,6 +43,20 @@ test("the colours of changes and how files start are the same everywhere, and Ig
     expect(savedSettings["changes.colours"].read(value)).toBe(value);
   for (const value of ["auto", "open", "folded"])
     expect(savedSettings["changes.start"].read(value)).toBe(value);
+});
+
+test("how Ctrl+Q quits belongs to the device, and is to hold it at first", () => {
+  const { belongs, initial, values, read } = savedSettings["window.quitKey"];
+  expect([belongs, initial]).toEqual(["device", "hold"]);
+  expect(values).toEqual(["hold", "twice", "once"]);
+  for (const value of values) expect(read(value)).toBe(value);
+  for (const value of ["Hold", "never", null, true]) expect(read(value)).toBeUndefined();
+});
+
+test("how fast panels move belongs to a device, from not at all to 400 ms", () => {
+  const { belongs, initial, read } = savedSettings["panels.duration"];
+  expect([belongs, initial]).toEqual(["device", 190]);
+  for (const value of [0, 190, 400]) expect(read(value)).toBe(value);
 });
 
 test("an order keeps a name this version does not know and gains the ones it misses", () => {
@@ -87,3 +102,48 @@ test.each(["forge.issueFilters", "forge.pullRequestFilters"] as const)(
     expect(read(pulls)).toEqual(key === "forge.issueFilters" ? undefined : pulls);
   },
 );
+
+describe("the snooze choices", () => {
+  const { read, initial, belongs } = savedSettings["sessions.snoozeTimes"];
+
+  test("are the same everywhere, and begin with five", () => {
+    expect(belongs).toBe("everywhere");
+    expect(initial).toEqual([
+      { after: 60 },
+      { after: 180 },
+      { day: "today", at: "18:00" },
+      { day: "tomorrow", at: "09:00" },
+      { day: "mon", at: "09:00" },
+    ]);
+  });
+
+  test("hold up to twelve lengths and times of a day", () => {
+    const times = [
+      { after: 1 },
+      { after: 525_600 },
+      { day: "today", at: "00:00" },
+      { day: "sun", at: "23:59" },
+    ];
+    expect(read(times)).toEqual(times);
+    expect(read([])).toEqual([]);
+    expect(read(Array.from({ length: 12 }, () => ({ after: 5 })))).toHaveLength(12);
+    expect(read(Array.from({ length: 13 }, () => ({ after: 5 })))).toBeUndefined();
+  });
+
+  test.each([
+    { after: 0 },
+    { after: 525_601 },
+    { after: 1.5 },
+    { after: "60" },
+    { day: "monday", at: "09:00" },
+    { day: "mon", at: "24:00" },
+    { day: "mon", at: "9:00" },
+    { day: "mon", at: "09:60" },
+    { day: "mon" },
+    { after: 60, day: "mon", at: "09:00" },
+    { after: 60, name: "Soon" },
+    null,
+  ])("with %j among them are not read", (time) => {
+    expect(read([{ after: 60 }, time])).toBeUndefined();
+  });
+});

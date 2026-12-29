@@ -173,6 +173,8 @@ internal fun Conversation(
     watch: (() -> Unit)? = null,
     /** The chat of the project that the session is a thread of. */
     coordinator: String? = null,
+    /** What the chat of a coordinator begins with. */
+    beginning: ChatBeginning? = null,
     reopen: () -> Unit,
 ) {
     val list = rememberLazyListState()
@@ -197,6 +199,8 @@ internal fun Conversation(
     val seenBefore = machine.unseen.before(store.session)
     val arrangement = remember(store) { ShownRows() }
     val withCards = remember(store) { ShownRows() }
+    val madeFiles = remember(store) { MadeReader() }
+    val runs = session.state == SessionState.WORKING || session.state == SessionState.NEEDS_YOU
     val cards =
         rememberChatCards(
             machine,
@@ -217,7 +221,7 @@ internal fun Conversation(
                 next.snapshot.cursor == null || next.snapshot.older,
                 next.snapshot.pageBoundary,
             )
-        return arrangement.of(next, connected, works, pulls, chat, coordinator, view) {
+        return arrangement.of(next, connected, works, pulls, chat, coordinator, view, runs) {
             val until = next.snapshot.items.lastOrNull()?.time.takeIf { next.snapshot.detached }
             val all =
                 next.rows
@@ -226,7 +230,9 @@ internal fun Conversation(
             val rows =
                 when (chat) {
                     null -> all
-                    ChatKind.COORDINATOR -> all.asChat(view, next.keys)
+                    ChatKind.COORDINATOR ->
+                        all.asChat(view, next.keys)
+                            .withMade(madeFiles.read(next.snapshot, runs), view.opened)
                     ChatKind.THREAD -> all.asThread(view, coordinator)
                 }
             MadeRows(rows, all, view)
@@ -255,7 +261,7 @@ internal fun Conversation(
             }
         }
     var returning by rememberSaveable { mutableStateOf(false) }
-    var toEnd by remember(store) { mutableStateOf(false) }
+    var shownAtEnd by remember(store) { mutableStateOf<Page?>(null) }
     val going by rememberUpdatedState(machine.place?.session == store.session)
     LaunchedEffect(store, list, chat) {
         store.snapshot
@@ -275,7 +281,7 @@ internal fun Conversation(
                         fresh.cursor != null &&
                         (old.items !== fresh.items || returning)
                 )
-                    toEnd = true
+                    shownAtEnd = next
                 page = next
             }
     }
@@ -290,6 +296,7 @@ internal fun Conversation(
             pulls,
             chat,
             coordinator,
+            runs,
             openedRows,
             showsEarlier,
             seenBefore,
@@ -297,11 +304,10 @@ internal fun Conversation(
             messagesOf(displayed).rows
         }
     val rows = remember(messages, cards?.places) { rowsOf(displayed) }
-    DisposableEffect(toEnd) {
-        if (toEnd) {
+    DisposableEffect(shownAtEnd) {
+        if (shownAtEnd != null) {
             list.requestScrollToItem(counted(page))
             returning = false
-            toEnd = false
         }
         onDispose {}
     }
@@ -369,7 +375,12 @@ internal fun Conversation(
                 store.readingHistory = it != null
             }
     }
-    DisposableEffect(pulls, roomBelow, replies.value) {
+    val greeting =
+        beginning?.shown?.takeIf {
+            state.cursor != null && !state.older && rows.take(2).none { it.part == RowPart.EARLIER }
+        }
+    val filesShown = remember(messages) { messages.count { it.part == RowPart.MADE } }
+    DisposableEffect(pulls, roomBelow, replies.value, greeting == null, filesShown) {
         if (near && !going && !page.snapshot.detached) list.requestScrollToItem(counted(page))
         onDispose {}
     }
@@ -398,13 +409,20 @@ internal fun Conversation(
                 !list.canScrollForward && list.layoutInfo.totalItemsCount == expectedItems
             }
         }
+    val inView = uncovered() && phase == Lifecycle.State.RESUMED
+    val wasRead = remember(store.session) { mutableStateOf(!session.unread) }
+    val cameBackInView = remember(store.session) { mutableStateOf(false) }
+    LaunchedEffect(session.unread, session.back) {
+        cameBackInView.value = session.back && wasRead.value && inView
+        wasRead.value = !session.unread
+    }
     if (
         connected &&
             uncovered() &&
             source != null &&
             phase == Lifecycle.State.RESUMED &&
             session.unread &&
-            latest &&
+            (latest || cameBackInView.value) &&
             state.current &&
             !state.detached &&
             cursor != null &&
@@ -415,7 +433,7 @@ internal fun Conversation(
                 machine.reads.show(store, cursor, source) {
                     uncovered() &&
                         lifecycle.value == Lifecycle.State.RESUMED &&
-                        latest &&
+                        (latest || cameBackInView.value) &&
                         visuals?.full == null
                 }
             onDispose(hide)
@@ -464,7 +482,7 @@ internal fun Conversation(
     if (state.loadingOlder)
         LinearProgressIndicator(Modifier.fillMaxWidth().testTag("timeline-loading"))
     else if (showLoading && connected && state.cursor == null && state.problem == null)
-        LoadingConversation()
+        if (beginning?.fresh != true) LoadingConversation()
     state.problem?.let { failure ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(failure.message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
@@ -484,7 +502,11 @@ internal fun Conversation(
             }
         }
     }
-    if (state.cursor == null && state.items.isEmpty()) return
+    if (state.cursor != null && beginning?.fresh == true) LaunchedEffect(Unit) { beginning.read() }
+    if (state.cursor == null && state.items.isEmpty()) {
+        if (beginning?.fresh == true) beginning.shown?.let { FreshGreeting(it) }
+        return
+    }
     val cache =
         remember(store, state.cursor?.epoch) {
             MarkdownCache(pictures = true)
@@ -511,8 +533,12 @@ internal fun Conversation(
         if (spoken != 0) jumpToLatest()
     }
     val sent = controls?.sent
-    LaunchedEffect(sent) {
-        if (sent != null && (going || state.detached)) jumpToLatest()
+    DisposableEffect(sent) {
+        if (sent != null && !sent.followed) {
+            sent.followed = true
+            jumpToLatest()
+        }
+        onDispose {}
     }
     val onTheirWay = controls?.held?.onTheirWay(state.items).orEmpty()
     val arriving = remember(rows, sent) { sent?.let { rows.lastOrNull(it::isIn)?.key } }
@@ -523,7 +549,9 @@ internal fun Conversation(
         if (near) seen = state.appended
     }
     val nothing = rows.isEmpty() && onTheirWay.isEmpty() && session.wentBack == null
-    if (state.current && nothing && !works) Quiet(LineIcons.messagesSquare, "No messages yet.")
+    val greets = beginning != null && (!beginning.known || beginning.shown != null)
+    if (state.current && nothing && !works && !greets)
+        Quiet(LineIcons.messagesSquare, "No messages yet.")
     val open = remember {
         { key: String ->
             val row = shownRows.find { it.key == key }
@@ -570,7 +598,7 @@ internal fun Conversation(
     LaunchedEffect(newest?.key) {
         if (newest == null || !resting || page.snapshot.detached) return@LaunchedEffect
         delay(SHOWN_AFTER)
-        list.requestScrollToItem(counted(page))
+        if (resting) list.requestScrollToItem(counted(page))
     }
     ShowVisuals(visuals)
     if (visuals != null) visuals.appSlots.Run(visuals.connection()?.connectionNumber)
@@ -627,6 +655,8 @@ internal fun Conversation(
                     key = { it.key },
                     contentType = { it.kind },
                 ) { row ->
+                    // Inside the first row, so that every row keeps its number in the list.
+                    if (row === rows.first()) greeting?.invoke()
                     if (row.part == RowPart.CARD) return@items MissionCard(row)
                     Box(
                         if (row.key != arriving) Modifier.answerMark(row, marked)
@@ -652,6 +682,7 @@ internal fun Conversation(
                                 state,
                                 source,
                                 ask?.let { it::ask },
+                                ask?.input,
                                 { link ->
                                     machine.place =
                                         SessionPlace(
@@ -725,6 +756,7 @@ internal fun Conversation(
                 val step = working?.step?.line(folder = folder)
                 if (works)
                     item(WORKING) {
+                        if (rows.isEmpty()) greeting?.invoke()
                         val steps = displayed.steps
                         WorkingLine(
                             remember(working, session.workingSince, session.lastActivity, folder) {
@@ -743,6 +775,7 @@ internal fun Conversation(
                         )
                     }
                 item {
+                    if (end == 0) greeting?.invoke()
                     Column(
                         Modifier.onSizeChanged {
                             if (resting && !page.snapshot.detached)
@@ -858,6 +891,7 @@ private val ConversationRow.opensInPlace
     get() =
         when (part) {
             RowPart.NEWS,
+            RowPart.MADE,
             RowPart.THREADS -> true
             RowPart.ITEM ->
                 item.content.let {
@@ -869,6 +903,9 @@ private val ConversationRow.opensInPlace
 /** What the person just sent, until it stands in the conversation. */
 internal class Sent(text: String, private val after: Long) {
     private val text = text.trim()
+
+    /** Whether the conversation went to its end for it, which it does once. */
+    var followed = false
 
     fun isIn(row: ConversationRow) =
         row.part == RowPart.ITEM &&

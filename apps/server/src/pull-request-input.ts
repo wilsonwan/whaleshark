@@ -42,6 +42,7 @@ export async function proposalInput(
   base: string,
   comparison: Comparison,
   scrub: (text: string) => string = (text) => text,
+  template?: string,
 ) {
   let cut = false;
   function boundedPart(text: string, limit: number) {
@@ -74,7 +75,8 @@ export async function proposalInput(
     "Request\n" + first + "\nBranch\n" + names + "\nCommits\n" + take(history, 12000) + "\nFiles\n";
   let list = "";
   let patch = "";
-  let patchRoom = 39400;
+  const form = template === undefined ? "" : "\nTemplate\n" + take(template, 8000);
+  let patchRoom = 39400 - Array.from(form).length;
   let listed = 0;
   function more(count: number) {
     if (comparison.more) return "More files";
@@ -106,7 +108,7 @@ export async function proposalInput(
   }
   const tail = more(listed);
   if (tail) cut = true;
-  const header = before + list + tail + "\nPatch\n";
+  const header = before + list + tail + form + "\nPatch\n";
   const text = header + take(patch, 60000 - Array.from(header).length);
   const shown = scrub(text);
   const bounded = fitBytes(boundedPart(shown, 60000));

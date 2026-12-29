@@ -4,6 +4,7 @@ import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { Revealed } from "../ui/Revealed";
 import type { SavedMessage } from "./draft-store";
+import { nameOfExcerpts } from "./excerpts";
 import type { Draft } from "./drafts";
 import { RemovedRow } from "./WaitingRow";
 
@@ -27,7 +28,7 @@ export function KeptMessages({
 
 /** What names a kept message: its first line, or a quote or file where it has no text. */
 export const firstLine = ({ text, excerpts, files }: SavedMessage) =>
-  (text.trim() || excerpts?.[0]?.text.trim() || files?.[0]?.file.name || "Message")
+  (text.trim() || nameOfExcerpts(excerpts) || files?.[0]?.file.name || "Message")
     .split(/\r?\n/u)[0]!
     .slice(0, 200);
 

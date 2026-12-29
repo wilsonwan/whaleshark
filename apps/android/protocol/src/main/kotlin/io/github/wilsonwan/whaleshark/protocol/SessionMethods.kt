@@ -63,6 +63,8 @@ data class Agent(
     /** Whether a session of it can have a side chat. */
     val sideChat: Boolean = false,
     val acp: AcpDetails? = null,
+    /** The name without the person's choice, only where [name] is their own. */
+    val usualName: String? = null,
 )
 
 class ListedAgents(private val offered: List<Agent>, val removed: Map<String, String>) :
@@ -123,6 +125,7 @@ private fun readAgent(f: Fields): Agent {
         caps?.optional("relayedServers", ::readBoolean),
         offers("sideChat"),
         f.optional("acp", ::readAcp),
+        f.optional("usualName") { _, _ -> text("usualName") },
     )
 }
 
@@ -174,8 +177,9 @@ object SessionMethods {
     val runSchedule = SessionMethod("schedules.runNow") { readScheduleRun(it.fields("run")) }
     val scheduleRuns = SessionMethod("schedules.runs", ::readScheduleRuns)
     val folders = SessionMethod("folders.list", ::readFolders)
-    val addProject = SessionMethod("projects.add", ::readProjectResult)
-    val createProject = SessionMethod("projects.create", ::readProjectResult)
+    val addProject = SessionMethod("projects.add", ::readAddedProject)
+    val createProject = SessionMethod("projects.create", ::readAddedProject)
+    val freeFolderName = SessionMethod("projects.freeName", ::readFreeName)
     val cloneProject = SessionMethod("projects.clone") { it.runId("clone") }
     val bringProject = SessionMethod("projects.bring", ::readBrought)
     val setProjectApart = SessionMethod("projects.setApart") { Unit }
@@ -469,6 +473,7 @@ object SessionMethods {
                 folders,
                 addProject,
                 createProject,
+                freeFolderName,
                 cloneProject,
                 bringProject,
                 setProjectApart,
@@ -586,6 +591,7 @@ object SessionMethods {
             .plus(GoingBack.methods)
             .plus(SessionMoves.methods)
             .plus(Missions.methods)
+            .plus(MissionLibrary.methods)
             .associateBy { it.name }
 }
 
@@ -601,11 +607,21 @@ internal fun itemId(id: String): String {
     return id
 }
 
-/** With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. */
-fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = false) =
+/**
+ * With [audio] the bytes are a WAV recording of at most 5 MiB, sent as it is. With [asFile] the
+ * bytes stay a file whatever they are, for [MissionLibrary.add].
+ */
+fun uploadAttachment(
+    name: String,
+    size: Long,
+    transfer: Int,
+    audio: Boolean = false,
+    asFile: Boolean = false,
+) =
     SessionCall(
         SessionMethods.upload,
         buildJsonObject {
+            require(!(audio && asFile))
             require(name.codePointCount(0, name.length) in 1..Limits.MAX_ATTACHMENT_NAME_LENGTH)
             require(
                 size in 0L..(if (audio) MAX_RECORDING_BYTES else Limits.MAX_FILE_BYTES.toLong())
@@ -615,6 +631,7 @@ fun uploadAttachment(name: String, size: Long, transfer: Int, audio: Boolean = f
             put("size", size)
             put("transfer", transfer)
             if (audio) put("audio", true)
+            if (asFile) put("asFile", true)
         },
     )
 

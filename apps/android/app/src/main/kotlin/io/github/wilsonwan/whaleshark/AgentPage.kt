@@ -48,7 +48,7 @@ private const val HIDDEN_ALPHA = 0.6f
 
 private class AgentEdits(
     private val stores: List<AgentPreferenceStore>,
-    private val scope: SettingsScope?,
+    val scope: SettingsScope?,
 ) {
     val kept
         get() = stores.isNotEmpty()
@@ -124,6 +124,8 @@ internal fun AgentPage(
     back: () -> Unit,
 ) {
     var editing by rememberSaveable(agent.id) { mutableStateOf<String?>(null) }
+    val several = copies.isNotEmpty()
+    val shown = if (several) copies.shownAgent() else agent
     val own = copies.find { it.computer.machine.entry.id == editing && it.computer.own }
     val ownState = rememberSaveableStateHolder()
     if (own != null) {
@@ -143,7 +145,6 @@ internal fun AgentPage(
             return
         }
     }
-    val several = copies.isNotEmpty()
     BackHandler(onBack = back)
     val lists = sessions.models
     DisposableEffect(lists, agent.id) { onDispose(lists.hold(agent.id)) }
@@ -160,6 +161,13 @@ internal fun AgentPage(
             },
         )
     val kept = store.kept
+    val removed = if (several) copies.isRemoved() else sessions.agentPreferences.removed(agent.id)
+    val power =
+        if (several)
+            copies
+                .filterNot { it.computer.own || it.removed && !removed }
+                .map { it.computer.preferences }
+        else listOf(sessions.agentPreferences)
     val preference = store.of(agent.id)
     val read = lists.current(connection, agent.id)
     val stars = if (several) sharedStars(copies) else sessions.stars.on(connection)
@@ -174,7 +182,7 @@ internal fun AgentPage(
         }
     val offersCheck = read is SessionResult.Failure || sessions.setups.offersCheck(agent)
     Page(
-        agent.displayName.marked() + computer?.let { " on $it" }.orEmpty(),
+        shown.displayName.marked() + computer?.let { " on $it" }.orEmpty(),
         back,
         Modifier.testTag("agent-page"),
         actions =
@@ -191,6 +199,19 @@ internal fun AgentPage(
                                 CUSTOM_ACP in connection.features
                     }
             ),
+        detail =
+            shown.usualName?.let { usual ->
+                {
+                    Text(
+                        usual.marked(),
+                        Modifier.testTag("agent-usual-name"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
     ) {
         LazyColumn(Modifier.weight(1f).testTag("agent-page-list"), state = listState) {
             if (!several && computer == null)
@@ -203,27 +224,47 @@ internal fun AgentPage(
                             Box(Modifier.weight(1f)) { AgentStatus(agent, sessions.setups) }
                             AgentAction(sessions, agent, connection)
                         }
-                        AgentNote(sessions.setups, agent)
+                        AgentNote(sessions.setups, agent, onPage = true)
                         OtherAgentActions(sessions.setups, agent, connection)
                         AcpActions(agent, sessions, connection, sessions.name.marked()) {
                             updating = connection to it
                         }
+                        RemoveAgent(agent, sessions, done = back)
                     }
                 }
-            if (kept)
+            if (removed)
                 item {
+                    Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        if (several) {
+                            val from = copies.filter { it.removed }
+                            RemovedNotice(
+                                agent.id,
+                                from.map { it.computer.preferences },
+                                computers = from.map { it.name },
+                            )
+                        } else RemovedNotice(agent.id, power, computer)
+                    }
+                }
+            else if (kept && power.isNotEmpty())
+                item {
+                    val on = power.count { !it.current.off(agent.id) }
                     SwitchRow(
                         "Turned on" + computer?.let { " on $it" }.orEmpty(),
                         "agent-on",
-                        !preference.off,
-                        if (several) null
+                        on == power.size,
+                        if (several)
+                            "On for $on of ${power.size}".takeIf { on in 1 until power.size }
                         else
                             "A turned-off agent is left out of every picker, and nothing new starts with it.",
-                    ) { on ->
-                        store.change(agent.id) { it.copy(off = !on) }
+                    ) { wanted ->
+                        for (each in power) each.turn(
+                            agent.id,
+                            if (wanted) AgentPower.ON else AgentPower.OFF,
+                            store.scope,
+                        )
                     }
                 }
-            else if (!several)
+            else if (!several && !kept)
                 item {
                     Caption(
                         "This connection's server keeps no agent settings. Update it to turn " +
@@ -232,6 +273,7 @@ internal fun AgentPage(
                             .testTag("agent-older"),
                     )
                 }
+            if (computer == null) item(key = "look") { AgentLookRows(shown, computers) }
             if (kept && !several && computer == null) item { SharedModels(sessions) }
             if (!several)
                 sessions.agentPreferences.failure?.let {
@@ -318,7 +360,7 @@ internal fun AgentPage(
                             Modifier.padding(20.dp),
                         )
                     else
-                        ComputerAgent(copy, { updating = copy.connection to it }) {
+                        ComputerAgent(copy, { updating = copy.connection to it }, back) {
                             ownState.removeState(c.machine.entry.id)
                             editing = c.machine.entry.id
                         }
@@ -414,7 +456,12 @@ private fun OutsideSetting(
 }
 
 @Composable
-private fun ComputerAgent(copy: AgentCopy, update: (AcpEntry) -> Unit, edit: () -> Unit) {
+private fun ComputerAgent(
+    copy: AgentCopy,
+    update: (AcpEntry) -> Unit,
+    left: () -> Unit,
+    edit: () -> Unit,
+) {
     val sessions = copy.sessions
     val name = copy.name
     val agent = copy.agent
@@ -427,15 +474,17 @@ private fun ComputerAgent(copy: AgentCopy, update: (AcpEntry) -> Unit, edit: () 
                 AgentAction(sessions, agent, copy.connection, name)
                 OtherAgentActions(sessions.setups, agent, copy.connection, name)
             }
-            AgentNote(sessions.setups, agent, name)
+            AgentNote(sessions.setups, agent, name, onPage = true)
             AcpActions(agent, sessions, copy.connection, name, update)
+            if (copy.removed) RemovedNotice(agent.id, listOf(sessions.agentPreferences), name)
+            RemoveAgent(agent, sessions, name, left)
             sessions.agentPreferences.failure?.let { MessageLine("$name · $it") }
             sessions.serverSettings.failure?.let { MessageLine("$name · $it") }
             sessions.stars.on(copy.connection)?.failure?.let { MessageLine("$name · $it") }
             if (sessions.agentPreferences.current == null) Caption("$name keeps no agent settings.")
             else if (copy.computer.own) {
                 val preference = sessions.agentPreferences.of(agent.id)
-                Caption(if (preference.off) "Turned off" else "Turned on")
+                if (!copy.removed) Caption(if (preference.off) "Turned off" else "Turned on")
                 preference.startWith?.let { Caption("Starts with ${it.marked()}") }
                 Action(
                     "Edit settings on $name",

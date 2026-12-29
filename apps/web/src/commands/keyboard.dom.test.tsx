@@ -491,6 +491,24 @@ test("while a dialog is open, a command without a usual key does not run and its
   expect(theme()).toBe("dark");
 });
 
+test("the keys that go to a session are recorded and changed like any other, also Ctrl+Tab", async () => {
+  const { user } = renderApp();
+  act(() => openSettings("shortcuts"));
+  expect(changeKeys("Go to session 1").textContent).toBe("Ctrl1");
+  await user.click(changeKeys("Go to session 1"));
+  await user.keyboard("{Control>}{Tab}{/Control}");
+  expect(changeKeys("Go to session 1").textContent).toBe("CtrlTab");
+  await user.click(changeKeys("Next session"));
+  await user.keyboard("{Alt>}{Shift>}{Tab}{/Shift}{/Alt}");
+  expect(screen.getByRole("alert").textContent).toContain("reserved");
+  await user.keyboard("{Control>}{Shift>}{Tab}{/Shift}{/Control}");
+  expect(changeKeys("Next session").textContent).toBe("CtrlShiftTab");
+  expect(stored()).toEqual([
+    ["session.place1", "Ctrl+Tab"],
+    ["session.next", "Ctrl+Shift+Tab"],
+  ]);
+});
+
 test("Ctrl+K still closes the palette when another command shares it", async () => {
   writeSavedSetting("keyboard.shortcuts", { "git.pull": "Ctrl+K" });
   const { user } = renderApp();

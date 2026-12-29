@@ -600,10 +600,10 @@ async function playMcp(player: StandInPlayer, script: string): Promise<StandInOu
     else if (script === "mcp-hold")
       answer = await call("keep_working", { minutes: 1, reason: "ACP build" });
     else {
-      const changed = tools.listChanged();
+      const listed = await tools.untilListed("ask_for_secret");
       if ((await call("find_tools", { query: "ask_for_secret" })) === undefined)
         throw new Error("Search failed");
-      await changed;
+      await listed.done;
       if (!(await tools.names()).includes("ask_for_secret")) throw new Error("Missing secret tool");
       waiting = call("ask_for_secret", { label: "ACP test value" });
       const value = await Promise.race([waiting, interrupted(signal)]);

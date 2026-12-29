@@ -11,9 +11,9 @@ import { buildItemSchema } from "./builds.ts";
 import { proofItemSchema } from "./proofs.ts";
 import { maxMachineNameLength, serverIdSchema } from "./server-id.ts";
 import { boundedText, safeCount } from "./messages.ts";
-import { entityIdSchema, linkWordSchema, missionIdSchema } from "./names.ts";
+import { entityIdSchema, linkWordSchema, missionIdSchema, missionTitleSchema } from "./names.ts";
 import { maxNamedThreads, maxThreadNameLength } from "./thread-names.ts";
-import { maxPathLength } from "./paths.ts";
+import { gitPathSchema, maxPathLength } from "./paths.ts";
 
 /** Field names and string values are binding, because the Kotlin parser reads the same bytes. */
 
@@ -249,6 +249,11 @@ export const approvalSchema = z
      * older servers, and when this version does not know what is installed.
      */
     installs: z.literal("device-tools").optional().catch(undefined),
+    /** The mission that a yes writes to. Then `subject.input` is the message, to the letter. */
+    message: z
+      .object({ mission: missionIdSchema, title: missionTitleSchema })
+      .optional()
+      .catch(undefined),
     choices: z.array(approvalChoiceSchema).min(minChoices).max(maxChoices),
   })
   .superRefine((approval, context) => {
@@ -559,6 +564,26 @@ export const threadMentionSchema = z.object({
 export type ThreadMention = z.output<typeof threadMentionSchema>;
 const threadMentionsSchema = z.array(threadMentionSchema).min(1).max(maxThreadMentions);
 
+/** The most files that one item names. */
+export const maxNewsFiles = 20;
+
+/** A file that a thread made or changed, as it was when the coordinator was told. */
+export const newsFileSchema = z.object({
+  /** The id of the thread. It is also in `threads`. */
+  thread: missionIdSchema,
+  /** The session whose folder the file is in. */
+  session: entityIdSchema,
+  /** Relative to the folder of that session, as `media.read` and `files.read` take it. */
+  path: gitPathSchema,
+  /** `added` or `modified`: an open word. Read one you do not know as `modified`. */
+  change: linkWordSchema,
+  /** In bytes, when it was told. */
+  size: safeCount(),
+  /** A guess to show it by. Null when unknown. */
+  mediaType: z.string().max(100).nullable(),
+});
+export type NewsFile = z.output<typeof newsFileSchema>;
+
 /** Gathers what happened since the coordinator's last wake-up into one line of the chat. */
 export const missionNewsSchema = z.object({
   /** How many sessions ended a turn, failed, waited or wrote. */
@@ -567,6 +592,10 @@ export const missionNewsSchema = z.object({
   decided: safeCount(),
   /** The threads that the news is about, in the order in which it names them first. */
   threads: threadMentionsSchema.optional(),
+  /** The files that these threads made or changed since they were last told of. */
+  files: z.array(newsFileSchema).min(1).max(maxNewsFiles).optional(),
+  /** How many more there were. Absent for none. */
+  moreFiles: safeCount().optional(),
 });
 export type MissionNews = z.output<typeof missionNewsSchema>;
 
@@ -671,8 +700,8 @@ export const itemContentSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("threads"),
     /**
-     * What happened: `started`, `sent` or `suggested`. An open word. For one you do not know, show
-     * only the titles.
+     * What happened: `started`, `sent`, `suggested`, `moved` or `left`. An open word. For one you
+     * do not know, show only the titles.
      */
     act: linkWordSchema,
     threads: threadMentionsSchema,

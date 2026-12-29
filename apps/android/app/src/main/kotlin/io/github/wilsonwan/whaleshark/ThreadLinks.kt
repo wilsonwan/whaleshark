@@ -21,6 +21,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import io.github.wilsonwan.whaleshark.protocol.ThreadMention
@@ -118,13 +119,14 @@ internal fun AnnotatedString.withSigns(threads: Set<String>): AnnotatedString {
     }
 }
 
-/** What stands in the rooms of [withSigns]. */
+/** What stands in the rooms of [withSigns], of a [size] that grows with the text of the phone. */
 @Composable
 internal fun rememberSigns(
     ids: Set<String>,
     threads: ChatThreads?,
+    size: Dp = 14.dp,
 ): Map<String, InlineTextContent> =
-    remember(ids, threads) {
+    remember(ids, threads, size) {
         if (threads == null) emptyMap()
         else
             ids.associate { id ->
@@ -132,16 +134,16 @@ internal fun rememberSigns(
                     InlineTextContent(
                         Placeholder(1.05.em, 1.em, PlaceholderVerticalAlign.TextCenter)
                     ) {
-                        LinkSign(threads, id)
+                        LinkSign(threads, id, size)
                     }
             }
     }
 
 @Composable
-private fun LinkSign(threads: ChatThreads, id: String) {
+private fun LinkSign(threads: ChatThreads, id: String, unscaled: Dp) {
     val face by remember(threads, id) { threads.face(ThreadMention(id, null, "")) }
     val state = face.state
-    val size = with(LocalDensity.current) { 14.dp * fontScale }
+    val size = with(LocalDensity.current) { unscaled * fontScale }
     Box(Modifier.fillMaxSize().clearAndSetSemantics {}, Alignment.CenterStart) {
         if (state == ThreadState.WAITING || state == ThreadState.RESOLVED)
             ThreadSign(state, still = true, size = size)

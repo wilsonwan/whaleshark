@@ -6,10 +6,13 @@ import { Revealed } from "../ui/Revealed";
 import { filterFor, SharedFilters } from "./Filters";
 import { EmptyForge } from "./EmptyForge";
 import { Empty, ListFrame, readingText } from "./ListParts";
+import { ClosingFoot } from "./ClosingFoot";
 import { MoreEnded, RowList, useListed, type OnListed } from "./ListRow";
+import { usePicks } from "./picks";
 import {
   distinctRows,
   firstRound,
+  found,
   groupRows,
   inOrder,
   isAsked,
@@ -206,7 +209,7 @@ export function AllList({
     setRound({ refresh: true });
     load(fields, { refresh: true });
   };
-  useForgeChanges((changed) => {
+  useForgeChanges(({ projects: changed }) => {
     setRound({ refresh: false, changed });
     if (loaded !== fields) return load(fields);
     const quiet = { ...results };
@@ -284,7 +287,7 @@ export function AllList({
     successful.push(p);
     unreadable += result.page.unreadable;
     const repository = repositoryKey(result.page.repository);
-    for (const row of result.rows) own.push({ row, project: p, repository });
+    own.push(...found(p, { repository: result.page.repository, items: result.rows }));
     if (result.pending) reading++;
     if (result.pending === "checking") checking = true;
     if (result.page.next && !result.pending) more = true;
@@ -301,7 +304,7 @@ export function AllList({
     ? withAround(own, people, around, fields.sort, read)
     : distinctRows(own).sort(inOrder(fields.sort));
   const groups = groupRows(
-    rows.map(({ row, project, repository }) => {
+    rows.map(({ row, project, repository, address }) => {
       const item: ForgeView = {
         ...listView(project, tab),
         all: view.all,
@@ -313,6 +316,8 @@ export function AllList({
         id: rowId(row),
         row,
         project,
+        repository,
+        address,
         asked: show === "needs-review" || isAsked(people, project.id, row),
         view: item,
         open: () => showView(item),
@@ -328,6 +333,7 @@ export function AllList({
       (!whole || around.known) &&
       (show !== "everything" || people.known),
   );
+  const picks = usePicks({ groups, scope: fields, settled: settled && loaded === fields });
   const keyOf = (item?: ForgeView) => item?.item && item.project + "/" + item.item;
   const only = successful.length === 1 ? successful[0] : undefined;
   useLayoutEffect(() => {
@@ -360,6 +366,7 @@ export function AllList({
         />
       }
       refresh={{ run: refresh, disabled: !valid }}
+      foot={tab === "pullRequests" && <ClosingFoot picks={picks} list={list} />}
     >
       {[...accounts].map(([machine, failure]) => (
         <Problem
@@ -386,6 +393,7 @@ export function AllList({
         count={rows.length}
         chosen={keyOf(view)}
         previewed={keyOf(preview)}
+        picks={tab === "pullRequests" ? picks : undefined}
         groups={groups}
         moreOpen={
           (settled || tab === "runs") &&

@@ -21,6 +21,10 @@ const labels: Record<FollowedSetting, string> = {
   branchPrefix: "fixed word of branch names",
   branchNaming: "branch names",
   branchInstructions: "rules for branch names",
+  gitTextStyle: "style of commits and pull requests",
+  gitTextRules: "rules for commits and pull requests",
+  pullRequestTemplate: "using a pull request template",
+  dropAgentCredit: "leaving out agent credit",
   promptSuggestions: "prompt suggestions",
   continueAfterLimit: "continuing after a limit",
   snoozeUntilLimit: "snoozing until a limit resets",
@@ -30,6 +34,7 @@ const labels: Record<FollowedSetting, string> = {
   priceOverrides: "prices",
   onlyModels: "models shown",
   agentPreferences: "models shown",
+  agentDetails: "names and colours of agents",
 };
 
 /** Says once that a computer met now had other settings than the person's other computers. */

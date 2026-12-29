@@ -36,11 +36,14 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +51,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
@@ -66,8 +70,11 @@ internal const val ROOM_FOR_REQUEST = 0.7f
 internal class ThreadsPlace(private val machine: MachineSessions, private val project: String) {
     val list = LazyListState()
 
-    /** What [list] showed last. */
+    /** What [list] showed last, and for which words of the [search]. */
     var shown = emptyList<ShownThread>()
+    var shownFor = ""
+
+    val search = ThreadSearch()
 
     /** What was written for each ask of the coordinator and not sent, also in the chat. */
     val words = mutableStateMapOf<String, String>()
@@ -82,14 +89,20 @@ internal class ThreadsPlace(private val machine: MachineSessions, private val pr
 
 /**
  * Keeps the place in the list when its first row moves, also while the list is not drawn. The list
- * would follow the row by its key.
+ * would follow the row by its key. It begins at its top for other words of the search.
  */
 @Composable
 internal fun KeepPlace(place: ThreadsPlace, shown: List<ShownThread>) {
-    SideEffect(place, shown) {
+    val words = place.search.words
+    SideEffect(place, shown, words) {
         Snapshot.withoutReadObservation {
             val before = place.shown.byKey()
             place.shown = shown
+            if (place.shownFor != words) {
+                place.shownFor = words
+                place.list.requestScrollToItem(0)
+                return@withoutReadObservation
+            }
             val now = shown.byKey()
             val state = place.list
             val first = state.firstVisibleItemIndex
@@ -121,8 +134,16 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
         return nothing("No threads yet. Work that the coordinator starts shows up here.")
     items(shown, { it.item.key }, { it.item::class }) { shown ->
         when (val item = shown.item) {
-            is ThreadItem.Heading -> ThreadHeading(item) { view.threads.toggle(item) }
-            is ThreadItem.Thread -> ThreadLine(view, item.thread)
+            is ThreadItem.Heading ->
+                ThreadHeading(
+                    item,
+                    if (view.threads.search.words.isNotEmpty()) null
+                    else ({ view.threads.toggle(item) }),
+                )
+            is ThreadItem.Thread -> {
+                ThreadLine(view.facts(item.thread), view.rows)
+                ThreadFiles(view.files, item.thread, signSize + signGap)
+            }
             is ThreadItem.Request -> SessionAsks(view, item)
             is ThreadItem.Asked -> AskRow(view, item)
             is ThreadItem.Coordinator ->
@@ -138,19 +159,22 @@ internal fun LazyListScope.threads(view: MissionView, shown: List<ShownThread>) 
 }
 
 @Composable
-private fun ThreadHeading(group: ThreadItem.Heading, toggle: () -> Unit) {
+private fun ThreadHeading(group: ThreadItem.Heading, toggle: (() -> Unit)?) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier.fillMaxWidth()
             .padding(horizontal = 8.dp)
             .padding(top = 8.dp)
             .clip(RoundedCornerShape(rowCorner))
-            .clickable(role = Role.Button, onClick = toggle)
+            .then(
+                if (toggle == null) Modifier
+                else Modifier.clickable(role = Role.Button, onClick = toggle)
+            )
             .heightIn(min = touchTarget)
             .testTag(group.key)
-            .semantics {
+            .semantics(mergeDescendants = true) {
                 heading()
-                stateDescription = if (group.open) "Expanded" else "Collapsed"
+                if (toggle != null) stateDescription = if (group.open) "Expanded" else "Collapsed"
             }
             .padding(horizontal = 12.dp),
         Arrangement.spacedBy(4.dp),
@@ -162,66 +186,74 @@ private fun ThreadHeading(group: ThreadItem.Heading, toggle: () -> Unit) {
             color = quiet,
             style = MaterialTheme.typography.bodyMedium,
         )
-        Icon(
-            if (group.open) LineIcons.chevronDown else LineIcons.chevronRight,
-            contentDescription = null,
-            Modifier.size(16.dp),
-            tint = quiet,
-        )
+        if (toggle != null)
+            Icon(
+                if (group.open) LineIcons.chevronDown else LineIcons.chevronRight,
+                contentDescription = null,
+                Modifier.size(16.dp),
+                tint = quiet,
+            )
     }
 }
 
 private val signGap = 12.dp
 
+/** Marks the row of the thread that is open beside the list, as the open project is in its list. */
+private fun Modifier.openThread(color: Color) = drawBehind {
+    val side = 8.dp.toPx()
+    drawRoundRect(
+        color,
+        Offset(side, 0f),
+        Size(size.width - 2 * side, size.height),
+        CornerRadius(rowCorner.toPx()),
+    )
+}
+
 @Composable
-private fun ThreadLine(view: MissionView, thread: MissionThread) {
-    val open = view.opens(thread.own)
-    val line = thread.line()
-    val label = thread.label(view.now)
-    val colors = LocalWhalesharkColors.current
-    Row(
-        Modifier.fillMaxWidth()
-            .then(
-                if (open == null) Modifier
-                else Modifier.clickable(role = Role.Button, onClick = open)
-            )
-            .testTag("thread-${thread.id}")
-            .clearAndSetSemantics { contentDescription = label }
-            .heightIn(min = touchTarget)
-            .then(missionSide)
-            .padding(vertical = 8.dp),
-        Arrangement.spacedBy(signGap),
-        if (line == null) Alignment.CenterVertically else Alignment.Top,
-    ) {
-        ThreadSign(
-            thread.state,
-            still = view.source.connected == null,
-            Modifier.padding(vertical = 2.dp),
-        )
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OneLine(
-                    thread.title,
-                    MaterialTheme.typography.bodyLarge,
-                    Modifier.weight(1f),
-                    weight = if (thread.unread) FontWeight.Medium else FontWeight.Normal,
-                )
-                thread.linked?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
-                val end = Modifier.padding(start = 12.dp)
-                if (thread.unread) Dot(colors[ColorTokens.statusWorking], end.testTag("thread-new"))
-                else if (thread.state != ThreadState.SUGGESTED)
-                    Text(
-                        ago(thread.since, view.now),
-                        end,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
+private fun ThreadLine(thread: ThreadFacts, acts: ThreadRowActs) =
+    ThreadSwipe(thread, acts) { presses ->
+        val line = thread.line
+        val colors = LocalWhalesharkColors.current
+        Row(
+            Modifier.fillMaxWidth()
+                .then(if (thread.isOpen) Modifier.openThread(fillColor()) else Modifier)
+                .then(presses)
+                .heightIn(min = touchTarget)
+                .then(missionSide)
+                .padding(vertical = 8.dp),
+            Arrangement.spacedBy(signGap),
+            if (line == null) Alignment.CenterVertically else Alignment.Top,
+        ) {
+            ThreadSign(thread.state, !thread.connected, Modifier.padding(vertical = 2.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OneLine(
+                        thread.title,
+                        MaterialTheme.typography.bodyLarge,
+                        Modifier.weight(1f),
+                        weight = if (thread.unread) FontWeight.Medium else FontWeight.Normal,
+                    )
+                    thread.linked?.let { PullMark(it, Modifier.padding(start = 12.dp)) }
+                    val end = Modifier.padding(start = 12.dp)
+                    if (thread.unread)
+                        Dot(colors[ColorTokens.statusWorking], end.testTag("thread-new"))
+                    else if (thread.age != null)
+                        Text(
+                            thread.age,
+                            end,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                }
+                if (line != null)
+                    OneLine(
+                        line.words,
+                        MaterialTheme.typography.bodyMedium,
+                        color = colors[line.color],
                     )
             }
-            if (line != null)
-                OneLine(line.words, MaterialTheme.typography.bodyMedium, color = colors[line.color])
         }
     }
-}
 
 /** A text of an agent in a row, which large text may need more lines for. */
 @Composable
@@ -275,7 +307,10 @@ private fun ItemRow(
         }
     }
 
-/** The request of a session of the project, which is answered here. */
+/**
+ * The request of a session of the project. It is answered here unless the conversation beside it
+ * shows it.
+ */
 @Composable
 private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
     val asking = item.asking
@@ -300,20 +335,23 @@ private fun SessionAsks(view: MissionView, item: ThreadItem.Request) {
             view.opens(asking.id),
             missionSide.padding(start = signSize + signGap),
         )
-    if (epoch == null || summary == null || row == null) return
+    if (view.doors.pane != null || epoch == null || summary == null || row == null) return
     val controls = remember(sessions, asking.id, epoch) { sessions.composerFor(asking.id, epoch) }
     DisposableEffect(controls) { onDispose(controls.showBeside()) }
     val request = requestBeside(controls, summary, connection)
     if (request == null || connection == null || request.closed) return
     val agent = row.agentName(sessions.agents)
-    val ask = Ask(request, connection, agent)
+    val ask = Ask(request, connection, agent, inProject = true)
     val room = LocalWindowInfo.current.containerDpSize.height * ROOM_FOR_REQUEST
     key(request) {
         if (summary.kind == "secret")
             SecretSheet(request, view.source.state, agent, row.project, view.source.name)
         Column {
             if (request.collapsed) RequestLine(ask) { request.collapsed = false }
-            else RequestPanel(ask, room) { request.collapsed = true }
+            else
+                RequestPanel(ask, room, scrolls = { view.threads.list.isScrollInProgress }) {
+                    request.collapsed = true
+                }
         }
     }
 }
@@ -388,12 +426,13 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
                     onClick = look,
                 )
             for ((index, choice) in ask.choices.withIndex()) Action(
-                choice,
                 "ask-choice-${ask.id}-$index",
-                enabled = canAnswer,
-                look = if (index == 0 && !ask.look) Look.FILLED else Look.TONAL,
+                canAnswer,
+                if (index == 0 && !ask.look) Look.FILLED else Look.TONAL,
+                Modifier,
+                { answer(choice) },
             ) {
-                answer(choice)
+                AskChoice(choice)
             }
             if (ask.look && ask.choices.isEmpty())
                 Action(
@@ -406,6 +445,18 @@ private fun AskRow(view: MissionView, item: ThreadItem.Asked) {
                 }
         }
         AskWords(ask, view.threads.words, canAnswer, Modifier.padding(top = 4.dp), ::answer)
+    }
+}
+
+@Composable
+private fun AskChoice(choice: String) {
+    val words = remember(choice) { choiceWords(choice) }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(words.label, textAlign = TextAlign.Center)
+        if (words.advised) Text("Recommended", style = MaterialTheme.typography.labelSmall)
     }
 }
 

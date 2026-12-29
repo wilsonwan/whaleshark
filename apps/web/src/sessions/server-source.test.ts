@@ -4,6 +4,8 @@ import {
   agentsListResultSchema,
   changedSettingsFeature,
   usageChoiceFeature,
+  gitTextRulesFeature,
+  settingsEntityId,
   queueActionRevisionsFeature,
   changedVariablesFeature,
   entityListSchema,
@@ -16,6 +18,7 @@ import type { RequestOutcome } from "../desktop/server";
 import {
   connectedState,
   fakeServer,
+  liveSource,
   machine,
   onLocal,
   result as resultOf,
@@ -985,6 +988,36 @@ describe("approvals through the directory", () => {
     expect(listener).toHaveBeenCalledOnce();
   });
 
+  test("sessions take the new name of an agent once the person's names change", async () => {
+    const settings = (seq: number, agentDetails: object) =>
+      ({
+        kind: "settings",
+        id: "machine",
+        seq,
+        data: { defaultPermissionMode: "ask", defaultProjectTrust: "ask", agentDetails },
+      }) as Entity;
+    const { fake, source } = await withEntities(settings(1, {}), sessionEntity("s1", 2));
+    const listings = () => fake.requests.filter(({ method }) => method === "agents.list").length;
+    const before = listings();
+    expect(source.getState()?.sessions[0]?.agentName).toBe("Fake agent");
+    fake.changed(1, "e1", 10, 11, [settings(11, { fake: { name: "Night shift" } })]);
+    expect(source.getState()?.settings?.agentDetails).toEqual({ fake: { name: "Night shift" } });
+    expect(listings()).toBe(before + 1);
+    const listed = source.listAgents();
+    expect(listings()).toBe(before + 1);
+    fake.replyTo(
+      "agents.list",
+      resultOf({ agents: [{ ...fakeAgent, name: "Night shift", usualName: "Fake agent" }] }),
+    );
+    expect(await listed).toMatchObject({
+      value: [{ name: "Night shift", usualName: "Fake agent" }],
+    });
+    expect(source.getState()?.sessions[0]?.agentName).toBe("Night shift");
+    const answered = listings();
+    fake.changed(1, "e1", 11, 12, [settings(12, { fake: { name: "Night shift" } })]);
+    expect(listings()).toBe(answered);
+  });
+
   test("a reset without the settings reports that the source has none", async () => {
     const { fake, source } = await withEntities(settingsEntity(1));
     const listener = vi.fn();
@@ -1389,6 +1422,44 @@ describe("answering and the other actions", () => {
     await flush();
     const request = fake.requests.find(({ method }) => method === "settings.update");
     expect(request?.params).toEqual({ quickReplies });
+  });
+
+  test("how commits and pull requests are written is sent only to a server that has it", async () => {
+    const gitText = { style: "custom", rules: "Start with TEA:" } as const;
+    const values = { gitTextStyle: "custom", gitTextRules: "Start with TEA:" } as const;
+    for (const known of [true, false]) {
+      const features = known ? [gitTextRulesFeature] : [];
+      const { fake, source } = await liveSource({
+        state: connectedState(1, "0.0.0", features),
+        entities: [
+          {
+            kind: "settings",
+            id: settingsEntityId,
+            seq: 1,
+            data: {
+              defaultPermissionMode: "ask",
+              defaultProjectTrust: "ask",
+              ...(known && { ...values, pullRequestTemplate: true }),
+            },
+          } as Entity,
+        ],
+      });
+      expect(source.getState()?.settings?.gitTextRules).toBe(known ? "Start with TEA:" : undefined);
+      const outcomes = [
+        source.updateSettings({ pullRequestTemplate: false }),
+        source.setProjectChoices("p1", { gitText }),
+        source.updateSettings({ dropAgentCredit: true }),
+      ];
+      await flush();
+      const sent = fake.requests
+        .filter(({ method }) => method === "settings.update" || method === "projects.setChoices")
+        .map(({ params }) => params);
+      expect(sent).toEqual(
+        known ? [{ pullRequestTemplate: false }, { project: "p1", gitText }] : [],
+      );
+      for (const outcome of known ? outcomes.slice(2) : outcomes)
+        expect(await outcome).toMatchObject({ ok: false, failure: { code: "unsupported" } });
+    }
   });
 
   test("what Usage may read is known and sent only with usage-choice", async () => {

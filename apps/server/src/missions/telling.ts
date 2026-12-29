@@ -10,12 +10,14 @@ const deliverySchema = z.object({
   ids: z.array(z.number()).optional(),
   room: z.string().optional(),
   wakes: z.record(z.string(), z.string()).optional(),
+  files: z.record(z.string(), z.number()).optional(),
 });
 
 const newsKey = (session: string) => "mission-news:" + session;
 const roomKey = (mission: string) => "mission-room:" + mission;
 const wakeKey = (mission: string, part: string) =>
   "mission-wake:" + JSON.stringify([mission, part]);
+const filesKey = (session: string) => "mission-files:" + session;
 
 /**
  * Which news a turn of a coordinator carries, and what makes the end of a thread news at once. The
@@ -41,7 +43,7 @@ export class Telling {
     this.#db.prepare("DELETE FROM settings WHERE name=? AND value=?").run(name, value);
   }
 
-  /** A start or a message of the coordinator was refused for lack of room. */
+  /** A message of the coordinator, or the start of a part that had a session, found no room. */
   refuse(mission: string): void {
     this.#set(roomKey(mission), newId());
   }
@@ -63,13 +65,27 @@ export class Telling {
     this.#db.prepare("DELETE FROM settings WHERE name=?").run(wakeKey(mission, part));
   }
 
-  /** Notes the news that a turn carries. `partOf` gives the thread of a session. */
+  /** The place in the timeline of a session of a thread up to which its files were told. */
+  filesTold(session: string): number | undefined {
+    const value = this.#get(filesKey(session));
+    return value === undefined ? undefined : Number(value);
+  }
+
+  forgetFiles(session: string): void {
+    this.#db.prepare("DELETE FROM settings WHERE name=?").run(filesKey(session));
+  }
+
+  /**
+   * Notes the news that a turn carries. `partOf` gives the thread of a session, and `files` how far
+   * the files of each session are told with it.
+   */
   deliver(
     session: string,
     mission: string,
     entries: readonly News[],
     partOf: (session: string) => string | null | undefined,
     at: number,
+    files: Record<string, number> = {},
   ): void {
     const ids = entries.map(({ id }) => id);
     const held = this.#db
@@ -91,6 +107,7 @@ export class Telling {
       ids,
       room: this.#get(roomKey(mission)),
       wakes,
+      files,
     };
     this.#set(newsKey(session), JSON.stringify(delivery));
   }
@@ -109,7 +126,7 @@ export class Telling {
     const delivery = this.#read(this.#get(newsKey(session)));
     this.#db.prepare("DELETE FROM settings WHERE name=?").run(newsKey(session));
     if (!isDone || !delivery) return;
-    const { last, at, ids, room, wakes = {} } = delivery;
+    const { last, at, ids, room, wakes = {}, files = {} } = delivery;
     if (ids)
       this.#db
         .prepare(
@@ -120,5 +137,6 @@ export class Telling {
     this.#db.prepare("UPDATE missions SET told_at=? WHERE id=?").run(at, mission);
     if (room !== undefined) this.#clear(roomKey(mission), room);
     for (const [part, value] of Object.entries(wakes)) this.#clear(wakeKey(mission, part), value);
+    for (const [from, place] of Object.entries(files)) this.#set(filesKey(from), String(place));
   }
 }

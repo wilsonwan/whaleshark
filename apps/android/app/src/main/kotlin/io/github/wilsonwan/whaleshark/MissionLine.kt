@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -36,7 +35,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
 import io.github.wilsonwan.whaleshark.theme.LineIcons
 import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
@@ -66,40 +64,6 @@ internal fun MissionRow.swipeSides(): SwipeSides<MissionChoice> {
         },
         far = null,
     )
-}
-
-/**
- * The picture that the person gave the project, or the one of all projects. All are equally wide.
- */
-@Composable
-internal fun MissionIcon(icon: String, color: MissionColor?) {
-    val room =
-        with(LocalDensity.current) {
-            maxOf(36.dp, MaterialTheme.typography.titleLarge.fontSize.toDp() * 1.4f)
-        }
-    Box(Modifier.width(room), Alignment.Center) {
-        if (icon.isEmpty())
-            Icon(
-                projectsIcon,
-                contentDescription = null,
-                Modifier.size(iconSize),
-                tint = color?.strong ?: MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        else
-            Box(
-                if (color == null) Modifier
-                else Modifier.size(room).background(color.soft, MaterialTheme.shapes.small),
-                Alignment.Center,
-            ) {
-                Text(
-                    icon,
-                    Modifier.clearAndSetSemantics {},
-                    maxLines = 1,
-                    softWrap = false,
-                    style = MaterialTheme.typography.titleLarge,
-                )
-            }
-    }
 }
 
 /** [chosen] is null while no project is selected. */

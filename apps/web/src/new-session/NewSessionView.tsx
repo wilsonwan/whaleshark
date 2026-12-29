@@ -5,7 +5,7 @@ import { commandById, registerSendNext } from "../commands";
 import { useSpeechTarget } from "../dictation/place";
 import { localMachine } from "../desktop/server";
 import { useFolderOrder } from "../folder-pins";
-import { ProjectIcon } from "../projects/ProjectIcon";
+import { FolderDialog, ProjectIcon } from "../projects";
 import {
   useCallback,
   useEffect,
@@ -51,6 +51,7 @@ import { messageText } from "../composer/Composer";
 import {
   DictationControls,
   EndButton,
+  hasComment,
   keepTried,
   sendHints,
   sendWaits,
@@ -332,7 +333,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
   const dictating = !!activeRecording(inputs);
   const speaking = dictating || dictation?.kind === "recording";
   const sending = sendsWhenReady(dictation);
-  const sendable = message !== "" || usableChips(chips).length > 0;
+  const sendable = message !== "" || hasComment(excerpts) || usableChips(chips).length > 0;
   const startable =
     live &&
     (!source.forMachine || !offersModels || models.status !== "loading") &&
@@ -479,7 +480,7 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
         <h1 className="text-center text-heading">
           {automation ? "What should run automatically?" : "What should your agent do?"}
         </h1>
-        <div className="flex flex-col">
+        <div data-message-box="" className="flex flex-col">
           {source.forMachine && <DictationBar draft={inputs} bar={dictation} />}
           {conversing && (
             <NewConversationPanel
@@ -530,6 +531,11 @@ export function NewSessionView({ automation = false }: { automation?: boolean | 
               });
             }}
             onSend={() => send()}
+            folderPlace={{
+              Dialog: FolderDialog,
+              start: () => (tree.worktree ? undefined : chosenProject?.path),
+              refusal: isAutomatic ? "Choose a computer first" : undefined,
+            }}
             placeholder={
               automation ? "Say what to do, and when" : "Describe a task or ask a question"
             }

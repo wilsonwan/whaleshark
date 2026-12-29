@@ -4,7 +4,8 @@ import { useSourceState } from "../sessions";
 import { cx } from "../ui/classes";
 import { count } from "../ui/count";
 import { Select } from "../ui/SearchSelect";
-import { agentShares, agentName, idleAgents, trends } from "./dashboard";
+import { agentShares, idleAgents, trends } from "./dashboard";
+import { useAgentNames } from "./looks";
 import { Bar } from "./Bar";
 import { breakdown } from "./breakdown";
 import {
@@ -220,6 +221,7 @@ export function UsageCharts({
   by: Query["by"];
   group: (by: Query["by"]) => void;
 }) {
+  const nameOf = useAgentNames();
   const total = combine(reports.map((r) => r.totals));
   const sessions = reports.every((r) => r.sessions !== undefined)
     ? reports.reduce((n, r) => n + (r.sessions ?? 0), 0)
@@ -260,7 +262,7 @@ export function UsageCharts({
           {lines
             .map(([id, row]) => ({ id, size: showTokens ? sum(row) : Math.round(sum(row) * 1e6) }))
             .concat([...idle].map((id) => ({ id, size: 0 })))
-            .sort((a, b) => b.size - a.size || agentName(a.id).localeCompare(agentName(b.id)))
+            .sort((a, b) => b.size - a.size || nameOf(a.id).localeCompare(nameOf(b.id)))
             .map(({ id, size }) => (
               <li key={id} className="flex items-center gap-2.5">
                 {idle.has(id) ? (
@@ -269,7 +271,7 @@ export function UsageCharts({
                   <LineMark agent={id} />
                 )}
                 <AgentMark agent={id} />
-                <span className="min-w-0 flex-1 truncate">{agentName(id)}</span>
+                <span className="min-w-0 flex-1 truncate">{nameOf(id)}</span>
                 <span className="font-medium">
                   {showTokens ? amount(size) : dollars(BigInt(size))}
                 </span>

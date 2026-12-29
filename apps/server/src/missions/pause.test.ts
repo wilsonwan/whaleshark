@@ -344,17 +344,21 @@ test("a thread that is on its way when the pause comes gets no message", async (
   expect(h.project(id).cutOff?.slice(0, 1)).toEqual([chief]);
 });
 
-test("a failed thread waits for the person while the project is paused", async () => {
+test("a failed thread waits for the person before, during and after a pause", async () => {
   const h = await setup();
   const { id, chief, threads, parts } = await h.begin(["Basket"]);
+  const waits = () => {
+    expect(h.thread(parts[0]!).state).toBe("waiting");
+    expect(h.project(id).needsYou).toBe(1);
+  };
   await h.fail(threads[0]!);
-  expect(h.thread(parts[0]!).state).toBe("working");
+  waits();
   await h.pauseAll(id, chief);
-  expect(h.thread(parts[0]!).state).toBe("waiting");
+  waits();
   await h.resume(id);
-  expect(h.thread(parts[0]!).state).toBe("working");
+  waits();
   await h.wake();
-  expect(h.thread(parts[0]!).state).toBe("working");
+  waits();
 });
 
 test.each([

@@ -136,6 +136,7 @@ function checkBranch(branch: string) {
 export class GitHub extends GitHubPullWrites implements Forge {
   readonly cache: ForgeCache;
   readonly id = "github";
+  protected readonly dropAgentCredit: () => boolean;
 
   #clock: GhOptions["clock"];
   #account = new MinuteCache<Account>();
@@ -156,6 +157,7 @@ export class GitHub extends GitHubPullWrites implements Forge {
     );
     this.cache = new ForgeCache(options.clock, () => this.runner.checkLimit());
     this.#clock = options.clock;
+    this.dropAgentCredit = options.dropAgentCredit ?? (() => false);
     this.#repositories = new GitHubRepositories(this.runner, options.clock);
     this.#items = new GitHubItems(this.runner, options.clock, (...args) =>
       this.fullChecks(...args),

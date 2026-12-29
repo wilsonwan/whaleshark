@@ -4,6 +4,7 @@ import {
   type Entity,
   letterIcon,
   folderPinsFeature,
+  gitTextRulesFeature,
   projectChoicesFeature,
   sharedProjectsFeature,
 } from "@whaleshark/protocol";
@@ -18,7 +19,14 @@ import {
 } from "../test/app";
 import { closePicker, openModes, openPicker, pickerName, shownMode } from "../test/composer-picker";
 import { fakeMachines, forgeId, localSummary, sshSummary } from "../test/machines";
-import { connectedState, type FakeServer, fakeServer, machine, result } from "../test/server";
+import {
+  connectedState,
+  type FakeServer,
+  fakeServer,
+  machine,
+  onLocal,
+  result,
+} from "../test/server";
 import { readSavedSetting } from "../saved-settings";
 import { hour, project, session } from "../test/sessions";
 
@@ -46,7 +54,7 @@ async function start({
     await user.click(screen.getByRole("button", { name: "Actions for shop-web" }));
     await user.click(await screen.findByRole("menuitem", { name: item }));
   };
-  const pick = async (label: string, option: string) => {
+  const pick = async (label: string, option: string | RegExp) => {
     await user.click(page.getByRole("combobox", { name: label }));
     await user.click(await screen.findByRole("option", { name: option }));
   };
@@ -196,6 +204,76 @@ describe("a page for a project", () => {
   });
 });
 
+describe("how commits and pull requests are written in the folder", () => {
+  const style = () => screen.getByRole("combobox", { name: "Style" });
+  const rules = () => screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Your rules" });
+
+  test("the computer's choice counts until the folder has its own, whose rules stay with every choice", async () => {
+    const { source, user, page, saved, pick } = await start();
+    await act(async () => void source.updateSettings({ gitTextStyle: "conventional" }));
+    await page.findByRole("combobox", { name: "Style" });
+    expect(style().textContent).toBe("As set for this computer (Conventional Commits)");
+    expect(rules()).toBeNull();
+    await pick("Style", "Your rules");
+    await waitFor(() => expect(document.activeElement).toBe(rules()));
+    expect(page.getByText(/until you write a rule below/)).toBeTruthy();
+    await user.paste("Start every title with TEA:");
+    await user.tab();
+    const kept = { rules: "Start every title with TEA:" };
+    await waitFor(() => expect(saved().gitText).toEqual({ style: "custom", ...kept }));
+    expect(page.getByText("Written the way your rules say")).toBeTruthy();
+    await pick("Style", "Like this repository");
+    await waitFor(() => expect(saved().gitText).toEqual({ style: "repository", ...kept }));
+    expect(rules()).toBeNull();
+    await pick("Style", "Your rules");
+    await waitFor(() => expect(rules()?.value).toBe(kept.rules));
+    expect(document.activeElement).not.toBe(rules());
+    await pick("Style", /^As set for this computer/);
+    await waitFor(() => expect(saved().gitText).toEqual({ style: "inherit", ...kept }));
+  });
+
+  test("a text that is refused stays in the field, and a later one from elsewhere shows", async () => {
+    const { source, user, page, saved } = await start({
+      own: { gitText: { style: "custom", rules: "Short" } },
+    });
+    await page.findByRole("combobox", { name: "Style" });
+    await user.click(rules()!);
+    await user.paste("x".repeat(2000));
+    await user.tab();
+    expect((await page.findByRole("alert")).textContent).toContain("at most 2,000");
+    expect(rules()!.value).toHaveLength(2005);
+    const refuse = vi
+      .spyOn(source, "setProjectChoices")
+      .mockResolvedValueOnce(failed("The disk is full."));
+    await user.clear(rules()!);
+    await user.type(rules()!, "Shorter");
+    await user.tab();
+    expect((await page.findByRole("alert")).textContent).toBe("The disk is full.");
+    expect(rules()!.value).toBe("Shorter");
+    refuse.mockRestore();
+    await user.click(rules()!);
+    await user.tab();
+    await waitFor(() => expect(saved().gitText?.rules).toBe("Shorter"));
+    await act(
+      async () =>
+        void source.setProjectChoices("p1", { gitText: { style: "custom", rules: "Elsewhere" } }),
+    );
+    expect(rules()!.value).toBe("Elsewhere");
+  });
+
+  test("a folder without Git has no such choice", async () => {
+    const source = createMockSource({
+      projects: [project("p1")],
+      sessions: [],
+      bases: { p1: null },
+    });
+    renderApp({ source });
+    act(() => showView({ kind: "project", id: "p1" }));
+    await screen.findByText("Start Git here");
+    expect(screen.queryByRole("combobox", { name: "Style" })).toBeNull();
+  });
+});
+
 describe("the menu of the page", () => {
   test("renames the project in its place", async () => {
     const { user, menu, saved } = await start();
@@ -264,8 +342,29 @@ describe("on several computers", () => {
   const asked = (fake: FakeServer, method: string) =>
     fake.requests.filter((request) => request.method === method).map(({ params }) => params);
 
-  async function open(laptopFeatures = [sharedProjectsFeature, projectChoicesFeature]) {
-    const features = [sharedProjectsFeature, projectChoicesFeature];
+  const inGit = {
+    current: { branch: "main", commit: "a".repeat(7) },
+    local: [{ branch: "main" }],
+    remote: [],
+    default: { kind: "current" },
+    truncated: false,
+    omitted: 0,
+    defaults: { worktreeByDefault: false, defaultBase: null, copyIgnored: [] },
+  };
+
+  async function answerBases(fake: FakeServer) {
+    await waitFor(() => expect(fake.waiting()).toContain("worktrees.bases"));
+    await act(async () => {
+      while (fake.waiting().includes("worktrees.bases"))
+        fake.replyTo("worktrees.bases", result(inGit));
+    });
+  }
+
+  async function open(
+    laptopFeatures = [sharedProjectsFeature, projectChoicesFeature],
+    features = [sharedProjectsFeature, projectChoicesFeature],
+    own: Partial<Project> = {},
+  ) {
     const states = [
       connectedState(1, "1", features),
       connectedState(1, "1", laptopFeatures, forgeId),
@@ -284,8 +383,8 @@ describe("on several computers", () => {
     });
     const reset = { epoch: "e", seq: 1, reset: true };
     await act(async () => {
-      office.subscribed(1, { ...reset, entities: [machine("office", 1), entity("a")] });
-      laptop.subscribed(1, { ...reset, entities: [machine("laptop", 1), entity("b")] });
+      office.subscribed(1, { ...reset, entities: [machine("office", 1), entity("a", own)] });
+      laptop.subscribed(1, { ...reset, entities: [machine("laptop", 1), entity("b", own)] });
     });
     await waitFor(() =>
       expect(
@@ -294,7 +393,13 @@ describe("on several computers", () => {
     );
     act(() => showView({ kind: "project", id: `shared:${atlas.sharedKey}` }));
     const page = within(document.querySelector<HTMLElement>('[data-view="project"]')!);
-    return { user, office, laptop, page };
+    const stopOffice = () =>
+      act(async () => {
+        const stopped = localSummary({ ...onLocal, state: "connecting" }, { name: "office" });
+        machines.set([stopped, ...(await machines.part.list()).slice(1)]);
+        office.setState(stopped.state);
+      });
+    return { user, office, laptop, page, stopOffice };
   }
 
   test("a pin on the laptop applies to the joined folder even with an older office server", async () => {
@@ -344,5 +449,58 @@ describe("on several computers", () => {
     await user.click(await screen.findByRole("button", { name: "The first letter" }));
     await waitFor(() => expect(asked(office, "projects.setChoices")).toHaveLength(1));
     expect(asked(laptop, "projects.setChoices")).toEqual([]);
+  });
+
+  const offered = [sharedProjectsFeature, projectChoicesFeature, gitTextRulesFeature];
+
+  test("a style goes to each computer that offers it, and one that refuses is named", async () => {
+    const { user, office, laptop, page } = await open(offered, offered);
+    await answerBases(office);
+    await user.click(await page.findByRole("combobox", { name: "Style" }));
+    await user.click(await screen.findByRole("option", { name: "Conventional Commits" }));
+    const gitText = { style: "conventional", rules: "" };
+    await waitFor(() => {
+      expect(asked(office, "projects.setChoices")).toEqual([{ project: "a", gitText }]);
+      expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", gitText }]);
+    });
+    await act(async () => {
+      office.replyTo("projects.setChoices", result({}));
+      laptop.replyTo("projects.setChoices", { outcome: "failure", reason: "connection_lost" });
+    });
+    expect((await page.findByRole("alert")).textContent).toMatch(/^laptop did not change: /);
+  });
+
+  test("the style is there while only the second computer is connected", async () => {
+    const { laptop, page, stopOffice } = await open(offered, offered);
+    await stopOffice();
+    await answerBases(laptop);
+    expect(await page.findByRole("combobox", { name: "Work in" })).toBeTruthy();
+    expect(await page.findByRole("combobox", { name: "Style" })).toBeTruthy();
+  });
+
+  test("rules being typed stay when their computer stops, and go to the one that is left", async () => {
+    const { user, office, laptop, page, stopOffice } = await open(offered, offered, {
+      gitText: { style: "custom", rules: "" },
+    });
+    await answerBases(office);
+    const field = await page.findByRole<HTMLTextAreaElement>("textbox", { name: "Your rules" });
+    await user.type(field, "Start with");
+    await stopOffice();
+    expect(document.activeElement).toBe(field);
+    await answerBases(laptop);
+    await user.type(field, " TEA:");
+    await user.tab();
+    const gitText = { style: "custom", rules: "Start with TEA:" };
+    await waitFor(() =>
+      expect(asked(laptop, "projects.setChoices")).toEqual([{ project: "b", gitText }]),
+    );
+    expect(asked(office, "projects.setChoices")).toEqual([]);
+  });
+
+  test("the style is not there when no computer of the folder offers it", async () => {
+    const { office, page } = await open();
+    await answerBases(office);
+    await page.findByRole("combobox", { name: "Work in" });
+    expect(page.queryByRole("combobox", { name: "Style" })).toBeNull();
   });
 });

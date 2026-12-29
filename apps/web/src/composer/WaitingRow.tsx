@@ -11,18 +11,22 @@ import { Revealed } from "../ui/Revealed";
 import { Tooltip } from "../ui/Tooltip";
 import { AttachmentChips } from "./AttachmentChips";
 import type { Draft } from "./drafts";
+import { hasComment } from "./excerpts";
 import { usePaste } from "./paste";
 import { useUndoTime } from "./removals";
 import { waitingWord } from "./waiting-word";
 
 export const rowTextLimit = 300;
 export const fullTextLimit = 2000;
+export const stopAndSendHint = "Stops what runs now, then sends this message at once";
 
 export interface RowActions {
   /** Changes the message. Absent where this message cannot be changed. */
   edit?: () => void;
   /** Absent where the agent cannot take a message now. */
   send?: () => void;
+  /** Whether sending ends what the agent does now. */
+  stopsFirst?: boolean;
   sendBlocked?: string;
   remove: () => void;
   /** Absent when there is nothing to move it past. */
@@ -127,7 +131,12 @@ export function WaitingRow({
           <span className="shrink-0 text-muted">Waiting for the agent</span>
         )}
         {actions?.send && !word && (
-          <SendNow blocked={actions.sendBlocked} busy={busy} onClick={actions.send} />
+          <SendNow
+            stopsFirst={actions.stopsFirst}
+            blocked={actions.sendBlocked}
+            busy={busy}
+            onClick={actions.send}
+          />
         )}
         {actions && (
           <IconButton label="Remove" icon={<X />} disabled={busy} onClick={actions.remove} />
@@ -139,10 +148,12 @@ export function WaitingRow({
 }
 
 function SendNow({
+  stopsFirst,
   blocked,
   busy,
   onClick,
 }: {
+  stopsFirst?: boolean;
   blocked?: string;
   busy: boolean;
   onClick: () => void;
@@ -156,10 +167,11 @@ function SendNow({
       disabled={!!blocked || busy}
       onClick={onClick}
     >
-      Send now
+      {stopsFirst ? "Stop and send" : "Send now"}
     </Button>
   );
-  return blocked ? <Tooltip content={blocked}>{button}</Tooltip> : button;
+  const hint = blocked ?? (stopsFirst ? stopAndSendHint : undefined);
+  return hint ? <Tooltip content={hint}>{button}</Tooltip> : button;
 }
 
 export function RemovedRow({
@@ -210,7 +222,12 @@ export function EditedRow({
 }) {
   const startsLine = useReturnStartsLine();
   const field = useRef<HTMLTextAreaElement>(null);
-  const { text, chips: files, failure } = useSyncExternalStore(draft.subscribe, draft.read);
+  const {
+    text,
+    excerpts,
+    chips: files,
+    failure,
+  } = useSyncExternalStore(draft.subscribe, draft.read);
   useLayoutEffect(() => () => draft.dropUploads(), [draft]);
   const [saving, setSaving] = useState(false);
   const change = (text: string, chips = draft.read().chips) => {
@@ -219,7 +236,8 @@ export function EditedRow({
   };
   const paste = usePaste(field, draft, capabilities, text, change, saving);
   const blocked =
-    (!text.trim() && files.length === 0) || files.some((chip) => chip.state !== "ready");
+    (!text.trim() && !hasComment(excerpts) && files.length === 0) ||
+    files.some((chip) => chip.state !== "ready");
   useLayoutEffect(() => {
     const element = field.current!;
     element.focus();

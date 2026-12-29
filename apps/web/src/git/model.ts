@@ -365,6 +365,11 @@ export function commitAvailability(
   return moment.running ? refuse(busy) : enabled;
 }
 
+export function titleAndBody(message: string): { title: string; body: string } {
+  const [title = "", ...rest] = message.trim().split("\n");
+  return { title: title.trim(), body: rest.join("\n").trim() };
+}
+
 /** `known` is false when the server cannot start a branch. */
 export function newBranchAvailability(
   repository: GitRepository,

@@ -59,7 +59,10 @@ export function DialogFrame({
     >
       {trigger ? <BaseDialog.Trigger ref={opener} render={trigger} /> : null}
       <BaseDialog.Portal container={container}>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[6px] transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseDialog.Backdrop
+          forceRender
+          className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[6px] transition-opacity duration-(--motion-fast) ease-out data-ending-style:opacity-0 data-starting-style:opacity-0"
+        />
         <BaseDialog.Popup
           ref={ref}
           aria-label={ariaLabel}

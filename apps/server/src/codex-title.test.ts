@@ -7,6 +7,7 @@ import { isRunning } from "./test-session-server.ts";
 import { MemoryProcesses, TestClock } from "./test-sessions.ts";
 import { codexStandIn, codexStandInVersion } from "./test-setups.ts";
 import { temporaryFolder } from "./test-support.ts";
+import { commitText, pullRequest } from "./session-title.ts";
 import { TitleQueue } from "./title-queue.ts";
 
 async function setup(mode = "normal") {
@@ -134,6 +135,21 @@ test.each(["branchName", "pullRequestText", "cleanUp"] as const)(
     h.ended();
   },
 );
+
+test.each([
+  ["commitText", commitText],
+  ["pullRequestText", pullRequest],
+] as const)("%s has what is added after its own instructions", async (operation, usual) => {
+  const h = await setup();
+  await h.adapter[operation]!(h.options);
+  expect(h.reports()[3]).toMatchObject({ developerInstructions: usual });
+  h.ended();
+  const next = await setup();
+  await next.adapter[operation]!({ ...next.options, added: "Start with TEA:" });
+  expect(next.reports()[3]).toMatchObject({ developerInstructions: usual + " Start with TEA:" });
+  expect(JSON.stringify(next.reports()[4])).not.toContain("TEA:");
+  next.ended();
+});
 
 test.each([
   [{ thinkingLevel: "medium" }, "gpt-6-luna", "medium"],

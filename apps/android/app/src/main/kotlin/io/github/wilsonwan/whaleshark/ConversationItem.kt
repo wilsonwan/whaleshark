@@ -79,6 +79,7 @@ internal fun ConversationItem(
         RowPart.EARLIER ->
             return QuietLine(row.words, FOLDED_DAYS, hidden = false) { open(row.key) }
         RowPart.CARD -> return
+        RowPart.MADE -> return ThreadFiles(row) { open(row.key) }
         RowPart.ITEM -> {
             val told = item.content as? ItemContent.User
             if (told?.news != null) return NewsText(told.text)
@@ -115,6 +116,7 @@ internal fun ConversationItem(
                     if (threads != null && row.lines.isNotEmpty())
                         ThreadsBelow(row, threads) { open(row.key) }
                 }
+            is ItemContent.Notice if content.endsThread -> Mark(LineIcons.circleCheck, content.text)
             is ItemContent.Notice ->
                 Surface(
                     Modifier.fillMaxWidth(),
@@ -123,7 +125,9 @@ internal fun ConversationItem(
                 ) {
                     Column(Modifier.padding(16.dp), Arrangement.spacedBy(6.dp)) {
                         Mark(LineIcons.info, "Message from $agent")
-                        Selectable { Markdown(checkNotNull(row.markdown), cache, onParsed) }
+                        CompositionLocalProvider(LocalWrapsCode provides true) {
+                            Selectable { Markdown(checkNotNull(row.markdown), cache, onParsed) }
+                        }
                     }
                 }
             is ItemContent.Compaction -> CompactionRecord(content)
@@ -168,15 +172,18 @@ private fun Answer(
 ) {
     val parsed = rememberMarkdown(source, cache, onParsed)
     val context = LocalContext.current
+    val choose = LocalQuoteParts.current?.takeIf { parsed.blocks.hasParts() }
+    val quote = remember(choose, parsed) { choose?.let { { it(parsed.blocks) } } }
     Selectable(
-        remember(context, source.text, speech) {
-            Modifier.answerActions(context, source.text, speech)
+        remember(context, source.text, speech, quote) {
+            Modifier.answerActions(context, source.text, speech, quote)
         }
     ) {
         Markdown(parsed)
     }
     below()
-    if (last && parsed.blocks.isNotEmpty() && !source.streaming) AnswerActions(source.text, speech)
+    if (last && parsed.blocks.isNotEmpty() && !source.streaming)
+        AnswerActions(source.text, speech, quote)
 }
 
 /** One step with what came out of it. */
@@ -259,13 +266,11 @@ private const val WIDEST_MESSAGE = 0.86f
 
 @Composable
 internal fun QuickReplyLine(reply: QuickReply) {
+    val (line, content) = rememberQuickReply(reply)
     Text(
-        remember(reply.text) {
-            if (reply.text.isEmpty()) AnnotatedString("Quick reply unavailable")
-            else revealHidden("Quick reply · " + reply.text)
-        },
+        if (reply.text.isEmpty()) AnnotatedString("Quick reply unavailable") else line,
         Modifier.padding(top = 4.dp),
-        inlineContent = marks,
+        inlineContent = content,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall,
     )
@@ -292,7 +297,7 @@ internal fun UserText(
         }
     val notes =
         remember(message.text, author) { if (author == null) notesIn(message.text) else null }
-    val (quotes, text, links, before) =
+    val words =
         remember(message, watch == null, author == null) {
             when {
                 watch != null -> SentText(emptyList(), revealHidden(message.text.forgePlain()).text)
@@ -302,6 +307,7 @@ internal fun UserText(
                 else -> message.text.sentText(message.quotes)
             }
         }
+    val (quotes, text) = words
     val pictures = LocalSessionPictures.current
     val (sent, files) =
         remember(message, pictures, id) {
@@ -382,19 +388,16 @@ internal fun UserText(
                 if (machine != null && isMediaName(file.name))
                     MediaFile(machine, MediaSource.Upload(file.id), file.name)
             }
-            quotes.forEachIndexed { index, quote ->
-                before[index]?.let { SentWords(it, message.names) }
-                val go = links[index]?.let(LocalQuoteAction.current)
-                SentQuote(quote, index, expanded, go) { quoteOverflow = true }
-            }
+            val lines = if (expanded) Int.MAX_VALUE else limit.coerceAtLeast(1)
+            SentQuotes(words, message.names, expanded, lines) { quoteOverflow = true }
             val empty = message.attachments.isEmpty() && quotes.isEmpty() && notes == null
             if (text.isNotEmpty() || empty)
                 SentWords(
                     text,
                     message.names,
-                    Modifier.semantics { contentDescription = label },
+                    Modifier.belowQuotes(quotes).semantics { contentDescription = label },
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = if (expanded) Int.MAX_VALUE else limit.coerceAtLeast(1),
+                    maxLines = lines,
                     onTextLayout = {
                         overflow = it.hasVisualOverflow || it.isLineEllipsized(it.lineCount - 1)
                     },
@@ -649,7 +652,10 @@ internal fun ItemContent.Request.words(): String {
                     is RequestDetails.Approval ->
                         if (details.installsTools) toolsAnswer(checkNotNull(choice).allows)
                         else
-                            instead?.let { "Denied: “$it”" }
+                            messageAnswer()?.let { answer ->
+                                instead?.let { "$answer: “$it”" } ?: answer
+                            }
+                                ?: instead?.let { "Denied: “$it”" }
                                 ?: checkNotNull(choice).let {
                                     (if (it.allows) "Allowed: " else "Denied: ") +
                                         withoutEcho(it.label, it.allows)
@@ -724,6 +730,7 @@ private fun RequestRecord(record: ItemContent.Request, open: () -> Unit) {
         remember(record) {
             val about = record.instead?.let { "“${it.oneLine()}”" } ?: record.details.brief()
             record.choice?.takeIf { record.details.installsTools }?.let { toolsAnswer(it.allows) }
+                ?: record.messageAnswer()
                 ?: "${record.result()} · $about"
         }
     QuietLine(
@@ -757,7 +764,8 @@ internal fun RecordSheet(
                 hidden = details !is RequestDetails.Questions,
             )
             if (details is RequestDetails.Approval) {
-                if (!details.installsTools) RequestSubject(details.subject)
+                if (details.message != null) MessageWords(details)
+                else if (!details.installsTools) RequestSubject(details.subject)
                 details.reason?.let { Revealed(it) }
             }
             actions()
@@ -772,7 +780,11 @@ internal fun requestIcon(details: RequestDetails) =
                 is ApprovalSubject.Command -> LineIcons.terminal
                 is Tool.Edit -> subject.icon
                 is ApprovalSubject.ToolCall ->
-                    if (details.installsTools) LineIcons.download else LineIcons.wrench
+                    when {
+                        details.installsTools -> LineIcons.download
+                        details.message != null -> LineIcons.messageSquare
+                        else -> LineIcons.wrench
+                    }
             }
         is RequestDetails.Questions -> LineIcons.circleHelp
         is RequestDetails.Secret -> LineIcons.keyRound

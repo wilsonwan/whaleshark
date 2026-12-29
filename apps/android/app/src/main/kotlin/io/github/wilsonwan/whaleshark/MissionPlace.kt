@@ -25,10 +25,14 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.DirectorySnapshot
+import io.github.wilsonwan.whaleshark.protocol.MissionColor
 import io.github.wilsonwan.whaleshark.theme.projectsIcon
 
 /** The page over the chat with a coordinator that changes its project. */
 internal const val CHANGE_PROJECT = "change-project"
+
+/** The same page straight from the chat, which begins with what can be added. */
+internal const val ADD_TO_PROJECT = "add-to-project"
 
 private const val IN_PROJECT = "mission/"
 private const val NEW_PROJECT = "mission-form"
@@ -37,7 +41,11 @@ private const val NEW_PROJECT = "mission-form"
 internal const val PROJECT_STARTING = "mission-starting/"
 
 /** What the page of a chat says of a project that was just made, until the list has it. */
-internal data class StartedProject(val name: String, val folder: String?)
+internal data class StartedProject(
+    val title: String,
+    val folder: String?,
+    val looks: MissionLooks = MissionLooks(),
+)
 
 /** What is open in Projects. A project whose coordinator has a chat is open as that session. */
 @Stable
@@ -59,6 +67,17 @@ internal class MissionPlace(
     /** Null unless the project that waits was just made here. */
     var made by mutableStateOf(made)
         private set
+
+    /**
+     * What the person chose to write while the chat of the project that was just made is on its
+     * way.
+     */
+    var words by mutableStateOf(emptyList<String>())
+        private set
+
+    fun write(text: String) {
+        if (text !in words) words = words + text
+    }
 
     /** Whether the overview is open over the page of a project that was just made. */
     var overview by mutableStateOf(overview)
@@ -103,6 +122,7 @@ internal class MissionPlace(
         if (!stayed) return
         waiting = "$connection/$id"
         made = project
+        words = emptyList()
         overview = false
     }
 
@@ -134,6 +154,7 @@ internal class MissionPlace(
     fun forget() {
         waiting = null
         made = null
+        words = emptyList()
         overview = false
     }
 
@@ -155,11 +176,13 @@ internal class MissionPlace(
                     listOf(
                         it.waiting,
                         it.makes,
-                        it.made?.name,
+                        it.made?.title,
                         it.made?.folder,
                         it.overview,
                         it.asked,
                         it.left,
+                        it.made?.looks?.icon,
+                        it.made?.looks?.color?.wire,
                     )
                 },
                 restore = { saved ->
@@ -168,7 +191,10 @@ internal class MissionPlace(
                     MissionPlace(
                         text(0),
                         flag(1),
-                        text(2)?.let { StartedProject(it, text(3)) },
+                        text(2)?.let {
+                            val color = MissionColor.entries.find { one -> one.wire == text(8) }
+                            StartedProject(it, text(3), MissionLooks(text(7).orEmpty(), color))
+                        },
                         flag(4),
                         text(5),
                         flag(6),
@@ -293,8 +319,12 @@ internal fun OpenWhenStarted(
         val key = place.waiting?.takeUnless { place.makes } ?: return
         val source = sourceOf(latest, key) ?: return place.forget()
         val id = key.substringAfterLast('/')
-        if (here && uncovered && source.directory.hasChatOf(id))
+        if (here && uncovered && source.directory.hasChatOf(id)) {
+            val book = source.sessions?.missions?.takeIf { place.made != null && !place.overview }
+            if (book?.desk(id)?.mission?.opening != null)
+                book.chatStart = ChatStart(id, place.words)
             open(source.id, id, OVERVIEW.takeIf { place.made != null && place.overview })
+        }
     }
     LaunchedEffect(place, here) { if (!here) place.leave() }
     for (source in sources) key(source.id) {
@@ -303,9 +333,9 @@ internal fun OpenWhenStarted(
         LaunchedEffect(book, made) {
             if (made == null) return@LaunchedEffect
             book.taken()
-            val folder = made.plan.folders.firstOrNull()?.let(source.directory::project)
-            val name = projectName(made.plan.icon, made.plan.title)
-            place.answered(source.id, made.id, StartedProject(name, folder?.name?.oneLine()))
+            val looks = MissionLooks(made.plan.icon, made.plan.color)
+            val folder = source.directory.folderOf(made)
+            place.answered(source.id, made.id, StartedProject(made.plan.title, folder, looks))
             follow()
         }
     }
@@ -335,7 +365,7 @@ internal fun StartingProject(
     val archived = row?.archivedAt != null
     val own = row?.let { ownChoices(source, id, it) }
     Page(
-        row?.name ?: made.name,
+        (row?.title ?: made.title).oneLine(),
         back,
         Modifier.testTag("project-starting"),
         menu =
@@ -346,16 +376,34 @@ internal fun StartingProject(
             val computer = source.name.takeIf { sources.size > 1 }
             PlaceLine(listOfNotNull(row.line, computer).joinToString(" · "), made.folder)
         },
+        mark = row?.let(::headerMark) ?: headerMark(made.looks),
     ) {
-        Column(
-            missionSide.padding(vertical = 16.dp),
-            Arrangement.spacedBy(8.dp),
-        ) {
-            if (source.connected == null) ConnectionStatus(source.state)
-            Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                QuietWords(if (archived) "This project is archived." else NOT_STARTED)
+        val sessions = source.sessions
+        val beginning =
+            if (sessions == null) null
+            else
+                rememberBeginning(
+                    sessions,
+                    id,
+                    row,
+                    source.connected,
+                    GreetingDoors(place::write, addFolder = null),
+                )
+        val greeting = beginning?.shown?.takeIf { !archived }
+        if (greeting != null) {
+            if (source.connected == null)
+                Box(missionSide.padding(top = 12.dp)) { ConnectionStatus(source.state) }
+            FreshGreeting(greeting)
+        } else if (beginning?.known != false)
+            Column(
+                missionSide.padding(vertical = 16.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                if (source.connected == null) ConnectionStatus(source.state)
+                Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                    QuietWords(if (archived) "This project is archived." else NOT_STARTED)
+                }
             }
-        }
         source.sessions?.missions?.changes?.let { changes ->
             changes.failure?.let { Problem(it.text, changes::dismissFailure) }
         }
@@ -399,6 +447,18 @@ internal fun ShownProject(
 internal fun DirectorySnapshot.chatOf(mission: String) =
     mission(mission)?.session?.takeIf { session(it) != null }
 
+/** The message box of the coordinator, also while another session is open. */
+private fun HomeSource.composerOfChat(mission: String): ComposerState? {
+    val sessions = sessions ?: return null
+    val now = sessions.link.directory.snapshot.value
+    return directory.chatOf(mission)?.let { sessions.composerFor(it, now.cursor?.epoch) }
+}
+
+private fun ComposerState.askFor(words: String) {
+    suggest(words)
+    wantsFocus = true
+}
+
 /**
  * The overview, or the form that changes the project, over the chat [session]. Without a chat it is
  * the overview of the project [waiting].
@@ -414,6 +474,7 @@ internal fun OverChat(
     waiting: String? = null,
     overviews: SaveableStateHolder = rememberSaveableStateHolder(),
     openAutomation: (project: String, id: String) -> Unit = { _, _ -> },
+    pane: OverviewPane? = null,
 ) {
     val mission = waiting ?: session?.let(source.directory::missionOf)?.mission
     if (mission == null) {
@@ -423,7 +484,8 @@ internal fun OverChat(
         }
         return
     }
-    if (route == CHANGE_PROJECT) return ChangeMission(source, mission, back ?: {})
+    if (route == CHANGE_PROJECT || route == ADD_TO_PROJECT)
+        return ChangeMission(source, mission, route == ADD_TO_PROJECT, back ?: {})
     val project = "${source.id}/$mission"
     val automation = { id: String -> openAutomation(project, id) }
     val doors =
@@ -434,14 +496,11 @@ internal fun OverChat(
                 openSession,
                 chat = { words ->
                     show(null)
-                    val composer = source.sessions?.composer?.takeIf { it.id == session }
-                    if (words != null && composer != null) {
-                        composer.suggest(words)
-                        composer.wantsFocus = true
-                    }
+                    if (words != null) source.composerOfChat(mission)?.askFor(words)
                 },
                 change = { show(CHANGE_PROJECT) },
                 automation,
+                pane,
             )
     overviews.SaveableStateProvider(project) {
         MissionOverview(source, mission, doors)

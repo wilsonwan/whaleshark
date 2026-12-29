@@ -118,7 +118,7 @@ internal class CliPicker(val machine: MachineSessions, val folder: String?) {
                                         send(addProject(row.folder))
                                     }
                             ) {
-                                is SessionResult.Success -> trust = added.value.id to choice
+                                is SessionResult.Success -> trust = added.value.project.id to choice
                                 is SessionResult.Failure -> failed(choice, added)
                                 null -> lost(choice)
                             }

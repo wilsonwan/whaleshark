@@ -1,4 +1,4 @@
-import { openMission, openThread, SourceProvider, useSource } from "../sessions";
+import { openMission, openMissionWithThread, SourceProvider, useSource } from "../sessions";
 import { useMission } from "./use";
 
 interface MissionOfProps {
@@ -26,7 +26,7 @@ function Named({ machine, id, thread }: MissionOfProps) {
       aria-label={`Project: ${title ?? "unknown"}`}
       className="max-w-full truncate rounded-row hover:text-primary"
       onClick={() =>
-        thread === undefined ? openMission(machine, id) : openThread(machine, id, thread)
+        thread === undefined ? openMission(machine, id) : openMissionWithThread(machine, id, thread)
       }
     >
       {title ?? "Project"}

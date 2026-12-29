@@ -29,6 +29,7 @@ export {
   type ServerEventMessage,
   type ServerState,
 } from "./server";
+export type { DesktopQuitKey, QuitHint } from "./quit-key";
 export { reserveTransfer } from "./transfers";
 export type { DesktopZoom } from "./zoom";
 export {

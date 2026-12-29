@@ -5,6 +5,7 @@ import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
 import io.github.wilsonwan.whaleshark.protocol.*
 import io.github.wilsonwan.whaleshark.sessions.SessionResult
 import io.github.wilsonwan.whaleshark.sessions.SessionResult.*
+import java.lang.ref.WeakReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.*
@@ -62,6 +63,13 @@ internal class FileRequests(private val clock: TimeSource) {
     private val finds = SerialCall()
     private var source: Connected? = null
     @Volatile private var nextFind = clock.markNow()
+    private var large = WeakReference<FileBook>(null)
+
+    /** Makes this the only file of the computer that is held beyond its beginning. */
+    fun hold(book: FileBook) {
+        large.get()?.takeIf { it !== book }?.release()
+        large = WeakReference(book)
+    }
 
     fun connect(connection: Connected) {
         if (source === connection) return
@@ -94,14 +102,15 @@ private sealed interface Destination {
 
 /**
  * The files of a [session], or only the [first] one for a page that is opened to show it. The page
- * goes on [from] where it was left.
+ * goes on [from] where it was left. It reads while the conversation of [over] is the open one.
  */
 internal class SessionFiles(
-    val machine: MachineSessions,
+    override val machine: MachineSessions,
     val session: String,
     first: FilePlace? = null,
     from: FolderPlace = FolderPlace(),
-) {
+    private val over: String = session,
+) : FileReading {
     private val epoch = machine.link.directory.cursor?.epoch
     private val actions = machine.actions
     val pictures = machine.pictures
@@ -137,10 +146,10 @@ internal class SessionFiles(
     val searching
         get() = query.isNotEmpty()
 
-    var failure by mutableStateOf<Failure?>(null)
+    override var failure by mutableStateOf<Failure?>(null)
         private set
 
-    var loading by mutableStateOf(false)
+    override var loading by mutableStateOf(false)
         private set
 
     /** The file the page was opened for, until the person opens another. */
@@ -168,10 +177,14 @@ internal class SessionFiles(
     val opensFirst
         get() = first != null && book == null
 
-    var visible by mutableStateOf(false)
+    override var visible by mutableStateOf(false)
         private set
 
-    private var source: Connected? = null
+    private var source by mutableStateOf<Connected?>(null)
+    val connected
+        get() = source != null
+
+    private var loader: Job? = null
     private var task: Job? = null
     private val requests = machine.fileRequests
     private var destination: Destination? = null
@@ -191,7 +204,7 @@ internal class SessionFiles(
 
     private fun current(token: Long, connection: Connected) =
         revision == token &&
-            machine.selected.value == session &&
+            machine.selected.value == over &&
             machine.connection === connection &&
             machine.link.directory.cursor?.epoch == epoch
 
@@ -202,14 +215,25 @@ internal class SessionFiles(
         loading = false
     }
 
+    /** Ends the loading of a large file. What is here stays. */
+    fun stop() {
+        loader?.cancel()
+        loader = null
+        val file = book ?: return
+        if (file.rest == Rest.FAILED) failure = null
+        file.stop()
+    }
+
     private fun reset() {
         pause()
+        if (book?.rest == Rest.FAILED) book?.stop()
         destination = null
         failure = null
     }
 
     fun observe(active: Boolean, connection: Connected?) {
         if (active == visible && source === connection) return
+        stop()
         val changed = source !== connection
         visible = active
         source = connection
@@ -265,6 +289,7 @@ internal class SessionFiles(
         when {
             returning != null -> returning = null
             book != null -> {
+                stop()
                 readCall.cancel()
                 book = null
             }
@@ -281,6 +306,7 @@ internal class SessionFiles(
     private fun <T> request(
         call: suspend (Connected, Long) -> SessionResult<T>?,
         target: Destination? = null,
+        ignoresFailure: () -> Boolean = { false },
         success: (T) -> Unit,
     ) {
         val keepFileRetry =
@@ -310,6 +336,7 @@ internal class SessionFiles(
                     is Failure ->
                         if (
                             !keepFileRetry &&
+                                !ignoresFailure() &&
                                 (result.code != "superseded" || !searching || book != null)
                         )
                             failure = result
@@ -374,18 +401,82 @@ internal class SessionFiles(
     }
 
     fun open(file: String, line: Long? = null) {
+        stop()
         readCall.cancel()
         read(false, FileBook(file, line, line != null))
     }
 
-    fun reload() {
+    override fun reload() {
         val current = book ?: return
+        stop()
         readCall.cancel()
-        read(false, FileBook(current.path, line()).also { it.raw = current.raw })
+        val line = line()
+        current.release()
+        read(
+            false,
+            FileBook(current.path, line?.takeIf { it <= current.lines }).also {
+                it.raw = current.raw
+            },
+        )
     }
 
-    fun nextPage() {
-        if (!loading && failure == null && book?.next != null) read(false)
+    override fun nextPage() {
+        val file = book ?: return
+        if (!loading && failure == null && file.next != null && file.rest != Rest.LOADING)
+            read(false)
+    }
+
+    /** Reads a large file from where its text ends to its end, or to what the phone can hold. */
+    fun load() {
+        val file = book ?: return
+        val connection = source ?: return
+        if (!visible || !file.canLoad) return
+        stop()
+        pause()
+        failure = null
+        requests.hold(file)
+        file.startLoading()
+        val job =
+            machine.scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    while (isLoading(file, connection)) loadPage(file, connection)
+                } finally {
+                    if (loader === coroutineContext.job && file.rest == Rest.LOADING) file.stop()
+                }
+            }
+        loader = job
+        job.start()
+    }
+
+    private fun isLoading(file: FileBook, connection: Connected) =
+        book === file && file.rest == Rest.LOADING && visible && current(revision, connection)
+
+    private suspend fun loadPage(file: FileBook, connection: Connected) {
+        val next = file.next
+        val offset = next ?: file.held
+        val result =
+            readCall.run(machine.scope) {
+                actions.read(connection, session, file.path, offset, null) {
+                    isLoading(file, connection)
+                }
+            }
+        val problem =
+            when (result) {
+                is Success -> {
+                    val page = result.value
+                    val piece = withContext(machine.worker) { page.content.text?.let(::FilePiece) }
+                    currentCoroutineContext().ensureActive()
+                    val fits =
+                        if (next != null) file.accept(page, offset, false)
+                        else file.extend(page, offset, piece)
+                    if (fits) null else Failure("The server returned an unexpected file page.")
+                }
+                is Failure -> result
+                null -> null
+            }
+        if (problem == null || !isLoading(file, connection)) return
+        file.fail()
+        failure = problem
     }
 
     /**
@@ -422,6 +513,7 @@ internal class SessionFiles(
                 }
             },
             opening?.let { Destination.File(it) },
+            ignoresFailure = { check && file.rest == Rest.LOADING },
         ) { page ->
             checkPending = false
             if (!file.accept(page, offset ?: 0, check))
@@ -553,6 +645,7 @@ internal class SessionFiles(
             is Destination.Child -> enter(target.entry)
             null ->
                 when {
+                    book?.rest == Rest.FAILED -> load()
                     book != null -> read(checkPending)
                     searching && namesFailed && failure == null -> retryNames()
                     searching -> submit()
@@ -563,6 +656,10 @@ internal class SessionFiles(
 
     val folderGone
         get() = (destination as? Destination.Folder)?.path == "" && failure?.code == "not_found"
+
+    /** Whether the failure is of the open file, and not of what is opened next. */
+    val failsHere
+        get() = failure != null && destination == null && book != null
 
     fun message(error: Failure) =
         when {

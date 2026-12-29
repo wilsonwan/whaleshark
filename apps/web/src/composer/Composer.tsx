@@ -1,14 +1,26 @@
 import { useFollowUpDelivery } from "../delivery";
 import { useSendKey } from "./return-key";
 import { AgentPicker } from "../agent-line";
-import { withNotes, joinExcerpts } from "./excerpts";
-import { HeldMessages, heldRows } from "./HeldMessages";
+import { withNotes, joinExcerpts, hasComment } from "./excerpts";
+import { useBoxSend } from "./comment";
+import { HeldMessages, heldRows, nameOfHeld } from "./HeldMessages";
 import { tooLong } from "./length";
+import { answerFromBox, type BoxAnswer } from "./box-answer";
 import { arrivedAs, useUnsent } from "./unsent";
 import type { UnsentMessage } from "./unsent-store";
 import { Menu, MenuItem } from "../ui/Menu";
-import { ArrowRight, ArrowUp, ChevronDown, Clock, Square } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, ArrowUp, ChevronDown, Clock, MessageSquare, Square } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import type { FolderDialog as FolderList } from "../projects";
+import type { TimelineHandle } from "../timeline";
 import { commandById, openAfterSend, registerSendNext } from "../commands";
 import {
   type DictationControl,
@@ -57,8 +69,10 @@ import {
   useDraft,
 } from "./drafts";
 import { blockedBy } from "./attachments";
+import { isBusyReason } from "./busy";
 import { worktreeBlock } from "./worktree-block";
 import { DictationControls } from "./DictationControls";
+import { useEarlierMessages } from "./earlier-messages";
 import { EditingSent } from "./EditingSent";
 import { EndButton, sendHints, sendWaits, type EndAction, type SendLabel } from "./EndButton";
 import { MessageField } from "./MessageField";
@@ -95,6 +109,9 @@ export function Composer({
   name,
   placeholder,
   threads,
+  timeline,
+  FolderDialog,
+  answer,
   children,
 }: {
   session: Session;
@@ -105,14 +122,21 @@ export function Composer({
   placeholder?: string;
   /** The threads that a message can name, in the chat of a project. */
   threads?: ThreadsToName | undefined;
+  /** The conversation above the box, for the messages sent before and the folder it is about. */
+  timeline?: RefObject<TimelineHandle | null>;
+  /** Shows the folders of the computer, to name one in the message. */
+  FolderDialog: typeof FolderList;
+  /** Answers a question with what is sent from the box, instead of sending a message. */
+  answer?: BoxAnswer | undefined;
   children?: ReactNode;
 }) {
   const source = useSource();
   const sendKey = useSendKey();
-  const { draft, machine, text, excerpts, chips, taking, dictation, replaces } = useDraft(
+  const { draft, machine, text, command, excerpts, chips, taking, dictation, replaces } = useDraft(
     session.id,
     session.project,
   );
+  const answers = answer && !replaces && !command && answer.takes(chips) ? answer : null;
   const { unsent, messages: held } = useUnsent(session.id, machine);
   const field = useRef<HTMLTextAreaElement | null>(null);
   const caretAtEnd = useRef(false);
@@ -160,11 +184,16 @@ export function Composer({
   useEscapeToCancel(draft);
   const running = agentRunning(session);
   const conversing = useConversationSession() === id;
+  const earlier = useEarlierMessages({ session: id, draft, field, timeline, blocked: conversing });
+  const hasFolder = useFromSource(
+    (state) => !state?.projects.find((row) => row.id === session.project)?.withoutFolder,
+  );
   const startConversation = useStartConversation(id);
   const hasRunningBelow = useFromSource(
     (state) => runningBelow(families(state?.sessions), id).length > 0,
   );
   const message = messageText(text);
+  const commented = hasComment(excerpts);
   const blocked = worktreeBlock(session);
   const canSend = () => {
     const current = source.getState()?.sessions.find((item) => item.id === id);
@@ -178,7 +207,10 @@ export function Composer({
   const reason =
     blocked ??
     blockedBy(sending ? [] : chips, capabilities) ??
-    (!speaking && !message && !usableChips(chips).length ? "Write a message" : undefined);
+    (answers?.isBusy && !taking ? "An answer is on its way" : undefined) ??
+    (!speaking && !message && !commented && !usableChips(chips).length
+      ? "Write a message"
+      : undefined);
   const deafChip = hearing.hears ? undefined : chips.find((chip) => chip.file.kind === "audio");
   const queue = useQueue(session);
   const { entries } = queue;
@@ -342,7 +374,7 @@ export function Composer({
         text: "",
         excerpts: [],
         chips: [],
-        failure: null,
+        ...(!isBusyReason(draft.read().failure) && { failure: null }),
         replaces: undefined,
         restored: undefined,
       });
@@ -374,8 +406,8 @@ export function Composer({
   const send = (delivery: Delivery, next: boolean) => {
     const { text, command, chips, spans, excerpts, replaces } = draft.read();
     const current = messageText(text);
-    if (!canSend() || (!current && !usableChips(chips).length) || blockedBy(chips, capabilities))
-      return;
+    const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
+    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
     const files = readyFiles(chips);
     const failure = tooLong(current, withNotes(excerpts, files), command);
     if (failure) {
@@ -396,12 +428,32 @@ export function Composer({
     );
   };
 
-  const submit = (delivery: Delivery, next = false) => {
+  const sendAnswer = (to: BoxAnswer, next: boolean) => {
+    const { text, chips, excerpts } = draft.read();
+    const current = messageText(text);
+    const isEmpty = !current && !hasComment(excerpts) && !usableChips(chips).length;
+    if (!canSend() || isEmpty || blockedBy(chips, capabilities)) return;
+    if (!to.takes(chips)) {
+      draft.update({ failure: "This recording cannot go with an answer." });
+      return;
+    }
+    void answerFromBox(draft, current, to).then((wasTaken) => {
+      if (!wasTaken || !field.current) return;
+      onSent();
+      if (next) openAfterSend(session);
+    });
+  };
+
+  const submit = (delivery: Delivery, next = false, to = answers) => {
     const current = draft.read();
+    if (current.taking || to?.isBusy) return;
     if (blocked || blockedBy(current.chips, capabilities)) return;
+    if (isBusyReason(current.failure)) draft.update({ failure: null });
     if (current.dictation && !micBusy(current.dictation) && (current.text || current.chips.length))
       draft.update({ dictation: undefined });
-    finishBeforeSend(draft, session.agent, () => send(delivery, next));
+    finishBeforeSend(draft, session.agent, () =>
+      to ? sendAnswer(to, next) : send(delivery, next),
+    );
   };
 
   const stop = () => {
@@ -452,7 +504,8 @@ export function Composer({
     });
   };
 
-  const sendable = !!message || chips.length > 0 || speaking;
+  const sendable = !!message || commented || chips.length > 0 || speaking;
+  const isAnswering = taking === "send" && sendable;
   const stoppable = ready(connection) && (running || hasRunningBelow);
   const stopLabel = hasRunningBelow ? "Stop the agent and running subagents" : "Stop";
   const talks =
@@ -474,11 +527,14 @@ export function Composer({
         ? { kind: "voice" }
         : {
             kind: "send",
-            label: sendLabels[enterDelivery],
-            ...(canChoose && { alternate: sendLabels[alternate] }),
+            label: answers ? "Answer" : sendLabels[enterDelivery],
+            ...(answers
+              ? { alternate: sendLabels[enterDelivery] }
+              : canChoose && { alternate: sendLabels[alternate] }),
             ...(reason && { reason }),
             ...(speaking && { hint: sendHints[active ? "words" : "recording"] }),
             ...(sending && { working: sendWaits[active ? "words" : "recording"] }),
+            ...(isAnswering && { working: sendWaits.answer }),
           };
   const sendNext = commandById("session.sendNext");
   const showMenu = end.kind === "send" && !reason && !sending && !taking;
@@ -490,11 +546,15 @@ export function Composer({
     if (kind === "stop") return stop();
     if (kind === "send") {
       field.current?.focus();
-      return submit(enterDelivery);
+      return submit(enterDelivery, false, null);
     }
     if (dictation && !micBusy(dictation)) draft.update({ dictation: undefined });
     startConversation?.();
   };
+  useBoxSend(draft, () => {
+    field.current?.focus();
+    submit(enterDelivery);
+  });
   const [queueBusy, setQueueBusy] = useState(false);
   const [heldBusy, setHeldBusy] = useState(false);
   const [expanded, setExpanded] = useState<string>();
@@ -536,7 +596,7 @@ export function Composer({
             {total} waiting for the {waits} ·
           </span>
           <span className="min-w-0 truncate">
-            <Revealed text={first.text || "Attachment"} />
+            <Revealed text={first.text || nameOfHeld(local[0]) || "Attachment"} />
           </span>
         </button>
       )}
@@ -595,8 +655,17 @@ export function Composer({
         fieldRef={field}
         value={text}
         onChange={type}
-        onSend={(alt) => submit(alt ? alternate : enterDelivery)}
+        onSend={(alt) =>
+          alt && answers
+            ? submit(enterDelivery, false, null)
+            : submit(alt ? alternate : enterDelivery)
+        }
         onAltArrowUp={() => editNewest.current?.() ?? false}
+        onArrow={earlier.keyDown}
+        folderPlace={{
+          Dialog: FolderDialog,
+          start: () => (hasFolder ? (timeline?.current?.folder ?? undefined) : undefined),
+        }}
         name={name}
         threads={threads}
         placeholder={placeholder ?? `Message ${session.agentName}`}
@@ -635,10 +704,23 @@ export function Composer({
                 trigger={<IconButton label="Send options" icon={<ChevronDown />} />}
               >
                 <MenuItem icon={<ArrowUp />} hint={sendKey} onClick={() => submit(enterDelivery)}>
-                  {sendLabels[enterDelivery]}
+                  {answers ? "Answer" : sendLabels[enterDelivery]}
                 </MenuItem>
+                {answers && (
+                  <MenuItem
+                    icon={<MessageSquare />}
+                    hint="Alt+Enter"
+                    onClick={() => submit(enterDelivery, false, null)}
+                  >
+                    {sendLabels[enterDelivery]}
+                  </MenuItem>
+                )}
                 {canChoose && (
-                  <MenuItem icon={<Clock />} hint="Alt+Enter" onClick={() => submit(alternate)}>
+                  <MenuItem
+                    icon={<Clock />}
+                    {...(!answers && { hint: "Alt+Enter" })}
+                    onClick={() => submit(alternate, false, null)}
+                  >
                     {sendLabels[alternate]}
                   </MenuItem>
                 )}
@@ -651,10 +733,21 @@ export function Composer({
                 </MenuItem>
               </Menu>
             )}
-            <EndButton sendKey={sendKey} action={end} onPress={press} />
+            <EndButton
+              sendKey={sendKey}
+              action={end}
+              onPress={press}
+              onAnswer={() => {
+                field.current?.focus();
+                if (answers) submit(enterDelivery);
+              }}
+            />
           </>
         }
       />
+      <div aria-live="polite" className="sr-only">
+        {earlier.said && <p key={earlier.said.key}>{earlier.said.text}</p>}
+      </div>
     </div>
   );
 }

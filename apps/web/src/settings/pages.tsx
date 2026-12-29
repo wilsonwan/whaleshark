@@ -17,6 +17,7 @@ import {
   BotMessageSquare,
   Folder,
   GitBranch,
+  GitPullRequestArrow,
   Info,
   Keyboard,
   MessagesSquare,
@@ -44,6 +45,7 @@ import { ConnectionsPage } from "./ConnectionsPage";
 import { ConversationPage } from "./ConversationPage";
 import { DictationPage } from "./DictationPage";
 import { GeneralPage } from "./GeneralPage";
+import { GitTextPage } from "./GitTextPage";
 import { WorktreesPage } from "./MachineWorktrees";
 import { NotificationsPage } from "./NotificationsPage";
 import { ProjectsPage } from "./ProjectsPage";
@@ -177,6 +179,15 @@ const categories: readonly Category[] = [
         render: () => <WorktreesPage />,
       },
       {
+        id: "commits",
+        icon: GitPullRequestArrow,
+        title: "Commits and PRs",
+        terms:
+          "commit message pull request text rules conventional commits template ticket co-author co-authored-by attribution credit merge squash",
+        machines: "all",
+        render: () => <GitTextPage />,
+      },
+      {
         id: "connections",
         icon: Server,
         title: "Connections",
@@ -219,7 +230,7 @@ const categories: readonly Category[] = [
         icon: MessagesSquare,
         title: "Sessions",
         terms:
-          "agent model thinking level fast automatic permission mode default new sessions messages return key enter send new line usage limit reset continue snooze titles branch names power",
+          "agent model thinking level fast automatic permission mode default new sessions messages return key enter send new line usage limit reset continue snooze choices remind later titles branch names power",
         machines: "all",
         render: () => <SessionsPage />,
       },

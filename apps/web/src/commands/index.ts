@@ -5,7 +5,7 @@ export function useCommandShortcut(id: string) {
   useSavedSetting("keyboard.shortcuts");
   return commandById(id).shortcut;
 }
-export { acceptsNative, browserKeys, recordedKeys, refusal, overlap } from "./choices";
+export { acceptsNative, browserKeys, recordedKeys, refusal, overlap, isPlace } from "./choices";
 export { shortcutGroups, type Shortcut } from "./groups";
 export {
   freePlace,
@@ -17,6 +17,7 @@ export {
   withoutKeys,
   withUsualKeys,
 } from "./chosen-keys";
+export { settleFocus } from "./settle-focus";
 export { registerSendNext } from "./send-next";
 export { giveThreadActs } from "./thread-acts";
 export {
@@ -26,6 +27,8 @@ export {
   commandsWith,
   openAfterSend,
   runCommand,
+  shownComposer,
 } from "./registry";
 export { eventKey, matchesShortcut } from "./shortcuts";
 export { handleShortcut } from "./keyboard";
+export { setInDesktopApp } from "./in-desktop";
