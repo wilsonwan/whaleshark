@@ -328,9 +328,11 @@ test("the server holds the limit, whichever way the coordinator starts a session
   const [one, two] = await addParts(h, chief, "One", "Two");
   const first = await launchPart(h, chief, one!);
   const refused = { error: expect.stringMatching(/^limit_reached: 1 sessions/) };
-  expect(await h.call("mission_start_session", { part: two, text: "Go" }, chief)).toMatchObject(
-    refused,
-  );
+  const secondStart = { part: two, text: "Go" };
+  expect(await h.result("mission_start_session", secondStart, chief)).toMatchObject({
+    thread: two,
+    waits: true,
+  });
   for (const [tool, args] of [
     ["session_start", { text: "Go" }],
     ["session_start", { text: "Go", computer: "Another" }],
@@ -344,7 +346,8 @@ test("the server holds the limit, whichever way the coordinator starts a session
     error: expect.stringMatching(/^not_allowed/),
   });
   await h.end(first);
-  const second = await launchPart(h, chief, two!);
+  const second = (await h.ask("missions.get", { id })).parts[1]!.session!;
+  expect(h.data(second).state).toBe("working");
   expect(await h.call("session_send", { session: first, text: "More" }, chief)).toMatchObject(
     refused,
   );
@@ -357,9 +360,9 @@ test("the server holds the limit, whichever way the coordinator starts a session
 
   await h.ask("missions.update", { id, maxSessions: 2 });
   const both = [two!, (await addParts(h, chief, "Three"))[0]!].map((part) =>
-    h.call("mission_start_session", { part, text: "Go" }, chief),
+    h.result<{ waits?: true }>("mission_start_session", { part, text: "Go" }, chief),
   );
-  expect((await Promise.all(both)).filter((answer) => "error" in answer)).toHaveLength(1);
+  expect((await Promise.all(both)).filter(({ waits }) => waits)).toHaveLength(1);
 });
 
 test("two free places cannot start two sessions for the same part at once", async () => {
@@ -3631,7 +3634,6 @@ test("a start or message that was refused leaves no line in the chat", async () 
   expect(await start(newId())).toMatchObject({ error: expect.stringMatching(/^not_found/) });
   const session = await launchPart(h, chief, one!);
   expect(threadLines(h, chief)).toHaveLength(1);
-  expect(await start(two)).toMatchObject({ error: expect.stringMatching(/^limit_reached/) });
   await h.end(session);
   await launchPart(h, chief, two!);
   expect(threadLines(h, chief)).toHaveLength(2);

@@ -261,10 +261,10 @@ line to read the words, and **Show the chat** to go to the coordinator.
 When you say that you want to agree before work starts, this holds for all later tasks too. Take it
 back with a message such as "from now on just start".
 
-When a message is meant for a thread, the coordinator passes it on in your own words, with your files.
-In the thread it looks like a message of yours, with **Passed on from the project chat** below it. If
-the coordinator added something, press **The coordinator added** to read that. Such a message never
-answers a permission for you.
+When your message has one subject, the coordinator passes it on to the thread in your own words, with
+your files. A new thread begins with them too. In the thread it looks like a message of yours, with
+**Passed on from the project chat** below it. If the coordinator added something, press **The
+coordinator added** to read that. Such a message never answers a permission for you.
 
 If you go back in the chat or change a message there, the threads that were started after it stay and
 work on. The coordinator hears of them and goes on in them.
@@ -452,12 +452,14 @@ for five again. The project keeps this until the app starts again. A search show
 finds, and a list that is not grouped shows all of its threads.
 
 You resolve a thread when you are done with it. The coordinator does so when nothing is left to do
-in it, and the thread then says "The coordinator resolved this thread." A small task with nothing to
-look at can also end by itself, and its thread says "This thread resolved itself." A thread with an
-open pull request never does that. The session, branch and pull request of a resolved thread stay as
-they are. If the thread only waits for the answer to a question, its turn is stopped and the question
-is closed. A new message to a resolved thread opens it again, whether you, the coordinator, another
-session or an automation writes it. If the project had reached its goal, it is at work again.
+in it, and the thread then says "The coordinator resolved this thread." A thread that made or changed
+a file stays under **Idle** until you or the coordinator resolve it, so that you can look at the
+file. A small task without one can also end by itself, and its thread says "This thread resolved
+itself." A thread with an open pull request never does that. The session, branch and pull request of
+a resolved thread stay as they are. If the thread only waits for the answer to a question, its turn
+is stopped and the question is closed. A new message to a resolved thread opens it again, whether
+you, the coordinator, another session or an automation writes it. If the project had reached its
+goal, it is at work again.
 
 In a project without an end, an idle thread in which nothing happens for a week is resolved by itself.
 It then says "This thread was resolved after a week in which nothing happened." It stays open while
@@ -469,10 +471,10 @@ back from the archive or take away its end.
 In a project with very many threads, the list leaves out those that were finished longest ago. You
 still reach them from the chat and the search.
 
-A thread that you started from a suggestion waits in line when as many threads work as the project may
-have at once. It then says "Starts when there is room". The threads in line start by themselves, in
-their order, also when the server was restarted in between. Runs of [automations](#follow-it) that
-wait for room come after them.
+A thread waits in line when as many threads work as the project may have at once, whether you started
+it from a suggestion or the coordinator started it. It then says "Starts when there is room". The
+threads in line start by themselves, in their order, also when the server was restarted in between.
+Runs of [automations](#follow-it) that wait for room come after them.
 
 A blue dot means that there is something you have not read.
 

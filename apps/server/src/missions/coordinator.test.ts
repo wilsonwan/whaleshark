@@ -133,25 +133,25 @@ test("a start that fails before there is a session leaves nothing behind", async
   expect(lines(h, chief)).toEqual([]);
 });
 
-test("without room the task stays in the plan and starts later by its id", async () => {
+test("without room a thread waits in line, and begins with its whole task", async () => {
   const h = setup();
   const { id, chief } = await begin(h, { maxSessions: 1 });
   const first = await start(h, chief, "One");
   const task = "Paint the shop. ".repeat(400);
-  const error = await refused(h, chief, "mission_start_session", { title: "Two", text: task });
+  const input = { title: "Two", text: task };
+  const { thread } = await h.result<Started>("mission_start_session", input, chief);
   const kept = (await partsOf(h, id)).find(({ title }) => title === "Two")!;
-  expect(error).toMatch(/^limit_reached/);
-  expect(error).toContain(kept.id);
-  expect(kept).toMatchObject({ state: "next", session: null });
+  expect(kept).toMatchObject({ id: thread, state: "next", session: null });
   expect(task.startsWith(kept.detail.replace(/…$/u, ""))).toBe(true);
   expect(kept.detail.length).toBeGreaterThan(1000);
-  expect(lines(h, chief)).toEqual([`started ${first.id}`]);
+  const both = [`started ${first.id}`, `started ${thread}`];
+  expect(lines(h, chief)).toEqual(both);
   await h.end(chief);
   await h.end(first.session);
-  await h.wake(newsQuietMs);
-  expect(turns(h, chief)).toHaveLength(2);
-  const session = await launchPart(h, chief, kept.id);
-  expect(h.data(session).mission).toEqual({ id, part: kept.id });
+  const session = (await partsOf(h, id)).find(({ title }) => title === "Two")!.session!;
+  expect(h.data(session).mission).toEqual({ id, part: thread });
+  expect(h.chat(session)[0]!.text).toBe(task);
+  expect(lines(h, chief)).toEqual(both);
 });
 
 test("a project with the most open threads refuses another one before anything is made", async () => {
@@ -641,21 +641,21 @@ test("an end is told at once when the plan has work that can begin", async () =>
   expect(newsOf(h, chief)).toEqual([["One"]]);
 });
 
-test("after a refusal for lack of room the next news comes at once, and then ends wait again", async () => {
+test("after a follow-up without room the next news comes at once, and then ends wait again", async () => {
   const h = setup();
-  const { id, chief, threads } = await working(h, "One", "Two");
-  await h.ask("missions.update", { id, maxSessions: 2 });
-  const resting = await refused(h, chief, "mission_start_session", { title: "Three", text: "Go" });
-  expect(resting).toMatch(/^limit_reached/);
-  const three = (await partsOf(h, id)).find(({ title }) => title === "Three")!;
-  await h.end(threads[0]!.session);
+  const { id, chief, threads } = await working(h, "One", "Two", "Three", "Four");
+  const [one, two, three] = threads;
+  await h.end(one!.session);
+  await h.ask("missions.update", { id, maxSessions: 3 });
+  const more = { thread: one!.id, text: "More" };
+  expect(await refused(h, chief, "mission_follow_up", more)).toMatch(/^limit_reached/);
+  await h.end(two!.session);
   await h.wake(newsQuietMs);
-  expect(newsOf(h, chief)).toEqual([["One"]]);
-  const session = await launchPart(h, chief, three.id);
+  expect(newsOf(h, chief)).toEqual([["One", "Two"]]);
   await h.end(chief);
-  await h.end(session);
+  await h.end(three!.session);
   await h.wake(60_000);
-  expect(newsOf(h, chief)).toEqual([["One"]]);
+  expect(newsOf(h, chief)).toEqual([["One", "Two"]]);
 });
 
 test("wakeMe tells the next end of its thread at once, also after a restart", async () => {
@@ -775,7 +775,7 @@ test("a thread that has nothing left resolves itself when its turn ends well", a
   const h = setup();
   const { id, chief, threads } = await working(h, "One");
   const { id: thread, session } = threads[0]!;
-  await h.result("mission_close", {}, session);
+  await h.result("mission_close", { changedFiles: false }, session);
   expect((await partsOf(h, id))[0]!.state).toBe("working");
   await h.end(session, "All there.");
   expect((await partsOf(h, id))[0]!.state).toBe("done");
@@ -814,7 +814,7 @@ const forgets: Record<string, Ends> = {
 test.each(Object.keys(forgets))("a thread stays open when %s", async (name) => {
   const h = setup();
   const { id, threads } = await working(h, "One", "Two");
-  await h.result("mission_close", {}, threads[0]!.session);
+  await h.result("mission_close", { changedFiles: false }, threads[0]!.session);
   await forgets[name]!(h, threads[0]!);
   await settle();
   expect((await partsOf(h, id))[0]!.state).not.toBe("done");
@@ -828,7 +828,7 @@ test("only a thread can resolve itself, and a restart forgets it", async () => {
   expect(await refused(h, chief, "mission_close", {})).toMatch(/^not_allowed/);
   expect(await refused(h, h.caller, "mission_close", {})).toMatch(/^not_allowed/);
   h.report(session, { type: "reference", reference: "one" });
-  await h.result("mission_close", {}, session);
+  await h.result("mission_close", { changedFiles: false }, session);
   const after = setup({ db: h.db });
   await after.wake(goOnAfterMs);
   await after.end(session);
@@ -838,7 +838,7 @@ test("only a thread can resolve itself, and a restart forgets it", async () => {
 test("the instructions are short, and a title stays whole in a link", async () => {
   const title = "x".repeat(200);
   for (const endless of [true, false])
-    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(4670);
+    expect(instructions({ title, maxSessions: 32, endless }).length).toBeLessThanOrEqual(4820);
   const h = setup();
   const { chief, threads } = await working(h, "A [b] \\ c](d");
   await h.end(threads[0]!.session);
@@ -1348,7 +1348,7 @@ const asksNothing: Record<string, Ends> = {
     await forgets["the turn is stopped"]!(h, { id: "", session });
   },
   "it resolves itself": async (h, { session }) => {
-    await h.result("mission_close", {}, session);
+    await h.result("mission_close", { changedFiles: false }, session);
     await h.end(session, which);
   },
   "a message of its queue goes out": async (h, { session }) => {

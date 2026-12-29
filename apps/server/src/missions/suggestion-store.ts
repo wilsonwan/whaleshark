@@ -8,6 +8,7 @@ import {
 } from "@whaleshark/protocol";
 import { z } from "zod";
 import type { ThreadRow } from "./store.ts";
+import { startMessageSchema } from "./waiting-starts.ts";
 
 const flag = z.literal(true).optional().catch(undefined);
 const name = z.string().min(1).optional().catch(undefined);
@@ -29,6 +30,12 @@ const startSchema = z.object({
   changed: flag,
   /** It is a part that the coordinator only planned, and not a suggestion. */
   planned: flag,
+  /** The coordinator put it into the line, and the chat has its line already. */
+  fromCoordinator: flag,
+  /** What it begins with, in place of its task in the plan. */
+  message: startMessageSchema.optional().catch(undefined),
+  /** The coordinator goes on after the first end of it. */
+  wakeMe: flag,
 });
 
 /** What is kept of a thread until it starts, beside its task. What is left out stays open. */

@@ -34,7 +34,7 @@ interface Host {
   /** The project that the session coordinates. */
   coordinates: (session: string) => string | undefined;
   isArchiving: (mission: string) => boolean;
-  /** How many threads may start now, after those that the person started. */
+  /** How many threads may start now, after those in line. */
   room: (mission: string) => number;
   folder: (mission: StoredMission, folder: string | undefined) => { id: string } | undefined;
   folders: (mission: StoredMission) => readonly { id: string; name: string }[];

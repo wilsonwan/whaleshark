@@ -230,7 +230,7 @@ export const missionTools = [
     name: "mission_part",
     title: "Change the parts of the project",
     description:
-      "For the coordinator of a project: write down work before it starts by adding parts with a title, or change parts by id. A thread that you start with a title needs none of this, and work that the person is to choose from goes into mission_suggest. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part.",
+      "For the coordinator of a project: write down work before it starts by adding parts with a title, or change parts by id. A thread that you start with a title needs none of this, and work that the person is to choose from goes into mission_suggest. Detail says what done looks like, and note says how it stands in a few words that the person reads. The state is next, working, checking or done; dropped removes the part. done resolves its thread, so what mission_resolve says holds here too: leave a thread open that made or changed a file or has something else to look at.",
     input: z.strictObject({ parts: z.array(changedPart).min(1).max(20) }),
     run: changeParts,
   }),
@@ -238,7 +238,7 @@ export const missionTools = [
     name: "mission_resolve",
     title: "Resolve threads or open them again",
     description:
-      "For the coordinator of a project: resolve threads, which are parts with their session, when nothing is left to do in them, or with resolved false open them again. Give the ids of the parts. A turn that only waits for the answer to a question is stopped and its question closed. Nothing else is stopped, nothing is deleted, and a new message to a session opens its thread again. Refused for all of them when one still works, waits for a permission or never started. Open again what the person resolved, or bring back a suggestion that they turned down, only when they ask for it.",
+      "For the coordinator of a project: resolve threads, which are parts with their session, when nothing is left to do in them, or with resolved false open them again. Leave a thread open that made or changed a file, has something else to look at, has an open pull request or waits for the person. After its pull request was merged, resolve it if nothing is left. Give the ids of the parts. A turn that only waits for the answer to a question is stopped and its question closed. Nothing else is stopped, nothing is deleted, and a new message to a session opens its thread again. Refused for all of them when one still works, waits for a permission or never started. Open again what the person resolved, or bring back a suggestion that they turned down, only when they ask for it.",
     input: z.strictObject({ threads: z.array(id).min(1).max(20), resolved: z.boolean() }),
     async run(server, caller, { threads, resolved }) {
       const mission = server.missions.coordinated(caller);

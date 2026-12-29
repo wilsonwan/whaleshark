@@ -587,9 +587,11 @@ export interface PassedOn {
   forwarded: Forwarded;
 }
 
+export type StoredFiles = Pick<Conversation["attachments"], "again" | "discard">;
+
 /** Sends stored files once more. A copy that is not on a message in the end goes. */
 export async function withPassedFiles<T>(
-  server: Conversation,
+  server: { attachments: StoredFiles },
   from: SentBy,
   files: readonly Attachment[] | undefined,
   takes: AdapterCapabilities,

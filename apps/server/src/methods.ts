@@ -1337,6 +1337,7 @@ function serverHandlers(
     quieted: (mission) => notifications.quiet(mission),
     library: { dataDir: parts.dataDir, uid: parts.uid, attachments, ...options.library },
     projects,
+    attachments,
     undoStart: async (session) => {
       if (sessions.conversation().session(session).data.worktree) await undoWorktree(session);
       await sessions.archive({ session, archived: true });
