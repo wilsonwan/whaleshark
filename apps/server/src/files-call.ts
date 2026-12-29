@@ -5,6 +5,7 @@ import { isInside } from "./folders.ts";
 import type { GitCommand, GitOutput, RunGit } from "./git-run.ts";
 import type { FilesSystem } from "./files-system.ts";
 import { MethodError } from "./method-error.ts";
+import { privateProject, type ProjectFolder } from "./private-folders.ts";
 
 /** How long a files call has, from the arrival of its request. */
 export const filesTimeLimitMs = 10_000;
@@ -54,7 +55,16 @@ export function pathRefusal(error: unknown, noun: Noun): unknown {
   }
 }
 
-export function privateDataPath(root: string, dataDir: string, worktree: string | undefined) {
+export function privateDataPath(
+  root: string,
+  dataDir: string,
+  worktree: string | undefined,
+  privateFolder?: ProjectFolder,
+) {
+  if (privateFolder !== undefined) {
+    if (privateProject(dataDir, privateFolder)?.path !== root) throw outsideFolder();
+    return undefined;
+  }
   if (isInside(root, dataDir) && (root !== worktree || root === dataDir)) throw outsideFolder();
   return isInside(dataDir, root) ? relative(root, dataDir) : undefined;
 }

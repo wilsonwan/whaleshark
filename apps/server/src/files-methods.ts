@@ -29,6 +29,7 @@ import { systemFiles, type FilesSystem } from "./files-system.ts";
 import type { RunGit } from "./git-run.ts";
 import { quote } from "./log.ts";
 import { MethodError } from "./method-error.ts";
+import type { ProjectFolder } from "./private-folders.ts";
 import type { SessionClock } from "./timeline.ts";
 
 export const maxRunningFileCalls = 8;
@@ -37,7 +38,11 @@ const buildTimeLimitMs = 60_000;
 
 export interface FilesOptions {
   dataDir: string;
-  folder: (target: GitTarget) => Promise<{ path: string; worktree: boolean }>;
+  folder: (target: GitTarget) => Promise<{
+    path: string;
+    worktree: boolean;
+    privateFolder?: ProjectFolder;
+  }>;
   runGit: RunGit;
   clock: SessionClock;
   log: (line: string) => void;
@@ -408,7 +413,7 @@ export class Files {
     abandon: { abandoned: boolean },
     within?: string,
   ): Promise<FileCall> {
-    const { path, worktree } = await this.#options.folder(target);
+    const { path, worktree, privateFolder } = await this.#options.folder(target);
     const folder = within ?? path;
     if (abandon.abandoned) throw new Abandoned("The call timed out");
     let root: Buffer;
@@ -429,7 +434,12 @@ export class Files {
     const { dataDir } = this.#options;
     return new FileCall({
       root,
-      dataPath: privateDataPath(root.toString(), dataDir, worktree ? folder : undefined),
+      dataPath: privateDataPath(
+        root.toString(),
+        dataDir,
+        worktree ? folder : undefined,
+        privateFolder,
+      ),
       system: this.#system,
       runGit: this.#options.runGit,
       startedAt,
