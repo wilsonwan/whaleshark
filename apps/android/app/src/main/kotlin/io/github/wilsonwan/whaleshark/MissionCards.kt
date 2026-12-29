@@ -112,7 +112,7 @@ private class Spots(
 
     private fun announced(at: Long): Spot? {
         val last = all.indexOfLast { it.begins <= at }
-        if (last < 0) return null
+        if (last < 0 || newer && last == all.lastIndex) return null
         val first = if (folds) all.foldedUntil(view.today, view.zone) else 0
         if (last < first) return away
         val turn = turns[last] ?: return null

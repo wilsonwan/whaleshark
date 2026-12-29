@@ -401,6 +401,23 @@ class MissionCardsTest {
                     page = Page(newer = true),
                 ),
                 case(
+                    "an ask after what is loaded",
+                    "i1 i2",
+                    wish(9.0),
+                    ask(1),
+                    say(2),
+                    page = Page(newer = true),
+                ),
+                case(
+                    "an ask within what is loaded of a part from before",
+                    "i1 i2 ask? i4",
+                    wish(3.0),
+                    ask(1),
+                    say(2),
+                    ask(4),
+                    page = Page(newer = true),
+                ),
+                case(
                     "within what is loaded of a part from before",
                     "i1 a? i2",
                     of("a", 1.5),
