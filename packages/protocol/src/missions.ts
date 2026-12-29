@@ -104,12 +104,29 @@ export const missionLimits = {
   libraryPage: 100,
 } as const;
 
+const threadLink = /\[((?:\\.|[^[\]\\]|\[(?:\\.|[^[\]\\])*\])+)\]\(thread:([^()\s]*)\)/gsu;
+const linkTitle = (title: string) => title.replace(/\\([[\]\\])/gu, "$1");
+
 /** A text for a place that shows no Markdown: each link to a thread is only its title. */
 export const withThreadTitles = (text: string) =>
-  text.replace(
-    /\[((?:\\.|[^[\]\\]|\[(?:\\.|[^[\]\\])*\])+)\]\(thread:[^()\s]*\)/gsu,
-    (_link, title: string) => title.replace(/\\([[\]\\])/gu, "$1"),
-  );
+  text.replace(threadLink, (_link, title: string) => linkTitle(title));
+
+/**
+ * Cuts a text that is no Markdown where the links to threads in it begin and end. The text of a
+ * link is its title, and its `address` is what follows "thread:", which may be no valid id. The
+ * `address` is null for the words between the links.
+ */
+export function threadPieces(text: string): { text: string; address: string | null }[] {
+  const pieces: { text: string; address: string | null }[] = [];
+  let start = 0;
+  for (const { 0: link, 1: title = "", 2: address = "", index } of text.matchAll(threadLink)) {
+    if (index > start) pieces.push({ text: text.slice(start, index), address: null });
+    pieces.push({ text: linkTitle(title), address });
+    start = index + link.length;
+  }
+  if (start < text.length) pieces.push({ text: text.slice(start), address: null });
+  return pieces;
+}
 
 export const defaultMissionSessions = 4;
 /** The file of the memory that every session starts with. */

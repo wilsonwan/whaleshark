@@ -2,6 +2,8 @@ import { createContext, useContext, useState, useEffect, type ReactNode } from "
 import type { EventData } from "@whaleshark/protocol";
 import type { TimelineItem, TimelinePage } from "../timeline";
 import { useSource } from "./data";
+import { quickReplyWords } from "./quick-reply-pieces";
+import { QuickReplyText } from "./QuickReplyText";
 
 type Reply = EventData<"quickReplies.changed">;
 export const RunningTools = createContext<readonly TimelineItem[]>([]);
@@ -36,7 +38,7 @@ export function QuickReplies({ session, children }: { session: string; children:
           else replies.delete(reply.message);
           const announcement =
             before && !before.complete && reply.complete && reply.text
-              ? "Quick reply. " + reply.text
+              ? "Quick reply. " + quickReplyWords(reply)
               : reply.complete
                 ? previous.announcement
                 : "";
@@ -66,12 +68,12 @@ export function QuickReply({
   if (!reply) return fallback;
   return (
     <p
-      className="max-w-[85%] select-text text-small text-muted whitespace-pre-wrap wrap-anywhere"
+      className="max-w-[85%] select-text text-small text-muted whitespace-pre-wrap wrap-anywhere [&_svg]:size-[1em]"
       aria-live="off"
     >
       <span className="font-medium">Quick reply</span>
       {" · "}
-      {reply.text}
+      <QuickReplyText reply={reply} />
     </p>
   );
 }

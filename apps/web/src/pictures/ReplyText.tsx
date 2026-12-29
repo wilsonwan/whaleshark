@@ -7,9 +7,10 @@ import {
   parseMarkdown,
   type PictureProps,
 } from "../markdown";
+import { ThreadLinks } from "../sessions";
 import { PictureButton } from "./PictureButton";
 import { type NamedPicture, PictureViewer } from "./PictureViewer";
-import { PicturesSession, ThreadLinks } from "./session";
+import { PicturesSession } from "./session";
 
 interface Reply {
   session: string;
