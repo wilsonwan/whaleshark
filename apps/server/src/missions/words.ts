@@ -119,6 +119,8 @@ export interface MarkedPart extends StoredPart {
   turnedDownAt?: number | undefined;
   /** Suggested to the person, who has not said yes. */
   isSuggestion?: boolean | undefined;
+  /** The person moved a session of theirs in, which is this thread. */
+  isMovedIn?: boolean | undefined;
 }
 
 const maxNamed = 20;
@@ -225,11 +227,13 @@ const partLine = ({
   session,
   resolvedBy,
   isSuggestion,
+  isMovedIn,
 }: MarkedPart) =>
   `- ${threadLink({ id, title })} (${[
     state,
     ...(thread === undefined ? [] : [`thread ${thread}`]),
     ...(isSuggestion ? ["waits for a yes of the person"] : []),
+    ...(isMovedIn ? ["moved in by the person"] : []),
     ...(resolvedBy ? [resolvedWords[resolvedBy]] : []),
     ...(session ? [`session ${session}`] : []),
   ].join(", ")})${note ? `: ${note}` : ""}`;
@@ -309,10 +313,15 @@ export function coordinatorBrief(
   ].join("\n\n");
 }
 
-export function partBrief(around: Around & { part: StoredPart | undefined }): string {
-  const { mission, part } = around;
+/** What a thread reads first. `isMovedIn` is for a session of the person that became one. */
+export function partBrief(
+  around: Around & { part: StoredPart | undefined; isMovedIn?: boolean },
+): string {
+  const { mission, part, isMovedIn } = around;
   return [
-    `You work in a thread of a project in Whaleshark: “${mission.title}”. A coordinator, which is another agent, gave you its subject and reads what you write last. Work on this subject, also when a follow-up comes.`,
+    isMovedIn
+      ? `This comes from Whaleshark, not from the person. The person moved this session into a project in Whaleshark: “${mission.title}”. It is a thread of the project now. The conversation so far and what the person said in it still count. From now on the goal, rules and memory below hold too. A coordinator, which is another agent, reads what you write last and may send follow-ups.`
+      : `You work in a thread of a project in Whaleshark: “${mission.title}”. A coordinator, which is another agent, gave you its subject and reads what you write last. Work on this subject, also when a follow-up comes.`,
     [
       "How it works:",
       "- To tell the coordinator something before you are done, use mission_tell. Use it too when the person asks to remember something for the project. mission_read shows the project and its memory. If they are not listed, load them with find_tools.",
@@ -332,6 +341,6 @@ export function partBrief(around: Around & { part: StoredPart | undefined }): st
     ...(part
       ? [fence("your subject", part.detail ? `${part.title}\n\n${part.detail}` : part.title)]
       : []),
-    "Your task follows.",
+    isMovedIn ? "The new message follows." : "Your task follows.",
   ].join("\n\n");
 }

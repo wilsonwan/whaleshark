@@ -59,6 +59,12 @@ export const newInstructions = (mission: StoredMission) =>
 
 const maxNamed = 20;
 
+const leftWords: ReadonlyMap<string, string> = new Map([
+  ["started", "started"],
+  ["suggested", "suggested"],
+  ["moved", "moved in"],
+]);
+
 /** Threads that the conversation no longer knows, as the person took back what is said of them. */
 export function leftThreads(
   left: readonly LeftThread[],
@@ -68,13 +74,8 @@ export function leftThreads(
 ): string | undefined {
   const acts = new Map<string, Set<string>>();
   for (const { part, act } of left) {
-    if (!threads.has(part)) continue;
-    acts.set(
-      part,
-      (acts.get(part) ?? new Set()).add(
-        act === "started" || act === "suggested" ? act : "written to",
-      ),
-    );
+    if (!threads.has(part) || act === "left") continue;
+    acts.set(part, (acts.get(part) ?? new Set()).add(leftWords.get(act) ?? "written to"));
   }
   if (!acts.size) return undefined;
   for (const [part, done] of acts)

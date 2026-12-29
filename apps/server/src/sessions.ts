@@ -8432,6 +8432,45 @@ export class Sessions implements ToolSessions {
     return data;
   }
 
+  /** Refuses a session that cannot become a thread of a project now, for what only this knows. */
+  checkJoin(id: string): void {
+    const live = this.#get(id);
+    const { parent, startedBy, archivedAt, project } = live.record;
+    if (parent)
+      throw new MethodError(
+        errorCode.notAllowed,
+        "A subagent cannot become a thread. Move the session that started it.",
+      );
+    if (archivedAt !== null)
+      throw new MethodError(
+        errorCode.sessionArchived,
+        "This session is archived. Unarchive it first.",
+      );
+    if (startedBy && readAwaySession(startedBy))
+      throw new MethodError(errorCode.notAllowed, "Another computer asked for this session.");
+    this.#refuseClaim(id);
+    this.#refuseSource(live);
+    this.#refuseProjectRemoval(project);
+    if (live.switching.has("mode") || (live.adapter && this.#lateSwitches.mode.has(live.adapter)))
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "The permission mode of this session is changing. Try again in a moment.",
+      );
+    if (live.turn && this.#starterTurns.owner(id) === "runs")
+      throw new MethodError(
+        errorCode.sessionBusy,
+        "This session works for the session that started it. Wait until its turn ends.",
+      );
+  }
+
+  /** Tells the apps of a session and its subagents again, as the option `mission` changed. */
+  publishTree(id: string): void {
+    for (const key of this.#tree(id)) {
+      const live = this.#find(key);
+      if (live) this.#put(live);
+    }
+  }
+
   /** Tells the apps how guests may watch a session now, as the option `shared` says. */
   sharedChanged(id: string): void {
     const live = this.#find(id);

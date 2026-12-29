@@ -7,6 +7,8 @@ import io.github.wilsonwan.whaleshark.protocol.ThreadMention
 internal const val STARTED = "started"
 internal const val SENT = "sent"
 internal const val SUGGESTED_ACT = "suggested"
+internal const val MOVED_ACT = "moved"
+internal const val LEFT_ACT = "left"
 
 /** The [ThreadLine.act] of a thread that news is about. */
 internal const val REPORTED = "news"

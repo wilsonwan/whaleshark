@@ -2384,6 +2384,8 @@ function serverHandlers(
     "missions.changeThread": (params) => missions.changeThread(params),
     "missions.startThreads": (params) => missions.startThreads(params),
     "missions.changeTask": (params) => missions.changeTask(params),
+    "missions.addSession": (params) => missions.moves.add(params),
+    "missions.takeOut": (params) => missions.moves.takeOut(params),
     "missions.undoRules": (params) => missions.undoRules(params),
     "missions.archive": (params) => missions.archive(params),
     "missions.answer": (params) => missions.answer(params),

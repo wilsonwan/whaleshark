@@ -2479,6 +2479,17 @@ export const missionExamples = {
     ],
     result: [{}],
   },
+  "missions.addSession": {
+    params: [
+      { ...missionKey, session: sessionId },
+      { ...missionKey, session: sessionId, lowerMode: true },
+    ],
+    result: [{ thread: missionPartId }],
+  },
+  "missions.takeOut": {
+    params: [{ ...missionKey, thread: missionPartId }],
+    result: [{}],
+  },
   "missions.undoRules": {
     params: [{ ...missionKey, change: ruleChangeId }],
     result: [{ mission }],
@@ -4448,6 +4459,8 @@ const threadItems = [
     act: "suggested",
     threads: [{ ...windowsThread, about: "The installer and the first start." }, pairingThread],
   },
+  { ...envelope(795), kind: "threads", act: "moved", threads: [pairingThread] },
+  { ...envelope(796), kind: "threads", act: "left", threads: [pairingThread] },
 ];
 
 const proofItems = [
@@ -5746,6 +5759,11 @@ const sessionRefusals = [
     "The session is working on a turn, so it cannot be archived until the turn ends",
   ),
   refusal(1106, "project_paused", "This project is paused. Resume it to go on."),
+  refusal(
+    1107,
+    "mode_too_high",
+    "This session may do more than the project allows. It can join with a lower permission mode.",
+  ),
 ];
 
 const gitRefusals = [

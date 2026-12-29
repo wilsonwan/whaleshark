@@ -52,6 +52,8 @@ export const defaultMissionNotices = "coordinator-and-needs-you";
 export const missionLibraryFeature = "mission-library";
 export const missionPauseFeature = "mission-pause";
 export const missionLimitsFeature = "mission-limits";
+/** A person makes a session a thread, and takes it out again. */
+export const missionMovesFeature = "mission-moves";
 /** A server that announces it keeps a memory file that is removed. An older one deletes it for good. */
 export const missionKeptFilesFeature = "mission-kept-files";
 
@@ -516,6 +518,20 @@ export const missionMethods = {
       /** The task that the change was made from. Fails with `conflict` when it is another. */
       ifUnchanged: freeText(missionLimits.detail).optional(),
     }),
+    result: z.object({}),
+  },
+  /** Makes a session of the person a thread. One that is a thread of this mission already is returned as it is. */
+  "missions.addSession": {
+    params: one.extend({
+      session: entityIdSchema,
+      /** Whether its permission mode may be lowered to one that the mission allows. */
+      lowerMode: z.boolean().optional(),
+    }),
+    result: z.object({ thread: missionIdSchema }),
+  },
+  /** Takes a thread that was moved in out of the mission. Its sessions stay as they are. */
+  "missions.takeOut": {
+    params: one.extend({ thread: missionIdSchema }),
     result: z.object({}),
   },
   /**

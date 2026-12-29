@@ -217,6 +217,72 @@ class ThreadLinesTest : ProjectChatFixture() {
     }
 
     @Test
+    fun aSessionThatWasMovedInOrTakenOutHasALineOfItsOwn() = runTest {
+        open(
+            listOf(
+                ask(1, "Begin"),
+                say(2, "On it."),
+                line(3, MOVED_ACT, cart),
+                line(4, LEFT_ACT, "gone" to "The old basket", session = "two"),
+            )
+        )
+        openChat()
+        assertEquals("Moved into the project: The cart, working", heard("cart"))
+        assertEquals("Left the project: The old basket", heard("gone"))
+        tag("item-l3").assertExists()
+        tag("item-l4").assertExists()
+        go("thread-line-${id("gone")}")
+        compose.onNodeWithText("Session two").assertExists()
+    }
+
+    private fun removed(name: String) = buildJsonObject {
+        put("id", id(name))
+        put("seq", 1)
+        put("kind", "mission-thread")
+        putJsonObject("data") { put("removed", true) }
+    }
+
+    private fun member(name: String, isMovedIn: Boolean) =
+        if (isMovedIn) member(name, name)
+        else FakeMachine.session(name).sessionData { put("title", "Session $name") }
+
+    @Test
+    fun anOpenSessionKeepsItsDraftWhenItIsMovedInAndTakenOut() = runTest {
+        val fake = open()
+        fake.change(member("mine", isMovedIn = false))
+        settle()
+        go("session-mine")
+        tag("message").performTextInput("Half a thought")
+        settle()
+        for (isMovedIn in listOf(true, false)) {
+            fake.change(member("mine", isMovedIn))
+            fake.change(
+                if (isMovedIn) thread("mine", "Session mine", "idle", "mine") else removed("mine")
+            )
+            settle()
+            compose.onNodeWithText("Session mine").assertExists()
+            tag("message").assertTextContains("Half a thought")
+        }
+    }
+
+    @Test
+    fun anOpenThreadKeepsItsDraftWhenItIsTakenOut() = runTest {
+        val fake = open(begun)
+        openChat()
+        go("thread-line-${id("cart")}")
+        tag("message").performTextInput("Half a thought")
+        settle()
+        fake.change(member("one", isMovedIn = false))
+        fake.change(removed("cart"))
+        settle()
+        compose.onNodeWithText("Session one").assertExists()
+        tag("message").assertTextContains("Half a thought")
+        systemBack()
+        settle()
+        assertEquals(0, compose.onAllNodesWithText("Session two").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun moreThanFourLinesFoldAndOpenInPlace() = runTest {
         val many = (1..6).map { "t$it" to "Thread $it" }
         open(

@@ -70,11 +70,14 @@ internal fun MissionNews.words(about: String? = null) =
 internal fun ItemContent.Threads.words(): String {
     val one = threads.size == 1
     val count = if (one) "a thread" else counted(threads.size.toLong(), "thread")
+    val sessions = if (one) "a session" else counted(threads.size.toLong(), "session")
     val what =
         when (act) {
             STARTED -> "Started $count"
             SENT -> "Wrote to $count"
             SUGGESTED_ACT -> "Suggested $count"
+            MOVED_ACT -> "Moved $sessions into the project"
+            LEFT_ACT -> "Took $count out"
             else -> if (one) "Thread" else "Threads"
         }
     return "$what: ${threads.joinToString { it.title }}"
