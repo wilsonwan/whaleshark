@@ -4,15 +4,20 @@ import { useSavedSetting } from "../saved-settings";
 import { Markdown } from "../markdown";
 import { hasFeature, useConnection } from "../sessions";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { ClosedPage } from "./ClosedPage";
 import type { OpenFile } from "./document";
 import type { FilesStore } from "./store";
 import { readTable } from "./table";
+
+const maxPageBytes = 4 * 1024 * 1024;
 
 function formatOf(file: OpenFile) {
   if (file.kind !== "text" || !file.size) return;
   const extension = /\.([^./]+)$/.exec(file.path)?.[1]?.toLowerCase();
   if (extension === "md" || extension === "markdown")
     return file.fitsInMemory ? "markdown" : undefined;
+  if (extension === "html" || extension === "htm")
+    return file.size <= maxPageBytes ? "html" : undefined;
   if (extension === "svg") return file.size <= maxReadSvgBytes ? "svg" : undefined;
   if (extension === "csv" || extension === "tsv") return extension;
 }
@@ -75,12 +80,13 @@ export function Shown({
 }: {
   file: OpenFile;
   store: FilesStore;
-  format: "markdown" | "csv" | "tsv";
+  format: "markdown" | "html" | "csv" | "tsv";
   quotable: boolean;
 }) {
   const text = file.text;
   const table = useMemo(
-    () => (format === "markdown" ? null : readTable(text, format === "csv" ? "," : "\t")),
+    () =>
+      format === "csv" || format === "tsv" ? readTable(text, format === "csv" ? "," : "\t") : null,
     [text, format],
   );
   const complete = file.next === null || table?.moreRows;
@@ -88,6 +94,7 @@ export function Shown({
     if (!complete) store.more();
   }, [complete, store, file, file.loading, file.next]);
   if (!complete) return null;
+  if (format === "html") return <ClosedPage path={file.path} text={text} />;
   if (!table)
     return (
       <div
