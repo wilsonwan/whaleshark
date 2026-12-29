@@ -190,6 +190,13 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
   const machines = fakeMachines([local, remote]);
   machines.part.server = (id) => (id === "local" ? here.server : there.server);
   let view: (view: unknown) => void = () => {};
+  const listeners = new Set<(revision: number) => void>();
+  let revision = 1;
+  let syncing = false;
+  function notifyBrowser() {
+    revision++;
+    for (const listener of listeners) listener(revision);
+  }
   const forwards: { id: number; remote: number; family?: number }[] = [];
   const loads: string[] = [];
   let refusesLoads = false;
@@ -210,10 +217,12 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
     );
   const request = vi.fn(async (call: Record<string, unknown>): Promise<unknown> => {
     if (call.action === "create") {
+      if (syncing) return;
       const { remote, family } = call as { remote: number; family?: number };
       const known = forwards.find((one) => one.remote === remote && one.family === family);
       if (known) return known.id;
       forwards.push({ id: forwards.length + 1, remote, family });
+      notifyBrowser();
       return forwards.length;
     }
     if (call.action === "list")
@@ -222,9 +231,9 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
         session: call.session,
         route: call.route,
         name: "Forge",
-        revision: 1,
+        revision,
         connection: there.connection,
-        reason: null,
+        reason: syncing ? "syncing" : null,
         limit: null,
         windows: false,
         rows: forwards.map(({ id, remote, family }) => ({
@@ -247,7 +256,10 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
     ...readDesktop({
       browser: browser && {
         request,
-        onChange: () => () => {},
+        onChange(listener: (revision: number) => void) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
         onView: (listener: typeof view) => {
           view = listener;
           return () => {};
@@ -290,6 +302,10 @@ async function start({ on = forgeId, browser = true, features = pages, width = 1
     open,
     run,
     request,
+    setBrowserSyncing: (pending: boolean) => {
+      syncing = pending;
+      notifyBrowser();
+    },
     refuseLoads: (refuse: boolean) => (refusesLoads = refuse),
     connect: async (connected: boolean) => {
       if (connected) there.reconnect();
@@ -694,9 +710,17 @@ const page = {
 } as const;
 const browserTab = async () => act(async () => showToolsTab("browser"));
 
-async function projectActivity(session: string, { bottom = false, job = false } = {}) {
+async function projectActivity(
+  session: string,
+  { bottom = false, job = false, reconnect = false } = {},
+) {
   const app = await start({ features: [...servers, missionsFeature] });
   const { there, user } = app;
+  if (reconnect) {
+    await app.connect(false);
+    await app.connect(true);
+    app.setBrowserSyncing(true);
+  }
   const detail = friends().mission;
   const part = { ...detail.parts![0]!, session: "s2" };
   const mission = { ...detail.mission, session: "s1" };
@@ -707,7 +731,7 @@ async function projectActivity(session: string, { bottom = false, job = false } 
     ...(session === "s2" && { thread: part.id }),
   } as const;
   await act(async () => {
-    there.fake.changed(1, "e", 1, 2, [
+    there.fake.changed(there.connection, "e", 1, 2, [
       {
         kind: "mission",
         id: missionId,
@@ -732,7 +756,10 @@ async function projectActivity(session: string, { bottom = false, job = false } 
   if (bottom) act(() => updateLayout((state) => ({ ...state, bottom: true })));
   await waitFor(() => expect(there.fake.waiting()).toContain("missions.get"));
   await act(async () =>
-    there.fake.replyTo("missions.get", result({ ...detail, mission, parts: [part], files: [] })),
+    there.fake.replyTo(
+      "missions.get",
+      result({ ...detail, mission, parts: [part], files: [] }, there.connection),
+    ),
   );
   const id = forgeId + "/" + session;
   const conversation = document.querySelector<HTMLElement>(`[data-conversation="${id}"]`)!;
@@ -777,6 +804,30 @@ test.each(["s1", "s2"])(
     expect(currentView(getHistory())).toEqual(place);
   },
 );
+
+test("after reconnecting, project activity waits for the desktop directory before forwarding", async () => {
+  const { user, dialog, id, place, request, loads, setBrowserSyncing } = await projectActivity(
+    "s2",
+    {
+      reconnect: true,
+    },
+  );
+  const target = { machine: forgeId, session: "s2", route: 1 };
+  await user.click(await dialog.findByRole("button", { name: "localhost:4321" }));
+  expect(request).toHaveBeenCalledWith({ ...target, action: "list" });
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: "create" }));
+  expect(dialog.queryByText("Could not open the page.")).toBeNull();
+  expect(currentView(getHistory())).toEqual(place);
+  await act(async () => {
+    setBrowserSyncing(true);
+    setBrowserSyncing(false);
+  });
+  await waitFor(() => expect(loads).toEqual(["http://127.0.0.1:40001/"]));
+  expect(request.mock.calls.filter(([call]) => call.action === "create")).toEqual([
+    [{ ...target, action: "create", connection: 2, remote: 4321 }],
+  ]);
+  expect(currentView(getHistory())).toEqual({ kind: "session", id });
+});
 
 test("selecting an address in activity opens the forwarded page, with a retry if loading fails", async () => {
   const { user, there, loads, request, refuseLoads } = await start({ features: servers });
