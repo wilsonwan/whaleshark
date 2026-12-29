@@ -68,14 +68,15 @@ function divider(before: UserMessage["turn"], after: UserMessage["turn"], names:
 }
 
 /**
- * The first sequence that uses turn markers, or Infinity for imported history alone. Pass the
- * session's creation time when the opening page is missing and a turn may already be in progress.
+ * The first sequence that uses turn markers, or Infinity for unmarked history. A marker
+ * before session creation covers the whole import, even when its first question is missing.
  */
-export function markedTurnsFrom(items: readonly TimelineItem[], created = Infinity) {
-  return (
-    items.find((item) => beginsTurn(item) || (item.kind === "user" && item.time >= created))?.seq ??
-    Infinity
+export function markedTurnsFrom(items: readonly TimelineItem[], created = 0, hasOlder = false) {
+  const first = items.find(
+    (item) => beginsTurn(item) || (hasOlder && item.kind === "user" && item.time >= created),
   );
+  if (first?.kind === "user" && first.turn && first.time < created) return 0;
+  return first?.seq ?? Infinity;
 }
 
 export function opensMinimalTurn(item: TimelineItem | undefined, markedFrom: number) {

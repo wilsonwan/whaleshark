@@ -3101,6 +3101,62 @@ describe("the timeline in the app", () => {
       expect(controls[0]!.getAttribute("aria-expanded")).toBe("false");
     });
 
+    test.each([
+      ["opening question", "Count the rows"],
+      ["omission notice", "Earlier messages were left out."],
+    ])(
+      "Minimal keeps an imported correction with both commands as the %s loads",
+      async (start, text) => {
+        setUp({
+          sessions: [session("a", { created: T0 })],
+          items: [
+            start === "opening question"
+              ? firstQuestion(text)
+              : { id: "omitted", kind: "notice", text, time: 0 },
+            ...Array.from({ length: 50 }, (_, i) => toolDraft(`p${i}`, command(`read ${i}`))),
+            toolDraft("c1", command("count rows")),
+            agentDraft("progress", "Checking the total"),
+            userDraft("correction", "Skip the header", 0),
+            toolDraft("c2", command("count data")),
+            agentDraft("a1", "Twelve rows"),
+            {
+              id: "u2",
+              kind: "user",
+              text: "How many columns?",
+              turn: { model: null, effort: null },
+              time: 0,
+            },
+            toolDraft("c3", command("count columns")),
+            agentDraft("a2", "Three columns"),
+          ],
+        });
+        act(() => writeSavedSetting("reader.mode", "Minimal"));
+        const region = await open();
+        const chat = within(region);
+        fakeScroll(region, { scrollHeight: 5000, clientHeight: 500 });
+        expect(chat.queryByText(text)).toBeNull();
+        expect(chat.getByText("Skip the header")).toBeTruthy();
+        expect(chat.queryByText("Checking the total")).toBeNull();
+        expect(chat.getByText("Twelve rows")).toBeTruthy();
+        expect(chat.getByText("Three columns")).toBeTruthy();
+        const controls = chat.getAllByRole("button", { name: "Show steps" });
+        expect(controls).toHaveLength(2);
+        fireEvent.click(controls[0]!);
+        expect(chat.getByRole("button", { name: "Ran count rows, done" })).toBeTruthy();
+        expect(chat.getByRole("button", { name: "Ran count data, done" })).toBeTruthy();
+        expect(chat.queryByRole("button", { name: "Ran count columns, done" })).toBeNull();
+        fireEvent.wheel(region, { deltaY: -100 });
+        fireEvent.scroll(region);
+        await act(() => vi.advanceTimersByTimeAsync(olderPageDelay));
+        expect(chat.getByText(text)).toBeTruthy();
+        expect(chat.queryByText("Checking the total")).toBeNull();
+        expect(chat.getByText("Ran 52 commands")).toBeTruthy();
+        expect(chat.queryByRole("button", { name: "Ran count columns, done" })).toBeNull();
+        fireEvent.click(chat.getByRole("button", { name: "Hide steps" }));
+        expect(chat.getAllByRole("button", { name: "Show steps" })).toHaveLength(2);
+      },
+    );
+
     test("Minimal keeps a failed command and opens the finished turn across updates in one click", async () => {
       setUp({
         items: [
@@ -3284,6 +3340,7 @@ describe("the timeline in the app", () => {
             time: T0,
           },
           { id: "empty", kind: "thinking", text: "", streaming: false, time: T0 },
+          { id: "blank", kind: "thinking", text: " \n ", streaming: false, time: T0 },
           agentDraft("a2", "No changes"),
         ],
       });

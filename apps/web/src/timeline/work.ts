@@ -229,4 +229,4 @@ export function activityOf(
 
 /** Whether opening the line would show more than it says. */
 export const hasMore = (steps: readonly StepRow[]) =>
-  steps.flatMap(itemsOf).some((item) => item.kind !== "thinking" || item.text !== "");
+  steps.flatMap(itemsOf).some((item) => item.kind !== "thinking" || item.text.trim() !== "");

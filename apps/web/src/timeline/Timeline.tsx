@@ -449,7 +449,7 @@ export function Timeline({
   );
   const shown = useMemo(() => {
     const markedFrom =
-      mode === "Minimal" ? markedTurnsFrom(all, hasOlder ? session.created : undefined) : undefined;
+      mode === "Minimal" ? markedTurnsFrom(all, session.created, hasOlder) : undefined;
     const rows = conversationRows({
       items:
         mode !== "Minimal" && running.size ? items.filter((item) => !running.has(item)) : items,

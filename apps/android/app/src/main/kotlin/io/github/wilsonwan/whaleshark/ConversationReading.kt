@@ -67,13 +67,18 @@ private class MinimalTurn(private val rows: List<ConversationRow>, previousKeys:
     }
 }
 
-private fun TimelineSnapshot.markedTurnsFrom(created: Long): Long {
+private fun TimelineSnapshot.markedTurnsFrom(created: Long?): Long {
     fun marked(item: TimelineItem) =
         item.content.opensTurn ||
-            (older || detached) && item.content is ItemContent.User && item.time >= created
-    return items.firstOrNull(::marked)?.seq
-        ?: liveTurn?.firstOrNull(::marked)?.seq
-        ?: Long.MAX_VALUE
+            (older || detached) &&
+                created != null &&
+                item.content is ItemContent.User &&
+                item.time >= created
+    val first =
+        items.firstOrNull(::marked) ?: liveTurn?.firstOrNull(::marked) ?: return Long.MAX_VALUE
+    val user = first.content as? ItemContent.User
+    if (created != null && first.time < created && user?.startsTurn == true) return 0L
+    return first.seq
 }
 
 internal fun TimelineItem.splitsMinimalTurn(markedFrom: Long) =
@@ -125,7 +130,7 @@ internal class ConversationPage(
     val mode: ReaderMode = ReaderMode.BALANCED,
     coordinator: Boolean = false,
     side: Boolean = false,
-    created: Long = Long.MAX_VALUE,
+    created: Long? = null,
 ) {
     private val boundary = snapshot.pageBoundary.takeIf { mode == ReaderMode.MINIMAL }
     private val markedFrom =

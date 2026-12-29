@@ -570,6 +570,41 @@ class ConversationRulesTest {
     }
 
     @Test
+    fun importedCorrectionKeepsBothCommandsEvenBeforeTheOpeningQuestionLoads() {
+        val correction = ItemContent.User("Skip the header")
+        val source =
+            snapshot(
+                user.copy(text = "Count the rows"),
+                command,
+                reply.copy(text = "Checking the total"),
+                correction,
+                run(Tool.Command("count data", none, 0)),
+                reply.copy(text = "Twelve rows"),
+                user.copy(text = "How many columns?"),
+                read,
+                reply.copy(text = "Three columns"),
+            )
+        val tail = source.copy(items = source.items.drop(1), older = true, pageBoundary = 1)
+        val partial = ConversationPage(tail, mode = ReaderMode.MINIMAL, created = 900L)
+        val visible = partial.shown(true, false)
+        assertEquals(listOf("i3", "i1", "i5", "i6", "i7", "i8"), visible.map { it.item.id })
+        val key = visible[1].key
+        val commands = listOf(source.items[1], source.items[4])
+        assertEquals(commands, partial.opened(key, visible)?.steps)
+        val question = source.items.first()
+        val notice = question.copy(content = ItemContent.Notice("Earlier messages were left out."))
+        for (opening in listOf(question, notice)) {
+            val history = source.copy(items = listOf(opening) + tail.items)
+            val complete =
+                ConversationPage(history, partial.keys, ReaderMode.MINIMAL, created = 900L)
+            val rows = complete.shown(true, false)
+            assertEquals(listOf("i0") + visible.map { it.item.id }, rows.map { it.item.id })
+            assertEquals(commands, complete.opened(key, rows)?.steps)
+            assertEquals(listOf(source.items[7]), complete.opened(rows[5].key, rows)?.steps)
+        }
+    }
+
+    @Test
     fun steeringKeepsTheLatestUpdateAndAllWorkUntilTheTurnEnds() {
         val steer = ItemContent.User("Include the last page")
         val source = snapshot(user, command, reply, steer, read)

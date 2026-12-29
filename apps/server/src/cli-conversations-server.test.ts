@@ -331,6 +331,7 @@ test.each(["Chart a route", ""])(
       ...(!preview ? [{ kind: "agent", text: "First reply" }] : []),
       {
         kind: "user",
+        turn: { model: null, effort: null },
         text: preview
           ? preview + "\nImage\nMiddle\nTomorrow"
           : Array<string>(12).fill("Image").join("\n"),
