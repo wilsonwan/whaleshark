@@ -17,6 +17,7 @@ import io.github.wilsonwan.whaleshark.protocol.CHANGED_SETTINGS
 import io.github.wilsonwan.whaleshark.protocol.CHANGE_NOTICES
 import io.github.wilsonwan.whaleshark.protocol.CHECKED_SESSION_ACTIONS
 import io.github.wilsonwan.whaleshark.protocol.CLI_CONVERSATIONS
+import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.COMPUTER_USE
 import io.github.wilsonwan.whaleshark.protocol.CONVERSATION_SEARCH
 import io.github.wilsonwan.whaleshark.protocol.CUSTOM_ACP
@@ -321,6 +322,7 @@ fun phoneFeatures(visuals: VisualDrawing? = null) =
         PROJECT_CHOICES,
         PROJECT_REMOVAL_COUNT,
         FOLDER_COMMANDS,
+        COMMAND_PAGES,
         FOLDER_PINS,
         SavedSettings.FEATURE,
         SavedSettings.KEPT_FILTERS,

@@ -43,21 +43,25 @@ fun iconChoices(project: String) =
 const val FOLDER_COMMANDS = "folder-commands"
 const val MAX_FOLDER_COMMANDS = 20
 
-data class FolderCommand(val name: String, val line: String) {
-    internal fun json() = buildJsonObject {
+/** [page] is the full address of its page, or null when it has none. */
+data class FolderCommand(val name: String, val line: String, val page: String? = null) {
+    internal fun json(pages: Boolean = false) = buildJsonObject {
         put("name", name)
         put("line", line)
+        if (pages) put("page", page)
     }
 }
 
+/** With [pages], for a server that has [COMMAND_PAGES], each command says which page it has. */
 fun setFolderCommands(
     project: String,
     commands: List<FolderCommand>,
     expectedCommands: List<FolderCommand>,
+    pages: Boolean,
 ) =
     choose(project) {
-        putJsonArray("commands") { commands.forEach { add(it.json()) } }
-        putJsonArray("expectedCommands") { expectedCommands.forEach { add(it.json()) } }
+        putJsonArray("commands") { commands.forEach { add(it.json(pages)) } }
+        putJsonArray("expectedCommands") { expectedCommands.forEach { add(it.json(pages)) } }
     }
 
 internal fun choose(project: String, choice: JsonObjectBuilder.() -> Unit) =

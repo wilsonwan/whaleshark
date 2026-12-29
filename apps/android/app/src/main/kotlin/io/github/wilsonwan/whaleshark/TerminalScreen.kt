@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -45,11 +49,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.wilsonwan.whaleshark.connection.MachineState.Connected
+import io.github.wilsonwan.whaleshark.protocol.COMMAND_PAGES
 import io.github.wilsonwan.whaleshark.protocol.EntityData
 import io.github.wilsonwan.whaleshark.protocol.FOLDER_COMMANDS
 import io.github.wilsonwan.whaleshark.protocol.FolderCommand
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.TerminalRecord
 import io.github.wilsonwan.whaleshark.protocol.TerminalState
 import io.github.wilsonwan.whaleshark.theme.ColorTokens
@@ -59,6 +66,7 @@ import io.github.wilsonwan.whaleshark.theme.LocalWhalesharkColors
 import io.github.wilsonwan.whaleshark.theme.terminalPalette
 
 private const val SELECTED = 0.3f
+private val pageFeatures = listOf(COMMAND_PAGES, PORT_STREAMS, SESSION_PORTS)
 
 @Composable
 internal fun TerminalRoute(
@@ -95,14 +103,27 @@ internal fun TerminalRoute(
     }
     val row = machine.directory().session(id)?.data as? EntityData.Session
     val project = row?.project?.let { projectOf(sessions, it) }
+    val commands =
+        if (connection != null && FOLDER_COMMANDS in connection.features && row?.archivedAt == null)
+            project?.commands.orEmpty()
+        else emptyList()
+    val page =
+        if (connection != null && connection.features.containsAll(pageFeatures))
+            terminals.shown?.record?.page(commands)
+        else null
+    LaunchedEffect(terminals, page, active, connection, lifecycle) {
+        if (active && page != null && connection != null)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                terminals.await(connection, page)
+            }
+    }
     val composer = sessions.composer?.takeIf { it.id == id && row?.archivedAt == null }
     TerminalScreen(
         terminals,
         sessions.name.takeIf { connection == null },
         listOfNotNull(project?.name, sessions.name).joinToString(" · "),
-        if (connection != null && FOLDER_COMMANDS in connection.features && row?.archivedAt == null)
-            project?.commands.orEmpty()
-        else emptyList(),
+        commands,
+        page,
         composer?.let {
             { excerpt ->
                 it.ask(excerpt)
@@ -120,8 +141,9 @@ internal fun TerminalRoute(
 }
 
 /**
- * [awayFrom] names the computer while there is no connection to it. With [ask] the lines of a
- * terminal can go beside the message of the session.
+ * [awayFrom] names the computer while there is no connection to it. [page] belongs to the command
+ * of the shown terminal. With [ask] the lines of a terminal can go beside the message of the
+ * session.
  */
 @Composable
 internal fun TerminalScreen(
@@ -129,6 +151,7 @@ internal fun TerminalScreen(
     awayFrom: String?,
     place: String,
     commands: List<FolderCommand>,
+    page: CommandPage?,
     ask: ((Excerpt) -> Unit)?,
     canForward: Boolean,
     browse: (String) -> Unit,
@@ -187,6 +210,18 @@ internal fun TerminalScreen(
     ) {
         if (multiple && !inlineTabs) TerminalTabs(terminals, shown?.record)
         Notes(terminals, awayFrom)
+        if (page != null && WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+            val address = page.address
+            val name = address.origin.authority
+            SlimLine(
+                if (terminals.answered == page) "$name is ready." else "Waiting for $name.",
+                "Open page",
+                "terminal-page",
+                announced = true,
+            ) {
+                browse(address.url)
+            }
+        }
         when {
             shown == null -> NoTerminal(terminals, awayFrom == null)
             shown.record.state == TerminalState.LOST ->

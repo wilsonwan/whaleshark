@@ -7,6 +7,7 @@ import android.view.WindowInsets
 import androidx.compose.ui.test.*
 import androidx.compose.ui.unit.dp
 import io.github.wilsonwan.whaleshark.protocol.PORT_STREAMS
+import io.github.wilsonwan.whaleshark.protocol.SESSION_PORTS
 import io.github.wilsonwan.whaleshark.protocol.TerminalSize
 import io.github.wilsonwan.whaleshark.sessions.FakeMachine
 import io.github.wilsonwan.whaleshark.sessions.ScriptedTerminals
@@ -32,6 +33,7 @@ internal fun ShellFixture.showKeyboardInsets(height: Int, statusBar: Int = 0) {
 
 private val shownLines =
     listOf("$ pnpm dev", "starting", "", "Error: port in use", "  at server.ts", "")
+private val pageFeatures = listOf("folder-commands", "command-pages", PORT_STREAMS, SESSION_PORTS)
 private const val FORGET = "\u0018\u001b[?1049l\u001bc\u001b[3J"
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -697,6 +699,157 @@ class TerminalScreenTest : ShellFixture() {
         systemBack()
         settle()
         tag("conversation").assertIsDisplayed()
+    }
+
+    private var ports = emptyList<Int>()
+
+    private suspend fun TestScope.enterWithPage(
+        page: String? = "http://localhost:5173/admin",
+        features: List<String> = pageFeatures,
+        state: ScriptedTerminals.(JsonObject) -> Unit = { runs("a", it) },
+    ) {
+        val command = buildJsonObject {
+            put("name", "Dev")
+            put("line", "make dev")
+        }
+        val saved =
+            if (page == null) command else JsonObject(command + ("page" to JsonPrimitive(page)))
+        val folder = FakeMachine.project().sessionData { put("commands", JsonArray(listOf(saved))) }
+        val settings = FakeMachine.settings("allowPortForwardStreams" to JsonPrimitive(true))
+        fake = FakeMachine(backgroundScope, listOf(folder, FakeMachine.session("s1"), settings))
+        fake.features += features
+        fake.answers("ports.list") {
+            buildJsonObject {
+                putJsonArray("ports") { for (port in ports) addJsonObject { put("port", port) } }
+            }
+        }
+        terminals = ScriptedTerminals(fake)
+        terminals.offer()
+        terminals.add("a", "Dev")
+        terminals.state(command)
+        openList(fake)
+        visit()
+    }
+
+    private val looks
+        get() = fake.params("ports.list").size
+
+    private fun TestScope.after(seconds: Int) {
+        repeat(seconds) {
+            testScheduler.advanceTimeBy(1000)
+            compose.mainClock.advanceTimeBy(1000)
+            flush()
+        }
+    }
+
+    @Test
+    fun theLineWaitsForThePageAndOpensItInTheBrowser() = runTest {
+        enterWithPage()
+        compose.onNodeWithText("Waiting for localhost:5173.").assertIsDisplayed()
+        assertEquals(1, looks)
+        ports = listOf(3000)
+        after(10)
+        assertEquals(4, looks)
+        compose.onNodeWithText("Waiting for localhost:5173.").assertExists()
+        ports = listOf(5173)
+        after(3)
+        compose.onNodeWithText("localhost:5173 is ready.").assertIsDisplayed()
+        val found = looks
+        after(9)
+        assertEquals(found, looks)
+
+        showKeyboardInsets(300)
+        settle()
+        tag("terminal-page").assertDoesNotExist()
+        showKeyboardInsets(0)
+        settle()
+        tap("terminal-page")
+        settle()
+        tag("browser-page").assertIsDisplayed()
+        assertEquals(listOf("load http://localhost:5173/admin"), pages.made.single().did)
+        systemBack()
+        settle()
+        tag("terminal-screen").assertIsDisplayed()
+        compose.onNodeWithText("localhost:5173 is ready.").assertIsDisplayed()
+
+        terminals.exited("a", 3)
+        settle()
+        tag("terminal-page").assertDoesNotExist()
+        compose.onNodeWithText("Process exited with code 3").assertExists()
+    }
+
+    @Test
+    fun thePageOpensBeforeItIsReadyAndTheLooksRestMeanwhile() = runTest {
+        enterWithPage()
+        tap("terminal-page")
+        settle()
+        tag("browser-page").assertIsDisplayed()
+        val before = looks
+        after(9)
+        assertEquals(before, looks)
+        systemBack()
+        settle()
+        compose.onNodeWithText("Waiting for localhost:5173.").assertIsDisplayed()
+        assertEquals(before + 1, looks)
+        fake.drop()
+        settle()
+        tag("terminal-page").assertDoesNotExist()
+        after(9)
+        assertEquals(before + 1, looks)
+        fake.connect()
+        ports = listOf(5173)
+        after(3)
+        compose.onNodeWithText("localhost:5173 is ready.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aCommandWithoutAPageForThisPhoneHasNoLine() = runTest {
+        enterWithPage(page = null)
+        tag("terminal-screen").assertIsDisplayed()
+        tag("terminal-page").assertDoesNotExist()
+        assertEquals(0, looks)
+    }
+
+    @Test
+    fun anEncryptedPageHasNoLine() = runTest {
+        enterWithPage(page = "https://localhost:5173/")
+        tag("terminal-page").assertDoesNotExist()
+        assertEquals(0, looks)
+    }
+
+    @Test
+    fun anotherTerminalAndAnEndedCommandHaveNoLine() = runTest {
+        enterWithPage { add("b", "Terminal 2") }
+        tag("terminal-page").assertDoesNotExist()
+        terminals.exited(
+            "a",
+            0,
+            buildJsonObject {
+                put("name", "Dev")
+                put("line", "make dev")
+            },
+        )
+        settle()
+        tag("terminal-page").assertDoesNotExist()
+        assertEquals(0, looks)
+    }
+
+    @Test
+    fun theLineNeedsPortsStreamsAndPages() = runTest {
+        enterWithPage(features = pageFeatures - SESSION_PORTS)
+        tag("terminal-page").assertDoesNotExist()
+        fake.features -= PORT_STREAMS
+        fake.features += SESSION_PORTS
+        fake.drop()
+        fake.connect()
+        after(3)
+        tag("terminal-page").assertDoesNotExist()
+        assertEquals(0, looks)
+        fake.features += PORT_STREAMS
+        fake.drop()
+        fake.connect()
+        after(3)
+        tag("terminal-page").assertExists()
     }
 
     @Test

@@ -1,3 +1,4 @@
+import { endCommandPage } from "./command-pages";
 import { Pane } from "./Pane";
 import { List } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -50,6 +51,7 @@ export function useBrowserTab(session: Session | null) {
     label: shared ? <span className="text-accent">Browser · {shared}</span> : "Browser",
     close() {
       const parsed = id && splitId(id);
+      if (id) endCommandPage(id);
       if (parsed && route) pane?.closeTab({ machine: parsed.machine, session: parsed.id, route });
     },
   };

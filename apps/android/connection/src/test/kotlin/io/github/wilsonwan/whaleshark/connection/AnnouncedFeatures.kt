@@ -119,6 +119,7 @@ internal val announcedFeatures =
         "project-choices",
         "project-removal-count",
         "folder-commands",
+        "command-pages",
         "folder-pins",
         "saved-settings",
         "kept-filters",

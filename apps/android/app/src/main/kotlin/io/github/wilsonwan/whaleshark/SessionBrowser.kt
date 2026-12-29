@@ -26,7 +26,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** How often the ports are looked up while the page with them is on the screen. */
-private val lookEvery = 3.seconds
+internal val portsLookEvery = 3.seconds
+internal const val ENCRYPTED_PAGE = "Pages with https do not open here. Try http."
 private const val JPEG_QUALITY = 85
 
 private fun Bitmap.encoded(): Pair<ByteArray, String> {
@@ -113,7 +114,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
             .collectLatest { choosing ->
                 while (choosing) {
                     look(connection)
-                    delay(lookEvery)
+                    delay(portsLookEvery)
                 }
             }
     }
@@ -132,7 +133,7 @@ internal class SessionBrowser(private val machine: MachineSessions, private val 
         notice = null
         when (val asked = webAddress(text)) {
             is WebAddress.Here -> open(asked)
-            WebAddress.Encrypted -> notice = "Pages with https do not open here. Try http."
+            WebAddress.Encrypted -> notice = ENCRYPTED_PAGE
             is WebAddress.Web -> notice = "Only pages of programs on $computer open here."
             WebAddress.Unreadable -> notice = "Type a port, or an address such as localhost:3000."
         }

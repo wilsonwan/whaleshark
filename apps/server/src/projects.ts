@@ -5,8 +5,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   agentVariablesSchema,
-  folderCommandsSchema,
-  type FolderCommand,
+  savedCommandsSchema,
+  type CommandChoice,
+  type SavedCommand,
   type AgentVariable,
   copyIgnoredSchema,
   type ProjectGitText,
@@ -76,7 +77,7 @@ export interface SharedAs {
 
 /** What a person chose for one project. Each is absent while it follows this server. */
 export interface ProjectChoices {
-  commands?: FolderCommand[];
+  commands?: SavedCommand[];
   startAgent?: NewSessionAgent;
   startMode?: PermissionMode;
   icon?: string;
@@ -377,23 +378,25 @@ export class Projects {
   setChoices({
     project: id,
     expectedCommands,
+    commands,
     ...sent
   }: ParsedParams<"projects.setChoices">): StoredProject {
     const current = this.#byId.get(id);
     if (!current) {
       throw new MethodError(errorCode.notFound, `No folder has the id ${quote(id, 200)}`);
     }
-    if (
-      sent.commands &&
-      expectedCommands &&
-      !isDeepStrictEqual(current.choices?.commands ?? [], expectedCommands)
-    ) {
+    const saved = current.choices?.commands ?? [];
+    if (commands && expectedCommands && !sameCommands(saved, expectedCommands)) {
       throw new MethodError(errorCode.conflict, "Commands changed. Check the list and try again.");
     }
-    const choices = withoutNull({ ...current.choices, ...sent });
+    const choices = withoutNull({
+      ...current.choices,
+      ...sent,
+      ...(commands && { commands: withPages(commands, saved) }),
+    });
     if (isDeepStrictEqual(choices, current.choices ?? {})) return current;
     this.#transaction((db) => {
-      if (sent.commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
+      if (commands !== undefined) keepValue(db, "folder-commands:" + id, choices.commands);
       if (sent.gitText !== undefined) keepValue(db, "git-text:" + id, choices.gitText);
       db.prepare("UPDATE projects SET start_agent = ?, start_mode = ?, icon = ? WHERE id = ?").run(
         choices.startAgent ? JSON.stringify(choices.startAgent) : null,
@@ -526,10 +529,37 @@ function withoutNull({
   };
 }
 
+/** Compares the page only of the commands that were sent with one, or with null. */
+function sameCommands(saved: readonly SavedCommand[], expected: readonly CommandChoice[]) {
+  return (
+    saved.length === expected.length &&
+    saved.every(({ name, line, page = null }, i) => {
+      const other = expected[i]!;
+      return (
+        name === other.name &&
+        line === other.line &&
+        (other.page === undefined || other.page === page)
+      );
+    })
+  );
+}
+
+/** The commands to save. One that was sent without `page` keeps the page it had, also when renamed. */
+function withPages(sent: readonly CommandChoice[], saved: readonly SavedCommand[]) {
+  const names = new Set(sent.map(({ name }) => name));
+  return sent.map(({ name, line, page }): SavedCommand => {
+    const before =
+      saved.find((command) => command.name === name) ??
+      saved.find((command) => command.line === line && !names.has(command.name));
+    const kept = page === undefined ? before?.page : page;
+    return { name, line, ...(kept && { page: kept }) };
+  });
+}
+
 /** What a row holds of `ProjectChoices`, without a value that this server cannot read. */
 function storedChoices(row: Record<string, unknown>): ProjectChoices {
   return withoutNull({
-    commands: folderCommandsSchema.safeParse(parseJson(row.commands)).data,
+    commands: savedCommandsSchema.safeParse(parseJson(row.commands)).data,
     startAgent: newSessionAgentUpdateSchema.safeParse(parseJson(row.start_agent)).data,
     startMode: permissionModeSchema.safeParse(row.start_mode).data,
     icon: projectIconSchema.safeParse(row.icon).data,

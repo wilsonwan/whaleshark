@@ -73,7 +73,7 @@ import {
 import { diagnosticsFeature } from "./diagnostics.ts";
 import { recordFeature } from "./record.ts";
 import { recordReceiverFeature } from "./record-receiver.ts";
-import { folderCommandsFeature } from "./folder-commands.ts";
+import { commandPagesFeature, folderCommandsFeature } from "./folder-commands.ts";
 import { projectRemovalCountFeature } from "./projects.ts";
 import { projectChoicesFeature } from "./project-choices.ts";
 import { projectPlacesFeature, projectRelocationFeature } from "./project-places.ts";
@@ -280,6 +280,7 @@ export const supportedFeatures: readonly string[] = [
   projectChoicesFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  commandPagesFeature,
   folderPinsFeature,
   goingBackFeature,
   guardedEditsFeature,
@@ -470,6 +471,7 @@ export const androidAppName = "whaleshark-android";
  * with `projects.relocate`.
  * `skills`: it finds the skills of an agent before it starts with `skills.list`.
  * `folder-commands`: saves commands with `projects.setChoices` and runs one with `terminals.create`.
+ * `command-pages`: a saved command has the address of its page in `page`.
  * `project-choices`: a project keeps the agent, model and permission mode of its new sessions and its
  * icon, with `projects.setChoices` and `projects.icons`.
  * `project-removal-count`: `projects.remove` checks the confirmed session count.
@@ -669,6 +671,7 @@ export const serverFeatures: readonly string[] = [
   projectChoicesFeature,
   projectRemovalCountFeature,
   folderCommandsFeature,
+  commandPagesFeature,
   folderPinsFeature,
   goingBackFeature,
   guardedEditsFeature,

@@ -1,6 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { currentView, getHistory, type View } from "../history/history";
-import { updateLayout, withTools } from "../layout/layout";
+import { getLayout, updateLayout, withTools } from "../layout/layout";
 
 export type ToolsTab =
   | "git"
@@ -44,11 +44,21 @@ export function getToolsTabShows(): number {
   return shows;
 }
 
+let opensQuietly = false;
+
+/** Whether the pane that just opened leaves the focus where it is. Answers so once. */
+export function takeQuietOpening() {
+  const quietly = opensQuietly;
+  opensQuietly = false;
+  return quietly;
+}
+
 const inProject = () => currentView(getHistory()).kind === "mission";
 
 /** Does nothing on the page of a project, which has no tools pane. */
-export function showToolsTab(tab: ToolsTab) {
+export function showToolsTab(tab: ToolsTab, { keepFocus = false } = {}) {
   if (inProject()) return;
+  opensQuietly = keepFocus && !getLayout().state.tools;
   shows++;
   selectToolsTab(tab);
   for (const listener of listeners) listener();

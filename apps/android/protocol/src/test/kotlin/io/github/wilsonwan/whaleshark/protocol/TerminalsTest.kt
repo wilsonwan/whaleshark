@@ -1,5 +1,6 @@
 package io.github.wilsonwan.whaleshark.protocol
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -41,13 +42,101 @@ class TerminalsTest {
     @Test
     fun savedCommandGoesToItsSessionExactlyAsChosen() {
         val command = FolderCommand("Build", "make all")
-        val saved = setFolderCommands("p", listOf(command), emptyList()).params
+        val saved = setFolderCommands("p", listOf(command), emptyList(), pages = false).params
         assertEquals("[]", saved["expectedCommands"].toString())
         assertEquals("[{\"name\":\"Build\",\"line\":\"make all\"}]", saved["commands"].toString())
         val target = FileTarget.Session("s")
         val size = TerminalSize(80, 24)
         assertNull(createTerminal(target, size).params["command"])
         assertEquals(command.json(), createTerminal(target, size, command).params["command"])
+    }
+
+    private val page = "http://localhost:5173/admin"
+
+    @Test
+    fun thePageOfACommandIsSavedAndNeverSentToATerminal() {
+        val dev = FolderCommand("Dev", "make dev", page)
+        val saved = setFolderCommands("p", listOf(dev), listOf(dev.copy(page = null)), pages = true)
+        assertEquals(
+            """[{"name":"Dev","line":"make dev","page":"$page"}]""",
+            saved.params["commands"].toString(),
+        )
+        assertEquals(
+            """[{"name":"Dev","line":"make dev","page":null}]""",
+            saved.params["expectedCommands"].toString(),
+        )
+        val withoutPages = """{"name":"Dev","line":"make dev"}"""
+        assertEquals(
+            "[$withoutPages]",
+            setFolderCommands("p", listOf(dev), listOf(dev), pages = false)
+                .params["expectedCommands"]
+                .toString(),
+        )
+        val started = createTerminal(FileTarget.Session("s"), TerminalSize(80, 24), dev)
+        assertEquals(withoutPages, started.params["command"].toString())
+    }
+
+    @Test
+    fun aPageThatCannotBeReadLeavesTheCommand() {
+        fun read(page: String): FolderCommand {
+            val command = """{"name":"Dev","line":"make dev"$page}"""
+            val data = """{"name":"shop","path":"/shop","commands":[$command]}"""
+            return readProject(Fields(Json.parseToJsonElement(data).jsonObject, ""))
+                .commands!!
+                .single()
+        }
+        val dev = FolderCommand("Dev", "make dev")
+        assertEquals(dev, read(""))
+        assertEquals(dev.copy(page = page), read(""","page":"$page""""))
+        for (value in
+            listOf(
+                "null",
+                "5173",
+                "true",
+                "{}",
+                "[]",
+                "\"\"",
+                "\"5173\"",
+                "\"http://example.com/\"",
+                "\"http://localhost:0/\"",
+                "\"http://localhost:5173/a b\"",
+                "\"http://me@localhost:5173/\"",
+                "\"ftp://localhost/\"",
+                "\"$page/${"a".repeat(2048)}\"",
+            )) assertEquals(value, dev, read(""","page":$value"""))
+    }
+
+    @Test
+    fun whatAPersonTypesBecomesAFullAddress() {
+        for ((typed, address) in
+            listOf(
+                "5173" to "http://localhost:5173/",
+                " localhost:5173 " to "http://localhost:5173/",
+                "localhost" to "http://localhost/",
+                "localhost:3000/admin" to "http://localhost:3000/admin",
+                "0.0.0.0:3000" to "http://localhost:3000/",
+                "127.0.0.1:3000?a=1#b" to "http://127.0.0.1:3000/?a=1#b",
+                "HTTP://[::1]:8080/A" to "http://[::1]:8080/A",
+                "https://LocalHost:8443/é" to "https://localhost:8443/%C3%A9",
+            )) assertEquals(address, readCommandPage(typed))
+        for (typed in
+            listOf(
+                "",
+                "0",
+                "65536",
+                "123456",
+                "localhost:",
+                "localhost:70000",
+                "example.com",
+                "http://192.168.1.4:3000",
+                "localhost.example.com:80",
+                "me:secret@localhost:3000",
+                "localhost:3000/a b",
+                "localhost:3000\\a",
+                "localhost:3000/\u0007",
+                "file:///etc/hosts",
+                "5173/" + "a".repeat(2048),
+            )) assertNull(typed, readCommandPage(typed))
     }
 
     private val events = ExportedExamples.table("events")
