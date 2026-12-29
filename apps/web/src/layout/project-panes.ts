@@ -1,0 +1,182 @@
+import { useLayoutEffect, useSyncExternalStore } from "react";
+import { closeSidebarOver, getLayout, projectOverlay, setProjectAtSide, useLayout } from "./layout";
+
+export const projectPanesKey = "whaleshark.project-panes";
+/** The most projects whose pane is kept. Those changed longest ago go first. */
+export const keptProjectPanes = 200;
+
+/** How a person arranged the pane of one project. */
+export interface ProjectPaneChoice {
+  open: boolean;
+  /** What the pane takes of the room that it has with the chat, between 0 and 1. */
+  share: number;
+  tab: string;
+  /** The tabs that were opened by hand. */
+  added: readonly string[];
+}
+
+const initial: ProjectPaneChoice = Object.freeze({
+  open: true,
+  share: 0.4,
+  tab: "threads",
+  added: [],
+});
+
+type Entries = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Entries =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function storedEntries(): Entries {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(projectPanesKey) ?? "null");
+    return isRecord(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function choiceIn(entry: unknown): ProjectPaneChoice {
+  const { open, share, tab, added } = isRecord(entry) ? entry : {};
+  return {
+    open: typeof open === "boolean" ? open : initial.open,
+    share: typeof share === "number" && share > 0 && share < 1 ? share : initial.share,
+    tab: typeof tab === "string" ? tab : initial.tab,
+    added: Array.isArray(added)
+      ? added.filter((name): name is string => typeof name === "string")
+      : initial.added,
+  };
+}
+
+/** What this window shows. It does not follow what another window stores. */
+const known = new Map<string, ProjectPaneChoice>();
+/** What storage did not take yet. */
+const unsaved = new Map<string, Partial<ProjectPaneChoice>>();
+/** The project whose pane stands in the place of its chat, and whether the window has no room for both. */
+let covered: { project: string; narrow: boolean } | null = null;
+const listeners = new Set<() => void>();
+
+function announce() {
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function projectPaneOf(project: string): ProjectPaneChoice {
+  const choice = known.get(project) ?? choiceIn(storedEntries()[project]);
+  known.set(project, choice);
+  return choice;
+}
+
+function save() {
+  const entries = storedEntries();
+  for (const [project, change] of unsaved) {
+    const before = entries[project];
+    delete entries[project];
+    entries[project] = { ...(isRecord(before) && before), ...change };
+  }
+  const kept = Object.entries(entries).slice(-keptProjectPanes);
+  try {
+    localStorage.setItem(projectPanesKey, JSON.stringify(Object.fromEntries(kept)));
+    unsaved.clear();
+  } catch {
+    return;
+  }
+}
+
+/** Changes the pane of a project. It is stored unless `persist` is false, as while it is dragged. */
+export function changeProjectPane(
+  project: string,
+  change: Partial<ProjectPaneChoice>,
+  { persist = true }: { persist?: boolean } = {},
+) {
+  known.set(project, { ...projectPaneOf(project), ...change });
+  if (persist) {
+    const waiting = unsaved.get(project);
+    unsaved.delete(project);
+    unsaved.set(project, { ...waiting, ...change });
+    save();
+  }
+  announce();
+}
+
+const isNarrow = () => projectOverlay(getLayout().window);
+
+/** Shows the pane of a project in the place of its chat, for this visit. */
+export function coverChat(project: string) {
+  covered = { project, narrow: isNarrow() };
+  announce();
+}
+
+/** Brings back the chat of a project whose pane stands in its place. */
+export function uncoverChat() {
+  if (covered === null) return;
+  covered = null;
+  announce();
+}
+
+const covers = (project: string) => covered?.project === project && covered.narrow === isNarrow();
+
+const isOpen = (project: string) => (isNarrow() ? covers(project) : projectPaneOf(project).open);
+
+function close(project: string) {
+  if (!isNarrow()) changeProjectPane(project, { open: false });
+  uncoverChat();
+}
+
+let atSide: string | null = null;
+
+/** The project that is on the page, or null. */
+export const projectOnPage = () => atSide;
+
+/** Opens or closes the pane of the project on the page. */
+export function toggleProjectPane() {
+  if (atSide === null) return;
+  if (isOpen(atSide)) return close(atSide);
+  if (!isNarrow()) return changeProjectPane(atSide, { open: true });
+  closeSidebarOver();
+  coverChat(atSide);
+}
+
+const none = () => null;
+
+/**
+  The pane of a project, or null without one. `onPage` says that the project itself is on the page,
+  and not Settings over it.
+*/
+export function useProjectPane(project: string | null, onPage: boolean) {
+  const narrow = projectOverlay(useLayout().window);
+  const shown = onPage ? project : null;
+  useLayoutEffect(() => {
+    atSide = shown;
+    setProjectAtSide(
+      shown === null ? null : { isOpen: () => isOpen(shown), close: () => close(shown) },
+    );
+    return () => {
+      atSide = null;
+      setProjectAtSide(null);
+    };
+  }, [shown]);
+  useLayoutEffect(() => uncoverChat, [project, narrow]);
+  const read = project === null ? none : () => projectPaneOf(project);
+  const choice = useSyncExternalStore(subscribe, read, read);
+  const isCovering = useSyncExternalStore(
+    subscribe,
+    () => project !== null && covers(project),
+    () => false,
+  );
+  return choice && { ...choice, covers: isCovering };
+}
+
+/** For tests: forgets what this window shows, as when it is opened again. */
+export function resetProjectPanes() {
+  known.clear();
+  unsaved.clear();
+  covered = null;
+  announce();
+}

@@ -1,5 +1,5 @@
-import { useSyncExternalStore } from "react";
-import type { View } from "../history/history";
+import { createContext, useContext, useSyncExternalStore } from "react";
+import { currentView, getHistory, type View } from "../history/history";
 import { updateLayout, withTools } from "../layout/layout";
 
 export type ToolsTab =
@@ -44,16 +44,26 @@ export function getToolsTabShows(): number {
   return shows;
 }
 
+const inProject = () => currentView(getHistory()).kind === "mission";
+
+/** Does nothing on the page of a project, which has no tools pane. */
 export function showToolsTab(tab: ToolsTab) {
+  if (inProject()) return;
   shows++;
   selectToolsTab(tab);
   for (const listener of listeners) listener();
   updateLayout((state) => withTools(state, true));
 }
 
+/** Does nothing on the page of a project, which has no tools pane. */
 export function hideToolsPane() {
+  if (inProject()) return;
   updateLayout((state) => withTools(state, false));
 }
+
+/** Whether the tools pane can stand beside a conversation. */
+export const ToolsPaneBeside = createContext(true);
+export const useToolsPaneBeside = () => useContext(ToolsPaneBeside);
 
 const ownPane: ReadonlySet<View["kind"]> = new Set([
   "forge",

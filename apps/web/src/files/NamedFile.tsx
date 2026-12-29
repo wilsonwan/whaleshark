@@ -3,6 +3,7 @@ import { FileCode, FileImage, FileText } from "lucide-react";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { FileLinkProps } from "../markdown";
 import { folderOwner, MediaFile, useSource } from "../sessions";
+import { useToolsPaneBeside } from "../shell";
 import { openFile, useFiles } from "./context";
 
 /** Words that open the file they name in the reply’s session folder, or plain words without one. */
@@ -24,6 +25,7 @@ export function NamedFile({
     named.subscribe,
     useCallback(() => named.pathOf(file.name), [named, file.name]),
   );
+  const beside = useToolsPaneBeside();
   useEffect(() => {
     if (connection !== null) named.want(file.name, connection);
   }, [named, file.name, connection]);
@@ -32,6 +34,7 @@ export function NamedFile({
     return mediaTypeFor(path) ? (
       <MediaFile session={reply.session} path={path} name={path.split("/").at(-1)!} />
     ) : null;
+  if (!beside) return children;
   const Icon = /\.(png|jpe?g|webp|gif|svg|ico|avif|bmp)$/i.test(path)
     ? FileImage
     : /\.(tsx?|jsx?|[cm]js|py|go|rs|kt|java|html|css|sh|json|ya?ml|cpp|c|h)$/i.test(path)

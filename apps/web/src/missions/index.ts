@@ -5,4 +5,6 @@ export { MissionTitle } from "./MissionTitle";
 export { SidebarMissions, useMissionsNeedPerson } from "./SidebarMissions";
 export { MissionsPage } from "./MissionsPage";
 export { MissionView } from "./MissionView";
+export { ProjectPane } from "./ProjectPane";
+export { useHasMission, useWaitsInMission } from "./use";
 export { AgentLine, agentIn, unable, useStartingAgent } from "./AgentLine";

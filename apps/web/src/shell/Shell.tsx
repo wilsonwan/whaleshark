@@ -4,7 +4,15 @@ import { AwayBar, composerOf, focusComposer, useAsk } from "../composer";
 import { UsageWorkspace } from "../usage";
 import { overlayOpen } from "./overlays";
 import { arrangementFor, setToolsWidthFor } from "./tool-tabs";
-import { setToolsWide, useFullScreenDialogOpen, useToolsWide } from "../layout";
+import {
+  changeProjectPane,
+  projectOverlay,
+  setToolsWide,
+  uncoverChat,
+  useFullScreenDialogOpen,
+  useProjectPane,
+  useToolsWide,
+} from "../layout";
 import { Forge, type ForgeNavigation } from "../forge";
 import { AutomationOf, runWords, useOpenRuns } from "../schedules";
 import { SchedulesView } from "../schedules/SchedulesView";
@@ -14,8 +22,11 @@ import {
   MissionsPage,
   MissionView,
   MissionTitle,
+  ProjectPane,
   SidebarMissions,
+  useHasMission,
   useMissionsNeedPerson,
+  useWaitsInMission,
 } from "../missions";
 import { AllCloneNotices, RelocateFolder } from "../projects";
 import { observe, useWaitingUpdate } from "../update";
@@ -60,10 +71,14 @@ import {
   getLayout,
   paneSizes,
   panesInMenu,
+  projectPaneSize,
+  projectSide,
+  sheetGap,
   closeSidebarOver,
   sidebarOverlay,
   sidebarShown,
   toolsOverlay,
+  toolsSide,
   setBottomHeight,
   setSidebarWidth,
   setToolsWidth,
@@ -110,11 +125,12 @@ import { toolsPaneFits } from "./tools-tab";
 import { usePanelTransition } from "./usePanelTransition";
 import { WindowControls } from "./WindowControls";
 
-type Toggle = "sidebar" | "tools" | "bottom";
+type Toggle = "sidebar" | "tools" | "project" | "bottom";
 
 const toggleCommands: Record<Toggle, string> = {
   sidebar: "layout.sidebar",
   tools: "layout.tools",
+  project: "layout.tools",
   bottom: "layout.bottom",
 };
 
@@ -221,6 +237,33 @@ function HiddenSidebarToggle({ view }: { view: View }) {
   );
 }
 
+interface ShownProject {
+  view: Extract<View, { kind: "mission" }>;
+  /** Whether its pane is on the screen. */
+  shown: boolean;
+  /** Whether the window shows either the chat or the pane. */
+  narrow: boolean;
+}
+
+/** The way to the pane of a project, which says what waits there while it is not on the screen. */
+function ProjectPaneToggle({ view, shown, narrow }: ShownProject) {
+  const { forPerson, hasNews } = useWaitsInMission(view.machine, view.id);
+  const waits = shown ? undefined : forPerson ? "asks" : hasNews ? "accent" : undefined;
+  const words = { asks: `, ${forPerson} for you`, accent: ", something new" };
+  return (
+    <RegionToggle
+      region="project"
+      label={shown && narrow ? "Show the chat" : `Project pane${waits ? words[waits] : ""}`}
+      icon={
+        <Marked tone={waits}>
+          <PanelRight />
+        </Marked>
+      }
+      shown={shown}
+    />
+  );
+}
+
 function TopBar({
   desktop,
   className,
@@ -243,9 +286,6 @@ function TopBar({
   );
 }
 
-/** The space between two sheets, in pixels. */
-const sheetGap = 8;
-
 function Region({
   as: Tag,
   region,
@@ -256,6 +296,7 @@ function Region({
   className,
   sheet = false,
   fill = false,
+  place,
   children,
 }: {
   as: "aside" | "section";
@@ -269,9 +310,11 @@ function Region({
   sheet?: boolean;
   /** Takes all the room its row leaves. */
   fill?: boolean;
+  /** The page it belongs to. Going to another one shows and hides it without a movement. */
+  place?: string;
   children: ReactNode;
 }) {
-  const animating = usePanelTransition(shown);
+  const animating = usePanelTransition(shown, place);
   const wide = axis === "width";
   const room = sheet ? size + sheetGap : size;
   return (
@@ -286,7 +329,9 @@ function Region({
         wide ? "h-full" : "w-full",
         fill && "min-w-0 flex-1",
         !shown && "invisible",
-        animating && "transition-[width,height,visibility] duration-(--motion-panel) ease-out",
+        animating &&
+          !fill &&
+          "transition-[width,height,visibility] duration-(--motion-panel) ease-out",
       )}
     >
       <div
@@ -316,15 +361,18 @@ function ControlCluster({
   inMenu,
   bottom,
   desktopWindow,
+  project,
 }: {
   tools: boolean;
   toolsFit: boolean;
   /** Leaves out the tools button where it does nothing. */
   small: boolean;
-  /** Whether the menu of the session holds the buttons of the panes. */
+  /** Whether the menu of the session or project holds the buttons of the panes. */
   inMenu: boolean;
   bottom: boolean;
   desktopWindow?: DesktopWindow;
+  /** The project whose pane takes the place of the tools pane. */
+  project: ShownProject | null;
 }) {
   const commands = useFolderCommands();
   return (
@@ -333,7 +381,7 @@ function ControlCluster({
         <>
           <RegionToggle region="bottom" label="Bottom pane" icon={<PanelBottom />} shown={bottom} />
           {!bottom && <TerminalCommands commands={commands} />}
-          {(toolsFit || !small) && (
+          {!project && (toolsFit || !small) && (
             <RegionToggle
               region="tools"
               label="Tools pane"
@@ -344,6 +392,7 @@ function ControlCluster({
           )}
         </>
       )}
+      {project && <ProjectPaneToggle {...project} />}
       {desktopWindow ? (
         <>
           <div aria-hidden className="mx-1 w-px" />
@@ -554,16 +603,37 @@ function viewTitle(view: Exclude<View, { kind: "project" }>): ReactNode {
   }
 }
 
+const keyOfMission = ({ machine, id }: Extract<View, { kind: "mission" }>) => `${machine}/${id}`;
+
 function useFocusRescue(
   root: React.RefObject<HTMLDivElement | null>,
   state: Record<Toggle, boolean>,
   sidebarOver: boolean,
 ) {
-  const { sidebar, tools, bottom } = state;
+  const { sidebar, tools, project, bottom } = state;
+  const held = useRef<Toggle>(undefined);
+  useEffect(() => {
+    const note = ({ target }: FocusEvent) => {
+      const toggle = target instanceof HTMLElement ? target.dataset.toggle : undefined;
+      held.current = toggle as Toggle | undefined;
+    };
+    // A button that moves to another bar loses the focus while React still changes the page.
+    const forget = () =>
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) held.current = undefined;
+      });
+    document.addEventListener("focusin", note);
+    document.addEventListener("focusout", forget);
+    return () => {
+      document.removeEventListener("focusin", note);
+      document.removeEventListener("focusout", forget);
+    };
+  }, []);
   useLayoutEffect(() => {
-    const pending = pendingFocus ?? (sidebarOver ? "sidebar" : null);
-    pendingFocus = null;
     const active = document.activeElement;
+    const lost = active === document.body ? held.current : undefined;
+    const pending = pendingFocus ?? (sidebarOver ? "sidebar" : null) ?? lost;
+    pendingFocus = null;
     const hidden = active?.closest("[inert][data-region]");
     const region = hidden ? (hidden.getAttribute("data-region") as Toggle) : pending;
     if (!root.current || !region) return;
@@ -582,7 +652,7 @@ function useFocusRescue(
     };
     pane.addEventListener("transitionend", focusOnceSeen, { once: true });
     return () => pane.removeEventListener("transitionend", focusOnceSeen);
-  }, [root, sidebar, tools, bottom, sidebarOver]);
+  }, [root, sidebar, tools, project, bottom, sidebarOver]);
 }
 
 function AskingTerminals({ session }: { session: Session | null }) {
@@ -622,18 +692,31 @@ export function Shell({
   const client = localServer === false && machines.length === 0;
   const toolsFit = toolsPaneFits(view);
   const tools = state.tools && toolsFit;
-  const sizes = paneSizes(state, window, tools);
-  const sidebar = sidebarShown(state, window, tools);
-  const small = sidebarOverlay(window);
+  const mission = workspace.kind === "mission" ? workspace : null;
+  const project = useHasMission(mission?.id ?? null) && mission ? keyOfMission(mission) : null;
+  const projectPane = useProjectPane(project, view.kind === "mission");
+  const inProject = projectPane !== null && view.kind === "mission";
+  const narrow = projectOverlay(window);
+  const covers = inProject && projectPane.covers;
+  const projectShown = inProject && (narrow ? covers : projectPane.open);
+  const place = inProject ? project! : "";
+  const projectMoves = usePanelTransition(projectShown, place);
+  const side = inProject ? projectSide : toolsSide;
+  const sizes = paneSizes(state, window, tools || projectShown, side);
+  const projectSize = projectPaneSize(state, window, projectPane?.share ?? 0);
+  const sidebar = sidebarShown(state, window, tools || projectShown, side);
+  const small = sidebarOverlay(window, side);
   const sidebarOver = sidebar && small;
   const beside = sidebar && !sidebarOver;
-  useFocusRescue(root, { ...state, sidebar, tools }, sidebarOver);
+  const paddingMoves = usePanelTransition(beside, place);
+  useFocusRescue(root, { ...state, sidebar, tools, project: projectShown }, sidebarOver);
   const toolsWide = useToolsWide() && tools;
   const toolsOver = tools && !toolsWide && toolsOverlay(window);
   const conversationVisible =
     !useFullScreenDialogOpen() &&
     !toolsWide &&
     !toolsOver &&
+    !covers &&
     !sidebarOver &&
     currentView(history).kind !== "start";
   const sessionKey = shown ? `${shown.session.machine}:${shown.session.id}` : null;
@@ -664,6 +747,14 @@ export function Shell({
     pane.addEventListener("transitionend", focusTab, { once: true });
     return () => pane.removeEventListener("transitionend", focusTab);
   }, [tools, toolsOver]);
+  const inPlaceOfChat = covers && narrow;
+  useLayoutEffect(() => {
+    if (inPlaceOfChat)
+      root.current
+        ?.querySelector<HTMLElement>('[data-region="project"] [role="tab"][aria-selected="true"]')
+        ?.focus();
+  }, [inPlaceOfChat]);
+  useLeaveOnEscape(covers && !narrow, uncoverChat);
   useLeaveOnEscape(toolsOver, closeOverTools);
   useLeaveOnEscape(sidebarOver, closeSidebarOver);
   useEffect(closeSidebarOver, [view]);
@@ -703,9 +794,10 @@ export function Shell({
       tools={tools}
       toolsFit={toolsFit}
       small={small}
-      inMenu={!!shown && !tools && panesInMenu(window)}
+      inMenu={(!!shown || inProject) && !tools && !projectShown && panesInMenu(window)}
       bottom={state.bottom}
       desktopWindow={desktopWindow}
+      project={inProject && mission ? { view: mission, shown: projectShown, narrow } : null}
     />
   );
   const keptPage = client ? (
@@ -718,14 +810,15 @@ export function Shell({
     </SourceProvider>
   ) : workspace.kind === "mission" ? (
     <MissionView
-      key={`${workspace.machine}/${workspace.id}`}
+      key={keyOfMission(workspace)}
       view={workspace}
-      chat={(session, shown) => (
+      chat={(session, inPlaceOfComposer) => (
         <SessionView
           key={session.id}
           session={session}
-          visible={shown && conversationVisible}
+          visible={conversationVisible}
           coordinates
+          inPlaceOfComposer={inPlaceOfComposer}
         />
       )}
     />
@@ -743,6 +836,7 @@ export function Shell({
           shown={sidebar}
           axis="width"
           size={sizes.sidebarWidth}
+          place={place}
           className="@container/sidebar sidebar-metrics"
         >
           <SourceProvider source={directory ?? scope}>
@@ -770,7 +864,8 @@ export function Shell({
       <div
         inert={sidebarOver}
         className={cx(
-          "flex min-w-0 flex-1 flex-col py-2 pr-2 transition-[padding] duration-(--motion-panel) ease-out",
+          "flex min-w-0 flex-1 flex-col py-2 pr-2",
+          paddingMoves && "transition-[padding] duration-(--motion-panel) ease-out",
           !beside && "pl-2",
         )}
       >
@@ -786,8 +881,13 @@ export function Shell({
         <div className="relative flex min-h-0 flex-1">
           <main
             aria-label="Main"
-            inert={toolsWide || toolsOver}
-            className={cx("sheet bg-sheet flex min-w-0 flex-1 flex-col", toolsWide && "hidden")}
+            aria-hidden={covers || undefined}
+            inert={toolsWide || toolsOver || covers}
+            className={cx(
+              "sheet bg-sheet flex min-w-0 flex-1 flex-col",
+              toolsWide && "hidden",
+              covers && "invisible absolute inset-0",
+            )}
           >
             <TopBar
               desktop={desktop}
@@ -885,6 +985,7 @@ export function Shell({
               </div>
               <div className={column ? "flex flex-1 justify-end" : "contents"}>
                 {!tools &&
+                  !projectShown &&
                   (shifted ? (
                     <div className="absolute -right-74 pr-(--bar-inset)">{cluster}</div>
                   ) : (
@@ -949,6 +1050,7 @@ export function Shell({
               shown={tools}
               axis="width"
               size={sizes.toolsWidth}
+              place={place}
               fill={toolsWide}
               sheet
             >
@@ -962,6 +1064,53 @@ export function Shell({
               </Activity>
             </Region>
           </div>
+          {project !== null && projectPane && mission && (
+            <div className={cx("flex min-w-0 shrink-0", covers && "flex-1")}>
+              {projectShown && !covers ? (
+                <ResizeHandle
+                  label="Resize project pane"
+                  orientation="vertical"
+                  value={projectSize.width}
+                  min={projectSize.min}
+                  max={projectSize.max}
+                  onResize={(width, done) =>
+                    changeProjectPane(
+                      project,
+                      { share: width / projectSize.room },
+                      { persist: done },
+                    )
+                  }
+                  onReset={() => changeProjectPane(project, { share: 0.5 })}
+                />
+              ) : null}
+              <Region
+                as="aside"
+                region="project"
+                label="Project pane"
+                shown={projectShown}
+                axis="width"
+                size={projectSize.width}
+                place={place}
+                fill={covers}
+                sheet
+              >
+                <Activity mode={projectShown || projectMoves ? "visible" : "hidden"}>
+                  <ProjectPane
+                    key={project}
+                    view={mission}
+                    project={project}
+                    tab={projectPane.tab}
+                    added={projectPane.added}
+                    covers={covers}
+                    hasRoom={!narrow}
+                    desktop={desktop}
+                    start={covers && !beside ? <HiddenSidebarToggle view={view} /> : null}
+                    controls={projectShown || projectMoves ? cluster : null}
+                  />
+                </Activity>
+              </Region>
+            </div>
+          )}
         </div>
         {state.bottom ? (
           <ResizeHandle

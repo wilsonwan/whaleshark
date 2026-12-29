@@ -347,24 +347,24 @@ test("a project is archived without a question, and comes back", async () => {
   await waitFor(() => expect(sidebar().getByRole("button", { name: title })).toBeTruthy());
 });
 
-test("on a narrow window the overview is behind a button that counts what needs the person", async () => {
-  const { user } = await open({ width: 760 });
-  await user.click(await screen.findByRole("button", { name: /^Overview.*2/ }));
+test("on a narrow window the pane is behind a button that counts what needs the person", async () => {
+  const { user } = await open({ width: 600 });
+  await user.click(await screen.findByRole("button", { name: "Project pane, 2 for you" }));
   expect(await screen.findByText("14 of 19 done")).toBeTruthy();
-  await user.click(button("Chat"));
+  await user.click(button("Show the chat"));
   expect(screen.getByText(/^Joining works now/)).toBeTruthy();
 });
 
-test("a reply behind the project overview stays unread until Chat is shown", async () => {
-  const { user, source } = await open({ width: 760 });
-  await user.click(await screen.findByRole("button", { name: /^Overview.*2/ }));
+test("a reply behind the project pane stays unread until the chat is shown", async () => {
+  const { user, source } = await open({ width: 600 });
+  await user.click(await screen.findByRole("button", { name: "Project pane, 2 for you" }));
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   onTestFinished(() => focus.mockRestore());
   const seen = vi.spyOn(source, "markSeen");
   const chat = source.getState()!.sessions.find((entry) => entry.id === "chat")!;
   act(() => source.put({ sessions: [{ ...chat, unread: true }] }));
   expect(seen).not.toHaveBeenCalled();
-  await user.click(button("Chat"));
+  await user.click(button("Show the chat"));
   expect(seen).toHaveBeenCalledWith("chat");
 });
 
@@ -878,6 +878,6 @@ test("a project without threads says where they will be", async () => {
   const source = friendsSource({ missions: [{ ...mission, parts: [], asks: [], needsYou: 0 }] });
   await open({ source });
   expect(await screen.findByText(/^Work runs in threads beside the chat/)).toBeTruthy();
-  expect(screen.getByText("No threads yet")).toBeTruthy();
+  expect(screen.queryByText("No threads yet")).toBeNull();
   expect(screen.queryByRole("searchbox", { name: "Search threads" })).toBeNull();
 });
